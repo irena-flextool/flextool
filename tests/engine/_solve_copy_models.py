@@ -19,7 +19,7 @@ import json
 import warnings
 from pathlib import Path
 
-from tests.db_utils import b64, new_db
+from tests.db_utils import b64, named_apart, new_db
 from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
@@ -175,6 +175,19 @@ def run_spec(spec: dict, folder: Path, scenario: str = "base"):
     """:func:`run_capturing` of *spec* in its own database under *folder*."""
     folder.mkdir(parents=True, exist_ok=True)
     return run_capturing(build_db(write_spec(spec, folder), folder), scenario, folder)
+
+
+def side_by_side(specs: "dict[str, dict]", names: tuple[str, ...]) -> dict:
+    """One spec with the systems of *specs* ``{case: spec}``, which have the same solves: the entities *names* of a case
+    are ``<name>_<case>`` (:func:`tests.db_utils.named_apart`), all others are shared."""
+    first = next(iter(specs.values()))
+    out = {**first, "entities": [], "entity_alternatives": [], "parameter_values": []}
+    for case, spec in specs.items():
+        entities, values = named_apart(f"_{case}", spec["entities"], spec["parameter_values"], names=names)
+        activity, _ = named_apart(f"_{case}", spec["entity_alternatives"], [], names=names)
+        for section, rows in (("entities", entities), ("entity_alternatives", activity), ("parameter_values", values)):
+            out[section] += [row for row in rows if row not in out[section]]
+    return out
 
 
 def lp_differences(case: list, twin: list, rtol: float = 1e-12) -> dict[str, list[str]]:

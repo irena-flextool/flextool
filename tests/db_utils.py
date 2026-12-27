@@ -91,6 +91,24 @@ def b64_map(values: dict, index_name: str | None = "period") -> list:
     return b64({"index_type": "str", **named, "data": [[k, v] for k, v in values.items()]}, "map")
 
 
+def named_apart(suffix: str, entities: list, values: list, *, names: tuple[str, ...] = ()) -> tuple[list, list]:
+    """The rows ``[class, entity, …]`` and ``[class, entity, parameter, packed value]`` with *suffix* on every name that
+    *entities* add, or on *names*, wherever it stands: several cases of one small system fit into one model this way."""
+    own = set(names) or {row[1] for row in entities if isinstance(row[1], str)}
+
+    def name(x):
+        return [name(y) for y in x] if isinstance(x, list | tuple) else f"{x}{suffix}" if x in own else x
+
+    def value(param: str, packed):
+        if not (param.startswith("constraint_") and param.endswith("_coeff")):
+            return packed
+        table = json.loads(base64.b64decode(packed[0]))         # a map keyed by constraint names
+        return b64({**table, "data": [[name(k), v] for k, v in table["data"]]}, "map")
+
+    return [[cls, name(e), *rest] for cls, e, *rest in entities], [
+        [cls, name(e), param, v if isinstance(v, bool) else value(param, v), *rest] for cls, e, param, v, *rest in values]
+
+
 def scenario_chain(fixture: Path, scenario: str) -> list[str]:
     """The alternatives of *scenario* in the fixture JSON, in their order (the lowest rank first)."""
     after = {alternative: following for name, alternative, following

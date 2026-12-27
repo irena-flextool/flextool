@@ -27,7 +27,7 @@ import pytest
 from spinedb_api import Map, from_database
 
 from flextool.engine.model._reserve import reserve_shortfall_scale
-from tests.db_utils import new_db
+from tests.db_utils import named_apart, new_db
 from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, inactive, run, utf8
 from tests.model import test_round_trip_storage as rt
@@ -66,24 +66,6 @@ def _units(*, energy: float = 100.0, size: float = 22.5, count: float | None = 1
 
 # ── the cases side by side ───────────────────────────────────────────────────────────────────────────────────────
 
-
-def _named(case: str, part):
-    """*part* ``(entities, values)`` with every name it adds, and every use of it, as ``<name>_<case>``."""
-    own = {e[1] for e in part[0] if isinstance(e[1], str)}
-
-    def name(x):
-        return [name(y) for y in x] if isinstance(x, list) else f"{x}_{case}" if x in own else x
-
-    def value(param: str, packed: list) -> list:
-        if not (param.startswith("constraint_") and param.endswith("_coeff")):
-            return packed
-        table = json.loads(base64.b64decode(packed[0]))         # a map keyed by constraint names
-        return b64({**table, "data": [[name(k), v] for k, v in table["data"]]}, "map")
-
-    return ([[cls, name(e), *rest] for cls, e, *rest in part[0]],
-            [[cls, name(e), param, v if isinstance(v, bool) else value(param, v)] for cls, e, param, v in part[1]])
-
-
 #: 8 steps, investments in p2020: the solve of every case.  A case of fewer steps has no demand after them.
 _SOLVE = [row for row in _base(**R3_BASE)[1] if row[0] in ("timeset", "solve")]
 
@@ -91,7 +73,8 @@ _SOLVE = [row for row in _base(**R3_BASE)[1] if row[0] in ("timeset", "solve")]
 def _side_by_side(cases: dict[str, tuple]) -> tuple[list, list]:
     entities, values = [], list(_SOLVE)
     for case, (base, part, *_rest) in cases.items():
-        named = _named(case, (base[0] + part[0], [v for v in base[1] if v[0] not in ("timeset", "solve")] + part[1]))
+        named = named_apart(f"_{case}", base[0] + part[0],
+                            [v for v in base[1] if v[0] not in ("timeset", "solve")] + part[1])
         entities += named[0]
         values += named[1]
     return entities, values

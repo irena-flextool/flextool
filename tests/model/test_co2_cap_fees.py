@@ -5,8 +5,9 @@ Model (:func:`_spec`): 1 h steps t01-t04, one period p1 of 4 h, ``years_represen
 CUR/MWh unless a case says otherwise, ``co2_content`` 1 t/MWh): 1 t of CO2 per MWh of electricity.  ``clean`` (10
 MW) costs 40 CUR/MWh and emits nothing, so cutting a tonne costs 30 CUR.  Group ``co2g`` holds ``coal_n``.  A solve
 over the 4 h period weighs a step's cost by 8760 / 4 = 2190 (the objective / 2190 is the cost of the 4 h in CUR); a
-cap of r t/a allows r · 4 / 8760 t in the period (4380 t/a: 2 t, an average of 0.5 MW of coal).  Expected values by
-hand:
+cap of r t/a allows r · 4 / 8760 t in the period (4380 t/a: 2 t, an average of 0.5 MW of coal).  The single solves
+stand side by side in one model (:data:`CASES`, each a system of its own).  The shapes of a fee: ``test_fee_shapes.py``.
+Expected values by hand:
 
 1. ETS toy, ``co2_max_annual`` 4380 t/a.  Fee 20 < 30: coal 1 MW throughout, 4 t, 2 t above the cap: cost 4·10 +
    2·20 = 80; settled 2 t / 40 CUR (a year's 87 600); the cap's dual is the fee: CO2 price 20.  Fee 50 > 30: coal
@@ -32,15 +33,19 @@ hand:
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess import _provider_keys as K
+from tests._support.coded_warnings import capture_coded
 from tests._support.provider import record_totals
 from tests.db_utils import b64, new_db
 from tests.engine import _solve_copy_models as scm
-from tests.engine._lp_rows import lp_by_name
-from tests.engine._unit_db import utf8
+from tests.engine._lp_rows import assert_same_part, lp_by_name
+from tests.engine._unit_db import utf8, write_run_outputs
 
 pmap = scm.pmap
 pytestmark = pytest.mark.solver
@@ -141,82 +146,136 @@ PERIOD_CAP = ("co2_max_annual", b64(4380.0))
 
 
 # ---------------------------------------------------------------------------
-# 1. ETS toy
+# 1, 3, 4. Single solves
 
 
-@pytest.mark.parametrize("fee, coal, cost", [(20.0, [1.0] * 4, 80.0), (50.0, None, 100.0)])
-def test_ets_toy(tmp_path, fee, coal, cost):
-    steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", b64(fee))]), tmp_path)
-    assert len(steps) == 1
-    assert _costs(steps) == pytest.approx([cost], rel=1e-9)
-    if coal is not None:
-        assert _coal(steps[0]) == pytest.approx(coal, abs=1e-9)
-    else:
-        assert sum(_coal(steps[0])) == pytest.approx(2.0, abs=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap")
-    assert settled.select("entity", "side", "tier", "level", "period").rows() == [
-        ("co2g", "above", "1", "settled", "p1")]
-    excess = 2.0 if fee == 20.0 else 0.0
-    assert settled["deviation"].to_list() == pytest.approx([excess], abs=1e-9)
-    assert settled["cost"].to_list() == pytest.approx([excess * fee], abs=1e-7)
+def _per_period(shape: str, period: str) -> list:
+    """Fee 20 under one period key: a period map, or a one-tier ladder period -> tier -> price."""
+    if shape == "period":
+        return b64(pmap([(period, 20.0)], index_name="period"), "map")
+    tier = {"type": "map", "index_type": "str", "data": [["price", 20.0]]}
+    return b64({"index_type": "str", "index_name": "period", "data": [
+        [period, {"type": "map", "index_type": "str", "index_name": "tier", "data": [["1", tier]]}]]}, "map")
 
 
-@pytest.mark.parametrize("fee, price", [(20.0, 20.0), (50.0, 30.0)])
-def test_ets_toy_results(tmp_path, fee, price):
-    """Case 1 in the results: the CO2 price is the fee when the cap is broken (else the abatement cost), the fee
-    table ``group_fee_d_glstp`` has 2 t · 2190 = 4380 t/a and 40 · 2190 = 87 600 CUR/a, the cost line ``CO2 fee``
-    87 600 CUR (0.0876 M) in the year."""
-    from tests.engine._unit_db import write_run_outputs
+def _annual(*fee) -> list:
+    return [PERIOD_CAP, *(("fee_above_co2_max_annual", value) for value in fee)]
 
-    steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", b64(fee))]), tmp_path)[1]
-    out = tmp_path / "out"
+
+def _cumulative(fee) -> list:
+    return [("co2_max_cumulative", b64(4380.0)), ("fee_above_co2_max_cumulative", fee)]
+
+
+#: case -> (the caps and fees, coal's MWh over the 4 h, {tier: (tonnes above the cap, CUR)}: of the period, or for the
+#: cumulative cap those that the year stands for, CUR of the 4 h).  ``zero_cap``: no tonne, clean 4 MWh.  ``fee_0`` frees
+#: the cap.  ``gap_map`` / ``gap_ladder``: a fee per period keyed by p0 only (a period of ``model.periods_available``, not
+#: of the solve) gives p1 no fee, so its cap stays hard (compliance_fees.md, "Not set ... no fee") like ``hard``'s.
+CASES = {
+    "ets_20": (_annual(b64(20.0)), 4.0, {"1": (2.0, 40.0)}, 80.0),
+    "ets_50": (_annual(b64(50.0)), 2.0, {"1": (0.0, 0.0)}, 100.0),
+    "dead_band_then_fee": (_annual(ladder([("tier1", 0.0, 2190.0), ("tier2", 50.0, None)])), 3.0,
+                           {"tier1": (1.0, 0.0), "tier2": (0.0, 0.0)}, 70.0),
+    "dead_band_alone": (_annual(ladder([("tier1", 0.0, 2190.0)])), 3.0, {"tier1": (1.0, 0.0)}, 70.0),
+    "fee_0": (_annual(b64(0.0)), 4.0, {"1": (2.0, 0.0)}, 40.0),
+    "hard": (_annual(), 2.0, {}, 100.0),
+    "gap_map": (_annual(_per_period("period", "p0")), 2.0, {}, 100.0),
+    "gap_ladder": (_annual(_per_period("ladder", "p0")), 2.0, {}, 100.0),
+    "total_20": (_cumulative(b64(20.0)), 4.0, {"1": (4380.0, 87_600.0)}, 80.0),
+    "total_50": (_cumulative(b64(50.0)), 2.0, {"1": (0.0, 0.0)}, 100.0),
+    "total_ladder": (_cumulative(ladder([("tier1", 5.0, 2190.0), ("tier2", 50.0, None)])), 3.0,
+                     {"tier1": (2190.0, 10_950.0), "tier2": (0.0, 0.0)}, 75.0),
+    "zero_cap": ([("co2_max_cumulative", b64(0.0))], 0.0, {}, 160.0),
+}
+#: The fees of the 4 h, CUR: ets_20 40, total_20 40, total_ladder 5.
+ALL_FEES = 85.0
+
+
+@pytest.fixture(scope="module")
+def fees(tmp_path_factory) -> SimpleNamespace:
+    """:data:`CASES` solved: the step, the report, the parquet results, the lines of the summary and the warnings."""
+    folder = tmp_path_factory.mktemp("co2_fees")
+    spec = scm.side_by_side({case: _spec(caps=caps) for case, (caps, *_) in CASES.items()},
+                            ("elec", "coal_n", "clean", "coal_u", "co2g"))
+    spec["parameter_values"].append(["model", "flextool", "periods_available", b64(["p0", "p1"]), "init"])
+    with capture_coded() as warnings:
+        _built, steps = scm.run_spec(spec, folder)
+    (step,) = steps.values()
+    out = folder / "out"
     out.mkdir()
-    pq = write_run_outputs(steps, tmp_path / "w", "base", out)
-    co2 = pl.read_parquet(pq / "co2_price_annual_d_g.parquet")
-    (col,) = [c for c in co2.columns if "co2g" in c]
-    assert co2[col].to_list() == pytest.approx([price], rel=1e-6)
-    d = pl.read_parquet(pq / "group_fee_d_glstp.parquet")
-    (dev,) = [c for c in d.columns if "'deviation'" in c]
-    (cost,) = [c for c in d.columns if "'cost'" in c]
-    excess = 2.0 if fee == 20.0 else 0.0
-    assert d[dev].to_list() == pytest.approx([excess * FACTOR], abs=1e-6)
-    assert d[cost].to_list() == pytest.approx([excess * fee * FACTOR], abs=1e-6)
-    annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
-    (line,) = [c for c in annual.columns if "'CO2 fee'" in c]
-    assert annual[line].to_list() == pytest.approx([excess * fee * FACTOR / 1e6], abs=1e-12)
+    results = write_run_outputs(steps, folder / "w", "base", out, write_methods=("parquet", "csv"))
+    (summary,) = out.rglob("summary_solve.csv")
+    return SimpleNamespace(step=step, report=_report(folder), results=results, warnings=warnings,
+                           summary=summary.read_text(encoding="utf-8"))
 
 
-def test_summary_solve_lists_the_fees(tmp_path):
-    """Case 1 (fee 20) in ``summary_solve.csv``: the operating cost 4 MWh · 10 CUR · 2190 = 0.0876 M CUR, the
-    compliance fees 2 t · 20 CUR · 2190 = 0.0876 M CUR, the calculated total 0.1752 M CUR = their sum (no investment,
-    no fixed costs, no slack)."""
-    import os
+def _of_case(step, unit: str, case: str) -> list[float]:
+    frame = utf8(step.solution.value("v_flow")).filter((pl.col("p") == f"{unit}_{case}") & (pl.col("sink") == f"elec_{case}"))
+    return [v * 10.0 for v in frame.sort("t")["value"].to_list()]
 
-    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-    from flextool.process_outputs.write_outputs import write_outputs
-    from tests.engine._unit_db import FLEXTOOL_ROOT
 
-    steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", b64(20.0))]), tmp_path)[1]
-    last = list(steps.values())[-1]
-    out = tmp_path / "out"
-    out.mkdir()
-    cwd = os.getcwd()
-    try:
-        os.chdir(out)
-        text = write_outputs(
-            scenario_name="base", output_location=str(out), subdir="base",
-            output_config_path=str(FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
-            write_methods=["parquet"], fallback_output_location=str(out),
-            raw_output_dir=str(tmp_path / "w" / "output_raw"), solution=last.solution, solve_name=last.solve_name,
-            flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-            flex_data=last.flex_data)
-    finally:
-        os.chdir(cwd)
-    rows = {line.split(",")[0].strip('"'): float(line.split(",")[1]) for line in text.splitlines()
+@pytest.mark.parametrize("case", list(CASES))
+def test_the_cheaper_of_the_fee_and_abatement(fees, case) -> None:
+    """The flows and the report's settled excess, and with them the cost of the 4 h: coal 10, clean 40 and the fees (a
+    year's fee of the cumulative cap over 8760 / 4)."""
+    caps, coal, excess, cost = CASES[case]
+    burnt, clean = (sum(_of_case(fees.step, unit, case)) for unit in ("coal_u", "clean"))
+    assert (burnt, clean) == pytest.approx((coal, 4.0 - coal), abs=1e-9)
+    annual = caps[0][0] == "co2_max_annual"
+    rows = fees.report.filter(pl.col("entity") == f"co2g_{case}")
+    assert set(rows.select("family", "side", "level", "period").iter_rows()) == (
+        {(f"{'annual' if annual else 'cumulative'} CO2 cap", "above", "settled", "p1")} if excess else set())
+    assert {t: (tonnes, cur) for t, tonnes, cur in rows.select("tier", "deviation", "cost").iter_rows()} == {
+        t: pytest.approx(v, abs=1e-5) for t, v in excess.items()}
+    paid = rows["cost"].sum() / (1.0 if annual else FACTOR)
+    assert 10.0 * burnt + 40.0 * clean + paid == pytest.approx(cost, rel=1e-9)
+
+
+def test_the_objective_is_the_sum_of_the_cases(fees) -> None:
+    assert fees.step.solution.obj / FACTOR == pytest.approx(sum(spec[3] for spec in CASES.values()), rel=1e-9)
+
+
+def test_a_fee_of_zero_warns(fees) -> None:
+    assert fees.warnings.names("W-0656") == ["co2g_fee_0"]
+
+
+def test_without_a_fee_in_the_solves_period_the_model_is_the_one_without_a_fee(fees) -> None:
+    lp = lp_by_name(fees.step.flex_data)
+    assert not [col for col in lp[1] if col.startswith("vq_co2_max_annual[") and "co2g_gap" in col]
+    for case in ("gap_map", "gap_ladder"):
+        assert_same_part(lp, f"_{case}", "_hard")
+
+
+def test_a_cumulative_cap_of_zero_has_its_row(fees) -> None:
+    rows = {name: (lower, upper) for name, (lower, upper, _terms) in lp_by_name(fees.step.flex_data)[0].items()
+            if "co2g_zero_cap" in name}
+    assert rows == {"co2_max_cumulative[co2g_zero_cap,p1]": (-float("inf"), pytest.approx(0.0, abs=1e-12))}
+
+
+def test_the_results_of_the_fees(fees) -> None:
+    """The CO2 price is the fee when the cap is broken (else the abatement cost); the fee table ``group_fee_d_glstp`` has a
+    year's tonnes and CUR: 2 t · 2190 = 4380 t/a and 40 · 2190 = 87 600 CUR/a of the annual cap, the total's settled 4380
+    represented tonnes over 1 year; the cost line ``CO2 fee`` all of them."""
+    price = pl.read_parquet(fees.results / "co2_price_annual_d_g.parquet")
+    for case, value in (("ets_20", 20.0), ("ets_50", 30.0)):
+        (col,) = [c for c in price.columns if f"co2g_{case}" in c]
+        assert price[col].to_list() == pytest.approx([value], rel=1e-6), case
+    table = pl.read_parquet(fees.results / "group_fee_d_glstp.parquet")
+    for case, tonnes, cur in (("ets_20", 4380.0, 87_600.0), ("ets_50", 0.0, 0.0), ("total_20", 4380.0, 87_600.0)):
+        assert {measure: table[c].to_list() for c in table.columns for measure in ("deviation", "cost")
+                if f"'co2g_{case}'" in c and f"'{measure}'" in c} == {
+            "deviation": pytest.approx([tonnes], abs=1e-6), "cost": pytest.approx([cur], abs=1e-5)}, case
+    assert _annual_line(fees.results, "CO2 fee") == pytest.approx([ALL_FEES * FACTOR / 1e6], rel=1e-9)
+
+
+def test_summary_solve_lists_the_fees(fees) -> None:
+    """``summary_solve.csv`` in M CUR: the compliance fees, the operating costs without them, and their sum as the
+    calculated total (no investment, no fixed costs, no slack)."""
+    rows = {line.split(",")[0].strip('"'): float(line.split(",")[1]) for line in fees.summary.splitlines()
             if line.startswith('"') and "(M CUR)" in line.split(",")[0]}
-    assert rows["Compliance fees for realized periods (M CUR)"] == pytest.approx(0.0876, rel=1e-9)
-    assert rows["Operational costs for realized periods (M CUR)"] == pytest.approx(0.0876, rel=1e-9)
-    assert rows["Total cost (calculated) full horizon (M CUR)"] == pytest.approx(0.1752, rel=1e-9)
+    total = sum(spec[3] for spec in CASES.values())
+    for name, cur in (("Compliance fees for realized periods", ALL_FEES), ("Operational costs for realized periods", total - ALL_FEES),
+                      ("Total cost (calculated) full horizon", total)):
+        assert rows[f"{name} (M CUR)"] == pytest.approx(cur * FACTOR / 1e6, rel=1e-9), name
 
 
 # ---------------------------------------------------------------------------
@@ -231,63 +290,6 @@ def test_rolling_overshoot_is_settled_once(tmp_path):
     settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap")
     assert settled["deviation"].to_list() == pytest.approx([1.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([20.0], abs=1e-7)
-
-
-# ---------------------------------------------------------------------------
-# 3. Cumulative cap
-
-
-@pytest.mark.parametrize("fee, cost", [(20.0, 80.0), (50.0, 100.0)])
-def test_cumulative_cap_with_a_fee(tmp_path, fee, cost):
-    steps = _run(_spec(caps=[("co2_max_cumulative", b64(4380.0)), ("fee_above_co2_max_cumulative", b64(fee))]),
-                 tmp_path)
-    assert _costs(steps) == pytest.approx([cost], rel=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "cumulative CO2 cap")
-    excess = 4380.0 if fee == 20.0 else 0.0
-    assert settled.select("entity", "tier", "level", "period").rows() == [("co2g", "1", "settled", "p1")]
-    assert settled["deviation"].to_list() == pytest.approx([excess], abs=1e-6)
-    assert settled["cost"].to_list() == pytest.approx([excess * fee], abs=1e-5)
-
-
-def test_cumulative_cap_with_a_fee_ladder(tmp_path):
-    steps = _run(_spec(caps=[("co2_max_cumulative", b64(4380.0)),
-                             ("fee_above_co2_max_cumulative", ladder([("tier1", 5.0, 2190.0), ("tier2", 50.0, None)]))]), tmp_path)
-    assert _costs(steps) == pytest.approx([75.0], rel=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "cumulative CO2 cap").sort("tier")
-    assert settled["deviation"].to_list() == pytest.approx([2190.0, 0.0], abs=1e-6)
-    assert settled["cost"].to_list() == pytest.approx([10950.0, 0.0], abs=1e-5)
-
-
-def test_cumulative_cap_results(tmp_path):
-    """Case 3 (fee 20) in the results: the total's settled 4380 represented tonnes over 1 year, 87 600 CUR/a."""
-    from tests.engine._unit_db import write_run_outputs
-
-    steps = scm.run_spec(_spec(caps=[("co2_max_cumulative", b64(4380.0)),
-                                     ("fee_above_co2_max_cumulative", b64(20.0))]), tmp_path)[1]
-    out = tmp_path / "out"
-    out.mkdir()
-    pq = write_run_outputs(steps, tmp_path / "w", "base", out)
-    d = pl.read_parquet(pq / "group_fee_d_glstp.parquet")
-    (dev,) = [c for c in d.columns if "'deviation'" in c and "'cumulative'" in c]
-    assert d[dev].to_list() == pytest.approx([4380.0], rel=1e-9)
-    annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
-    (line,) = [c for c in annual.columns if "'CO2 fee'" in c]
-    assert annual[line].to_list() == pytest.approx([87600.0 / 1e6], rel=1e-9)
-
-
-# ---------------------------------------------------------------------------
-# 4. Ladder
-
-
-@pytest.mark.parametrize("tiers", [[("tier1", 0.0, 2190.0), ("tier2", 50.0, None)], [("tier1", 0.0, 2190.0)]],
-                         ids=["dead_band_then_fee", "dead_band_alone"])
-def test_period_ladder(tmp_path, tiers):
-    steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", ladder(tiers))]), tmp_path)
-    assert _costs(steps) == pytest.approx([70.0], rel=1e-9)
-    assert sum(_coal(steps[0])) == pytest.approx(3.0, abs=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap").sort("tier")
-    assert dict(zip(settled["tier"], settled["deviation"])) == pytest.approx(
-        {"tier1": 1.0, **({"tier2": 0.0} if len(tiers) == 2 else {})}, abs=1e-9)
 
 
 # ---------------------------------------------------------------------------
@@ -313,81 +315,22 @@ def test_nested_lower_solve_follows_a_plan_that_paid_the_fee(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 6. Shapes and checks
-
-
-@pytest.mark.parametrize("shape", ["period", "one_tier_ladder"])
-def test_period_map_and_one_tier_ladder_equal_the_constant(tmp_path, shape):
-    other = {"period": b64(pmap([("p1", 20.0)], index_name="period"), "map"),
-             "one_tier_ladder": ladder([("1", 20.0, None)])}[shape]
-    for rolling in (False, True):
-        ref = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", b64(20.0))], rolling=rolling),
-                   tmp_path / f"c{rolling}")
-        twin = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", other)], rolling=rolling),
-                    tmp_path / f"m{rolling}")
-        assert len(ref) == len(twin) == (4 if rolling else 1)
-        for a, b in zip(ref, twin):
-            lp = lp_by_name(a.flex_data)
-            assert any(c.startswith("vq_co2_max_annual[") for c in lp[1])
-            assert lp == lp_by_name(b.flex_data)
+# 6. Checks
 
 
 def test_time_series_fee_is_an_error(tmp_path):
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
     fee = b64(pmap([(t, 20.0) for t in STEPS], index_name="time"), "map")
     with pytest.raises(FlexToolConfigError, match="cannot vary over time"):
         _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", fee)]), tmp_path)
 
 
 def test_negative_fee_is_an_error(tmp_path):
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
     with pytest.raises(FlexToolConfigError, match="a fee must be 0 or more"):
         _run(_spec(caps=[("co2_max_cumulative", b64(4380.0)), ("fee_above_co2_max_cumulative", b64(-1.0))]), tmp_path)
 
 
-def test_fee_zero_warns(tmp_path, coded_log):
-    """Fee 0 frees the cap (coal throughout: 40) and warns W-0656 naming the group."""
-    steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", b64(0.0))]), tmp_path)
-    assert _costs(steps) == pytest.approx([40.0], rel=1e-9)
-    assert utf8(steps[0].flex_data.p_co2_fee_above_max_annual.frame)["value"].to_list() == [0.0]
-    log = coded_log()
-    assert log.count("[W-0656]") == 1 and "co2g" in log
-
-
-def _per_period(shape: str, period: str) -> list:
-    """Fee 20 under one period key: a period map, or a one-tier ladder period -> tier -> price."""
-    if shape == "period":
-        return b64(pmap([(period, 20.0)], index_name="period"), "map")
-    tier = {"type": "map", "index_type": "str", "data": [["price", 20.0]]}
-    return b64({"index_type": "str", "index_name": "period", "data": [
-        [period, {"type": "map", "index_type": "str", "index_name": "tier", "data": [["1", tier]]}]]}, "map")
-
-
-@pytest.mark.parametrize("shape", ["period", "ladder"])
-def test_per_period_fee_without_the_solve_period_has_no_fee_there(tmp_path, shape):
-    """A per-period fee (map or ladder) keyed only by p0 (a period of ``model.periods_available``, not of the solve)
-    gives p1 no value: no fee there, the cap stays hard (compliance_fees.md, "Not set ... no fee").  The LP is the
-    one without a fee, no ``vq_co2_max_annual`` column, and the cost the hard cap's 100 (case 1)."""
-
-    def spec(caps):
-        s = _spec(caps=caps)
-        s["parameter_values"].append(["model", "flextool", "periods_available", b64(["p0", "p1"]), "init"])
-        return s
-
-    hard = _run(spec([PERIOD_CAP]), tmp_path / "hard")
-    gap = _run(spec([PERIOD_CAP, ("fee_above_co2_max_annual", _per_period(shape, "p0"))]), tmp_path / "gap")
-    assert _costs(gap) == pytest.approx([100.0], rel=1e-9)
-    lp = lp_by_name(gap[0].flex_data)
-    assert not any(c.startswith("vq_co2_max_annual[") for c in lp[1])
-    assert lp == lp_by_name(hard[0].flex_data)
-
-
 @pytest.mark.parametrize("shape", ["period", "ladder"])
 def test_per_period_fee_with_a_mistyped_period_is_an_error(tmp_path, shape):
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
     fee = _per_period(shape, "q1")
     with pytest.raises(FlexToolConfigError, match="map key 'q1' is not a period. Did you mean 'p1'"):
         _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", fee)]), tmp_path)
@@ -397,16 +340,16 @@ def test_per_period_fee_with_a_mistyped_period_is_an_error(tmp_path, shape):
 # 7. A zero cumulative cap
 
 
-@pytest.mark.parametrize("kind", ["single", "rolling", "nested"])
+@pytest.mark.parametrize("kind", ["rolling", "nested"])
 def test_zero_cumulative_cap_is_a_cap(tmp_path, kind):
     """``co2_max_cumulative`` 0 (groups.md: only inf means no limit) allows no tonne: coal (10 CUR/MWh, 1 t/MWh) never
     runs, clean (40) carries the 1 MW demand, and every solve has its ``co2_max_cumulative`` row at 0 — the single
-    solve, each roll of a rolling one (0 · f_d_k − 0 realized), and the upper solve of a nested pair whose rolling
+    solve (``zero_cap`` of :data:`CASES`), each roll of a rolling one (0 · f_d_k − 0 realized), and the upper solve of a nested pair whose rolling
     lower solve takes the plan (``cap_from_upper_level``).  Before, 0 read as "no cap": no row, coal 1 MW."""
 
     steps = _run(_spec(caps=[("co2_max_cumulative", b64(0.0))], rolling=kind == "rolling", nested=kind == "nested"),
                  tmp_path)
-    assert len(steps) == {"single": 1, "rolling": 4, "nested": 5}[kind]
+    assert len(steps) == {"rolling": 4, "nested": 5}[kind]
     for step in steps:
         assert step.solution.optimal
         assert all(v == pytest.approx(0.0, abs=1e-9) for v in _coal(step)), _coal(step)
@@ -414,8 +357,7 @@ def test_zero_cumulative_cap_is_a_cap(tmp_path, kind):
         rows = {nm: (lo, hi) for nm, (lo, hi, _t) in lp_by_name(step.flex_data)[0].items()
                 if nm.startswith("co2_max_cumulative[")}
         assert rows == {"co2_max_cumulative[co2g,p1]": (-float("inf"), pytest.approx(0.0, abs=1e-12))}, rows
-    if kind == "single":
-        assert _costs(steps) == pytest.approx([160.0], rel=1e-9)
+
 
 def _chain_two_periods(spec: dict) -> dict:
     """*spec* as a chain: periods p1 (t01-t02) and p2 (t03-t04), 1 year each; ``s1`` and ``s2`` both hold p1 and p2,
@@ -443,8 +385,6 @@ def test_cumulative_cap_chain_is_settled_against_the_reached_horizon(tmp_path):
     2 · 8760 / 2 = 8760 t (years 1 / share 2/8760); p2 emits nothing.  After s2 the whole horizon is reached (F = 1,
     as s2's own row has it): excess 8760 − 2190 = 6570 t, 131 400 CUR, spread by years 3285 t / 65 700 CUR on each
     period; the cost line ``CO2 fee`` 0.0657 M CUR per period (years_represented 1)."""
-    from tests.engine._unit_db import write_run_outputs
-
     spec = _chain_two_periods(_spec(caps=[("co2_max_cumulative", b64(2190.0)),
                                           ("fee_above_co2_max_cumulative", b64(20.0))],
                                     coal_price=[10.0, 10.0, 100.0, 100.0]))
@@ -571,8 +511,6 @@ def test_split_period_chain_period_cap(tmp_path):
     20 CUR.  Results over the 4 h: other operational 80 · 2190 = 0.1752 M, commodity 20 · 2190 = 0.0438 M, CO2 fee
     20 · 2190 = 0.0438 M; the fee table 1 t · 2190 = 2190 t/a and 43 800 CUR/a.  (Before: each solve weighed its
     2 h as the period, 4380: objectives 219 000 / 438 000, other operational 0.3504, the fee table 4380 t/a.)"""
-    from tests.engine._unit_db import write_run_outputs
-
     spec = _chain_split_period(_spec(caps=[("co2_max_annual", b64(2190.0)),
                                            ("fee_above_co2_max_annual", b64(20.0))],
                                      coal_price=[10.0, 10.0, 100.0, 100.0]))
@@ -602,8 +540,6 @@ def test_split_period_chain_cumulative_cap(tmp_path, monkeypatch):
     s1: horizon reached 2/4, budget 1095; coal in both hours, 2 t represented 2 · 2190 = 4380: 50 as in the period
     case.  s2: budget 2190 − 4380 = −2190, clean: 80 + 20 = 100.  Settled excess 4380 − 2190 = 2190 represented t,
     43 800 CUR, on p1; the cost line ``CO2 fee`` 0.0438 M.  (Before: s1's 2 t weighed 4380 each, the excess 6570.)"""
-    from tests.engine._unit_db import write_run_outputs
-
     spec = _chain_split_period(_spec(caps=[("co2_max_cumulative", b64(2190.0)),
                                            ("fee_above_co2_max_cumulative", b64(20.0))],
                                      coal_price=[10.0, 10.0, 100.0, 100.0]))
