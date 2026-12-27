@@ -8,7 +8,8 @@
   display.
 - **Databases come from JSON** in `tmp_path`: `make_db` (a fixture plus a few rows) or `new_db` (a model of the test's
   own).  Pack values, find chains, compare LPs and read back with the shared helpers (`docs/dev/testing.md` "Small
-  databases"), never with a copy (guarded).  Data and hand values stay in the test.  Never read a
+  databases"), never with a copy (guarded).  Data and hand values stay in the test.  A shared run (`RunCache`,
+  `scenario_run`) writes result files only with `results=True`.  Never read a
   template `.sqlite` in place: it lags the schema, and concurrent xdist opens of one SQLite file can hang a Windows
   shard.  If one must be read, open it read-only or from a `tmp_path` copy (`tests/test_invariant_guards.py`).
   Open a mapping with `open_database_mapping`, never `with DatabaseMapping(...)`: that block leaves the engine's
@@ -38,5 +39,5 @@
 - **Folders** are named by what is tested (`tests/model/`, `tests/engine/<area>/`), never by implementation layer;
   avoid a basename that already exists elsewhere under `tests/` (collection clash).
 - **Flakes:** check across separate processes (a loop of single pytest runs), since hash order differs per process.
-- A new test module gets a `tests/ci_durations.json` entry (its seconds; `tools/ci_durations.py` rebuilds the file
-  from CI logs) so the CI shards stay balanced.
+- **`tests/ci_durations.json`** (the seconds that balance the CI shards) is written by `tools/ci_durations.py` from CI
+  runs, never by hand: a new module needs no entry, a deleted module loses its line (`test_ci_shard.py`).
