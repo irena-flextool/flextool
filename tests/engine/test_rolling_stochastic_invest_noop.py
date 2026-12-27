@@ -69,9 +69,9 @@ pytestmark = [pytest.mark.solver]
 SCENARIO = "1_week_rolling_wind"
 FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
-# 168-step horizon, rolling_solve_jump = 24 → 7 rolls (see
-# tests/engine/test_rolling_stochastic_na.py docstring).
-EXPECTED_ROLLS = 7
+# rolling_duration 72 h, rolling_solve_jump = 24 → 3 rolls: from t0001 and t0025, which look ahead to t0072, and from
+# t0049, which is its jump only.
+EXPECTED_ROLLS = 3
 
 
 def _build_invest_spec(method: str | None = None, realization: str = "within_solve",
@@ -127,6 +127,7 @@ def _build_invest_spec(method: str | None = None, realization: str = "within_sol
          "invest"],
         ["solve", "1week_rolling", "dispatch_realization_method",
          b64(realization, "str"), "invest"],
+        ["solve", "1week_rolling", "rolling_duration", b64(72.0, "float"), "invest"],
     ])
     if method is not None:
         src["parameter_values"].append(["solve", "1week_rolling", "invest_solve_branching_method",
@@ -235,7 +236,7 @@ def _invest_warnings(result: dict) -> list[str]:
             if "1week_rolling" in w and "investment is NOT built in a flat rolling_window solve" in w]
 
 
-def test_within_solve_with_invest_periods_runs_without_margin(tmp_path_factory, test_solver_config_dir):
+def test_within_solve_with_invest_periods_runs_without_margin(rolling_invest_result, tmp_path_factory, test_solver_config_dir):
     """``within_solve``: roll 0 is t0001-t0096 with jump 24, so its jump ends at t0024 inside ``period1``
     (t0001-t0168), and the label ``period1`` dispatches t0001-t0024 while ``period1`` is in ``invest_periods``.  A
     roll builds no investment, so it builds no capacity margin: with the group ``cm_g`` (absolute margin 1e5 MW,
@@ -243,12 +244,11 @@ def test_within_solve_with_invest_periods_runs_without_margin(tmp_path_factory, 
     equals the run without ``cm_g``, and the rolling-invest warning names the solve once."""
     from tests.engine._unit_db import build, cstr_over
 
-    runs = {}
-    for margin in (True, False):
-        work = tmp_path_factory.mktemp(f"rolling_within_invest_{margin}")
-        url = _db_url(_build_invest_spec(realization="within_solve", margin=margin), work)
-        runs[margin] = _run_collecting(url, work / "w", test_solver_config_dir)
-        assert runs[margin]["error"] is None, runs[margin]["error"]
+    work = tmp_path_factory.mktemp("rolling_within_invest_margin")
+    runs = {True: _run_collecting(_db_url(_build_invest_spec(margin=True), work), work / "w", test_solver_config_dir),
+            False: rolling_invest_result}
+    for run in runs.values():
+        assert run["error"] is None, run["error"]
     with_cm, without_cm = runs[True]["steps"], runs[False]["steps"]
     assert len(with_cm) == EXPECTED_ROLLS and list(with_cm) == list(without_cm)
     for name, s in with_cm.items():
@@ -279,9 +279,9 @@ def test_rolling_invest_all_rolls_optimal(rolling_invest_result):
 def test_rolling_invest_w3_guards_inert(rolling_invest_result):
     """(2) W3 per-roll stochastic guards are CORRECT and inert.
 
-    Each of the first 6 rolls looks ahead from the end of its jump with the forecasts made there (forecasts are
-    made at every roll start, t0001, t0025, ..., t0145), so each has a genuinely stochastic ``flex_data`` with
-    non-empty synthetic branch tokens; the last roll (t0145-t0168) is its jump only, on the realized data.  The
+    Each of the first 2 rolls looks ahead from the end of its jump with the forecasts made there (forecasts are
+    made at every roll start, t0001, t0025, ...), so each has a genuinely stochastic ``flex_data`` with
+    non-empty synthetic branch tokens; the last roll (t0049-t0072) is its jump only, on the realized data.  The
     whole run raised no ``FlexToolConfigError``: the W3 activation neither misfires nor crashes under investment
     intent.
     """

@@ -20,6 +20,7 @@ import pytest
 
 from tests.engine import _solve_copy_models as scm
 from tests.engine._lp_rows import lp_snapshot
+from tests.engine._unit_db import fullyear_first_periods
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -41,15 +42,18 @@ def _stochastic(index: str | None):
 
 
 def _rolling(index: str | None):
-    """``tests.json`` / fullYear_roll (rolling dispatch over four periods) with years_represented 2 / 3 / 4 / 5 and
-    rolls of 48 h every 36 h (two rolls per period)."""
+    """``tests.json`` / fullYear_roll (rolling dispatch) over two of its periods with years_represented 2 / 3, a roll per
+    period (72 h) that looks 12 h ahead: the first holds steps of both."""
     lps = lp_snapshot()
-    years = [("p2020", 2.0), ("p2025", 3.0), ("p2030", 4.0), ("p2035", 5.0)]
-    return lps._overlay(json.loads(TESTS_JSON.read_text(encoding="utf-8")), name="years_ix", base="fullYear_roll", values=[
+    years = [("p2020", 2.0), ("p2025", 3.0)]
+    data = lps._overlay(json.loads(TESTS_JSON.read_text(encoding="utf-8")), name="years_ix", base="fullYear_roll", values=[
         ["solve", "dispatch_fullYear_roll", "years_represented",
          scm.pmap(years, **({} if index is None else {"index_name": index}))],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 48.0],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 36.0]])
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 84.0],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 72.0]])
+    data["parameter_values"] += [[*row, "years_ix"] for row in fullyear_first_periods(2, ("dispatch_fullYear_roll",))
+                                 if row[2] != "years_represented"]
+    return data
 
 
 def _run(tmp_path_factory, data: dict, scenario: str, stem: str):
@@ -57,21 +61,33 @@ def _run(tmp_path_factory, data: dict, scenario: str, stem: str):
     return scm.run_capturing(scm.build_db(scm.write_spec(data, folder), folder), scenario, folder)
 
 
-@pytest.mark.parametrize("build, scenario", [
-    pytest.param(_model_a, "base", id="single"),
-    pytest.param(_rolling, "years_ix", id="rolling"),
-    pytest.param(_stochastic, "years_ix", id="stochastic"),
+@pytest.fixture(scope="module")
+def unnamed(tmp_path_factory):
+    """``unnamed(build, scenario)``: the LPs and the steps of the model whose map has no index name, solved once."""
+    done = {}
+
+    def get(build, scenario: str):
+        if build not in done:
+            done[build] = _run(tmp_path_factory, build(None), scenario, "x")
+        return done[build]
+    return get
+
+
+@pytest.mark.parametrize("build, scenario, solves", [
+    pytest.param(_model_a, "base", 1, id="single"),
+    pytest.param(_rolling, "years_ix", 2, id="rolling"),
+    pytest.param(_stochastic, "years_ix", 1, id="stochastic"),
 ])
-def test_default_index_name_builds_the_period_index_lp(tmp_path_factory, build, scenario):
-    unnamed, unnamed_steps = _run(tmp_path_factory, build(None), scenario, "x")
+def test_default_index_name_builds_the_period_index_lp(tmp_path_factory, unnamed, build, scenario, solves):
+    lps, steps = unnamed(build, scenario)
     named, named_steps = _run(tmp_path_factory, build("period"), scenario, "period")
-    assert not scm.lp_differences(unnamed, named)
-    assert [s.obj for s in unnamed_steps.values()] == pytest.approx([s.obj for s in named_steps.values()],
-                                                                       rel=1e-9)
+    assert len(lps) == solves
+    assert not scm.lp_differences(lps, named)
+    assert [s.obj for s in steps.values()] == pytest.approx([s.obj for s in named_steps.values()], rel=1e-9)
 
 
-def test_single_solve_investment_counts_the_years_represented(tmp_path_factory):
-    built, steps = _run(tmp_path_factory, _model_a(None), "base", "coef")
+def test_single_solve_investment_counts_the_years_represented(unnamed):
+    built, steps = unnamed(_model_a, "base")
     (_solve, mps, _offset), = built
     assert scm.objective_coefficient(mps, "v_invest_p[gen,p1]") == pytest.approx(764.215116, rel=1e-8)
     assert scm.objective_coefficient(mps, "v_invest_p[gen,p2]") == pytest.approx(382.107558, rel=1e-8)
