@@ -29,7 +29,6 @@ from tests.engine._unit_db import (
 
 REPO = Path(__file__).resolve().parents[2]
 PIN = "storage_state_start_binding_cyclic_period"
-BARE = "storage_state_start_binding"
 WIND_BATTERY = ["init", "west", "wind", "battery"]
 NESTED = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "battery", "battery_invest",
           "invest_solveSequence_5weeks", "invest_allYears_5weeks", "fullYear", "dispatch_fullYear_roll",
@@ -53,11 +52,6 @@ def _shared(tmp_path_factory, *, alt: str, base_chain: list[str], values: list) 
     for step in steps.values():
         assert step.solution is not None, "solve produced no solution"
     return steps
-
-
-def _bare(pb, node: str) -> dict:
-    """Rows of the exact family storage_state_start_binding (row_terms is a prefix match)."""
-    return {k: v for k, v in row_terms(pb, BARE, f"{node},").items() if k.startswith(f"{BARE}[")}
 
 
 def _lag_of_first(fd, node: str, col: str = "t_previous_within_timeset") -> set[tuple[str, str]]:
@@ -94,7 +88,6 @@ def test_timeblock_fix_start_pins_the_state_the_first_step_starts_from(tmp_path_
     assert _lag_of_first(fd, "battery") == {("p2020", "t0048")}
     pb = build(fd)
     assert set(row_terms(pb, PIN, "battery,")) == {f"{PIN}[battery,p2020,t0048]"}
-    assert not _bare(pb, "battery")
     lo, hi = row_bounds(pb, PIN, "battery,")[f"{PIN}[battery,p2020,t0048]"]
     su = float(utf8(fd.p_state_unitsize.frame).filter(pl.col("n") == "battery")["value"][0])
     assert lo == pytest.approx(0.1 * 50.0 / su) and hi == pytest.approx(lo)
@@ -120,10 +113,9 @@ def test_timeblock_fix_start_rolling_pins_the_end_of_the_rolls_timeblock_part(tm
     assert _lag_of_first(fd0, "battery") == {("p2020", "t0036")}
     pb0 = build(fd0)
     assert set(row_terms(pb0, PIN, "battery,")) == {f"{PIN}[battery,p2020,t0036]"}
-    assert not _bare(pb0, "battery")
     for step in steps[1:3]:
         pb = build(step.flex_data)
-        assert not row_terms(pb, PIN, "battery,") and not _bare(pb, "battery")
+        assert not row_terms(pb, PIN, "battery,")
 
 
 def _stochastic_db(tmp_path_factory, alt: str, values: list) -> tuple[str, str]:
@@ -174,7 +166,6 @@ def test_timeblock_fix_start_yields_to_a_nested_fix_at_the_wrap_target(tmp_path_
     assert set(row_terms(pb, "node_balance_fix_quantity_eq_lower", "battery,")) == {
         "node_balance_fix_quantity_eq_lower[battery,p2020,t0036]"}
     assert not row_terms(pb, PIN, "battery,")
-    assert not _bare(pb, "battery")
     # The storage solve itself (no nested fix above it) keeps its start pin at its own wrap target.
     fd_storage = steps["storage_fullYear_6h"].flex_data
     assert set(row_terms(build(fd_storage), PIN, "battery,")) == {
@@ -256,7 +247,7 @@ def test_sequence_forward_carries_realized_state(tmp_path_factory):
     assert lo == pytest.approx(-0.1 * 50.0)
     for prev, step in zip(steps, steps[1:]):
         _assert_continues(step, prev)
-        assert not _bare(build(step.flex_data), "battery")
+        assert not row_terms(build(step.flex_data), PIN, "battery,")
 
 
 def test_sequence_cyclic_no_repin(tmp_path_factory):
@@ -270,7 +261,7 @@ def test_sequence_cyclic_no_repin(tmp_path_factory):
         fd = step.flex_data
         assert _carry(fd) is not None
         pb = build(fd)
-        assert not row_terms(pb, PIN, "battery,") and not _bare(pb, "battery")
+        assert not row_terms(pb, PIN, "battery,")
         terms, (lo, hi), _ = _first_row(step)
         assert lo == pytest.approx(0.0, abs=1e-12) and hi == pytest.approx(0.0, abs=1e-12)
 
@@ -314,7 +305,7 @@ def test_nested_child_under_later_parent_roll_carries(nested_rolling_parent):
     assert names[s1 + 1] == "dispatch_fullYear_roll_roll_4" and names[s1 - 1] == "dispatch_fullYear_roll_roll_3"
     assert _first_row(child)[2] == ("p2020", "t0025")
     _assert_continues(child, prev)
-    assert not _bare(build(child.flex_data), "battery")
+    assert not row_terms(build(child.flex_data), PIN, "battery,")
 
 
 def test_nested_first_roll_keeps_fix_start(nested_rolling_parent):
@@ -476,12 +467,12 @@ def test_representative_period_node_continues_its_chain_from_the_carry(tmp_path_
     pb = build(fd)
     first = build(steps[0].flex_data)
     assert row_terms(first, "rp_inter_period_start_fix", "battery,"), "the first rp solve pins its chain start"
-    assert not _bare(first, "battery")
+    assert not row_terms(first, PIN, "battery,")
     assert not row_terms(pb, "rp_inter_period_start_fix", "battery,")
     assert not row_terms(pb, "rp_inter_period_end_match", "battery,")
     bounds = row_bounds(pb, "rp_inter_period_start_carry", "battery,")
     assert bounds and all(lo == pytest.approx(carry) and hi == pytest.approx(carry) for lo, hi in bounds.values())
-    assert not _bare(pb, "battery") and not row_terms(pb, PIN, "battery,")
+    assert not row_terms(pb, PIN, "battery,")
     rows, bounds = row_terms(pb, "nodeBalance_eq", "battery,"), row_bounds(pb, "nodeBalance_eq", "battery,")
     firsts = utf8(fd.rp_block_first).select("d", "t").unique().rows()
     assert firsts
@@ -667,7 +658,7 @@ def test_fix_end_pins_the_last_step(tmp_path_factory):
     assert set(rows) == {f"{END}[battery,p2020,t0048]"}
     su = _su(fd)
     assert rows[f"{END}[battery,p2020,t0048]"] == (pytest.approx(0.3 * 50.0 / su), pytest.approx(0.3 * 50.0 / su))
-    assert not _bare(pb, "battery") and not row_terms(pb, PIN, "battery,")
+    assert not row_terms(pb, PIN, "battery,")
     assert _state_mwh(step, "battery")["t0048"] == pytest.approx(15.0, abs=1e-6)
 
 
@@ -1058,7 +1049,7 @@ def test_fix_start_end_cyclic_chains_forward(a_storage_per_binding_method, metho
     else:
         assert node in utf8(fd.storage_bind_forward_only)["n"].to_list()
     pb = build(fd)
-    assert not row_terms(pb, PIN, f"{node},") and not _bare(pb, node)
+    assert not row_terms(pb, PIN, f"{node},")
     su = _su(fd, node)
     last = _last_steps(fd, node)
     assert last == {("p2025", "t0040")}

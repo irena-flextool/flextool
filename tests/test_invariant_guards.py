@@ -28,12 +28,17 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * Names that data version 90 replaced (``co2_max_period`` is ``co2_max_annual``, ...): every run upgrades its database
   first, so an old name in the engine, a plot setting, a document or a fixture matches nothing.  It lives in the steps
   that wrote it, in the step that renames it and its tests, and in the inputs of an older data version.
+* Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
+  upgrade that starts at the current version, a comparison with the newest version number, a skip where a file of the
+  repository is missing, and an absent constraint under a name that no constraint of the model has.
 * pandas in ``flextool/plot_outputs/``: the package plots from polars tables (``long_table``), and the pandas results of
   a run come in through one adapter, ``process_outputs/_plot_frames.py``.
 """
 from __future__ import annotations
 
 import ast
+import fnmatch
+import functools
 import json
 import re
 import subprocess
@@ -240,6 +245,221 @@ def test_the_modules_that_may_copy_a_shared_helper_still_do():
     stale = [(module, helper) for pattern, helper, allowed in SHARED_TEST_HELPERS for module in allowed
              if not any(rel.startswith(module) and pattern.search(text) for rel, text in sources.items())]
     assert not stale, stale
+
+
+def _call_name(node: ast.AST) -> str:
+    func = node.func if isinstance(node, ast.Call) else None
+    return func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+
+
+def _assigned(body: ast.AST, *, deep: bool) -> dict[str, ast.expr]:
+    """``{name: value}`` of the plain assignments ``name = value`` in *body* (with *deep* at any depth); for a loop
+    ``for name in (…)`` all its values."""
+    out = {}
+    for n in ast.walk(body) if deep else body.body:
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            out[n.targets[0].id] = n.value
+        elif isinstance(n, ast.For) and isinstance(n.target, ast.Name) and isinstance(n.iter, ast.Tuple):
+            out[n.target.id] = n.iter
+    return out
+
+
+def _written_out(node: ast.AST, names: dict[str, ast.expr], depth: int = 3) -> str:
+    """The source of *node*, with the source of the values of its names (*names*) after it."""
+    text = ast.unparse(node)
+    if depth:
+        used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        text += "".join(f" {_written_out(names[u], names, depth - 1)}" for u in sorted(used & names.keys()))
+    return text
+
+
+#: A question to the system about a file.  The open files of the process (``/proc``) are no file of the repository.
+_FILE_IS_THERE = re.compile(r"(?<!\w)(?:exists|is_file|is_dir|isfile|isdir)\(")
+#: A test module of one upgrade step.
+_UPGRADE_TEST = re.compile(r"/test_v\d+_\w+\.py$")
+
+
+def _starts_at_the_current_version(rel: str, tree: ast.Module) -> list[str]:
+    """In the test module of an upgrade step: a database of ``new_db``, or a committed fixture, that is upgraded."""
+    if not _UPGRADE_TEST.search(rel):
+        return []
+    top, out = _assigned(tree, deep=False), []
+    for function in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        names = top | _assigned(function, deep=True)
+        calls = sorted((n for n in ast.walk(function) if isinstance(n, ast.Call)), key=lambda n: (n.lineno, n.col_offset))
+        built = [n for n in calls if _call_name(n) == "new_db" or _call_name(n) == "json_to_db" and n.args
+                 and re.search(r"\bfixtures\b", _written_out(n.args[0], names))
+                 and "tmp_path" not in ast.unparse(n.args[0])]
+        if built and any(_call_name(n) == "migrate_database" and n.lineno >= built[0].lineno for n in calls):
+            out.append(f"{rel}:{built[0].lineno}: a database at the current version is upgraded, so no step runs; start "
+                       "below the step (tests.update_flextool._rerun.at_version) and assert that version first")
+    return out
+
+
+def _skips_for_a_missing_file(rel: str, tree: ast.Module) -> list[str]:
+    """A skip that depends on a file, or that names a fixture as its reason."""
+    top, out = _assigned(tree, deep=False), []
+    nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.If, ast.Call))]
+    skips = [n.lineno for n in nodes if _call_name(n) == "skip"]
+    for node in nodes:
+        if isinstance(node, ast.If) and any(node.body[0].lineno <= line <= node.body[-1].end_lineno for line in skips):
+            asked = _written_out(node.test, top)
+        elif _call_name(node) == "skipif" and node.args:
+            asked = _written_out(node.args[0], top)
+        elif _call_name(node) == "skip" and node.args and "fixture" in ast.unparse(node.args[0]).lower():
+            asked = "exists("
+        else:
+            continue
+        if _FILE_IS_THERE.search(asked) and "/proc/" not in asked:
+            out.append(f"{rel}:{node.lineno}: a missing committed file fails the test, it does not skip it")
+    return out
+
+
+def _names_in(node: ast.expr, names: dict[str, ast.expr]) -> list[str]:
+    """The texts that *node* stands for: a literal, a name assigned one, or a tuple of them.  The parts of an f-string
+    that are filled in are ``*``."""
+    if isinstance(node, ast.Tuple):
+        return [text for part in node.elts for text in _names_in(part, names)]
+    if isinstance(node, ast.Name) and isinstance(names.get(node.id), (ast.Constant, ast.Tuple)):
+        return _names_in(names[node.id], {})
+    if isinstance(node, ast.JoinedStr):
+        return ["".join(part.value if isinstance(part, ast.Constant) else "*" for part in node.values)]
+    return [node.value] if isinstance(node, ast.Constant) and isinstance(node.value, str) else []
+
+
+def _said_to_be_empty(node: ast.AST) -> ast.expr | None:
+    """What ``not x``, ``x == []`` (``{}``, ``set()``, ``0``) or ``x is None`` says that is empty."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return node.operand
+    if isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.Eq, ast.Is)) \
+            and ast.unparse(node.comparators[0]) in ("[]", "{}", "set()", "0", "None"):
+        return node.left
+    return None
+
+
+#: The calls that read the rows of an LP by the name of the constraint, their second argument.
+_ROW_READERS = frozenset({"row_terms", "row_bounds", "cstr_over", "assert_cstr_absent", "_rows"})
+
+
+def _absent_constraints(tree: ast.Module) -> list[tuple[int, str]]:
+    """``(line, name)`` of the constraints that an assert says an LP does not have; ``name*`` for a beginning,
+    ``*name*`` for a part (not of a row's name, which holds the names of the entities too).  Seen are the names of the
+    LP (``cstr_names()``, ``row_names``) and the calls that take the LP and a name (``row_terms(pb, "maxFlow")``,
+    ``pb.cstrs_named("maxFlow")``)."""
+    top, out = _assigned(tree, deep=False), []
+    for function in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        tests = [n.test if isinstance(n, ast.Assert) else ast.UnaryOp(ast.Not(), n, lineno=n.lineno) for n in ast.walk(function)
+                 if isinstance(n, ast.Assert) or _call_name(n) == "assert_cstr_absent"]
+        names = top | _assigned(function, deep=True) if tests else {}
+
+        def of_the_lp(node: ast.AST) -> bool:
+            return re.search(r"\bcstr_names\(|\.row_names\b", _written_out(node, names)) is not None
+
+        for test in tests:
+            lp, constraints = of_the_lp(test), "cstr_names(" in _written_out(test, names)
+            for node in ast.walk(test):
+                if isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.NotIn):
+                    if of_the_lp(node.comparators[0]):
+                        out += [(test.lineno, text) for text in _names_in(node.left, names)]
+                    elif constraints:       # one name of them: "x" not in n for n in …
+                        out += [(test.lineno, f"*{text}*") for text in _names_in(node.left, names)]
+                empty = _said_to_be_empty(node)
+                for part in ast.walk(empty) if empty is not None else ():
+                    if isinstance(part, ast.Compare) and isinstance(part.ops[0], ast.In) and constraints:
+                        out += [(test.lineno, f"*{text}*") for text in _names_in(part.left, names)]
+                    if not isinstance(part, ast.Call) or not part.args:
+                        continue
+                    if _call_name(part) == "startswith" and lp:
+                        out += [(test.lineno, f"{text}*") for text in _names_in(part.args[0], names)]
+                    elif _call_name(part) in ("cstrs_named", "cstr_row_count"):
+                        out += [(test.lineno, text) for text in _names_in(part.args[0], names)]
+                    elif len(part.args) > 1 and _call_name(part) in _ROW_READERS \
+                            and re.match(r"(pb|lp)\w*$|build\(", ast.unparse(part.args[0])):
+                        out += [(test.lineno, text) for text in _names_in(part.args[1], names)]
+    return sorted(set(out))
+
+
+def _names_no_constraint(rel: str, tree: ast.Module, constraints: frozenset[str]) -> list[str]:
+    """An absent constraint whose name (without ``[index]``) no equation header of the model has."""
+    return [f"{rel}:{line}: no constraint of the model is called {name!r} (the EQ. headers), so it is always absent"
+            for line, name in _absent_constraints(tree)
+            if not any(fnmatch.fnmatchcase(c, re.sub(r"\[.*", "", name)) for c in constraints)]
+
+
+@functools.cache
+def _constraint_names() -> frozenset[str]:
+    from flextool.docs_build.formulation import all_headers
+
+    return frozenset(name for header in all_headers() if header.kind == "EQ" for name in header.names)
+
+
+_NEWEST_VERSION_COMPARED = re.compile(r"\bFLEXTOOL_DB_VERSION\s*[<>]|[<>]=?\s*(?:\w+\.)*FLEXTOOL_DB_VERSION\b")
+
+
+def _cannot_fail(rel: str, text: str) -> list[str]:
+    """``path:line: why`` of the tests in the module *text* that cannot fail, or not when they should."""
+    out = [f"{rel}:{text.count(chr(10), 0, m.start()) + 1}: the newest data version only grows; assert the version of "
+           "the database, or what the step does" for m in _NEWEST_VERSION_COMPARED.finditer(text)]
+    absent = re.search(r"cstr|\brow_(?:names|terms|bounds)\b", text)
+    skips = re.search(r"\bskip(?:if)?\(", text)
+    if absent or skips or _UPGRADE_TEST.search(rel):
+        tree = ast.parse(text)
+        out += _starts_at_the_current_version(rel, tree)
+        out += _skips_for_a_missing_file(rel, tree) if skips else []
+        out += _names_no_constraint(rel, tree, _constraint_names()) if absent else []
+    return out
+
+
+def test_no_test_is_written_so_that_it_cannot_fail():
+    found = [hit for rel, text in _sources("tests").items() if rel != "tests/test_invariant_guards.py"
+             for hit in _cannot_fail(rel, text)]
+    assert not found, "tests/CLAUDE.md, 'A test must be able to fail':\n" + "\n".join(found)
+
+
+_UPGRADES = "tests/update_flextool/test_v91_new.py"
+
+
+@pytest.mark.parametrize(("rel", "text"), [
+    (_UPGRADES, 'FIX = Path(__file__).parents[1] / "fixtures"\ndef test_a(tmp_path):\n    url = json_to_db(FIX / "tests.json", '
+                'tmp_path / "a.sqlite")\n    with open_database_mapping(url) as db:\n        add(db)\n    migrate_database(url)\n'),
+    (_UPGRADES, "def test_a(tmp_path):\n    url = new_db(tmp_path / 'a.sqlite')\n    add(url)\n    migrate_database(url)\n"),
+    ("tests/test_new.py", "def test_a():\n    assert int(FLEXTOOL_DB_VERSION) == 90 or FLEXTOOL_DB_VERSION >= 90\n"),
+    ("tests/test_new.py", "def test_a():\n    assert 90 <= FLEXTOOL_DB_VERSION\n"),
+    ("tests/test_new.py", 'FIX = ROOT / "tests" / "fixtures" / "a.json"\ndef test_a():\n    if not FIX.exists():\n'
+                          '        pytest.skip("no data")\n'),
+    ("tests/test_new.py", 'pytestmark = pytest.mark.skipif(not (ROOT / "a.json").is_file(), reason="no data")\n'),
+    ("tests/test_new.py", 'def test_a(db):\n    if not values(db):\n        pytest.skip("not in the fixture")\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert "ramp_load" not in pb.cstr_names()\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    names = set(pb.cstr_names())\n'
+                          '    assert not any(n.startswith("ramp_load") for n in names)\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert all("ramp_load" not in n for n in pb.cstr_names())\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert not row_terms(pb, "maxFlows", "coal,")\n'),
+    ("tests/test_new.py", 'OLD = "maxFlows"\ndef test_a(step):\n    assert row_terms(build(step.flex_data), OLD) == {}\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    for fam in ("maxFlow", "maxFlows"):\n        assert not row_terms(pb, fam)\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert pb.cstr_row_count("maxFlows") == 0\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert_cstr_absent(pb, "maxFlows")\n'),
+], ids=["fixture_upgraded", "new_db_upgraded", "newest_version", "newest_version_right", "skip_file", "skipif_file",
+        "skip_fixture", "not_in", "startswith", "all_not_in", "row_terms", "row_terms_constant", "row_terms_loop",
+        "row_count", "helper"])
+def test_a_test_that_cannot_fail_is_found(rel, text):
+    assert len(_cannot_fail(rel, text)) == 1
+
+
+@pytest.mark.parametrize(("rel", "text"), [
+    (_UPGRADES, 'def test_a(tmp_path):\n    url = json_to_db(tmp_path / "old.json", tmp_path / "a.sqlite")\n    migrate_database(url)\n'),
+    (_UPGRADES, "def test_a(tmp_path):\n    url = at_version(tmp_path, 90)\n    migrate_database(url)\n    new_db(tmp_path / 'b')\n"),
+    ("tests/test_new.py", "def test_a(url):\n    assert version_of(url) == FLEXTOOL_DB_VERSION\n"),
+    ("tests/test_new.py", 'pytestmark = pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="Linux")\n'),
+    ("tests/test_new.py", 'def test_a():\n    if sys.platform == "win32":\n        pytest.skip("no links")\n'),
+    ("tests/test_new.py", 'def test_a(pb, kind):\n    assert not row_terms(pb, "maxFlow", "coal,")\n'
+                          '    assert "maxFlow[coal,west,p1,t1]" not in pb.canonicalise().row_names\n'
+                          '    assert not row_terms(pb, f"online_fix_eq_{kind}")\n'
+                          '    assert not any(n.startswith("maxFl") for n in pb.cstr_names())\n'
+                          '    assert not [r for r in pb.canonicalise().row_names if "coal" in r]\n'),
+    ("tests/test_new.py", 'def test_a(db):\n    assert "ramp_load" not in names_of(db)\n    cstr_names = 0\n'),
+], ids=["older_data", "older_version", "stamped", "proc", "system", "real_names", "other_names"])
+def test_a_test_that_can_fail_is_not_refused(rel, text):
+    assert not _cannot_fail(rel, text)
 
 
 def test_emit_renders_value_columns_without_a_cast():

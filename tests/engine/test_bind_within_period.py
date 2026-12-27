@@ -118,7 +118,6 @@ def test_fix_start_pins_the_wrap_step_and_no_reference_end_pin(two_period):
     _, pb, _ = two_period
     cyc = row_terms(pb, "storage_state_start_binding_cyclic_period", "battery,")
     assert set(cyc) == {"storage_state_start_binding_cyclic_period[battery,p2020,t0040]"}
-    assert not row_terms(pb, "storage_state_start_binding", "battery,")
     assert not row_terms(pb, "storage_state_solve_horizon_reference_value", "battery,")
 
 

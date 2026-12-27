@@ -15,8 +15,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_JSON = REPO_ROOT / ".spinetoolbox" / "project.json"
 
-pytestmark = pytest.mark.skipif(not PROJECT_JSON.is_file(), reason="no .spinetoolbox/ (sdist)")
-
 
 def _tool_specs() -> list[Path]:
     project = json.loads(PROJECT_JSON.read_text(encoding="utf-8"))
@@ -29,7 +27,7 @@ def test_project_lists_tool_specifications() -> None:
     assert {"flextool3.json", "process_outputs.json", "scenario_comparison.json"} <= names
 
 
-@pytest.mark.parametrize("spec_path", _tool_specs() if PROJECT_JSON.is_file() else [], ids=lambda p: p.name)
+@pytest.mark.parametrize("spec_path", _tool_specs(), ids=lambda p: p.name)
 def test_every_include_exists(spec_path: Path) -> None:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     main_dir = (spec_path.parent / spec.get("includes_main_path", ".")).resolve()

@@ -160,8 +160,7 @@ def test_rolling_blocks_open_start(tmp_path_factory, loss) -> None:
     assert sum(_state_cols(row_terms(pb0, "nodeBalanceBlock_eq", "battery,")[row]).values()) == pytest.approx(
         -h_b * SU, abs=1e-9)
     assert row_bounds(pb0, "nodeBalanceBlock_eq", "battery,")[row] == (0.0, 0.0)
-    for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-        assert row_terms(pb0, fam, "battery,") == {}
+    assert row_terms(pb0, "storage_state_start_binding_cyclic_period", "battery,") == {}
     pb1 = build(rolls[1].flex_data)
     carry = _carry_mwh(rolls[1].flex_data)
     assert carry == pytest.approx(_states_mwh(rolls[0])[("p2020", "t0024")], abs=1e-9)
@@ -182,8 +181,7 @@ def test_rolling_blocks_fix_start(tmp_path_factory) -> None:
     pb0 = build(rolls[0].flex_data)
     assert row_bounds(pb0, "nodeBalanceBlock_eq", "battery,")["nodeBalanceBlock_eq[battery,p2020,t0001]"] == (
         pytest.approx(-5.0), pytest.approx(-5.0))
-    for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-        assert row_terms(pb0, fam, "battery,") == {}
+    assert row_terms(pb0, "storage_state_start_binding_cyclic_period", "battery,") == {}
     for step in rolls:
         for v in _states_mwh(step).values():
             assert v == pytest.approx(5.0, abs=1e-9)
@@ -191,8 +189,7 @@ def test_rolling_blocks_fix_start(tmp_path_factory) -> None:
     for step in rolls[1:]:
         assert _carry_mwh(step.flex_data) == pytest.approx(5.0, abs=1e-9)
         pb = build(step.flex_data)
-        for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-            assert row_terms(pb, fam, "battery,") == {}
+        assert row_terms(pb, "storage_state_start_binding_cyclic_period", "battery,") == {}
 
 
 def test_rolling_blocks_reference_value(tmp_path_factory) -> None:
@@ -257,8 +254,7 @@ def test_rolling_whole_period_loops(tmp_path_factory, caplog) -> None:
     assert row_bounds(pb1, "nodeBalanceBlock_eq", "battery,")["nodeBalanceBlock_eq[battery,p2025,t0001]"] == (0.0, 0.0)
     assert row_terms(pb1, "storage_state_solve_horizon_reference_value", "battery,") == {}
     # Looping and carried (a state was realised before roll 1): neither the carry nor a fix_start pin.
-    for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-        assert row_terms(pb1, fam, "battery,") == {}
+    assert row_terms(pb1, "storage_state_start_binding_cyclic_period", "battery,") == {}
     assert not [r for r in caplog.records if "whole number of periods" in r.getMessage()]
 
 
@@ -465,7 +461,6 @@ def test_block_state_is_end_of_block(tmp_path_factory) -> None:
         for t in ts:
             assert got[t] == pytest.approx(want, abs=1e-6), (b_first, t, got[t])
     pb = build(step.flex_data)
-    assert row_terms(pb, "storage_state_start_binding", "battery,") == {}
     pins = row_terms(pb, "storage_state_start_binding_cyclic_period", "battery,")
     assert set(pins) == {"storage_state_start_binding_cyclic_period[battery,p2020,t0040]"}, sorted(pins)
 

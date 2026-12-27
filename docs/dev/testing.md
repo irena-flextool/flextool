@@ -544,6 +544,12 @@ the tests; the folder still raises. `tests/_support/result_files.py` does it.
   belong in the per-commit gate; mark anything that builds and solves
   an LP with `solver`.  Which CI run a test is in: see "What CI runs,
   and when".
+- **It must be able to fail.** `tests/test_invariant_guards.py`
+  (`_cannot_fail`) refuses four forms that never do: an upgrade test that
+  starts at the current data version, a comparison with
+  `FLEXTOOL_DB_VERSION` by `>=`, a skip where a file of the repository is
+  missing, and an absent constraint whose name no `EQ.` header of the model
+  has (a typing error, or an old name).
 
 ## Recorded provider replies
 

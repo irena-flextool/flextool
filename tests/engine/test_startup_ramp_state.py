@@ -147,9 +147,8 @@ def test_startups_equal_online_increases(tmp_path_factory) -> None:
 
 
 def test_online_change_rows_replace_the_two_inequalities(tmp_path_factory) -> None:
-    """B2.  TWO_PERIODS + coal_plant linear online (min_load 0.2) + a ramp: no ``online__startup`` /
-    ``online__shutdown`` row exists anywhere; ``online_change_linear`` carries +online(now), -startup,
-    +shutdown and the (sign-flipped) predecessor term; ``maxStartup_linear`` is ``su - on <= 0`` (RHS 0, no
+    """B2.  TWO_PERIODS + coal_plant linear online (min_load 0.2) + a ramp: ``online_change_linear`` carries
+    +online(now), -startup, +shutdown and the (sign-flipped) predecessor term; ``maxStartup_linear`` is ``su - on <= 0`` (RHS 0, no
     invest/divest terms, unlike the old existing-count cap); ``maxShutdown_linear`` is
     ``sd + on - invest + divest <= existing`` but is ABSENT at p2025 t0025 (its predecessor, p2020 t0024, is in
     a different period)."""
@@ -162,9 +161,6 @@ def test_online_change_rows_replace_the_two_inequalities(tmp_path_factory) -> No
     from tests.engine._unit_db import build
 
     pb = build(step.flex_data)
-    m = pb.canonicalise()
-    assert not any(nm.startswith("online__startup") or nm.startswith("online__shutdown") for nm in m.row_names)
-
     oc = row_terms(pb, "online_change_linear")[f"online_change_linear[{PLANT},p2025,t0025]"]
     assert coef(oc, f"v_online_linear[{PLANT},p2025,t0025]") == pytest.approx(1.0)
     assert coef(oc, f"v_shutdown_linear[{PLANT},p2025,t0025]") == pytest.approx(1.0)

@@ -166,7 +166,7 @@ def test_fuel_tank_is_not_bought(tmp_path_factory):
     pb = build(step.flex_data)
     assert list(row_terms(pb, "rp_inter_period_start_fix")) == ["rp_inter_period_start_fix[s,p1,t0001]"]
     assert list(row_terms(pb, "rp_inter_period_end_match")) == ["rp_inter_period_end_match[s,p1,t0001,p1,t0003]"]
-    assert not row_terms(pb, "storage_state_start_binding")
+    assert not row_terms(pb, "storage_state_start_binding_cyclic_period")
 
 
 def test_fuel_tank_is_not_bought_without_representative_periods(tmp_path_factory):

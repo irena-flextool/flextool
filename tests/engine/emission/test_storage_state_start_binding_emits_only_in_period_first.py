@@ -6,7 +6,7 @@ Fixture: ``work_wind_battery`` (battery bind_within_timeblock + fix_start).  The
 timeblock), so the start state is pinned there:
 ``v_state[n, d, t_wrap] · unitsize  ==  state_start[n] · existing[n, d]``, in
 ``storage_state_start_binding_cyclic_period``, exactly once per ``(n, d, t_first)`` of ``nodeState_first_dt`` ∩
-``storage_fix_start``.  The plain ``storage_state_start_binding`` (representative-period nodes only) has no row.
+``storage_fix_start``.
 A regression that emitted the binding for every (d, t), or on the first step itself, fails here.
 """
 
@@ -43,7 +43,6 @@ def test_storage_state_start_binding_emits_only_in_period_first(scenario_run)-> 
 
     assert_cstr_row_count(pb, "storage_state_start_binding_cyclic_period", expected)
     assert_cstr_present(pb, "storage_state_start_binding_cyclic_period")
-    assert not [r for r in pb.cstrs_named("storage_state_start_binding") if r.name == "storage_state_start_binding"]
 
     # The rows sit on the wrap targets, with (n, d, t) columns (not collapsed to (n,) or (n, d)).
     recs = [r for r in pb.cstrs_named("storage_state_start_binding_cyclic_period")
