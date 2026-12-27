@@ -670,7 +670,7 @@ class RecursiveSolveBuilder:
             rolling = self._renamed_from.get(parent, parent)
             message = (
                 f"Solve '{solve}' is contained in the rolling solve '{rolling}' and is no rolling solve itself: it would "
-                f"run in more than one roll of '{rolling}', each time over all its time steps, and each run would replace "
+                f"run in more than one roll of '{rolling}', each time over whole periods, and each run would replace "
                 f"the results of the one before. Give '{solve}' solve_mode rolling_window (its rolls then follow the "
                 f"rolls of '{rolling}'), or give '{rolling}' solve_mode single_solve."
             )

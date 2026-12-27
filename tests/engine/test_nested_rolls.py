@@ -134,7 +134,7 @@ def test_a_look_ahead_ends_with_the_roll_above(tmp_path) -> None:
 
 
 _IN_ROLLS = ("Solve '{0}' is contained in the rolling solve '{1}' and is no rolling solve itself: it would run in more than "
-             "one roll of '{1}', each time over all its time steps, and each run would replace the results of the one before. "
+             "one roll of '{1}', each time over whole periods, and each run would replace the results of the one before. "
              "Give '{0}' solve_mode rolling_window (its rolls then follow the rolls of '{1}'), or give '{1}' solve_mode "
              "single_solve.")
 

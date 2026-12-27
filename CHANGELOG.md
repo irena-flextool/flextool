@@ -111,8 +111,8 @@ changes in the results, see the first two sections below.
 - **`rolling_duration` of a rolling storage solve also ends the dispatch solve in it.**  Before, the dispatch went on to the
   end of the last `rolling_solve_jump`, without a storage plan: with 30 h and a jump of 12 h it covered 36 h.
 - **A *single_solve* in a rolling solve with several rolls stops with an input error that says what works.**  It ran again in
-  each roll, over all its time steps, and usually the run ended without results.  The how-to on solve sequences says which
-  solve can contain which.
+  each roll, over whole periods, and usually the run ended without results.  The how-to on solve sequences says which solve
+  can contain which.
 - **A warning says when the results lack hours that a solve should realize** (W-0560), for example when a storage solve does
   not cover the time of the dispatch solve in it.
 - **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
