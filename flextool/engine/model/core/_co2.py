@@ -276,7 +276,7 @@ def _own_steps(d, periods: Iterable[str]) -> tuple[pl.DataFrame, set[str], set[s
         __d=pl.col("d").cast(pl.Utf8).replace(anchor), __t=pl.col("t").cast(pl.Utf8))
     if d.look_ahead_steps is None:
         return steps.select("d", "t"), set(steps["__d"]), set()
-    ahead = d.look_ahead_steps.select(__d="d", __t="t")
+    ahead = d.look_ahead_steps.select(__d=pl.col("d").cast(pl.Utf8), __t=pl.col("t").cast(pl.Utf8))
     own, others = (steps.join(ahead, on=["__d", "__t"], how=how) for how in ("anti", "semi"))
     return own.select("d", "t"), set(own["__d"]), set(others["__d"])
 
