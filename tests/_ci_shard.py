@@ -6,10 +6,11 @@ cell as N matrix jobs, each passing ``--shard K/N``.  The split:
 * is **module-atomic** — every test of a file lands in the same shard, so a
   module-scoped fixture is built once (the same reason the suite runs with
   ``--dist loadfile``; within a shard xdist still distributes by file);
-* is **time-balanced** — modules are weighted by their recorded CI worker
-  seconds (``tests/ci_durations.json``) and placed greedily, heaviest first,
-  into the currently lightest shard (LPT).  A module missing from the file
-  (a new one) weighs ``len(its selected tests) * DEFAULT_SECONDS_PER_TEST``;
+* is **time-balanced** — modules are weighted by the recorded CI worker
+  seconds of their selected tests (``tests/ci_durations.json``) and placed
+  greedily, heaviest first, into the currently lightest shard (LPT).  A module
+  missing from the file (a new one) weighs
+  ``len(its selected tests) * DEFAULT_SECONDS_PER_TEST``;
 * is **deterministic** — it depends only on the selected test ids and the
   committed durations file (ties broken by module path, then shard index), so
   every xdist worker and every shard job computes the same assignment;
@@ -17,8 +18,8 @@ cell as N matrix jobs, each passing ``--shard K/N``.  The split:
   so the N shards partition exactly the set the same command would run
   unsharded (checked by ``tests/test_ci_shard.py``).
 
-Refresh the durations file from complete CI job logs with
-``python tools/ci_durations.py <job-log>...`` (see CONTRIBUTING "Running Tests").
+The durations file is written by ``tools/ci_durations.py`` from CI runs, never by
+hand (see CONTRIBUTING "Running Tests").
 """
 from __future__ import annotations
 
@@ -46,25 +47,31 @@ def parse_shard(value: str) -> tuple[int, int]:
     return k, n
 
 
-def load_durations(path: Path = DURATIONS_FILE) -> dict[str, float]:
-    """Module path (``tests/...py``) -> recorded worker seconds; empty when missing."""
-    try:
-        return {str(k): float(v) for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
-    except FileNotFoundError:
-        return {}
+def load_durations(path: Path = DURATIONS_FILE) -> dict[str, dict[str, float]]:
+    """Module path (``tests/...py``) -> test (the node id after ``::``; ``*``: the short ones together) -> recorded
+    worker seconds."""
+    return json.loads(path.read_text(encoding="utf-8"))["modules"]
 
 
 def module_of(nodeid: str) -> str:
     return nodeid.split("::", 1)[0]
 
 
-def assign_modules(
-    module_counts: Mapping[str, int], n: int, durations: Mapping[str, float]
-) -> dict[str, int]:
-    """Module -> shard index (0-based) by LPT over the modules' weights."""
-    weights = {
-        m: durations.get(m, count * DEFAULT_SECONDS_PER_TEST) for m, count in module_counts.items()
+def module_weights(nodeids: Iterable[str], durations: Mapping[str, Mapping[str, float]]) -> dict[str, float]:
+    """Module -> the seconds of its tests among *nodeids*: the recorded ones, the default per test of a new module."""
+    selected: dict[str, set[str]] = {}
+    for nodeid in nodeids:
+        module, _, test = nodeid.partition("::")
+        selected.setdefault(module, set()).add(test)
+    return {
+        module: sum(seconds for test, seconds in durations[module].items() if test == "*" or test in tests)
+        if module in durations else len(tests) * DEFAULT_SECONDS_PER_TEST
+        for module, tests in selected.items()
     }
+
+
+def assign_modules(weights: Mapping[str, float], n: int) -> dict[str, int]:
+    """Module -> shard index (0-based) by LPT over the modules' *weights*."""
     loads = [0.0] * n
     out: dict[str, int] = {}
     for m in sorted(weights, key=lambda m: (-weights[m], m)):
@@ -74,13 +81,12 @@ def assign_modules(
     return out
 
 
-def shard_nodeids(nodeids: Iterable[str], k: int, n: int, durations: Mapping[str, float]) -> set[str]:
+def shard_nodeids(
+    nodeids: Iterable[str], k: int, n: int, durations: Mapping[str, Mapping[str, float]]
+) -> set[str]:
     """The node ids (of ``nodeids``) that shard ``k`` of ``n`` (1-based) runs."""
     ids = list(nodeids)
-    counts: dict[str, int] = {}
-    for nid in ids:
-        counts[module_of(nid)] = counts.get(module_of(nid), 0) + 1
-    where = assign_modules(counts, n, durations)
+    where = assign_modules(module_weights(ids, durations), n)
     return {nid for nid in ids if where[module_of(nid)] == k - 1}
 
 

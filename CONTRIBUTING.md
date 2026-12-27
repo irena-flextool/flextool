@@ -101,18 +101,19 @@ job's cores and peak memory.
 CI splits the run of each OS/Python cell into shards with
 `--shard K/N` (`tests/_ci_shard.py`): module-atomic (a module's tests stay in
 one shard, so module-scoped fixtures are built once) and balanced by the
-per-module worker seconds in `tests/ci_durations.json`. The shards partition
+worker seconds in `tests/ci_durations.json`. The shards partition
 exactly what the same command selects unsharded (`tests/test_ci_shard.py`).
 Reproduce a CI shard locally with e.g.
 `pytest tests/ --shard 2/6 -m "not nightly_heavy and not release_only and not csv_reload and not axis_enums and not commercial_shim"`
 (a command-line `-m` replaces the `addopts` one, so it names the opt-in groups too).
-When the shard times drift apart, refresh the weights from a few complete
-Linux job logs:
+Only the tool writes that file, from the logs of at least three runs. Do it at a
+release, and when the shard times drift apart:
 ```bash
-gh api repos/:owner/:repo/actions/jobs/<job-id>/logs > job.log
-python tools/ci_durations.py job1.log job2.log ...   # writes tests/ci_durations.json
+gh run list --workflow tests.yml --status success --limit 10
+python tools/ci_durations.py <run id> <run id> <run id>   # reads GitHub, writes tests/ci_durations.json
 ```
-Logs from the sharded PR jobs can be combined (each covers its own modules).
+A new test module needs no entry (it weighs a default per test); delete the entry
+of a module that you delete.
 
 Run a specific test file:
 ```bash

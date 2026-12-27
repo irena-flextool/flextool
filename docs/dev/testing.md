@@ -301,7 +301,8 @@ only when a cheaper test of the same behaviour stays in the per-commit run.
 ### What CI runs, and when
 
 The suite runs in shards (`.github/workflows/test-shards.yml`), called by one workflow per event. A shard holds whole
-modules, balanced by the seconds in `tests/ci_durations.json`.
+modules, balanced by the seconds in `tests/ci_durations.json`, which `tools/ci_durations.py` rebuilds from CI runs
+(CONTRIBUTING.md "Running Tests").
 
 | Event | Workflow | System, Python | Shards | Tests |
 |---|---|---|---|---|

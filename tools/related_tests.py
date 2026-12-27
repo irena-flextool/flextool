@@ -315,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     files = args.files or changed_files(args.base)
     tests = related(files)
-    durations = json.loads((REPO / "tests" / "ci_durations.json").read_text(encoding="utf-8"))
+    recorded = json.loads((REPO / "tests" / "ci_durations.json").read_text(encoding="utf-8"))["modules"]
+    durations = {module: sum(seconds.values()) for module, seconds in recorded.items()}
     tests.sort(key=lambda t: durations.get(t, 0.0))
     heavy = {t for t in tests if durations.get(t, 0.0) > HEAVY_SECONDS}
     for t in tests:
