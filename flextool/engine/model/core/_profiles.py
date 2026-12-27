@@ -363,6 +363,12 @@ def _eq_net_profile_reserve(b: _Build, storage_conns: list[str], both_ends: "dic
             parts.append((join_aligned(idx, units, on=["p", "source", "sink"], how="semi"), "source", "none", reserve))
         if parts:
             _add_profile_reserve_rows(b, name, sense, parts, invested, divested)
+        for kind, _idx, online_set, v_online, *_events in _online.uc_classes(b) if sense == ">=" else ():
+            switched_off = [(join_aligned(part, online_set, on="p", how="semi"), side, opposite, reserve)
+                            for part, side, opposite, reserve in parts if opposite != "none"]
+            switched_off = [part for part in switched_off if part[0].height > 0]
+            if switched_off:
+                _add_profile_reserve_rows(b, f"{name}_online_{kind}", sense, switched_off, invested, divested, v_online)
 
 
 def _reserve_nodes(b: _Build, ud: str, side: str) -> pl.DataFrame:
@@ -418,13 +424,14 @@ def _on_every_row(rhs: dict, rows: pl.DataFrame) -> dict:
     return out
 
 
-def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tuple], invested, divested) -> None:
+def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tuple], invested, divested, v_online=None) -> None:
     """The rows *name* of the *parts* ``(arcs, side of the reserve, kind of the opposite flow, reserve)``, the kinds of
-    :func:`_by_opposite_flow`."""
+    :func:`_by_opposite_flow`; with the units online *v_online* those of the online capacity of the opposite flow."""
     d = b.d
 
     # ─── EQ. ─── profile_flow_{upper,lower}_limit_reserve ────────────────────
     # ─────────────────────────────────────────────────────────────────────────
+    # ─── EQ. ─── profile_flow_lower_limit_reserve_online_{linear,integer} ────
     # A connection p with a profile f on its arc (p,s,k) and a reserve at the node n of one side of the arc:  x = net[p,s,k]
     # (as in profile_flow_*), y = v_flow[p,k,s] the flow of the opposite arc where p has one, slope = slope[p,d,t] on an
     # efficiency arc, else 1 (an arc draws slope · flow at its source).
@@ -440,7 +447,8 @@ def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tupl
     #   K′ = what the opposite flow can reach:  K = av·(existing_count + invested − retired);  K − K·P for a storage with
     #   combined_limit (one capacity for both flows);  for an exact connection (one direction per step)
     #   Ū·(1 − v_exact_forward[p,d,t]) where (p,s,k) is its forward arc, Ū·v_exact_forward[p,d,t] where it is the reverse one, Ū =
-    #   _exact.exact_bound of (p,k,s);  without an opposite arc (one-way, one-variable) no y and no K′ term
+    #   _exact.exact_bound of (p,k,s);  without an opposite arc (one-way, one-variable) no y and no K′ term;
+    #   _online rows: the lower rows of a connection with an opposite arc and online variables again, with K′ = v_online[p,d,t]
     #   a compliance fee on the hard side adds − Σ_tier vq_profile_flow_above (upper) / + Σ_tier vq_profile_flow_below
     #   (lower) to the row, as to the profile row itself (_profile_fees);  K·P in K′ then is K·P − Σ_tier vq_profile_flow_below
     # After the reserve is used the profiled flow stays within its profile.  Drawing more at s (downward reserve) stops the
@@ -467,6 +475,9 @@ def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tupl
         if sense == "<=":
             continue
         factor = _on_arcs(factor, arcs)
+        if v_online is not None:
+            lhs[f"other_online_{i}"] = Where(v_online * factor, arcs)
+            continue
         if opposite == "switched":
             for forward in (True, False):
                 back = join_aligned(b.exact_arcs.filter(pl.col("forward") == forward), arcs, on=["p", "source", "sink"], how="semi")

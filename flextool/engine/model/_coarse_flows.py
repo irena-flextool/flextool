@@ -254,7 +254,7 @@ def add_cstr(b: "_Build", name: str, *, over: pl.DataFrame, sense: str, lhs_term
     #             maxOutputSum_negCap_coarse, conversion_indirect_coarse,
     #             conversion_piecewise_coarse, minInputShare_coarse,
     #             profile_flow_{upper_limit,lower_limit,fixed}_coarse, profile_flow_{upper,lower}_limit_reserve_coarse,
-    #             storage_profiles_reserve_{up,down}_coarse,
+    #             profile_flow_lower_limit_reserve_online{sfx}_coarse, storage_profiles_reserve_{up,down}_coarse,
     #             unit_profiles_reserve_{more,less}_coarse, maxFlow_online{sfx}_coarse,
     #             maxFlow_online_shutdown{sfx}_coarse, maxFlow_online_shutdown_branch{sfx}_coarse,
     #             maxFlow_back_online{sfx}_coarse, maxInputFlow_online{sfx}_coarse,

@@ -344,6 +344,17 @@ def test_the_reserve_at_both_ends_of_a_unit_needs_its_fuel_once(tmp_path) -> Non
     assert run.cost["s"] == pytest.approx(0.0, abs=1e-6)
 
 
+def test_the_opposite_flow_of_a_line_has_only_its_online_capacity(tmp_path) -> None:
+    """Two-way line, 0.8, at least 30 MW each way and at most 60 MW online.  It sends 60 to w and 30 back: 75 leave x and 30 arrive.
+    With 30 to w and 60 back x gets 60 − 37.5 = 22.5 net, 67.5 more (before: 100, on 100 MW coming back)."""
+    online = {LINE: {"startup_method": "linear", "constraint_online_coeff": _over("constraint", {"cap": 1.0})},
+              ("constraint", "cap"): {"sense": "less_than", "constant": 0.6}}
+    run = _Run(tmp_path, _system(100.0), _line("regular", efficiency=0.8), online,
+               _profiles(LINE, ("lower_limit", 0.3, {})), _reserve(LINE, {"up@x": 1000.0}))
+    assert run.flow == pytest.approx({("x", "w"): 60.0, ("w", "x"): 30.0})
+    assert run.held == pytest.approx({"up@x": 67.5})
+
+
 def test_a_unit_with_a_delay_is_left_out(tmp_path) -> None:
     """The output of an hour comes from the fuel of the hour before: fixed fuel does not limit the reserve at the output, 40."""
     run = _Run(tmp_path, _system(20.0), _plant(delay=1.0), _profiles(PLANT, ("fixed", 1.2, {}), node="x"),

@@ -343,7 +343,8 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # ... within the profiles of both its flows.
     "storage_profiles_reserve_up", "storage_profiles_reserve_down", "storage_profiles_reserve_up_coarse",
     "storage_profiles_reserve_down_coarse",
-    # ... of a unit within the profiles at its other end.
+    # ... of a line within the online capacity of its other direction; of a unit within the profiles at its other end.
+    *(f"profile_flow_lower_limit_reserve_online_{kind}{c}" for kind in ("linear", "integer") for c in ("", "_coarse")),
     *(f"unit_profiles_reserve_{change}{c}" for change in ("more", "less") for c in ("", "_coarse")),
     # Coarse online processes — the same add_cstr with the UC class suffix before "_coarse".
     *(f"{fam}_{kind}_coarse" for fam in ("maxFlow_online", "maxFlow_back_online", "maxOutputSum_online",

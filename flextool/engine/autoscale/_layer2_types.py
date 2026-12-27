@@ -796,6 +796,8 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "profile_flow_lower_limit_reserve": CstrFamily(QuantityType.POWER),
     "profile_flow_upper_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_lower_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
+    **{f"profile_flow_lower_limit_reserve_online_{kind}{coarse}": CstrFamily(QuantityType.POWER)
+       for kind in ("linear", "integer") for coarse in ("", "_coarse")},
     **{f"storage_profiles_reserve_{ud}{coarse}": CstrFamily(QuantityType.POWER)
        for ud in ("up", "down") for coarse in ("", "_coarse")},
     **{f"unit_profiles_reserve_{change}{coarse}": CstrFamily(QuantityType.POWER)
