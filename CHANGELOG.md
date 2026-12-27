@@ -21,18 +21,6 @@ changes in the results, see the first section below.
     empty.
   - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.
 
-- **Storages of models copied from the `howto_stochastics` example of FlexTool 3.41.3 to 4.1.1 now follow *fix_usage* in
-  nested solves.**  That file has *fix_usage* as the default of `storage_nested_method`, but every run ignored it.  The
-  upgrade writes *fix_usage* on the storages that have no value of their own, names them, and sets the default back to
-  *fix_nothing*.
-  - Affected: models with nested solves, in which one solve hands its storage plans down to another
-    (`plans_to_lower_solve_periods`).  Their storages get usage limits in the lower solve that they did not have, so the
-    results can change: run such models again.
-  - If the solve that hands its plans down uses representative periods, the run now stops with an input error that names
-    the storages, because *fix_usage* cannot be handed down from there.
-  - To keep the old results, set `storage_nested_method` of these storages to *fix_nothing*.
-  - Models without nested solves keep their results.
-
 - **New names: the CO2 limits are *annual* and *cumulative*, and the shares of a unit's outputs say what they are shares of.**
   *Annual* is per year in each period, *cumulative* is over the periods that the scenario solves.  The upgrade renames them
   in your database, and no result changes.
@@ -584,6 +572,8 @@ changes in the results, see the first section below.
     `flextool-repair-value-list` no longer asks about empty defaults: nothing is left for them to do after the upgrade.
   - `flextool-repair-value-list` no longer keeps a changed `invest_method` default: it restores FlexTool's, or leaves the
     default alone when you skip it or when it was changed by hand after the last upgrade.
+  - The `howto_stochastics` example of 3.41.3 to 4.1.1 had *fix_usage* as the default of `storage_nested_method`, which runs
+    ignored.  The upgrade writes it on the storages without a value of their own and says how to undo that.
 - `price_ladder_cumulative` takes a ladder per period too (period → tier → `price`, `quantity`), also in Excel.  The
   quantity is then the total from the start of the model to the end of that period, so more of a resource can be
   revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and
