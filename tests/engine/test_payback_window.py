@@ -41,7 +41,8 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import b64_map, scenario_chain
 from tests.engine._lp_rows import part_of_lp
-from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, make_db, utf8, write_run_outputs
+from tests.engine._unit_db import (
+    BASE_FIXTURE_JSON, PLANT, RunCache, b64, beside_coal_plant, make_db, utf8, write_run_outputs)
 from tests.engine.test_chain_costs import MEGA, _no_battery_invest
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
@@ -104,17 +105,6 @@ def _model(offset_operations: float | None = 0.5) -> list:
     return [["model", "flexTool", name, b64(value, "float")]
             for name, value in (("social_discount_rate", 0.05), ("discount_offset_investment", 1.0),
                                 ("discount_offset_operations", offset_operations)) if value is not None]
-
-
-def _units(units: dict[str, dict]) -> tuple[list, list]:
-    """The entities and values of *units* (:func:`_economics`), each from coal_market to west (coal_plant is the fixture's)."""
-    ents, vals = [], []
-    for u, economics in units.items():
-        vals += _economics(u, **economics)
-        if u != PLANT:
-            ents += [["unit", u, None], ["unit__inputNode", [u, "coal_market"], None], ["unit__outputNode", [u, "west"], None]]
-            vals.append(["unit", u, "efficiency", b64(0.4, "float")])
-    return ents, vals
 
 
 ANNUITY_NOTICE, FIXED_NOTICE = "annuity_over_payback_time", "fixed_cost_per_operating_period"
@@ -195,7 +185,8 @@ def solved(tmp_path_factory):
         if name in got:
             return got[name]
         run = runs[name]
-        ents, vals = _units(run["units"])
+        ents, vals = beside_coal_plant(run["units"])
+        vals += [row for u, economics in run["units"].items() for row in _economics(u, **economics)]
         url, scen = make_db(tmp_path_factory, alt=f"pb_{name}", base_chain=run.get("chain", _no_battery_invest(SINGLE)),
                             values=_model(run.get("offset", 0.5)) + vals + run.get("values", []),
                             entities=ents + run.get("entities", []))

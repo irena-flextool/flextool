@@ -27,15 +27,19 @@ Before, a reinvest_automatic decision paid the annuity of its first plant for ev
   a_salv = 200 000·(1+r)^−10·r/(1 − (1+r)^−10), so the value is (A − a_salv)·S[0, 20).
 * payback_time 20, lifetime_technical 40, r = 3 %: the plant's price a_cap = A(C, 20)·G(20)/G(40),
   G(x) = Σ_{k<x} (1+i)^−k (the payback spread evenly over the lifetime); one generation to the horizon end.
+
+A chain reads only its own unit, so the cases are units of their own in a few models (:data:`RUNS`): the net salvage value
+stands in one of them only, and in ``falling`` every invest_cost is a map.
 """
 from __future__ import annotations
 
+import pandas as pd
 import polars as pl
 import pytest
 
 from tests.db_utils import b64_map
-from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, utf8
-from tests.engine.test_chain_costs import _no_battery_invest
+from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, beside_coal_plant, utf8, write_run_outputs
+from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _row
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
 
 R = 0.05
@@ -53,67 +57,92 @@ def span(a: int, b: int, off: float = 1.0) -> float:
     return sum((1.0 + I_SOCIAL) ** -(y + off) for y in range(a, min(b, H)))
 
 
-def _values(life, *, cost=400.0, extra: list | None = None, off: float = 1.0, rate: float = R) -> list:
-    return [["model", "flexTool", "social_discount_rate", b64(I_SOCIAL, "float")],
-            ["model", "flexTool", "discount_offset_investment", b64(off, "float")],
-            ["unit", PLANT, "invest_cost", cost if isinstance(cost, list) else b64(cost, "float")],
-            ["unit", PLANT, "discount_rate", b64(rate, "float")],
-            ["unit", PLANT, "fixed_cost", b64(0.0, "float")],
-            ["unit", PLANT, "invest_method", b64("invest_no_limit", "str")],
-            ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")],
-            ["unit", PLANT, "lifetime_technical", b64(life, "float")], *(extra or [])]
+COST_MAP = b64_map({"p2020": 400.0, "p2025": 400.0, "p2030": 300.0, "p2035": 300.0})
+ONLY_P2020 = b64_map({"p2020": 100.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
 
 
-def _lumps(tmp_path_factory, alt: str, values: list) -> dict[str, float]:
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=_no_battery_invest(SINGLE))
-    fd = list(steps.values())[-1].flex_data
-    frame = utf8(fd.ed_entity_annual_discounted.frame).filter(pl.col("e") == PLANT)
+def _unit(unit: str, life: float, *, cost=400.0, rate: float = R, method: str = "invest_no_limit", **further) -> list:
+    """The values of a unit; *further*: parameters with a number or a packed value."""
+    given = {"invest_cost": cost, "discount_rate": rate, "fixed_cost": 0.0, "invest_method": method,
+             "lifetime_method": "reinvest_automatic", "lifetime_technical": life, **further}
+    return [["unit", unit, param, value if isinstance(value, list) else b64(value)] for param, value in given.items()]
+
+
+LIVES = {PLANT: 10.0, "life_12": 12.0, "life_7": 7.0, "life_2": 2.0}
+#: name: (discount_offset_investment, {unit: its values}).
+RUNS = {
+    "constant": (1.0, {**{u: dict(life=life) for u, life in LIVES.items()},
+                       "scrapped": dict(life=10.0, net_salvage_value=200.0),
+                       "payback_20": dict(life=40.0, rate=0.03, payback_time=20.0)}),
+    "offset_0": (0.0, {u: dict(life=life) for u, life in LIVES.items()}),
+    "falling": (1.0, {PLANT: dict(life=10.0, cost=COST_MAP),
+                      "pinned": dict(life=10.0, cost=COST_MAP, method="invest_period", invest_max_period=ONLY_P2020,
+                                     invest_min_period=ONLY_P2020)}),
+}
+
+
+@pytest.fixture(scope="module")
+def solved(tmp_path_factory):
+    """``solved(run)``: ``(steps, work folder, scenario)`` of a run of :data:`RUNS`, solved once."""
+    def get(name: str) -> tuple:
+        off, units = RUNS[name]
+        ents, vals = beside_coal_plant(units)
+        vals += [["model", "flexTool", "social_discount_rate", b64(I_SOCIAL)],
+                 ["model", "flexTool", "discount_offset_investment", b64(off)]]
+        vals += [row for u, values in units.items() for row in _unit(u, **values)]
+        return _RUNS.get(tmp_path_factory, alt=f"rp_{name}", values=vals, entities=ents, base_chain=_no_battery_invest(SINGLE),
+                         results=name == "falling")
+
+    return get
+
+
+def _lumps(run: tuple, unit: str = PLANT) -> dict[str, float]:
+    fd = list(run[0].values())[-1].flex_data
+    frame = utf8(fd.ed_entity_annual_discounted.frame).filter(pl.col("e") == unit)
     return dict(zip(frame["d"].to_list(), frame["value"].to_list()))
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("life", [10.0, 12.0, 7.0, 2.0])
-def test_constant_chain_charges_the_endless_annuity(tmp_path_factory, life) -> None:
-    a = 400_000.0 * ann(R, life)
-    got = _lumps(tmp_path_factory, f"rp_const_{int(life)}", _values(life))
+@pytest.mark.parametrize("unit", list(LIVES))
+def test_constant_chain_charges_the_endless_annuity(solved, unit) -> None:
+    a = 400_000.0 * ann(R, LIVES[unit])
+    got = _lumps(solved("constant"), unit)
     assert got["p2020"] == pytest.approx(a * span(0, 20), rel=1e-12)
     assert got["p2025"] == pytest.approx(a * span(5, 20), rel=1e-12)
 
 
 @pytest.mark.solver
-def test_constant_chain_at_offset_zero(tmp_path_factory) -> None:
+@pytest.mark.parametrize("unit", list(LIVES))
+def test_constant_chain_at_offset_zero(solved, unit) -> None:
     """Offset 0: every payment at the start of its year, the annuity divided by 1 + r; the chain is still the
-    endless annuity."""
-    a = 400_000.0 * ann(R, 10.0) / (1.0 + R)
-    got = _lumps(tmp_path_factory, "rp_const_off0", _values(10.0, off=0.0))
+    endless annuity.  No unit of this model has a net salvage value."""
+    a = 400_000.0 * ann(R, LIVES[unit]) / (1.0 + R)
+    got = _lumps(solved("offset_0"), unit)
     assert got["p2020"] == pytest.approx(a * span(0, 20, off=0.0), rel=1e-12)
 
 
 @pytest.mark.solver
-def test_replacement_pays_the_invest_cost_of_its_online_period(tmp_path_factory) -> None:
-    cost = b64_map({"p2020": 400.0, "p2025": 400.0, "p2030": 300.0, "p2035": 300.0})
+def test_replacement_pays_the_invest_cost_of_its_online_period(solved) -> None:
     a400, a300 = 400_000.0 * ann(R, 10.0), 300_000.0 * ann(R, 10.0)
-    got = _lumps(tmp_path_factory, "rp_falling", _values(10.0, cost=cost))
+    got = _lumps(solved("falling"))
     assert got["p2020"] == pytest.approx(a400 * span(0, 10) + a300 * span(10, 20), rel=1e-12)   # 584 173.98
     assert got["p2025"] == pytest.approx(a400 * span(5, 15) + a300 * span(15, 20), rel=1e-12)   # 394 320.48
 
 
 @pytest.mark.solver
-def test_salvage_value_lowers_each_plants_price(tmp_path_factory) -> None:
+def test_salvage_value_lowers_each_plants_price(solved) -> None:
     a = 400_000.0 * ann(R, 10.0)
     a_salv = 200_000.0 * (1.0 + R) ** -10 * ann(R, 10.0)
-    got = _lumps(tmp_path_factory, "rp_nsv", _values(10.0, extra=[
-        ["unit", PLANT, "net_salvage_value", b64(200.0, "float")]]))
+    got = _lumps(solved("constant"), "scrapped")
     assert got["p2020"] == pytest.approx((a - a_salv) * span(0, 20), rel=1e-12)   # 447 404.75
 
 
 @pytest.mark.solver
-def test_payback_shorter_than_the_lifetime_is_spread_over_the_lifetime(tmp_path_factory) -> None:
+def test_payback_shorter_than_the_lifetime_is_spread_over_the_lifetime(solved) -> None:
     def g(x: int) -> float:
         return sum((1.0 + I_SOCIAL) ** -k for k in range(x))
     a_cap = 400_000.0 * ann(0.03, 20.0) * g(20) / g(40)
-    got = _lumps(tmp_path_factory, "rp_payback", _values(40.0, rate=0.03, extra=[
-        ["unit", PLANT, "payback_time", b64(20.0, "float")]]))
+    got = _lumps(solved("constant"), "payback_20")
     assert got["p2020"] == pytest.approx(a_cap * span(0, 20), rel=1e-12)   # 243 347.43
 
 
@@ -164,7 +193,7 @@ def test_warning_names_an_entity_whose_plant_earns_money(coded_log) -> None:
 
 
 @pytest.mark.solver
-def test_replacement_is_reported_when_it_comes_online(tmp_path_factory) -> None:
+def test_replacement_is_reported_when_it_comes_online(solved, tmp_path) -> None:
     """100 MW built in p2020 (invest_period, exactly 100 MW there and nothing elsewhere), invest_cost 400 in p2020 /
     p2025 and 300 in p2030 / p2035, L 10: the plant of p2020 serves [0, 10), its replacement (online in p2030 at
     the p2030 invest_cost) [10, 20).  The reported costs follow each plant:
@@ -173,29 +202,22 @@ def test_replacement_is_reported_when_it_comes_online(tmp_path_factory) -> None:
       at p2020 (the first plant comes online), replacement A(300 000)·S[10,20) at p2030 (its replacement);
     * cost_unit_discounted__d investment / replacement (M CUR): 100 · those in p2020 / p2030, 0 elsewhere;
       cost_unit_annualized__d: each event divided by its period's investment factor (S[0,5) / S[10,15))."""
-    from tests.engine.test_chain_costs import MEGA, _results, _row
-    cost = b64_map({"p2020": 400.0, "p2025": 400.0, "p2030": 300.0, "p2035": 300.0})
-    only_p2020 = b64_map({"p2020": 100.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
-    values = [v for v in _values(10.0, cost=cost) if v[2] != "invest_method"] + [
-                                         ["unit", PLANT, "invest_method", b64("invest_period", "str")],
-                                         ["unit", PLANT, "invest_max_period", only_p2020],
-                                         ["unit", PLANT, "invest_min_period", only_p2020]]
     a400, a300 = 400_000.0 * ann(R, 10.0), 300_000.0 * ann(R, 10.0)
     events = {("investment", "p2020"): a400 * span(0, 10), ("replacement", "p2030"): a300 * span(10, 20)}
     factor = {"p2020": span(0, 5), "p2025": span(5, 10), "p2030": span(10, 15), "p2035": span(15, 20)}
 
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt="rp_reported", values=values,
-                            base_chain=_no_battery_invest(SINGLE))
+    steps, work, scenario = solved("falling")
     fd = list(steps.values())[-1].flex_data
-    rows = fd.edl_invest_lines_run.filter((pl.col("e") == PLANT) & (pl.col("d") == "p2020"))
+    rows = fd.edl_invest_lines_run.filter((pl.col("e") == "pinned") & (pl.col("d") == "p2020"))
     assert {(li, d): v for li, d, v in rows.select("line", "d_report", "value").iter_rows()} == pytest.approx(
         events, rel=1e-12)
 
-    results = _results(tmp_path_factory, "rp_reported_csv", values, _no_battery_invest(SINGLE))
+    write_run_outputs(steps, work, scenario, tmp_path, write_methods=("parquet", "csv"))
+    results = {name: pd.read_csv(next(tmp_path.rglob(f"{name}.csv"))) for name in ("cost_unit_discounted__d", "cost_unit_annualized__d")}
     for d in ("p2020", "p2025", "p2030", "p2035"):
         for line in ("investment", "replacement"):
-            discounted = _row(results["cost_unit_discounted__d"], d)[line] * MEGA
+            discounted = _row(results["cost_unit_discounted__d"], d, "pinned")[line] * MEGA
             assert discounted == pytest.approx(100.0 * events.get((line, d), 0.0), rel=1e-7, abs=1e-6), (d, line)
-            annualized = _row(results["cost_unit_annualized__d"], d)[line] * MEGA
+            annualized = _row(results["cost_unit_annualized__d"], d, "pinned")[line] * MEGA
             assert annualized == pytest.approx(100.0 * events.get((line, d), 0.0) / factor[d], rel=1e-7,
                                                abs=1e-6), (d, line)
