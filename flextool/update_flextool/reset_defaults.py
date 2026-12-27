@@ -46,6 +46,7 @@ from flextool.update_flextool.shipped_defaults import (
     DefaultDifference,
     default_differences,
     difference_line,
+    lists_refusal,
 )
 
 ALTERNATIVE = "former_defaults"
@@ -471,8 +472,9 @@ def _open(path: Path):
                                  sqlite_timeout=_BUSY_TIMEOUT_S)
 
 
-def _refuse(path: Path) -> None:
-    """Raise :class:`ResetRefused` for a database of W-0490 or a frozen one."""
+def _refuse(path: Path, found: list[DefaultDifference]) -> None:
+    """Raise :class:`ResetRefused` for a database of W-0490, one whose value lists do not have FlexTool's defaults (a
+    default outside its list cannot be stored), or a frozen one."""
     from flextool._child_python import quoted_for
     from flextool.update_flextool.frozen import read_frozen
     from flextool.update_flextool.value_list_history import possible_value_list_overwrite_ro
@@ -487,6 +489,8 @@ def _refuse(path: Path) -> None:
     if damaged:
         raise ResetRefused(f"{path.name} was not changed: an old fault in a Spine library may have changed some of its "
                            f"defaults (warning W-0490), and those must not be given to the entities.\n{after}")
+    if lists := lists_refusal(found, path):
+        raise ResetRefused(f"{path.name} was not changed.\n{lists}")
     if (info := read_frozen(path)) is not None:
         raise ResetRefused(
             f"{path.name} is frozen ({info.describe()}), so it was not changed. Reset a copy:\n"
@@ -523,9 +527,9 @@ def reset_database(path: Path, *, today: str | None = None) -> Outcome | None:
 
     if not path.is_file():
         raise ResetRefused(f"There is no database file at {path}.")
-    if not _found(path):
+    if not (found := _found(path)):
         return None
-    _refuse(path)
+    _refuse(path, found)
     with migration_lock(path), _watched(path) as only_ours:
         backup = free_path(path.with_name(path.name + BACKUP_SUFFIX))
         move_new(snapshot(path, path.parent), backup)

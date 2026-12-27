@@ -620,8 +620,24 @@ The command changes the database in place. Before that it makes a backup, `my_mo
 | Exit code | Meaning |
 |---|---|
 | 0 | The defaults were set back, or they were FlexTool's already |
-| 1 | Nothing was changed: the database is at another data version (migrate it first), it may have the fault of warning W-0490 ([repair it](#repairing-a-value-list-w-0490) first), it is in use, or an error occurred |
+| 1 | Nothing was changed: the database is at another data version (migrate it first), it may have the fault of warning W-0490 ([repair it](#repairing-a-value-list-w-0490) first), it has [a value list that is not FlexTool's](#a-value-list-that-is-not-flextools), it is in use, or an error occurred |
 | 2 | Nothing was changed: the database is [frozen](#freeze-a-released-database). The message gives the two commands that reset a copy |
+
+#### A value list that is not FlexTool's
+
+A method parameter takes its values from a list that is stored in the database. If the database's own list does not have FlexTool's default, the default cannot be set back, and `flextool-reset-defaults` changes nothing. The message of the run and of the command names the parameter, the list and the value that is missing. No FlexTool command repairs such a list, and upgrading the same file again does not either. Do one of these:
+
+- **Upgrade an older copy**, if you have one, with this FlexTool, and run that. If its list is not FlexTool's either, the message comes again.
+- **Move the data to a new database** through an Excel file:
+
+    ```
+    flextool-export-to-tabular sqlite:///my_model.sqlite my_model.xlsx
+    flextool-read-tabular-input sqlite:///my_new_model.sqlite --tabular-file-path my_model.xlsx
+    ```
+
+    If the workbook has a parameter or a value that a FlexTool database does not take, the second command names it and makes no database. Correct it in the workbook and run the command again. The new database has FlexTool's defaults: give the entities that should have another value a value of their own.
+
+Do not add the missing value to the list by hand. The database can have other names that FlexTool does not know, and a run would leave their values out without a message; the import names them.
 
 ### Repairing a value list (W-0490)
 

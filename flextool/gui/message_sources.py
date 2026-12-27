@@ -8,7 +8,8 @@ its messages, texts included, from current facts at every recompute.  No Tk here
   with a "Copy repair command" button.  Not dismissable: a valid repair record (the repair tool) ends the finding,
   and with it the message.  TODO(v5.0.0): remove with W-0490.
 - ``changed_defaults``: one message per input-source database whose defaults are not FlexTool's, so that a run of it stops
-  (:meth:`~flextool.gui.input_sources.InputSourceManager.changed_defaults`), with a "Copy reset command" button.  A
+  (:meth:`~flextool.gui.input_sources.InputSourceManager.changed_defaults`), with a "Copy reset command" button
+  where that command can help.  A
   dismissal holds for those differences only.  Not for a database with a W-0490 message: that is repaired first.
 - ``database_upgraded``: the pending upgrade events (one per database, posted by :func:`post_upgrades` after a
   migration run) of the databases that are input sources of the open project, all in one message: the database's
@@ -304,11 +305,19 @@ def repair_tooltip(os_name: str = os.name) -> str:
 
 
 def changed_defaults_text(found: list[DefaultDifference]) -> tuple[str, tuple[str, ...]]:
-    """Title and paragraphs of the ``changed_defaults`` message: the message of the run, and the command."""
-    from flextool.update_flextool.shipped_defaults import differences_message
+    """Title and paragraphs of the ``changed_defaults`` message: the message of the run, and the command.  Where the
+    command cannot help (``not_flextools_lists``), what is wrong; the steps that work are on the documentation page."""
+    from flextool.update_flextool.shipped_defaults import differences_message, not_flextools_lists
 
     first, *rest = differences_message(found).splitlines()
+    if lists := not_flextools_lists(found):
+        rest = rest[:rest.index(lists)]
     named = [line.strip() for line in rest if line.startswith("  ")]
+    if lists:
+        return DEFAULTS_TITLE, (
+            first, "\n".join(named), lists,
+            "Upgrade an older copy of the database instead, or move the data to a new database through an Excel file: the "
+            "documentation shows how.")
     return DEFAULTS_TITLE, (
         first, "\n".join(named), *(line for line in rest if not line.startswith("  ")),
         "The Copy reset command button copies the command that does this, to paste into a terminal; it keeps a backup and "
@@ -402,7 +411,7 @@ def changed_defaults_source(differences: Callable[[], Iterable[tuple[Path, list[
     """``changed_defaults`` messages, one per database in *differences()* that is not in *damaged()* (the databases with a
     W-0490 message)."""
     def source(_store: MessageStore) -> list[GuiMessage]:
-        from flextool.update_flextool.shipped_defaults import difference_line
+        from flextool.update_flextool.shipped_defaults import difference_line, not_flextools_lists
 
         found_list = list(differences())
         skip = {database_key(p) for p in damaged()} if found_list else set()
@@ -417,8 +426,9 @@ def changed_defaults_source(differences: Callable[[], Iterable[tuple[Path, list[
                 clipboard(reset_command(path, shell=user_shell()))
                 return REPAIR_COPIED
 
+            action = None if not_flextools_lists(found) else MessageAction(RESET_LABEL, run, tooltip=repair_tooltip())
             out.append(GuiMessage(_DEFAULTS, database_key(path), Path(path).name, title, paragraphs, instance=instance,
-                                  action=MessageAction(RESET_LABEL, run, tooltip=repair_tooltip())))
+                                  action=action))
         return out
     return source
 

@@ -22,6 +22,10 @@ from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from spinedb_api import to_database
+
+from flextool._child_python import quoted_for
+from flextool.sqlite_url import sqlite_url_string
 from flextool.update_flextool.extensions import shipped_definition_default, shipped_definitions
 from flextool.update_flextool.shipped_schema import shipped_schema
 
@@ -45,12 +49,14 @@ UNREADABLE = _Unreadable()
 
 class DefaultDifference(NamedTuple):
     """A definition whose default is not FlexTool's (``None``: no default), or a class (*parameter* ``None``) whose
-    ``active_by_default`` is not."""
+    ``active_by_default`` is not.  *lacking_list*: the database's value list of the definition, when it does not have
+    FlexTool's default, so that the default cannot be set back (:func:`default_differences`)."""
 
     entity_class: str
     parameter: str | None
     value: Any
     shipped: Any
+    lacking_list: str | None = None
 
 
 def normal_default(parsed: Any, value: bytes | None = None, type_: str | None = None) -> tuple:
@@ -87,18 +93,31 @@ def shipped_method_defaults() -> dict[tuple[str, str], str]:
 
 
 def default_differences(db) -> list[DefaultDifference]:
-    """:func:`differences` of the open ``DatabaseMapping`` *db*."""
-    return differences(
+    """:func:`differences` of the open ``DatabaseMapping`` *db*, with their ``lacking_list``."""
+    definitions = db.find_parameter_definitions()
+    found = differences(
         ((d["entity_class_name"], d["name"], d["default_value"], d["default_type"], lambda d=d: d["parsed_value"])
-         for d in db.find_parameter_definitions()),
+         for d in definitions),
         ((c["name"], c["active_by_default"]) for c in db.find_entity_classes()))
+    if not any((d.entity_class, d.parameter) in shipped_method_defaults() for d in found):
+        return found
+    lists = {(d["entity_class_name"], d["name"]): d["parameter_value_list_name"] for d in definitions}
+    members: dict[str, set] = {}
+    for value in db.find_list_values():
+        members.setdefault(value["parameter_value_list_name"], set()).add(value["value"])
+
+    def lacking(d: DefaultDifference) -> str | None:
+        key = (d.entity_class, d.parameter)
+        name = lists.get(key) if key in shipped_method_defaults() else None
+        return name if name is not None and to_database(d.shipped)[0] not in members.get(name, ()) else None
+
+    return [d._replace(lacking_list=lacking(d)) for d in found]
 
 
 def file_differences(path: Path) -> list[DefaultDifference]:
     """:func:`default_differences` of the database file *path*; ``[]`` when it is not at this FlexTool's data version or
     Spine schema (a run then says so).  Raises when the file cannot be read now, also after a short wait for a program
     that writes to it."""
-    from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.data_version import read_data_version_ro
@@ -159,7 +178,7 @@ def _shown(value: Any, shipped: Any = None) -> str:
 
 def difference_line(difference: DefaultDifference) -> str:
     """``unit.efficiency: 0.9 (FlexTool: 1)``."""
-    cls, parameter, value, shipped = difference
+    cls, parameter, value, shipped, _lacking = difference
     if parameter is None:
         return (f"{cls} (entity class): active_by_default {'yes' if value else 'no'} "
                 f"(FlexTool: {'yes' if shipped else 'no'})")
@@ -167,13 +186,14 @@ def difference_line(difference: DefaultDifference) -> str:
 
 
 def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = (),
-                        location: str | None = None) -> str:
+                        path: str | Path | None = None) -> str:
     """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do.
 
     *overwritten*: the parameters (``class.parameter``) among them that an old Spine library probably changed
     (``value_list_history.overwritten_defaults``).  Their values must not go to the entities: the repair tool puts them
-    right, and the general advice is for the other differences only.  *location*: the database file as a command line takes
-    it; with it, and nothing *overwritten*, the message ends with the command that resets the defaults."""
+    right, and the general advice is for the other differences only.  *path*: the database file; with it, and nothing
+    *overwritten*, the message ends with the command that resets the defaults.  When that command cannot help
+    (:func:`not_flextools_lists`), the message says so and names what works."""
     lines = [f"  {difference_line(d)}" for d in found[:MESSAGE_LINES]]
     if len(found) > MESSAGE_LINES:
         lines.append(f"  and {len(found) - MESSAGE_LINES} more")
@@ -187,6 +207,8 @@ def differences_message(found: list[DefaultDifference], overwritten: Collection[
         what = [f"{refusal}: a changed default would count for some entities and not for others."]
     else:
         what = [f"{refusal}."]
+    if not overwritten and (lists := not_flextools_lists(found)):
+        return "\n".join([_first_line(found), *lines, *what, lists, _what_works(path)])
     if overwritten:
         what.append(f"An old fault in a Spine library has probably changed {listed(overwritten)} to cumulative_limits "
                     "(warning W-0490). Do not give this value to the entities. The command flextool-repair-value-list "
@@ -200,11 +222,51 @@ def differences_message(found: list[DefaultDifference], overwritten: Collection[
     if any(d.parameter is None for d in found):
         what.append("For an entity class, set active_by_default back and give the entities their own entity "
                     "alternatives.")
-    if location is not None and not overwritten:
+    if path is not None and not overwritten:
         # "Both": the values and the defaults.
-        what.append(f"This command does {'both' if changed else 'it'}:  flextool-reset-defaults {location}")
+        what.append(f"This command does {'both' if changed else 'it'}:  flextool-reset-defaults {quoted_for(path)}")
+    return "\n".join([_first_line(found), *lines, *what])
+
+
+def _first_line(found: list[DefaultDifference]) -> str:
     count = "1 default that differs" if len(found) == 1 else f"{len(found)} defaults that differ"
-    return "\n".join([f"The input database has {count} from FlexTool's:", *lines, *what])
+    return f"The input database has {count} from FlexTool's:"
+
+
+def not_flextools_lists(found: Iterable[DefaultDifference]) -> str:
+    """The sentence on the value lists of the database that do not have FlexTool's default (``""``: none): that default
+    cannot be set back in this database, by hand or by the command."""
+    lacking = [f"the list {d.lacking_list}, of {d.entity_class}.{d.parameter}, does not have {d.shipped}"
+               for d in found if d.lacking_list is not None]
+    if not lacking:
+        return ""
+    if len(lacking) > MESSAGE_LINES:
+        lacking = [*lacking[:MESSAGE_LINES], f"and {len(lacking) - MESSAGE_LINES} more"]
+    return f"This database's own list of allowed values is not FlexTool's: {'; '.join(lacking)}."
+
+
+def _what_works(path: str | Path | None) -> str:
+    """What to do about a database with :func:`not_flextools_lists`.  Adding the missing value to the list by hand is not
+    named: such a database can have other names that FlexTool does not know, whose values a run would not read; the
+    import names them."""
+    url = quoted_for(sqlite_url_string(Path(path).as_posix())) if path is not None else "sqlite:///MODEL.sqlite"
+    return "\n".join([
+        "flextool-reset-defaults cannot put this right, and neither can upgrading this file again. What you can do:",
+        "- If you have an older copy of the database, upgrade that one with this FlexTool and run it. If its list is not "
+        "FlexTool's either, this message comes again.",
+        "- Or move the data to a new database through an Excel file:",
+        f"    flextool-export-to-tabular {url} MODEL.xlsx",
+        "    flextool-read-tabular-input sqlite:///NEW.sqlite --tabular-file-path MODEL.xlsx",
+        "  If the second command names something that a FlexTool database does not take, correct it in the Excel file and "
+        "run the command again.",
+        "The new database has FlexTool's defaults: give the entities that should have another value a value of their "
+        "own."])
+
+
+def lists_refusal(found: Iterable[DefaultDifference], path: str | Path) -> str:
+    """The text of the reset command for a database with :func:`not_flextools_lists` (``""``: it has none)."""
+    lists = not_flextools_lists(found)
+    return f"{lists}\n{_what_works(path)}" if lists else ""
 
 
 def listed(names: Collection[str]) -> str:

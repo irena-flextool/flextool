@@ -1191,6 +1191,26 @@ def test_changed_defaults_give_one_message_per_database(schema_db_url, tmp_path)
         assert [m.subject_label for m in center.messages] == ["c.sqlite"]
 
 
+def test_no_reset_command_for_a_value_list_that_is_not_flextools(schema_db_url, tmp_path):
+    """The reset command cannot help there: no button; the documentation has the steps."""
+    from tests.update_flextool._foreign_list import NOT_FLEXTOOLS, foreign_list_db
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"a.sqlite": {}})
+    (sources / "a.sqlite").unlink()
+    foreign_list_db(sources / "a.sqlite")
+    center = _defaults_center(tmp_path, mgr)
+    center.recompute("project_open")
+    msg, = center.messages
+    assert msg.title == "A run of this database stops" and msg.action is None
+    assert msg.paragraphs == (
+        "The input database has 1 default that differs from FlexTool's:",
+        "storage.storage_method: round_trip (FlexTool: round_trip_combined_limit)",
+        NOT_FLEXTOOLS.strip(),
+        "Upgrade an older copy of the database instead, or move the data to a new database through an Excel file: the "
+        "documentation shows how.")
+    _check_style(msg)
+
+
 def test_a_dismissed_default_message_comes_back_for_other_defaults(schema_db_url, tmp_path):
     from spinedb_api import to_database
 

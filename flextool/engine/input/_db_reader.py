@@ -72,7 +72,7 @@ def check_defaults(db: api.DatabaseMapping) -> None:
     if found:
         path = sqlite_path_from(str(getattr(db, "sa_url", "")))
         raise FlexToolConfigError(differences_message(
-            found, overwritten_defaults(path, found), quoted_for(path) if path is not None and path.is_file() else None))
+            found, overwritten_defaults(path, found), path if path is not None and path.is_file() else None))
 
 
 def schema_version_message(db_url: str, exc: Exception) -> str:

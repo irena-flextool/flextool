@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -35,7 +36,8 @@ from flextool.update_flextool import value_list_write as vw
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.shipped_defaults import DefaultDifference, differences_message
-from tests.db_utils import FIXTURES, new_db
+from tests.db_utils import FIXTURES, new_db, stored_values
+from tests.update_flextool._foreign_list import NOT_FLEXTOOLS, WHAT_WORKS, foreign_list_db
 from tests.update_flextool._rerun import restamp
 from tests.update_flextool._value_list_cases import make_hit
 
@@ -245,6 +247,71 @@ def test_the_same_default_without_the_history_is_the_users(schema_db_url, tmp_pa
     assert text.endswith(REMEDY + BOTH) and "W-0490" not in text
 
 
+FOREIGN = ("The input database has {count} from FlexTool's:\n"
+           "  storage.storage_method: {default} (FlexTool: round_trip_combined_limit)\n")
+
+
+def test_a_value_list_that_is_not_flextools(tmp_path) -> None:
+    """The reset command could not set the default back, so the message names the list and what works instead."""
+    url = foreign_list_db(tmp_path / "model.sqlite")
+    with pytest.raises(FlexToolConfigError) as err:
+        _check(url)
+    assert str(err.value) == (FOREIGN.format(count="1 default that differs", default="round_trip") + WHY + NOT_FLEXTOOLS
+                              + WHAT_WORKS.format(url=quoted_for(url)))
+
+
+def test_a_value_list_that_is_not_flextools_beside_other_differences(tmp_path) -> None:
+    """An emptied default needs the member too, and the reset command helps no difference while one cannot be set back."""
+    url = foreign_list_db(tmp_path / "model.sqlite")
+    with open_database_mapping(url) as db:
+        _set(db, {("storage", "storage_method"): None, ("unit", "efficiency"): 0.9, ("unit", None): True})
+        db.commit_session("more")
+    with pytest.raises(FlexToolConfigError) as err:
+        _check(url)
+    assert str(err.value) == (
+        FOREIGN.format(count="3 defaults that differ", default="empty")
+        + "  unit (entity class): active_by_default yes (FlexTool: no)\n  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY
+        + NOT_FLEXTOOLS + WHAT_WORKS.format(url=quoted_for(url)))
+
+
+def test_the_new_database_that_the_message_describes_runs(tmp_path, monkeypatch) -> None:
+    """The two commands as the message gives them: the new database has the data and FlexTool's defaults.  A value of the
+    old list is named, nothing is made then, and the corrected workbook works."""
+    from openpyxl import load_workbook
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", str(REPO))
+    url = foreign_list_db(tmp_path / "model.sqlite", method="round_trip")
+    with pytest.raises(FlexToolConfigError) as err:
+        _check(url)
+    commands = [shlex.split(line) for line in str(err.value).splitlines() if line.startswith("    flextool-")] \
+        if os.name != "nt" else [["flextool-export-to-tabular", url, "MODEL.xlsx"],
+                                 ["flextool-read-tabular-input", "sqlite:///NEW.sqlite", "--tabular-file-path",
+                                  "MODEL.xlsx"]]
+    scripts = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+
+    def run(command: list[str]) -> subprocess.CompletedProcess:
+        module = scripts[command[0]].partition(":")[0]
+        return subprocess.run([sys.executable, "-P", "-m", module, *command[1:]], capture_output=True, text=True,
+                              encoding="utf-8", timeout=300)
+
+    export, read = commands
+    assert run(export).returncode == 0
+    refused = run(read)
+    assert refused.returncode != 0 and "round_trip" in refused.stdout + refused.stderr
+    assert not (tmp_path / "NEW.sqlite").exists()
+    book = load_workbook("MODEL.xlsx")
+    cells = [cell for sheet in book for row in sheet.iter_rows() for cell in row if cell.value == "round_trip"]
+    _default_row, own_value = cells                     # the import does not read the row of the defaults
+    own_value.value = "round_trip_combined_limit"
+    book.save("MODEL.xlsx")
+    assert run(read).returncode == 0
+    new = f"sqlite:///{(tmp_path / 'NEW.sqlite').as_posix()}"
+    _check(new)
+    assert stored_values(new) == {("storage", ("battery",), "unit_size_energy", "base"): 5.0,
+                                  ("storage", ("battery",), "storage_method", "base"): "round_trip_combined_limit"}
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the PowerShell and cmd forms: test_quoted_for")
 @pytest.mark.parametrize("name", ["plain", "with space", "R&D", "it's $HOME", 'a"b', "a;b (1)"])
 def test_the_command_of_the_message_works_in_a_shell(schema_db_url, tmp_path, name) -> None:
@@ -270,9 +337,11 @@ def test_quoted_for() -> None:
 def test_every_command_that_the_message_names_exists() -> None:
     changed = DefaultDifference("unit", "efficiency", 0.9, 1.0)
     texts = [differences_message(found, overwritten, "model.sqlite") for overwritten in ((), ("unit.efficiency",))
-             for found in ([changed], [changed._replace(value=None)], [DefaultDifference("unit", None, True, False), changed])]
+             for found in ([changed], [changed._replace(value=None)], [DefaultDifference("unit", None, True, False), changed],
+                           [changed._replace(lacking_list="efficiencies")])]
     named = set(re.findall(r"flextool-[a-z-]+", " ".join(texts)))
-    assert named == {"flextool-reset-defaults", "flextool-repair-value-list"}
+    assert named == {"flextool-reset-defaults", "flextool-repair-value-list", "flextool-export-to-tabular",
+                     "flextool-read-tabular-input"}
     assert named <= set(tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"])
 
 

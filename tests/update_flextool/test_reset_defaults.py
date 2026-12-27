@@ -17,6 +17,7 @@ import pytest
 from spinedb_api import Map, to_database
 from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
 
+from flextool._child_python import quoted_for
 from flextool.cli.cmd_reset_defaults import main
 from flextool.engine import run_chain_from_db
 from flextool.engine.input import _db_reader
@@ -31,6 +32,7 @@ from flextool.update_flextool.shipped_defaults import default_differences
 from flextool.update_flextool.shipped_schema import shipped_schema
 from tests.db_utils import FIXTURES, new_db, stored_values
 from tests.engine._lp_rows import assert_same_lp
+from tests.update_flextool._foreign_list import NOT_FLEXTOOLS, WHAT_WORKS, foreign_list_db
 from tests.update_flextool._rerun import restamp_file, url_of
 from tests.update_flextool._value_list_cases import make_hit
 
@@ -631,6 +633,17 @@ def test_refused_after_the_old_fault(schema_db_url, tmp_path, capsys, monkeypatc
 
     monkeypatch.setattr(value_list_history, "possible_value_list_overwrite_ro", unreadable)
     assert "its upgrade history cannot be read (disk I/O error)" in _refused(case.path, capsys)
+
+
+def test_refused_for_a_value_list_that_is_not_flextools(tmp_path, capsys) -> None:
+    """The default cannot be set back; no backup is made, and a frozen database gets the same answer (a copy has the same
+    list)."""
+    path = tmp_path / "model.sqlite"
+    url = foreign_list_db(path)
+    text = "model.sqlite was not changed.\n" + NOT_FLEXTOOLS + WHAT_WORKS.format(url=quoted_for(url)) + "\n"
+    assert _refused(path, capsys) == text
+    freeze(path, "reference")
+    assert _refused(path, capsys) == text
 
 
 def test_refused_frozen_and_the_two_commands_it_names(schema_db_url, tmp_path, capsys) -> None:
