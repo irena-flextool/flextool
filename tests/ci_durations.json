@@ -493,7 +493,6 @@
   "tests/engine/test_retire_automatic.py": {"*": 27.9},
   "tests/engine/test_retire_built_cohorts.py": {"*": 212.0},
   "tests/engine/test_retire_end_of_life.py": {"*": 334.7},
-  "tests/engine/test_rolling_cyclic_storage.py": {"*": 34.7},
   "tests/engine/test_rolling_separate_dispatch.py": {"*": 46.8},
   "tests/engine/test_rolling_stochastic_invest_noop.py": {"*": 125.6},
   "tests/engine/test_rolling_stochastic_na.py": {"*": 35.6},

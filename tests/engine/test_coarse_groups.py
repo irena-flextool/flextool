@@ -294,7 +294,7 @@ def test_coarse_rolling(tmp_path_factory) -> None:
     """battery (bind_forward_only) in a 24-h group, rolling 48 h / 24 h over 72 h: every roll has coarse rows, and
     the first coarse row of rolls 2 and 3 hands over the previous roll's state (its bound carries
     roll_continue_state).  Before: rolls never built the coarse frames (the battery was balanced hourly).  A cyclic
-    battery takes no carry (#119, tests/engine/test_rolling_cyclic_storage.py)."""
+    battery takes no carry (#119, tests/engine/test_rolling_storage_scopes.py)."""
     steps = list(_run(tmp_path_factory, "c_roll", _rolling(24.0),
                       BATTERY + ["bind_battery_forward", "fullYear", "dispatch_fullYear_roll"], DAILY).values())
     assert len(steps) == 3
