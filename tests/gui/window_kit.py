@@ -9,6 +9,7 @@ helper fails.  Tk thread only.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import tkinter as tk
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
@@ -16,7 +17,9 @@ from pathlib import Path
 from tkinter import ttk
 
 from flextool import project_paths
+from flextool.gui.data_models import ProjectSettings
 from flextool.gui.dialogs.message_box import MessageBox
+from flextool.gui.settings_io import save_project_settings
 from flextool.run_record import write_status_atomic
 
 from tests.db_utils import new_db
@@ -30,13 +33,14 @@ RUN_AT = datetime(2026, 12, 22, 14, 2, 40)
 
 def make_database(path: Path, scenarios: Sequence[str]) -> None:
     """A current FlexTool database whose only rows are *scenarios*."""
-    new_db(path, scenarios=[(name, True, "") for name in scenarios])
+    new_db(path, **({"scenarios": [(name, True, "") for name in scenarios]} if scenarios else {}))
 
 
 def make_project(workspace: Path, name: str = "P", *, sources: Mapping[str, Sequence[str]] | None = None,
-                 results: Mapping[str, str] | None = None, settings: str = "") -> Path:
-    """The project *name* in *workspace*: ``input_sources/<file>`` with the scenarios of each of *sources*, a finished
-    run per item of *results* (folder → scenario) and *settings* as its ``settings.yaml``.  Returns its folder."""
+                 results: Mapping[str, str] | None = None, **settings) -> Path:
+    """The project *name* in *workspace*: ``input_sources/<file>`` with the scenarios of each of *sources* (numbered 1, 2,
+    … in this order), a finished run per item of *results* (folder → scenario) and *settings* (of ``ProjectSettings``).
+    Returns its folder."""
     project = workspace / "projects" / name
     (project / "input_sources").mkdir(parents=True)
     project_paths.parquet_dir(project).mkdir()
@@ -44,8 +48,11 @@ def make_project(workspace: Path, name: str = "P", *, sources: Mapping[str, Sequ
         make_database(project / "input_sources" / file, scenarios)
     for folder, scenario in (results or {}).items():
         make_result(project, folder, scenario)
+    if results:         # without the numbers a new source would not take one that a result folder has
+        settings["input_source_numbers"] = {
+            f"input_sources/{file}": number for number, file in enumerate(sources or {}, start=1)}
     if settings:
-        (project / "settings.yaml").write_text(settings, encoding="utf-8")
+        save_project_settings(project, ProjectSettings(**settings))
     return project
 
 
@@ -95,16 +102,26 @@ def buttons(widget: tk.Misc) -> dict[str, ttk.Button]:
 # == presses ===========================================================================================================
 
 
+CLICK = ("<ButtonPress-1>", "<ButtonRelease-1>")
+_clock = itertools.count(1000, 1000)
+
+
+def _mouse(widget: tk.Misc, at: dict[str, int], *events: str) -> None:
+    """The mouse *events* at the point *at* of *widget*, 50 ms apart by the clock that Tk tells a double click by, and a
+    second after the events before them: two calls never make a double click, one call with two clicks always does."""
+    start = next(_clock)
+    for i, event in enumerate(events):
+        widget.event_generate(event, time=start + 50 * i, **at)
+
+
 def press(widget: tk.Misc) -> None:
     """A left click in the middle of *widget*."""
     widget.update()
     assert widget.winfo_viewable(), f"{widget} is not on the screen"
     if isinstance(widget, ttk.Widget):
         assert widget.instate(["!disabled"]), f"{widget} is disabled"
-    at = {"x": widget.winfo_width() // 2, "y": widget.winfo_height() // 2}
-    widget.event_generate("<Enter>", **at)
-    widget.event_generate("<ButtonPress-1>", **at)
-    widget.event_generate("<ButtonRelease-1>", **at)
+    widget.event_generate("<Enter>")
+    _mouse(widget, {"x": widget.winfo_width() // 2, "y": widget.winfo_height() // 2}, *CLICK)
     with contextlib.suppress(tk.TclError):      # the press may have closed the window it is in
         widget.update()
 
@@ -120,19 +137,20 @@ def _spot(tree: ttk.Treeview, iid: str, name: str) -> dict[str, int]:
 
 def click_row(tree: ttk.Treeview, iid: str, name: str, *, times: int = 1) -> None:
     """A left click (*times* 2: a double click) on the cell of row *iid* in the column *name*."""
-    at = _spot(tree, iid, name)
-    for _ in range(times):
-        tree.event_generate("<ButtonPress-1>", **at)
-        tree.event_generate("<ButtonRelease-1>", **at)
+    _mouse(tree, _spot(tree, iid, name), *CLICK * times)
     tree.update()
+
+
+def double_click(widget: tk.Misc) -> None:
+    """A double click near the left edge of *widget*."""
+    _mouse(widget, {"x": 5, "y": 5}, *CLICK * 2)
 
 
 def drag_rows(tree: ttk.Treeview, first: str, last: str, name: str) -> None:
     """The mouse pressed on row *first*, moved to row *last* and released there."""
     start, end = _spot(tree, first, name), _spot(tree, last, name)
-    tree.event_generate("<ButtonPress-1>", **start)
-    tree.event_generate("<B1-Motion>", **end)
-    tree.event_generate("<ButtonRelease-1>", **end)
+    _mouse(tree, start, "<ButtonPress-1>")
+    _mouse(tree, end, "<B1-Motion>", "<ButtonRelease-1>")
     tree.update()
 
 
@@ -149,8 +167,7 @@ def click_heading(tree: ttk.Treeview, name: str) -> None:
     x, row_top, width, _height = tree.bbox(iid, name)
     at = {"x": x + width // 2, "y": row_top // 2}
     assert tree.identify_region(at["x"], at["y"]) == "heading"
-    tree.event_generate("<ButtonPress-1>", **at)
-    tree.event_generate("<ButtonRelease-1>", **at)
+    _mouse(tree, at, *CLICK)
     tree.update()
 
 

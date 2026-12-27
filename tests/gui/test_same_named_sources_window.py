@@ -41,8 +41,7 @@ EXTERNAL = "../../ext/model.sqlite"
 def window(open_window, tmp_path: Path) -> main_window_module.MainWindow:
     (tmp_path / "ext").mkdir()
     make_database(tmp_path / "ext" / "model.sqlite", ["base"])
-    make_project(tmp_path, sources={"model.sqlite": ["base", "high"]},
-                 settings=f"external_refs:\n  model.sqlite: {EXTERNAL}\n")
+    make_project(tmp_path, sources={"model.sqlite": ["base", "high"]}, external_refs={"model.sqlite": EXTERNAL})
     return open_window("P")
 
 

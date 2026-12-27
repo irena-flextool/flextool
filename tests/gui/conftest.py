@@ -116,29 +116,40 @@ def open_window(tmp_path, monkeypatch):
     """``open_window(project=None, *, startup=False)`` → the real FlexTool window with *project* open, its working folder
     ``tmp_path`` (projects: ``window_kit.make_project``).
 
-    Its start-up is left out (*startup* keeps it) and no process starts: queued runs wait, and a child process of a job
-    is what the test puts in ``ExecutionManager.stream_child`` (else it fails).  An error in a Tk callback, which Tk only
-    prints, fails the test."""
+    Its start-up is left out (*startup* keeps it) and no process starts: queued runs wait, and what would run the child
+    process of a job, the database editor or the system's program for a file fails the test unless the test puts its own
+    there.  So does an error in a Tk callback, which Tk only prints."""
     import tkinter as tk
     import traceback
 
+    from types import SimpleNamespace
+
+    from flextool.gui.db_editor_integration import DbEditorManager
     from flextool.gui.execution_manager import ExecutionManager
-    from flextool.gui.main_window import MainWindow
+    from flextool.gui.main_window import MainWindow, _outputs, _source_actions
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
     monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
 
-    def no_child(self, job, cmd, **_kwargs):
-        raise AssertionError(f"the test starts a process: {cmd}")
-
-    monkeypatch.setattr(ExecutionManager, "stream_child", no_child)
     windows: list[MainWindow] = []
     errors: list[str] = []
 
+    def refuse(result):
+        def started(*args, **_kwargs):
+            errors.append(f"the window started a program: {args[1:] or args}")
+            return result
+        return started
+
+    monkeypatch.setattr(ExecutionManager, "stream_child", refuse(1))
+    monkeypatch.setattr(DbEditorManager, "open_database", refuse(SimpleNamespace(poll=lambda: 0, returncode=0)))
+    monkeypatch.setattr(_outputs, "open_folder", refuse(None))
+    for module in (_outputs, _source_actions):
+        monkeypatch.setattr(module, "open_file_in_default_app", refuse(None))
+
     def open_(project: str | None = None, *, startup: bool = False) -> MainWindow:
         if not startup:
-            monkeypatch.setattr(MainWindow, "_startup", lambda self: None)
+            monkeypatch.setattr(MainWindow, "_startup", lambda self: self._runtime_files_done.set())
         monkeypatch.setattr(MainWindow, "report_callback_exception",
                             lambda self, *exc: errors.append("".join(traceback.format_exception(*exc))))
         try:
@@ -165,7 +176,7 @@ def open_window(tmp_path, monkeypatch):
         del window
     windows.clear()
     gc.collect()
-    assert errors == [], "an error in a Tk callback:\n" + "\n".join(errors)
+    assert errors == [], "\n".join(errors)
 
 
 @pytest.fixture(scope="module", autouse=True)
