@@ -62,15 +62,15 @@ def _utf8(df: pl.DataFrame, cols=("p", "source", "sink")) -> pl.DataFrame:
                            if c in df.columns)
 
 
-def _flow(step, source: str, sink: str) -> pl.Series:
+def _flow(step, source: str, sink: str, unit: str = UNIT) -> pl.Series:
     """Flow in MW (v_flow × unitsize), ordered by (d, t)."""
     us = float(_utf8(step.flex_data.p_unitsize.frame, ("p",))
-               .filter(pl.col("p") == UNIT)["value"][0])
+               .filter(pl.col("p") == unit)["value"][0])
     rows = (_utf8(step.solution.value("v_flow"))
-            .filter((pl.col("p") == UNIT) & (pl.col("source") == source)
+            .filter((pl.col("p") == unit) & (pl.col("source") == source)
                     & (pl.col("sink") == sink))
             .sort("d", "t"))
-    assert rows.height > 0, f"no v_flow rows for {UNIT} {source}->{sink}"
+    assert rows.height > 0, f"no v_flow rows for {unit} {source}->{sink}"
     return rows["value"] * us
 
 
@@ -502,34 +502,57 @@ _DELAY_1H = ["unit", UNIT, "delay", b64(
      "index_name": "constraint", "type": "map"}, "map")]
 
 
+#: unit → the ``conversion_flow_coeff`` of its coal: coal_chp and two units like it, each with nodes of its own.
+SRC_CONV = {UNIT: 2.0, "chp_1": 1.0, "chp_half": 0.5}
+
+
+@pytest.fixture(scope="module")
+def shares(tmp_path_factory):
+    """``shares(delayed)``: the step of a model in which every unit of :data:`SRC_CONV` has ``input_share_max = 0.6`` on coal
+    and a demand of 1000 MW at west and none at heat; with *delayed* every unit has a delay of 1 h, else none."""
+    got = {}
+
+    def get(delayed: bool):
+        if delayed not in got:
+            ents, values = [], _no_ratio_constraint()
+            for u, src_conv in SRC_CONV.items():
+                west, heat = ("west", "heat") if u == UNIT else (f"{u}_west", f"{u}_heat")
+                if u != UNIT:
+                    ents += [["unit", u, None], ["unit__inputNode", [u, COAL], None]]
+                    values += [["unit", u, "efficiency", b64(EFFICIENCY)], ["unit", u, "existing", b64(CAPACITY)]]
+                    for node in (west, heat):
+                        ents += [["node", node, None], ["unit__outputNode", [u, node], None]]
+                        values += [["node", node, "node_type", b64("balance")], ["node", node, "penalty_up", b64(900.0)],
+                                   ["node", node, "penalty_down", b64(800.0)]]
+                values += [["unit__inputNode", [u, COAL], "conversion_flow_coeff", b64(src_conv)],
+                           ["unit__inputNode", [u, COAL], "input_share_max", b64(0.6)],
+                           _demand(west, CAPACITY), _demand(heat, 0.0)]
+                if delayed:
+                    values.append(["unit", u, *_DELAY_1H[2:]])
+            url, scen = make_db(tmp_path_factory, alt=f"dshare_{delayed}", base_chain=CHP_CHAIN, values=values, entities=ents)
+            got[delayed] = _solve(tmp_path_factory, url, scen)
+        return got[delayed]
+
+    return get
+
+
 @pytest.mark.parametrize("delayed", [False, True])
-@pytest.mark.parametrize("src_conv", [2.0, 1.0, 0.5])
-def test_delayed_input_share_divides_by_conversion_coeff(
-        tmp_path_factory, src_conv: float, delayed: bool) -> None:
+@pytest.mark.parametrize("unit", list(SRC_CONV))
+def test_delayed_input_share_divides_by_conversion_coeff(shares, unit: str, delayed: bool) -> None:
     """``input_share_max = 0.6`` on coal: west (1000 MW demand) stops at
     600 MW and coal at 0.6 · 1000 / 0.9 / conv, delayed (1 h) or not.  The
     delayed conversion term multiplies the input by its
     ``conversion_flow_coeff`` like the undelayed one, so the limit divides
     by it too (it used ``min(conv, 1)``: with conv 2 a delayed unit ran at
     west 1000 / coal 555.6)."""
-    tag = f"{str(src_conv).replace('.', '_')}_{int(delayed)}"
-    values = _no_ratio_constraint() + [
-        ["unit__inputNode", [UNIT, COAL], "conversion_flow_coeff",
-         b64(src_conv, "float")],
-        _share(COAL, 0.6), _demand("west", CAPACITY), _demand("heat", 0.0)]
-    if delayed:
-        values.append(_DELAY_1H)
-    url, scen = make_db(tmp_path_factory, alt=f"dshare_{tag}", base_chain=CHP_CHAIN,
-                         values=values)
-    step = _solve(tmp_path_factory, url, scen)
-    if delayed:
-        assert UNIT in _utf8(step.flex_data.process_delayed,
-                             ("p",))["p"].to_list()
-    west = _flow(step, UNIT, "west")
+    step = shares(delayed)
+    lagged = step.flex_data.process_delayed
+    assert (set() if lagged is None else set(_utf8(lagged, ("p",))["p"].to_list())) == (set(SRC_CONV) if delayed else set())
+    west = _flow(step, unit, "west" if unit == UNIT else f"{unit}_west", unit)
     n = west.len()
     assert west.to_list() == pytest.approx([0.6 * CAPACITY] * n, rel=1e-6)
-    assert _flow(step, COAL, UNIT).to_list() == pytest.approx(
-        [0.6 * CAPACITY / EFFICIENCY / src_conv] * n, rel=1e-6)
+    assert _flow(step, COAL, unit, unit).to_list() == pytest.approx(
+        [0.6 * CAPACITY / EFFICIENCY / SRC_CONV[unit]] * n, rel=1e-6)
 
 
 def test_delayed_input_share_rolling_csv_chain(tmp_path_factory) -> None:
