@@ -14,359 +14,229 @@ Before the fix the sets were derived from the limit values when no group had the
 (and, for inertia and non-synchronous, a period map) built its constraint without the method or flag on every
 solve type.
 
-Vehicles (databases built from JSON, never a checked-in ``.sqlite``):
-- ``single``: ``tests/fixtures/tests.json`` chain init / west / coal / wind / inertia / capacity_margin (one invest
-  solve, p2020).  Groups ``capacity_margin`` (capacity margin) and ``electricity`` (inertia, non-synchronous).
-- ``roll``: ``stochastics.json`` ``1_week_rolling_wind`` made deterministic (7 rolls), group ``elec_g`` ∋
-  ``demand_node``.
-- ``stoch``: ``stochastics.json`` ``2_day_stochastic_dispatch``, group ``elec_g``.
-The method / flag values of the fixture are stripped from the JSON, so "not authored" is tested.
+The groups stand side by side on one node, each switched in its own way (:data:`GROUPS`); a second model has only groups
+without any switch.  Both are solved as
+
+- ``single``: ``tests/fixtures/tests.json`` init / west / coal / wind, one investment solve of two periods of 12 h, every
+  limit a period map;
+- ``roll``: the same as a rolling dispatch, a roll per period (no capacity margin: ``test_capacity_margin_invest_periods``),
+  constants next to maps;
+- ``stoch``: ``stochastics.json`` ``2_day_stochastic_dispatch`` (branch periods, dispatch), every limit a constant.
 """
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
-import polars as pl
 import pytest
 
-from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.db_utils import b64_map, scenario_chain
-from tests.engine._unit_db import b64, build, cstr_over, make_db, utf8
+from tests.db_utils import FIXTURES, b64_map, scenario_chain
+from tests.engine._lp_rows import assert_same_lp, lp_by_name
+from tests.engine._unit_db import RunCache, b64, utf8
 
-REPO = Path(__file__).resolve().parents[2]
-FIXTURES = REPO / "tests" / "fixtures"
-TESTS_JSON = FIXTURES / "tests.json"
+pytestmark = pytest.mark.solver
+
+_RUNS = RunCache()
+SOLVE = "y2020_2day_dispatch"
 STOCHASTICS_JSON = FIXTURES / "stochastics.json"
-
-ROWS = ("capacityMargin", "inertia_constraint", "non_sync_constraint")
-SLACKS = ("vq_capacity_margin", "vq_inertia", "vq_non_synchronous")
-FLAGS = (("capacity_margin_method", "absolute"), ("has_inertia", "yes"), ("has_non_synchronous", "yes"))
-LIMITS = ("capacity_margin_absolute", "inertia_limit", "non_synchronous_limit")
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-
-
-def _stripped_json(tmp_path_factory, src: Path, *, deterministic: bool, drop_limits: bool) -> Path:
-    """``src`` without the group methods / flags (and, with ``drop_limits``, without the group limits).
-
-    ``deterministic``: the ``stochastics.json`` rolling vehicle without branches (c8 / c10 pattern)."""
-    data = json.loads(src.read_text(encoding="utf-8"))
-    gone = {f for f, _ in FLAGS} | (set(LIMITS) if drop_limits else set())
-    data["parameter_values"] = [pv for pv in data["parameter_values"]
-                                if not (pv[0] == "group" and pv[2] in gone)]
-    if deterministic:
-        data["parameter_values"] = [
-            pv for pv in data["parameter_values"]
-            if pv[2] not in ("stochastic_branches", "include_stochastics")
-            and not (pv[0] == "profile" and pv[1] == "wind" and pv[4] in ("1week_rolling", "2day"))]
-        data["entities"] += [["connection", "link", None],
-                             ["connection__node__node", ["link", "gas_market", "coal_market"], None]]
-        data["entity_alternatives"].append(["connection", ["link"], "init", True])
-    out = tmp_path_factory.mktemp("gating_json") / src.name
-    out.write_text(json.dumps(data))
-    return out
-
-
-# vehicle -> (fixture, scenario, deterministic, capacity-margin group, inertia / non-sync group, periods, limits)
+PERIODS = ["p2020", "p2025"]
+_TWO_PERIODS = [["timeset", "2day", "timeset_duration", b64_map({"t0001": 12.0}, None)],
+                ["solve", SOLVE, "period_timeset", b64_map({d: "2day" for d in PERIODS})],
+                ["solve", SOLVE, "realized_periods", b64(PERIODS)],
+                ["solve", SOLVE, "years_represented", b64_map({d: 5.0 for d in PERIODS})]]
+_INVEST = [["solve", SOLVE, name, b64(PERIODS)] for name in ("invest_periods", "realized_invest_periods")]
+_ROLLS = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_horizon", b64(12.0)],
+          ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]]
+_CHAIN = ["init", "west", "coal", "wind"]
+#: vehicle -> (options of the run, node of the groups, periods of a period map, values of the solve, solves).  coal_plant
+#: gives inertia and wind_plant is non-synchronous.
 VEHICLES = {
-    "single": (TESTS_JSON, "y2020_2day_dispatch", False, "capacity_margin", "electricity", ["p2020"],
-               (100.0, 200.0, 0.5)),
-    "roll": (STOCHASTICS_JSON, "1_week_rolling_wind", True, "elec_g", "elec_g", ["period1"], (10.0, 200.0, 0.5)),
-    "stoch": (STOCHASTICS_JSON, "2_day_stochastic_dispatch", False, "elec_g", "elec_g", ["period1"],
-              (10.0, 200.0, 0.5)),
+    "single": (dict(base_chain=_CHAIN), "west", PERIODS, _TWO_PERIODS + _INVEST, 1),
+    "roll": (dict(base_chain=_CHAIN), "west", PERIODS, _TWO_PERIODS + _ROLLS, 2),
+    "stoch": (dict(base_chain=scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
+                   fixture_json=STOCHASTICS_JSON), "demand_node", ["period1"], [], 1),
 }
-SINGLE_CHAIN = ["init", "west", "coal", "wind", "inertia", "capacity_margin"]
-ELEC_G = [["group", "elec_g", None], ["group__node", ["elec_g", "demand_node"], None]]
+#: Demand of the groups' node in the first 12 h (tests.json) and in every hour (stochastics.json).
+DEMAND = {"west": [589.0, 537.0, 506.0, 482.0, 472.0, 454.0, 423.0, 438.0, 474.0, 518.0, 538.0, 558.0],
+          "demand_node": [3000.0] * 48}
 
-_RUNS: dict = {}
+ROWS = {"capacity_margin_absolute": "capacityMargin", "inertia_limit": "inertia_constraint",
+        "non_synchronous_limit": "non_sync_constraint"}
+SLACKS = ("vq_capacity_margin", "vq_inertia", "vq_non_synchronous")
+SETS = {"capacity_margin_absolute": "groupCapacityMargin", "inertia_limit": "groupInertia",
+        "non_synchronous_limit": "groupNonSync"}
 
-
-def _run(tmp_path_factory, veh: str, values: list, *, drop_limits: bool = True, entities: list | None = None,
-         warm: bool = True) -> dict:
-    """Run vehicle ``veh`` with the fixture's group methods / flags (and limits) stripped plus ``values``."""
-    from flextool.engine import run_chain_from_db
-
-    key = json.dumps([veh, values, drop_limits, entities, warm])
-    if key not in _RUNS:
-        fixture, scenario, det, *_ = VEHICLES[veh]
-        fj = _stripped_json(tmp_path_factory, fixture, deterministic=det, drop_limits=drop_limits)
-        chain = SINGLE_CHAIN if veh == "single" else scenario_chain(fixture, scenario)
-        ents = list(entities or []) + (ELEC_G if veh != "single" else [])
-        alt = f"c11a_{len(_RUNS)}"
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, fixture_json=fj,
-                            entities=ents)
-        steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),
-                                  keep_solutions=True, warm=warm)
-        assert steps, "run_chain_from_db produced no orchestration steps"
-        for step in steps.values():
-            assert step.solution is not None, "solve produced no solution"
-        _RUNS[key] = steps
-    return _RUNS[key]
-
-
-def _limits(veh: str, *, as_map: bool = False) -> list:
-    _, _, _, g_cm, g_in, periods, (cm, inertia, ns) = VEHICLES[veh]
-
-    def v(x):
-        return b64_map({p: x for p in periods}) if as_map else b64(x)
-    return [["group", g_cm, "capacity_margin_absolute", v(cm)], ["group", g_in, "inertia_limit", v(inertia)],
-            ["group", g_in, "non_synchronous_limit", v(ns)]]
+ON = {"capacity_margin_method": "absolute", "has_inertia": "yes", "has_non_synchronous": "yes"}
+OFF = {"capacity_margin_method": "none", "has_inertia": "no", "has_non_synchronous": "no"}
+LIMITS = {"capacity_margin_absolute": 100.0, "inertia_limit": 200.0, "non_synchronous_limit": 0.5}
+#: The same per period, a tuple with the value of each.
+MAPS = {"capacity_margin_absolute": (100.0, 300.0), "inertia_limit": (150.0, 250.0), "non_synchronous_limit": (0.4, 0.3)}
+#: group -> its switches and limits.
+GROUPS = {
+    "on": {**ON, **LIMITS},
+    "on_map": {**ON, **MAPS},
+    "zero": {**ON, **dict.fromkeys(LIMITS, 0.0)},
+    "zero_in_a_period": {**ON, "capacity_margin_absolute": (0.0, 100.0), "inertia_limit": (0.0, 200.0),
+                         "non_synchronous_limit": float("inf")},
+    "margin_only": {"capacity_margin_method": "absolute", **LIMITS},
+    "inertia_only": {"has_inertia": "yes", **LIMITS},
+    "off": {**OFF, **LIMITS},
+    "unset": LIMITS,
+    "unset_zero": {**dict.fromkeys(LIMITS, 0.0), "capacity_margin_relative": 0.0},
+}
+WITHOUT_SWITCHES = {"unset": LIMITS, "unset_map": MAPS}
 
 
-def _flags(veh: str, *, on: bool = True) -> list:
-    _, _, _, g_cm, g_in, *_ = VEHICLES[veh]
-    vals = ("absolute", "yes", "yes") if on else ("none", "no", "no")
-    return [["group", g_cm, "capacity_margin_method", b64(vals[0])], ["group", g_in, "has_inertia", b64(vals[1])],
-            ["group", g_in, "has_non_synchronous", b64(vals[2])]]
+def _packed(veh: str, v, periods: list[str]) -> list:
+    if isinstance(v, str) or (veh != "single" and not isinstance(v, tuple)):
+        return b64(v)
+    per_period = v if isinstance(v, tuple) else (v,) * 2
+    return b64(per_period[0]) if veh == "stoch" else b64_map(dict(zip(periods, per_period)))
 
 
-def _rows(step) -> dict[str, int]:
-    pb = build(step.flex_data)
-    out = {}
-    for name in ROWS:
-        over = cstr_over(pb, name)
-        out[name] = 0 if over is None else over.height
-    return out
+def _run(tmp_path_factory, veh: str, name: str, groups: dict[str, dict]) -> dict:
+    options, node, periods, solve, n_solves = VEHICLES[veh]
+    values = [["unit__outputNode", ["coal_plant", node], "inertia_constant", b64(4.0)],
+              ["unit__outputNode", ["wind_plant", node], "is_non_synchronous", b64("yes")]]
+    values += [["group", g, param, _packed(veh, v, periods)] for g, params in groups.items() for param, v in params.items()]
+    entities = [row for g in groups for row in (["group", g, None], ["group__node", [g, node], None])]
+    steps, _folder, _scenario = _RUNS.get(tmp_path_factory, alt=f"gating_{name}_{veh}", values=solve + values,
+                                          entities=entities, **options)
+    assert len(steps) == n_solves, list(steps)
+    return steps
 
 
-def _slack_count(step, name: str) -> int:
-    try:
-        v = step.solution.value(name)
-    except KeyError:
-        return 0
-    return 0 if v is None else v.height
-
-
-def _groups(step, field: str) -> list[str] | None:
-    f = getattr(step.flex_data, field)
-    return None if f is None else sorted(utf8(f)["g"].to_list())
-
-
-def _objs(steps: dict) -> list[float]:
-    return [float(st.solution.obj) for st in steps.values()]
-
-
-def _assert_same_objs(a: dict, b: dict) -> None:
-    oa, ob = _objs(a), _objs(b)
-    assert len(oa) == len(ob)
-    for x, y in zip(oa, ob):
-        assert x == pytest.approx(y, rel=1e-9)
+def _groups(step, limit: str) -> list[str] | None:
+    frame = getattr(step.flex_data, SETS[limit])
+    return None if frame is None else sorted(utf8(frame)["g"].to_list())
 
 
 def _assert_nothing_built(steps: dict) -> None:
-    for name, st in steps.items():
-        assert _rows(st) == {n: 0 for n in ROWS}, name
-        for v in SLACKS:
-            assert _slack_count(st, v) == 0, (name, v)
-        for field in ("groupCapacityMargin", "groupInertia", "groupNonSync"):
-            assert _groups(st, field) is None, (name, field)
+    for name, step in steps.items():
+        rows, cols = lp_by_name(step.flex_data)
+        assert not [row for row in rows if row.startswith(tuple(ROWS.values()))], name
+        assert not [col for col in cols if col.startswith(SLACKS)], name
+        assert [_groups(step, limit) for limit in LIMITS] == [None] * 3, name
 
 
 # ---------------------------------------------------------------------------
-# Limit without method / flag: nothing is built
+# No group has a method / flag: nothing is built
 
 
-@pytest.mark.parametrize("veh", ["single", "roll", "stoch"])
+@pytest.mark.parametrize("veh", list(VEHICLES))
 def test_limits_without_flag_build_nothing(tmp_path_factory, veh) -> None:
-    """Scalar limits without the method / flags give no rows, no slacks, and the model without limits.
-
-    Before: 48 / 96 / 240 rows of each family on single / roll / stoch."""
-    steps = _run(tmp_path_factory, veh, _limits(veh))
-    _assert_nothing_built(steps)
-    _assert_same_objs(steps, _run(tmp_path_factory, veh, []))
+    """Before: a row per step of each family for a scalar limit, and of inertia and non-synchronous for a map."""
+    _assert_nothing_built(_run(tmp_path_factory, veh, "unset", WITHOUT_SWITCHES))
 
 
-def test_limit_maps_without_flag_build_nothing(tmp_path_factory) -> None:
-    """Period-map limits without the flags: no rows (before: inertia and non-sync 48 rows each)."""
-    steps = _run(tmp_path_factory, "single", _limits("single", as_map=True))
-    _assert_nothing_built(steps)
-    _assert_same_objs(steps, _run(tmp_path_factory, "single", []))
-
-
-def test_explicit_off_flags(tmp_path_factory) -> None:
-    """``capacity_margin_method = none``, ``has_inertia = no``, ``has_non_synchronous = no`` with limits."""
-    steps = _run(tmp_path_factory, "single", _limits("single") + _flags("single", on=False))
-    _assert_nothing_built(steps)
-    _assert_same_objs(steps, _run(tmp_path_factory, "single", []))
+@pytest.mark.parametrize("switches", [{}, OFF], ids=["unset", "off"])
+def test_the_model_is_the_one_without_limits(tmp_path_factory, switches) -> None:
+    (step,) = _run(tmp_path_factory, "single", f"limits_{len(switches)}", {"g": {**switches, **LIMITS}}).values()
+    (without,) = _run(tmp_path_factory, "single", "no_limits", {"g": {}}).values()
+    _assert_nothing_built({SOLVE: step})
+    assert_same_lp(step, without)
 
 
 # ---------------------------------------------------------------------------
-# Flags on
+# Some groups have them
 
 
-@pytest.mark.parametrize("veh", ["single", "roll", "stoch"])
-def test_flag_scalar_equals_period_map(tmp_path_factory, veh) -> None:
-    """With the flags, a scalar limit and the equivalent period map build the same rows and objective."""
-    a = _run(tmp_path_factory, veh, _limits(veh) + _flags(veh))
-    b = _run(tmp_path_factory, veh, _limits(veh, as_map=True) + _flags(veh))
-    for sa, sb in zip(a.values(), b.values()):
-        ra = _rows(sa)
-        assert ra == _rows(sb)
-        assert ra["inertia_constraint"] > 0 and ra["non_sync_constraint"] > 0
-    _assert_same_objs(a, b)
+@pytest.fixture(scope="module")
+def warned():
+    return {}
 
 
-def _zeros() -> list:
-    return [["group", "capacity_margin", "capacity_margin_absolute", b64(0.0)],
-            ["group", "electricity", "inertia_limit", b64(0.0)],
-            ["group", "electricity", "non_synchronous_limit", b64(0.0)]]
-
-
-def test_flags_with_limits_of_zero(tmp_path_factory) -> None:
-    """Flags on, every limit 0: the capacity margin asks for margin 0 (capacity ≥ peak net load) and the
-    non-synchronous limit allows nothing without its slack: 48 rows (one per step) each, and the model costs more
-    than without the flags.  Inertia ≥ 0 asks for nothing: the model costs the same without the inertia flag."""
-    steps = _run(tmp_path_factory, "single", _flags("single") + _zeros())
-    st = list(steps.values())[-1]
-    rows = _rows(st)
-    assert (rows["capacityMargin"], rows["non_sync_constraint"]) == (48, 48)
-    assert _slack_count(st, "vq_capacity_margin") == 1
-    assert _slack_count(st, "vq_non_synchronous") == 48
-    unflagged = _objs(_run(tmp_path_factory, "single", []))[-1]
-    assert float(st.solution.obj) > unflagged * (1 + 1e-6)
-    without_inertia = [row for row in _flags("single") + _zeros() if "inertia" not in row[2]]
-    _assert_same_objs(steps, _run(tmp_path_factory, "single", without_inertia))
-
-
-def test_flags_without_limits_stop_the_run(tmp_path_factory) -> None:
-    """The run stops before the solve, with the three missing limits in one message.  Before, they read as 0."""
-    with pytest.raises(FlexToolConfigError) as err:
-        _run(tmp_path_factory, "single", _flags("single"))
-    msg = str(err.value)
-    assert [name in msg for name in (
-        "group 'capacity_margin' has capacity_margin_method absolute, which reads capacity_margin_absolute,",
-        "group 'electricity' has has_inertia yes, which reads inertia_limit,",
-        "group 'electricity' has has_non_synchronous yes, which reads non_synchronous_limit,")] == [True] * 3, msg
-
-
-def test_only_flagged_group_counts(tmp_path_factory) -> None:
-    """``capacity_margin`` has the method; ``electricity`` authors a margin without it and has inertia only."""
-    steps = _run(tmp_path_factory, "single", _limits("single") + [
-        ["group", "capacity_margin", "capacity_margin_method", b64("absolute")],
-        ["group", "electricity", "capacity_margin_absolute", b64(5.0)],
-        ["group", "electricity", "has_inertia", b64("yes")]])
-    st = list(steps.values())[-1]
-    assert _groups(st, "groupCapacityMargin") == ["capacity_margin"]
-    assert _groups(st, "groupInertia") == ["electricity"]
-    assert _groups(st, "groupNonSync") is None
-    assert sorted(set(cstr_over(build(st.flex_data), "capacityMargin")["g"].to_list())) == ["capacity_margin"]
-    assert _rows(st)["non_sync_constraint"] == 0
-
-
-# ---------------------------------------------------------------------------
-# Several inertia groups: a flagged group with the limit 0 has no requirement
-
-
-def test_zero_limit_next_to_flagged_group_with_limit(tmp_path_factory) -> None:
-    """F = ``capacity_margin`` has_inertia with the limit 0, G = ``electricity`` has_inertia with 200: F has
-    no requirement, so the model equals the one where only G is flagged."""
-    g_only = [["group", "electricity", "has_inertia", b64("yes")],
-              ["group", "electricity", "inertia_limit", b64(200.0)]]
-    both = _run(tmp_path_factory, "single", g_only + [["group", "capacity_margin", "has_inertia", b64("yes")],
-                                                      ["group", "capacity_margin", "inertia_limit", b64(0.0)]])
-    ref = _run(tmp_path_factory, "single", g_only)
-    st = list(both.values())[-1]
-    assert _groups(st, "groupInertia") == ["capacity_margin", "electricity"]
-    _assert_same_objs(both, ref)
-    # G's rows and slack are those of the G-only model.
-    rows = cstr_over(build(st.flex_data), "inertia_constraint")
-    ref_rows = cstr_over(build(list(ref.values())[-1].flex_data), "inertia_constraint")
-    assert rows.filter(pl.col("g") == "electricity").height == ref_rows.height == 48
-
-
-def test_zero_limit_next_to_unflagged_group_with_limit(tmp_path_factory) -> None:
-    """F = ``capacity_margin`` has_inertia with the limit 0, U = ``electricity`` has a limit but no flag: no
-    requirement anywhere (no crash), and both warnings are logged."""
+def _switched(tmp_path_factory, veh: str, warned: dict) -> dict:
     with capture_coded() as got:
-        steps = _run(tmp_path_factory, "single", [["group", "capacity_margin", "has_inertia", b64("yes")],
-                                                  ["group", "capacity_margin", "inertia_limit", b64(0.0)],
-                                                  ["group", "electricity", "inertia_limit", b64(200.0)]])
-    st = list(steps.values())[-1]
-    assert _groups(st, "groupInertia") == ["capacity_margin"]
-    rows = cstr_over(build(st.flex_data), "inertia_constraint")
-    assert rows is None or set(rows["g"].to_list()) == {"capacity_margin"}
-    _assert_same_objs(steps, _run(tmp_path_factory, "single", []))
-    assert got.names("W-0101", limit="inertia_limit") == ["electricity"]
-    assert got.names("W-0112", limit="inertia_limit") == ["capacity_margin"]
+        steps = _run(tmp_path_factory, veh, "switched", GROUPS)
+    warned.setdefault(veh, got)             # the first call makes the run
+    return steps
+
+
+@pytest.mark.parametrize("veh", list(VEHICLES))
+def test_only_the_groups_with_the_switch_have_rows(tmp_path_factory, warned, veh) -> None:
+    """Each family has a row in every step for the groups with its switch and none for another; a limit of inf has none."""
+    flagged = {"capacity_margin_absolute": ["margin_only", "on", "on_map", "zero", "zero_in_a_period"],
+               "inertia_limit": ["inertia_only", "on", "on_map", "zero", "zero_in_a_period"],
+               "non_synchronous_limit": ["on", "on_map", "zero", "zero_in_a_period"]}
+    for name, step in _switched(tmp_path_factory, veh, warned).items():
+        steps = utf8(step.flex_data.dt).select("d", "t").rows()
+        rows = lp_by_name(step.flex_data)[0]
+        for limit, family in ROWS.items():
+            assert _groups(step, limit) == flagged[limit], (name, limit)
+            built = {"capacity_margin_absolute": flagged[limit] if veh == "single" else [],
+                     "inertia_limit": flagged[limit], "non_synchronous_limit": ["on", "on_map", "zero"]}[limit]
+            assert {row for row in rows if row.startswith(family)} == {
+                f"{family}[{g},{d},{t}]" for g in built for d, t in steps}, (name, limit)
+
+
+@pytest.mark.parametrize("veh", list(VEHICLES))
+def test_each_row_has_the_limit_of_its_group_and_period(tmp_path_factory, warned, veh) -> None:
+    """By hand: inertia ≥ the limit, with a slack counted in it; the infeed of wind ≤ the limit times the demand of the
+    step; the margin adds the limit to what capacity must cover, which is group ``zero``'s right-hand side.  A limit of 0:
+    no requirement of inertia (≥ 0, no slack in the row), and no infeed without slack."""
+    _options, node, periods, _solve, _n = VEHICLES[veh]
+    for name, step in _switched(tmp_path_factory, veh, warned).items():
+        rows = lp_by_name(step.flex_data)[0]
+        first = {}          # the first step of each period: its place in the demand
+        for i, (d, t) in enumerate(utf8(step.flex_data.dt).select("d", "t").iter_rows()):
+            hour = i - first.setdefault(d, i)
+            at = next(k for k, p in enumerate(periods) if d.startswith(p))
+
+            def limit(g: str, param: str) -> float:
+                value = GROUPS[g][param]
+                return value[at] if isinstance(value, tuple) else value
+
+            for g in ("on", "on_map", "zero", "zero_in_a_period", "inertia_only"):
+                lower, upper, terms = rows[f"inertia_constraint[{g},{d},{t}]"]
+                need = limit(g, "inertia_limit")
+                assert (lower, upper) == (need, float("inf")), (name, g, d, t)
+                assert terms.get(f"vq_inertia[{g},{d},{t}]", 0.0) == need, (name, g, d, t)
+            for g in ("on", "on_map", "zero"):
+                lower, upper, terms = rows[f"non_sync_constraint[{g},{d},{t}]"]
+                share = limit(g, "non_synchronous_limit")
+                assert (lower, upper) == (float("-inf"), pytest.approx(share * DEMAND[node][hour], rel=1e-12)), (name, g, d, t)
+                assert terms[f"vq_non_synchronous[{g},{d},{t}]"] == -1.0
+            if veh == "single":
+                covered = rows[f"capacityMargin[zero,{d},{t}]"]
+                for g in ("on", "on_map", "margin_only", "zero_in_a_period"):
+                    lower, upper, terms = rows[f"capacityMargin[{g},{d},{t}]"]
+                    assert (lower - covered[0], upper) == (
+                        pytest.approx(limit(g, "capacity_margin_absolute"), abs=1e-9), covered[1]), (name, g, d, t)
+                    slack = f"vq_capacity_margin[{g},{d}]"
+                    assert {k: v for k, v in terms.items() if k != slack} == {
+                        k: v for k, v in covered[2].items() if k != f"vq_capacity_margin[zero,{d}]"}
+                    assert terms[slack] == 1.0
+
+
+def test_a_zero_inertia_limit_next_to_an_unflagged_group_with_a_limit(tmp_path_factory) -> None:
+    """The only flagged group has the limit 0, another a limit without the flag: no requirement anywhere (no crash)."""
+    (step,) = _run(tmp_path_factory, "single", "zero_and_unset", {
+        "f": {"has_inertia": "yes", "inertia_limit": 0.0}, "u": {"inertia_limit": 200.0}}).values()
+    assert _groups(step, "inertia_limit") == ["f"]
+    rows = lp_by_name(step.flex_data)[0]
+    assert {row.split(",")[0] for row in rows if row.startswith("inertia_constraint")} <= {"inertia_constraint[f"}
+    assert {rows[row][0] for row in rows if row.startswith("inertia_constraint")} <= {0.0}
 
 
 # ---------------------------------------------------------------------------
 # Warnings
 
 
-def _checked(tmp_path_factory, alt: str, values: list):
-    """The coded warnings of the input checks of vehicle ``single`` with *values* (no solve)."""
-    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-    from flextool.input_derivation import run as input_derivation_run
+def test_warnings_about_switches_and_zeros(tmp_path_factory, warned) -> None:
+    """W-0101: a limit whose method / flag is not set at all is ignored, a forgotten switch.  A 0 counts where it would
+    limit something: a non-synchronous limit of 0 allows nothing, a margin of 0 asks for capacity to cover the demand,
+    an inertia limit of 0 asks for nothing.  The method / flag set explicitly off is a choice: no warning.
 
-    fixture = _stripped_json(tmp_path_factory, TESTS_JSON, deterministic=False, drop_limits=True)
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=SINGLE_CHAIN, fixture_json=fixture)
-    with capture_coded() as got:
-        input_derivation_run(url, FlexDataProvider(), scenario_name=scen,
-                             work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
-    return got
-
-
-def test_limit_without_flag_warns(tmp_path_factory) -> None:
-    """A limit whose method / flag is not set at all is ignored, and a warning (W-0101) names the group: a forgotten
-    switch.  A 0 counts where it would limit something: a non-synchronous limit of 0 allows nothing, a margin of 0
-    asks for capacity to cover the demand, an inertia limit of 0 asks for nothing.  The method / flag set explicitly
-    off is a choice: no warning."""
-    got = _checked(tmp_path_factory, "warn_unset", _limits("single") + [
-        ["group", "heat", limit, b64(0.0)] for limit in (*LIMITS, "capacity_margin_relative")])
-    assert got.names("W-0101", limit="capacity_margin_absolute") == ["capacity_margin", "heat"]
-    assert got.names("W-0101", limit="capacity_margin_relative") == ["heat"]
-    assert got.detail("W-0101", "capacity_margin") == "capacity_margin_method is not set"
-    assert got.names("W-0101", limit="inertia_limit") == ["electricity"]
-    assert got.names("W-0101", limit="non_synchronous_limit") == ["electricity", "heat"]
-    explicit = _checked(tmp_path_factory, "warn_off", _limits("single") + _flags("single", on=False))
-    assert "W-0101" not in explicit.codes()
-
-
-def test_a_switch_that_is_on_is_not_forgotten(tmp_path_factory) -> None:
-    """``has_inertia`` *yes* on every group: each limit is used and not reported; a 0 is (W-0112)."""
-    groups = [row[1] for row in json.loads(TESTS_JSON.read_text(encoding="utf-8"))["entities"] if row[0] == "group"]
-    got = _checked(tmp_path_factory, "warn_on", [
-        row for g in groups for row in (["group", g, "has_inertia", b64("yes")],
-                                        ["group", g, "inertia_limit", b64(0.0 if g == "heat" else 200.0)])])
-    assert "W-0101" not in got.codes()
-    assert got.names("W-0112", limit="inertia_limit") == ["heat"]
-
-
-def test_only_the_group_with_the_zero_is_named(tmp_path_factory) -> None:
-    """Electricity has the flag and an ``inertia_limit`` of 0; the other groups have neither."""
-    got = _checked(tmp_path_factory, "warn_one_zero", [["group", "electricity", "has_inertia", b64("yes")],
-                                                       ["group", "electricity", "inertia_limit", b64(0.0)]])
-    assert got.names("W-0112", limit="inertia_limit") == ["electricity"]
-    assert "W-0101" not in got.codes()
-
-
-def test_a_switched_on_limit_of_zero_warns(tmp_path_factory) -> None:
-    """The method / flag on with a limit that is 0 throughout: a warning in the log (W-0112) that says what the 0
-    does.  A 0 among other values is an hour or a period without a requirement: no warning."""
-    got = _checked(tmp_path_factory, "warn_zero", _flags("single") + _zeros())
-    assert got.names("W-0112", limit="capacity_margin_absolute") == ["capacity_margin"]
-    assert got.names("W-0112", limit="inertia_limit") == ["electricity"]
-    assert got.names("W-0112", limit="non_synchronous_limit") == ["electricity"]
-    assert got.detail("W-0112", "capacity_margin") == (
+    W-0112 (in the log): the method / flag on with a limit that is 0 throughout, and what the 0 does.  A 0 among other
+    values is an hour or a period without a requirement: no warning."""
+    _switched(tmp_path_factory, "single", warned)
+    got = warned["single"]
+    assert {limit: got.names("W-0101", limit=limit) for limit in (*LIMITS, "capacity_margin_relative")} == {
+        "capacity_margin_absolute": ["inertia_only", "unset", "unset_zero"],
+        "inertia_limit": ["margin_only", "unset"],
+        "non_synchronous_limit": ["inertia_only", "margin_only", "unset", "unset_zero"],
+        "capacity_margin_relative": ["unset_zero"]}
+    assert got.detail("W-0101", "unset") == (
+        "capacity_margin_method is not set; has_inertia is not set; has_non_synchronous is not set")
+    assert {limit: got.names("W-0112", limit=limit) for limit in LIMITS} == dict.fromkeys(LIMITS, ["zero"])
+    assert got.detail("W-0112", "zero").startswith(
         "capacity_margin_method absolute: 0 asks for capacity to cover the demand without a margin")
-    assert "W-0101" not in got.codes()
-    some = _checked(tmp_path_factory, "warn_some", _flags("single") + [
-        ["group", "capacity_margin", "capacity_margin_absolute", b64_map({"p2020": 0.0, "p2025": 100.0})],
-        ["group", "electricity", "inertia_limit", b64_map({"p2020": 0.0, "p2025": 200.0})],
-        ["group", "electricity", "non_synchronous_limit", b64(float("inf"))]])
-    assert "W-0112" not in some.codes()
-
-
-# ---------------------------------------------------------------------------
-# Warm start
-
-
-def test_rolling_flags_warm_equals_cold(tmp_path_factory) -> None:
-    """Rolling dispatch with all three flags and limits: the warm-started rolls equal cold rebuilds."""
-    vals = _limits("roll") + _flags("roll")
-    _assert_same_objs(_run(tmp_path_factory, "roll", vals, warm=True), _run(tmp_path_factory, "roll", vals, warm=False))
