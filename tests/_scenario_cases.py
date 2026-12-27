@@ -95,10 +95,6 @@ def _load_scenarios(group: str) -> list[tuple[dict, list]]:
             marks.append(pytest.mark.smoke)
         if "tier" in e:
             marks.append(TIERS[e["tier"]])
-        if e.get("skip_reason"):
-            # Scenario deliberately excluded from the golden comparison (e.g. a
-            # non-unique LP optimum that isn't bit-portable across platforms).
-            marks.append(pytest.mark.skip(reason=e["skip_reason"]))
         out.append((e, marks))
     return out
 

@@ -162,6 +162,11 @@ purpose-specific minimal teaching examples whose curation goals
 differ from test-coverage curation. `generate_canonical --verify`
 fails when a projected canonical drifts from its source.
 
+`exclude_alternatives` also leaves out the alternatives that are only for
+the tests: 21 scenarios of `tests.json` end with data that gives them one
+optimum (next section), and the shipped scenarios of the same names do not
+have it. So a result of such a scenario differs between the two databases.
+
 ### Golden objectives & scenario goldens
 
 `tests/scenarios.yaml` defines a parametrised end-to-end scenario
@@ -179,6 +184,16 @@ set that runs in `tests/test_scenarios_<group>.py` (one module per
 5. `test_obj_decomposition` reads the same run: the cost table sums to the
    total, the objective of a single solve is that total, and the last
    objective of a chain is the entry's `expected_last_objective`, when set.
+
+**A golden scenario has one optimum.** When several solutions cost the same,
+another HiGHS version, option or row order picks another one, and the golden
+fails without an error in FlexTool. The usual causes: free energy (the hour of
+charging costs nothing), a cap over many hours of equal value, a minimum run
+time longer than the need. Give the scenario a difference that a modeller would
+write (a running cost, a standby loss, an hourly efficiency or price), in an
+alternative of its own at the end of the scenario; not a tiny cost, which a
+solver ignores below 1e-7 in the units of the LP. If the difference is not for
+the users' example, name the alternative in `_recipes.yaml`.
 
 Standalone golden integration tests live alongside (e.g.
 `tests/test_lh2_three_region.py` pins the LH2 three-region monolithic

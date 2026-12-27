@@ -84,6 +84,8 @@ done
    `python tests/db_utils.py export tests/tests.sqlite tests/fixtures/tests.json`
 3. Add an entry to `tests/scenarios.yaml` (its `group` and 2-3 CSVs from
    `flextool/schemas/default_plots.yaml` that exercise the feature).
+   The scenario needs one optimum (`docs/dev/testing.md` "Golden objectives
+   & scenario goldens").
 4. Generate goldens: `pytest tests/test_scenarios_*.py --regenerate my_new_scenario`
 5. Inspect `tests/expected/my_new_scenario/` and commit `tests.json`
    and the new goldens together.
