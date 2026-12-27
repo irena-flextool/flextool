@@ -1,5 +1,5 @@
-"""A rolling solve in memory: the last of the 72 rolls of ``fullYear_roll`` against its golden objective, and two
-runs of 6 rolls that must not differ.
+"""A rolling solve in memory: the last of the 72 rolls of ``fullYear_roll`` against a hand value, and two runs
+of 6 rolls that must not differ.
 
 The cascade has one data pathway: Source → Provider → LP / writers / post-processing.  A debug dump (``--csv-dump``)
 writes a copy of the inputs that nothing reads back, and dropping the solutions of earlier rolls
@@ -7,6 +7,7 @@ writes a copy of the inputs that nothing reads back, and dropping the solutions 
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import tempfile
 
@@ -18,24 +19,28 @@ from flextool.lean_parquet import read_lean_parquet
 from tests.engine._unit_db import FULLYEAR_ROLL_CHAIN, fullyear_roll_first_hours, make_db
 
 
-# v3.32.0 golden — see ``output_raw/v_obj__dispatch_fullYear_roll_roll_71.parquet``
-# in the work_fullYear_roll fixture — was 3.432825e8.  Re-pinned for the rolling storage carry: the battery
-# (bind_within_timeblock, used as bind_within_period in a rolling solve) now continues each roll from the realised
-# level and closes each period at its start level; before, each roll cycled on itself from a free level, so the
-# rolls could use energy never produced.  The last roll closes p2035 and costs more (3.484427e8, +1.5 %).
-_V3320_ROLL_71_OBJ = 3.484427393e8
+# The last roll of fullYear_roll holds t0069..t0072 of p2035: wind 1000 MW x 0.59, 0.57, 0.54, 0.49 at 1 CUR/MWh and no
+# other unit, so the rest of the demand is loss of load at 900 CUR/MWh:
+#   (812 - 590) + (723 - 570) + (647 - 540) + (635 - 490) = 627 MWh.
+# The battery holds 20.947979 MWh at the end of t0068 and must end at 29.776676 MWh, the level p2035 started from (both
+# from the rolls before).  Each stored MWh keeps q = 1 / 1.005 of itself per hour (self_discharge_loss 0.005), so it is
+# charged as late as possible, all in t0072 (10 MW line, efficiency 0.95); energy that comes in evenly over the hour keeps
+# (1 - q) / ln 1.005 of itself (docs/reference/storages.md):
+#   (29.776676 - 20.947979 q^4) / ((1 - q) / ln 1.005) / 0.95 = 9.753 MWh more loss of load.
+# Objective: (900 x 636.753 + 1 x 2190) x 8760 / 72 x 5 years = 3.499546e8 CUR.
+_KEPT = 1 / 1.005
+_CHARGE = (29.776676 - 20.947979 * _KEPT**4) / ((1 - _KEPT) / math.log(1.005))
+_LAST_ROLL_OBJ = (900 * (627 + _CHARGE / 0.95) + 1 * 2190) * 8760 / 72 * 5
 
 
 def test_fullYear_roll_matches_v3320_golden(test_db_url, tmp_path) -> None:
-    """The 72-roll in-memory cascade reproduces the v3.32.0 golden
-    final-roll objective.
-    """
+    """The objective of the last of the 72 rolls is the hand value: every roll before it has handed on the realised
+    storage level."""
     sols = run_chain_from_db(test_db_url, scenario_name="fullYear_roll", work_folder=tmp_path, keep_solutions=True)
     last = next(reversed(sols.values()))
     obj = float(last.obj if last.obj is not None else last.solution.obj)
-    assert obj == pytest.approx(_V3320_ROLL_71_OBJ, rel=1e-6), (
-        f"roll_71 objective {obj:.6e} does not match "
-        f"v3.32.0 golden {_V3320_ROLL_71_OBJ:.6e}"
+    assert obj == pytest.approx(_LAST_ROLL_OBJ, rel=1e-6), (
+        f"roll_71 objective {obj:.6e}, by hand {_LAST_ROLL_OBJ:.6e}"
     )
 
 

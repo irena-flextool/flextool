@@ -114,10 +114,13 @@ RP_INVEST_ALT: str = "lh2_three_region_rp_invest"
 RP_INVEST_SCENARIO: str = "lh2_three_region_rp_invest"
 RP_INVEST_OUT = HERE / "lh2_three_region_rp_invest.json"
 
-# tests.json alternatives added after the LH2 fixtures were built (the
-# demand-response holding-loss tie-breaker); removed from the baseline so a
+# tests.json alternatives added after the LH2 fixtures were built (the data
+# that gives golden scenarios one optimum); removed from the baseline so a
 # rebuild reproduces the committed fixtures.
-BASELINE_ALTERNATIVES_NOT_CARRIED: tuple[str, ...] = ("dr_shift_holding_loss",)
+BASELINE_ALTERNATIVES_NOT_CARRIED: tuple[str, ...] = (
+    "wind_variable_cost", "battery_high_temperature", "ev_standby_loss", "coal_efficiency_by_temperature",
+    "dr_shift_loss", "power_market", "coal_plant_300",
+)
 
 
 # --- Time series synthesis --------------------------------------------------

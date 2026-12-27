@@ -1824,3 +1824,73 @@ result tables of their prices with them.
 **Files.** Three files renamed with `git mv`, byte-identical.  `tests/scenarios.yaml` names the new files.
 
 Check: the `test_scenario` cases of the three scenarios pass.
+
+## 2026-12-27 — 21 scenarios whose optimum was not unique: what the entries below have in common
+
+**Context.** Twenty golden scenarios had several equally cheap solutions that differ in a compared file, and two more
+(`network_all_tech`, `network_wind_coal_battery_fullYear_invest`) were unique only by a cost difference smaller than, or
+close to, the 1e-7 that HiGHS ignores.  Another HiGHS version, option or row order then gave another file.  Each got data
+that gives it one optimum: ordinary differences of costs, losses, efficiencies and capacities, as alternatives of their own
+at the end of the scenario in `tests/fixtures/tests.json` (the shipped examples go without them, `_recipes.yaml`).  The
+engine did not change; the LP of every other fixture is byte-identical.
+
+**Check (every entry).** For each LP of each scenario, a random function of all variables has the same minimum and
+maximum over the set of the equally cheap solutions, also when a cost difference of 1e-6 counts as equal; the compared
+files agree with presolve off, primal simplex, interior point, another seed with other pricing and scaling, three random
+orders of the rows and columns, and HiGHS 1.16.1.  Before, the same runs disagreed for the twenty.  `coal_ramp_limit`
+(its *coal_plant* gets the efficiency 0.35 of a slow, old plant) keeps its files; its objective is new, by hand in
+`scenarios.yaml`.
+
+## 2026-12-27 — 16 scenarios with free wind: wind costs 1 CUR/MWh, and the batteries lose more while they wait
+
+**Context.** With free wind, the hour in which a battery takes spare wind cost nothing.  `wind_variable_cost` gives
+*wind_plant* 1 CUR/MWh.  `battery_high_temperature` gives *battery* a `self_discharge_loss` of 0.005 per hour (was 0.0001;
+a sodium battery that is kept hot) and `ev_standby_loss` gives *ev_battery* 0.001 (was 0.0001), so waiting costs
+something.
+
+**Files.**
+- `other operational` (was 0) is now the wind output in MWh in `costs__dt`, and its yearly and discounted sums in the unit
+  cost tables and `costs_discounted.csv`: `wind_battery*` (5), `multi_year_one_solve_battery`, `multi_fullYear_battery`,
+  its three nested runs, `coal_wind_ev`, `dr_shift_demand`, `network_wind_coal_battery_fullYear_invest`, both `test_a_lot*`.
+- Storage levels, charging and wind move by the new losses: wind output by at most 0.04 %, invested capacity by at most
+  0.13 % (`…_lifetime_renew*`: 1543.3 → 1545.2 MW).
+- `fullYear_roll/summary_solve.csv`: the objectives of the rolls.  The last one (349.954627 M CUR) is derived by hand in
+  `tests/engine/test_multi_roll_golden_parity.py`.
+- `dr_shift_demand` and both `test_a_lot*` also have the data of the next two entries.
+
+## 2026-12-27 — `dr_shift_demand`, `network_all_tech`: shifted demand loses 1 % per hour of waiting
+
+**Context.** `dr_shift_loss` gives *dr_storage* a `self_discharge_loss` of 0.01: shifted heating or cooling is lost while it
+waits.  In `network_all_tech` it replaces `dr_shift_holding_loss` (1e-6), whose cost was below what HiGHS ignores.
+
+**Files.** The shifted demand that is made up: 2400 → 2436.6 MWh and 2400 → 2442.5 MWh, in other hours; the units that
+supply it, the lines, the balances and the costs follow.
+
+## 2026-12-27 — `coal_co2_limit`, `coal_wind_min_uptime` (and both `test_a_lot*`): the efficiency of coal follows the outdoor temperature
+
+**Context.** `coal_efficiency_by_temperature`: *coal_plant* 0.392–0.407 (at minimum load 0.292–0.307), *coal_chp*
+0.892–0.907, another value in each of the 72 hours.  Before, every hour was as good for the coal that a CO2 cap allows, and
+for a minimum run time that is longer than the need.
+
+**Files.**
+- `coal_co2_limit`: the capped fuel (48 348 MWh, `co2.csv` unchanged) is burnt in the coolest hours: 19 427.3 MWh of power
+  instead of 19 339.2, and 88.1 MWh less loss of load.  The objective is derived by hand in `scenarios.yaml`.
+- `coal_wind_min_uptime`: the fuel cost of the hours; 0.158 of the units starts an hour later or earlier.  The output of the
+  units is unchanged.
+
+## 2026-12-27 — `5weeks_battery_intraperiod_blocks`: a line to a power market with an hourly price
+
+**Context.** The battery level is constant within a block, so every hour of a block was as good for charging.
+`power_market`: a line of 600 MW, efficiency 0.98, to a commodity node with 72 different prices of 36–128 CUR/MWh.
+
+**Files.** Missing power is bought and spare wind is sold: no loss of load (485.3 MWh before), purchases 23 913 and sales
+112 855 CUR.  The battery level stays constant within each block and jumps between them: 44.99, 0, 0, 29.99, 5 MWh.  The
+objective is negative.
+
+## 2026-12-27 — `network_coal_wind_reserve_n_1`: a coal plant of 300 MW, at 80 % on the second day
+
+**Context.** Coal's own n-1 reserve never covers its own failure and cost nothing in the seven hours in which the plant had
+room, so its value was free.  `coal_plant_300`: the smaller plant always runs at what it has.
+
+**Files.** Coal 300 MW on the first day and 240 on the second; wind holds 0.1 × that / 0.6 = 50 and 40 MW of reserve, coal
+0; the lines, the wind output, the fuel cost and the loss of load follow.

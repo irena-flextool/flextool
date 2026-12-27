@@ -1,6 +1,6 @@
 solve,period,time,coal_plant,wind_plant
 Unnamed: 0_level_1,Unnamed: 1_level_1,Unnamed: 2_level_1,west,west
-invest_4Year_5weeks,p2020,t0001,298.9711,525.6394
+invest_4Year_5weeks,p2020,t0001,298.9829,525.6394
 invest_4Year_5weeks,p2020,t0002,202.8356,553.3047
 invest_4Year_5weeks,p2020,t0003,117.6872,594.8025
 invest_4Year_5weeks,p2020,t0004,42.3953,636.3004
@@ -9,7 +9,7 @@ invest_4Year_5weeks,p2020,t0010,0.0,729.3867
 invest_4Year_5weeks,p2020,t0011,0.0,757.5483
 invest_4Year_5weeks,p2020,t0012,0.0,785.71
 invest_4Year_5weeks,p2020,t0013,0.0,805.4231
-invest_4Year_5weeks,p2020,t0014,0.0,798.073
+invest_4Year_5weeks,p2020,t0014,0.0,799.9228
 invest_4Year_5weeks,p2020,t0015,0.0,789.1959
 invest_4Year_5weeks,p2020,t0016,0.0,772.2989
 invest_4Year_5weeks,p2020,t0025,78.2845,525.6394
@@ -29,7 +29,7 @@ invest_4Year_5weeks,p2025,t0010,0.0,833.5848
 invest_4Year_5weeks,p2025,t0011,0.0,865.7695
 invest_4Year_5weeks,p2025,t0012,0.0,897.9543
 invest_4Year_5weeks,p2025,t0013,0.0,920.4836
-invest_4Year_5weeks,p2025,t0014,0.0,911.5242
+invest_4Year_5weeks,p2025,t0014,0.0,913.374
 invest_4Year_5weeks,p2025,t0015,0.0,900.4344
 invest_4Year_5weeks,p2025,t0016,0.0,881.1235
 invest_4Year_5weeks,p2025,t0025,90.218,601.4094
@@ -49,7 +49,7 @@ invest_4Year_5weeks,p2030,t0010,0.0,937.7829
 invest_4Year_5weeks,p2030,t0011,0.0,973.9907
 invest_4Year_5weeks,p2030,t0012,0.0,1010.1985
 invest_4Year_5weeks,p2030,t0013,0.0,1035.544
-invest_4Year_5weeks,p2030,t0014,0.0,1024.9754
+invest_4Year_5weeks,p2030,t0014,0.0,1026.8252
 invest_4Year_5weeks,p2030,t0015,0.0,1011.6729
 invest_4Year_5weeks,p2030,t0016,0.0,989.9482
 invest_4Year_5weeks,p2030,t0025,102.1515,677.1793
@@ -70,10 +70,10 @@ invest_4Year_5weeks,p2035,t0011,0.0,1082.2119
 invest_4Year_5weeks,p2035,t0012,0.0,1122.4428
 invest_4Year_5weeks,p2035,t0013,0.0,1150.6045
 invest_4Year_5weeks,p2035,t0014,0.0,1134.5121
-invest_4Year_5weeks,p2035,t0015,0.0,1112.9403
+invest_4Year_5weeks,p2035,t0015,0.0,1112.9976
 invest_4Year_5weeks,p2035,t0016,0.0,1098.7729
 invest_4Year_5weeks,p2035,t0025,114.085,752.9492
-invest_4Year_5weeks,p2035,t0026,0.0,898.2623
+invest_4Year_5weeks,p2035,t0026,0.0,898.4898
 invest_4Year_5weeks,p2035,t0027,0.0,887.5605
 invest_4Year_5weeks,p2035,t0028,0.0,919.7452
 invest_4Year_5weeks,p2035,t0037,28.1616,1585.1562

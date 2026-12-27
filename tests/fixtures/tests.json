@@ -333,6 +333,11 @@
       null
     ],
     [
+      "commodity",
+      "power",
+      null
+    ],
+    [
       "connection",
       "battery_inverter",
       null
@@ -340,6 +345,11 @@
     [
       "connection",
       "east_north",
+      null
+    ],
+    [
+      "connection",
+      "interconnector",
       null
     ],
     [
@@ -555,6 +565,11 @@
     [
       "node",
       "north",
+      null
+    ],
+    [
+      "node",
+      "power_market",
       null
     ],
     [
@@ -928,6 +943,14 @@
       [
         "natural_gas",
         "natural_gas_market"
+      ],
+      null
+    ],
+    [
+      "commodity__node",
+      [
+        "power",
+        "power_market"
       ],
       null
     ],
@@ -1496,6 +1519,15 @@
     [
       "connection__node__node",
       [
+        "interconnector",
+        "west",
+        "power_market"
+      ],
+      null
+    ],
+    [
+      "connection__node__node",
+      [
         "ll",
         "lw",
         "le"
@@ -1788,6 +1820,14 @@
     [
       "connection",
       [
+        "interconnector"
+      ],
+      "power_market",
+      true
+    ],
+    [
+      "connection",
+      [
         "ll"
       ],
       "lossless_2way",
@@ -1943,6 +1983,14 @@
         "north"
       ],
       "network",
+      true
+    ],
+    [
+      "node",
+      [
+        "power_market"
+      ],
+      "power_market",
       true
     ],
     [
@@ -10761,6 +10809,16 @@
       "csp_gas_backup"
     ],
     [
+      "commodity",
+      "power",
+      "price",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCA0Ni4yXSwgWyJ0MDAwMiIsIDQxLjRdLCBbInQwMDAzIiwgMzguOF0sIFsidDAwMDQiLCAzNi42XSwgWyJ0MDAwNSIsIDM3LjddLCBbInQwMDA2IiwgNDguOV0sIFsidDAwMDciLCA3MS41XSwgWyJ0MDAwOCIsIDg2LjNdLCBbInQwMDA5IiwgOTIuOF0sIFsidDAwMTAiLCA4OC4xXSwgWyJ0MDAxMSIsIDgyLjRdLCBbInQwMDEyIiwgNzguNl0sIFsidDAwMTMiLCA3NC45XSwgWyJ0MDAxNCIsIDcyLjJdLCBbInQwMDE1IiwgNzMuOF0sIFsidDAwMTYiLCA3OS43XSwgWyJ0MDAxNyIsIDkwLjVdLCBbInQwMDE4IiwgMTA0LjZdLCBbInQwMDE5IiwgMTE4LjNdLCBbInQwMDIwIiwgMTEyLjddLCBbInQwMDIxIiwgOTcuMl0sIFsidDAwMjIiLCA4NC4xXSwgWyJ0MDAyMyIsIDY1LjZdLCBbInQwMDI0IiwgNTQuOF0sIFsidDAwMjUiLCA0Ny4xXSwgWyJ0MDAyNiIsIDQzLjJdLCBbInQwMDI3IiwgNDAuOV0sIFsidDAwMjgiLCAzOS4xXSwgWyJ0MDAyOSIsIDUyLjNdLCBbInQwMDMwIiwgNjAuN10sIFsidDAwMzEiLCA3Ni40XSwgWyJ0MDAzMiIsIDk0LjddLCBbInQwMDMzIiwgMTAxLjldLCBbInQwMDM0IiwgOTUuOF0sIFsidDAwMzUiLCA4Ny42XSwgWyJ0MDAzNiIsIDgxLjNdLCBbInQwMDM3IiwgNTcuMl0sIFsidDAwMzgiLCA0OC4zXSwgWyJ0MDAzOSIsIDU1LjFdLCBbInQwMDQwIiwgODMuNV0sIFsidDAwNDEiLCA5Ni42XSwgWyJ0MDA0MiIsIDExMS40XSwgWyJ0MDA0MyIsIDEyNy44XSwgWyJ0MDA0NCIsIDEyMS41XSwgWyJ0MDA0NSIsIDEwMy4yXSwgWyJ0MDA0NiIsIDg5LjRdLCBbInQwMDQ3IiwgNjkuMV0sIFsidDAwNDgiLCA1Ni41XSwgWyJ0MDA0OSIsIDQ1LjNdLCBbInQwMDUwIiwgNDIuNl0sIFsidDAwNTEiLCAzOC4yXSwgWyJ0MDA1MiIsIDM1LjhdLCBbInQwMDUzIiwgMzcuOV0sIFsidDAwNTQiLCA0NC43XSwgWyJ0MDA1NSIsIDY1LjRdLCBbInQwMDU2IiwgNzIuOV0sIFsidDAwNTciLCA3Ny44XSwgWyJ0MDA1OCIsIDc1LjFdLCBbInQwMDU5IiwgNzAuM10sIFsidDAwNjAiLCA1My42XSwgWyJ0MDA2MSIsIDQ0LjJdLCBbInQwMDYyIiwgNDIuN10sIFsidDAwNjMiLCA0Ni45XSwgWyJ0MDA2NCIsIDY4LjRdLCBbInQwMDY1IiwgODAuMl0sIFsidDAwNjYiLCA5My43XSwgWyJ0MDA2NyIsIDEwNi4xXSwgWyJ0MDA2OCIsIDEwMC44XSwgWyJ0MDA2OSIsIDg4LjhdLCBbInQwMDcwIiwgNzYuOV0sIFsidDAwNzEiLCA1OC45XSwgWyJ0MDA3MiIsIDQ5LjFdXX0=",
+        "map"
+      ],
+      "power_market"
+    ],
+    [
       "connection",
       "battery_inverter",
       "constraint_invested_capacity_coeff",
@@ -10929,6 +10987,26 @@
         "str"
       ],
       "unidirectional"
+    ],
+    [
+      "connection",
+      "interconnector",
+      "efficiency",
+      [
+        "MC45OA==",
+        "float"
+      ],
+      "power_market"
+    ],
+    [
+      "connection",
+      "interconnector",
+      "existing",
+      [
+        "NjAwLjA=",
+        "float"
+      ],
+      "power_market"
     ],
     [
       "connection",
@@ -12139,6 +12217,16 @@
         "float"
       ],
       "network"
+    ],
+    [
+      "node",
+      "power_market",
+      "node_type",
+      [
+        "ImNvbW1vZGl0eSI=",
+        "str"
+      ],
+      "power_market"
     ],
     [
       "node",
@@ -13868,6 +13956,16 @@
     [
       "storage",
       "battery",
+      "self_discharge_loss",
+      [
+        "MC4wMDU=",
+        "float"
+      ],
+      "battery_high_temperature"
+    ],
+    [
+      "storage",
+      "battery",
       "storage_binding_method",
       [
         "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
@@ -14210,10 +14308,10 @@
       "dr_storage",
       "self_discharge_loss",
       [
-        "MWUtMDY=",
+        "MC4wMQ==",
         "float"
       ],
-      "dr_shift_holding_loss"
+      "dr_shift_loss"
     ],
     [
       "storage",
@@ -14274,6 +14372,16 @@
         "float"
       ],
       "ev"
+    ],
+    [
+      "storage",
+      "ev_battery",
+      "self_discharge_loss",
+      [
+        "MC4wMDE=",
+        "float"
+      ],
+      "ev_standby_loss"
     ],
     [
       "storage",
@@ -14824,6 +14932,16 @@
     [
       "unit",
       "coal_chp",
+      "efficiency",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAwLjkwNDldLCBbInQwMDAyIiwgMC45MDU2XSwgWyJ0MDAwMyIsIDAuOTA2Ml0sIFsidDAwMDQiLCAwLjkwNjddLCBbInQwMDA1IiwgMC45MDddLCBbInQwMDA2IiwgMC45MDY2XSwgWyJ0MDAwNyIsIDAuOTA1NF0sIFsidDAwMDgiLCAwLjkwMzhdLCBbInQwMDA5IiwgMC45MDE5XSwgWyJ0MDAxMCIsIDAuOV0sIFsidDAwMTEiLCAwLjg5ODNdLCBbInQwMDEyIiwgMC44OTY5XSwgWyJ0MDAxMyIsIDAuODk1OF0sIFsidDAwMTQiLCAwLjg5NTFdLCBbInQwMDE1IiwgMC44OTQ4XSwgWyJ0MDAxNiIsIDAuODk1Ml0sIFsidDAwMTciLCAwLjg5NjJdLCBbInQwMDE4IiwgMC44OTc2XSwgWyJ0MDAxOSIsIDAuODk5MV0sIFsidDAwMjAiLCAwLjkwMDZdLCBbInQwMDIxIiwgMC45MDE3XSwgWyJ0MDAyMiIsIDAuOTAyN10sIFsidDAwMjMiLCAwLjkwMzVdLCBbInQwMDI0IiwgMC45MDQzXSwgWyJ0MDAyNSIsIDAuOTA0XSwgWyJ0MDAyNiIsIDAuOTA0N10sIFsidDAwMjciLCAwLjkwNTNdLCBbInQwMDI4IiwgMC45MDU5XSwgWyJ0MDAyOSIsIDAuOTA2MV0sIFsidDAwMzAiLCAwLjkwNThdLCBbInQwMDMxIiwgMC45MDQ1XSwgWyJ0MDAzMiIsIDAuOTAyOF0sIFsidDAwMzMiLCAwLjkwMDhdLCBbInQwMDM0IiwgMC44OTg4XSwgWyJ0MDAzNSIsIDAuODk3XSwgWyJ0MDAzNiIsIDAuODk1NV0sIFsidDAwMzciLCAwLjg5NDNdLCBbInQwMDM4IiwgMC44OTM2XSwgWyJ0MDAzOSIsIDAuODkzM10sIFsidDAwNDAiLCAwLjg5MzddLCBbInQwMDQxIiwgMC44OTQ3XSwgWyJ0MDA0MiIsIDAuODk2M10sIFsidDAwNDMiLCAwLjg5NzhdLCBbInQwMDQ0IiwgMC44OTk0XSwgWyJ0MDA0NSIsIDAuOTAwNV0sIFsidDAwNDYiLCAwLjkwMTZdLCBbInQwMDQ3IiwgMC45MDI1XSwgWyJ0MDA0OCIsIDAuOTAzNF0sIFsidDAwNDkiLCAwLjkwMzFdLCBbInQwMDUwIiwgMC45MDM5XSwgWyJ0MDA1MSIsIDAuOTA0NF0sIFsidDAwNTIiLCAwLjkwNTFdLCBbInQwMDUzIiwgMC45MDU1XSwgWyJ0MDA1NCIsIDAuOTA1XSwgWyJ0MDA1NSIsIDAuOTAzNl0sIFsidDAwNTYiLCAwLjkwMThdLCBbInQwMDU3IiwgMC44OTk3XSwgWyJ0MDA1OCIsIDAuODk3NV0sIFsidDAwNTkiLCAwLjg5NTddLCBbInQwMDYwIiwgMC44OTQxXSwgWyJ0MDA2MSIsIDAuODkyOV0sIFsidDAwNjIiLCAwLjg5MjFdLCBbInQwMDYzIiwgMC44OTE4XSwgWyJ0MDA2NCIsIDAuODkyMl0sIFsidDAwNjUiLCAwLjg5MzJdLCBbInQwMDY2IiwgMC44OTQ5XSwgWyJ0MDA2NyIsIDAuODk2Nl0sIFsidDAwNjgiLCAwLjg5ODJdLCBbInQwMDY5IiwgMC44OTk1XSwgWyJ0MDA3MCIsIDAuOTAwN10sIFsidDAwNzEiLCAwLjkwMTVdLCBbInQwMDcyIiwgMC45MDI0XV19",
+        "map"
+      ],
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "unit",
+      "coal_chp",
       "existing",
       [
         "MTIwMA==",
@@ -14850,6 +14968,16 @@
         "map"
       ],
       "availability"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "availability",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAxLjBdLCBbInQwMDAyIiwgMS4wXSwgWyJ0MDAwMyIsIDEuMF0sIFsidDAwMDQiLCAxLjBdLCBbInQwMDA1IiwgMS4wXSwgWyJ0MDAwNiIsIDEuMF0sIFsidDAwMDciLCAxLjBdLCBbInQwMDA4IiwgMS4wXSwgWyJ0MDAwOSIsIDEuMF0sIFsidDAwMTAiLCAxLjBdLCBbInQwMDExIiwgMS4wXSwgWyJ0MDAxMiIsIDEuMF0sIFsidDAwMTMiLCAxLjBdLCBbInQwMDE0IiwgMS4wXSwgWyJ0MDAxNSIsIDEuMF0sIFsidDAwMTYiLCAxLjBdLCBbInQwMDE3IiwgMS4wXSwgWyJ0MDAxOCIsIDEuMF0sIFsidDAwMTkiLCAxLjBdLCBbInQwMDIwIiwgMS4wXSwgWyJ0MDAyMSIsIDEuMF0sIFsidDAwMjIiLCAxLjBdLCBbInQwMDIzIiwgMS4wXSwgWyJ0MDAyNCIsIDEuMF0sIFsidDAwMjUiLCAwLjhdLCBbInQwMDI2IiwgMC44XSwgWyJ0MDAyNyIsIDAuOF0sIFsidDAwMjgiLCAwLjhdLCBbInQwMDI5IiwgMC44XSwgWyJ0MDAzMCIsIDAuOF0sIFsidDAwMzEiLCAwLjhdLCBbInQwMDMyIiwgMC44XSwgWyJ0MDAzMyIsIDAuOF0sIFsidDAwMzQiLCAwLjhdLCBbInQwMDM1IiwgMC44XSwgWyJ0MDAzNiIsIDAuOF0sIFsidDAwMzciLCAwLjhdLCBbInQwMDM4IiwgMC44XSwgWyJ0MDAzOSIsIDAuOF0sIFsidDAwNDAiLCAwLjhdLCBbInQwMDQxIiwgMC44XSwgWyJ0MDA0MiIsIDAuOF0sIFsidDAwNDMiLCAwLjhdLCBbInQwMDQ0IiwgMC44XSwgWyJ0MDA0NSIsIDAuOF0sIFsidDAwNDYiLCAwLjhdLCBbInQwMDQ3IiwgMC44XSwgWyJ0MDA0OCIsIDAuOF0sIFsidDAwNDkiLCAwLjhdLCBbInQwMDUwIiwgMC44XSwgWyJ0MDA1MSIsIDAuOF0sIFsidDAwNTIiLCAwLjhdLCBbInQwMDUzIiwgMC44XSwgWyJ0MDA1NCIsIDAuOF0sIFsidDAwNTUiLCAwLjhdLCBbInQwMDU2IiwgMC44XSwgWyJ0MDA1NyIsIDAuOF0sIFsidDAwNTgiLCAwLjhdLCBbInQwMDU5IiwgMC44XSwgWyJ0MDA2MCIsIDAuOF0sIFsidDAwNjEiLCAwLjhdLCBbInQwMDYyIiwgMC44XSwgWyJ0MDA2MyIsIDAuOF0sIFsidDAwNjQiLCAwLjhdLCBbInQwMDY1IiwgMC44XSwgWyJ0MDA2NiIsIDAuOF0sIFsidDAwNjciLCAwLjhdLCBbInQwMDY4IiwgMC44XSwgWyJ0MDA2OSIsIDAuOF0sIFsidDAwNzAiLCAwLjhdLCBbInQwMDcxIiwgMC44XSwgWyJ0MDA3MiIsIDAuOF1dfQ==",
+        "map"
+      ],
+      "coal_plant_300"
     ],
     [
       "unit",
@@ -14904,6 +15032,36 @@
     [
       "unit",
       "coal_plant",
+      "efficiency",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAwLjQwNDldLCBbInQwMDAyIiwgMC40MDU2XSwgWyJ0MDAwMyIsIDAuNDA2Ml0sIFsidDAwMDQiLCAwLjQwNjddLCBbInQwMDA1IiwgMC40MDddLCBbInQwMDA2IiwgMC40MDY2XSwgWyJ0MDAwNyIsIDAuNDA1NF0sIFsidDAwMDgiLCAwLjQwMzhdLCBbInQwMDA5IiwgMC40MDE5XSwgWyJ0MDAxMCIsIDAuNF0sIFsidDAwMTEiLCAwLjM5ODNdLCBbInQwMDEyIiwgMC4zOTY5XSwgWyJ0MDAxMyIsIDAuMzk1OF0sIFsidDAwMTQiLCAwLjM5NTFdLCBbInQwMDE1IiwgMC4zOTQ4XSwgWyJ0MDAxNiIsIDAuMzk1Ml0sIFsidDAwMTciLCAwLjM5NjJdLCBbInQwMDE4IiwgMC4zOTc2XSwgWyJ0MDAxOSIsIDAuMzk5MV0sIFsidDAwMjAiLCAwLjQwMDZdLCBbInQwMDIxIiwgMC40MDE3XSwgWyJ0MDAyMiIsIDAuNDAyN10sIFsidDAwMjMiLCAwLjQwMzVdLCBbInQwMDI0IiwgMC40MDQzXSwgWyJ0MDAyNSIsIDAuNDA0XSwgWyJ0MDAyNiIsIDAuNDA0N10sIFsidDAwMjciLCAwLjQwNTNdLCBbInQwMDI4IiwgMC40MDU5XSwgWyJ0MDAyOSIsIDAuNDA2MV0sIFsidDAwMzAiLCAwLjQwNThdLCBbInQwMDMxIiwgMC40MDQ1XSwgWyJ0MDAzMiIsIDAuNDAyOF0sIFsidDAwMzMiLCAwLjQwMDhdLCBbInQwMDM0IiwgMC4zOTg4XSwgWyJ0MDAzNSIsIDAuMzk3XSwgWyJ0MDAzNiIsIDAuMzk1NV0sIFsidDAwMzciLCAwLjM5NDNdLCBbInQwMDM4IiwgMC4zOTM2XSwgWyJ0MDAzOSIsIDAuMzkzM10sIFsidDAwNDAiLCAwLjM5MzddLCBbInQwMDQxIiwgMC4zOTQ3XSwgWyJ0MDA0MiIsIDAuMzk2M10sIFsidDAwNDMiLCAwLjM5NzhdLCBbInQwMDQ0IiwgMC4zOTk0XSwgWyJ0MDA0NSIsIDAuNDAwNV0sIFsidDAwNDYiLCAwLjQwMTZdLCBbInQwMDQ3IiwgMC40MDI1XSwgWyJ0MDA0OCIsIDAuNDAzNF0sIFsidDAwNDkiLCAwLjQwMzFdLCBbInQwMDUwIiwgMC40MDM5XSwgWyJ0MDA1MSIsIDAuNDA0NF0sIFsidDAwNTIiLCAwLjQwNTFdLCBbInQwMDUzIiwgMC40MDU1XSwgWyJ0MDA1NCIsIDAuNDA1XSwgWyJ0MDA1NSIsIDAuNDAzNl0sIFsidDAwNTYiLCAwLjQwMThdLCBbInQwMDU3IiwgMC4zOTk3XSwgWyJ0MDA1OCIsIDAuMzk3NV0sIFsidDAwNTkiLCAwLjM5NTddLCBbInQwMDYwIiwgMC4zOTQxXSwgWyJ0MDA2MSIsIDAuMzkyOV0sIFsidDAwNjIiLCAwLjM5MjFdLCBbInQwMDYzIiwgMC4zOTE4XSwgWyJ0MDA2NCIsIDAuMzkyMl0sIFsidDAwNjUiLCAwLjM5MzJdLCBbInQwMDY2IiwgMC4zOTQ5XSwgWyJ0MDA2NyIsIDAuMzk2Nl0sIFsidDAwNjgiLCAwLjM5ODJdLCBbInQwMDY5IiwgMC4zOTk1XSwgWyJ0MDA3MCIsIDAuNDAwN10sIFsidDAwNzEiLCAwLjQwMTVdLCBbInQwMDcyIiwgMC40MDI0XV19",
+        "map"
+      ],
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "efficiency",
+      [
+        "MC4zNQ==",
+        "float"
+      ],
+      "coal_ramp"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "efficiency_at_min_load",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAwLjMwNDldLCBbInQwMDAyIiwgMC4zMDU2XSwgWyJ0MDAwMyIsIDAuMzA2Ml0sIFsidDAwMDQiLCAwLjMwNjddLCBbInQwMDA1IiwgMC4zMDddLCBbInQwMDA2IiwgMC4zMDY2XSwgWyJ0MDAwNyIsIDAuMzA1NF0sIFsidDAwMDgiLCAwLjMwMzhdLCBbInQwMDA5IiwgMC4zMDE5XSwgWyJ0MDAxMCIsIDAuM10sIFsidDAwMTEiLCAwLjI5ODNdLCBbInQwMDEyIiwgMC4yOTY5XSwgWyJ0MDAxMyIsIDAuMjk1OF0sIFsidDAwMTQiLCAwLjI5NTFdLCBbInQwMDE1IiwgMC4yOTQ4XSwgWyJ0MDAxNiIsIDAuMjk1Ml0sIFsidDAwMTciLCAwLjI5NjJdLCBbInQwMDE4IiwgMC4yOTc2XSwgWyJ0MDAxOSIsIDAuMjk5MV0sIFsidDAwMjAiLCAwLjMwMDZdLCBbInQwMDIxIiwgMC4zMDE3XSwgWyJ0MDAyMiIsIDAuMzAyN10sIFsidDAwMjMiLCAwLjMwMzVdLCBbInQwMDI0IiwgMC4zMDQzXSwgWyJ0MDAyNSIsIDAuMzA0XSwgWyJ0MDAyNiIsIDAuMzA0N10sIFsidDAwMjciLCAwLjMwNTNdLCBbInQwMDI4IiwgMC4zMDU5XSwgWyJ0MDAyOSIsIDAuMzA2MV0sIFsidDAwMzAiLCAwLjMwNThdLCBbInQwMDMxIiwgMC4zMDQ1XSwgWyJ0MDAzMiIsIDAuMzAyOF0sIFsidDAwMzMiLCAwLjMwMDhdLCBbInQwMDM0IiwgMC4yOTg4XSwgWyJ0MDAzNSIsIDAuMjk3XSwgWyJ0MDAzNiIsIDAuMjk1NV0sIFsidDAwMzciLCAwLjI5NDNdLCBbInQwMDM4IiwgMC4yOTM2XSwgWyJ0MDAzOSIsIDAuMjkzM10sIFsidDAwNDAiLCAwLjI5MzddLCBbInQwMDQxIiwgMC4yOTQ3XSwgWyJ0MDA0MiIsIDAuMjk2M10sIFsidDAwNDMiLCAwLjI5NzhdLCBbInQwMDQ0IiwgMC4yOTk0XSwgWyJ0MDA0NSIsIDAuMzAwNV0sIFsidDAwNDYiLCAwLjMwMTZdLCBbInQwMDQ3IiwgMC4zMDI1XSwgWyJ0MDA0OCIsIDAuMzAzNF0sIFsidDAwNDkiLCAwLjMwMzFdLCBbInQwMDUwIiwgMC4zMDM5XSwgWyJ0MDA1MSIsIDAuMzA0NF0sIFsidDAwNTIiLCAwLjMwNTFdLCBbInQwMDUzIiwgMC4zMDU1XSwgWyJ0MDA1NCIsIDAuMzA1XSwgWyJ0MDA1NSIsIDAuMzAzNl0sIFsidDAwNTYiLCAwLjMwMThdLCBbInQwMDU3IiwgMC4yOTk3XSwgWyJ0MDA1OCIsIDAuMjk3NV0sIFsidDAwNTkiLCAwLjI5NTddLCBbInQwMDYwIiwgMC4yOTQxXSwgWyJ0MDA2MSIsIDAuMjkyOV0sIFsidDAwNjIiLCAwLjI5MjFdLCBbInQwMDYzIiwgMC4yOTE4XSwgWyJ0MDA2NCIsIDAuMjkyMl0sIFsidDAwNjUiLCAwLjI5MzJdLCBbInQwMDY2IiwgMC4yOTQ5XSwgWyJ0MDA2NyIsIDAuMjk2Nl0sIFsidDAwNjgiLCAwLjI5ODJdLCBbInQwMDY5IiwgMC4yOTk1XSwgWyJ0MDA3MCIsIDAuMzAwN10sIFsidDAwNzEiLCAwLjMwMTVdLCBbInQwMDcyIiwgMC4zMDI0XV19",
+        "map"
+      ],
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "unit",
+      "coal_plant",
       "efficiency_at_min_load",
       [
         "MC4z",
@@ -14940,6 +15098,16 @@
         "float"
       ],
       "coal"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "existing",
+      [
+        "MzAwLjA=",
+        "float"
+      ],
+      "coal_plant_300"
     ],
     [
       "unit",
@@ -16698,6 +16866,19 @@
         "float"
       ],
       "must_run_system"
+    ],
+    [
+      "unit__outputNode",
+      [
+        "wind_plant",
+        "west"
+      ],
+      "other_operational_cost",
+      [
+        "MS4w",
+        "float"
+      ],
+      "wind_variable_cost"
     ]
   ],
   "alternatives": [
@@ -16736,6 +16917,10 @@
     [
       "battery",
       ""
+    ],
+    [
+      "battery_high_temperature",
+      "Sodium battery kept hot: 0.5 % of the stored energy per hour."
     ],
     [
       "battery_invest",
@@ -16794,6 +16979,10 @@
       ""
     ],
     [
+      "coal_efficiency_by_temperature",
+      "Efficiency of the coal units by the outdoor temperature."
+    ],
+    [
       "coal_invest",
       ""
     ],
@@ -16808,6 +16997,10 @@
     [
       "coal_min_updowntime",
       ""
+    ],
+    [
+      "coal_plant_300",
+      "A coal plant of 300 MW, at 80 % on the second day."
     ],
     [
       "coal_ramp",
@@ -16878,12 +17071,16 @@
       ""
     ],
     [
-      "dr_shift_holding_loss",
-      "Small holding loss on the demand-response shift storage (dr_storage). Breaks the tie between equally-cheap shift timings so the optimum is unique (issue #328)."
+      "dr_shift_loss",
+      "Shifted heating and cooling demand loses 1 % per hour of waiting."
     ],
     [
       "ev",
       ""
+    ],
+    [
+      "ev_standby_loss",
+      "Electric cars standing with their electronics and battery care on: 0.1 % per hour."
     ],
     [
       "fullYear",
@@ -17006,6 +17203,10 @@
       ""
     ],
     [
+      "power_market",
+      "Line to a power market with an hourly price."
+    ],
+    [
       "reserve",
       ""
     ],
@@ -17068,6 +17269,10 @@
     [
       "wind_no_investment_10yr",
       ""
+    ],
+    [
+      "wind_variable_cost",
+      "Variable operation and maintenance cost of the wind plant."
     ]
   ],
   "scenarios": [
@@ -17561,6 +17766,11 @@
     [
       "5weeks_battery_intraperiod_blocks",
       "bind_battery_intraperiod_blocks",
+      "power_market"
+    ],
+    [
+      "5weeks_battery_intraperiod_blocks",
+      "power_market",
       null
     ],
     [
@@ -17936,6 +18146,11 @@
     [
       "coal_co2_limit",
       "co2_limit",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "coal_co2_limit",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -18186,6 +18401,16 @@
     [
       "coal_wind_ev",
       "ev",
+      "wind_variable_cost"
+    ],
+    [
+      "coal_wind_ev",
+      "wind_variable_cost",
+      "ev_standby_loss"
+    ],
+    [
+      "coal_wind_ev",
+      "ev_standby_loss",
       null
     ],
     [
@@ -18241,6 +18466,11 @@
     [
       "coal_wind_min_uptime",
       "coal_min_updowntime",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "coal_wind_min_uptime",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -18616,6 +18846,16 @@
     [
       "dr_shift_demand",
       "dr_shift_demand",
+      "wind_variable_cost"
+    ],
+    [
+      "dr_shift_demand",
+      "wind_variable_cost",
+      "dr_shift_loss"
+    ],
+    [
+      "dr_shift_demand",
+      "dr_shift_loss",
       null
     ],
     [
@@ -18661,6 +18901,16 @@
     [
       "fullYear_roll",
       "dispatch_fullYear_roll",
+      "wind_variable_cost"
+    ],
+    [
+      "fullYear_roll",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "fullYear_roll",
+      "battery_high_temperature",
       null
     ],
     [
@@ -18786,6 +19036,16 @@
     [
       "multi_fullYear_battery",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery",
+      "battery_high_temperature",
       null
     ],
     [
@@ -18866,6 +19126,16 @@
     [
       "multi_fullYear_battery_nested_24h_invest_one_solve",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery_nested_24h_invest_one_solve",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery_nested_24h_invest_one_solve",
+      "battery_high_temperature",
       null
     ],
     [
@@ -18956,6 +19226,16 @@
     [
       "multi_fullYear_battery_nested_multi_invest",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery_nested_multi_invest",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery_nested_multi_invest",
+      "battery_high_temperature",
       null
     ],
     [
@@ -19041,6 +19321,16 @@
     [
       "multi_fullYear_battery_nested_sample_invest_one_solve",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery_nested_sample_invest_one_solve",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery_nested_sample_invest_one_solve",
+      "battery_high_temperature",
       null
     ],
     [
@@ -19186,6 +19476,16 @@
     [
       "multi_year_one_solve_battery",
       "invest_allYears_5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_year_one_solve_battery",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_year_one_solve_battery",
+      "battery_high_temperature",
       null
     ],
     [
@@ -19666,11 +19966,6 @@
     [
       "network_all_tech",
       "dr_shift_demand",
-      "dr_shift_holding_loss"
-    ],
-    [
-      "network_all_tech",
-      "dr_shift_holding_loss",
       "coal_min_load"
     ],
     [
@@ -19691,6 +19986,11 @@
     [
       "network_all_tech",
       "water_pump_delayed",
+      "dr_shift_loss"
+    ],
+    [
+      "network_all_tech",
+      "dr_shift_loss",
       null
     ],
     [
@@ -19961,6 +20261,11 @@
     [
       "network_coal_wind_reserve_n_1",
       "reserve_n_1",
+      "coal_plant_300"
+    ],
+    [
+      "network_coal_wind_reserve_n_1",
+      "coal_plant_300",
       null
     ],
     [
@@ -20006,6 +20311,16 @@
     [
       "network_wind_coal_battery_fullYear_invest",
       "fullYear",
+      "wind_variable_cost"
+    ],
+    [
+      "network_wind_coal_battery_fullYear_invest",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "network_wind_coal_battery_fullYear_invest",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20161,6 +20476,26 @@
     [
       "test_a_lot",
       "anti_energy_plant",
+      "wind_variable_cost"
+    ],
+    [
+      "test_a_lot",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "test_a_lot",
+      "battery_high_temperature",
+      "ev_standby_loss"
+    ],
+    [
+      "test_a_lot",
+      "ev_standby_loss",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "test_a_lot",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -20286,6 +20621,26 @@
     [
       "test_a_lot_but_not_multi_year",
       "5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "battery_high_temperature",
+      "ev_standby_loss"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "ev_standby_loss",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -20396,6 +20751,16 @@
     [
       "wind_battery",
       "battery",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20426,6 +20791,16 @@
     [
       "wind_battery_invest",
       "5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20476,6 +20851,16 @@
     [
       "wind_battery_invest_lifetime_choice",
       "invest_allYears_5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest_lifetime_choice",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest_lifetime_choice",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20531,6 +20916,16 @@
     [
       "wind_battery_invest_lifetime_renew",
       "lifetime_renew",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20581,6 +20976,16 @@
     [
       "wind_battery_invest_lifetime_renew_4solve",
       "lifetime_renew",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew_4solve",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew_4solve",
+      "battery_high_temperature",
       null
     ],
     [

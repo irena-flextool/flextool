@@ -1,5 +1,5 @@
 category,value
-investment,552.6364
+investment,552.8342
 replacement,0.0
 extension,0.0
 retirement,0.0
@@ -9,10 +9,10 @@ investment pre-existing,7.0285
 fixed cost invested,0.0
 fixed cost reduction of divestments,0.0
 capacity margin penalty,0.0
-commodity_cost,271.8396
+commodity_cost,271.6531
 commodity_sales,0.0
 co2,0.0
-other operational,0.0
+other operational,109.0322
 starts,0.0
 ramps,0.0
 upward slack penalty,0.0

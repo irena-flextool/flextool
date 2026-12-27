@@ -137,6 +137,15 @@
     - unit__outputNode__dt.csv
     - costs__dt.csv
     - co2.csv
+  # The cap binds over the two days, and a MWh of coal power saves the same loss of load (900 CUR) in every hour.
+  # The efficiency follows the outdoor temperature (coal_efficiency_by_temperature: 0.4 at 10 deg C, 0.001 less per
+  # degree, another value in every hour), so the coal is burnt in the coolest hours.  Hand-derivation:
+  #   cap: 3 000 000 t/a x 48 / 8760 / 0.34 t/MWh = 48 348.1 MWh of fuel
+  #   the hours from the coolest on, each min(500 MW, demand): 39 hours in full, t0036 (14.5 deg C) in part, 8 off
+  #   = 19 427.312 MWh of power
+  #   cost = 20 x 48 348.1 + 900 x (demand 29 103 - 19 427.312); x 365/2 / 1e6 = 1765.702346 M CUR.
+  expected_objective: 1765.702346
+  expected_objective_tolerance: 1.0e-8
 
 - scenario: coal_co2_price
   group: basic
@@ -195,6 +204,13 @@
   csvs:
     - unit__outputNode__dt.csv
     - unit_ramp__outputNode__dt.csv
+  # At most +30 MW per hour (0.001 per minute x 60 x 500 MW); fuel 20 / 0.35 = 57.14 CUR/MWh.  Hand-derivation: a MWh
+  # too much costs 800 + 57.14 = 857.14, a MWh short 900 - 57.14 = 842.86.  So output ahead of the demand pays only
+  # when it helps two later hours: t0008 440 MW (demand 438), t0009 470 (474), t0010 500 (518); t0030 499 (507).
+  # Every other hour min(500, demand).
+  #   cost over 48 h = 57.14 x coal + 900 x shortage + 800 x 2 = 6 442 057.1 CUR; x 365/2 / 1e6 = 1175.675429 M CUR.
+  expected_objective: 1175.675429
+  expected_objective_tolerance: 1.0e-8
 
 - scenario: coal_retire
   group: basic
@@ -305,15 +321,8 @@
     - node__dt.csv
     - connection__dt.csv
     - costs__dt.csv
-  # Unique optimum by construction (#328).  Without a holding cost the
-  # demand-response shift (dr_shift_demand -> dr_storage) is free to move
-  # between any hours where fusion (flat 15 EUR/MWh) is the marginal west
-  # source, so platforms picked different, equally optimal shift timings.
-  # The dr_shift_holding_loss alternative gives dr_storage a tiny
-  # self_discharge_loss (1e-6 /h): the shift then holds as little energy as
-  # possible (least feasible state trajectory, which is unique).  It is kept
-  # well below the battery's own 1e-4 /h loss so it does not re-time the
-  # battery.  Cost of the extra energy: ~12 EUR/a on a ~324 MEUR objective.
+  # One optimum: shifted demand loses 1 % per hour of waiting (dr_shift_loss), as heating and cooling do.  Without
+  # a loss it may wait for any hour in which fusion (flat 15 CUR/MWh) is the marginal source.
 
 - scenario: network_coal_wind_battery_co2_fullYear_availability
   group: basic
@@ -701,22 +710,7 @@
   # network_coal_wind + west-east-aux connection with VOM=0.1.
   #   sum(costs__dt.csv all numeric columns) = 3,004,895.90 CUR
   #   objective (M CUR) = 3,004,895.90 * 365/2 / 1e6 = 548.39350
-  # Slightly larger tolerance — connection routing across parallel
-  # links has multiple equally-optimal solutions in dispatch.
-  #
-  # Golden regen note (commit e03e3047, 2026-05-14): when the solver
-  # was switched from glpsol to highs (the glpsol binary was
-  # removed), HiGHS picks a different LP vertex on this degenerate-optimum scenario.  Total objective
-  # is unchanged (548.39350 still holds), but per-column cost
-  # allocation in costs__dt.csv shifts: HiGHS routes zero flow
-  # through the parallel west-east-aux connection (VOM=0.1 cost
-  # would be > baseline), so ``other_operational`` is zero and
-  # ``commodity_cost`` absorbs the ~75 CUR/day delta.  The
-  # ``connection__dt.csv`` golden was unaffected (byte-identical
-  # under HiGHS).  Decision: accept the regen as the authoritative
-  # post-glpsol-retirement golden.  Both LP vertices are equally
-  # optimal; v3.32.0's glpsol-flavoured allocation has no physical
-  # preference over HiGHS's choice once glpsol is gone.
+  # The parallel line costs 0.1 CUR/MWh more than the west_east line: it carries power only in the hours in which that is full.
   expected_objective: 548.39350
   expected_objective_tolerance: 1.0e-4
 

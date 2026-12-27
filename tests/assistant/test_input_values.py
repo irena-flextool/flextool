@@ -40,9 +40,9 @@ def test_winner_and_the_values_it_overrides(ctx) -> None:
     assert rec["value"] == 2000.0
     assert rec["provenance"]["from_alternative"] == "retire"
     assert rec["provenance"]["overridden"] == [{"alternative": "coal", "value": 500.0}]
-    # The other four alternatives that set it are not in scenario all.
-    assert rec["provenance"]["also_set_outside_the_scenario"] == ["1x10y", "2x5y", "coal_unit_size",
-                                                                   "dr_decrease_demand"]
+    # The other five alternatives that set it are not in scenario all.
+    assert rec["provenance"]["also_set_outside_the_scenario"] == ["1x10y", "2x5y", "coal_plant_300",
+                                                                   "coal_unit_size", "dr_decrease_demand"]
     # Highest rank first: retire (12 of all) before coal (3); init (1) last.
     assert rec["provenance"]["alternatives_highest_first"][-3:] == ["coal", "west", "init"]
     assert "rank_order" not in rec["provenance"]

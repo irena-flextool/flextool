@@ -1,6 +1,6 @@
 solve,period,time,coal_plant,wind_plant
 Unnamed: 0_level_1,Unnamed: 1_level_1,Unnamed: 2_level_1,west,west
-dispatch_fullYear_roll_roll_0,p2020,t0001,218.8408,525.6394
+dispatch_fullYear_roll_roll_0,p2020,t0001,218.8524,525.6394
 dispatch_fullYear_roll_roll_0,p2020,t0002,129.7794,553.3047
 dispatch_fullYear_roll_roll_0,p2020,t0003,48.8483,594.8025
 dispatch_fullYear_roll_roll_0,p2020,t0004,0.0,613.122
@@ -12,7 +12,7 @@ dispatch_fullYear_roll_roll_2,p2020,t0009,0.0,602.9457
 dispatch_fullYear_roll_roll_2,p2020,t0010,0.0,658.9153
 dispatch_fullYear_roll_roll_2,p2020,t0011,0.0,684.3561
 dispatch_fullYear_roll_roll_2,p2020,t0012,0.0,709.7968
-dispatch_fullYear_roll_roll_3,p2020,t0013,0.0,727.6185
+dispatch_fullYear_roll_roll_3,p2020,t0013,0.0,728.2743
 dispatch_fullYear_roll_roll_3,p2020,t0014,0.0,727.9553
 dispatch_fullYear_roll_roll_3,p2020,t0015,0.0,713.9629
 dispatch_fullYear_roll_roll_3,p2020,t0016,0.0,698.6985
@@ -22,7 +22,7 @@ dispatch_fullYear_roll_roll_4,p2020,t0019,22.6441,843.7896
 dispatch_fullYear_roll_roll_4,p2020,t0020,142.2093,733.1287
 dispatch_fullYear_roll_roll_5,p2020,t0021,247.4625,594.8025
 dispatch_fullYear_roll_roll_5,p2020,t0022,317.2584,470.309
-dispatch_fullYear_roll_roll_5,p2020,t0023,235.6555,456.4764
+dispatch_fullYear_roll_roll_5,p2020,t0023,236.2034,456.4764
 dispatch_fullYear_roll_roll_5,p2020,t0024,98.4515,484.1416
 dispatch_fullYear_roll_roll_6,p2020,t0025,28.9688,525.6394
 dispatch_fullYear_roll_roll_6,p2020,t0026,0.0,567.3286
@@ -44,7 +44,7 @@ dispatch_fullYear_roll_roll_10,p2020,t0041,0.0,970.9145
 dispatch_fullYear_roll_roll_10,p2020,t0042,0.0,986.1789
 dispatch_fullYear_roll_roll_10,p2020,t0043,0.0,1106.6093
 dispatch_fullYear_roll_roll_10,p2020,t0044,25.2008,1065.1115
-dispatch_fullYear_roll_roll_11,p2020,t0045,11.6374,1009.781
+dispatch_fullYear_roll_roll_11,p2020,t0045,11.8854,1009.781
 dispatch_fullYear_roll_roll_11,p2020,t0046,0.0,934.9474
 dispatch_fullYear_roll_roll_11,p2020,t0047,0.0,850.993
 dispatch_fullYear_roll_roll_11,p2020,t0048,0.0,759.4063
@@ -60,7 +60,7 @@ dispatch_fullYear_roll_roll_14,p2020,t0057,0.0,845.9048
 dispatch_fullYear_roll_roll_14,p2020,t0058,0.0,909.5067
 dispatch_fullYear_roll_roll_14,p2020,t0059,0.0,966.7483
 dispatch_fullYear_roll_roll_14,p2020,t0060,0.0,1003.6374
-dispatch_fullYear_roll_roll_15,p2020,t0061,0.0,997.2904
+dispatch_fullYear_roll_roll_15,p2020,t0061,0.0,997.9462
 dispatch_fullYear_roll_roll_15,p2020,t0062,0.0,984.9069
 dispatch_fullYear_roll_roll_15,p2020,t0063,0.0,951.8339
 dispatch_fullYear_roll_roll_15,p2020,t0064,0.0,935.2974
@@ -70,7 +70,7 @@ dispatch_fullYear_roll_roll_16,p2020,t0067,87.8439,982.1158
 dispatch_fullYear_roll_roll_16,p2020,t0068,155.7349,912.9527
 dispatch_fullYear_roll_roll_17,p2020,t0069,206.7699,816.1244
 dispatch_fullYear_roll_roll_17,p2020,t0070,121.2238,788.4592
-dispatch_fullYear_roll_roll_17,p2020,t0071,68.5582,746.9613
+dispatch_fullYear_roll_roll_17,p2020,t0071,69.106,746.9613
 dispatch_fullYear_roll_roll_17,p2020,t0072,129.9455,677.7982
 dispatch_fullYear_roll_roll_18,p2025,t0001,254.8535,601.4094
 dispatch_fullYear_roll_roll_18,p2025,t0002,147.605,633.0625
@@ -84,7 +84,7 @@ dispatch_fullYear_roll_roll_20,p2025,t0009,0.0,689.0808
 dispatch_fullYear_roll_roll_20,p2025,t0010,0.0,753.0461
 dispatch_fullYear_roll_roll_20,p2025,t0011,0.0,782.1212
 dispatch_fullYear_roll_roll_20,p2025,t0012,0.0,811.1964
-dispatch_fullYear_roll_roll_21,p2025,t0013,0.0,831.5621
+dispatch_fullYear_roll_roll_21,p2025,t0013,0.0,832.2179
 dispatch_fullYear_roll_roll_21,p2025,t0014,0.0,830.4452
 dispatch_fullYear_roll_roll_21,p2025,t0015,0.0,814.4539
 dispatch_fullYear_roll_roll_21,p2025,t0016,0.0,797.0088
@@ -94,7 +94,7 @@ dispatch_fullYear_roll_roll_22,p2025,t0019,26.2182,965.4203
 dispatch_fullYear_roll_roll_22,p2025,t0020,163.007,838.8078
 dispatch_fullYear_roll_roll_23,p2025,t0021,283.475,680.5422
 dispatch_fullYear_roll_roll_23,p2025,t0022,363.4025,538.1031
-dispatch_fullYear_roll_roll_23,p2025,t0023,269.8011,522.2765
+dispatch_fullYear_roll_roll_23,p2025,t0023,270.349,522.2765
 dispatch_fullYear_roll_roll_23,p2025,t0024,111.891,553.9297
 dispatch_fullYear_roll_roll_24,p2025,t0025,32.4287,601.4094
 dispatch_fullYear_roll_roll_24,p2025,t0026,0.0,648.3756
@@ -116,7 +116,7 @@ dispatch_fullYear_roll_roll_28,p2025,t0041,0.0,1108.1128
 dispatch_fullYear_roll_roll_28,p2025,t0042,0.0,1125.5579
 dispatch_fullYear_roll_roll_28,p2025,t0043,0.0,1266.125
 dispatch_fullYear_roll_roll_28,p2025,t0044,28.8544,1218.6453
-dispatch_fullYear_roll_roll_29,p2025,t0045,11.853,1155.339
+dispatch_fullYear_roll_roll_29,p2025,t0045,12.1112,1155.339
 dispatch_fullYear_roll_roll_29,p2025,t0046,0.0,1068.5113
 dispatch_fullYear_roll_roll_29,p2025,t0047,0.0,972.5634
 dispatch_fullYear_roll_roll_29,p2025,t0048,0.0,867.8929
@@ -132,7 +132,7 @@ dispatch_fullYear_roll_roll_32,p2025,t0057,0.0,966.7483
 dispatch_fullYear_roll_roll_32,p2025,t0058,0.0,1039.4362
 dispatch_fullYear_roll_roll_32,p2025,t0059,0.0,1104.8552
 dispatch_fullYear_roll_roll_32,p2025,t0060,0.0,1147.0142
-dispatch_fullYear_roll_roll_33,p2025,t0061,0.0,1139.7586
+dispatch_fullYear_roll_roll_33,p2025,t0061,0.0,1140.4143
 dispatch_fullYear_roll_roll_33,p2025,t0062,0.0,1124.1041
 dispatch_fullYear_roll_roll_33,p2025,t0063,0.0,1086.3064
 dispatch_fullYear_roll_roll_33,p2025,t0064,0.0,1067.4076
@@ -142,7 +142,7 @@ dispatch_fullYear_roll_roll_34,p2025,t0067,100.5537,1123.6859
 dispatch_fullYear_roll_roll_34,p2025,t0068,178.2328,1044.5531
 dispatch_fullYear_roll_roll_35,p2025,t0069,236.6834,933.7672
 dispatch_fullYear_roll_roll_35,p2025,t0070,138.9522,902.114
-dispatch_fullYear_roll_roll_35,p2025,t0071,78.4577,854.6344
+dispatch_fullYear_roll_roll_35,p2025,t0071,79.0056,854.6344
 dispatch_fullYear_roll_roll_35,p2025,t0072,147.6341,775.5015
 dispatch_fullYear_roll_roll_36,p2030,t0001,286.1164,677.1793
 dispatch_fullYear_roll_roll_36,p2030,t0002,165.4306,712.8203
@@ -156,7 +156,7 @@ dispatch_fullYear_roll_roll_38,p2030,t0009,0.0,775.2159
 dispatch_fullYear_roll_roll_38,p2030,t0010,0.0,847.1768
 dispatch_fullYear_roll_roll_38,p2030,t0011,0.0,879.8864
 dispatch_fullYear_roll_roll_38,p2030,t0012,0.0,912.5959
-dispatch_fullYear_roll_roll_39,p2030,t0013,0.0,935.5057
+dispatch_fullYear_roll_roll_39,p2030,t0013,0.0,936.1615
 dispatch_fullYear_roll_roll_39,p2030,t0014,0.0,932.9351
 dispatch_fullYear_roll_roll_39,p2030,t0015,0.0,914.9448
 dispatch_fullYear_roll_roll_39,p2030,t0016,0.0,895.3191
@@ -166,7 +166,7 @@ dispatch_fullYear_roll_roll_40,p2030,t0019,29.7924,1087.0509
 dispatch_fullYear_roll_roll_40,p2030,t0020,183.8048,944.4869
 dispatch_fullYear_roll_roll_41,p2030,t0021,319.4875,766.2818
 dispatch_fullYear_roll_roll_41,p2030,t0022,409.5465,605.8972
-dispatch_fullYear_roll_roll_41,p2030,t0023,303.9467,588.0767
+dispatch_fullYear_roll_roll_41,p2030,t0023,304.4946,588.0767
 dispatch_fullYear_roll_roll_41,p2030,t0024,125.3305,623.7178
 dispatch_fullYear_roll_roll_42,p2030,t0025,35.8885,677.1793
 dispatch_fullYear_roll_roll_42,p2030,t0026,0.0,729.4225
@@ -188,7 +188,7 @@ dispatch_fullYear_roll_roll_46,p2030,t0041,0.0,1245.3111
 dispatch_fullYear_roll_roll_46,p2030,t0042,0.0,1264.9368
 dispatch_fullYear_roll_roll_46,p2030,t0043,0.0,1425.6406
 dispatch_fullYear_roll_roll_46,p2030,t0044,32.5081,1372.1791
-dispatch_fullYear_roll_roll_47,p2030,t0045,12.0685,1300.897
+dispatch_fullYear_roll_roll_47,p2030,t0045,12.337,1300.897
 dispatch_fullYear_roll_roll_47,p2030,t0046,0.0,1202.0752
 dispatch_fullYear_roll_roll_47,p2030,t0047,0.0,1094.1338
 dispatch_fullYear_roll_roll_47,p2030,t0048,0.0,976.3795
@@ -204,7 +204,7 @@ dispatch_fullYear_roll_roll_50,p2030,t0057,0.0,1087.5919
 dispatch_fullYear_roll_roll_50,p2030,t0058,0.0,1169.3657
 dispatch_fullYear_roll_roll_50,p2030,t0059,0.0,1242.9622
 dispatch_fullYear_roll_roll_50,p2030,t0060,0.0,1290.391
-dispatch_fullYear_roll_roll_51,p2030,t0061,0.0,1282.2267
+dispatch_fullYear_roll_roll_51,p2030,t0061,0.0,1282.8825
 dispatch_fullYear_roll_roll_51,p2030,t0062,0.0,1263.3013
 dispatch_fullYear_roll_roll_51,p2030,t0063,0.0,1220.7789
 dispatch_fullYear_roll_roll_51,p2030,t0064,0.0,1199.5177
@@ -214,7 +214,7 @@ dispatch_fullYear_roll_roll_52,p2030,t0067,113.2636,1265.256
 dispatch_fullYear_roll_roll_52,p2030,t0068,200.7306,1176.1535
 dispatch_fullYear_roll_roll_53,p2030,t0069,266.597,1051.4099
 dispatch_fullYear_roll_roll_53,p2030,t0070,156.6806,1015.7689
-dispatch_fullYear_roll_roll_53,p2030,t0071,88.3573,962.3074
+dispatch_fullYear_roll_roll_53,p2030,t0071,88.9051,962.3074
 dispatch_fullYear_roll_roll_53,p2030,t0072,165.3227,873.2048
 dispatch_fullYear_roll_roll_54,p2035,t0001,317.3793,752.9492
 dispatch_fullYear_roll_roll_54,p2035,t0002,183.2562,792.5781
@@ -228,7 +228,7 @@ dispatch_fullYear_roll_roll_56,p2035,t0009,0.0,861.351
 dispatch_fullYear_roll_roll_56,p2035,t0010,0.0,941.3076
 dispatch_fullYear_roll_roll_56,p2035,t0011,0.0,977.6515
 dispatch_fullYear_roll_roll_56,p2035,t0012,0.0,1013.9954
-dispatch_fullYear_roll_roll_57,p2035,t0013,0.0,1039.4493
+dispatch_fullYear_roll_roll_57,p2035,t0013,0.0,1040.1051
 dispatch_fullYear_roll_roll_57,p2035,t0014,0.0,1035.4249
 dispatch_fullYear_roll_roll_57,p2035,t0015,0.0,1015.4358
 dispatch_fullYear_roll_roll_57,p2035,t0016,0.0,993.6294
@@ -238,7 +238,7 @@ dispatch_fullYear_roll_roll_58,p2035,t0019,33.3665,1208.6816
 dispatch_fullYear_roll_roll_58,p2035,t0020,204.6025,1050.166
 dispatch_fullYear_roll_roll_59,p2035,t0021,355.5,852.0215
 dispatch_fullYear_roll_roll_59,p2035,t0022,455.6906,673.6914
-dispatch_fullYear_roll_roll_59,p2035,t0023,338.0923,653.8769
+dispatch_fullYear_roll_roll_59,p2035,t0023,338.6402,653.8769
 dispatch_fullYear_roll_roll_59,p2035,t0024,138.77,693.5058
 dispatch_fullYear_roll_roll_60,p2035,t0025,39.3483,752.9492
 dispatch_fullYear_roll_roll_60,p2035,t0026,0.0,810.4695
@@ -260,7 +260,7 @@ dispatch_fullYear_roll_roll_64,p2035,t0041,0.0,1382.5094
 dispatch_fullYear_roll_roll_64,p2035,t0042,0.0,1404.3157
 dispatch_fullYear_roll_roll_64,p2035,t0043,0.0,1585.1562
 dispatch_fullYear_roll_roll_64,p2035,t0044,36.1618,1525.7128
-dispatch_fullYear_roll_roll_65,p2035,t0045,12.3387,1446.455
+dispatch_fullYear_roll_roll_65,p2035,t0045,12.617,1446.455
 dispatch_fullYear_roll_roll_65,p2035,t0046,0.0,1335.6392
 dispatch_fullYear_roll_roll_65,p2035,t0047,0.0,1215.7042
 dispatch_fullYear_roll_roll_65,p2035,t0048,0.0,1084.8661
@@ -276,7 +276,7 @@ dispatch_fullYear_roll_roll_68,p2035,t0057,0.0,1208.4354
 dispatch_fullYear_roll_roll_68,p2035,t0058,0.0,1299.2952
 dispatch_fullYear_roll_roll_68,p2035,t0059,0.0,1381.0691
 dispatch_fullYear_roll_roll_68,p2035,t0060,0.0,1433.7677
-dispatch_fullYear_roll_roll_69,p2035,t0061,0.0,1424.6949
+dispatch_fullYear_roll_roll_69,p2035,t0061,0.0,1425.3507
 dispatch_fullYear_roll_roll_69,p2035,t0062,0.0,1402.4985
 dispatch_fullYear_roll_roll_69,p2035,t0063,0.0,1355.2514
 dispatch_fullYear_roll_roll_69,p2035,t0064,0.0,1331.6279
@@ -286,5 +286,5 @@ dispatch_fullYear_roll_roll_70,p2035,t0067,125.9734,1406.8261
 dispatch_fullYear_roll_roll_70,p2035,t0068,223.2284,1307.7539
 dispatch_fullYear_roll_roll_71,p2035,t0069,296.5106,1169.0527
 dispatch_fullYear_roll_roll_71,p2035,t0070,174.409,1129.4238
-dispatch_fullYear_roll_roll_71,p2035,t0071,98.2568,1069.9804
+dispatch_fullYear_roll_roll_71,p2035,t0071,98.8047,1069.9804
 dispatch_fullYear_roll_roll_71,p2035,t0072,183.0114,970.9082
