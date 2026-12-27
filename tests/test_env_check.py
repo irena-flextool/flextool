@@ -219,7 +219,6 @@ def test_highspy_older_than_its_own_cpp_runtime_is_upgraded_within_flextool_requ
     # highspy <= 1.14 imports the system msvcp140.dll (1.14.0 crashes on
     # Windows 10 1809 / Server 2019, HiGHS#2964; 1.13.1 was the old heal's pin).
     _fake_dists(monkeypatch, highspy=old)
-    monkeypatch.setattr(env_check, "_flextool_requirement_spec", lambda name, fallback: _flextool_highspy_spec())
     (step,) = env_check.highspy_upgrade_steps(python="/some/python")
     assert step == ["/some/python", "-P", "-m", "pip", "install", "highspy" + _flextool_highspy_spec()]
 
@@ -237,18 +236,62 @@ def test_flextool_requires_a_highspy_with_its_own_cpp_runtime():
     spec = _flextool_highspy_spec()
     floor = next(part[2:] for part in spec.split(",") if part.startswith(">="))
     assert env_check._release(floor) >= env_check.HIGHSPY_OWN_CPP_RUNTIME
-    # The source-checkout fallback must track the pyproject requirement.  The
-    # weekly canary lifts the upper caps in pyproject.toml before running the
-    # suite (.github/scripts/dependency_caps.py lift), so the lower bounds are
-    # compared always and the full spec only while pyproject is still capped.
-    fallback = env_check._HIGHSPY_SPEC_FALLBACK
-    assert _lower_bounds(fallback) == _lower_bounds(spec)
-    if any(part.startswith(("<", "==", "~=")) for part in spec.split(",")):
-        assert fallback == spec
 
 
-def _lower_bounds(spec: str) -> list[str]:
-    return sorted(part for part in spec.split(",") if part.startswith(">"))
+# ── flextool's requirements and a polar-high past the limit ───────
+
+def _fake_metadata(monkeypatch, tmp_path, *requirements):
+    """An installed flextool with *requirements* and no source tree around it (a wheel)."""
+    monkeypatch.setattr(env_check, "__file__", str(tmp_path / "flextool" / "env_check.py"))
+    monkeypatch.setattr(env_check.importlib.metadata, "requires", {"flextool": list(requirements)}.__getitem__)
+
+
+def test_requirements_are_read_from_the_source_tree_before_the_metadata(monkeypatch, tmp_path):
+    # The metadata of an editable install is as old as the last ``pip install -e .``.
+    _fake_metadata(monkeypatch, tmp_path, "polar-high>=3.16.1")
+    assert env_check._flextool_requirement_spec("polar-high") == ">=3.16.1"
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[project]\nname = "flextool"\ndependencies = ["polar-high>=3.16.1,<3.17"]\n', encoding="utf-8")
+    assert env_check._flextool_requirement_spec("polar-high") == ">=3.16.1,<3.17"
+    # Another project's file beside the package is not flextool's.
+    pyproject.write_text('[project]\nname = "other"\ndependencies = ["polar-high<2"]\n', encoding="utf-8")
+    assert env_check._flextool_requirement_spec("polar-high") == ">=3.16.1"
+
+
+@pytest.mark.parametrize("version", ["3.17", "3.17.0", "3.17.0.dev0", "3.18.2", "4.0.0"])
+def test_a_polar_high_past_the_limit_is_named_with_the_command_that_installs_a_tested_one(
+        monkeypatch, tmp_path, version):
+    _fake_metadata(monkeypatch, tmp_path, "polars>=1.40", "polar-high<3.17,>=3.16.1")
+    _fake_dists(monkeypatch, polar_high=version)
+    note = env_check.untested_polar_high()
+    assert note.startswith(f"polar-high {version} is newer than this FlexTool was tested with (below 3.17).")
+    assert note.endswith(env_check.format_command(
+        [sys.executable, "-P", "-m", "pip", "install", "polar-high<3.17,>=3.16.1"]))
+
+
+@pytest.mark.parametrize(("version", "requirement"), [
+    ("3.16.1", "polar-high<3.17,>=3.16.1"),
+    ("3.16.9", "polar-high<3.17,>=3.16.1"),
+    ("3.16.10.dev0", "polar-high<3.17,>=3.16.1"),
+    (None, "polar-high<3.17,>=3.16.1"),
+    ("3.17.0", "polar-high>=3.16.1"),       # the weekly canary: the limits are lifted
+    ("3.17.0", "polars<3"),
+])
+def test_no_note_about_a_polar_high_within_the_limit(monkeypatch, tmp_path, version, requirement):
+    _fake_metadata(monkeypatch, tmp_path, requirement)
+    _fake_dists(monkeypatch, polar_high=version)
+    assert env_check.untested_polar_high() is None
+
+
+def test_the_diagnostics_name_polar_high_and_the_note(monkeypatch, tmp_path):
+    probe = env_check.StackProbe(env_check.OK, 0)
+    _fake_metadata(monkeypatch, tmp_path, "polar-high<3.17,>=3.16.1")
+    _fake_dists(monkeypatch, polars="2.2.0", polar_high="3.16.1")
+    report = env_check.diagnostics_report(probe)
+    assert "  polar-high  : 3.16.1\n" in report and "newer than" not in report
+    _fake_dists(monkeypatch, polars="2.2.0", polar_high="3.17.0")
+    report = env_check.diagnostics_report(probe)
+    assert "  polar-high  : 3.17.0\n" in report and env_check.untested_polar_high() in report
 
 
 def test_default_python_is_current_interpreter(monkeypatch):

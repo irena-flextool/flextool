@@ -43,6 +43,7 @@ import re
 import signal
 import subprocess
 import sys
+import tomllib
 
 # highspy from this release on ships its own C++ runtime (msvcp140) instead
 # of importing the system's; older ones import-crash on older Windows
@@ -611,20 +612,28 @@ def cpu_verdict() -> CpuVerdict:
 
 # ── remediation steps ─────────────────────────────────────────────
 
-# flextool's own polars / highspy requirements, used when the installed
-# flextool's metadata cannot be read (e.g. running from a source checkout).
-_POLARS_SPEC_FALLBACK = ">=1.40,<3"
-_HIGHSPY_SPEC_FALLBACK = ">=1.15.1,<1.16"
-
-
-def _flextool_requirement_spec(name: str, fallback: str) -> str:
-    """The version specifier of flextool's requirement on *name* (e.g.
-    ``">=1.40,<3"`` for ``polars``), from the installed flextool's metadata."""
+def _flextool_requirements() -> list[str]:
+    """flextool's requirements: from the ``pyproject.toml`` of the source tree
+    this file is in, if any (the metadata of an editable install is frozen at
+    the last ``pip install -e .``), else from the installed metadata."""
+    pyproject = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pyproject.toml")
     try:
-        requirements = importlib.metadata.requires("flextool") or []
+        with open(pyproject, "rb") as file:
+            project = tomllib.load(file)["project"]
+        if project["name"] == "flextool":
+            return project["dependencies"]
+    except (OSError, ValueError, KeyError):
+        pass  # a wheel install, or not flextool's file
+    try:
+        return importlib.metadata.requires("flextool") or []
     except importlib.metadata.PackageNotFoundError:
-        requirements = []
-    for req in requirements:
+        return []
+
+
+def _flextool_requirement_spec(name: str) -> str:
+    """The version specifier of flextool's requirement on *name* (e.g.
+    ``">=1.40,<3"`` for ``polars``; ``""`` when it has none)."""
+    for req in _flextool_requirements():
         if "extra ==" in req:
             continue
         match = re.match(rf"^{re.escape(name)}\s*(?:\[[^\]]*\])?\s*([^;]*)", req.strip())
@@ -632,11 +641,7 @@ def _flextool_requirement_spec(name: str, fallback: str) -> str:
             spec = match.group(1).strip().strip("()").replace(" ", "")
             if spec:
                 return spec
-    return fallback
-
-
-def _flextool_polars_spec() -> str:
-    return _flextool_requirement_spec("polars", _POLARS_SPEC_FALLBACK)
+    return ""
 
 
 def polars_compat_steps(python: str | None = None) -> list[list[str]] | None:
@@ -655,11 +660,11 @@ def polars_compat_steps(python: str | None = None) -> list[list[str]] | None:
     if _dist_version("polars-lts-cpu") is not None:
         return [
             pip + ["uninstall", "-y", "polars-lts-cpu", "polars"],
-            pip + ["install", f"polars[rtcompat]{_flextool_polars_spec()}"],
+            pip + ["install", f"polars[rtcompat]{_flextool_requirement_spec('polars')}"],
         ]
     ver = _dist_version("polars")
     if ver is None:
-        return [pip + ["install", f"polars[rtcompat]{_flextool_polars_spec()}"]]
+        return [pip + ["install", f"polars[rtcompat]{_flextool_requirement_spec('polars')}"]]
     if compat_runtime_ready():
         return None
     return [pip + ["install", f"polars[rtcompat]=={ver}"]]
@@ -696,7 +701,24 @@ def highspy_upgrade_steps(python: str | None = None) -> list[list[str]] | None:
     if not installed or installed >= HIGHSPY_OWN_CPP_RUNTIME:
         return None
     py = python or sys.executable
-    return [[py, _SAFE_PATH_FLAG, "-m", "pip", "install", f"highspy{_flextool_requirement_spec('highspy', _HIGHSPY_SPEC_FALLBACK)}"]]
+    return [[py, _SAFE_PATH_FLAG, "-m", "pip", "install", f"highspy{_flextool_requirement_spec('highspy')}"]]
+
+
+def untested_polar_high() -> str | None:
+    """A note when the installed polar-high is past the upper limit of
+    flextool's requirement, which pip allows with a warning only (a
+    developer's checkout, a version installed by hand); ``None`` otherwise.
+    It only informs: FlexTool runs with that version."""
+    version = _dist_version("polar-high")
+    spec = _flextool_requirement_spec("polar-high")
+    limit = re.search(r"<(\d[\d.]*)", spec)
+    if limit is None or _release(version) < _release(limit.group(1)):
+        return None
+    command = format_command([sys.executable, _SAFE_PATH_FLAG, "-m", "pip", "install", f"polar-high{spec}"])
+    return (
+        f"polar-high {version} is newer than this FlexTool was tested with (below {limit.group(1)}). FlexTool runs "
+        f"with it, but if a run fails or its results look wrong, install a tested version: {command}"
+    )
 
 
 def _banner(message: str) -> str:
@@ -1180,11 +1202,15 @@ def diagnostics_report(probe: StackProbe | None = None) -> str:
         f"  cpu         : {_cpu_hint()}",
         f"  polars build: {pol_dist} {pol_ver} (runtimes: {_runtimes_text()}; loaded: {probe.polars_runtime or '-'})",
         f"  highspy     : {_dist_version('highspy')}",
+        f"  polar-high  : {_dist_version('polar-high')}",
         f"  {probe.summary()}",
     ]
     if probe.stderr and not probe.ok:
         lines.append("  --- probe stderr ---")
         lines.extend("  " + ln for ln in probe.stderr.splitlines())
+    note = untested_polar_high()
+    if note is not None:
+        lines.append("Note: " + note)
     return "\n".join(lines)
 
 

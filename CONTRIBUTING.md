@@ -441,9 +441,9 @@ A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads
 5. **Release-only tests** — at a minor release (x.Y.0), run the `release_only` group locally
    (`pytest -m release_only -n 8`; no CI job runs it) and fix its failures before tagging.
 6. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
-7. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
-   first when the pin moved past its last release.  The pin is now `>=3.12.2` (the thread budget needs it):
-   release polar-high 3.12.2 before FlexTool is pushed, or CI installs fail.
+7. **polar-high** — the lower bound of the `polar-high` requirement in `pyproject.toml` must be on PyPI, or CI
+   installs fail: release polar-high first when it moved past the last release.  Its upper cap is the next minor
+   version; to ship a new minor, raise the cap ([Dependency caps and the canary](#dependency-caps-and-the-canary)).
 8. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
    reported, run `python tools/solver_catalogue.py --write` in a virtual environment with the solver packages
    (none needs a licence).  It merges the new names into `flextool/engine/solve/solver_catalogue/*.json` (names
@@ -530,8 +530,8 @@ Which tests run on which system, and when: [docs/dev/testing.md](docs/dev/testin
 ## Dependency caps and the canary
 
 Dependencies whose new releases have broken FlexTool before carry an upper
-cap in `pyproject.toml`; the rest (polar-high, which we follow closely,
-openpyxl, xlsxwriter, matplotlib, pyyaml, the GUI helpers) are uncapped.
+cap in `pyproject.toml`; so does polar-high, which builds every LP. The rest
+(openpyxl, xlsxwriter, matplotlib, pyyaml, the GUI helpers) are uncapped.
 
 | package | cap | why |
 |---|---|---|
@@ -539,9 +539,16 @@ openpyxl, xlsxwriter, matplotlib, pyyaml, the GUI helpers) are uncapped.
 | `pandas` | `<4` (next major) | floor `>=2.2.3` is spinedb-api's own requirement |
 | `spinedb-api` | `<0.37` (next minor) | 0.x: minor releases break the API (0.33, 0.34, 0.36); `>=0.36.5` for the `parameter_group` table |
 | `highspy` | `<1.16` (next minor) | patch releases allowed; `>=1.15.1`: from 1.15 the Windows wheel ships its own `msvcp140.dll` (1.14.0 import-crashes on Windows 10 1809 / Server 2019, HiGHS#2964) |
+| `polar-high` | `<3.17` (next minor) | fixes (3.16.x) need no FlexTool release; a new minor comes with one that was tested with it |
 
 When an older highspy crashes natively, `flextool/env_check.py` offers
 `pip install "highspy>=1.15.1,<1.16"` (FlexTool's own requirement).
+
+FlexTool also runs with a polar-high past the cap, such as a checkout you
+develop: install it after FlexTool (`pip install -e ../polar-high`; pip warns
+about the requirement). Each run log and `python -m flextool.env_check` then
+say that this version is not tested. "Update FlexTool" and `pip install -e .`
+put a version from PyPI back, so install your checkout again after them.
 
 The weekly **canary** (`.github/workflows/canary.yml`, also runnable by hand
 with *Run workflow*) lifts the caps with `.github/scripts/dependency_caps.py

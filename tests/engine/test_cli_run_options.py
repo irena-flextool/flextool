@@ -6,11 +6,14 @@ reads the HiGHS operator layer at the moment the cascade would start.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 import flextool.engine
+from flextool import env_check, run_record
 from flextool._solver_config_source import UNTRUSTED_SHORT
 from flextool.cli import cmd_run_flextool
 from flextool.engine.solve._orchestration._highs_options import _operator_highs_overrides
@@ -121,6 +124,40 @@ def test_threads_flag_reaches_highs_and_the_header(clean_env, monkeypatch, tmp_p
     header = capsys.readouterr().out
     line = next(ln for ln in header.splitlines() if ln.startswith("Threads:"))
     assert "2 (flag)" in line and "HiGHS 2" in line
+
+
+def test_a_run_names_a_polar_high_past_the_limit_and_goes_on(clean_env, monkeypatch, tmp_path, caplog):
+    """The warning comes before the engine starts and is in the run's record."""
+    monkeypatch.setattr(env_check, "untested_polar_high", lambda: "polar-high 3.17.0 is newer")
+    seen = _run_main(monkeypatch, tmp_path)
+    assert "run_options" in seen["kwargs"]      # the cascade was started
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages.index("polar-high 3.17.0 is newer") < messages.index("Native cascade produced no solve steps; aborting.")
+    status = run_record.read_status_file(tmp_path / "out" / "output_parquet" / "base")
+    assert "polar-high 3.17.0 is newer" in str(status["warnings"])
+
+
+def test_a_polar_high_that_fails_to_load_is_in_the_run_record_after_the_header(tmp_path):
+    """Nothing before the run record loads the engine, so the log has the header (and the warning about an untested
+    polar-high above it) when the import fails."""
+    (tmp_path / "newer" / "polar_high").mkdir(parents=True)
+    (tmp_path / "newer" / "polar_high" / "__init__.py").write_text(
+        "raise ImportError('this polar-high has another API')\n", encoding="utf-8")
+    db = tmp_path / "input.sqlite"
+    db.write_bytes(b"")
+    paths = [str(tmp_path / "newer"), str(Path(flextool.__file__).parents[1]), os.environ.get("PYTHONPATH", "")]
+    done = subprocess.run(
+        [sys.executable, "-m", "flextool.cli.cmd_run_flextool", f"sqlite:///{db}", "--scenario-name", "base",
+         "--work-folder", str(tmp_path / "work"), "--output-location", str(tmp_path / "out")],
+        capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, paths))},
+    )
+    assert done.returncode == 1, done.stderr
+    folder = tmp_path / "out" / "output_parquet" / "base"
+    status = run_record.read_status_file(folder)
+    assert (status["state"], status["error"]["type"]) == ("failed", "ImportError")
+    log = (folder / run_record.RUN_LOG_FILE).read_text(encoding="utf-8")
+    assert log.index("Work dir:") < log.index("this polar-high has another API")
 
 
 def test_solver_config_folder_is_resolved_once_and_shown_in_the_header(clean_env, monkeypatch, tmp_path, capsys):

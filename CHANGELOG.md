@@ -628,6 +628,10 @@ changes in the results, see the first two sections below.
   the plots, and `write_plot_files`, which draws the image files.
 - `--csv-dump` no longer writes `input/p_entity_unitsize.csv` and `solve_data/solve__p_entity_pre_existing.csv`.  The unit
   sizes are in `solve_data/p_entity_unitsize.csv`, one row each; the other file was always empty.
+- FlexTool installs only a polar-high version that it was tested with (`polar-high>=3.16.1,<3.17`); a new minor version
+  comes with a FlexTool release.  A new installation gets the newest fixes (3.16.x), an existing one with
+  `pip install --upgrade "polar-high<3.17"`.  FlexTool still runs with a newer version that you install yourself: the run
+  log then names it and the command that installs a tested one.
 - Developers: the unsupported reload of a CSV dump (`flextool.engine._csv_reload`, with its offline output writer) is
   removed.  A model is loaded from its database.
 - Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and

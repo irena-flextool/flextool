@@ -237,6 +237,15 @@ def test_only_the_shards_and_the_canary_run_the_whole_suite():
     assert whole == {"test-shards.yml", "canary.yml"}
 
 
+def test_the_canary_installs_with_the_upper_limits_lifted():
+    """The limits of pyproject.toml go before the install, which takes the newest versions and no pinned ones."""
+    runs = _run_steps(_workflow("canary.yml"))
+    [lift] = [i for i, run in enumerate(runs) if "dependency_caps.py lift --pyproject pyproject.toml" in run]
+    [install] = [i for i, run in enumerate(runs) if '-e ".[dev]"' in run]
+    assert lift < install
+    assert "--upgrade-strategy eager" in runs[install] and "constraints" not in runs[install]
+
+
 def test_when_the_scheduled_runs_start():
     """The nightly every day, the weekly on one weekday."""
     [nightly] = _workflow("tests-nightly.yml")["on"]["schedule"]
