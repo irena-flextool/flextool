@@ -203,6 +203,9 @@ class RunnerState:
     # directly (without going through the CLI) bootstrap their own in
     # ``FlexToolRunner.__init__``.  Always non-None inside an active run.
     timing_recorder: "TimingRecorder | None" = None
+    # ``perf_counter()`` when the run began to read its input: the start of the ``read_input`` row, which ends when the
+    # run's reader exists.  ``None`` (no row) for a caller that prepared the input itself.
+    read_input_start: float | None = None
     # HiGHS thread count (CLI override; solver_runner defaults to 4 when None).
     highs_threads: int | None = None
     # The run's operator options (flags over environment variables), see :mod:`flextool.run_options`.

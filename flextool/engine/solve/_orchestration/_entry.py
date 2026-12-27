@@ -548,7 +548,7 @@ def _run_chain_from_db(
     from flextool.engine.input._axis_enums import reset_global_axis_enums, set_global_axis_enums
     _axis_enums_token = set_global_axis_enums(cascade_input_provider.axis_enums)
     try:
-        # Start of the ``read_input`` timing row (recorded once the runner exists, below).
+        # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
         _t_read_input_start = time.perf_counter()
         write_workdir_inputs(
             db_url,
@@ -580,15 +580,8 @@ def _run_chain_from_db(
             timeset_warned=_timeset_warned,
             logger=logger,
         )
-        # ``read_input`` timing row: the DB read, the input preparation and the run set-up up to the runner's
-        # construction.  The runner makes the recorder that starts timings.csv afresh, so the row is recorded here.
-        _recorder = runner.state.timing_recorder
-        if _recorder is not None:
-            _recorder.record(
-                "read_input",
-                seconds=time.perf_counter() - _t_read_input_start,
-                t_start=_t_read_input_start,
-            )
+        # The runner makes the recorder that starts timings.csv afresh; ``_drive_cascade`` records the row there.
+        runner.state.read_input_start = _t_read_input_start
         sc = runner.state.solve
         tc = runner.state.timeline
         _memrec.checkpoint("solve_config_loaded", logger,
