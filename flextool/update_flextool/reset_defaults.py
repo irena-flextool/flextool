@@ -333,10 +333,11 @@ def _open(path: Path):
 
 def _refuse(path: Path) -> None:
     """Raise :class:`ResetRefused` for a database of W-0490 or a frozen one."""
-    from flextool.update_flextool.frozen import _quoted, read_frozen
+    from flextool._child_python import quoted_for
+    from flextool.update_flextool.frozen import read_frozen
     from flextool.update_flextool.value_list_history import possible_value_list_overwrite_ro
 
-    after = (f"Repair the database first:  flextool-repair-value-list {_quoted(path)}\n"
+    after = (f"Repair the database first:  flextool-repair-value-list {quoted_for(path)}\n"
              "Then run flextool-reset-defaults on the repaired copy.")
     try:
         damaged = possible_value_list_overwrite_ro(path, strict=True)
@@ -349,7 +350,7 @@ def _refuse(path: Path) -> None:
     if (info := read_frozen(path)) is not None:
         raise ResetRefused(
             f"{path.name} is frozen ({info.describe()}), so it was not changed. Reset a copy:\n"
-            f"  flextool-migrate-database {_quoted(path)} --copy-to NEW.sqlite\n  flextool-reset-defaults NEW.sqlite",
+            f"  flextool-migrate-database {quoted_for(path)} --copy-to NEW.sqlite\n  flextool-reset-defaults NEW.sqlite",
             frozen=True)
 
 

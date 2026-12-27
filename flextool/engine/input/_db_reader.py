@@ -9,6 +9,7 @@ from enum import Enum
 import spinedb_api as api
 
 from flextool import run_record
+from flextool._child_python import quoted_for
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 
@@ -59,7 +60,7 @@ def check_defaults(db: api.DatabaseMapping) -> None:
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.data_version import DataVersionError, db_data_version
     from flextool.update_flextool.shipped_defaults import default_differences, differences_message
-    from flextool.update_flextool.frozen import _quoted, sqlite_path_from
+    from flextool.update_flextool.frozen import sqlite_path_from
     from flextool.update_flextool.value_list_history import overwritten_defaults
 
     try:
@@ -71,7 +72,7 @@ def check_defaults(db: api.DatabaseMapping) -> None:
     if found:
         path = sqlite_path_from(str(getattr(db, "sa_url", "")))
         raise FlexToolConfigError(differences_message(
-            found, overwritten_defaults(path, found), _quoted(path) if path is not None and path.is_file() else None))
+            found, overwritten_defaults(path, found), quoted_for(path) if path is not None and path.is_file() else None))
 
 
 def schema_version_message(db_url: str, exc: Exception) -> str:
@@ -79,9 +80,7 @@ def schema_version_message(db_url: str, exc: Exception) -> str:
     from flextool.update_flextool.frozen import sqlite_path_from
 
     path = sqlite_path_from(str(db_url))
-    location = str(path) if path is not None else str(db_url)
-    if any(ch.isspace() for ch in location):
-        location = f'"{location}"'
+    location = quoted_for(path if path is not None else str(db_url))
     if getattr(exc, "upgrade_available", True):
         return (
             "The SpineDB schema of the input database is older than this FlexTool's spinedb_api, and FlexTool does "
@@ -106,7 +105,7 @@ def _database_location(db: api.DatabaseMapping) -> str:
         return "<database>"
     database = getattr(url, "database", None)
     if getattr(url, "drivername", "").startswith("sqlite") and database:
-        return f'"{database}"' if any(ch.isspace() for ch in database) else database
+        return quoted_for(database)
     return str(url)
 
 

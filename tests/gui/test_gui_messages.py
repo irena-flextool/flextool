@@ -1004,7 +1004,7 @@ def _w0490_project(tmp_path: Path, schema_db_url: str):
 
 def test_w0490_message_for_the_original_only(schema_db_url, tmp_path):
     """The hit file gives one non-dismissable W-0490 message, upgraded on 19.9.2024 (``HIT_DATE``); its repaired
-    copy, which holds a valid record, gives none.  The button copies exactly ``repair_command(path, shell=repair_shell())``."""
+    copy, which holds a valid record, gives none.  The button copies exactly ``repair_command(path, shell=user_shell())``."""
     from flextool.cli.cmd_repair_value_list import repair_command
 
     mgr, sources = _w0490_project(tmp_path, schema_db_url)
@@ -1021,10 +1021,10 @@ def test_w0490_message_for_the_original_only(schema_db_url, tmp_path):
         center.dismiss(msg)
     assert msg.action is not None and msg.action.label == "Copy repair command"
     assert msg.action.run() == "Copied"
-    assert copied == [repair_command(sources / "model.sqlite", shell=ms.repair_shell())]
+    assert copied == [repair_command(sources / "model.sqlite", shell=ms.user_shell())]
     assert msg.action.tooltip == ms.repair_tooltip()
     # Windows: the PowerShell form (Windows Terminal's default shell), said so on the button; posix elsewhere.
-    assert (ms.repair_shell("nt"), ms.repair_shell("posix")) == ("powershell", "posix")
+    assert (ms.user_shell("nt"), ms.user_shell("posix")) == ("powershell", "posix")
     assert (ms.repair_tooltip("nt"), ms.repair_tooltip("posix")) == ("Paste into PowerShell",
                                                                     "Paste into a terminal")
 

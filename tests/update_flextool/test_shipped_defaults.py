@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import Array, Duration, Map, to_database
 
+from flextool._child_python import quoted_for
 from flextool.engine.input import _db_reader
 from flextool.engine.input._db_reader import check_defaults
 from flextool.engine.input._inmemory_reader import InMemoryReader
@@ -242,6 +243,28 @@ def test_other_differences_beside_the_old_fault(schema_db_url, tmp_path, key, va
 def test_the_same_default_without_the_history_is_the_users(schema_db_url, tmp_path) -> None:
     text = _message(_changed(schema_db_url, tmp_path, {("unit", "invest_method"): "cumulative_limits"}))
     assert text.endswith(REMEDY + BOTH) and "W-0490" not in text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the PowerShell and cmd forms: test_quoted_for")
+@pytest.mark.parametrize("name", ["plain", "with space", "R&D", "it's $HOME", 'a"b', "a;b (1)"])
+def test_the_command_of_the_message_works_in_a_shell(schema_db_url, tmp_path, name) -> None:
+    folder = tmp_path / name
+    folder.mkdir()
+    url = _changed(schema_db_url, folder, {("unit", "efficiency"): 0.9})
+    with pytest.raises(FlexToolConfigError) as err:
+        _check(url)
+    arguments = str(err.value).splitlines()[-1].partition("flextool-reset-defaults ")[2]
+    out = subprocess.run(f"printf %s {arguments}", shell=True, capture_output=True, text=True, check=True).stdout
+    assert out == str(folder / "model.sqlite")
+
+
+def test_quoted_for() -> None:
+    """A path that needs no quotes has none; PowerShell doubles its quote characters, cmd has double quotes only."""
+    path = r"C:\R&D\it's.sqlite"
+    assert quoted_for(r"C:\a\b.sqlite", "powershell") == quoted_for(r"C:\a\b.sqlite", "cmd") == r"C:\a\b.sqlite"
+    assert quoted_for(path, "powershell") == r"'C:\R&D\it''s.sqlite'"
+    assert quoted_for(path, "cmd") == '"' + path + '"'
+    assert quoted_for("/a b", "posix") == "'/a b'" and quoted_for("/a", "posix") == "/a"
 
 
 def test_every_command_that_the_message_names_exists() -> None:

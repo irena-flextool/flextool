@@ -25,14 +25,12 @@ TODO(v5.0.0): remove with W-0490 (see ``update_flextool/value_list_history``).
 from __future__ import annotations
 
 import argparse
-import os
-import shlex
 import sys
 import tempfile
 import textwrap
 from pathlib import Path
 
-from flextool._child_python import database_command
+from flextool._child_python import database_command, quoted_for
 
 MODULE = "flextool.cli.cmd_repair_value_list"
 PROG = "flextool-repair-value-list"
@@ -375,7 +373,7 @@ def _work(args, ask, source: Path, output: Path, a) -> int:
             print(f"{len(needed)} item(s) need an answer, but there is no terminal to ask in:")
             for s in needed:
                 print(_line(s))
-            db = shlex.quote(str(source)) if os.name != "nt" else f'"{source}"'
+            db = quoted_for(source)
             print(f"Answer them in a file:\n  1. {PROG} {db} --dry-run --write-answers answers.csv\n  2. fill in "
                   f"the answer column (keep, set:<member> or skip)\n  3. {PROG} {db} --answers answers.csv")
             return EXIT_NEEDS_ANSWERS

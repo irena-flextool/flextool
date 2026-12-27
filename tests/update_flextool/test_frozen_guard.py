@@ -549,11 +549,11 @@ def test_migrate_hints_quote_a_path_with_spaces(tmp_path: Path, old_db_template:
 
     db = _copy(old_db_template, tmp_path / "my models")
     _mark_frozen(db)
-    with pytest.raises(fz.FrozenDatabaseError, match=re.escape(f'flextool-migrate-database "{db}" --copy-to')):
+    with pytest.raises(fz.FrozenDatabaseError, match=re.escape(f"flextool-migrate-database '{db}' --copy-to")):
         fz.frozen_guard(db)
     plain = _copy(old_db_template, tmp_path / "my models", "plain.sqlite")
     with open_database_mapping(f"sqlite:///{plain}") as mapping:
-        with pytest.raises(FlexToolConfigError, match=re.escape(f'flextool-migrate-database "{plain}"')):
+        with pytest.raises(FlexToolConfigError, match=re.escape(f"flextool-migrate-database '{plain}'")):
             check_version(mapping, logging.getLogger(__name__))
 
 

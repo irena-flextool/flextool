@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flextool._child_python import user_shell
 from flextool.cli.cmd_repair_value_list import repair_command
 from flextool.cli.cmd_reset_defaults import reset_command
 from flextool.gui.messages import (
@@ -297,14 +298,8 @@ RESET_LABEL = "Copy reset command"
 DEFAULTS_TITLE = "A run of this database stops"
 
 
-def repair_shell(os_name: str = os.name) -> str:
-    """The shell the copied repair command is written for: PowerShell on Windows (the default shell of Windows
-    Terminal; a cmd-quoted command fails there when the Python path has a space), a POSIX shell elsewhere."""
-    return "powershell" if os_name == "nt" else "posix"
-
-
 def repair_tooltip(os_name: str = os.name) -> str:
-    """Where to paste the copied repair command (:func:`repair_shell`)."""
+    """Where to paste the copied repair command (:func:`~flextool._child_python.user_shell`)."""
     return "Paste into PowerShell" if os_name == "nt" else "Paste into a terminal"
 
 
@@ -365,10 +360,10 @@ W0490_UNREADABLE = ("Please check this database", (
 
 # -- sources ---------------------------------------------------------------------------------------------------------
 def copy_repair_action(path: Path, clipboard: Callable[[str], None]) -> MessageAction:
-    """The "Copy repair command" button: puts ``repair_command(path, shell=repair_shell())`` (the repair tool's one
+    """The "Copy repair command" button: puts ``repair_command(path, shell=user_shell())`` (the repair tool's one
     command builder) on the clipboard; the button then reads "Copied" for a moment.  The GUI never runs the tool."""
     def run() -> str:
-        clipboard(repair_command(path, shell=repair_shell()))
+        clipboard(repair_command(path, shell=user_shell()))
         return REPAIR_COPIED
     return MessageAction(REPAIR_LABEL, run, tooltip=repair_tooltip())
 
@@ -419,7 +414,7 @@ def changed_defaults_source(differences: Callable[[], Iterable[tuple[Path, list[
             instance = hashlib.sha256("\n".join(map(difference_line, found)).encode("utf-8")).hexdigest()[:16]
 
             def run(path: Path = path) -> str:
-                clipboard(reset_command(path, shell=repair_shell()))
+                clipboard(reset_command(path, shell=user_shell()))
                 return REPAIR_COPIED
 
             out.append(GuiMessage(_DEFAULTS, database_key(path), Path(path).name, title, paragraphs, instance=instance,
