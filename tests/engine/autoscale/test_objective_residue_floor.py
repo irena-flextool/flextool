@@ -13,7 +13,7 @@ sets polar-high's relative objective cutoff (``Problem.obj_coef_zero_rel_thresho
 ``core.OBJ_COEF_ZERO_REL_THRESHOLD``), so such a residue becomes an exact 0 before any scaling.
 
 The test re-injects the old residue into ``p_section`` (wrapping ``build_flextool``, as
-``tools/lp_snapshot.py`` does) on the rolling vehicle of ``tests/model/test_online_without_min_load.py``
+``tools/lp_snapshot.py`` does) on the rolling week of ``tests/model/_weekly_rolling.py``, in three rolls,
 and shows: the residue reaches the objective as a sub-cutoff cost; with the cutoff it is zeroed, Layer 3 picks
 the same objective scale as the clean model and every roll solves to the clean model's objective.  (With
 ``OBJ_COEF_ZERO_REL_THRESHOLD`` patched to 0 the same run stops on the first roll: "Dual simplex ratio test
@@ -24,12 +24,14 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from tests.model.test_online_without_min_load import EFF, UNIT, _fixture, _mle, _online
-from tests.engine._unit_db import make_db
+from tests.engine._unit_db import b64, make_db
+from tests.model._weekly_rolling import ROLL_CHAIN, THREE_ROLLS, deterministic_rolling_json
 
-VEH = "roll"
-ETA = EFF[VEH]
+UNIT = "gas_plant"
+ETA = 0.9               # its efficiency in the fixture
 MIN_LOAD = 0.3
+FLAT_CURVE = [["unit", UNIT, "startup_method", b64("linear")],
+              ["unit", UNIT, "conversion_method", b64("min_load_efficiency")], ["unit", UNIT, "min_load", b64(MIN_LOAD)]]
 
 
 def _old_section(eta: float, min_load: float) -> float:
@@ -53,7 +55,7 @@ def _wrap_build(monkeypatch, built: list, *, inject: bool) -> None:
         ps = d.p_section
         if inject and ps is not None:
             frame = ps.frame.with_columns(
-                value=pl.when((pl.col("p").cast(pl.Utf8) == UNIT[VEH]) & (pl.col("value") == 0.0))
+                value=pl.when((pl.col("p").cast(pl.Utf8) == UNIT) & (pl.col("value") == 0.0))
                 .then(pl.lit(RESIDUE)).otherwise(pl.col("value")))
             d.p_section = type(ps)(ps.dims, frame, name=getattr(ps, "name", None))
         out = original(m, d, *args, **kwargs)
@@ -67,11 +69,10 @@ def _wrap_build(monkeypatch, built: list, *, inject: bool) -> None:
 def _run(tmp_path_factory, alt: str):
     from flextool.engine import run_chain_from_db
 
-    values = _online(VEH) + _mle(UNIT[VEH], min_load=MIN_LOAD)
-    fj, chain = _fixture(tmp_path_factory, VEH, strip_efficiency=None)
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, fixture_json=fj)
+    url, scen = make_db(tmp_path_factory, alt=alt, values=[*FLAT_CURVE, THREE_ROLLS], base_chain=ROLL_CHAIN,
+                        fixture_json=deterministic_rolling_json(tmp_path_factory))
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
-    assert steps
+    assert len(steps) == 3
     for name, step in steps.items():
         assert step.solution is not None, f"{name}: solve produced no solution"
     return steps
@@ -125,7 +126,7 @@ def test_residue_cost_is_zeroed_and_rolls_solve(tmp_path_factory, monkeypatch) -
     def online_costs(problem) -> list[float]:
         col_obj = problem.canonicalise().col_obj
         v = problem._vars["v_online_linear"]
-        cols = v.frame.filter(pl.col("p").cast(pl.Utf8) == UNIT[VEH])["col_id"].to_list()
+        cols = v.frame.filter(pl.col("p").cast(pl.Utf8) == UNIT)["col_id"].to_list()
         assert cols
         return [float(col_obj[c]) for c in cols]
 
