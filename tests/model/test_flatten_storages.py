@@ -26,13 +26,12 @@ import polars as pl
 import pytest
 from spinedb_api import Map, from_database
 
-from flextool.engine.model._reserve import reserve_shortfall_scale
 from tests.db_utils import named_apart, new_db
 from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, inactive, run, utf8
 from tests.model import test_round_trip_storage as rt
 from tests.model.test_round_trip_storage import ETA, R3_BASE, _base, _capacity, _flows, _obj, _tmap
-from tests.model.test_storage_reserves import _group, _inactive_provider, _join, _provider, _reserve
+from tests.model.test_storage_reserves import _group, _inactive_provider, _join, _provider, _reserve, _shortfall
 
 pytestmark = pytest.mark.solver
 
@@ -592,9 +591,7 @@ def test_a_connection_reserve_becomes_the_storage_reserve(solved, written, entit
     old, new = solved
     assert (_reserve(old, f"link_{case}"), _reserve(new, _process(case))) == pytest.approx((held, held), abs=1e-6)
     for step in solved:
-        short = utf8(step.solution.value("vq_reserve")).filter(pl.col("g") == f"g_{case}").sort("d", "t")
-        scale = utf8(reserve_shortfall_scale(step.flex_data).frame).filter(pl.col("g") == f"g_{case}")
-        assert short["value"][0] * scale["value"][0] == pytest.approx(20.0 - held, abs=1e-6)
+        assert _shortfall(step, f"g_{case}") == pytest.approx(20.0 - held, abs=1e-6)
 
 
 @pytest.mark.parametrize("case", ["flow_group", "units_flow_group"])
