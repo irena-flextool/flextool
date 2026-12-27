@@ -566,6 +566,7 @@ def test_inflow_keeps_the_spill_and_reports_the_dropped_slack(flat) -> None:
     assert "slack" in notes and "adds energy" in notes
     assert "penalty_down 1 carried over from node bat_r5" in notes
     assert "penalty_up" not in notes
+    assert {f"  note: {note}" for note in conversion.notes} <= set(flat.result.report_text().splitlines())
 
 
 def test_a_limit_left_behind_is_reported(flat) -> None:
@@ -585,8 +586,8 @@ def test_a_connection_reserve_becomes_the_storage_reserve(solved, written, entit
     up, bat)`` with its max_share, and the storage holds the 20 at elec as the connection did.  With the link inactive in
     the alternative the new link is inactive there too: neither model holds reserve (shortfall 20)."""
     link = (f"rs_{case}", "up", f"bat_{case}")
-    assert ("reserve__upDown__storage", link) in entities
-    assert not any(cls == "reserve__upDown__connection__node" and byname[0] == f"rs_{case}" for cls, byname in entities)
+    assert {(cls, byname) for cls, byname in entities if cls.startswith("reserve__upDown__") and byname[0] == f"rs_{case}"} == {
+        ("reserve__upDown__storage", link), ("reserve__upDown__group", (f"rs_{case}", "up", f"g_{case}"))}
     assert written[("reserve__upDown__storage", link)][("max_share", "cases")] == 1.0
     old, new = solved
     assert (_reserve(old, f"link_{case}"), _reserve(new, _process(case))) == pytest.approx((held, held), abs=1e-6)
@@ -665,13 +666,15 @@ KEPT = {
     "second_connection": (R1, _with(_connection_twin(), [["connection", "link2", None],
                                                          ["connection__node__node", ["link2", "elec", "bat"], None]],
                                     [["connection", "link2", "existing", b64(10.0)]]), "connection link2_second_connection"),
-    "min_load": (R1, _units(unit={"min_load": 0.2}, storage_state_start=0.0), "min_load"),
+    "min_load": (R1, _units(unit={"min_load": 0.2}, storage_state_start=0.0),
+                 "unit chg_min_load has min_load (not carried by a built-in storage)"),
     "lifetime": (R1, _connection_twin(connection={"lifetime_technical": 30.0}), "lifetime_technical"),
     "part_limit": (R1, _connection_twin(connection={"invest_method": "invest_total", "invest_max_total": 10.0}),
                    "limits its flow capacity with invest_max_total"),
     "two_way_profile": (R1, _with(_connection_twin(), [["connection__profile", ["link", "wind_profile"], None]],
                                   [["connection__profile", ["link", "wind_profile"], "profile_method",
-                                    b64("upper_limit", "str")]]), "profile"),
+                                    b64("upper_limit", "str")]]),
+                        "connection link_two_way_profile has profile wind_profile on both directions"),
     "non_sync_group": (R1, _with(_connection_twin(), [["group", "g_ns", None], ["group__node", ["g_ns", "bat"], None]],
                                  [["group", "g_ns", "has_non_synchronous", b64("yes", "str")]]), "has_non_synchronous"),
     "stochastic_node_only": (R1, _with(_connection_twin(), [["group", "g_st", None],
@@ -680,13 +683,15 @@ KEPT = {
                              "g_st_stochastic_node_only"),
     "life_extension": (R1, _connection_twin(connection={"life_extension_years": 5.0}), "life_extension_years"),
     "existing_flow_without_energy": (R1, _drop(_connection_twin(connection={"existing": 2.0}), "storage", "bat",
-                                               "number_of_existing_storages"), "existing"),
+                                               "number_of_existing_storages"),
+                                     "it has existing capacity where the storage has no number_of_existing_storages"),
     # bat in kg: the units' efficiencies carry the unit conversion, which one efficiency cannot
     "kg_node": (R1, _units(node={"unit_of_measure": "kg"}, storage_state_start=0.0), "another unit"),
     "reserve_on_one_unit": (R1, _with(_units(storage_state_start=0.0),
                                       [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], None]],
                                       [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], "max_share",
-                                        b64(0.5)]]), "reserve"),
+                                        b64(0.5)]]), "reserve__upDown__unit__node primary__up__dis_reserve_on_one_unit__"
+                            "elec_reserve_on_one_unit: unit dis_reserve_on_one_unit holds reserve of its own"),
     # an efficiency above 1 between two nodes in the same unit is a unit conversion: no storage efficiency
     "efficiency_above_one": (R1, _units(eta=1.2, storage_state_start=0.0), "outside (0, 1]"),
     "storage_life_extension": (R1, _connection_twin(life_extension_years=5.0), "life_extension_years"),
@@ -754,20 +759,27 @@ _LATER_KEPT = {
 
 @pytest.fixture(scope="module")
 def kept(tmp_path_factory) -> dict[str, str]:
-    """The tool on :data:`KEPT`: case -> its reasons.  With nothing converted there is no copy, and the database is left as
-    it was."""
+    """The tool on :data:`KEPT`: case -> its reasons, which the report has under the name of the storage.  With nothing
+    converted there is no copy, and the database is left as it was."""
     path = _database(tmp_path_factory, {"cases": _side_by_side(KEPT), **_LATER_KEPT})
     before = hashlib.sha256(path.read_bytes()).hexdigest()
     out, result = _flatten(path, KEPT)
     assert not result.converted, list(result.converted)
     assert not out.exists()
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    lines = result.report_text().splitlines()
+    for case in KEPT:
+        reasons = result.refused[f"bat_{case}"]
+        first = lines.index(f"not converted: storage bat_{case}") + 1
+        assert reasons and lines[first:first + len(reasons)] == [f"  {reason}" for reason in reasons]
     return {case: " ".join(result.refused[f"bat_{case}"]) for case in KEPT}
 
 
 @pytest.mark.parametrize("case", list(KEPT))
 def test_a_storage_that_cannot_be_carried_exactly_is_left_alone(kept, case) -> None:
-    assert KEPT[case][2] in kept[case]
+    reason = KEPT[case][2]
+    assert reason not in f"bat_{case}", "every reason names the storage: a part of its name would tell nothing"
+    assert reason in kept[case]
 
 
 def test_the_reasons_in_words(kept) -> None:
