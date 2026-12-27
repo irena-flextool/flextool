@@ -366,7 +366,6 @@
   "tests/engine/test_invest_solve_branching.py": {"*": 12.4},
   "tests/engine/test_label_order_invariance.py": {"*": 420.0},
   "tests/engine/test_ladder_by_shape.py": {"*": 99.0},
-  "tests/engine/test_ladder_tier_labels.py": {"*": 129.6},
   "tests/engine/test_life_extension.py": {"*": 93.3},
   "tests/engine/test_life_extension_chain.py": {"*": 56.8},
   "tests/engine/test_lifetime_roles.py": {"*": 0.0},
