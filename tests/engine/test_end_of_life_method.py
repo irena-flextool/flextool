@@ -167,9 +167,17 @@ LEAD = {
 def constants(tmp_path_factory):
     units = [_unit(name, existing=mw, lifetime_technical=life, end_of_life_method=method)
              for name, (mw, life, method, _) in EXISTING.items()]
-    units += [_offer(name, life, method, fixed_cost=cost, construction_lead_time=5.0 if name in LEAD else None)
-              for name, (life, method, cost, _) in (INVESTED | LEAD).items()]
+    units += [_offer(name, life, method, fixed_cost=cost) for name, (life, method, cost, _) in INVESTED.items()]
     (step,), log = _run(tmp_path_factory, "eol_constants", solve_values(invest=PERIODS), units)
+    return step, log
+
+
+@pytest.fixture(scope="module")
+def leads(tmp_path_factory):
+    """Apart from ``constants``, in which no unit has a lead time: without one the engine has no frame of the starts of
+    operation, and must still leave out what never operates."""
+    units = [_offer(name, life, method, fixed_cost=cost, construction_lead_time=5.0) for name, (life, method, cost, _) in LEAD.items()]
+    (step,), log = _run(tmp_path_factory, "eol_leads", solve_values(invest=PERIODS), units)
     return step, log
 
 
@@ -182,13 +190,17 @@ def test_existing_capacity_by_end_of_life_method(constants) -> None:
         assert [units.get(d, 0.0) > 0.0 for d in PERIODS] == [i < n for i in range(3)], name
 
 
-def test_investment_in_service_by_end_of_life_method(constants) -> None:
+@pytest.mark.parametrize("model, cases", [("constants", INVESTED), ("leads", LEAD)], ids=["no_lead", "lead"])
+def test_investment_in_service_by_end_of_life_method(request, model, cases) -> None:
     """Each decision is in service, and pays its fixed cost, in the periods of its rounded life: ``lifetime_fixed_cost =
-    fixed_cost [CUR/kW/a] · 1000 · the years of those periods`` (5, 5 and 10)."""
-    step, _ = constants
+    fixed_cost [CUR/kW/a] · 1000 · the years of those periods`` (5, 5 and 10).  No other decision is offered: with a lead
+    time that of p2030 would start after the horizon."""
+    step, _ = request.getfixturevalue(model)
+    assert (step.flex_data.ed_invest_commission is None) == (model == "constants")
     years = dict(zip(PERIODS, YEARS))
-    for name, (_life, _method, cost, windows) in (INVESTED | LEAD).items():
+    for name, (_life, _method, cost, windows) in cases.items():
         assert in_service(step, name) == windows, name
+        assert _offered(step, name) == list(windows), name
         assert _at_decision(step, "ed_lifetime_fixed_cost", name) == pytest.approx(
             {d: cost * 1000.0 * sum(years[x] for x in alive) for d, alive in windows.items()}, rel=1e-12), name
 
@@ -204,10 +216,10 @@ def test_the_default_is_closest_seam(constants, unset, explicit) -> None:
 
 def test_investment_that_never_operates_is_not_offered(constants) -> None:
     """The decision of p2030 with lifetime 7 and previous_seam ends at its own start: no investment column, and a warning
-    names it once.  The other units keep all their decisions (those with a lead time: all that start in the run)."""
+    names it once.  The other units keep all their decisions.  No unit of the model has a lead time."""
     step, log = constants
-    offered = {name: _offered(step, name) for name in INVESTED | LEAD}
-    assert offered == {name: list(windows) for name, (*_, windows) in (INVESTED | LEAD).items()}
+    offered = {name: _offered(step, name) for name in INVESTED}
+    assert offered == {name: list(windows) for name, (*_, windows) in INVESTED.items()}
     assert log.names("W-0522") == ["new_7_previous"]
     assert log.detail("W-0522", "new_7_previous") == (
         "unit: investments decided in p2030 (lifetime_technical 7 years, end_of_life_method previous_seam)")

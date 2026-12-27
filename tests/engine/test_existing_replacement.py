@@ -32,7 +32,7 @@ import pytest
 from flextool.engine import run_chain_from_db
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import b64, make_db, utf8
-from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _results, _row
+from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _row, _solve_case
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
 pytestmark = pytest.mark.solver
@@ -82,16 +82,20 @@ def _by_period(param, unit: str) -> dict[str, float]:
     return dict(zip(frame["d"].to_list(), frame["value"].to_list()))
 
 
-def test_retiring_existing_capacity_avoids_its_priced_replacement(plants) -> None:
+def _assert_avoids_its_replacement(fd) -> None:
     a = 400_000.0 * ann(R, 10.0)
     avoided = a * span(10, 20)
     assert avoided == pytest.approx(400_000.0 * V ** 10, rel=1e-12)
     assert avoided == pytest.approx(245_565.30, abs=0.01)
-    got = _by_period(plants[0].ed_divest_salvage, "priced")
+    got = _by_period(fd.ed_divest_salvage, "priced")
     assert got["p2020"] == pytest.approx(avoided, rel=1e-12)
     assert got["p2025"] == pytest.approx(avoided, rel=1e-12)
     assert got["p2030"] == pytest.approx(avoided, rel=1e-12)
     assert got.get("p2035", 0.0) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_retiring_existing_capacity_avoids_its_priced_replacement(plants) -> None:
+    _assert_avoids_its_replacement(plants[0])
 
 
 def test_free_replacement_keeps_its_salvage_value(plants) -> None:
@@ -121,10 +125,16 @@ def test_replacement_is_reported_as_investment_pre_existing(tmp_path_factory, ki
     """invest_cost 400, coal_plant's 500 MW kept (no retirement option): the replacement is reported in p2030, the period it
     comes online, as 500 · A·S[10, 20) (M CUR), and annualized as that event divided by p2030's investment factor
     S[10, 15) (nothing in p2035); the same in the chain of solves as in the single solve (the run's existing chain
-    is placed once)."""
+    is placed once).  Beside it stands ``priced``: retiring it avoids its replacement in this model too, where no unit has
+    a net_salvage_value (in that of :data:`PLANTS` others have one)."""
     event = 500.0 * 400_000.0 * ann(R, 10.0) * span(10, 20)
     _, values = _unit("coal_plant", existing=500.0, efficiency=0.4, invest_cost=400.0, invest_method="not_allowed")
-    results = _results(tmp_path_factory, f"er_report_{kind}", MODEL + values, _no_battery_invest(chain))
+    ents, priced = _unit("priced", **PLANTS["priced"])
+    solved = _solve_case(tmp_path_factory, f"er_report_{kind}", MODEL + values + priced, _no_battery_invest(chain), entities=ents)
+    if kind == "single":
+        (step,) = solved.steps.values()
+        _assert_avoids_its_replacement(step.flex_data)
+    results = solved.costs()
     for table, want in (("cost_unit_discounted__d", event), ("cost_unit_annualized__d", event / span(10, 15))):
         got = {d: _row(results[table], d)["investment pre-existing"] * MEGA for d in ("p2020", "p2025", "p2030", "p2035")}
         assert got == pytest.approx({"p2020": 0.0, "p2025": 0.0, "p2030": want, "p2035": 0.0}, rel=1e-7, abs=1e-6), table

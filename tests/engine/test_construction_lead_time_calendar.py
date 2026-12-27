@@ -157,6 +157,8 @@ def test_rounding_on_run_calendar_chain(chain) -> None:
         assert len(lines) == bool(after_solve), (name, lines)
     assert set(log.names("W-0524")) >= late["W-0524"]
     assert log.detail("W-0524", "ten").endswith("would start to operate after the end of period p2035")
+    horizon = log.lines("W-0524")
+    assert horizon and all(line.startswith("Warning: investments would start after the model horizon; not offered (") for line in horizon)
 
 
 # ---------------------------------------------------------------------------

@@ -331,8 +331,8 @@ def test_coarse_rolling(tmp_path_factory) -> None:
 
 def test_coarse_steps_restart_at_a_jump_that_is_not_a_whole_coarse_step(tmp_path_factory) -> None:
     """Rolling 36 h / 18 h over the 72-h year with a 24-h group (a jump that is not a multiple of the group step) and
-    coal_plant committed with min_uptime / min_downtime 5 h (its units online and up-time carried from roll to roll):
-    every roll solves, and each roll's coarse steps start at the roll's first step and end at its realized end, so no
+    coal_plant committed with min_uptime / min_downtime 5 h (its units online are carried from roll to roll; its up-time is
+    not, as a coarse step of 18 h is longer than the 5 h): every roll solves, and each roll's coarse steps start at the roll's first step and end at its realized end, so no
     coarse step spans a roll boundary.  Hand-derived: rolls start at t0001, t0019, t0037, t0055; roll k's realized
     hours form one 18-h coarse step and its look-ahead another (a run ends after the last realized step; 18 h < 24 h
     closes no chunk earlier); the last roll holds t0055-t0072 only.  West is in the group too, so coal_plant (whose
