@@ -3,8 +3,8 @@
 - **Which tests:** the modules your change touches or that test it (`tools/related_tests.py`), new tests, and
   `tools/lp_snapshot.py` for model changes; `-n` ≤ 8.  No directory or `-k` keyword sweeps, no "baseline before
   edits" runs, never a whole `tests/test_scenarios_*.py` module (name the scenarios by node id).  The full suite runs at
-  milestones only (a hook enforces this).  `tests/csv_reload/` (the shelved reload) runs only with
-  `-m csv_reload`; `release_only` tests (fringe, expensive) only at a minor release, `pytest -m release_only -n 8`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
+  milestones only (a hook enforces this).  `release_only` tests (fringe, expensive) run only at a minor release,
+  `pytest -m release_only -n 8`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
   display.
 - **Databases come from JSON** in `tmp_path`: `make_db` (a fixture plus a few rows) or `new_db` (a model of the test's
   own).  Pack values, find chains, compare LPs and read back with the shared helpers (`docs/dev/testing.md` "Small
