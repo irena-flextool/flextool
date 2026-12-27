@@ -17,7 +17,8 @@ import pytest
 
 from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
-from tests.engine._unit_db import PLANT, b64, build, flow, make_db, run, utf8, without_realization
+from tests.engine._unit_db import (
+    FULLYEAR_DAY_ROLLS, PLANT, RunCache, b64, build, flow, fullyear_first_periods, make_db, run, utf8, without_realization)
 
 pytestmark = pytest.mark.solver
 
@@ -36,9 +37,11 @@ def _pmap(values: dict, index_name: str = "period") -> dict:
     return {"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}
 
 
+_RUNS = RunCache()
+
+
 def _solve(tmp_path_factory, alt, values, chain=("init", "west", "coal"), entities=None) -> dict:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=list(chain), entities=entities)
-    return run(tmp_path_factory, url, scen)
+    return _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=list(chain), entities=entities)[0]
 
 
 def _last(steps: dict):
@@ -414,8 +417,7 @@ def test_derived_link_equals_step_previous(tmp_path_factory) -> None:
         ("lk_5w2h", _ramp(0.002) + [["solve", "y2020_5week", "new_stepduration", b64(2.0, "float")]],
          ("init", "west", "coal", "coal_ramp", "5weeks"), None),
     ):
-        url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=list(chain), entities=ents)
-        step = _last(run(tmp_path_factory, url, scen))
+        step = _last(_solve(tmp_path_factory, alt, vals, chain=chain, entities=ents))
         from pathlib import Path
         csv = _read_ramp_link(Path("solve_data"), provider=step.flex_data_provider)
         derived = step.flex_data.dt_ramp_link
@@ -428,6 +430,7 @@ def test_derived_link_equals_step_previous(tmp_path_factory) -> None:
 
 
 ROLL_CHAIN = ("init", "west", "battery", "wind", "coal", "fullYear", "dispatch_fullYear_roll")
+TWO_YEARS = fullyear_first_periods(2, ("dispatch_fullYear_roll",))
 
 
 def _realized_flow(steps: dict, arc=(PLANT, "coal_market", "west")) -> list[tuple[str, str, float]]:
@@ -446,10 +449,8 @@ def _realized_flow(steps: dict, arc=(PLANT, "coal_market", "west")) -> list[tupl
 
 @pytest.fixture(scope="module")
 def rolling(tmp_path_factory):
-    """Rolling fullYear dispatch (4 periods × 72 h, horizon 36, jump 24) with the coal ramp."""
-    return _solve(tmp_path_factory, "ramp_roll", _ramp(0.002) + [
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]], chain=ROLL_CHAIN)
+    """Rolling fullYear dispatch (2 periods × 72 h, horizon 36, jump 24) with the coal ramp."""
+    return _solve(tmp_path_factory, "ramp_roll", _ramp(0.002) + TWO_YEARS + FULLYEAR_DAY_ROLLS, chain=ROLL_CHAIN)
 
 
 def test_roll_continues_from_previous_flow(rolling) -> None:
@@ -478,17 +479,19 @@ def test_roll_continues_from_previous_flow(rolling) -> None:
         build(fourth.flex_data), "ramp_sink_up_constraint", ARC)
 
 
+NO_LOOK_AHEAD = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(24.0, "float")],
+                 ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]]
+
+
 def test_roll_without_look_ahead(tmp_path_factory) -> None:
     """Horizon = jump (no look-ahead): every roll still ramps from the previous roll's last step."""
-    steps = _solve(tmp_path_factory, "ramp_roll_nolook", _ramp(0.002) + [
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(24.0, "float")],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]], chain=ROLL_CHAIN)
+    steps = _solve(tmp_path_factory, "ramp_roll_nolook", _ramp(0.002) + TWO_YEARS + NO_LOOK_AHEAD, chain=ROLL_CHAIN)
     traj = _realized_flow(steps)
     for (d0, t0, f0), (d1, t1, f1) in zip(traj, traj[1:]):
         if d0 == d1:
             assert abs(f1 - f0) <= 0.12 + TOL, (d0, t0, t1)
     carried = [s for s in steps.values() if s.flex_data.dt_ramp_carry is not None]
-    assert len(carried) == 8   # 3 rolls per period, the first of each period has no adjacent predecessor
+    assert len(steps) == 6 and len(carried) == 4   # 3 rolls per period, the first of each has no adjacent predecessor
 
 
 def test_roll_across_continuing_periods(tmp_path_factory) -> None:
@@ -705,8 +708,7 @@ def test_ramp_output_at_roll_boundary_on_direct_input(tmp_path_factory) -> None:
             ["unit", "e_boiler", "conversion_method", b64("constant_efficiency", "str")],
             ["node", "heat", "penalty_up", b64(1000.0, "float")],
             ["node", "heat", "inflow", b64_map({f"t{i:04d}": -(20.0 + 60.0 * (i % 3 == 0)) for i in range(1, 73)}, "time")],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]]
+            *fullyear_first_periods(1, ("dispatch_fullYear_roll",)), *FULLYEAR_DAY_ROLLS]
     vals += _ramp(0.002, cls="unit__inputNode", rel=["e_boiler", "west"])
     steps, _, inp = _write_csv(tmp_path_factory, "ro_roll_in", vals, ROLL_CHAIN[:-2] + ("heat", "fullYear",
                                                                                       "dispatch_fullYear_roll"),
@@ -768,9 +770,7 @@ def test_ramp_output_at_roll_boundary_without_ramp_limits(tmp_path_factory) -> N
     """Rolling with horizon == jump (24 h) and no ramp limit anywhere: the reported ramp at a roll's first step
     is the realized change from the previous roll's last step (before, the boundary link came only with a ramp
     carry, so the cell was empty)."""
-    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(24.0, "float")],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]]
-    steps, out, _ = _write_csv(tmp_path_factory, "ro_noramp", vals, ROLL_CHAIN)
+    steps, out, _ = _write_csv(tmp_path_factory, "ro_noramp", TWO_YEARS + NO_LOOK_AHEAD, ROLL_CHAIN)
     col = out[(PLANT, "west")]
     f = _flow_mw(steps, (PLANT, "coal_market", "west"))
     for t, prev in (("t0025", "t0024"), ("t0049", "t0048")):

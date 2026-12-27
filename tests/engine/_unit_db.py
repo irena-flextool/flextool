@@ -463,6 +463,17 @@ def assert_outputs_equal(wf_a: Path, wf_b: Path, solve_name: str, *,
             raise AssertionError(f"{solve_name}: output {name} differs: {exc}") from None
 
 
+def beside_coal_plant(units) -> tuple[list, list]:
+    """The entities and values of further units like coal_plant (from coal_market to west, efficiency 0.4), so that the cases
+    of a test on the data of one unit stand in one model; coal_plant itself, the fixture's, may be one of *units*."""
+    ents, vals = [], []
+    for u in units:
+        if u != PLANT:
+            ents += [["unit", u, None], ["unit__inputNode", [u, "coal_market"], None], ["unit__outputNode", [u, "west"], None]]
+            vals.append(["unit", u, "efficiency", b64(0.4, "float")])
+    return ents, vals
+
+
 #: The ``fullYear_roll`` scenario of tests.json: dispatch_fullYear_roll, 8-h horizon / 4-h jump over the 72-h
 #: fullYear timeset of four periods (72 rolls).
 FULLYEAR_ROLL_CHAIN = ["init", "west", "battery", "wind", "fullYear", "dispatch_fullYear_roll"]
@@ -478,6 +489,11 @@ def fullyear_roll_first_hours(hours: float) -> list:
             ["solve", "dispatch_fullYear_roll", "realized_periods",
              b64({"value_type": "str", "data": ["p2020"]}, "array")],
             ["solve", "dispatch_fullYear_roll", "rolling_duration", b64(float(hours), "float")]]
+
+
+#: Override values: ``dispatch_fullYear_roll`` in rolls of a day that look 12 h further, three for the 72 h of a period.
+FULLYEAR_DAY_ROLLS = [["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
+                      ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")]]
 
 
 def fullyear_first_periods(n: int, solves: tuple[str, ...] = ("invest_24h", "storage_fullYear_6h",
