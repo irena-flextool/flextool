@@ -16,6 +16,7 @@ import pytest
 from spinedb_api import Array, Map
 
 from flextool.engine import run_chain_from_db
+from flextool.engine.model.core._profile_fees import _Plan
 from flextool.lean_parquet import read_lean_parquet
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import new_db
@@ -363,6 +364,29 @@ def test_the_opposite_flow_of_a_line_has_only_its_online_capacity(tmp_path) -> N
                _profiles(LINE, ("lower_limit", 0.3, {})), _reserve(LINE, {"up@x": 1000.0}))
     assert run.flow == pytest.approx({("x", "w"): 60.0, ("w", "x"): 30.0})
     assert run.held == pytest.approx({"up@x": 67.5})
+
+
+@pytest.mark.parametrize("method", ["lower_limit", "fixed"])
+@pytest.mark.parametrize("units", [{"startup_method": "linear"}, {"startup_method": "integer", "existing": 10.0, "virtual_unitsize": 10.0}],
+                         ids=["linear", "integer"])
+def test_a_line_with_less_online_than_its_lower_limit_pays_the_fee(tmp_path, units, method) -> None:
+    """Two-way line, 0.5, 30 MW each way with a ``fee_below`` of 5, at most 10 MW online; node x needs 100 MW at 40.  It sends 10 MW to w for
+    20 drawn at x, and none back: 20 and 30 MW too little.  20 MW upward at x are 10 MW coming and 5 less going, which is 5 MW more too
+    little.  190 MW at 100, 120 at 40 and 55 at 5 (before: no solution, as the row of the online capacity had no fee)."""
+    share = 1.0 if "virtual_unitsize" in units else 0.1
+    online, limit = _online_at_most(share)
+    run = _Run(tmp_path, _system(100.0), _line("regular", efficiency=0.5), {("node", "x"): {"inflow": -100.0}}, {LINE: {**online, **units}}, limit,
+               _profiles(LINE, (method, 0.3, {"fee_below": 5.0})), _reserve(LINE, {"up@x": 20.0}))
+    assert run.cost["s"] == pytest.approx(190 * 100 + 120 * 40 + 55 * 5)
+    assert run.flow == pytest.approx({("x", "w"): 10.0, ("w", "x"): 0.0}, abs=1e-6)
+    assert run.held == pytest.approx({"up@x": 20.0})
+
+
+def test_the_fee_of_a_row_is_looked_up_by_its_profile_method() -> None:
+    """A row that asks for the fee of no hard side is a mistake in the model, not a row without a fee."""
+    for unknown in ("none", "lower_limit_reserve_online_linear"):
+        with pytest.raises(ValueError, match=unknown):
+            _Plan("flow").relax_terms(unknown)
 
 
 def test_a_unit_with_a_delay_is_left_out(tmp_path) -> None:

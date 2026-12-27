@@ -58,13 +58,15 @@ class _Plan:
     #: side -> the cells (keys…, d) of a determined deviation (flows only)
     determined: dict = field(default_factory=dict)
 
-    def relax_terms(self, family: str) -> dict:
-        """The left-side terms a profile row of ``family`` (``profile_flow_<method>[_reserve]``,
-        ``profile_state_<method>``) gets from the fees on its hard sides; empty without such a fee.  The flow rows of a limit
-        also hold the fixed arcs with reserve (``_profiles._row_arcs``), with the fees of the fixed profile."""
-        method = next((m for m in HARD_SIDES if family.endswith(m) or family.endswith(f"{m}_reserve")), None)
+    def relax_terms(self, method: str) -> dict:
+        """The left-side terms that the profile rows of the ``profile_method`` *method* (``profile_flow_<method>`` and its
+        ``_reserve…`` rows, ``profile_state_<method>``) get from the fees on its hard sides; empty without such a fee.  The flow rows of
+        a limit also hold the fixed arcs with reserve (``_profiles._row_arcs``), with the fees of the fixed profile.  A *method* without a
+        hard side has no such row: ``ValueError``."""
+        if not HARD_SIDES.get(method):
+            raise ValueError(f"relax_terms: {method!r} is not a profile_method with a hard side")
         methods = {method, "fixed"} if self.kind == "flow" else {method}
-        return {f"fee_{side}": self._term(self.vars[side], side) for side in HARD_SIDES.get(method, ())
+        return {f"fee_{side}": self._term(self.vars[side], side) for side in HARD_SIDES[method]
                 if methods & set(self.relaxed.get(side, ()))}
 
     def relax_term(self, side: str, *, opposite: bool = False) -> "Expr | None":

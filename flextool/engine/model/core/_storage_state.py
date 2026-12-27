@@ -87,7 +87,7 @@ def _eq_state_profiles(b: _Build) -> None:
     for idx, name, sense in profiles:
         over = idx.join(d.dt, how="cross")
         cap_lhs, rhs = state_limit_terms(b, idx)
-        lhs: dict = {"state": b.v_state, **cap_lhs, **relax(name)}
+        lhs: dict = {"state": b.v_state, **cap_lhs, **relax(name.removeprefix("profile_state_"))}
         m.add_cstr(
             name,
             over      = over,

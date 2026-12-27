@@ -350,7 +350,7 @@ def _eq_profiles(b: _Build) -> None:
             keep = join_aligned(idx, apart, on=["p", "source", "sink"], how="anti").select("p", "source").unique()
             at_source = {key: Where(term, keep) for key, term in at_source.items()} if keep.height > 0 else {}
         lhs.update(at_source if sense == "<=" else {f"{key}_neg": -term for key, term in at_source.items()})
-        lhs.update(relax(name))
+        lhs.update(relax(name.removeprefix("profile_flow_")))
         _coarse_flows.add_cstr(
             b, name,
             over      = over,
@@ -496,11 +496,11 @@ def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tupl
     # opposite flow up to K′.  At k the same with upward and downward exchanged.  One change of the flow serves
     # the upward reserve at one end and the downward one at the other, so each has a row of its own.  The profile rows
     # themselves (profile_flow_*) hold the other connections' reserve at k.  connection_reserve_* holds what is built.
-    plan = _profile_fees.flow_plan(b)
+    fees = _profile_fees.flow_plan(b).relax_terms("upper_limit" if sense == "<=" else "lower_limit")
     over = pl.concat([part for part, *_rest in parts])
     rows = over.join(d.dt, how="cross")
     lhs, rhs = _capacity_terms(b, "profile", d.p_profile_value, over, invested, divested)
-    lhs = {"flow": net_flow(b, over), **lhs, **plan.relax_terms(name)}
+    lhs = {"flow": net_flow(b, over), **lhs, **fees}
     for i, (part, side, opposite, reserve) in enumerate(parts):
         arcs = part.select("p", "source", "sink").unique()
         slope = _source_slope(d, part)
@@ -535,7 +535,7 @@ def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tupl
             lhs.update(more_lhs)
             rhs.update(more_rhs)
         if opposite == "shared":
-            lhs.update({f"{key}_shared_{i}": term * factor for key, term in plan.relax_terms(name).items()})
+            lhs.update({f"{key}_shared_{i}": term * factor for key, term in fees.items()})
     _coarse_flows.add_cstr(b, name, over=rows, sense=sense, lhs_terms=lhs, rhs_terms=_on_every_row(rhs, rows))
 
 
@@ -603,8 +603,8 @@ def _eq_unit_profiles_reserve(b: _Build, unit_rows: "dict[bool, list[_UnitRow]]"
     #   conversion_piecewise
     #   λ = 0, and each k_o in rows with a profile (P̂ or P̌);  C = av·(existing_count + invested − retired), and
     #   for a unit with online variables again with C = v_online (case *_online)
-    # After the reserve of one direction at one end is used in full there are flows that keep every profile at the other end, with
-    # one excess vq for the flow and all its reserves.  An output without the reserve keeps its flow; an input without it is free, down to
+    # A reserve changes no flow.  It needs room: if that of one direction at one end were used in full, there would be flows that keep every
+    # profile at the other end, with one excess vq for the flow and all its reserves.  An output without the reserve keeps its flow; an input without it is free, down to
     # its lower limit or 0 and up to its upper limit (without one it can supply everything), and so are all outputs when the
     # inputs hold the reserve.  The profile of a flow with reserve of its own is in profile_flow_*.  Each row follows from the conversion
     # and the limits of the flows when there is no reserve.
