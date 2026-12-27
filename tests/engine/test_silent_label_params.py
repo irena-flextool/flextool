@@ -229,15 +229,23 @@ TWINS = [pytest.param("pen_ladder", _pen_ladder_twin, "pen_ladder_twin", id="pen
          pytest.param("roll", _roll_p2030_guard_twin, "roll_p2030_guard_twin", id="roll_p2030_guard")]
 
 
-def _build_and_run(tmp_path_factory, patch, scenario: str) -> tuple[list[tuple[str, Path, float]], dict]:
-    """Build the DB from ``tests.json`` + ``patch``, run the chain cold, and return every built Problem as
+def _build_and_run(tmp_path_factory, patch, scenario: str,
+                   json_path: Path = TESTS_JSON) -> tuple[list[tuple[str, Path, float]], list[float]]:
+    """:func:`_built_and_steps` with each step's objective in place of the steps."""
+    built, steps = _built_and_steps(tmp_path_factory, patch, scenario, json_path)
+    return built, [float(s.solution.obj) for s in steps.values()]
+
+
+def _built_and_steps(tmp_path_factory, patch, scenario: str,
+                     json_path: Path = TESTS_JSON) -> tuple[list[tuple[str, Path, float]], dict]:
+    """Build the DB from ``json_path`` + ``patch``, run the chain cold, and return every built Problem as
     (solve, MPS path, objective offset) in build order plus the steps."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.model import core
 
     lps = lp_snapshot()
     work = tmp_path_factory.mktemp(scenario)
-    url = new_db(work / "f.sqlite", patch(json.loads(TESTS_JSON.read_text(encoding="utf-8"))))
+    url = new_db(work / "f.sqlite", patch(json.loads(json_path.read_text(encoding="utf-8"))))
 
     built: list[tuple[str, Path, float]] = []
     original = core.build_flextool
@@ -269,7 +277,7 @@ def cases(tmp_path_factory):
 
     def get(name: str):
         if name not in done:
-            done[name] = _build_and_run(tmp_path_factory, *CASES[name])
+            done[name] = _built_and_steps(tmp_path_factory, *CASES[name])
         return done[name]
     return get
 
@@ -278,7 +286,7 @@ def cases(tmp_path_factory):
 def test_silent_label_case_builds_the_twin_lp(tmp_path_factory, cases, case, twin_patch, twin_scenario):
     lps = lp_snapshot()
     case_lp, case_steps = cases(case)
-    twin_lp, twin_steps = _build_and_run(tmp_path_factory, twin_patch, twin_scenario)
+    twin_lp, twin_obj = _build_and_run(tmp_path_factory, twin_patch, twin_scenario)
 
     assert len(case_lp) == (4 if case == "roll" else 1)
     assert [s for s, _, _ in case_lp] == [s for s, _, _ in twin_lp]
@@ -288,8 +296,7 @@ def test_silent_label_case_builds_the_twin_lp(tmp_path_factory, cases, case, twi
         if msgs:
             diffs[solve] = msgs
     assert not diffs, f"case LP differs from its twin: {diffs}"
-    objectives = ([float(s.solution.obj) for s in steps.values()] for steps in (case_steps, twin_steps))
-    assert next(objectives) == pytest.approx(next(objectives), rel=_RTOL_OBJ)
+    assert [float(s.solution.obj) for s in case_steps.values()] == pytest.approx(twin_obj, rel=_RTOL_OBJ)
 
 
 # ---------------------------------------------------------------------------

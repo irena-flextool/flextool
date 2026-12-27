@@ -236,26 +236,7 @@ def test_rule2_default_builds_the_same_lp_as_the_explicit_twin(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# (c) FlexData level, fail-before: the 9 fields with no CSV seed to fall back on.
-# ---------------------------------------------------------------------------
-
-def test_flexdata_fields_match_the_twin_without_any_seed(tmp_path):
-    """With the 9 fields nulled right before ``_apply_db_overrides`` runs, ``timeline_default``
-    must end up with the same values as the explicit twin -- there is no CSV seed left to mask a
-    gap.  Before the fix, ``dt_and_step_duration_from_source`` returns ``None`` for
-    ``timeline_default`` and ``apply_derived_a`` bails before writing ANY of the 9 fields, so they
-    stay ``None`` (the twin, whose ``timeset_duration`` is authored directly, is unaffected)."""
-    url = _build_db(tmp_path, _timeline_default_data())
-    case_fd = _run_ablated(url, "timeline_default", tmp_path / "w_case")
-    twin_fd = _run_ablated(url, "timeline_default_twin", tmp_path / "w_twin")
-
-    for field in _ABLATED_FIELDS:
-        diff = field_diff(getattr(case_fd, field), getattr(twin_fd, field))
-        assert diff is None, f"{field}: {diff}"
-
-
-# ---------------------------------------------------------------------------
-# (c), extended: the exact 3c7726a9 trigger shape.
+# (c) FlexData level, fail-before: the 9 fields with no CSV seed to fall back on, on the exact 3c7726a9 trigger shape.
 # ---------------------------------------------------------------------------
 
 _GENERATED_YAML = """\

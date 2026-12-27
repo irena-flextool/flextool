@@ -30,7 +30,6 @@ from tests.engine._lp_rows import lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
 from tests.engine.test_timeline_default_db import THREE_ROLLS, three_rolls
 from tests.engine.test_years_represented_default import SOLVE, _solve_config
-from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_JSON = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "tests.json"
 ACTIVE_SOLVE = "y2020_2day_dispatch"
@@ -330,27 +329,24 @@ def _weighted(data: dict) -> dict:
         ["solve", ACTIVE_SOLVE, "period_timeset", lps._pmap({"p2020": "2day"})]])
 
 
-@pytest.mark.parametrize("patch, case, twin", [
-    (_rule5b_with_twin, "rule5b", "rule5b_twin"),
-    (_rule1_twin_data, "rule1", "rule1_twin"),
-    (_weighted, "rule5b_weighted", "rule5b_weighted_twin"),
-], ids=["rule5b", "rule1", "rule5b_timeset_weights"])
-def test_flexdata_fields_match_the_twin_without_any_seed(tmp_path_factory, patch, case, twin) -> None:
+def test_flexdata_fields_match_the_twin_without_any_seed(tmp_path_factory) -> None:
     """With the nine fields nulled before ``_apply_db_overrides``, the case fills each of them like its twin
     with an authored ``period_timeset`` (the sole timeset's ``timeset_weights`` included), and solves to the
-    same objective.  Before the fix the case's fields stayed ``None``."""
+    same objective.  Before the fix the case's fields stayed ``None``.  (Rules 1 and 5b without weights:
+    ``test_db_producers_match_the_authored_twin``; a whole timeline as the default:
+    ``test_timeline_default_db.py``.)"""
     from tests._support.fields import field_diff
 
-    url = _build(tmp_path_factory, patch, case)
+    case, twin = "rule5b_weighted", "rule5b_weighted_twin"
+    url = _build(tmp_path_factory, _weighted, case)
     case_fd, case_obj = _run_ablated(url, case, tmp_path_factory.mktemp(f"{case}_w"))
     twin_fd, twin_obj = _run_ablated(url, twin, tmp_path_factory.mktemp(f"{twin}_w"))
     for field in _ABLATED_FIELDS:
         assert getattr(case_fd, field) is not None or getattr(twin_fd, field) is None, field
         assert field_diff(getattr(case_fd, field), getattr(twin_fd, field)) is None, field
     assert case_obj == pytest.approx(twin_obj, rel=1e-9)
-    if case == "rule5b_weighted":
-        weights = set(case_fd.p_timestep_weight.frame["value"].round(9).to_list())
-        assert weights != {1.0}, "the timeset_weights of 2day did not reach p_timestep_weight"
+    weights = set(case_fd.p_timestep_weight.frame["value"].round(9).to_list())
+    assert weights != {1.0}, "the timeset_weights of 2day did not reach p_timestep_weight"
 
 
 def _roll_case(data: dict) -> dict:
@@ -470,19 +466,15 @@ def _ladder_case(data: dict) -> dict:
 def test_price_ladder_without_periods_applies_without_period_timeset(tmp_path_factory, coded_log) -> None:
     """A period-less ``price_ladder_annual`` expands over the Rule 5b periods: the case builds the twin's LP
     (before the fix the ladder was skipped, with a warning, and the LP lacked it).  An upgraded database prints
-    the behaviour-change notice naming the commodity."""
-
-    case = _build_and_run(tmp_path_factory, _ladder_case, "ladder_ann_depth2")
-    twin = _build_and_run(tmp_path_factory, _ladder_case, "ladder_rule5b_twin")
-    _assert_same_lp(case, twin)
-
-    url = _build(tmp_path_factory, _ladder_case, "ladder_notice")
-    with open_database_mapping(url) as db:
-        db.add_item("metadata", name="flextool_behaviour_change:price_ladder_periods_from_solve_periods", value="77")
-        db.commit_session("behaviour-change marker")
-    from flextool.engine import run_chain_from_db
+    the behaviour-change notice naming the commodity; one that is not says nothing."""
+    from flextool.engine import _behaviour_changes
 
     coded_log()
-    run_chain_from_db(url, "ladder_ann_depth2", work_folder=tmp_path_factory.mktemp("ladder_notice_w"))
+    with pytest.MonkeyPatch.context() as mp:                 # the markers that the run reads from an upgraded database
+        mp.setattr(_behaviour_changes, "read_markers_from_url", lambda _url: {"price_ladder_periods_from_solve_periods": "77"})
+        case = _build_and_run(tmp_path_factory, _ladder_case, "ladder_ann_depth2")
     out = coded_log()
     assert "price_ladder_annual given without periods" in out and "Affected commodities: coal." in out, out
+    twin = _build_and_run(tmp_path_factory, _ladder_case, "ladder_rule5b_twin")
+    assert "price_ladder_annual given without periods" not in coded_log()
+    _assert_same_lp(case, twin)
