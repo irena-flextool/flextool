@@ -249,8 +249,9 @@ the projection by `params/_projection/_process._profile_method_arc`) and `connec
 connection at the storage's node, and `StorageView.flow_group_links` each `flowGroup__storage` as the connection's
 `flowGroup__connection__node` there (the connection-member code then counts it; the results name it by its storage,
 `out_storage.STORAGE_NAMED_SETS`).  `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`)
-hold a built-in storage's net reserve within its charge or discharge profile (its profile rows carry no reserve), and any other
-connection's reserve at the source of a profiled arc.
+hold a built-in storage's net reserve within its charge or discharge profile (its profile rows carry no reserve), any other
+connection's reserve at the source of a profiled arc, and that of a unit whose input and output are one flow when both hold reserve
+the same way.
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
