@@ -36,8 +36,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import b64_map, storage_rows
-from tests.engine._lp_rows import row_terms
+from tests.db_utils import b64_map, named_apart, storage_rows
+from tests.engine._lp_rows import assert_same_part, row_terms
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, make_db, time_map, utf8, write_run_outputs
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -353,7 +353,7 @@ def _stoch_values(energy) -> list:
             ["unit__inputNode", ["su_u", "oil_n"], "startup_energy", energy]]
 
 
-@pytest.mark.parametrize("case", ["single", "rolling", "stochastic", "rolling_stochastic"])
+@pytest.mark.parametrize("case", ["single", "rolling", "stochastic"])
 def test_period_map_equals_constant(tmp_path_factory, case) -> None:
     """A period map of startup_energy that repeats the constant builds the same LP in every solve, roll and
     forecast (the draw's coefficients included)."""
@@ -364,18 +364,34 @@ def test_period_map_equals_constant(tmp_path_factory, case) -> None:
             values = _values(energy=b64_map({"p2020": 2.0}) if energy is None else energy, extra=extra)
             steps, _wf, _scen = _steps(tmp_path_factory, f"su_cm_{case}_{kind}", values, _entities())
         else:
-            chain = ["base", "init", "system", "2day"] if case == "stochastic" else \
-                ["init", "base", "system", "1week_rolling"]
             values = _stoch_values(b64_map({"period1": 2.0}) if energy is None else energy)
             steps, _wf, _scen = _steps(tmp_path_factory, f"su_cm_{case}_{kind}", values, _stoch_entities(),
-                                       base_chain=chain, fixture_json=STOCH_JSON)
+                                       base_chain=["base", "init", "system", "2day"], fixture_json=STOCH_JSON)
         assert all(st.flex_data.p_startup_energy is not None for st in steps.values())
         lps[kind] = [_lp(build(st.flex_data)) for st in steps.values()]
     assert len(lps["const"]) == len(lps["map"]) and lps["const"]
-    if case in ("rolling", "rolling_stochastic"):
+    if case == "rolling":
         assert len(lps["const"]) > 1
     for const, mapped in zip(lps["const"], lps["map"]):
         assert mapped == const
+
+
+def test_period_map_equals_constant_in_stochastic_rolls(tmp_path_factory) -> None:
+    """The units su_u_const and su_u_map of one model, each with its own fuel and start-up node: in every roll and forecast
+    the same rows, columns, costs and bounds."""
+    entities, values = [], []
+    for kind, energy in (("_const", b64(2.0)), ("_map", b64_map({"period1": 2.0}))):
+        unit_entities, unit_values = named_apart(kind, _stoch_entities(), _stoch_values(energy),
+                                                 names=("su_u", "fuel_n", "oil_n", "fuelc", "oil"))
+        entities += unit_entities
+        values += unit_values
+    steps, _wf, _scen = _steps(tmp_path_factory, "su_cm_stoch_rolls", values, entities, fixture_json=STOCH_JSON,
+                               base_chain=["init", "base", "system", "1week_rolling"])
+    assert len(steps) > 1
+    for step in steps.values():
+        drawn = utf8(step.flex_data.p_startup_energy.frame)
+        assert set(drawn["p"].to_list()) == {"su_u_const", "su_u_map"} and set(drawn["value"].to_list()) == {2.0}
+        assert_same_part(step, "_const", "_map")
 
 
 # ---------------------------------------------------------------------------
