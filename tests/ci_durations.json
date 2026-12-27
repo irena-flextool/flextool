@@ -79,7 +79,6 @@
   "tests/calibrate/test_final_outputs_integration.py": {"*": 13.6},
   "tests/calibrate/test_guard.py": {"*": 0.0},
   "tests/calibrate/test_loop.py": {"*": 0.0},
-  "tests/calibrate/test_loop_smoke.py": {"*": 211.3},
   "tests/calibrate/test_readers.py": {"*": 165.7},
   "tests/calibrate/test_report.py": {"*": 0.0},
   "tests/calibrate/test_sizing.py": {"*": 81.2},

@@ -587,6 +587,10 @@ def test_timed_calibration_injects_the_residual_representative_periods(tmp_path)
     the whole timed injection sheds there: the k = 1 residual is
     2R = 14 312.736.  The bug
     injected R / share = 182.5 R (adder 6 505.79, k = 1 residual 1 313 193.6).
+
+    The engine's own tables also give the penalty of the baseline, R · 5000 CUR/MWh (``penalty_up`` of lh2_C) · 10
+    (the years y2040 represents, no discounting) = 357.8184 M CUR, and the curtailment by the node a unit feeds:
+    the surplus wind of region A at elec_A.
     """
     from flextool.calibrate._loop import CalibConfig, run_calibration
 
@@ -601,6 +605,9 @@ def test_timed_calibration_injects_the_residual_representative_periods(tmp_path)
     k0, k1 = result.trajectory[0], result.trajectory[1]
     R = 7156.368
     assert k0.residual["lh2_C"] == pytest.approx(R, abs=1e-3)
+    assert k0.penalty_by_node["lh2_C"] == pytest.approx(R * 5000.0 * 10.0 / 1e6, rel=1e-6)
+    assert k0.penalty_total == pytest.approx(R * 5000.0 * 10.0 / 1e6, rel=1e-6)
+    assert set(k0.curtailment) == {"elec_A", "elec_B", "elec_C"} and k0.curtailment["elec_A"] > 0.0
     adder = result.final_adders["lh2_C"]
     assert set(adder) == {("y2040", "t0049")}
     assert adder[("y2040", "t0049")] == pytest.approx(R * 48.0 / 8760.0 / 1.1, rel=1e-6)
