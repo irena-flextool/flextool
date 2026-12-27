@@ -36,6 +36,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import b64_map, named_apart
 from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import RunCache, b64, flow, utf8, write_run_outputs
+from tests.model.test_fee_shapes import SHORT
 
 pytestmark = pytest.mark.solver
 
@@ -171,13 +172,39 @@ def test_a_fee_on_the_free_side_makes_an_equality(fees) -> None:
     (ladder([("a", 30.0, 10.0), ("b", 20.0, None)]), "must not decrease"),
     (ladder([("a", 30.0, -5.0)]), "quantity must be above 0"),
     (b64({"index_type": "str", "index_name": "time", "data": [[t, float("inf") if t == "t0002" else 20.0]
-                                                             for t in T48]}, "map"), "inf in some time steps"),
+                                                             for t in T48]}, "map"), "must not contain inf"),
 ])
 def test_bad_fee_is_an_error(tmp_path_factory, value, words) -> None:
     with pytest.raises(FlexToolConfigError, match=words):
         _RUNS.get(tmp_path_factory, alt=f"fee_bad_{abs(hash(json.dumps(value))) % 10**6}",
                   values=[["constraint", "coal_plant_floor", "fee_below", value]],
                   base_chain=["init", "west", "coal", "wind", "must_run_system", "must_run_constraint_one"])
+
+
+@pytest.mark.parametrize("rolls, finite_until", [(True, "t0012"), (False, "t0000")], ids=["whole_rolls", "whole_solve"])
+def test_a_time_series_of_fees_has_no_inf_in_any_solve(tmp_path_factory, rolls, finite_until) -> None:
+    """``docs/compliance_fees.md``: a time map must not contain inf.  The data that a single solve refuses are refused in rolls
+    too: 20 in t0001-t0012 and inf after, in rolls of 12 h, each of which has the one or the other; and a series of inf
+    alone is not the constant inf, which is no fee."""
+    series = b64_map({t: 20.0 if t <= finite_until else float("inf") for t in T48}, "time")
+    rolling = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_horizon", b64(12.0)],
+               ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]]
+    with pytest.raises(FlexToolConfigError, match=r"must not contain inf \(floor\)"):
+        _RUNS.get(tmp_path_factory, alt=f"uc_series_inf_{rolls}", entities=_ENTITIES, base_chain=["init", "coal"],
+                  values=_SYSTEM + _floor(series) + (rolling if rolls else []))
+
+
+def test_a_fee_of_inf_for_a_period_is_no_fee_beside_a_time_series(tmp_path_factory) -> None:
+    """Two periods of 12 h.  ``late`` has the fee inf in p2020 and 20 in p2025: in p2020 its floor is hard, so coal runs at
+    150 MW, in p2025 the fee is cheaper than the 49 CUR/MWh of coal.  ``varying`` pays its fee (25 and 20 in turn) in both."""
+    steps, _results = _run(tmp_path_factory, "late_fee", {
+        "late": _floor(b64_map({"p2020": float("inf"), "p2025": 20.0})), "varying": _floor(_VARYING)}, tuple(SHORT))
+    (step,) = steps.values()
+    for case, coal, below in (("late", [150.0] * 12 + [0.0] * 12, {"p2025"}), ("varying", [0.0] * 24, {"p2020", "p2025"})):
+        assert flow(step, f"coal_{case}", "coal_market", f"elec_{case}").to_list() == pytest.approx(coal, abs=1e-6), case
+        rows = utf8(step.solution.value("vq_constraint_below")).filter(pl.col("cn") == f"floor_{case}")
+        assert {(d, t): mw for d, t, mw in rows.select("d", "t", "value").iter_rows()} == {
+            (d, t): pytest.approx(150.0, abs=1e-6) for d in below for t in T48[:12]}, case
 
 
 @pytest.mark.parametrize("values", [_cap_floor(), _cap_floor(b64(20.0), sense="less_than", constant=400.0)],

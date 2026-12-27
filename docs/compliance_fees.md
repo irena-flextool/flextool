@@ -60,8 +60,9 @@ step: user constraints with rows per time step, instant flow limits, profiles), 
 
 **Special values.** Not set, or `inf` as a constant or a period value: no fee (the side keeps its sense). A period
 map or a per-period ladder that leaves out a period of the solve gives that period no fee, so a fee can start in a
-later period; a key that is no period (a typing mistake such as `y2030`) stops the run. A time map must not
-contain `inf`. A fee of 0 on a hard side removes the limit there, and FlexTool warns (W-0597 user constraints,
+later period; a key that is no period (a typing mistake such as `y2030`) stops the run. A time map (or the time level of
+a period + time map) must not contain `inf` in any time step that is solved, also not in all the time steps of a period
+or a roll: the run stops. A fee of 0 on a hard side removes the limit there, and FlexTool warns (W-0597 user constraints,
 W-0653 flow groups, W-0654 profiles, W-0656 CO2 caps); a dead band (a free first tier with a finite quantity) does
 not warn. A negative fee, a tier quantity of 0 or less and a decreasing ladder are errors.
 
