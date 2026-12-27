@@ -52,8 +52,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
-import sys
 from pathlib import Path
 
 import polars as pl
@@ -62,12 +60,7 @@ import pytest
 from tests.db_utils import b64, new_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TESTS_DIR = REPO_ROOT / "tests"
-STOCHASTICS_JSON = TESTS_DIR / "fixtures" / "stochastics.json"
-
-# ``json_to_db`` lives in ``tests/db_utils.py``; make it importable.
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
+STOCHASTICS_JSON = REPO_ROOT / "tests" / "fixtures" / "stochastics.json"
 
 
 # Normalised branch weights expected once the cascade folds the injected
@@ -145,8 +138,6 @@ def _solve_branch_scenario(weights, tmp_path_factory, test_solver_config_dir):
 
     workdir = root / "wf"
     workdir.mkdir()
-    # ``run_chain_from_db`` writes solve_data/ relative to CWD.
-    os.chdir(workdir)
     steps = run_chain_from_db(
         url,
         "2_day_stochastic_dispatch",

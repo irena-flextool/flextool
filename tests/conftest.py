@@ -592,6 +592,14 @@ def _free_cached_runs() -> Iterator[None]:
         unit_db.RunCache.free_all()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _working_folder_is_restored() -> Iterator[None]:
+    """A module that changes the working folder does not change it for the modules after it in the process."""
+    folder = os.getcwd()
+    yield
+    os.chdir(folder)
+
+
 @pytest.fixture(autouse=True)
 def _user_folders_stay_redirected() -> Iterator[None]:
     """A test leaves ``FLEXTOOL_USER_HOME``, ``HOME``, ``XDG_*`` and ``APPDATA``/``LOCALAPPDATA`` as
