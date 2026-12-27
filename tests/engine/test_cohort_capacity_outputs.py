@@ -27,9 +27,10 @@ import pytest
 from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, b64
 from tests.engine.test_chain_costs import (
-    ENTITIES, PERIODS, STOCH_RD_CHAIN, STOCH_RD_JSON, STOCH_RD_VALUES, _no_battery_invest, _solve, _solves,
+    PERIODS, STOCH_RD_CHAIN, STOCH_RD_JSON, STOCH_RD_VALUES, _no_battery_invest, _solve, _solves,
     _write_csv,
 )
+from tests.engine.test_construction_lead_time_limits import ENTITIES
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
 YEARS = {"p2020": 0.0, "p2025": 5.0, "p2030": 10.0, "p2035": 15.0}

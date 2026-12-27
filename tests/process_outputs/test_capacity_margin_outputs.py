@@ -162,23 +162,23 @@ def test_the_run_log_names_the_shortfall(chain_run) -> None:
 
 
 def test_a_coarse_row_is_evaluated_per_coarse_step(tmp_path_factory) -> None:
-    """Group cm_sink of ``test_coarse_row_rule`` (h2_sink, demand 5 MW at every step, fed only by the daily
-    connection h2_link; margin 10 MW): its row is one capacityMargin_coarse row per day, so the binding step is a
-    day's first hour.  No firm or VRE unit feeds h2_sink, so nothing can hold the margin: h2_link counts by its
+    """Group cm_day of ``test_coarse_row_rule`` (sink_cm_day, demand 5 MW at every step, fed only by the daily
+    connection link_cm_day; margin 10 MW): its row is one capacityMargin_coarse row per day, so the binding step is a
+    day's first hour.  No firm or VRE unit feeds the node, so nothing can hold the margin: the link counts by its
     flow, 5 MW, the requirement is 10 + 5 = 15 MW and the shortfall the whole margin, 10 MW."""
     from flextool.engine.output._capacity_margin import capacity_margin_report
     from tests.engine._unit_db import last_stochastic
-    from tests.engine.test_coarse_row_rule import _CM_SINK, _CM_SINK_ENTS, _DAYS, _case
+    from tests.engine.test_coarse_row_rule import _DAYS, _limits, _margin, _sinks
 
-    step = last_stochastic(_case(tmp_path_factory, "cm_out_coarse", _CM_SINK, _CM_SINK_ENTS))
+    step = last_stochastic(_limits(tmp_path_factory, "cm_out_coarse", [_sinks(), _margin("cm_day", "sink_cm_day", 10.0)]))
     summary, entity = capacity_margin_report(step.flex_data, step.solution)
-    row = summary.filter(pl.col("group") == "cm_sink").row(0, named=True)
+    row = summary.filter(pl.col("group") == "cm_day").row(0, named=True)
     assert row["binding_time"] in _DAYS
     assert (row["demand"], row["requirement"]) == (pytest.approx(5.0), pytest.approx(15.0))
     assert (row["firm"], row["vre"]) == (0.0, 0.0)
     assert row["connections_net"] == pytest.approx(5.0)
     assert row["shortfall"] == pytest.approx(10.0, rel=1e-6)
-    sink = entity.filter(pl.col("group") == "cm_sink")
+    sink = entity.filter(pl.col("group") == "cm_day")
     assert sink.filter(pl.col("class") == "connection").select("entity", "value").rows() == [
-        ("h2_link", pytest.approx(5.0))]
+        ("link_cm_day", pytest.approx(5.0))]
     assert sink["value"].sum() == pytest.approx(row["counted"], rel=1e-12)

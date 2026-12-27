@@ -53,14 +53,6 @@ def model_solves(solves: list[str]) -> list:
     return ["model", "flexTool", "solves", b64(solves)]
 
 
-def coal(life: float, method: str | None = None) -> list:
-    out = [["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")],
-           ["unit", PLANT, "lifetime_technical", b64(life, "float")]]
-    if method is not None:
-        out.append(["unit", PLANT, "end_of_life_method", b64(method, "str")])
-    return out
-
-
 def capacity(step, entity: str = PLANT) -> dict[str, float]:
     """``{period: MW}`` of the solve's ``p_entity_all_existing`` of ``entity`` (the capacity the LP builds on)."""
     f = step.flex_data.p_entity_all_existing.frame.filter(pl.col("e").cast(pl.Utf8) == entity)
