@@ -14,9 +14,6 @@ CO2 term.
 A failure here narrows the bug to: a missing ``p_co2_price`` factor
 on the ``co2_price_eff`` obj term, or a missed factor in the joined chain
 (unitsize, slope, co2_content, op_factor).
-
-flextool counterpart:
-``flextool/tests/perturbation/test_perturb_co2_price_scales_co2_term.py``.
 """
 
 import polars as pl

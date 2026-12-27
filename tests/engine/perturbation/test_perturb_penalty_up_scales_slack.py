@@ -22,12 +22,7 @@ A failure here narrows the bug to: a missing ``p_penalty_up``
 factor on ``balance_slack_penalty``, or a misapplied factor in the joined chain
 (op_factor).
 
-flextool counterpart:
-``flextool/tests/perturbation/test_perturb_penalty_up_scales_slack.py``
-(uses pure-slack ``base`` scenario where the entire obj is slack;
-polar_high's mapping table assigns ``work_coal``, so we compute the
-``balance_slack_penalty`` term closed-form from the baseline solution rather than
-asserting ``expected_delta == base_obj``).
+The ``balance_slack_penalty`` term is computed closed-form from the baseline solution.
 """
 
 import polars as pl

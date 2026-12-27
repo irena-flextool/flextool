@@ -21,9 +21,6 @@ A regression that drops ``p_step_duration`` from
 ``nb_terms["state_change"]``-coupled flows or from the slack
 weighting in nodeBalance leaves the perturbed obj equal (or nearly
 equal) to the baseline obj, tripping this assertion.
-
-flextool counterpart:
-``flextool/tests/perturbation/test_perturb_step_duration_scales_dispatch.py``.
 """
 
 import pytest

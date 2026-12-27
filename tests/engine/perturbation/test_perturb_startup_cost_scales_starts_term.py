@@ -26,10 +26,8 @@ factor on the ``startup_cost`` obj term, or a missed factor in the chain
 (unitsize, timestep_weight, inflation, /period_share, or an
 inadvertent step_duration multiplier).
 
-flextool counterpart:
-``flextool/tests/perturbation/test_perturb_startup_cost_scales_starts_term.py``
-(uses LP-relaxed ``coal_min_load_wind``; polar_high uses the MIP variant
-for clean v_startup invariance under the perturbation).
+The scenario is the MIP variant: with the LP-relaxed ``coal_min_load_wind``
+a higher start-up cost gives fewer starts.
 """
 
 import polars as pl
