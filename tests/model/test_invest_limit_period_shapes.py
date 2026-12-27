@@ -141,8 +141,8 @@ def _assert_limit_per_period(step, chain: str, limit: str, shape: str) -> None:
     value = dict(zip(DET_PERIODS, own if shape.startswith("_own") else (v, v)))
     rows, periods = _rows(step.flex_data, field, col, f"{limit}{shape}"), CHAINS[chain][1]
     assert {d: rows.get(d) for d in periods} == {d: value[d.split("_")[0]] for d in periods}, (limit, shape)
-    # under recourse a limit may keep the rows of the period labels too (bookkeeping)
-    assert rows.keys() <= {*periods, *DET_PERIODS}
+    # under recourse a limit may keep the rows of the period labels too (bookkeeping); p_entity_max_units has none
+    assert rows.keys() <= ({*periods} if field == "p_entity_max_units" else {*periods, *DET_PERIODS})
 
 
 @pytest.mark.parametrize("chain", list(CHAINS))

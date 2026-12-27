@@ -224,6 +224,17 @@ def test_section_and_slope_by_hand(tmp_path_factory, case) -> None:
                 assert found == ([] if value is None else pytest.approx([value] * fd.dt.height, rel=1e-14)), (name, unit)
 
 
+def test_a_flat_curve_alone_has_no_section(tmp_path_factory) -> None:
+    """Beside a rising curve ``flat`` has no row in the section's table; alone in the model there is no table (a unit of
+    constant efficiency has none)."""
+    entities, values = _model("pw", {"flat": "constant"}, **_ON_TESTS)
+    steps, _, _ = _RUNS.get(tmp_path_factory, alt="flat_alone", values=values, entities=entities, base_chain=_CHP)
+    ((_name, step),) = steps.items()
+    assert step.flex_data.p_section is None and step.flex_data.process_min_load_eff is None
+    slope = utf8(step.flex_data.p_slope.frame).filter(pl.col("p") == "flat")["value"].to_list()
+    assert slope == pytest.approx([1.0 / 0.8] * 48, rel=1e-14)
+
+
 def test_hand_derived_slope_and_section(tmp_path_factory) -> None:
     """``linear`` {0.4: 0.30, 1: 0.42}: β = 0.4·(1/0.3 − 1/0.42)/0.6 = 0.4·(20/21)/0.6 = 40/63, α = 1/0.42 − β =
     50/21 − 40/63 = 110/63 (the oracle's O1 two-point curve; slope + section = 1/0.42)."""

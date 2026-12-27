@@ -206,8 +206,9 @@ FINE: dict[tuple[str, str], dict] = {
                               "invest_max_period": 100.0},
     ("unit", "periods_apart"): {"invest_method": "cumulative_limits", "cumulative_min_capacity": _map([["p2020", 900.0]]),
                                 "cumulative_max_capacity": _map([["p2030", 100.0]])},
-    # a lifetime of 0 without investment; 0 is a rate; nothing invested, or no annuity that needs a lifetime
-    **{("unit", f"unused_{name}"): {name: 0.0, **_NO_LIFE} for name in ("lifetime_technical", "payback_time")},
+    # a lifetime of 0 on existing capacity that cannot invest; 0 is a rate; nothing invested, or no annuity that needs a
+    # lifetime
+    **{("unit", f"unused_{name}"): {"existing": 500.0, name: 0.0, **_NO_LIFE} for name in ("lifetime_technical", "payback_time")},
     ("unit", "rate_0"): {**_INVESTED, "lifetime_technical": 30.0, "discount_rate": 0.0, **_NO_LIFE},
     ("unit", "plain"): {"efficiency": 0.4}, ("unit", "bounded"): {"lifetime_method": "reinvest_choice"},
     ("unit", "retires_with_a_stray_cost"): {"invest_method": "retire_no_limit", "invest_cost": 400.0},

@@ -143,11 +143,15 @@ SHAPES = {"single_1": (1, "period", "period_time"), "single_2": (1, "constant", 
           "stochastic_1": (1, "period", "period_time"), "stochastic_2": (1, "time", "period")}
 L_INERTIA = 200.0           # MWs
 L_NS = 0.4                  # share
+#: group -> the inertia that coal_plant gives when it runs at its whole capacity, MWs, and the arc of its flow: existing 500 MW
+#: and inertia_constant 5 s in tests.json (alternatives coal and inertia); 2000 MW and the 4 s of :func:`_stoch_values`.
+SUPPLY = {"electricity": (500.0 * 5.0, "coal_plant,coal_market,west"), "sys": (2000.0 * 4.0, "coal_plant,coal_market,demand_node")}
 
 
 def _assert_each_row_has_its_cell(step, group: str, inertia, ns, demand) -> set[tuple[str, str]]:
-    """By hand, with one-hour steps: the inertia row is Σ inertia + vq · L ≥ L, the non-synchronous row wind's infeed
-    − vq ≤ share · demand.  *inertia*, *ns*, *demand*: functions of the cell (d, t).  Returns the cells."""
+    """By hand, with one-hour steps: the inertia row is Σ inertia + vq · L ≥ L with coal_plant as the only supply, the
+    non-synchronous row wind's infeed − vq ≤ share · demand.  *inertia*, *ns*, *demand*: functions of the cell (d, t).
+    Returns the cells."""
     fd = step.flex_data
     cells = set(utf8(fd.dt).select("d", "t").iter_rows())
     rows = lp_by_name(fd)[0]
@@ -158,7 +162,8 @@ def _assert_each_row_has_its_cell(step, group: str, inertia, ns, demand) -> set[
     for d, t in cells:
         lower, upper, terms = rows[f"inertia_constraint[{group},{d},{t}]"]
         assert (lower, upper) == (pytest.approx(inertia(d, t), rel=1e-12), float("inf")), (d, t)
-        assert terms[f"vq_inertia[{group},{d},{t}]"] == lower, (d, t)
+        supply, arc = SUPPLY[group]
+        assert terms == {f"vq_inertia[{group},{d},{t}]": lower, f"v_flow[{arc},{d},{t}]": pytest.approx(supply, rel=1e-12)}, (d, t)
         lower, upper, terms = rows[f"non_sync_constraint[{group},{d},{t}]"]
         assert (lower, upper) == (float("-inf"), pytest.approx(ns(d, t) * demand(d, t), rel=1e-12)), (d, t)
         assert terms[f"vq_non_synchronous[{group},{d},{t}]"] == pytest.approx(-1.0, rel=1e-12), (d, t)

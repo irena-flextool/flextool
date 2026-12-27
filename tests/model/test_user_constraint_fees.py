@@ -221,12 +221,13 @@ def test_fee_results_and_cost_lines(fees) -> None:
 def test_period_fee_results(fees) -> None:
     """Cases 5 and 6 in the results: a year's fee of 26.28 M CUR for the annual shortfall of 150·8760 MWh, and 2000 CUR for
     100 MW, in ``constraint_fee_d_cstp``; together the period line ``user constraint period fee`` of the annualised
-    costs."""
+    costs.  The table has the fees per step for a year too: case 1 is the same shortfall of 150·8760 MWh."""
     _step, pq = fees
     d = pl.read_parquet(pq / "constraint_fee_d_cstp.parquet")
     year = 150.0 * 8760.0
-    assert _columns(d, "floor_period_total") == {"deviation": pytest.approx([year], rel=1e-9),
-                                                 "cost": pytest.approx([20.0 * year], rel=1e-9)}
+    for case in ("period_total", "fee_20"):
+        assert _columns(d, f"floor_{case}") == {"deviation": pytest.approx([year], rel=1e-9),
+                                                "cost": pytest.approx([20.0 * year], rel=1e-9)}, case
     assert _columns(d, "cap_floor_cap_and_varying") == {"deviation": pytest.approx([100.0], abs=1e-6),
                                                         "cost": pytest.approx([2000.0], rel=1e-7)}
     annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
@@ -242,10 +243,12 @@ def test_a_run_without_a_fee_has_no_fee_table_and_no_line(tmp_path_factory) -> N
 def test_row_of_constants_in_rolls_pays_one_year(tmp_path_factory) -> None:
     """Case 6 in a rolling solve (24 h horizon, 12 h jump, 48 h): each roll realizes 12 h, a quarter of the period, and
     reports a quarter of the year's fee; the four add up to one year, 100 MW and 2000 CUR (before, each roll charged the
-    whole year)."""
+    whole year).  In its objective a roll pays for its window, 24 h of the 48 and the last one 12: 20 CUR per MW and year
+    are 10 and 5.  No fee varies in time here, unlike in the model of :data:`CASES`: such a fee has no time steps."""
     steps, pq = _run(tmp_path_factory, "rolls", {"cap": _cap_floor(b64(20.0))}, (
         ["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
         ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]))
-    assert len(steps) == 4
+    assert [lp_by_name(step.flex_data)[1]["vq_constraint_below_period[cap_floor_cap,1,p2020]"][2] for step in steps.values()] == (
+        pytest.approx([10.0, 10.0, 10.0, 5.0], rel=1e-9))
     assert _columns(pl.read_parquet(pq / "constraint_fee_d_cstp.parquet"), "cap_floor_cap") == {
         "deviation": pytest.approx([100.0], abs=1e-6), "cost": pytest.approx([2000.0], rel=1e-7)}

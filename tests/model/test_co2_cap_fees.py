@@ -33,6 +33,7 @@ Expected values by hand:
 """
 from __future__ import annotations
 
+import ast
 from types import SimpleNamespace
 
 import polars as pl
@@ -260,10 +261,11 @@ def test_the_results_of_the_fees(fees) -> None:
         (col,) = [c for c in price.columns if f"co2g_{case}" in c]
         assert price[col].to_list() == pytest.approx([value], rel=1e-6), case
     table = pl.read_parquet(fees.results / "group_fee_d_glstp.parquet")
-    for case, tonnes, cur in (("ets_20", 4380.0, 87_600.0), ("ets_50", 0.0, 0.0), ("total_20", 4380.0, 87_600.0)):
-        assert {measure: table[c].to_list() for c in table.columns for measure in ("deviation", "cost")
-                if f"'co2g_{case}'" in c and f"'{measure}'" in c} == {
-            "deviation": pytest.approx([tonnes], abs=1e-6), "cost": pytest.approx([cur], abs=1e-5)}, case
+    for case, limit, tonnes, cur in (("ets_20", "annual", 4380.0, 87_600.0), ("ets_50", "annual", 0.0, 0.0),
+                                     ("total_20", "cumulative", 4380.0, 87_600.0)):
+        assert {ast.literal_eval(c): table[c].to_list() for c in table.columns if f"'co2g_{case}'" in c} == {
+            ("base", f"co2g_{case}", limit, "above", "1", "deviation"): pytest.approx([tonnes], abs=1e-6),
+            ("base", f"co2g_{case}", limit, "above", "1", "cost"): pytest.approx([cur], abs=1e-5)}, case
     assert _annual_line(fees.results, "CO2 fee") == pytest.approx([ALL_FEES * FACTOR / 1e6], rel=1e-9)
 
 
