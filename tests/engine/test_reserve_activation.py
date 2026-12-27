@@ -59,8 +59,8 @@ def _merge(*parts: tuple[list, list]) -> tuple[list, list]:
 
 def _dynamic_only(r: str = "dyn", wind_ratio: float | None = 0.5, method: str = "dynamic_only"):
     """``r`` (up) on electricity: wind's output drives it (``increase_reserve_ratio`` ``wind_ratio``, None = no
-    ratio); coal provides (``max_share`` 0.1 = 50 MW)."""
-    wind_params = {} if wind_ratio is None else {"increase_reserve_ratio": wind_ratio}
+    ratio); coal provides (``max_share`` 0.1 = 50 MW), wind does not (``max_share`` 0)."""
+    wind_params = {"max_share": 0.0} | ({} if wind_ratio is None else {"increase_reserve_ratio": wind_ratio})
     return _merge(_group(r, "up", method),
                   _rel(r, "up", WIND, **wind_params),
                   _rel(r, "up", PLANT, max_share=0.1, reliability=1.0))

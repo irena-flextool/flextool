@@ -192,8 +192,8 @@ A few practical notes:
   absent. Re-export later if you decide to start editing them.
 - When **any** parameter on a sheet carries a database default, a
   **default-value row** is rendered above the data. `Map`- and `Array`-
-  typed defaults are stringified for display; you should not normally need
-  to edit this row.
+  typed defaults are stringified for display; do not edit this
+  row: the import ignores it, and the new database has FlexTool's defaults.
 - The `alternative` sheet lists every alternative of the database with its description, also one that holds no
   data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
   that the data or the `scenario` sheet names is added also when it is not listed there. A workbook of an

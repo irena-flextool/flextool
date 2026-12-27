@@ -77,6 +77,10 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 
 **Errors**
 
+- A parameter default that differs from FlexTool's, or an entity class whose `active_by_default` does. This is checked
+  first, for the whole database, and the message names at most ten of them. FlexTool reads some defaults from the
+  database and some from its own code, so a changed one would count for some entities and not for others. Give the value
+  to the entities that should have it, and set the default back.
 - An *upper_limit* or *fixed* `unit__node__profile`, `storage__profile` or `connection__profile` link whose `profile`
   has no value in the scenario (it would hold the flow or the storage state at 0). The message names the link and
   the profile, and the alternatives that hold the profile's value when the scenario does not include them.
@@ -90,19 +94,15 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
   `retire_max_total` (unit, connection, node, group). No capacity could meet both.
 - A maximum that the `invest_method` reads and the scenario does not give (unit, connection, storage, group):
   `invest_max_period` / `retire_max_period`, `invest_max_total` / `retire_max_total`, and `cumulative_max_capacity` with
-  *cumulative_limits*. Give 0 to forbid, `inf` for no limit. A method that comes from the parameter's default value
-  counts too; the message then says "(the default)". A default method, and *cumulative_limits* with only a
-  `cumulative_min_capacity`, are asked for the maximum only where it would act: a solve of the run invests (it has
+  *cumulative_limits*. Give 0 to forbid, `inf` for no limit. *cumulative_limits* with only a
+  `cumulative_min_capacity` is asked for the maximum only where it would act: a solve of the run invests (it has
   `invest_periods` and does not roll), and a group has a member that may invest, retire or have its life extended.
 - A group limit that is switched on and has no value, where it would act: `capacity_margin_absolute` /
   `capacity_margin_relative` with their `capacity_margin_method` (a solve of the run invests), `inertia_limit` with
   `has_inertia` and `non_synchronous_limit` with `has_non_synchronous` (not left out of every solve by
   `reduce_system_detail_method`). The group must have a balance node: a CO2 group of fuel nodes is not asked.
-- For both: an empty map (it cancels the value of a lower alternative) is no value. The parameter's default value is a
-  value where FlexTool reads it: for every entity while no entity of the class has a value of its own, and never for a
-  total.
-- `ramp_speed_up` / `ramp_speed_down` of 0 on a flow whose `ramp_method` limits ramps (also a 0 from the parameter's
-  default value), or below 0: leave the speed empty for no limit.
+- For both: an empty map (it cancels the value of a lower alternative) is no value.
+- `ramp_speed_up` / `ramp_speed_down` of 0 on a flow whose `ramp_method` limits ramps, or below 0: leave the speed empty for no limit.
 - `lifetime_technical` or `payback_time` at or below 0 on an entity that can invest or retire (the investment would be charged for no years).
 - A map key of a period parameter (`existing`, `invest_cost`, `startup_cost`, `co2_max_annual`, `lifetime_technical`, and
   every other parameter that takes a period map) that is not a period: the readers would drop the value without a
@@ -127,8 +127,6 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 
 **Warnings**
 
-- A `storage__profile` or `connection__profile` link without a `profile_method` (the default *none* does not apply the
-  profile).
 - `availability` above 1.5, and a profile above 1.5 on an *upper_limit* / *fixed* unit link: values above 1.5 look
   like percentages (95 for 0.95). A capacity factor slightly above 1 (rounding, measured data) is not reported. The
   profile check runs right after the data is read.

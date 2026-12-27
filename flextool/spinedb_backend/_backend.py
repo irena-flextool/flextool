@@ -519,6 +519,11 @@ class SpineDBBackend:
                         vs.add(pos, i_item, item, ptype, *decoded)
                     except Exception as exc:  # noqa: BLE001 — raised below in the spec's value order
                         vs.fail(pos, i_item, exc)
+            filling = [(vs, pos) for vs, pos in readers if vs.fill_default and vs.error is None]
+            if filling:
+                for item, value in self._default_items(ent_class, param_name, bucket):
+                    for vs, pos in filling:
+                        vs.add(pos, len(bucket), item, "str", value, 0)
             # The part of this parameter is complete: move its rows to polars before the next parameter is read.
             for vs, pos in readers:
                 vs.flush(pos)
@@ -529,6 +534,18 @@ class SpineDBBackend:
                     logging.error(str(error))
                 raise error
         return [vs.frame() for vs in prepared]
+
+    def _default_items(self, entity_class: str, parameter: str, values: Iterable[Any]) -> list[tuple[dict, str]]:
+        """``(item, default)`` of each entity of *entity_class* that has no non-null row in *values*, the
+        parameter's value items; empty when the parameter has no default."""
+        from flextool.engine.input._db_reader import parameter_definition_default
+
+        given = {tuple(item["entity_byname"]) for item in values if item["type"] is not None}
+        missing = [byname for ent in self.find_entities(entity_class_name=entity_class)
+                   if (byname := tuple(ent["entity_byname"])) not in given]
+        default = parameter_definition_default(self._db, entity_class, parameter) if missing else None
+        return [] if default is None else [
+            ({"entity_byname": byname, "parameter_definition_name": parameter}, str(default)) for byname in missing]
 
     # ------------------------------------------------------------------
     # Internal parameter_value cache
@@ -667,7 +684,8 @@ class _ValueSpec:
     (:mod:`._time_series_maps`); one that cannot (it repeats or ignores the year) is not written:
     ``input_derivation``'s value-type check refuses it first.  ``first_cols`` (the
     entity's names, with ``dimens`` re-ordering them and ``param_print`` / ``no_entity`` adding the parameter
-    name) precede the index and value cells.  A row shorter than the header is padded with
+    name) precede the index and value cells.  With ``fill_default`` an entity without a value (or with a null one)
+    gets a row with the parameter's default, after the others.  A row shorter than the header is padded with
     ``""``, a longer one truncated."""
 
     def __init__(
@@ -683,6 +701,7 @@ class _ValueSpec:
         param_print: bool = False,
         dimens: Iterable[int] | None = None,
         no_entity: bool | None = None,
+        fill_default: bool = False,
     ) -> None:
         self.cl_pars = [tuple(cl_par) for cl_par in cl_pars]
         self.cols = [c.strip() for c in header.split(",")]
@@ -707,6 +726,7 @@ class _ValueSpec:
         self.param_print = param_print
         self.dimens = list(dimens) if dimens is not None else None
         self.no_entity = no_entity
+        self.fill_default = fill_default
         self.parts = [_Part(len(self.cols)) for _ in self.cl_pars]
 
     # -- reading ---------------------------------------------------------------------------------------------------

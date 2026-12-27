@@ -89,6 +89,19 @@ def restamp(db, version: int) -> None:
     db.update_parameter_definition(id=pdef["id"], default_value=val, default_type=typ)
 
 
+def upgrade_from_89(url: str, former: dict) -> None:
+    """The current database at *url* as one of FlexTool 4.8.1 whose definitions *former* ``{(class, parameter): default}``
+    had those defaults, upgraded."""
+    with open_database_mapping(url) as db:
+        for (cls, parameter), default in former.items():
+            raw, kind = to_database(default) if default is not None else (None, None)
+            pdef = db.get_item("parameter_definition", entity_class_name=cls, name=parameter)
+            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        restamp(db, 89)
+        db.commit_session("a database of FlexTool 4.8.1")
+    migrate(Path(url.removeprefix("sqlite:///")))
+
+
 def restamp_file(path: Path, version: int) -> None:
     with open_database_mapping(url_of(path)) as db:
         restamp(db, version)

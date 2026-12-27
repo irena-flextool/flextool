@@ -251,21 +251,3 @@ def by_hand_refusal(a: Analysis) -> str:
         return (f"the list {vlh.APPEND[f.step][0]} still lacks {', '.join(missing)}: add them (steps 2-3 of the "
                 "W-0490 checklist), then run the tool again.")
     return ""
-
-
-def all_suspects(a: Analysis) -> tuple:
-    """Every suspect of the analysed snapshot in one list: part A (W-0490, ``value_list_suspects.suspects``), then
-    part B (``list_default_restore.part_b_suspects``: empty method parameter defaults and storages).  No
-    definition is in both: a part A default references R, a part B one is empty."""
-    from flextool.update_flextool.list_default_restore import part_b_suspects
-    from flextool.update_flextool.value_list_suspects import suspects
-
-    return suspects(a) + part_b_suspects(a)
-
-
-def part_b_line(a: Analysis) -> str:
-    """The line to print instead of part B for a snapshot older than the current data version (``""`` otherwise)."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.list_default_restore import MIGRATE_FIRST
-
-    return MIGRATE_FIRST if a.version < FLEXTOOL_DB_VERSION else ""

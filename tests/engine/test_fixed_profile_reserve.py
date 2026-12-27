@@ -90,14 +90,15 @@ def _profiles(flow: tuple, *profiles: tuple, node: str = "w", target: str | None
     return rows
 
 
-def _reserve(flow: tuple, products: dict[str, float], penalty: float = 100.0) -> dict:
-    """*flow* may hold the *products* ``{"up@w": MW required}``, each a reserve of its own, up to its capacity."""
+def _reserve(flow: tuple, products: dict[str, float], penalty: float = 100.0, own_share: bool = True) -> dict:
+    """*flow* may hold the *products* ``{"up@w": MW required}``, each a reserve of its own, up to its capacity: with a
+    ``max_share`` of 1, or without one (*own_share* false), as the default is 1 too."""
     rows: dict = {}
     for product, need in products.items():
         ud, node = product.split("@")
         link = (product, ud, flow[1]) if flow == STORE else (product, ud, flow[1], node)
         rows |= {("reserve", product): {}, ("upDown", ud): {}, ("group", f"at_{node}"): {},
-                 ("group__node", (f"at_{node}", node)): {}, (LINKS[flow][0], link): {"max_share": 1.0, "reliability": 1.0},
+                 ("group__node", (f"at_{node}", node)): {}, (LINKS[flow][0], link): {"max_share": 1.0, "reliability": 1.0} if own_share else {},
                  ("reserve__upDown__group", (product, ud, f"at_{node}")): {
                      "reserve_method": "timeseries_only", "reservation": need, "penalty_reserve": penalty}}
     return rows
@@ -416,6 +417,24 @@ def test_a_link_that_can_offer_nothing_is_named(tmp_path, fees, method, named) -
         _Run(tmp_path, _system(20.0), _plant(), _store(method), stored, _profiles(PLANT, ("fixed", 0.6, fees)),
              _reserve(PLANT, {"up@w": 10.0, "down@w": 10.0, "down@x": 10.0}), nothing, _reserve(STORE, {"up@w": 10.0}))
     assert sorted(got.names("W-0113")) == sorted(named)
+
+
+def test_a_link_without_a_max_share_of_its_own_is_named_too(tmp_path) -> None:
+    """The default ``max_share`` is 1, so a link without a value may hold reserve: W-0113 names it for a fixed unit, line and
+    one-way storage, and they hold nothing.  The link with a 0 of its own is not named, nor that of the second unit."""
+    zero = {("reserve__upDown__unit__node", ("down@w", "down", "plant", "w")): {"max_share": 0.0}}
+    second = {("reserve__upDown__unit__node", ("up@w", "up", "second", "w")): {}}
+    parts = [_reserve(flow, {"up@w": 10.0, **({"down@w": 10.0} if flow == PLANT else {})}, own_share=False)
+             for flow in (PLANT, LINE, STORE)]
+    with capture_coded() as got:
+        run = _Run(tmp_path, _system(20.0), _plant(), _line("unidirectional"), _store("discharge_only"),
+                   _profiles(PLANT, ("fixed", 0.6, {})),
+                   {("connection__profile", ("line", "p0")): {"profile_method": "fixed"},
+                    ("storage__profile", ("store", "p0")): {"profile_method": "fixed", "profile_target": "discharge"}},
+                   *parts, zero, second)
+    assert sorted(got.names("W-0113")) == ["up@w, up, line, w", "up@w, up, plant, w", "up@w, up, store"]
+    held = utf8(run.last.solution.value("v_reserve")).filter(pl.col("value") > 1e-6)
+    assert held.get_column("p").unique().to_list() == ["second"]
 
 
 def test_the_links_at_the_outputs_of_a_unit_with_fixed_fuel_are_named(tmp_path) -> None:

@@ -13,7 +13,7 @@ import json
 from flextool.update_flextool.db_migration.v82 import V82_PARAMETER_RENAMES
 from tests.db_utils import new_db
 from tests.engine._unit_db import FLEXTOOL_ROOT, add_override_alternative, b64
-from tests.engine.test_v81_names_end_to_end import database_content
+from tests.engine.test_v81_names_end_to_end import database_content, with_former_shares
 
 TESTS_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
 SETTINGS = {"social_discount_rate": 0.03, "discount_offset_investment": 1.0, "discount_offset_operations": 0.25}
@@ -49,5 +49,6 @@ def test_version_81_names_migrate_to_the_same_database(tmp_path) -> None:
         url = new_db(tmp_path / f"{name}.sqlite", version)
         content[name] = database_content(url)
     assert not {k for k in content["old"]["defs"] if k[0] == "model" and k[1] in V82_PARAMETER_RENAMES}
+    content["new"] = with_former_shares(content["new"])
     for part in content["new"]:
         assert content["old"][part] == content["new"][part], part

@@ -322,7 +322,8 @@ def _patch_chp_floor_integer(data: dict) -> dict:
 
 
 def _patch_reserve_dynamic_n1_down(data: dict) -> dict:
-    """Dynamic reserve (increase_reserve_ratio) and an n-1 DOWN reserve."""
+    """Dynamic reserve (increase_reserve_ratio) and an n-1 DOWN reserve.  wind_plant and dr_increase_demand only make the
+    requirement: max_share 0, which the upgrade to data version 90 writes on a link without one."""
     dyn = ["dyn", "up", "electricity"]
     n1d = ["n1d", "down", "electricity"]
     rel = "reserve__upDown__unit__node"
@@ -337,6 +338,7 @@ def _patch_reserve_dynamic_n1_down(data: dict) -> dict:
         ["reserve__upDown__group", dyn, "penalty_reserve", 1.0],
         [rel, ["dyn", "up", "wind_plant", "west"], "increase_reserve_ratio",
          0.5],
+        [rel, ["dyn", "up", "wind_plant", "west"], "max_share", 0.0],
         [rel, ["dyn", "up", "coal_plant", "west"], "max_share", 0.01],
         [rel, ["dyn", "up", "coal_plant", "west"], "reliability", 1.0],
         ["reserve__upDown__group", n1d, "reserve_method",
@@ -344,6 +346,7 @@ def _patch_reserve_dynamic_n1_down(data: dict) -> dict:
         ["reserve__upDown__group", n1d, "penalty_reserve", 20000.0],
         [rel, ["n1d", "down", "dr_increase_demand", "west"],
          "large_failure_ratio", 1.0],
+        [rel, ["n1d", "down", "dr_increase_demand", "west"], "max_share", 0.0],
         [rel, ["n1d", "down", "coal_plant", "west"], "max_share", 1.0],
         [rel, ["n1d", "down", "coal_plant", "west"], "reliability", 1.0],
         ["unit", "dr_increase_demand", "min_load", 0.8],

@@ -14,12 +14,14 @@ coal_market, output west, efficiency 0.4, existing 500; model period p2020, time
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import new_db, storage_rows
-from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
+from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT_CHAIN, b64, make_db, run
 
 NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
 PREFIX = "Input values out of range:\n  "
@@ -526,43 +528,6 @@ def test_a_cumulative_minimum_of_a_group_does_not_replace_the_maximum(tmp_path_f
     assert msg == PREFIX + _missing_message("group", "mx_group", "cumulative_limits", "cumulative_max_capacity"), msg
 
 
-# ── a method that comes from the parameter's default value ──────────────────────────────────────────────────────
-#
-# An entity without an invest_method of its own takes the default of the definition (shipped: not_allowed).  Before,
-# the check read the entities' own values only: a default of invest_period ended in a KeyError in the investment
-# bounds, one of cumulative_limits invested without limit.
-
-
-def _default(cls: str, name: str, value) -> object:
-    """A *mutate* of :func:`make_db`: the default of the definition ``cls.name`` is *value*."""
-    def mutate(data: dict) -> None:
-        (row,) = [row for row in data["parameter_definitions"] if row[:2] == [cls, name]]
-        row[2] = b64(value, "str" if isinstance(value, str) else "float")
-
-    return mutate
-
-
-@pytest.mark.parametrize("method", ["invest_period", "cumulative_limits"])
-def test_a_method_from_the_default_needs_its_maximum(tmp_path_factory, method) -> None:
-    """The scenario's units: mx_unit without a method of its own, and coal_plant, given not_allowed here."""
-    with pytest.raises(FlexToolConfigError) as err:
-        _validate(*make_db(tmp_path_factory, alt=f"mx_def_{method}", base_chain=PLANT_CHAIN, entities=_MX,
-                           values=[_INVESTS, ["unit", "coal_plant", "invest_method", b64("not_allowed", "str")]],
-                           mutate=_default("unit", "invest_method", method)))
-    (limit,) = _READS[method]
-    assert str(err.value) == PREFIX + _missing_message("unit", "mx_unit", f"{method} (the default)", limit)
-
-
-def test_a_default_storage_method_names_the_storage_only(tmp_path_factory) -> None:
-    """The storage west without a method of its own: the node the storage view reads it as, and the plain nodes, are
-    not named."""
-    with pytest.raises(FlexToolConfigError) as err:
-        _validate(*make_db(tmp_path_factory, alt="mx_def_storage", base_chain=PLANT_CHAIN, entities=_WEST_STORAGE[0],
-                           values=[_INVESTS, *_west_storage(1.0)], mutate=_default("storage", "invest_method", "cumulative_limits")))
-    assert str(err.value) == PREFIX + _missing_message("storage", "west", "cumulative_limits (the default)",
-                                                       "cumulative_max_capacity")
-
-
 # ── a group limit that is switched on must be given ─────────────────────────────────────────────────────────────
 #
 # Before, a capacity margin or a non-synchronous limit without its value read as 0 and inertia as no requirement,
@@ -579,9 +544,9 @@ _SWITCHES = {
 }
 
 
-def _switched(name: str, limit: str, default: bool = False) -> str:
+def _switched(name: str, limit: str) -> str:
     switch, on, values = _SWITCHES[limit]
-    return (f"group '{name}' has {switch} {on}{' (the default)' if default else ''}, which reads {limit}, but the "
+    return (f"group '{name}' has {switch} {on}, which reads {limit}, but the "
             f"scenario gives no {limit}. Give it a value: {values}.")
 
 
@@ -632,15 +597,18 @@ def test_switch_and_value_may_come_from_different_alternatives(tmp_path_factory)
         ["group", "electricity", "inertia_limit", _map([["p2020", 0.0], ["p2025", 100.0]])]]))
 
 
-def test_a_switch_from_the_default_needs_its_value(tmp_path_factory) -> None:
+def test_a_switch_on_every_group_asks_the_groups_with_a_balance_node(tmp_path_factory) -> None:
     """Every group with a balance node of the scenario (west; the other nodes of the fixture's groups are inactive,
     and coal_market, the node of the CO2 groups and of fuel, is a commodity node) but mx_group, which gives its limit,
     and west_north, switched off."""
-    msg = _mx_group_error(tmp_path_factory, "sw_def", [
-        ["group", "mx_group", "inertia_limit", b64(100.0)], ["group", "west_north", "has_inertia", b64("no", "str")]],
-        _AT_WEST, _default("group", "has_inertia", "yes"))
-    assert msg == PREFIX + "\n  ".join(_switched(g, "inertia_limit", default=True)
-                                       for g in ("capacity_margin", "electricity")), msg
+    with open(BASE_FIXTURE_JSON, encoding="utf-8") as f:
+        groups = [row[1] for row in json.load(f)["entities"] if row[0] == "group"]
+    assert {"west_north", "capacity_margin", "electricity"} < set(groups)
+    msg = _mx_group_error(tmp_path_factory, "sw_every", [
+        ["group", "mx_group", "inertia_limit", b64(100.0)],
+        *(["group", g, "has_inertia", b64("no" if g == "west_north" else "yes", "str")] for g in [*groups, "mx_group"])],
+        _AT_WEST)
+    assert msg == PREFIX + "\n  ".join(_switched(g, "inertia_limit") for g in ("capacity_margin", "electricity")), msg
 
 
 # ── an empty map gives no value ─────────────────────────────────────────────────────────────────────────────────
@@ -711,48 +679,6 @@ def test_a_cancelled_group_limit_is_not_given(tmp_path_factory, limit) -> None:
     assert msg == PREFIX + _switched("mx_group", limit), msg
 
 
-# ── a limit that comes from the parameter's default value ───────────────────────────────────────────────────────
-#
-# The engine reads the default of a limit for every entity of a class while none of them has a value stored, and never
-# for a total.  Where it reads it, the limit is given; elsewhere the message says why the default does not help.
-
-
-def test_a_default_maximum_that_the_engine_reads_is_given(tmp_path_factory) -> None:
-    """cumulative_max_capacity 800 by default, a minimum of 600 on mx_unit, no unit with a maximum of its own."""
-    _validate(*make_db(tmp_path_factory, alt="df_cum", base_chain=PLANT_CHAIN, entities=_MX,
-                       mutate=_default("unit", "cumulative_max_capacity", 800.0), values=[
-        _INVESTS, ["unit", "mx_unit", "invest_method", b64("cumulative_limits", "str")],
-        ["unit", "mx_unit", "cumulative_min_capacity", b64(600.0)]]))
-
-
-@pytest.mark.parametrize("own", [b64(500.0), _EMPTY], ids=["number", "empty_map"])
-def test_a_default_maximum_is_not_read_beside_a_value_of_the_class(tmp_path_factory, own) -> None:
-    """coal_plant has a value stored (a number, or an empty map): the engine drops the default for mx_unit."""
-    with pytest.raises(FlexToolConfigError) as err:
-        _validate(*make_db(tmp_path_factory, alt=f"df_beside_{own is _EMPTY}", base_chain=PLANT_CHAIN, entities=_MX,
-                           mutate=_default("unit", "cumulative_max_capacity", 800.0), values=[
-            _INVESTS, ["unit", "mx_unit", "invest_method", b64("cumulative_limits", "str")],
-            ["unit", "coal_plant", "cumulative_max_capacity", own]]))
-    assert str(err.value) == PREFIX + _missing_message(
-        "unit", "mx_unit", "cumulative_limits", "cumulative_max_capacity") + (
-        " The parameter's default, 800, is read only while no unit has a value of its own.")
-
-
-def test_a_default_total_is_not_read(tmp_path_factory) -> None:
-    with pytest.raises(FlexToolConfigError) as err:
-        _validate(*make_db(tmp_path_factory, alt="df_total", base_chain=PLANT_CHAIN, entities=_MX,
-                           mutate=_default("unit", "invest_max_total", 50.0), values=[
-            _INVESTS, ["unit", "mx_unit", "invest_method", b64("invest_total", "str")]]))
-    assert str(err.value) == PREFIX + _missing_message("unit", "mx_unit", "invest_total", "invest_max_total") + (
-        " The parameter's default, 50, is not read for this limit.")
-
-
-@pytest.mark.parametrize("limit", list(_SWITCHES))
-def test_a_default_group_limit_that_the_engine_reads_is_given(tmp_path_factory, limit) -> None:
-    _validate(*make_db(tmp_path_factory, alt=f"df_{limit}", base_chain=PLANT_CHAIN, entities=[*_MX_GROUP, *_AT_WEST],
-                       mutate=_default("group", limit, 0.5), values=[_INVESTS, _switch(limit)]))
-
-
 # ── a limit without effect stops no run ─────────────────────────────────────────────────────────────────────────
 
 
@@ -763,11 +689,10 @@ _ROLLS = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "
 
 @pytest.mark.parametrize("solve", [[], [_INVESTS, *_ROLLS]], ids=["dispatch", "rolling"])
 def test_a_run_that_decides_no_investment_needs_no_maximum(tmp_path_factory, solve) -> None:
-    """A dispatch solve, and a rolling solve with invest_periods (its rolls build none): a default method, a cumulative
-    method with only a minimum and a capacity margin without their limits."""
+    """A dispatch solve, and a rolling solve with invest_periods (its rolls build none): a cumulative method with only
+    a minimum and a capacity margin without their limits."""
     alt = "ne_roll" if solve else "ne_disp"
-    _validate(*make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN, entities=[*_MX, *_MX_GROUP, *_AT_WEST],
-                       mutate=_default("unit", "invest_method", "invest_retire_period_total"), values=[
+    _validate(*make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN, entities=[*_MX_GROUP, *_AT_WEST], values=[
         *solve, _switch("capacity_margin_absolute"),
         ["group", "mx_group", "invest_method", b64("cumulative_limits", "str")],
         ["group", "mx_group", "cumulative_min_capacity", b64(100.0)]]))

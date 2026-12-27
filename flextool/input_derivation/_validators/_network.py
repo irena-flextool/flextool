@@ -31,7 +31,7 @@ from flextool.input_derivation._validators._common import (
     _str_values,
     _where,
 )
-from flextool.input_derivation._validators._limits import GROUP_LIMITS, given_limit
+from flextool.input_derivation._validators._limits import GROUP_LIMITS
 
 
 def _get_commodity_price_methods(db) -> dict[str, str]:
@@ -118,9 +118,9 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     (``capacity_margin_relative``) / ``has_inertia`` is ``yes`` / ``has_non_synchronous`` is ``yes``, and
     nowhere else.  Warnings (``db`` is scenario-filtered):
 
-    * a limit on a group whose method / flag is not set at all and not on by the parameter's default (a forgotten
-      switch, W-0101): the limit is ignored.  A 0 counts where it would limit something (``zero_acts``: not an inertia
-      limit).  A method / flag set explicitly to another value is a choice and is not reported;
+    * a limit on a group whose method / flag is not set at all (a forgotten switch, W-0101): the limit is
+      ignored.  A 0 counts where it would limit something (``zero_acts``: not an inertia limit).  A method /
+      flag set explicitly to another value is a choice and is not reported;
     * a switched-on limit that is 0 throughout (W-0112, log only): the limit applies as given.  A 0 among other
       values is a period or time step without a requirement and is not reported.  A switched-on limit without a value
       is an error (``_limits.missing_limits``);
@@ -130,18 +130,16 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
       the value) is an error of the parameter read (``params/_direct.require_co2_cap_values``).
     """
     for row in GROUP_LIMITS:
-        switches = _effective_values(db, "group", row.switch)
+        switches = _str_values(db, "group", row.switch)
         # A value without a number (an empty map cancels the value of a lower alternative) is no limit.
         values = {g: v for g, v in _explicit_values(db, "group", row.limit).items() if v}
-        default_limit = given_limit(db, "group", row.limit).default
-        for g in sorted(set(values) | (set(switches) if default_limit is not None else set())):
-            value, default = switches.get(g, (None, True))
-            zero = all(v == 0.0 for v in values.get(g, [default_limit]))
-            if value == row.on:
+        for g in sorted(values):
+            zero = all(v == 0.0 for v in values[g])
+            if switches.get((g,)) == row.on:
                 if zero:
                     run_warnings.warn("W-0112", g, limit=row.limit,
                                       details={g: f"{row.switch} {row.on}: 0 {row.zero}"})
-            elif default and g in values and (row.zero_acts or not zero):
+            elif (g,) not in switches and (row.zero_acts or not zero):
                 run_warnings.warn("W-0101", g, limit=row.limit, details={g: f"{row.switch} is not set"})
     default = parameter_definition_default(db, "group", "co2_method")
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])
@@ -425,7 +423,7 @@ def _node_flow_sides(db) -> tuple[set[str], set[str]]:
                 if byname[0] in anti_energy:
                     supplied.add(byname[1])
                     drained.add(byname[1])
-    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method") or "regular")
+    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method"))
     transfer = {k[0]: v for k, v in _str_values(db, "connection", "transfer_method").items()}
     group_methods = {k[0]: v for k, v in _str_values(db, "group", "transfer_method").items()
                      if v != "use_connection_transfer_methods"}
@@ -471,9 +469,9 @@ def warn_node_connections(db) -> None:
       storage state is the other side).  When in doubt the check stays silent: a missed warning is better than a
       wrong one.
     """
-    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type"))
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_method = str(parameter_definition_default(db, "node", "inflow_method") or "use_original")
+    default_method = str(parameter_definition_default(db, "node", "inflow_method"))
     methods = {k[0]: v for k, v in _str_values(db, "node", "inflow_method").items()}
     inflow_alt: dict[str, str] = {}
     inflow_in: set[str] = set()   # a positive inflow somewhere: the inflow supplies the node
@@ -631,7 +629,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
             member_capacity.setdefault(ent["entity_byname"][0], []).append((cls[7:], ent["entity_byname"][1]))
     connection_ends = {ent["entity_byname"][0]: list(ent["entity_byname"][1:])
                        for ent in db.find_entities(entity_class_name="connection__node__node")}
-    default_node_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_node_type = str(parameter_definition_default(db, "node", "node_type"))
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
     limited = {pv["entity_byname"][0] for limit in _GROUP_CAPACITY_LIMITS
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
@@ -760,27 +758,12 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
         run_warnings.warn("W-0109", key, details={key: "reserve_method is not set"})
 
 
-def validate_reserve_links_without_max_share(db) -> None:
-    """Warn once per active reserve link (unit, connection or storage) without a ``max_share``: it holds no reserve
-    (``model._reserve``: the ``reserve_process_*`` rows cap it at 0).  ``db`` is scenario-filtered; an explicit 0 is
-    a deliberate input and is not reported."""
-    missing: list[tuple] = []
-    for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node",
-                "reserve__upDown__storage"):
-        given = {tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
-            entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
-        for ent in db.find_entities(entity_class_name=cls):
-            key = tuple(ent["entity_byname"])
-            if key not in given:
-                missing.append(key)
-    run_warnings.warn_grouped("W-0110", sorted(missing))
-
-
 def validate_reserve_links_on_fixed_profiles(db) -> None:
-    """Warn once per active reserve link with a ``max_share`` above 0 whose flow has a *fixed* profile without a fee: a fixed
-    flow has no headroom, so the link holds no reserve (``model.core._profiles``).  A profile on the only energy input of a
-    unit ties its outputs too, and with one output the output ties the input (not with a ``delay``); a storage has two flows,
-    unless it only charges or only discharges.  ``db`` is scenario-filtered; the links that the storage view makes of a storage's are not the user's."""
+    """Warn once per active reserve link with a ``max_share`` above 0 (its own, else the default) whose flow has a *fixed*
+    profile without a fee: a fixed flow has no headroom, so the link holds no reserve (``model.core._profiles``).  A profile
+    on the only energy input of a unit ties its outputs too, and with one output the output ties the input (not with a
+    ``delay``); a storage has two flows, unless it only charges or only discharges.  ``db`` is scenario-filtered; the links
+    that the storage view makes of a storage's are not the user's."""
     def fixed(cls: str) -> "dict[tuple, set[str]]":
         """``{the link without its profile: the profile_targets}`` of the fixed links of *cls* without a fee."""
         fees = {tuple(pv["entity_byname"]) for side in ("fee_above", "fee_below")
@@ -814,8 +797,11 @@ def validate_reserve_links_on_fixed_profiles(db) -> None:
             ties += fuels if node in products else products if len(products) == 1 else []
         return any((unit, n) in units for n in ties)
 
-    dead = [link for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node", "reserve__upDown__storage")
-            for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="max_share")
-            if pv["type"] is not None and pv["parsed_value"] and not is_projected(pv)
-            and held(cls, link := tuple(pv["entity_byname"]))]
+    dead: list[tuple] = []
+    for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node", "reserve__upDown__storage"):
+        shares = {tuple(pv["entity_byname"]): pv["parsed_value"] for pv in db.find_parameter_values(
+            entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
+        default = parameter_definition_default(db, cls, "max_share")
+        links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=cls) if not is_projected(ent)]
+        dead += [link for link in links if shares.get(link, default) and held(cls, link)]
     run_warnings.warn_grouped("W-0113", sorted(dead))

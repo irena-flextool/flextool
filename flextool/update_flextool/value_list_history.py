@@ -14,7 +14,8 @@ a database and never looks at the values (design: ``specs/two_stage_fix_D_invest
 Only SQLite files are checked: a database on a server (not a ``sqlite:///`` URL) is never checked.
 
 TODO(v5.0.0): remove this module, W-0490 (``run_warnings/_input_specs.py``), its call sites
-(``engine/solve/_orchestration/_entry.py``, ``gui/input_sources.py`` ``value_list_findings``, the
+(``engine/solve/_orchestration/_entry.py``, ``gui/input_sources.py`` ``value_list_findings``,
+``engine/input/_db_reader.py`` and ``assistant/inputs/_db.py`` ``overwritten_defaults``, the
 ``value_list_check`` message in ``gui/messages.py`` and ``gui/message_sources.py``), the repair tool ``flextool-repair-value-list``
 (``update_flextool/value_list_repair.py``, ``value_list_suspects.py``, ``value_list_archive.py``,
 ``value_list_answers.py``, ``value_list_write.py``,
@@ -68,9 +69,19 @@ STEP_COMMIT: dict[int, str] = {22: "Added cumulative investments"}
 
 _PREFIX = "Updated Flextool data structure to version "
 
-#: The repair tool's record (metadata key) and the comment of its one commit, in every run (part A, part B or both).
+#: The repair tool's record (metadata key) and the comment of its one commit, in every run.
 RECORD_KEY = "flextool_value_list_repair"
 REPAIR_COMMIT = "FlexTool value list repair"
+#: The comment of the current-version refresh that ``migrate_database`` of FlexTool 4.8.0 committed on a database
+#: already at the current version.  The refresh is gone, but databases carry such commits: they are FlexTool's own,
+#: not hand edits (:func:`changed_by_hand`).
+REFRESH_COMMIT = ("Refreshed existing / virtual_unitsize descriptions, added the current version's new definitions "
+                  "and replaced its superseded defaults")
+#: The metadata key where data version 85 records, for the node values it copied to ``storage``, the id and the
+#: commit of the node row (:func:`value_origins`): a value is judged by when the user set it, not by the date of the
+#: copy.  Only the parameters that are judged (:data:`V85_ORIGIN_PARAMETERS`).
+V85_ORIGINS_KEY = "flextool_v85_value_origins"
+V85_ORIGIN_PARAMETERS = ("storage_state_start", "invest_method")
 
 
 @dataclass(frozen=True)
@@ -178,6 +189,20 @@ def warn_at_run_start(db_url: str) -> None:
     for f in possible_value_list_overwrite_ro(path):
         details = {name: f"migrated from data version {f.start} to {f.end} on {f.date}" for name in f.lists}
         run_warnings.warn_grouped(CODE, f.lists, details=details, per_run=True, run_log=True, date=f.date)
+
+
+def overwritten_defaults(path: str | Path | None, found) -> tuple[str, ...]:
+    """The defaults (``class.parameter``) among the differences *found* (``shipped_defaults.default_differences``) that
+    the fault of W-0490 probably changed: the default is the member that a session of *path* appended to the
+    definition's value list.  ``()`` for a database without a finding, or not a local file."""
+    from flextool.update_flextool.shipped_schema import shipped_schema
+
+    if path is None or not found:
+        return ()
+    members = {name: APPENDED.get(f.step) for f in possible_value_list_overwrite_ro(path) for name in f.lists}
+    parameters = shipped_schema().parameters
+    return tuple(f"{d.entity_class}.{d.parameter}" for d in found if d.parameter is not None and d.value is not None
+                 and d.value == members.get(parameters[(d.entity_class, d.parameter)].value_list))
 
 
 def _dmy(date: str) -> str:
@@ -288,3 +313,35 @@ def record_ends(finding: Finding, path: str | Path) -> bool:
         except (TypeError, ValueError):
             continue
     return {*PRIOR_MEMBERS[finding.step], APPENDED[finding.step]} <= members
+
+
+def commit_rows(con: sqlite3.Connection) -> dict[int, tuple[str, str]]:
+    """``{commit id: (date YYYY-MM-DD, comment)}`` of the database open on *con*."""
+    return {i: (str(d or "")[:10], c or "") for i, d, c in con.execute('SELECT id, date, comment FROM "commit"')}
+
+
+def value_origins(record: str | None) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+    """``{(storage, parameter, alternative): (node row id, node row commit)}`` of the values data version 85 copied
+    from a node to its storage, from the text of its metadata *record* (:data:`V85_ORIGINS_KEY`); empty without one."""
+    try:
+        rows = json.loads(record)
+    except (TypeError, ValueError):
+        return {}
+    return {(entity, parameter, alternative): (old_id, commit) for entity, parameter, alternative, old_id, commit
+            in rows}
+
+
+def moved_value_origins(con: sqlite3.Connection) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+    """:func:`value_origins` of the database open on *con*."""
+    row = con.execute("SELECT value FROM metadata WHERE name = ?", (V85_ORIGINS_KEY,)).fetchone()
+    return value_origins(row[0] if row is not None else None)
+
+
+def changed_by_hand(commit: int | None, commits: dict[int, tuple[str, str]]) -> bool:
+    """Whether a definition with *commit* was changed by hand: the commit (one of *commits*, :func:`commit_rows`) is
+    later than the last version commit and is not one of FlexTool's own (:data:`REFRESH_COMMIT`,
+    :data:`REPAIR_COMMIT`).  ``migrate_database`` ends every session with a version commit, so "after the last
+    upgrade" means after the current version's upgrade."""
+    versions = [i for i, (_, c) in commits.items() if c.startswith(_PREFIX)]
+    return (commit is not None and bool(versions) and commit > max(versions)
+            and commits.get(commit, ("", ""))[1] not in (REFRESH_COMMIT, REPAIR_COMMIT))

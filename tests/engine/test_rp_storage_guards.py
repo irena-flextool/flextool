@@ -31,6 +31,7 @@ import spinedb_api as api
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine import test_rolling_storage_scopes as T
 from tests.engine._unit_db import utf8
+from tests.update_flextool._rerun import upgrade_from_89
 
 LOAD_B = {t: 5.0 for t in ("t09", "t10", "t11", "t12")}
 GEN_A = {t: 1.0 for t in ("t01", "t02", "t03", "t04")}
@@ -154,12 +155,12 @@ def test_storage_slack_beside_a_hard_balance_is_warned_once(tmp_path, coded_log,
 
 
 def _run_nested(tmp_path, *, tank: dict, bat: dict, timeset: str = "rp", plans: bool = True,
-                other_timeline: bool = False) -> dict:
+                other_timeline: bool = False, before_run=None) -> dict:
     """The tank model with the single solve ``inv`` over p1 on ``timeset`` that contains the rolling solve ``disp``
     on ``full`` (horizon 6 h, jump 4 h), and a built-in round_trip storage ``bat`` (20 MWh, 10 MW) on ``load``.
     ``tank`` / ``bat``: their storage_binding_method and storage_nested_method.  ``inv`` has
     plans_to_lower_solve_periods [p1] when ``plans``; with ``other_timeline`` ``disp`` uses ``full2``, a timeset of a
-    second timeline ``tl2`` with the same steps."""
+    second timeline ``tl2`` with the same steps.  *before_run*: called with the database's URL."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -192,6 +193,8 @@ def _run_nested(tmp_path, *, tank: dict, bat: dict, timeset: str = "rp", plans: 
             parameter_values=values + [("storage", "bat", name, value, T.ALT) for name, value in bat_values.items()])
         assert not errors, errors
         db.commit_session("nested solves and a built-in storage")
+    if before_run is not None:
+        before_run(url)
     with contextlib.redirect_stdout(io.StringIO()):
         steps = run_chain_from_db(url, T.SCENARIO, work_folder=tmp_path / "work", keep_solutions=True)
     assert steps
@@ -218,6 +221,32 @@ def test_rp_plan_storage_that_cannot_be_handed_is_an_error(tmp_path):
         "follow_quantity); tank (fix_quantity with storage_binding_method bind_within_period: no chronological level "
         "on representative periods, use a *_blended_weights method)."), message
     assert "|state" not in message
+
+
+def test_an_upgraded_default_of_fix_usage_stops_a_plan_from_representative_periods(tmp_path):
+    """Both storages without a value, in a database of version 89 with the default *fix_usage*, which a run ignored: the
+    upgrade writes it on them, and the run stops.  With *fix_nothing* on both it runs."""
+    def upgrade(url: str) -> None:
+        upgrade_from_89(url, {("storage", "storage_nested_method"): "fix_usage"})
+
+    def upgrade_and_switch_off(url: str) -> None:
+        from flextool.update_flextool.db_handle import open_database_mapping
+
+        upgrade(url)
+        value, kind = api.to_database("fix_nothing")
+        with open_database_mapping(url) as db:
+            rows = db.find_parameter_values(entity_class_name="storage", parameter_definition_name="storage_nested_method")
+            assert sorted((pv["entity_byname"][0], pv["parsed_value"]) for pv in rows) == [
+                ("bat", "fix_usage"), ("tank", "fix_usage")]
+            for pv in rows:
+                db.update_parameter_value(id=pv["id"], value=value, type=kind)
+            db.commit_session("the old behaviour")
+
+    blended = {"storage_binding_method": _BLENDED}
+    with pytest.raises(FlexToolConfigError, match=r"cannot hand it for: bat \(fix_usage: .*\); tank \(fix_usage: "):
+        _run_nested(tmp_path / "stops", tank=blended, bat=blended, before_run=upgrade)
+    steps = _run_nested(tmp_path / "runs", tank=blended, bat=blended, before_run=upgrade_and_switch_off)
+    assert "inv" in steps and any(name.startswith("disp") for name in steps)
 
 
 def test_rp_plan_on_another_timeline_is_an_error(tmp_path):

@@ -1,8 +1,9 @@
 """``--migrate`` on the model run: an older input database is migrated before the engine starts, once across runs.
 
 Each run is a separate process (``python -m flextool.cli.cmd_run_flextool``), as ``flextool-run`` starts it, so the
-lock is exercised across processes.  Seed: ``data/v75_seed_stoch_two_period.json`` migrated to
-``FLEXTOOL_DB_VERSION - 1`` (a database built from the current schema JSON is already current); scenario ``det``.
+lock is exercised across processes.  Seed: the v75b seed (``_rerun.build_v75b``: a real
+version 75 schema with the data of ``data/v75_seed_stoch_two_period.json``) migrated to ``FLEXTOOL_DB_VERSION - 1`` (a
+database built from the current schema JSON is already current); scenario ``det``.
 """
 from __future__ import annotations
 
@@ -22,10 +23,9 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import frozen as fz
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.migrate_before_run import migrate_before_run, migration_lock, migration_lock_path
-from tests.db_utils import json_to_db
+from tests.update_flextool._rerun import build_v75b, url_of
 
 REPO = Path(__file__).resolve().parents[2]
-SEED = Path(__file__).resolve().parent / "data" / "v75_seed_stoch_two_period.json"
 OLD = FLEXTOOL_DB_VERSION - 1
 MIGRATING = "Migrating the input database from version"
 WAITING = "Waiting for another migration of"
@@ -35,7 +35,7 @@ BY_OTHER = "The input database was migrated by another run"
 @pytest.fixture(scope="module")
 def old_db_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("run_migrate_seed") / "seed.sqlite"
-    migrate_database(json_to_db(SEED, path), up_to=OLD)
+    migrate_database(url_of(build_v75b(path)), up_to=OLD)
     assert fz.read_db_version_ro(path) == OLD
     return path
 

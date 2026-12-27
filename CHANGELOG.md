@@ -5,9 +5,31 @@ groups that a new database has: 17 definitions lacked types (e.g. period + time 
 `co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
 `new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
 per period too, and `co2_max_cumulative` (before `co2_max_total`) a period map.  Some parameters and choices have new names.
-No value changes; for what changes in the results, see the first section below.
+No stored value changes; the links and storages that relied on a default that changes here get a value written.  For what
+changes in the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
+- **A database whose defaults differ from FlexTool's no longer runs.**  The run stops before it reads the data and names
+  the parameters, at most ten.  The same holds for the *active by default* setting of an entity class.
+  - Before, a changed parameter default counted for some entities and not for others, without a message.  For example, a
+    default `inertia_limit` was dropped for every group as soon as one group had a value of its own.
+  - Give the value to the entities that should have it, and set the default back to FlexTool's.
+  - The upgrade to data version 90 puts back the method defaults that the example databases of FlexTool 3.23 to 4.1.1 left
+    empty.
+  - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.
+
+- **Storages of models copied from the `howto_stochastics` example of FlexTool 3.41.3 to 4.1.1 now follow *fix_usage* in
+  nested solves.**  That file has *fix_usage* as the default of `storage_nested_method`, but every run ignored it.  The
+  upgrade writes *fix_usage* on the storages that have no value of their own, names them, and sets the default back to
+  *fix_nothing*.
+  - Affected: models with nested solves, in which one solve hands its storage plans down to another
+    (`plans_to_lower_solve_periods`).  Their storages get usage limits in the lower solve that they did not have, so the
+    results can change: run such models again.
+  - If the solve that hands its plans down uses representative periods, the run now stops with an input error that names
+    the storages, because *fix_usage* cannot be handed down from there.
+  - To keep the old results, set `storage_nested_method` of these storages to *fix_nothing*.
+  - Models without nested solves keep their results.
+
 - **New names: the CO2 limits are *annual* and *cumulative*, and the shares of a unit's outputs say what they are shares of.**
   *Annual* is per year in each period, *cumulative* is over the periods that the scenario solves.  The upgrade renames them
   in your database, and no result changes.
@@ -53,12 +75,9 @@ No value changes; for what changes in the results, see the first section below.
 - **`cumulative_limits` needs `cumulative_max_capacity`** in a run that invests.  A unit, connection, storage or group
   with that `invest_method` and only a `cumulative_min_capacity`, or whose maximum is cancelled by an empty map, now
   stops with an input error.  Give `inf` for no upper limit; the results are then the same as before.
-  - An `invest_method` that comes from the parameter's default value counts too, for every method that reads a maximum.
-    Before, a default *cumulative_limits* invested without limit, and a group with a default *period* or *total* method
-    and no maximum had no limit: give `inf` to keep the results.
 
 - **A group limit that is switched on needs its value.**  `capacity_margin_method`, `has_inertia` and
-  `has_non_synchronous`, set on the group or by the parameter's default value, now stop the run with an input error when
+  `has_non_synchronous` now stop the run with an input error when
   the limit is missing and would act: the group has a balance node, and some solve has the limit (for a capacity margin:
   invests).  Before, the margin and the non-synchronous share were read as 0 and inertia as no requirement, with a
   warning (W-0102): give 0 to keep the results.  The run log names a switched-on limit that is 0 (W-0112).
@@ -135,6 +154,22 @@ No value changes; for what changes in the results, see the first section below.
   - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
 
 ### Fixes
+- **The upgrade could limit a unit by a profile that did not limit it before**, in releases 4.8.0 and 4.8.1.  The examples of
+  FlexTool 4.0.0 to 4.1.1 have no default for `profile_method` of `unit__node__profile`, and a run up to 4.7.3 did not
+  apply the profile of a link without a method of its own.  The upgrade to data version 87 set the default *upper_limit*,
+  so such a link began to limit its unit (for example *RoR_plant* of the hydro reservoir example).
+  - A database upgraded from FlexTool 4.7.3 or older now keeps its results: the upgrade writes *none* on these links.
+  - A database that 4.8.0 or 4.8.1 upgraded is not changed: give such a link `profile_method` *none* if its profile
+    should not limit the unit.
+- **A profile link without its own `profile_method` now reads the forecasts of its profile**, in releases 4.0.0 to 4.8.1 it
+  did not count when FlexTool decided whether a profile has forecasts.
+  - Affected: a profile with a value per forecast (a stochastic profile) whose only links in a group with
+    `include_stochastics` have no `profile_method`, so they are on its default.
+  - Without a forecast marked `realized: yes` the run stopped with the message that no unit, connection or node that uses
+    the profile is in a group with `include_stochastics`.  With one, every forecast read the realized values.  Now each
+    forecast reads its own, in every link of that profile, so results can change.
+  - A link with an explicit `profile_method` was right, and stays as it was.
+
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
   *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a
   certain kind.  Every unit now runs at its own full-load efficiency, as documented.
@@ -295,7 +330,7 @@ No value changes; for what changes in the results, see the first section below.
   - Orange in Executed scenarios: a start-up input without `startup_energy` (W-0206), a part-load curve without an
     input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
     (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
-    only (W-0306, W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
+    only (W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
   - W-0214 says what the run does: "min_share_of_min_load below 1 does not lower the minimum load".  Its text and the
     reference say what `min_share_of_min_load` is for: it restricts how a unit splits its output between two or more
     outputs, and has no effect on a unit with one output.
@@ -491,15 +526,6 @@ No value changes; for what changes in the results, see the first section below.
     an empty answer."  `flextool-assistant -q` exits with code 1.
   - Before, the question counted as answered: a sentence such as "Let me look." stood as the answer, or nothing was
     shown at all.
-- The input checks read the default values of the parameters too:
-  - A unit, connection or storage whose `invest_method` is a *period* or *total* method by default, without the maximum,
-    gets the input error that names it.  In 4.8.0 and 4.8.1 a run that invests ended with a `KeyError` (the
-    *invest_…* and *invest_retire_…* methods) or a `ValueError` (the *retire_…* methods).
-  - A maximum or a group limit that is given only as the parameter's default value counts as given where FlexTool reads
-    it.  Where it does not (a total, or beside an entity with a value of its own), the error says so.  In 4.8.0 and
-    4.8.1 such a maximum was refused as missing.
-  - A default of 0 for `ramp_speed_up` or `ramp_speed_down` is an input error on a flow with a ramp limit, as a 0 on
-    the flow itself is.  Before, the default 0 was read as no limit.
 - A `non_synchronous_limit` or a capacity margin of 0 on a group whose method or flag was never set is reported as
   ignored (W-0101), as other values are.
 - An empty map, which cancels the value of a lower alternative, is no value for a maximum: the input error asks for one.
@@ -518,6 +544,30 @@ No value changes; for what changes in the results, see the first section below.
   tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
 
 ### Improvements
+- **New links work without a method or a share.**  `profile_method` of a `storage__profile` and a `connection__profile` link
+  now defaults to *upper_limit*, as that of a `unit__node__profile` link, and `max_share` of a reserve link (unit,
+  connection or storage) to 1, the whole capacity.  Before, a link without them did nothing.
+  - An upgraded database keeps its results: where a scenario has such a link in its model and reads no value for it, the
+    upgrade writes the old value (*none*, or a `max_share` of 0) and prints how many.  It uses an alternative that the
+    scenario has.  Only a scenario where that would hide a value of another scenario gets a new alternative,
+    `former_defaults_from_v90_migration`, at its bottom.
+  - A link added after the upgrade to a profile without a value in the scenario stops the run with a message, as a
+    `unit__node__profile` link does.
+  - A new link that should only raise the reserve requirement (`increase_reserve_ratio`) and hold no reserve needs
+    `max_share` 0.
+  - The warnings about such links (W-0110 and W-0306) are gone.
+- **The upgrade puts empty method defaults back.**  Databases that began as an example of FlexTool 3.23 to 4.1.1, or that an
+  old Spine library damaged, have method parameters without a default where FlexTool ships one.  A run used
+  FlexTool's default there, or the upgrade writes what it used (a storage without a `storage_method` was
+  *node_is_the_storage*), so results do not change, with one exception.
+  - The exception is an empty default of `constraint` `sense`: a user constraint without a sense of its own was not enforced
+    and now applies as *equal*.  The upgrade names these constraints and their scenarios; give them the sense you mean.
+  - Where the lost default had kept the start of storages fixed (`storage_start_end_method`), the upgrade names the
+    storages to check.
+  - Note W-0491 and the window's message "Method parameter defaults lost in an old upgrade" are gone, and
+    `flextool-repair-value-list` no longer asks about empty defaults: nothing is left for them to do after the upgrade.
+  - `flextool-repair-value-list` no longer keeps a changed `invest_method` default: it restores FlexTool's, or leaves the
+    default alone when you skip it or when it was changed by hand after the last upgrade.
 - `price_ladder_cumulative` takes a ladder per period too (period → tier → `price`, `quantity`), also in Excel.  The
   quantity is then the total from the start of the model to the end of that period, so more of a resource can be
   revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and

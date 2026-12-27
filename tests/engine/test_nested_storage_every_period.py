@@ -17,6 +17,7 @@ import pytest
 from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds
 from tests.engine._unit_db import b64, build, inactive, make_db, run, utf8
+from tests.update_flextool._rerun import upgrade_from_89
 
 pytestmark = pytest.mark.solver
 
@@ -74,6 +75,17 @@ def test_fix_quantity_at_every_period_end(tmp_path_factory) -> None:
 def test_fix_usage_in_every_period(tmp_path_factory) -> None:
     steps = _steps(tmp_path_factory, "nse_u", method="fix_usage")
     caps = {k: hi for k, (_lo, hi) in _rows(steps["dp"], "node_storage_usage_fix_le").items()}
+    assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
+                    "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}
+
+
+def test_an_upgraded_default_of_fix_usage_caps_the_storage(tmp_path_factory) -> None:
+    """The battery without a value, in a database of version 89 whose default is *fix_usage*, as an old copy of the
+    howto_stochastics example has it.  A run ignored that default; the upgrade writes it on the battery."""
+    values = [v for v in _values("fix_usage") if v[2] != "storage_nested_method"]
+    url, scen = make_db(tmp_path_factory, alt="nse_old", values=values, base_chain=_CHAIN, entities=_ENTITIES)
+    upgrade_from_89(url, {("storage", "storage_nested_method"): "fix_usage"})
+    caps = {k: hi for k, (_lo, hi) in _rows(run(tmp_path_factory, url, scen)["dp"], "node_storage_usage_fix_le").items()}
     assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
                     "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}
 

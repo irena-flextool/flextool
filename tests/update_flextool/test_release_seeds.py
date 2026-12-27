@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import to_database
 
+from flextool.engine.input._db_reader import check_defaults
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -263,6 +264,13 @@ def test_the_classes_end_active_by_default_as_shipped(release) -> None:
     with open_database_mapping(url_of(release[83])) as db:
         assert {c: db.get_item("entity_class", name=c)["active_by_default"]
                 for c in SHIPPED_ACTIVE_BY_DEFAULT} == SHIPPED_ACTIVE_BY_DEFAULT
+
+
+def test_the_defaults_let_the_upgraded_database_run(release) -> None:
+    with open_database_mapping(url_of(release[83])) as db:
+        assert db.get_item("parameter_definition", entity_class_name="model",
+                           name="version")["parsed_value"] == FLEXTOOL_DB_VERSION
+        check_defaults(db)
 
 
 @pytest.mark.nightly_heavy

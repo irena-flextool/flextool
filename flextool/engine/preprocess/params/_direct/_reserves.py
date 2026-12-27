@@ -156,28 +156,20 @@ def p_reserve_upDown_group_increase_reserve_ratio_from_source(source: "InputSour
     return Param(("r", "ud", "g"), out.lazy())
 
 
-def _process_reserve_node_param(source: "InputSource",
-                                  parameter_name: str) -> Param | None:
-    """Union ``reserve__upDown__unit__node`` ∪
-    ``reserve__upDown__connection__node`` for a per-(p, r, ud, n) scalar.
-
-    CSV path (``_read_p_process_reserve_node`` style) emits explicit rows
-    only; we preserve via ``parameter_explicit``.
-    """
+def _process_reserve_node_param(source: "InputSource", parameter_name: str) -> Param | None:
+    """Scalar *parameter_name* of the reserve links ``reserve__upDown__unit__node`` and
+    ``reserve__upDown__connection__node`` as ``Param(("p", "r", "ud", "n"))``.  A link without a value takes the
+    parameter's default (``max_share`` and ``reliability`` have one); without a default it has no row."""
     parts: list[pl.LazyFrame] = []
     for cls, ent in (("reserve__upDown__unit__node", "unit"),
-                       ("reserve__upDown__connection__node", "connection")):
+                     ("reserve__upDown__connection__node", "connection")):
         try:
-            df = source.parameter_explicit(cls, parameter_name)
-        except (KeyError, AttributeError):
-            try:
-                df = source.parameter(cls, parameter_name)
-            except KeyError:
-                continue
+            df = source.parameter(cls, parameter_name)
+        except KeyError:
+            continue
         if df is None or df.height == 0:
             continue
-        cols = df.columns
-        if not {"reserve", "upDown", ent, "node", "value"}.issubset(cols):
+        if not {"reserve", "upDown", ent, "node", "value"}.issubset(df.columns):
             continue
         parts.append(df.lazy()
                        .rename({ent: "p", "reserve": "r",
@@ -193,36 +185,7 @@ def _process_reserve_node_param(source: "InputSource",
 
 
 def p_process_reserve_upDown_node_reliability_from_source(source: "InputSource") -> Param | None:
-    """``reserve__upDown__{unit,connection}__node.reliability`` →
-    ``Param(("p", "r", "ud", "n"))``.  Default 1.0 (schema) — broadcast.
-    The CSV path uses the broadcast default; here we delegate to
-    ``parameter`` (not ``parameter_explicit``) so the default-fill kicks
-    in.  Result is the same shape as the CSV path's
-    ``Param(("p", "r", "ud", "n"))``.
-    """
-    parts: list[pl.LazyFrame] = []
-    for cls, ent in (("reserve__upDown__unit__node", "unit"),
-                       ("reserve__upDown__connection__node", "connection")):
-        try:
-            df = source.parameter(cls, parameter_name="reliability")
-        except KeyError:
-            continue
-        if df is None or df.height == 0:
-            continue
-        cols = df.columns
-        if not {"reserve", "upDown", ent, "node", "value"}.issubset(cols):
-            continue
-        parts.append(df.lazy()
-                       .rename({ent: "p", "reserve": "r",
-                                 "upDown": "ud", "node": "n"})
-                       .filter(pl.col("value").is_not_null())
-                       .select("p", "r", "ud", "n", "value"))
-    if not parts:
-        return None
-    out = pl.concat(parts).collect()
-    if out.height == 0:
-        return None
-    return Param(("p", "r", "ud", "n"), out.lazy().sort("p", "r", "ud", "n"))
+    return _process_reserve_node_param(source, "reliability")
 
 
 def p_process_reserve_upDown_node_max_share_from_source(source: "InputSource") -> Param | None:

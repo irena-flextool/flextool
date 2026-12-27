@@ -112,7 +112,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
                     items.append((f"inertia for group '{g}'", n))
     if remapped:
         return items
-    default_pm = str(parameter_definition_default(db, "unit__node__profile", "profile_method") or "upper_limit")
+    default_pm = str(parameter_definition_default(db, "unit__node__profile", "profile_method"))
     pm = _str_values(db, "unit__node__profile", "profile_method")
     for ent in db.find_entities(entity_class_name="unit__node__profile"):
         byname = tuple(ent["entity_byname"])
@@ -120,7 +120,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
         method = pm.get(byname, default_pm)
         if u == unit and n in on and method in ("lower_limit", "fixed"):
             items.append((f"profile '{prof}' ({method})", n))
-    default_sense = str(parameter_definition_default(db, "constraint", "sense") or "equal")
+    default_sense = str(parameter_definition_default(db, "constraint", "sense"))
     senses = {k[0]: v for k, v in _str_values(db, "constraint", "sense").items()}
     for pv in db.find_parameter_values(entity_class_name="unit__inputNode",
                                        parameter_definition_name="constraint_flow_coeff"):
@@ -181,7 +181,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     from flextool.engine.input._piecewise_curve import curves_by_unit, piecewise_unit_flags, rises_first, segment
     from flextool.input_derivation._piecewise import parse_piecewise_curves
 
-    default_ct = str(parameter_definition_default(db, "unit", "conversion_method") or "constant_efficiency")
+    default_ct = str(parameter_definition_default(db, "unit", "conversion_method"))
     cts = {k[0]: v for k, v in _str_values(db, "unit", "conversion_method").items()}
     units = _entity_names(db, "unit")
     pw = sorted(u for u in units if cts.get(u, default_ct) == "piecewise_linear")
@@ -224,7 +224,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     # W7 inertia: a unit without online variables (or a solve that leaves them out) counts inertia from its flow.
     startup = {k[0]: v for k, v in _str_values(db, "unit", "startup_method").items()}
     min_time = {k[0]: v for k, v in _str_values(db, "unit", "minimum_time_method").items()}
-    default_startup = str(parameter_definition_default(db, "unit", "startup_method") or "no_startup")
+    default_startup = str(parameter_definition_default(db, "unit", "startup_method"))
     default_min_time = str(parameter_definition_default(db, "unit", "minimum_time_method") or "none")
     # Only the solves the scenario runs (a solve that no model runs leaves nothing out).
     from flextool.engine.input._timeline_rules import time_structure_from_backend
@@ -328,7 +328,7 @@ STARTUP_ROLES: tuple[str, ...] = ("startup_and_input", "startup_only")
 def startup_input_methods(db) -> dict[tuple[str, str], str]:
     """``{(unit, node): startup_input_method}`` of every ``unit__inputNode`` arc of the scenario (the explicit value,
     else the definition's default ``just_input``)."""
-    default = parameter_definition_default(db, "unit__inputNode", "startup_input_method") or "just_input"
+    default = parameter_definition_default(db, "unit__inputNode", "startup_input_method")
     explicit = {(k[0], k[1]): v for k, v in _str_values(db, "unit__inputNode", "startup_input_method").items()}
     return {(u, n): explicit.get((u, n), str(default))
             for u, nodes in _arcs(db, "unit__inputNode").items() for n in nodes}
@@ -414,7 +414,7 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
         if not any(v != 0.0 for v in energy_rows.get(arc, [])):
             run_warnings.warn("W-0206", arc, details={arc: f"startup_input_method {roles[arc]}"})
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type"))
     commodity_nodes = {ent["entity_byname"][1] for ent in db.find_entities(entity_class_name="commodity__node")}
     for u, n in sorted(roles):
         if node_types.get(n, default_type) == "commodity" and n not in commodity_nodes:

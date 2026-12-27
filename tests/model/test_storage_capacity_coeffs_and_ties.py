@@ -233,16 +233,17 @@ def test_w0319_names_why_the_reference_value_has_no_effect(params, why) -> None:
         assert got.detail("W-0319", "S") == why
 
 
-def test_w0319_takes_the_methods_from_the_defaults() -> None:
-    """A storage class default binding method that is cyclic drops the reference of a storage without its own."""
+def test_w0319_names_a_cyclic_binding_method() -> None:
+    """A binding method of the storage that is cyclic drops its reference."""
     from flextool.engine.input._storage_view import build_storage_view
     from tests._support.coded_warnings import capture_coded
 
-    values = {"unit_size_energy": {"S": 100.0}, **{k: {"S": v} for k, v in _USE.items()}}
+    values = {"unit_size_energy": {"S": 100.0}, **{k: {"S": v} for k, v in _USE.items()},
+              "storage_binding_method": {"S": "bind_within_timeblock"}}
     with capture_coded() as got:
         build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "node_is_the_storage"},
                            node_types={"elec": "balance"}, unit_sizes=values["unit_size_energy"], values=values,
-                           defaults={"storage_binding_method": "bind_within_timeblock"}, warn=True)
+                           defaults={}, warn=True)
     assert got.names("W-0319", method="bind_within_timeblock") == ["S"]
     assert got.detail("W-0319", "S") == _TIED_END.format("bind_within_timeblock")
 

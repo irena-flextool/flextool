@@ -118,10 +118,11 @@ def test_an_unanchored_overwrite_with_two_members_missing(tmp_path, schema_db_ur
 
 def _suspects(path: Path, folder: Path):
     from flextool.update_flextool import value_list_repair as vr
+    from flextool.update_flextool import value_list_suspects as vs
 
     folder.mkdir()
     a = vr.analyse(vr.snapshot(path, folder))
-    return a, {s.entity: s for s in vr.all_suspects(a) if s.entity}
+    return a, {s.entity: s for s in vs.suspects(a) if s.entity}
 
 
 def test_labels_when_the_lost_member_is_not_known(tmp_path, schema_db_url) -> None:

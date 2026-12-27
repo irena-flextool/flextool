@@ -31,7 +31,7 @@ from flextool.update_flextool.db_migration.common import (
     winning_alternative,
     winning_value,
 )
-from flextool.update_flextool.list_default_restore import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
+from flextool.update_flextool.value_list_history import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker
 
 #: The node parameters replaced by the storage's unit size and count.

@@ -12,7 +12,6 @@ from flextool.engine.input._lifetime_roles import (
     BUILD_YEAR,
     LIFE_EXTENSION_COST,
     LIFE_EXTENSION_YEARS,
-    LIFETIME_METHOD_DEFAULT,
     LIFETIME_TECHNICAL,
     NET_SALVAGE_VALUE,
     NO_REINVESTMENT,
@@ -104,17 +103,15 @@ _PROFILE_LINKS = (
 def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None = None) -> None:
     """Check the links that apply a profile to a flow or a storage state (#104).
 
-    * Error: a ``unit__node__profile`` / ``connection__profile`` / ``node__profile`` link whose ``profile_method``
-      (authored, or the default: ``upper_limit`` for ``unit__node__profile``) is ``upper_limit`` or ``fixed`` and
-      whose profile has no ``profile`` value in the scenario.  A profile without a value is 0, so the link holds
-      the flow (the storage state) at 0.  ``lower_limit`` without a value is a floor of 0 and is allowed (a
-      documented way to switch a link off in a scenario); so is ``none``.
-    * Warning: a ``node__profile`` / ``connection__profile`` link with no authored ``profile_method`` (the
-      default is ``none``): the profile is not applied.  An explicit ``none`` is silent.
+    An error: a ``unit__node__profile`` / ``connection__profile`` / ``node__profile`` link whose ``profile_method``
+    (its own, or the default ``upper_limit``) is ``upper_limit`` or ``fixed`` and whose profile has no ``profile``
+    value in the scenario.  A profile without a value is 0, so the link holds the flow (the storage state) at 0.
+    ``lower_limit`` without a value is a floor of 0 and is allowed (a documented way to switch a link off in a
+    scenario); so is ``none``.
 
     A link that the storage view projects from ``storage__profile(S, p)`` (on the storage's node, its internal state
     node, unit or connection) is named and judged as the user entered it: ``storage__profile (S, p)`` with that
-    link's own ``profile_method`` (no authored method: W-0306 for every ``profile_target``).
+    link's own ``profile_method``.
 
     ``profile_alternatives`` (:func:`value_alternatives` of ``profile.profile`` over the whole database) lets the
     error name the alternatives that hold the profile's value; without it the message says to check the
@@ -130,16 +127,14 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     entered = ({(cls, tuple(elements)): key for key, (cls, elements, _method, _sink) in view.profile_links.items()}
                if view is not None else {})
     entered_method = _str_values(db, "storage__profile", "profile_method")
-    entered_default = parameter_definition_default(db, "storage__profile", "profile_method")
-    entered_default = str(entered_default) if entered_default is not None else "none"
+    entered_default = str(parameter_definition_default(db, "storage__profile", "profile_method"))
     errors: list[str] = []
     for link_class, held in _PROFILE_LINKS:
         links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=link_class)]
         if not links:
             continue
         authored = _str_values(db, link_class, "profile_method")
-        default = parameter_definition_default(db, link_class, "profile_method")
-        default = str(default) if default is not None else "none"
+        default = str(parameter_definition_default(db, link_class, "profile_method"))
         owner = link_class.split("__")[0]
         for link in sorted(links):
             if link[0] not in present[owner] or link[-1] not in present["profile"]:
@@ -169,8 +164,6 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                 how = "profile_method is " + (method if explicit else f"{method} (the default)")
                 errors.append(f"{name}: {where}, so it holds {held} at 0 ({how}). {fix}, set profile_method "
                               "lower_limit or none, or remove the link.")
-            elif not explicit and method == "none" and (key is not None or link_class != "unit__node__profile"):
-                run_warnings.warn("W-0306", shown, cls=shown_class)
     if errors:
         raise FlexToolConfigError("Profile links without profile data:\n  " + "\n  ".join(errors))
 
@@ -336,27 +329,22 @@ def _missing_lifetime(src, cls: str, methods: dict[str, str]) -> list[str]:
 def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
     """The life-extension checks of the ``cls`` entities: an error for an entity that gives only one of
     ``life_extension_cost`` / ``life_extension_years`` (the extension needs both) and for one whose
-    ``lifetime_method`` (explicit, or the default) is ``reinvest_automatic`` (its capacity is replaced at its end of
+    ``lifetime_method`` is ``reinvest_automatic`` (its capacity is replaced at its end of
     life, so an extension would be ignored), a warning for one that gives both but no ``lifetime_technical`` (its
     capacity never reaches an end of life, so there is nothing to extend: W-0225)."""
     entities_with = _entities_with(src, cls)
     cost, years = entities_with(LIFE_EXTENSION_COST), entities_with(LIFE_EXTENSION_YEARS)
     with_life = entities_with(LIFETIME_TECHNICAL)
-    db = getattr(src, "_db", src)
-    default_method = str(parameter_definition_default(db, cls, "lifetime_method") or LIFETIME_METHOD_DEFAULT)
     methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
     automatic = sorted(e for e in (cost | years) & with_life
-                       if resolve_lifetime_method(methods.get(e, default_method), e in with_life)
+                       if resolve_lifetime_method(methods.get(e), e in with_life)
                        not in _BOUNDED_LIFETIME)
     for ent in automatic:
-        method = methods.get(ent, default_method)
         given = " and ".join(name for name, ents in ((LIFE_EXTENSION_COST, cost), (LIFE_EXTENSION_YEARS, years))
                              if ent in ents)
-        errors.append(f"{cls} '{ent}' has {given} but lifetime_method {method}"
-                      + ("" if ent in methods else " (the default)")
-                      + ": its capacity is replaced at the end of its life, so it is never extended. Set "
-                      "lifetime_method reinvest_choice or no_reinvestment to extend it, or remove the life "
-                      "extension.")
+        errors.append(f"{cls} '{ent}' has {given} but lifetime_method {methods[ent]}: its capacity is replaced "
+                      "at the end of its life, so it is never extended. Set lifetime_method "
+                      "reinvest_choice or no_reinvestment to extend it, or remove the life extension.")
     for ent in sorted(cost ^ years):
         given, missing = ((LIFE_EXTENSION_COST, LIFE_EXTENSION_YEARS) if ent in cost
                           else (LIFE_EXTENSION_YEARS, LIFE_EXTENSION_COST))
@@ -381,7 +369,7 @@ def validate_basic_sanity(src) -> None:
       ``storage_state_start`` / ``_end`` / ``_reference_value`` outside [0, 1] (shares of the energy capacity);
     * ``ramp_speed_up`` / ``ramp_speed_down`` (unit__inputNode, unit__outputNode) below 0, or 0 on an arc whose
       ``ramp_method`` (explicit or the default) is ``ramp_limit`` or ``both`` (no change of the flow at all; empty is
-      no limit in that direction); on such an arc also a speed that comes from the parameter's default value;
+      no limit in that direction);
     * unit__outputNode ``max_share_of_capacity`` < 0;
     * a minimum above its maximum, both explicit, when the entity's ``invest_method`` uses the pair:
       ``invest_min/max_period``, ``retire_min/max_period``, ``cumulative_min/max_capacity`` (per period: a constant
@@ -475,11 +463,6 @@ def validate_basic_sanity(src) -> None:
                     "direction.")
             scan(cls, name, [(lambda v: v < 0.0, negative, errors)])
             scan(cls, name, [(lambda v: v == 0.0, zero, errors)], only=limited)
-            speed = parameter_definition_default(db, cls, name)
-            if isinstance(speed, (int, float)) and speed <= 0.0:
-                own = {", ".join(pv["entity_byname"]) for pv in _pv_rows(src, cls, name) if pv["type"] is not None}
-                errors.extend(f"{cls} '{arc}' {name} = {speed:g} (the default): {zero if speed == 0.0 else negative}"
-                              for arc in sorted(limited - own))
     for cls in _NEGATIVE_EXISTING:
         scan(cls, "existing", [(lambda v: v < 0.0, "", "W-0223")])
 

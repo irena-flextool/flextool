@@ -1,10 +1,9 @@
 """Profile links without profile data (#104).
 
-``unit__node__profile.profile_method`` defaults to ``upper_limit`` and a profile without a value is 0, so a link to
+``profile_method`` defaults to ``upper_limit`` and a profile without a value is 0, so a link to
 a profile that has no value in the scenario held the flow at 0 without a word (``coal`` with such a link on
 ``coal_plant`` solved to the coal-off objective).  ``validate_profile_links`` (``input_derivation.run``, before the
-parameter read) now stops the run; ``lower_limit`` / ``none`` stay allowed, and a ``storage__profile`` /
-``connection__profile`` link without a ``profile_method`` (default ``none``: not applied) gets a warning.
+parameter read) now stops the run; ``lower_limit`` / ``none`` stay allowed.
 
 Databases: ``tests/fixtures/tests.json`` + one override alternative on ``init, west, coal`` (base objective
 1 144 037 750, pinned in the existing suite).  ``wind_profile`` has its value only in alternative ``wind``, which
@@ -75,12 +74,9 @@ def test_fixed_method_without_data_is_an_error(tmp_path_factory) -> None:
 
 def test_lower_limit_without_data_runs_unchanged(tmp_path_factory) -> None:
     """A floor of 0 does nothing: the coal objective is the base one."""
-    with capture_coded() as got:
-        steps = run(tmp_path_factory, *_db(tmp_path_factory, "b104_lower", [
-            ["unit__node__profile", ["coal_plant", "west", "ghost"], "profile_method", b64("lower_limit", "str")]],
-            GHOST))
+    steps = run(tmp_path_factory, *_db(tmp_path_factory, "b104_lower", [
+        ["unit__node__profile", ["coal_plant", "west", "ghost"], "profile_method", b64("lower_limit", "str")]], GHOST))
     assert list(steps.values())[-1].solution.obj == pytest.approx(COAL_OBJECTIVE, rel=1e-9)
-    assert "W-0306" not in got.codes()
 
 
 #: A storage ``store`` on node ``west`` (data version 85): its entities and values in the override alternative.
@@ -89,25 +85,18 @@ STORE_VALUES = [["storage", "store", "storage_method", b64("node_is_the_storage"
                 ["storage", "store", "unit_size_energy", b64(10.0, "float")]]
 
 
-def test_storage_profile_without_method_warns(tmp_path_factory) -> None:
+@pytest.mark.parametrize("own", [True, False], ids=["own_method", "default"])
+def test_storage_profile_upper_limit_without_data_names_the_storage(tmp_path_factory, own) -> None:
     """The link is named as entered, ``storage__profile (store, ghost)``, not as the storage view's internal
-    ``node__profile (west, ghost)``."""
-    with capture_coded() as got:
-        _validate(*_db(tmp_path_factory, "b104_node", STORE_VALUES,
-                       [["profile", "ghost", None], *STORE, ["storage__profile", ["store", "ghost"], None]]))
-    assert got.names("W-0306", cls="storage__profile") == ["store, ghost"]
-    assert got.names("W-0306", cls="node__profile") == []
-
-
-def test_storage_profile_upper_limit_without_data_names_the_storage(tmp_path_factory) -> None:
-    url, scen = _db(tmp_path_factory, "b104_store_upper", [
-        *STORE_VALUES, ["storage__profile", ["store", "ghost"], "profile_method", b64("upper_limit", "str")]],
-        [["profile", "ghost", None], *STORE, ["storage__profile", ["store", "ghost"], None]])
+    ``node__profile (west, ghost)``; a link on the default is on *upper_limit*."""
+    method = [["storage__profile", ["store", "ghost"], "profile_method", b64("upper_limit", "str")]] if own else []
+    url, scen = _db(tmp_path_factory, "b104_store_upper", [*STORE_VALUES, *method],
+                    [["profile", "ghost", None], *STORE, ["storage__profile", ["store", "ghost"], None]])
     with pytest.raises(FlexToolConfigError) as err:
         _validate(url, scen)
     assert str(err.value).startswith("Profile links without profile data:\n  storage__profile (store, ghost): "
                                      "profile 'ghost' has no value in any alternative, so it holds the storage "
-                                     "state at 0 (profile_method is upper_limit)."), str(err.value)
+                                     f"state at 0 (profile_method is upper_limit{'' if own else ' (the default)'})."), str(err.value)
 
 
 def test_explicit_none_and_profiles_with_data_are_silent(tmp_path_factory) -> None:
@@ -134,23 +123,15 @@ def _built_in(method: str, target: str, profile_method: str | None) -> tuple[lis
 
 @pytest.mark.parametrize("method", ["round_trip_combined_limit", "round_trip_exclusive_mip"])
 @pytest.mark.parametrize("target", ["state", "charge", "discharge"])
-def test_built_in_storage_profile_without_method_warns_as_entered(tmp_path_factory, method, target) -> None:
-    entities, values = _built_in(method, target, None)
-    with capture_coded() as got:
-        _validate(*_db(tmp_path_factory, f"b104_bi_{method}_{target}", values, entities))
-    assert got.names("W-0306") == ["S, ghost"]
-    assert got.names("W-0306", cls="storage__profile") == ["S, ghost"]
-
-
-@pytest.mark.parametrize("method", ["round_trip_combined_limit", "round_trip_exclusive_mip"])
-@pytest.mark.parametrize("target", ["state", "charge", "discharge"])
-def test_built_in_storage_profile_without_data_names_the_storage(tmp_path_factory, method, target) -> None:
-    entities, values = _built_in(method, target, "upper_limit")
-    url, scen = _db(tmp_path_factory, f"b104_bi_up_{method}_{target}", values, entities)
+@pytest.mark.parametrize("own", [True, False], ids=["own_method", "default"])
+def test_built_in_storage_profile_without_data_names_the_storage(tmp_path_factory, method, target, own) -> None:
+    entities, values = _built_in(method, target, "upper_limit" if own else None)
+    url, scen = _db(tmp_path_factory, f"b104_bi_up_{method}_{target}_{own}", values, entities)
     with pytest.raises(FlexToolConfigError) as err:
         _validate(url, scen)
     held = "the storage state" if target == "state" else "the flow"
     assert str(err.value) == (
         "Profile links without profile data:\n  storage__profile (S, ghost): profile 'ghost' has no value in any "
-        f"alternative, so it holds {held} at 0 (profile_method is upper_limit). Give the profile a value in an "
+        f"alternative, so it holds {held} at 0 (profile_method is upper_limit{'' if own else ' (the default)'}). Give "
+        "the profile a value in an "
         "alternative of the scenario, set profile_method lower_limit or none, or remove the link.")

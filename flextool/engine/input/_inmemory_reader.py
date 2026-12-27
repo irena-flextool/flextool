@@ -3,7 +3,7 @@
 Used by unit tests for processing-layer Param helpers.  The caller
 supplies hand-crafted entity / parameter frames already in the
 post-resolution shape — no SpineDB, no scenario filtering, no default
-fill is applied by the reader (the caller is responsible for shaping
+fill is applied by the reader (:meth:`InMemoryReader.parameter_default` gives the shipped one; the caller is responsible for shaping
 the data exactly as a real source would have produced it).
 
 Every Direct / Projection / Derived helper takes an :class:`InputSource`,
@@ -15,6 +15,8 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 import polars as pl
+
+from flextool.update_flextool.extensions import shipped_definition_default
 
 
 class InMemoryReader:
@@ -30,9 +32,6 @@ class InMemoryReader:
     parameters : Mapping[tuple[str, str], pl.DataFrame]
         ``{(entity_class, parameter_name): frame}``.  Frame schema
         follows :meth:`InputSource.parameter`.
-    defaults : Mapping[tuple[str, str], Any] | None
-        Optional ``{(entity_class, parameter_name): default_value}``.
-        Absent keys imply ``None`` default (§4.5 None-skip branch).
     startup_arcs : pl.DataFrame | None
         Optional ``(unit, node, method)`` frame returned by :meth:`startup_arcs`.  Without it the arcs come
         from the ``("unit__inputNode", "startup_input_method")`` frame, if given.  No arc is hidden: the
@@ -46,16 +45,12 @@ class InMemoryReader:
         self,
         entities: Mapping[str, pl.DataFrame],
         parameters: Mapping[tuple[str, str], pl.DataFrame],
-        defaults: Mapping[tuple[str, str], Any] | None = None,
         startup_arcs: pl.DataFrame | None = None,
     ):
         # Defensive copy: the caller may mutate their inputs after
         # constructing us.  Polars frames are cheap to wrap.
         self._entities: dict[str, pl.DataFrame] = dict(entities)
         self._parameters: dict[tuple[str, str], pl.DataFrame] = dict(parameters)
-        self._defaults: dict[tuple[str, str], Any] = (
-            dict(defaults) if defaults is not None else {}
-        )
         self._startup_arcs = startup_arcs
 
     # ------------------------------------------------------------------
@@ -85,7 +80,8 @@ class InMemoryReader:
         return self.parameter(entity_class, parameter_name)
 
     def parameter_default(self, entity_class: str, parameter_name: str) -> Any:
-        return self._defaults.get((entity_class, parameter_name))
+        """FlexTool's shipped default: the only one a database that runs can have (``_db_reader.check_defaults``)."""
+        return shipped_definition_default(entity_class, parameter_name)
 
     def startup_arcs(self) -> pl.DataFrame:
         """``(unit, node, method)`` (Utf8) of the arcs with ``startup_input_method`` ``startup_and_input`` or
@@ -193,7 +189,7 @@ class InMemoryReader:
                  if c not in ent_cols and c != "value" and kept.get_column(c).null_count() == kept.height]
         params = dict(self._parameters)
         params[(entity_class, parameter_name)] = kept.drop(empty)
-        return InMemoryReader(self._entities, params, self._defaults, startup_arcs=self._startup_arcs)
+        return InMemoryReader(self._entities, params, startup_arcs=self._startup_arcs)
 
     def parameter_shape_variants(self, entity_class: str,
                                   parameter_name: str,

@@ -98,14 +98,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "is ignored.\n\n"
        "**How to fix:** use a dynamic `reserve_method` (`dynamic_only`, `timeseries_and_dynamic`, "
        "`dynamic_and_large_failure` or `all`), or remove the ratio."),
-    _w("W-0110", "reserve link has no max_share; it provides no reserve",
-       "Reserve link without max_share", _GROUPS,
-       "A `reserve__upDown__unit__node`, `reserve__upDown__connection__node` or `reserve__upDown__storage` "
-       "link has no `max_share`, the largest share of the capacity that may be held as that reserve. Without it the "
-       "unit, connection or storage holds none of that reserve. Before FlexTool 4.8 such a link held reserve up to "
-       "its whole capacity when no link of the model had a `max_share`.\n\n"
-       "**How to fix:** give the link a `max_share` (1 for its whole capacity), or remove the link (or make it "
-       "inactive in the alternative) if it should not provide the reserve."),
     _w("W-0112", "group's {limit} is 0 although its method or flag is on",
        "Switched-on group limit of 0", _GROUPS,
        "The group switches on a capacity margin, inertia or non-synchronous limit (see W-0101 for the pairs), and the "
@@ -116,13 +108,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(`non_synchronous_limit`) or `-inf` (a capacity margin)."),
     _w("W-0113", "reserve link of a flow with a fixed profile; it provides no reserve",
        "Reserve link of a flow with a fixed profile", _GROUPS,
-       "The link has a `max_share`, but the flow that would provide the reserve has a profile with `profile_method` "
-       "*fixed* and no compliance fee. Such a flow has no headroom, so the link provides no reserve, upward or "
+       "The link may hold reserve (its `max_share` is above 0; without a value it is 1), but the flow that would provide the "
+       "reserve has a profile with `profile_method` *fixed* and no compliance fee. Such a flow has no headroom, so the link provides no reserve, upward or "
        "downward: other providers hold it, or it is left short at `penalty_reserve`. A storage is named only when none "
        "of its flows is free. The requirement of the reserve still counts the flow (`increase_reserve_ratio`, "
        "`large_failure_ratio`).\n\n"
-       "**How to fix:** make the link inactive in the alternative (or remove its `max_share`). If the flow should "
-       "provide reserve, use `profile_method` *upper_limit* or *lower_limit*, or give the profile a `fee_above` or "
+       "**How to fix:** make the link inactive in the alternative, or give it a `max_share` of 0 if it should only raise "
+       "the requirement. If the flow should provide reserve, use `profile_method` *upper_limit* or *lower_limit*, or give the profile a `fee_above` or "
        "`fee_below`: the reserve then pays the fee."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
@@ -325,11 +317,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`unit_of_measure` is the amount unit (m3, MWh), not the rate (m3/h, MW); with a rate the flows would be "
        "labelled wrong. The debug log suggests the amount unit.\n\n"
        "**How to fix:** set the amount unit (e.g. `m3` for `m3/h`)."),
-    _w("W-0306", "profile link ({cls}) has no profile_method; the profile is not applied",
-       "Profile link without profile_method", _PROFILES,
-       "A `storage__profile` / `connection__profile` link without an authored `profile_method` gets the default "
-       "`none`, so the profile is not applied. An explicit `none` is not reported.\n\n"
-       "**How to fix:** set `profile_method` `upper_limit`, `lower_limit` or `fixed`, or remove the link."),
     _w("W-0307", "profile above 1.5 limits a unit flow; it looks like a percentage",
        "Profile that looks like a percentage", _PROFILES,
        "The profile limits a unit flow (`upper_limit` or `fixed`) and has values above 1.5. A profile is a share "
@@ -477,9 +464,9 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "repair tool records one.\n\n"
        "For `invest_methods` (migration from data version 21 to 22): the list should contain `not_allowed`. If "
        "it is missing, the method parameter default of `invest_method` (unit, connection, node) and any value that was "
-       "`not_allowed` before that date now read `cumulative_limits`. Each such entity without a "
-       "`cumulative_max_capacity` stops the run with an input error; in FlexTool 4.4 to 4.8.1 it could invest and "
-       "retire without limit, so check the results of those versions.\n\n"
+       "`not_allowed` before that date now read `cumulative_limits`. A run stops until the "
+       "defaults are FlexTool's, and for each such value without a `cumulative_max_capacity`; in FlexTool 4.4 to "
+       "4.8.1 it could invest and retire without limit, so check the results of those versions.\n\n"
        "**How to fix:** run the repair tool on the database, in a terminal:\n\n"
        "`flextool-repair-value-list \"<database>\"`\n\n"
        "or, with the Python of FlexTool's environment, "
@@ -507,20 +494,4 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "that you have checked every item above, and the tool records the repair in a copy without changing any "
        "value.\n\n"
        "If you copied data from this database into another one, check that one too."),
-    # TODO(v5.0.0): remove W-0491 with the repair tool (flextool/update_flextool/list_default_restore.py).
-    _w("W-0491", "defaults emptied by an old upgrade", "Method parameter defaults lost in an old upgrade", _DATABASE,
-       "An upgrade of this database before FlexTool 4.6.3 left some method parameter defaults empty: an old Spine "
-       "library had stored them in a form the upgrade could not read. The line names them (up to three; the run "
-       "log lists all of them with FlexTool's defaults). An empty default works like FlexTool's default, because "
-       "FlexTool uses its default when none is stored. Only `storage_start_end_method` can change results; "
-       "when the line names it, an unaffected database keeps the start of storages with their own start "
-       "value fixed (`fix_start`), and this one leaves it free. The GUI lists a \"Method parameter defaults lost "
-       "in an old upgrade\" message for it when it opens the project, with a button that copies the repair "
-       "command.\n\n"
-       "**How to fix:** run the repair tool on the database: `flextool-repair-value-list \"<database>\"` (or "
-       "`python -P -m flextool.cli.cmd_repair_value_list \"<database>\"`). It writes a repaired copy next to the "
-       "original, puts FlexTool's defaults back and lists each such storage to check. Then use the copy in "
-       "place of the original. The note stops once the database holds the tool's repair record. The steps are "
-       "in [Repairing a value list](../terminal_workflow.md#repairing-a-value-list-w-0490).",
-       severity=NOTE, examples=3),
 )
