@@ -243,22 +243,6 @@ def test_expand_coarse_first_step_mode() -> None:
         expand_coarse(lp, _Steps(), mode="spread")
 
 
-def test_expand_value_keys_copies_to_missing_steps() -> None:
-    """The HiGHS-name reader's keys ``(d, t, p, source, sink)``: the same rule as expand_coarse."""
-    from flextool.engine.output._coarse_flows import coarse_steps, expand_value_keys
-
-    keys = {("d1", "t1", "pipe", "x", "y"): 2.0, ("d1", "t4", "pipe", "x", "y"): 3.0,
-            ("d1", "t2", "elz", "a", "b"): 6.0, ("d1", "t5", "pipe", "x", "y"): 9.0}
-    expand_value_keys(keys, coarse_steps(_Steps()))
-    pipe = {k[1]: v for k, v in keys.items() if k[2] == "pipe"}
-    assert pipe == {"t1": 2.0, "t2": 2.0, "t3": 2.0, "t4": 3.0, "t5": 9.0, "t6": 3.0}
-    assert keys[("d1", "t2", "elz", "a", "b")] == 6.0
-    events = {("d1", "t1", "pipe"): 1.0, ("d1", "t2", "elz"): 6.0}
-    expand_value_keys(events, coarse_steps(_Steps()), mode="first")
-    assert {k[1]: v for k, v in events.items() if k[2] == "pipe"} == {
-        "t1": 1.0, "t2": 0.0, "t3": 0.0}
-
-
 def _gate_patterns():
     from flextool.engine.output._coarse_flows import COARSE_VARS
 

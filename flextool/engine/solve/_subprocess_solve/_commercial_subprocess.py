@@ -39,7 +39,6 @@ from flextool.engine.solve._subprocess_solve._common import (
     _generic_row_id,
     _remove_old_results,
     _row_names_from_cstrs,
-    _set_objective_constant,
     _SolHighsShim,
 )
 
@@ -680,19 +679,12 @@ def _solve_commercial_subprocess(
                     row_dual[rid] = float(dv)
         col_dual = np.zeros(n_cols, dtype=np.float64)
 
-        # Wrap the parsed arrays in the same duck-typed shim the HiGHS
-        # save-memory path uses.  Downstream writers consume
-        # ``allVariableNames()`` / ``getSolution()`` / ``getLp().row_names_``
-        # / ``passColName()`` identically to a live ``highspy.Highs`` — no
-        # 33 GB sidecar ``readModel``, no MPS text round-trip.
+        # The same stand-in handle as on the HiGHS save-memory path.
         obj = objective if objective is not None else 0.0
         h = _SolHighsShim(
-            col_names=col_names,
-            row_names=row_names,
             col_value=col_value,
             col_dual=col_dual,
             row_dual=row_dual,
-            objective=obj,
         )
 
         sol = Solution(
@@ -705,8 +697,8 @@ def _solve_commercial_subprocess(
             row_names=row_names,
             vars=dict(problem._vars),
             highs=h,
+            obj_offset=obj_offset,
         )
-        _set_objective_constant(sol, obj_offset)
         # The status parsed from the solution file (OPTIMAL / INFEASIBLE /
         # UNBOUNDED / a limit / OTHER); the acceptance check records it
         # as the solve's model status (no HiGHS diagnostics exist here).

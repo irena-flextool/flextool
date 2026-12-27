@@ -86,9 +86,7 @@ def solve_via_subprocess(
     -------
     polar_high.Solution
         Carries a :class:`_SolHighsShim` bound to the parsed
-        primal/dual arrays and the recovered column/row names.
-        Downstream writers see a uniform ``sol.highs`` shape regardless
-        of which solver actually ran.
+        primal/dual arrays, and the recovered column/row names.
     """
     # Objective targets, bounds, cutoffs and absolute gaps are written in
     # unscaled currency; the solver reads them against the objective of the

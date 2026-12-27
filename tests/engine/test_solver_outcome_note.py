@@ -416,8 +416,7 @@ def test_save_memory_solve_has_no_snapshot_and_no_report(monkeypatch):
         raise AssertionError("kkt_report called")
 
     monkeypatch.setattr(polar_high, "kkt_report", must_not_run)
-    shim = _SolHighsShim(col_names=["x"], row_names=[], col_value=np.array([0.0]), col_dual=np.array([0.0]),
-                         row_dual=np.array([]), objective=0.0)
+    shim = _SolHighsShim(col_value=np.array([0.0]), col_dual=np.array([0.0]), row_dual=np.array([]))
     assert snapshot_highs_outcome(shim) is None
 
 

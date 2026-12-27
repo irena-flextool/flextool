@@ -1,28 +1,19 @@
 """
-Direct HiGHS solution → parquet extractor.
+Solved LP → parquet extractor.
 
-Pipeline: HiGHS (in-memory) → VARIABLE_SPECS harvest →
-``output_parquet/*.parquet`` → downstream pandas.
+Pipeline: ``polar_high.Solution`` → VARIABLE_SPECS harvest →
+``output_raw/*.parquet`` → downstream pandas.
 
 Design
 ------
-HiGHS exposes the MPS column names through
-``highspy.Highs.allVariableNames()`` and the solution through
-``Highs.getSolution().col_value``.  The two arrays are index-aligned.
+A variable's values come from the Solution as a long polars frame
+``(*index columns, value)`` (``engine.output._solution_frames``), the
+index columns taken from the variable's own frame.  The reduced costs and
+the constraint duals are found by their LP names ``<family>[<idx1>,...]``.
 
-MPS variable names look like::
-
-    <var_name>[<idx1>,<idx2>,...,<period>,<time>]   # time-indexed vars
-    <var_name>[<idx1>,...,<period>]                 # period-only vars (e.g. v_invest)
-
-Splitting on '[', ',' and ']' recovers the indices.  This assumes entity
-names never contain commas or brackets — a requirement for unambiguous
-MPS emission.
-
-We retain only the ``dt_realize_dispatch`` timesteps — rolling-window
-solves compute a longer horizon but only realize the first chunk.  The
-filter runs inside the single pass over HiGHS names (O(1) set lookup)
-so non-realized rows are never materialised.
+The LP has every step of the solve's horizon, a rolling solve realizes
+only the first part: the join on the realized rows (``dt_realize_dispatch``)
+drops the others.
 
 Storage layout: wide.  Row MultiIndex = ``(solve, period, time)`` (or
 ``(solve, period)`` for non-time vars), column (Multi)Index = the
@@ -43,11 +34,11 @@ Public API
   one parquet per variable for a given solve.
 * Loading: use :func:`flextool.lean_parquet.read_lean_parquet` directly.
 
-Usage from solver_runner (after a successful ``h.run()``)::
+Usage (``engine.output._writer``, after an accepted solve)::
 
     from flextool.process_outputs.read_highs_solution import write_all_variables
     write_all_variables(
-        h, solve_name=current_solve,
+        sol, solve_name=current_solve,
         output_dir=wf / "output_raw",
         realized_dispatch_csv=wf / "solve_data/realized_dispatch.csv",
     )
@@ -80,18 +71,16 @@ from flextool.process_outputs.read_highs_solution._index import (
     _load_realized_invest_periods_list as _load_realized_invest_periods_list,
     _load_realized_list as _load_realized_list,
     _load_realized_periods as _load_realized_periods,
-    _name_regex as _name_regex,
 )
 from flextool.process_outputs.read_highs_solution._extract import (
     empty_variable_frame as empty_variable_frame,
     extract_variable as extract_variable,
-    handle_col_dual as handle_col_dual,
+    _named_frame as _named_frame,
     write_variable_parquet as write_variable_parquet,
 )
 from flextool.process_outputs.read_highs_solution._writers import (
     DIVEST_BUILT_OUTPUTS as DIVEST_BUILT_OUTPUTS,
     EXTEND_OUTPUTS as EXTEND_OUTPUTS,
-    _solution_frame as _solution_frame,
     write_v_divest_built as write_v_divest_built,
     write_v_dual_invest_by_class as write_v_dual_invest_by_class,
     write_v_dual_node_balance as write_v_dual_node_balance,

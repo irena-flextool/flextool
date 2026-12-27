@@ -49,9 +49,8 @@ Neither path re-reads the MPS through :meth:`highspy.Highs.readModel`
 in the parent: that used to spike tens of GB of RSS on large LPs, and
 hard-failed on FlexTool's own free-format MPS whenever an entity name
 contained a space.  Instead both wrap the parsed arrays in a
-:class:`_SolHighsShim`, giving downstream output writers a uniform
-``Solution.highs`` shape — they keep doing
-``h.allVariableNames() + h.getSolution()`` regardless of which solver
+:class:`_SolHighsShim`, the ``Solution.highs`` of such a solve; the
+output writers read the ``Solution``, which is the same whichever solver
 produced the result.
 
 Loses warm-LP reuse for the cascade — ``write_mps(release=True)``

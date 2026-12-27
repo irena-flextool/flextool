@@ -2908,9 +2908,8 @@ def _drive_cascade(
             # By the time we reach here the PRIOR iter's per-iter
             # consumers all ran on its own iter:
             #
-            # * ``write_outputs_for_solve`` (the writers that needed
-            #   ``sol.highs.allVariableNames()`` / ``getSolution()``
-            #   / ``getLp().row_names_``) — done.
+            # * ``write_outputs_for_solve`` (the writers that need the
+            #   values, duals and index frames of ``sol``) — done.
             # * ``build_handoff_from_solution`` — done; carrier stored
             #   in ``step.handoff`` survives this slim.
             #

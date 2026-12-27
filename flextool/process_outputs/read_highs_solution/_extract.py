@@ -1,4 +1,4 @@
-"""Extraction of one :class:`VariableSpec` quantity from a solved HiGHS instance (:func:`extract_variable`)
+"""Extraction of one :class:`VariableSpec` quantity from a solved LP (:func:`extract_variable`)
 and its parquet (:func:`write_variable_parquet`).
 
 Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package docstring).
@@ -11,11 +11,12 @@ from typing import Mapping, Sequence, TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
+import polars as pl
 
 from flextool.lean_parquet import write_lean_parquet
 
 if TYPE_CHECKING:
-    import highspy
+    from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
 
@@ -27,7 +28,6 @@ from flextool.process_outputs.read_highs_solution._index import (
     _load_canonical_dt_order,
     _load_realized_invest_periods_list,
     _load_realized_list,
-    _name_regex,
     _row_index_names,
 )
 from flextool.process_outputs.read_highs_solution._specs import (
@@ -86,30 +86,41 @@ def empty_variable_frame(
     return pd.DataFrame(index=rows, columns=empty_cols, dtype=float)
 
 
-def handle_col_dual(h: "object", solution: "object | None" = None) -> "object":
-    """The reduced costs of the solve on ``h``, in the model's own units.
+def _named_frame(names: Sequence[str], values, name: str) -> "pl.DataFrame | None":
+    """``(c0, c1, ..., value)`` (Utf8 keys) of the rows ``name[k0,k1,...]`` among the LP names ``names``, in LP order;
+    None without one."""
+    prefix = f"{name}["
+    rows = [(*item[len(prefix):-1].split(","), float(v)) for item, v in zip(names, values)
+            if item and item.startswith(prefix)]
+    if not rows:
+        return None
+    keys = [f"c{i}" for i in range(len(rows[0]) - 1)]
+    return pl.DataFrame(rows, schema={**dict.fromkeys(keys, pl.Utf8), "value": pl.Float64}, orient="row")
 
-    After an autoscale Layer-2 unscale, HiGHS's ``getSolution().col_dual``
-    is in scaled coordinates (``setSolution`` recomputes it from the
-    handle's scaled cost and matrix), so the unscale keeps the true values
-    on the handle as ``_flextool_unscaled_col_dual`` (item 239).  They are
-    used while the handle has not been solved again since (model status
-    ``kNotset``, which ``setSolution`` leaves and a ``run`` replaces).
-    ``solution`` is an already fetched ``h.getSolution()``.
-    """
-    sol = solution if solution is not None else h.getSolution()
-    stashed = getattr(h, "_flextool_unscaled_col_dual", None)
-    if stashed is not None:
-        # Only the in-process HiGHS handle carries the stash (the unscale sets it there only).
-        import highspy
 
-        if h.getModelStatus() == highspy.HighsModelStatus.kNotset and len(stashed) == len(sol.col_dual):
-            return stashed
-    return sol.col_dual
+def _long_frame(sol: "Solution", name: str, source: str) -> "pl.DataFrame | None":
+    """``(*index columns, value)`` (Utf8 keys) of the quantity ``source`` of the LP family ``name``, in LP order; None when
+    the solve has none.  polar-high gives the index columns of the variables' values only: the reduced costs and the
+    constraint duals are found by their LP names."""
+    # Imported here: flextool.engine pulls in polar_high and its solver backends, which `import flextool` must not load.
+    from flextool.engine.output._solution_frames import SPLIT_FAMILIES, family_values
+
+    if source == "col_value":
+        return family_values(sol, name)
+    if source == "col_dual":
+        parts = [_named_frame(sol.col_names, sol.col_dual, part) for part in SPLIT_FAMILIES.get(name, (name,))]
+        parts = [p for p in parts if p is not None]
+        return pl.concat(parts, how="vertical") if parts else None
+    if source == "row_dual":
+        return _named_frame(sol.row_names, sol.row_dual, name)
+    raise ValueError(
+        f"Unknown source '{source}' — expected one of "
+        "'col_value', 'col_dual', 'row_dual'"
+    )
 
 
 def extract_variable(
-    h: "highspy.Highs",
+    sol: "Solution",
     name: str,
     col_names: Sequence[str],
     *,
@@ -123,22 +134,17 @@ def extract_variable(
     trailing_col_names: Sequence[str] = (),
     flex_data: "FlexData | None" = None,
     provider: "object | None" = None,
-    col_names_cache: Sequence[str] | None = None,
-    row_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
-    col_dual: "object | None" = None,
-    row_dual: "object | None" = None,
     period_source: str = "dispatch",
-    coarse_steps: "object | None" = None,
+    coarse_steps: "pl.DataFrame | None" = None,
 ) -> pd.DataFrame:
-    """Extract one quantity from a solved HiGHS instance as a wide DataFrame.
+    """Extract one quantity from a solved LP as a wide DataFrame.
 
     Parameters mirror :class:`VariableSpec` plus ``solve_name`` (tag
     inserted into the row MultiIndex — typically the current solve name).
-    ``source`` selects which aligned array HiGHS exposes —
-    ``"col_value"``, ``"col_dual"`` (both keyed by
-    ``allVariableNames()``) or ``"row_dual"`` (keyed by
-    ``getLp().row_names_``).  ``value_scale`` is applied once per raw
+    ``source`` selects the array of the Solution — ``"col_value"``,
+    ``"col_dual"`` (the reduced costs) or ``"row_dual"``.  The index
+    columns are taken by position: ``col_names``, the period, the time,
+    ``trailing_col_names``.  ``value_scale`` is applied once per raw
     value (typically ``1e6`` for dual sources, to undo
     ``scale_the_objective``).
 
@@ -165,43 +171,24 @@ def extract_variable(
         MultiIndex when ``len(col_names) >= 2``, a single-level ``Index``
         otherwise.  Missing combinations are filled with 0.0.
     """
-    # Cached arrays (hoisted out of the per-spec loop by
-    # ``write_all_variables``) are used when provided; otherwise fall
-    # back to fetching from the live HiGHS instance so the standalone /
-    # single-spec code path keeps working unchanged.
-    if source == "row_dual":
-        # Constraint names are stored on the LP struct, not exposed via
-        # a bulk getter on Highs itself — ``getLp().row_names_`` is the
-        # fast path (no per-row Python call).
-        names = row_names_cache if row_names_cache is not None else h.getLp().row_names_
-        values = row_dual if row_dual is not None else h.getSolution().row_dual
-    elif source == "col_dual":
-        names = col_names_cache if col_names_cache is not None else h.allVariableNames()
-        values = col_dual if col_dual is not None else handle_col_dual(h)
-    elif source == "col_value":
-        names = col_names_cache if col_names_cache is not None else h.allVariableNames()
-        values = col_value if col_value is not None else h.getSolution().col_value
-    else:
-        raise ValueError(
-            f"Unknown source '{source}' — expected one of "
-            "'col_value', 'col_dual', 'row_dual'"
-        )
-    if len(names) != len(values):
-        raise RuntimeError(
-            f"HiGHS name / value length mismatch for '{name}' "
-            f"(source={source}): {len(names)} names vs {len(values)} values"
-        )
-
-    prefix = f"{name}["
-    pattern = _name_regex(name)
-    trailing = (2 if has_time else 1) if has_period else 0
-    n_trailing_cols = len(trailing_col_names)
-    expected_arity = len(col_names) + trailing + n_trailing_cols
+    n_rows_dims = (2 if has_time else 1) if has_period else 0
     row_index_names = _row_index_names(has_period=has_period, has_time=has_time)
     # Full column-name tuple — leading cols (before period) + trailing
     # cols (after period/time).  Used for the column (Multi)Index and
     # for the empty-frame shape.
     full_col_names: tuple[str, ...] = tuple(col_names) + tuple(trailing_col_names)
+
+    cells = _long_frame(sol, name, source)
+    if cells is not None and cells.width - 1 != len(full_col_names) + n_rows_dims:
+        if source != "row_dual":
+            raise ValueError(f"{name} has the index ({', '.join(cells.columns[:-1])}); its output reads "
+                             f"{len(full_col_names) + n_rows_dims} index columns: {', '.join(full_col_names)} and "
+                             f"{n_rows_dims} for the period and the time")
+        # A stochastic investment solve has some limits per scenario leaf (``minInvest_entity_total_path_*``): no output
+        # holds those duals.
+        _logger.warning("The duals of %s are left out of the results: %d index columns, not %d",
+                        name, cells.width - 1, len(full_col_names) + n_rows_dims)
+        cells = None
 
     # Canonical row order: read directly from a CSV that
     # iterates the same set the per-solve parameter CSVs do.  Building
@@ -279,68 +266,10 @@ def extract_variable(
     else:
         canonical_rows = [()]  # one row: just (solve,)
 
-    # Single pass over HiGHS: dict ``(d[, t], *col_vals) → value`` plus
-    # first-appearance unique col_vals tracking.
-    values_by_key: dict[tuple[str, ...], float] = {}
-    seen_cols_set: set[tuple[str, ...]] = set()
-    seen_cols: list[tuple[str, ...]] = []
-
-    for item_name, val in zip(names, values):
-        if not item_name.startswith(prefix):
-            continue
-        m = pattern.match(item_name)
-        if not m:
-            _logger.warning("Unrecognised %s name: %s", name, item_name)
-            continue
-        # GLPSOL/MPS quoting: any symbolic name containing a colon (e.g.
-        # ISO 8601 timestamps like ``2050-01-01T00:00:00``) is wrapped in
-        # single quotes when written to the .mps and HiGHS preserves
-        # those quotes verbatim in ``allVariableNames()``.  The canonical
-        # row order (read from ``solve_data/p_step_duration.csv``) has
-        # bare timestamps, so without stripping here every time-indexed
-        # row_key would silently miss the canonical lookup at line ~773
-        # and the resulting parquet would be filled with zeros.
-        parts = [p.strip("'") for p in m.group(1).split(",")]
-        if len(parts) != expected_arity:
-            _logger.warning(
-                "Unexpected %s arity (%d, expected %d): %s",
-                name, len(parts), expected_arity, item_name,
-            )
-            continue
-        col_end = len(col_names)
-        leading_col_vals = tuple(parts[:col_end])
-        if has_period and has_time:
-            row_key: tuple[str, ...] = (parts[col_end], parts[col_end + 1])
-            row_len = 2
-        elif has_period:
-            row_key = (parts[col_end],)
-            row_len = 1
-        else:
-            row_key = ()
-            row_len = 0
-        trailing_start = col_end + row_len
-        trailing_col_vals = tuple(
-            parts[trailing_start:trailing_start + n_trailing_cols]
-        )
-        col_vals = leading_col_vals + trailing_col_vals
-        if col_vals not in seen_cols_set:
-            seen_cols.append(col_vals)
-            seen_cols_set.add(col_vals)
-        values_by_key[row_key + col_vals] = float(val) * value_scale
-
-    # Imported here: flextool.engine pulls in polar_high and its solver backends, which `import flextool`
-    # must not load.
-    from flextool.engine.output import _coarse_flows
-
-    if name in _coarse_flows.COARSE_VARS and has_period and has_time:
-        steps = coarse_steps if coarse_steps is not None else _coarse_flows.coarse_steps(flex_data, name)
-        _coarse_flows.expand_value_keys(values_by_key, steps, mode=_coarse_flows.COARSE_VARS[name])
-
-    # No variable values matched — produce the same N_rows × 0-cols
-    # frame the CSV writers would have produced (with the canonical
+    # No cells — produce the same N_rows × 0-cols frame (with the canonical
     # row index), so downstream ``DataFrame.mul(axis=1, level=0)``
     # against a populated parameter frame doesn't get an empty operand.
-    if not seen_cols:
+    if cells is None:
         return empty_variable_frame(
             solve_name, full_col_names,
             has_period=has_period, has_time=has_time,
@@ -352,41 +281,44 @@ def extract_variable(
             ),
         )
 
-    # Build the wide matrix by canonical row × first-appearance col
-    # position lookup.  Single dict iteration; the lookup itself is
-    # O(1) per entry.
-    n_cols_total = len(full_col_names)
-    if canonical_rows is None:
-        # Defensive: no canonical source available — fall back to
-        # first-appearance row order from the HiGHS scan.
-        seen_rows_set: set[tuple[str, ...]] = set()
-        canonical_rows = []
-        for k in values_by_key:
-            row_key = k[: -n_cols_total] if n_cols_total else k
-            if row_key not in seen_rows_set:
-                canonical_rows.append(row_key)
-                seen_rows_set.add(row_key)
+    # Index columns r0, r1 (the output's row: period, time) and c0, c1, ... (its column), in the order of the LP index.
+    row_dims = [f"r{i}" for i in range(n_rows_dims)]
+    col_dims = [f"c{i}" for i in range(len(full_col_names))]
+    index = [*col_dims[:len(col_names)], *row_dims, *col_dims[len(col_names):]]
+    cells = (cells.rename(dict(zip(cells.columns, index)))
+             .with_columns(pl.col("value") * value_scale))
+    # Columns: every one the LP has, in its order, also one without a realized cell.
+    columns = cells.select(col_dims).unique(maintain_order=True)
 
-    row_pos = {r: i for i, r in enumerate(canonical_rows)}
-    col_pos = {c: j for j, c in enumerate(seen_cols)}
-    matrix = np.zeros((len(canonical_rows), len(seen_cols)), dtype=float)
-    for key, val in values_by_key.items():
-        if n_cols_total:
-            row_key = key[: -n_cols_total]
-            col_key = key[-n_cols_total:]
-        else:
-            row_key = key
-            col_key = ()
-        i = row_pos.get(row_key)
-        if i is None:
-            continue  # row not in canonical (e.g. storage-reference timestep)
-        matrix[i, col_pos[col_key]] = val
+    lp_rows = cells.select(row_dims)
+    from flextool.engine.output import _coarse_flows
+
+    if name in _coarse_flows.COARSE_VARS and has_period and has_time:
+        steps = coarse_steps if coarse_steps is not None else _coarse_flows.coarse_steps(flex_data, name)
+        if steps is not None and steps.height > 0:
+            cells = _coarse_flows.expand_steps(cells, steps, mode=_coarse_flows.COARSE_VARS[name], p="c0", d="r0", t="r1")
+
+    if canonical_rows is None:
+        # No canonical source: the rows in the order of the LP, then those the coarse steps add.
+        canonical_rows = pl.concat([lp_rows, cells.select(row_dims)]).unique(maintain_order=True).rows()
+
+    if row_dims:
+        rows = (pl.DataFrame(canonical_rows, schema=dict.fromkeys(row_dims, pl.Utf8), orient="row")
+                .with_row_index("__row").unique(row_dims, keep="last"))
+        # The inner join drops the cells of a row that is not in the output (e.g. a look-ahead step).
+        cells = cells.join(rows, on=row_dims, how="inner")
+    else:
+        cells = cells.with_columns(__row=pl.lit(0, dtype=pl.UInt32))
+    cells = cells.join(columns.with_row_index("__col"), on=col_dims, how="inner")
+    matrix = np.zeros((len(canonical_rows), columns.height), dtype=float)
+    matrix[cells["__row"].to_numpy(), cells["__col"].to_numpy()] = cells["value"].to_numpy()
     # Normalise IEEE negative zeros to positive zero — HiGHS occasionally
     # returns ``-0.0`` for variables pinned at the lower bound, and pandas
     # ``assert_frame_equal`` distinguishes ``-0.0`` from ``0.0``.
     matrix += 0.0
 
-    if n_cols_total >= 2:
+    seen_cols = columns.rows()
+    if len(full_col_names) >= 2:
         col_idx: pd.Index = pd.MultiIndex.from_tuples(
             seen_cols, names=list(full_col_names),
         )
@@ -405,7 +337,7 @@ def extract_variable(
 
 
 def write_variable_parquet(
-    h: "highspy.Highs",
+    sol: "Solution",
     spec: VariableSpec,
     *,
     solve_name: str,
@@ -416,11 +348,6 @@ def write_variable_parquet(
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
     provider: "object | None" = None,
-    col_names_cache: Sequence[str] | None = None,
-    row_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
-    col_dual: "object | None" = None,
-    row_dual: "object | None" = None,
     realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
 ) -> Path:
     """Extract the quantity described by *spec* and write a per-solve parquet.
@@ -452,7 +379,7 @@ def write_variable_parquet(
         df: pd.DataFrame | None = None
         for src_name in spec.derived_from:
             src_df = extract_variable(
-                h, src_name, spec.col_names,
+                sol, src_name, spec.col_names,
                 solve_name=solve_name,
                 has_time=spec.has_time,
                 has_period=spec.has_period,
@@ -463,18 +390,13 @@ def write_variable_parquet(
                 trailing_col_names=spec.trailing_col_names,
                 flex_data=flex_data,
                 provider=provider,
-                col_names_cache=col_names_cache,
-                row_names_cache=row_names_cache,
-                col_value=col_value,
-                col_dual=col_dual,
-                row_dual=row_dual,
                 period_source=spec.period_source,
             )
             df = src_df if df is None else df.add(src_df, fill_value=0.0)
         assert df is not None  # guaranteed: derived_from is non-empty
     else:
         df = extract_variable(
-            h, spec.name, spec.col_names,
+            sol, spec.name, spec.col_names,
             solve_name=solve_name,
             has_time=spec.has_time,
             has_period=spec.has_period,
@@ -485,11 +407,6 @@ def write_variable_parquet(
             trailing_col_names=spec.trailing_col_names,
             flex_data=flex_data,
             provider=provider,
-            col_names_cache=col_names_cache,
-            row_names_cache=row_names_cache,
-            col_value=col_value,
-            col_dual=col_dual,
-            row_dual=row_dual,
             period_source=spec.period_source,
         )
     if spec.realized_part and realized_shares is not None and not df.empty:

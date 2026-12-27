@@ -10,8 +10,7 @@ retirements and their costs, and its ``summary_solve`` row:
 * ``_solve_order.txt`` entry (the union orders the solve before a later dispatch solve);
 * ``v_obj`` (the objective = the Benders upper bound);
 * the investment decision parquets ``v_invest`` / ``v_divest`` and the per-cohort retirement / life-extension
-  ones (``write_v_divest_built`` / ``write_v_extend``), through :class:`_FrameHighs`, a read-only stand-in for the
-  HiGHS handle that holds only these columns;
+  ones (``write_v_divest_built`` / ``write_v_extend``);
 * the cohort capacity and the per-solve parameter and set slices (the capacity and cost tables read them);
 * ``v_noise_floor_d``: the noise floors the decisions were snapped with (``BendersResult.invest_noise_floors``), so
   the derived capacities snap within them as a monolithic solve's do.
@@ -25,55 +24,16 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Mapping
-
-import numpy as np
 
 if TYPE_CHECKING:
     import polars as pl
 
 _logger = logging.getLogger(__name__)
 
-#: Frame names of ``invest_solution_vars`` → the column name the output writers read (``_writer._VAR_RENAME``).
-_COLUMN_NAME = {"v_invest_p": "v_invest", "v_invest_n": "v_invest", "v_divest_p": "v_divest",
-                "v_divest_n": "v_divest"}
 #: The variable specs and custom writers (``write_all_variables``) of the investment decisions.
 _SPECS = ("v_invest", "v_divest")
 _CUSTOM_WRITERS = ("v_obj", "v_divest_built", "v_extend")
-
-
-class _FrameHighs:
-    """The investment frames of a Benders solve as a solved HiGHS handle for the output writers: the columns
-    ``<name>[<dim values>]`` (the names polar-high gives them, after ``_writer._rename_invest_columns``) with their
-    values, reduced costs NaN, no rows, and the objective."""
-
-    def __init__(self, frames: Mapping[str, "pl.DataFrame"], scaled_objective: float):
-        names: list[str] = []
-        values: list[float] = []
-        for family, frame in frames.items():
-            column = _COLUMN_NAME.get(family, family)
-            dims = [c for c in frame.columns if c != "value"]
-            for row in frame.select(*dims, "value").iter_rows():
-                names.append(f"{column}[{','.join(str(x) for x in row[:-1])}]")
-                values.append(float(row[-1]))
-        self._names = names
-        self._solution = SimpleNamespace(col_value=np.asarray(values, dtype=float),
-                                         col_dual=np.full(len(values), np.nan), row_dual=np.empty(0))
-        # ``write_v_obj`` reads this before ``getObjectiveValue`` (the autoscale stash; already in solver units).
-        self._flextool_unscaled_objective = scaled_objective
-
-    def allVariableNames(self) -> list[str]:  # noqa: N802 - highspy API
-        return self._names
-
-    def getSolution(self) -> SimpleNamespace:  # noqa: N802 - highspy API
-        return self._solution
-
-    def getLp(self) -> SimpleNamespace:  # noqa: N802 - highspy API
-        return SimpleNamespace(row_names_=[])
-
-    def getObjectiveValue(self) -> float:  # noqa: N802 - highspy API
-        return self._flextool_unscaled_objective
 
 
 def without_dispatch(flex_data):
@@ -132,9 +92,11 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
                 if provider is not None and provider.has(name) else None)
 
     realized_periods_csv = _frame("solve_data/realized_invest_periods_of_current_solve")
-    h = _FrameHighs(frames, float(objective) * float(scale_the_objective))
+    # The result writers read the decisions as those of a solved Solution (``Solution.value(name)``).
+    snap = SnapshotSolution(_vars=dict(frames), flextool_noise_floors=noise_floors,
+                            obj=float(objective) * float(scale_the_objective))
     write_all_variables(
-        h, solve_name=roll_name, output_dir=output_dir,
+        snap, solve_name=roll_name, output_dir=output_dir,
         realized_dispatch_csv=_frame("solve_data/realized_dispatch"),
         realized_periods_csv=realized_periods_csv,
         specs=[s for s in VARIABLE_SPECS if s.name in _SPECS],
@@ -148,8 +110,6 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
         write_v_noise_floor(noise_floors, solve_name=roll_name, output_dir=output_dir,
                             flex_data=without_dispatch(flex_data), realized_periods_csv=realized_periods_csv,
                             provider=provider)
-    # The cohort capacity and the parameter / set slices read the decisions through ``Solution.value(name)``.
-    snap = SnapshotSolution(_vars=dict(frames), flextool_noise_floors=noise_floors)
     write_cohort_capacity(snap, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
     if flex_data is None:
         return

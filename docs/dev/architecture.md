@@ -1056,12 +1056,16 @@ unit-commitment continuity rule and the recipe for a new handoff carrier are in
 ## Solution extraction
 
 `process_outputs.read_highs_solution._specs.VARIABLE_SPECS` declares every
-variable and dual to harvest from the live `highspy.Highs` instance:
+variable and dual to harvest from the solve's `polar_high.Solution`:
 `v_flow`, `v_state`, `v_invest`, `v_divest`, `vq_*`, period / total /
 cumulative invest-cap duals, `co2_max_*` duals, the discount-factor-adjusted
 `v_dual_node_balance`, and so on. Each `VariableSpec` carries a
 `value_scale` multiplier (for duals the solve's `1 / scale_the_objective`, read at write time) so the
 objective scaling is undone before the parquet is written.
+
+The values are read as polars frames with the variables' own index columns
+(`engine/output/_solution_frames.py`), not by LP names; reduced costs and
+constraint duals are still found by their LP names.
 
 To add a new variable or dual: append a `VariableSpec` to `VARIABLE_SPECS`.
 No other changes required.

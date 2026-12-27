@@ -338,17 +338,11 @@ def three_col_families(register_test_families):
     add_cstr("test_diff", CstrFamily(QuantityType.FRACTION))
 
 
-def test_layer2_unscale_handle_gives_true_duals(three_col_families):
-    """Layer 2 forced on: the handle's reduced costs and duals equal the hand values (item 239).
-
-    HiGHS recomputes ``col_dual`` inside ``setSolution`` from the scaled LP
-    on the handle, which gave (3.22, 28.25, 7.5) here for the true
-    (0, 0, 1.5); the writers of ``v_dual_invest_*`` read the handle.
-    """
+def test_layer2_unscale_gives_true_duals(three_col_families):
+    """Layer 2 forced on: the Solution's reduced costs and duals, which the output writers read, equal the hand values."""
     import highspy
 
     from flextool.engine.autoscale._layer2 import apply_layer2_with_exponents
-    from flextool.process_outputs.read_highs_solution import handle_col_dual
 
     # Oracle 2: a cold solve of the same LP without Layer 2.
     raw = _build_three_col_lp().solve(options=_DETERMINISTIC, keep_solver=True)
@@ -380,14 +374,6 @@ def test_layer2_unscale_handle_gives_true_duals(three_col_families):
     hs = h.getSolution()
     np.testing.assert_allclose(hs.col_value, _HAND_X, atol=1e-12)
     np.testing.assert_allclose(hs.row_dual, _HAND_ROW_DUAL, atol=1e-12)
-    # What the output writers read (``extract_variable`` / ``write_all_variables``).
-    np.testing.assert_allclose(handle_col_dual(h), _HAND_COL_DUAL, atol=1e-12)
-    np.testing.assert_allclose(handle_col_dual(h, hs), _HAND_COL_DUAL, atol=1e-12)
-
-    # Solved again, the handle's own (scaled) values apply, not the kept ones.
-    h.run()
-    assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
-    np.testing.assert_allclose(handle_col_dual(h), [0.0, 0.0, 0.75], atol=1e-12)
 
 
 def _random_lp(c: np.ndarray, A: np.ndarray, row_upper: np.ndarray, col_upper: np.ndarray):

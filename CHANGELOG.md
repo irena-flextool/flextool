@@ -1,3 +1,9 @@
+## 4.8.3 (unreleased)
+
+### Improvements
+- **Writing the results of a solve takes less time**, most of all in rolling runs, which write them for every roll.  The
+  results do not change.
+
 ## Unreleased
 
 Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter

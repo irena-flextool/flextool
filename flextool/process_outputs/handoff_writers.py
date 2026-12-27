@@ -32,11 +32,9 @@ more exotic process methods.
 
 Sourcing strategy
 -----------------
-The writers source SOLVER values directly from ``highspy.Highs``:
-
-* variable values via :func:`extract_variable` (already used by
-  ``read_highs_solution``).
-* constraint duals — same machinery, with ``source="row_dual"``.
+The writers source SOLVER values from the solve's ``Solution``, via
+:func:`extract_variable` (as ``read_highs_solution``): the values with
+the solver's noise set to 0, which the in-memory handoff carries too.
 
 Every other input comes from the sub-solve's ``flex_data``, ``provider``
 and :class:`flextool.engine.output._writer.OutputWriterState` — never
@@ -63,7 +61,7 @@ from flextool.process_outputs.read_highs_solution import (
 )
 
 if TYPE_CHECKING:
-    import highspy
+    from polar_high import Solution
     from flextool.engine.solve._handoff import SolveHandoff
     from flextool.engine.preprocess.flex_data import FlexData
     from flextool.engine.output._writer import OutputWriterState
@@ -242,7 +240,7 @@ def _resolve_step_duration(flex_data: "FlexData | None" = None) -> dict[tuple[st
 
 
 def write_p_entity_divested(
-    h: "highspy.Highs", *, solve_name: str, work_folder: Path,
+    sol: "Solution", *, solve_name: str, work_folder: Path,
     prior_handoff: "SolveHandoff | None" = None,
     flex_data: "FlexData | None" = None,
     is_first_solve: bool | None = None,
@@ -272,7 +270,7 @@ def write_p_entity_divested(
         else _load_prior_divested(prior_handoff=prior_handoff, writer_state=writer_state)
     )
     divest_df = extract_variable(
-        h, "v_divest", ("entity",), solve_name=solve_name, has_time=False,
+        sol, "v_divest", ("entity",), solve_name=solve_name, has_time=False,
     )
 
     # divest_df: rows (solve, period), columns = entity.  Sum across periods.
@@ -297,7 +295,7 @@ def write_p_entity_divested(
 
 
 def write_fix_storage_quantity(
-    h: "highspy.Highs", *, solve_name: str, work_folder: Path,
+    sol: "Solution", *, solve_name: str, work_folder: Path,
     flex_data: "FlexData | None" = None,
     is_first_solve: bool | None = None,
     writer_state: "OutputWriterState | None" = None,
@@ -318,7 +316,7 @@ def write_fix_storage_quantity(
 
     target_nodes = _resolve_storage_fix_methods("fix_quantity", flex_data)
     unitsize = _resolve_unitsize(flex_data)
-    state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name)
+    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name)
 
     rows: list[tuple[str, str, str, float]] = []
     if not state_df.empty and target_nodes:
@@ -352,7 +350,7 @@ def write_fix_storage_quantity(
 
 
 def write_p_roll_continue_state(
-    h: "highspy.Highs", *, solve_name: str, work_folder: Path,
+    sol: "Solution", *, solve_name: str, work_folder: Path,
     flex_data: "FlexData | None" = None,
     writer_state: "OutputWriterState | None" = None,
     csv_dump: bool = False,
@@ -373,7 +371,7 @@ def write_p_roll_continue_state(
     nodes = _resolve_node_state(flex_data)
     last_pairs = _resolve_realized_period_time_last(flex_data)
     unitsize = _resolve_unitsize(flex_data)
-    state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name)
+    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name)
 
     rows: list[tuple[str, float]] = []
     if not state_df.empty and nodes and last_pairs:
@@ -407,7 +405,7 @@ def write_p_roll_continue_state(
 
 
 def write_fix_storage_usage(
-    h: "highspy.Highs", *, solve_name: str, work_folder: Path,
+    sol: "Solution", *, solve_name: str, work_folder: Path,
     flex_data: "FlexData | None" = None,
     is_first_solve: bool | None = None,
     writer_state: "OutputWriterState | None" = None,
@@ -458,7 +456,7 @@ def write_fix_storage_usage(
     unitsize = _resolve_unitsize(flex_data)
     step_duration = _resolve_step_duration(flex_data)
     flow_df = extract_variable(
-        h, "v_flow", ("process", "source", "sink"), solve_name=solve_name,
+        sol, "v_flow", ("process", "source", "sink"), solve_name=solve_name,
         coarse_steps=_coarse_flows.coarse_steps(flex_data),
     )
 
@@ -503,7 +501,7 @@ def write_fix_storage_usage(
 
 
 def write_all_handoffs(
-    h: "highspy.Highs", *, solve_name: str, work_folder: Path,
+    sol: "Solution", *, solve_name: str, work_folder: Path,
     prior_handoff: "SolveHandoff | None" = None,
     flex_data: "FlexData | None" = None,
     is_first_solve: bool | None = None,
@@ -538,7 +536,7 @@ def write_all_handoffs(
     if writer_state is None:
         raise ValueError("write_all_handoffs needs writer_state")
 
-    # Writers that take additional kwargs beyond the base (h, solve_name,
+    # Writers that take additional kwargs beyond the base (sol, solve_name,
     # work_folder).  The dispatch table routes per-writer.
     written: list[Path] = []
     fd_kwargs = {
@@ -556,7 +554,7 @@ def write_all_handoffs(
     for fn, extra in dispatch:
         try:
             written.append(fn(
-                h, solve_name=solve_name, work_folder=work_folder, **extra,
+                sol, solve_name=solve_name, work_folder=work_folder, **extra,
             ))
         except Exception as exc:  # noqa: BLE001
             _logger.warning("handoff writer %s failed: %s", fn.__name__, exc)

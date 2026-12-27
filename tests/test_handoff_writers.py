@@ -9,7 +9,6 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import polars as pl
 
@@ -20,28 +19,12 @@ from flextool.process_outputs.handoff_writers import (
     write_fix_storage_quantity,
     write_fix_storage_usage,
 )
+from tests._support.solutions import hand_solution
 
 
 # ---------------------------------------------------------------------------
 # Fixtures and helpers
 # ---------------------------------------------------------------------------
-
-
-def _fake_highs(
-    variable_names: list[str],
-    col_values: list[float],
-    row_names: list[str] | None = None,
-    row_duals: list[float] | None = None,
-) -> MagicMock:
-    h = MagicMock()
-    h.allVariableNames.return_value = list(variable_names)
-    sol = SimpleNamespace(
-        col_value=list(col_values),
-        row_dual=list(row_duals or []),
-    )
-    h.getSolution.return_value = sol
-    h.getLp.return_value = SimpleNamespace(row_names_=list(row_names or []))
-    return h
 
 
 def _flex_data_stub(
@@ -106,12 +89,10 @@ def test_p_entity_divested_first_solve(tmp_path: Path) -> None:
     fd = _flex_data_stub(unitsize={"unit_a": 100.0, "unit_b": 1.0}, entity_divest=["unit_a", "unit_b"])
 
     # v_divest[unit_a, p2025]=2 -> cumulative 2*100 = 200.  unit_b has none.
-    h = _fake_highs(
-        variable_names=["v_divest[unit_a,p2025]"], col_values=[2.0],
-    )
+    sol = hand_solution({"v_divest_p": (("p", "d"), [("unit_a", "p2025", 2.0)])})
 
     write_p_entity_divested(
-        h, solve_name="s1", work_folder=work, flex_data=fd,
+        sol, solve_name="s1", work_folder=work, flex_data=fd,
         is_first_solve=True, writer_state=OutputWriterState(), csv_dump=True,
     )
     rows = list(csv.DictReader(open(work / "solve_data" / "p_entity_divested.csv", encoding="utf-8")))
@@ -125,10 +106,10 @@ def test_p_entity_divested_csv_dump_false_writes_nothing(tmp_path: Path) -> None
     work = tmp_path
     (work / "solve_data").mkdir()
     fd = _flex_data_stub(unitsize={"unit_a": 100.0}, entity_divest=["unit_a"])
-    h = _fake_highs(variable_names=["v_divest[unit_a,p2025]"], col_values=[2.0])
+    sol = hand_solution({"v_divest_p": (("p", "d"), [("unit_a", "p2025", 2.0)])})
 
     path = write_p_entity_divested(
-        h, solve_name="s1", work_folder=work, flex_data=fd,
+        sol, solve_name="s1", work_folder=work, flex_data=fd,
         is_first_solve=True, writer_state=OutputWriterState(), csv_dump=False,
     )
     assert not path.exists()
@@ -144,9 +125,9 @@ def test_p_entity_divested_second_solve_accumulates(tmp_path: Path) -> None:
     writer_state = OutputWriterState()
     writer_state.divested = {"unit_a": 100.0}
 
-    h = _fake_highs(variable_names=["v_divest[unit_a,p2030]"], col_values=[3.0])
+    sol = hand_solution({"v_divest_p": (("p", "d"), [("unit_a", "p2030", 3.0)])})
     write_p_entity_divested(
-        h, solve_name="s2", work_folder=work, flex_data=fd,
+        sol, solve_name="s2", work_folder=work, flex_data=fd,
         is_first_solve=False, writer_state=writer_state, csv_dump=True,
     )
     rows = list(csv.DictReader(open(work / "solve_data" / "p_entity_divested.csv", encoding="utf-8")))
@@ -162,9 +143,9 @@ def test_p_entity_divested_prior_from_writer_state(tmp_path: Path) -> None:
     fd = _flex_data_stub(unitsize={"unit_a": 50.0}, entity_divest=["unit_a"])
     writer_state = OutputWriterState()
 
-    h1 = _fake_highs(variable_names=["v_divest[unit_a,p2025]"], col_values=[2.0])
+    sol1 = hand_solution({"v_divest_p": (("p", "d"), [("unit_a", "p2025", 2.0)])})
     write_p_entity_divested(
-        h1, solve_name="s1", work_folder=work, flex_data=fd,
+        sol1, solve_name="s1", work_folder=work, flex_data=fd,
         is_first_solve=True, writer_state=writer_state, csv_dump=True,
     )
     rows = list(csv.DictReader(open(work / "solve_data" / "p_entity_divested.csv", encoding="utf-8")))
@@ -172,9 +153,9 @@ def test_p_entity_divested_prior_from_writer_state(tmp_path: Path) -> None:
 
     (work / "solve_data" / "p_entity_divested.csv").unlink()
 
-    h2 = _fake_highs(variable_names=["v_divest[unit_a,p2030]"], col_values=[3.0])
+    sol2 = hand_solution({"v_divest_p": (("p", "d"), [("unit_a", "p2030", 3.0)])})
     write_p_entity_divested(
-        h2, solve_name="s2", work_folder=work, flex_data=fd,
+        sol2, solve_name="s2", work_folder=work, flex_data=fd,
         is_first_solve=False, prior_handoff=None, writer_state=writer_state, csv_dump=True,
     )
     rows = list(csv.DictReader(open(work / "solve_data" / "p_entity_divested.csv", encoding="utf-8")))
@@ -197,18 +178,14 @@ def test_fix_storage_quantity_writes_only_for_target_method(tmp_path: Path) -> N
         fix_methods={"battery": "fix_quantity", "tank": "fix_price"},
     )
     # v_state for both nodes; only battery is fix_quantity -> only it's emitted.
-    h = _fake_highs(
-        variable_names=[
-            "v_state[battery,p2020,t0001]",
-            "v_state[battery,p2020,t0024]",
-            "v_state[battery,p2020,t0048]",
-            "v_state[tank,p2020,t0001]",
-        ],
-        col_values=[5.0, 7.0, 9.0, 99.0],
-    )
+    sol = hand_solution({"v_state": (("n", "d", "t"), [
+        ("battery", "p2020", "t0001", 5.0),
+        ("battery", "p2020", "t0024", 7.0),
+        ("battery", "p2020", "t0048", 9.0),
+        ("tank", "p2020", "t0001", 99.0)])})
 
     write_fix_storage_quantity(
-        h, solve_name="s1", work_folder=work, flex_data=fd,
+        sol, solve_name="s1", work_folder=work, flex_data=fd,
         is_first_solve=True, writer_state=OutputWriterState(), csv_dump=True,
     )
     rows = list(csv.DictReader(open(work / "solve_data" / "fix_storage_quantity.csv", encoding="utf-8")))
@@ -227,9 +204,9 @@ def test_fix_storage_quantity_preserves_prior_when_empty(tmp_path: Path) -> None
     (work / "solve_data" / "fix_storage_quantity.csv").write_text(prior)
     fd = _flex_data_stub(unitsize={"battery": 1.0})  # no fix_methods -> target_nodes empty
 
-    h = _fake_highs(variable_names=[], col_values=[])
+    sol = hand_solution()
     write_fix_storage_quantity(
-        h, solve_name="s2", work_folder=work, flex_data=fd,
+        sol, solve_name="s2", work_folder=work, flex_data=fd,
         is_first_solve=False, writer_state=OutputWriterState(), csv_dump=True,
     )
     assert (work / "solve_data" / "fix_storage_quantity.csv").read_text() == prior
@@ -246,10 +223,10 @@ def test_fix_storage_mirror_ignores_a_leftover_file(tmp_path: Path) -> None:
         "period,step,node,p_fix_storage_quantity\np2020,t0001,battery,50\n"
     )
     fd = _flex_data_stub(unitsize={"battery": 1.0})  # no fix_methods -> target_nodes empty
-    h = _fake_highs(variable_names=[], col_values=[])
+    sol = hand_solution()
 
     write_fix_storage_quantity(
-        h, solve_name="s1", work_folder=work, flex_data=fd,
+        sol, solve_name="s1", work_folder=work, flex_data=fd,
         is_first_solve=True, writer_state=OutputWriterState(), csv_dump=True,
     )
     assert (work / "solve_data" / "fix_storage_quantity.csv").read_text() == (
@@ -271,17 +248,13 @@ def test_p_roll_continue_state_uses_last_realized_step(tmp_path: Path) -> None:
         # Two periods, multiple steps each -- last entry per period is the "last realized" boundary.
         realized_dispatch=[("p2020", "t0001"), ("p2020", "t0002"), ("p2025", "t0001"), ("p2025", "t0048")],
     )
-    h = _fake_highs(
-        variable_names=[
-            "v_state[battery,p2020,t0001]",
-            "v_state[battery,p2020,t0002]",
-            "v_state[battery,p2025,t0001]",
-            "v_state[battery,p2025,t0048]",
-        ],
-        col_values=[1.0, 2.0, 3.0, 7.5],
-    )
+    sol = hand_solution({"v_state": (("n", "d", "t"), [
+        ("battery", "p2020", "t0001", 1.0),
+        ("battery", "p2020", "t0002", 2.0),
+        ("battery", "p2025", "t0001", 3.0),
+        ("battery", "p2025", "t0048", 7.5)])})
     write_p_roll_continue_state(
-        h, solve_name="s1", work_folder=work, flex_data=fd,
+        sol, solve_name="s1", work_folder=work, flex_data=fd,
         writer_state=OutputWriterState(), csv_dump=True,
     )
     rows = list(csv.DictReader(open(work / "solve_data" / "p_roll_continue_state.csv", encoding="utf-8")))
@@ -308,15 +281,11 @@ def test_fix_storage_usage_net_flow_through_storage_node(tmp_path: Path) -> None
     # Discharge: battery_node -> west (outflow 3 x unitsize 2 = 6)
     # Charge:    west -> battery_node (inflow 1 x unitsize 2 = 2)
     # Net: (6 - 2) x 1.5 = 6
-    h = _fake_highs(
-        variable_names=[
-            "v_flow[inverter,battery_node,west,p2020,t0024]",
-            "v_flow[inverter,west,battery_node,p2020,t0024]",
-        ],
-        col_values=[3.0, 1.0],
-    )
+    sol = hand_solution({"v_flow": (("p", "source", "sink", "d", "t"), [
+        ("inverter", "battery_node", "west", "p2020", "t0024", 3.0),
+        ("inverter", "west", "battery_node", "p2020", "t0024", 1.0)])})
     write_fix_storage_usage(
-        h, solve_name="s1", work_folder=work, flex_data=fd,
+        sol, solve_name="s1", work_folder=work, flex_data=fd,
         is_first_solve=True, writer_state=OutputWriterState(), csv_dump=True,
     )
     rows = list(csv.DictReader(open(work / "solve_data" / "fix_storage_usage.csv", encoding="utf-8")))
@@ -334,9 +303,9 @@ def test_fix_storage_usage_preserves_prior_when_no_matching_node(tmp_path: Path)
     # No node has fix_usage method -> early return, must not clobber.
     fd = _flex_data_stub(unitsize={"any": 1.0})
 
-    h = _fake_highs(variable_names=[], col_values=[])
+    sol = hand_solution()
     write_fix_storage_usage(
-        h, solve_name="s2", work_folder=work, flex_data=fd,
+        sol, solve_name="s2", work_folder=work, flex_data=fd,
         is_first_solve=False, writer_state=OutputWriterState(), csv_dump=True,
     )
     assert (work / "solve_data" / "fix_storage_usage.csv").read_text() == prior

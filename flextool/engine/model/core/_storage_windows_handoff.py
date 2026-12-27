@@ -20,16 +20,7 @@ from flextool.engine.model.core._storage_windows import (
     start_sources,
     storage_of,
 )
-
-
-def _solved(sol, var: str) -> "pl.DataFrame | None":
-    """A solved variable as ``(*dims, value)`` with Utf8 keys; None when the solve has none."""
-    if var not in getattr(sol, "_vars", {}):
-        return None
-    frame = sol.value(var)
-    if frame is None or frame.height == 0:
-        return None
-    return keys_utf8(frame, [c for c in frame.columns if c != "value"]).with_columns(pl.col("value").cast(pl.Float64))
+from flextool.engine.output._solution_frames import family_values
 
 
 def _source_values(d, sol, src: pl.DataFrame) -> pl.DataFrame:
@@ -39,7 +30,7 @@ def _source_values(d, sol, src: pl.DataFrame) -> pl.DataFrame:
     parts = []
     for kind, var in (("state", "v_state"), ("rp_start", "v_state_rp_start")):
         rows = src.filter(pl.col("src") == kind)
-        solved = _solved(sol, var)
+        solved = family_values(sol, var)
         if rows.height == 0 or solved is None:
             continue
         parts.append(rows.join(solved.select("n", pl.col("d").alias("d_s"), pl.col("t").alias("t_s"), "value"),
@@ -76,7 +67,7 @@ def chosen(sol):
     """``chosen(var, dims)`` of a solved solve: the variable ``var`` with its dims renamed ``dims`` (Utf8 keys; None
     without it), as ``_self_discharge.fix_start_energy`` / ``capacity_energy`` read the capacity variables."""
     def pick(var: str, dims: tuple) -> "pl.DataFrame | None":
-        frame = _solved(sol, var)
+        frame = family_values(sol, var)
         if frame is None:
             return None
         keys = [c for c in frame.columns if c != "value"]

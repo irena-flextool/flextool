@@ -8,14 +8,12 @@ from pathlib import Path
 from typing import Collection, Mapping, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import highspy
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
 
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
-    handle_col_dual,
     write_variable_parquet,
 )
 from flextool.process_outputs.read_highs_solution._specs import (
@@ -38,7 +36,7 @@ from flextool.process_outputs.read_highs_solution._writers import (
 
 
 def write_all_variables(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
@@ -48,47 +46,28 @@ def write_all_variables(
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
     provider: "object | None" = None,
-    obj_offset: float = 0.0,
     custom_writers: Collection[str] | None = None,
-    col_value: "object | None" = None,
     noise_floors: "object | None" = None,
     realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
-    solution: "Solution | None" = None,
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
 
     Returns the list of paths written, one per variable.  A writer that
     fails stops the run: a missing variable would leave its solve's steps
     out of (or zero in) the unioned result tables.
-    ``obj_offset``: the objective constant ``h.getObjectiveValue()`` leaves
-    out (``Solution.obj_offset``; see :func:`write_v_obj`).
     ``custom_writers``: the labels of the custom writers to run (``"v_obj"``, ``"v_divest_built"``, ...); ``None``
     runs them all.  The investment-only results of a Benders solve run a few (``_benders_slice``).
-    ``col_value``: the primal values to write (``Solution.col_value``, snapped by
-    ``engine.output._solution_noise.snap_solution``), in place of the handle's; ``noise_floors``: that snap's
-    :class:`~flextool.engine.output._solution_noise.NoiseFloors`, written as ``v_noise_floor`` /
-    ``v_noise_floor_d`` (:func:`.noise_floor_writer.write_v_noise_floor`) for the derived results.
+    ``noise_floors``: the :class:`~flextool.engine.output._solution_noise.NoiseFloors` that the values of ``sol`` were
+    snapped with, written as ``v_noise_floor`` / ``v_noise_floor_d`` (:func:`.noise_floor_writer.write_v_noise_floor`)
+    for the derived results.
     ``realized_shares``: the solve's realized part of each ladder purchase (``_handoff_commodity.ladder_realized_shares``)
     for the ``realized_part`` specs; None writes them whole.
-    ``solution``: the solve's Solution, for a writer that needs a variable under its LP name (:func:`write_v_self_discharge`).
     """
     specs = specs if specs is not None else VARIABLE_SPECS
     written: list[Path] = []
-    # Hoist the expensive HiGHS bulk fetches (``allVariableNames()``, ``getSolution()``, ``getLp().row_names_``: a
-    # full copy each) out of the per-spec loop: one fetch per solve, shared by every spec.
-    snapped_value = col_value
-    col_names_cache: Sequence[str] | None = h.allVariableNames()
-    _sol = h.getSolution()
-    col_value = _sol.col_value
-    col_dual = handle_col_dual(h, _sol)
-    row_dual = _sol.row_dual
-    row_names_cache: Sequence[str] | None = h.getLp().row_names_
-    if snapped_value is not None:
-        col_value = snapped_value
-
     for spec in specs:
         path = write_variable_parquet(
-            h, spec,
+            sol, spec,
             solve_name=solve_name,
             output_dir=output_dir,
             realized_dispatch_csv=realized_dispatch_csv,
@@ -96,11 +75,6 @@ def write_all_variables(
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
             provider=provider,
-            col_names_cache=col_names_cache,
-            row_names_cache=row_names_cache,
-            col_value=col_value,
-            col_dual=col_dual,
-            row_dual=row_dual,
             realized_shares=realized_shares,
         )
         written.append(path)
@@ -111,94 +85,76 @@ def write_all_variables(
 
     _custom_writers = (
         ("v_obj", lambda: write_v_obj(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
-            obj_offset=obj_offset,
         )),
         ("v_dual_invest_{unit,connection,node}", lambda: write_v_dual_invest_by_class(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             provider=provider,
             realized_periods_csv=realized_periods_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
         ("v_dual_co2_max_cumulative", lambda: write_v_dual_co2_max_cumulative(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
-            row_names_cache=row_names_cache,
-            row_dual=row_dual,
         )),
         ("v_dual_node_balance", lambda: write_v_dual_node_balance(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
             provider=provider,
         )),
         ("v_dual_node_balance_period", lambda: period_node_prices.write_v_dual_node_balance_period(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
-            row_names_cache=row_names_cache,
-            row_dual=row_dual,
         )),
         ("v_self_discharge", lambda: write_v_self_discharge(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
-            solution=solution,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
-            col_names_cache=col_names_cache,
-            col_value=col_value,
         )),
         ("v_state_rp_level", lambda: write_v_state_rp_level(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
-            col_names_cache=col_names_cache,
-            col_value=col_value,
         )),
         ("v_storage_plan", lambda: write_v_storage_plan(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
-            col_names_cache=col_names_cache,
-            col_value=col_value,
         )),
         ("v_invest_fan", lambda: write_v_invest_fan(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
-            col_names_cache=col_names_cache,
-            col_value=col_value,
         )),
         ("v_divest_built", lambda: write_v_divest_built(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
-            col_names_cache=col_names_cache,
-            col_value=col_value,
         )),
         ("v_extend", lambda: write_v_extend(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
-            col_names_cache=col_names_cache,
-            col_value=col_value,
         )),
         ("v_noise_floor", lambda: noise_floor_writer.write_v_noise_floor(
             noise_floors, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
             realized_dispatch_csv=realized_dispatch_csv, realized_periods_csv=realized_periods_csv,
             provider=provider) if noise_floors is not None else None),
         ("v_dual_reserve_balance", lambda: write_v_dual_reserve_balance(
-            h, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, output_dir=output_dir,
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,

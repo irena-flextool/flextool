@@ -263,7 +263,7 @@ def test_commercial_path_maps_generic_primal_by_index(
     assert sol.optimal is True
     assert isinstance(sol.highs, _SolHighsShim)
     # Real (space-bearing) names recovered from _vars, primal by index.
-    assert list(sol.highs.allVariableNames()) == _expected_names(nodes)
+    assert sol.col_names == _expected_names(nodes)
     np.testing.assert_allclose(sol.col_value, [10.0, 5.0, 0.0])
     assert sol.row_names == []          # Gurobi .sol carries no duals
     assert sol.row_dual.size == 0
@@ -468,8 +468,8 @@ def test_real_commercial_solver_handles_spaces(
 
     assert sol.optimal is True
     assert isinstance(sol.highs, _SolHighsShim)
-    assert list(sol.highs.allVariableNames()) == _expected_names(nodes)
-    by_name = dict(zip(sol.highs.allVariableNames(), sol.col_value))
+    assert sol.col_names == _expected_names(nodes)
+    by_name = dict(zip(sol.col_names, sol.col_value))
     # cheapest-first fill: coal 10, gas 5, wind 0 — mapped onto real names.
     assert by_name["x[coal fired,p0]"] == pytest.approx(10.0, abs=1e-6)
     assert by_name["x[gas,p0]"] == pytest.approx(5.0, abs=1e-6)

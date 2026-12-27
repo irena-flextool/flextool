@@ -20,7 +20,7 @@ Every such reader goes through this module:
   the ramp and online roll carries, the online pin and history handoffs);
 * :func:`net_flow_values` — the flows, those of a one-variable connection as its net flow;
 * :func:`expand_coarse` — the same for an LP-shaped long frame;
-* :func:`expand_value_keys` — the HiGHS-name reader of the output parquets
+* :func:`expand_steps` — the same with the coarse steps given: the reader of the output parquets
   (:func:`flextool.process_outputs.read_highs_solution.extract_variable`).
 
 A value is only ever written to a fine step that the LP does not have a column for, so an LP whose processes are
@@ -93,11 +93,11 @@ def expand_coarse(frame: "pl.DataFrame | None", flex_data, *, mode: str = "copy"
     steps = coarse_steps(flex_data, name)
     if frame is None or steps is None or frame.height == 0:
         return frame
-    return _expand(frame, steps, mode=mode, p=p, d=d, t=t, value=value)
+    return expand_steps(frame, steps, mode=mode, p=p, d=d, t=t, value=value)
 
 
-def _expand(frame: pl.DataFrame, steps: pl.DataFrame, *, mode: str, p: str, d: str, t: str,
-            value: str) -> pl.DataFrame:
+def expand_steps(frame: pl.DataFrame, steps: pl.DataFrame, *, mode: str, p: str, d: str, t: str,
+                 value: str = "value") -> pl.DataFrame:
     """:func:`expand_coarse` with the coarse steps ``steps`` ``(key, d, b_first, t)`` (Utf8) given."""
     keys = [c for c in frame.columns if c != value]
     others = (steps.filter(pl.col("t") != pl.col("b_first")).with_row_index("__j", offset=1)
@@ -173,38 +173,5 @@ def var_values_at(sol, flex_data, name: str, d: str, t: str) -> "pl.DataFrame | 
     vals = sol.col_value[rows["col_id"].to_numpy()]
     out = rows.select(*var.dims).with_columns(value=pl.Series(vals, dtype=pl.Float64))
     if steps is not None and steps.height > 0 and out.height > 0:
-        out = _expand(out, steps, mode=COARSE_VARS[name], p=var.dims[0], d="d", t="t", value="value")
+        out = expand_steps(out, steps, mode=COARSE_VARS[name], p=var.dims[0], d="d", t="t", value="value")
     return out.filter((pl.col("d").cast(pl.Utf8) == str(d)) & (pl.col("t").cast(pl.Utf8) == str(t)))
-
-
-def coarse_step_members(steps: "pl.DataFrame | None") -> "dict[tuple[str, str, str], list[str]]":
-    """``(key, d, b_first)`` -> the other fine steps of the coarse step, in solve order (:func:`coarse_steps`)."""
-    out: dict[tuple[str, str, str], list[str]] = {}
-    if steps is None:
-        return out
-    for p, d, b, t in steps.iter_rows():
-        if t != b:
-            out.setdefault((p, d, b), []).append(t)
-    return out
-
-
-def expand_value_keys(values_by_key: "dict[tuple[str, ...], float]", steps: "pl.DataFrame | None", *,
-                      mode: str = "copy") -> None:
-    """In place: each key ``(d, t, e, …)`` of a coarse entity at its coarse step's first fine step gets an entry
-    for every other fine step of the step that has no key of its own (the HiGHS-name reader's row keys: period,
-    time, then the entity column first — the process, or the node / group of :data:`COARSE_VAR_STEPS`): its value
-    (``mode="copy"``) or 0 (``mode="first"``)."""
-    if mode not in ("copy", "first"):
-        raise ValueError(f"expand_value_keys: unknown mode {mode!r}")
-    members = coarse_step_members(steps)
-    if not members:
-        return
-    extra: dict[tuple[str, ...], float] = {}
-    for key, val in values_by_key.items():
-        others = members.get((key[2], key[0], key[1]))
-        if others:
-            for t in others:
-                copy = (key[0], t, *key[2:])
-                if copy not in values_by_key:
-                    extra[copy] = val if mode == "copy" else 0.0
-    values_by_key.update(extra)

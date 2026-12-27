@@ -44,7 +44,6 @@ def test_coarse_node_dual_broadcast(scenario_run):
     build_flextool(pb, data)
     sol = pb.solve(keep_solver=True)
     assert sol.optimal
-    h = sol.highs
 
     from flextool.process_outputs.read_highs_solution import (
         extract_variable, write_v_dual_node_balance,
@@ -65,7 +64,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
     # (``build_flextool``'s default), so that is the scale to pass explicitly, not the
     # (removed) work-folder read, which only happened to cancel out before.
     p = write_v_dual_node_balance(
-        h, solve_name=solve, output_dir=out,
+        sol, solve_name=solve, output_dir=out,
         realized_dispatch_csv=rd, flex_data=data,
         scale_the_objective=1.0,
     )
@@ -81,7 +80,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
     # tw · inflation / period_share (+dual: the coarse row has the orientation of nodeBalance_eq).
     inv = _resolve_inv_scale_the_objective(scale_the_objective=1.0)
     raw = extract_variable(
-        h, "nodeBalanceCoarse_eq", ("node",), solve_name=solve,
+        sol, "nodeBalanceCoarse_eq", ("node",), solve_name=solve,
         has_time=True, source="row_dual", value_scale=inv,
         realized_dispatch_csv=rd, flex_data=data,
     )

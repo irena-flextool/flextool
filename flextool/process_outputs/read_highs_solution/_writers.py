@@ -7,7 +7,7 @@ Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package doc
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Sequence, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import polars as pl
@@ -15,7 +15,6 @@ import polars as pl
 from flextool.lean_parquet import write_lean_parquet
 
 if TYPE_CHECKING:
-    import highspy
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
@@ -57,14 +56,12 @@ def _entity_class_members(provider: "object | None", set_name: str) -> set[str]:
 
 
 def write_v_dual_co2_max_cumulative(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
-    row_names_cache: "Sequence[str] | None" = None,
-    row_dual: "object | None" = None,
 ) -> "Path | None":
     """Write ``v_dual_co2_max_cumulative__{solve}.parquet``: per realized period (row) and group (column) the dual of one more
     tonne of ``co2_max_cumulative`` for that period, in the unit of the objective per represented tonne.
@@ -83,9 +80,8 @@ def write_v_dual_co2_max_cumulative(
     price = {(d, g): 0.0 for d in periods for g in sorted(capped["g"].cast(pl.Utf8).unique())}
     for name, columns in ((f"co2_max_cumulative{rows}{path}", ("group", "last", *leaf)) for rows in ("", "_realized")
                           for path, leaf in (("", ()), ("_path", ("leaf",)))):
-        duals = extract_variable(h, name, columns, solve_name=solve_name, has_time=False, has_period=False, source="row_dual",
-                                 value_scale=_resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective),
-                                 row_names_cache=row_names_cache, row_dual=row_dual)
+        duals = extract_variable(sol, name, columns, solve_name=solve_name, has_time=False, has_period=False, source="row_dual",
+                                 value_scale=_resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective))
         for (group, last, *_leaf), dual in duals.iloc[0].items():
             for d in periods:
                 if (group, d) in place and place[group, d] <= place[group, last]:
@@ -99,42 +95,24 @@ def write_v_dual_co2_max_cumulative(
 
 
 def write_v_obj(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
-    obj_offset: float = 0.0,
 ) -> Path:
     """Write ``v_obj__{solve}.parquet`` — objective value for this solve.
 
-    Model writes ``total_cost.val / scale_the_objective``.  HiGHS's
-    ``getObjectiveValue()`` returns the raw (scaled) value; we undo the
-    scaling.  ``scale_the_objective`` is per-solve, cascade-threaded
-    (item 163: no work-folder CSV fallback); ``None``/non-positive falls
-    back to the legacy ``1e-6`` scalar.  ``obj_offset`` is the objective
-    constant (``Problem.add_obj_constant``, scaled) that the handle's
-    objective leaves out (``Solution.obj_offset``: polar-high keeps it
-    out of HiGHS, and an MPS file never carries it); it is added
-    back.  The autoscale-stashed objective already includes it.
+    ``Solution.obj``, which has the objective constant (``Problem.add_obj_constant``) in it, divided by the solve's
+    ``scale_the_objective`` (``None`` / non-positive: the legacy ``1e-6``).
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     inv_scale = _resolve_inv_scale_the_objective(
         scale_the_objective=scale_the_objective,
     )
-    # Prefer the autoscale-stashed objective when present: Layer 2's
-    # ``_push_unscaled_to_highs`` calls ``h.setSolution`` to mirror the
-    # unscaled primal back onto the live solver handle, but that call
-    # zeroes HiGHS's cached ``getObjectiveValue()`` (verified against
-    # highspy 1.14.0).  ``_flextool_unscaled_objective`` is the obj
-    # captured immediately before that ``setSolution`` and is the
-    # post-Layer-2-substitution / post-user_bound_scale-unscale value.
-    raw_obj = getattr(h, "_flextool_unscaled_objective", None)
-    if raw_obj is None:
-        raw_obj = float(h.getObjectiveValue()) + float(obj_offset)
-    obj = float(raw_obj) * inv_scale
+    obj = float(sol.obj) * inv_scale
     df = pd.DataFrame(
         {"objective": [obj]},
         index=pd.Index([solve_name], name="solve"),
@@ -149,7 +127,7 @@ def write_v_obj(
 
 
 def write_v_dual_invest_by_class(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
@@ -195,7 +173,7 @@ def write_v_dual_invest_by_class(
     # does not dispatch gets its row, and a dispatch-only solve writes none.  A stochastic fan solve keeps the
     # dispatch axis (``invest_dual``): its reduced costs are on the forecast branch periods.
     duals = extract_variable(
-        h, "v_invest", ("entity",),
+        sol, "v_invest", ("entity",),
         solve_name=solve_name, has_time=False, source="col_dual",
         value_scale=inv_scale,
         realized_periods_csv=realized_periods_csv,
@@ -278,7 +256,7 @@ def _long_duals(df: "pd.DataFrame", step_col: str) -> pl.DataFrame:
 
 
 def write_v_dual_node_balance(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
@@ -314,19 +292,19 @@ def write_v_dual_node_balance(
               realized_dispatch_csv=realized_dispatch_csv, flex_data=flex_data, provider=provider)
 
     # Raw duals of the per-step rows: (solve, period, time) × node, in the canonical realized row order.
-    df = extract_variable(h, "nodeBalance_eq", ("node",), **kw)
+    df = extract_variable(sol, "nodeBalance_eq", ("node",), **kw)
     duals: dict[str, pl.DataFrame | None] = {"nodeBalance_eq": _long_duals(df, "t")}
     block_cols: list[str] = []
     if flex_data is not None:
         coarse = getattr(flex_data, "node_coarse_step", None)
         if coarse is not None and coarse.height > 0:
-            raw = extract_variable(h, "nodeBalanceCoarse_eq", ("node",), **kw)
+            raw = extract_variable(sol, "nodeBalanceCoarse_eq", ("node",), **kw)
             duals["nodeBalanceCoarse_eq"] = _long_duals(raw, "b_first")
             block_cols += [str(c) for c in raw.columns]
         nsb = getattr(flex_data, "nodeStateBlock", None)
         pbt = getattr(flex_data, "period_block_time", None)
         if nsb is not None and nsb.height > 0 and pbt is not None and pbt.height > 0:
-            raw = extract_variable(h, "nodeBalanceBlock_eq", ("node",), **kw)
+            raw = extract_variable(sol, "nodeBalanceBlock_eq", ("node",), **kw)
             duals["nodeBalanceBlock_eq"] = _long_duals(raw, "b_first")
             block_cols += [str(c) for c in raw.columns]
 
@@ -353,27 +331,15 @@ def write_v_dual_node_balance(
     return path
 
 
-def _solution_frame(names: Sequence[str], values, var: str, dims: tuple[str, ...]) -> pl.DataFrame:
-    """``(*dims, value)`` (Utf8 keys) of every column ``var[…]`` of the solved LP."""
-    prefix = f"{var}["
-    rows = [tuple(p.strip("'") for p in name[len(prefix):-1].split(",")) + (float(v),)
-            for name, v in zip(names, values) if name.startswith(prefix)]
-    rows = [r for r in rows if len(r) == len(dims) + 1]
-    return pl.DataFrame(rows, schema={**{c: pl.Utf8 for c in dims}, "value": pl.Float64}, orient="row")
-
-
 def write_v_self_discharge(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None",
-    solution: "Solution | None" = None,
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-    col_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
 ) -> "Path | None":
     """Write ``v_self_discharge__{solve}.parquet``: the self-discharge of each storage node, MWh per step.
 
@@ -385,12 +351,11 @@ def write_v_self_discharge(
     # of the same solve, the carry or the invested start state, which the realized union of the outputs cannot
     # rebuild).  Rows: the realized (d, t) of v_state; columns: the storage nodes with a self_discharge_loss.
 
-    ``solution``: the solve's Solution, for the storage capacity it built and retired, by the variables' LP names
-    (``v_invest_n``): the output adapter has put the investments of processes and storages under one name in ``h``
-    (``engine.output._writer._rename_invest_columns``).  A solve with such a decision stops with an error without it.
+    A ``sol`` without a storage capacity decision that the solve makes is an error.
 
     None (no file) without FlexData or without such a node.
     """
+    from flextool.engine.output._solution_frames import variable_frame
     from flextool.engine.model import _self_discharge as sd
     from flextool.engine.model.core._storage_windows_handoff import chosen as solved_decisions
 
@@ -401,17 +366,15 @@ def write_v_self_discharge(
     nodes = sorted({str(x) for x in fd.p_state_self_discharge.frame["n"].cast(pl.Utf8).to_list()} & storage)
     if not nodes:
         return None
-    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
-    values = col_value if col_value is not None else h.getSolution().col_value
-    state = _solution_frame(names, values, "v_state", ("n", "d", "t"))
+    state = variable_frame(sol, "v_state", ("n", "d", "t"))
 
     def at(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
         return None if frame is None else frame.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t"))
 
     rp_start = None
     if fd.nodeState_rp is not None and fd.nodeState_rp.height > 0:
-        rp_start = _solution_frame(names, values, "v_state_rp_start", ("n", "d", "t"))
-    chosen = solved_decisions(solution)
+        rp_start = variable_frame(sol, "v_state_rp_start", ("n", "d", "t"))
+    chosen = solved_decisions(sol)
     start = sd.fix_start_energy(fd, chosen)
     carry = None
     roll = at(sd.roll_first(fd))
@@ -428,10 +391,9 @@ def write_v_self_discharge(
                                       open_first=at(sd.open_first(fd)), chosen=chosen)
 
     # Rows and their order: those of the v_state output of this solve.
-    state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name, has_time=True,
+    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name, has_time=True,
                                 realized_dispatch_csv=realized_dispatch_csv,
-                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider,
-                                col_names_cache=names, col_value=values)
+                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider)
     rows = [(str(d), str(t)) for _s, d, t in state_df.index]
     out = pd.DataFrame(0.0, index=state_df.index, columns=pd.Index(nodes, name="node"))
     if energy is not None and len(rows) > 0:
@@ -446,7 +408,7 @@ def write_v_self_discharge(
 
 
 def write_v_state_rp_level(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
@@ -454,8 +416,6 @@ def write_v_state_rp_level(
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-    col_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
 ) -> "Path | None":
     """Write ``v_state_rp_level__{solve}.parquet``: the stored level of each blended-weight storage node rebuilt on
     the timeline steps of its base periods (state units, as ``v_state``).
@@ -471,22 +431,20 @@ def write_v_state_rp_level(
 
     None (no file) without blended-weight storage or base-period steps.
     """
+    from flextool.engine.output._solution_frames import variable_frame
     from flextool.engine.model._rp_level import rebuild_rp_level
 
     fd = flex_data
     if fd is None:
         return None
-    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
-    values = col_value if col_value is not None else h.getSolution().col_value
-    level = rebuild_rp_level(fd, _solution_frame(names, values, "v_state", ("n", "d", "t")),
-                             _solution_frame(names, values, "v_state_inter", ("n", "d", "b")))
+    level = rebuild_rp_level(fd, variable_frame(sol, "v_state", ("n", "d", "t")),
+                             variable_frame(sol, "v_state_inter", ("n", "d", "b")))
     if level is None:
         return None
     nodes = sorted(str(x) for x in fd.nodeState_rp["n"].cast(pl.Utf8).to_list())
-    state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name, has_time=True,
+    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name, has_time=True,
                                 realized_dispatch_csv=realized_dispatch_csv,
-                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider,
-                                col_names_cache=names, col_value=values)
+                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider)
     realized = {str(d) for _s, d, _t in state_df.index}
     # The periods the solve hands its plans for (plans_to_lower_solve_periods) too: the plan the solves it contains
     # follow, also where the solve realises no dispatch (an investment solve).
@@ -515,13 +473,11 @@ def write_v_state_rp_level(
 
 
 def write_v_storage_plan(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None",
-    col_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
 ) -> "Path | None":
     """Write ``v_storage_plan__{solve}.parquet``: what an upper solve's plan set for the storages of this solve at
     its horizon ends and period ends, and how the solve met it (MWh).
@@ -539,20 +495,19 @@ def write_v_storage_plan(
 
     None (no file) when no plan reaches the solve.
     """
+    from flextool.engine.output._solution_frames import variable_frame
     from flextool.engine.model.core._storage_links import plan_report
 
     report = plan_report(flex_data) if flex_data is not None and flex_data.nodeState_last_dt is not None else None
     if report is None:
         return None
-    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
-    values = col_value if col_value is not None else h.getSolution().col_value
     keys = report.select("n", "d", "t").unique()
-    state = (_solution_frame(names, values, "v_state", ("n", "d", "t")).join(keys, on=["n", "d", "t"], how="semi")
+    state = (variable_frame(sol, "v_state", ("n", "d", "t")).join(keys, on=["n", "d", "t"], how="semi")
              .join(flex_data.p_state_unitsize.frame.select(n=pl.col("n").cast(pl.Utf8),
                                                          us=pl.col("value").cast(pl.Float64)), on="n", how="left")
              .select("n", "d", "t", parameter=pl.lit("level"),
                      value=pl.col("value") * pl.col("us").fill_null(1.0)))
-    short = (_solution_frame(names, values, "vq_follow_quantity_short", ("n", "d", "t"))
+    short = (variable_frame(sol, "vq_follow_quantity_short", ("n", "d", "t"))
              .select("n", "d", "t", parameter=pl.lit("shortfall"), value="value"))
     rows = pl.concat([report, state, short], how="vertical")
     order = {"target": 0, "floor": 1, "level": 2, "shortfall": 3, "clipped": 4}
@@ -568,7 +523,7 @@ def write_v_storage_plan(
 
 
 def write_v_dual_reserve_balance(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
@@ -611,7 +566,7 @@ def write_v_dual_reserve_balance(
                            ("reserveBalance_up_n_1_eq", group_cols + ("p_fail",)),
                            ("reserveBalance_down_n_1_eq", group_cols + ("p_fail",))):
         part = extract_variable(
-            h, row_name, cols,
+            sol, row_name, cols,
             solve_name=solve_name, has_time=True, source="row_dual",
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
@@ -653,15 +608,13 @@ def write_v_dual_reserve_balance(
 
 
 def write_v_invest_fan(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None",
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-    col_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
 ) -> list[Path]:
     """Write ``v_invest_fan__{solve}.parquet`` / ``v_divest_fan__{solve}.parquet``: the investment and the
     retirement of existing capacity of a fan's branch periods, weighted to its label.
@@ -678,19 +631,18 @@ def write_v_invest_fan(
 
     No file without FlexData, without a fan or without a decision in a branch period.
     """
+    from flextool.engine.output._solution_frames import variable_frame
     from flextool.process_outputs._fan_labels import at_fan_labels, fan_branch_labels
 
     branch_of = fan_branch_labels(flex_data) if flex_data is not None else {}
     if not branch_of or flex_data.pd_branch_weight is None:
         return []
     labels = set(branch_of.values())
-    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
-    values = col_value if col_value is not None else h.getSolution().col_value
     realized = _load_realized_invest_periods_list(realized_periods_csv, provider=provider)
     rows = [d for d in (realized if realized is not None else sorted(labels)) if d in labels]
     written: list[Path] = []
     for var, name in (("v_invest", "v_invest_fan"), ("v_divest", "v_divest_fan")):
-        chosen = _solution_frame(names, values, var, ("e", "d")).filter(pl.col("d").is_in(list(branch_of)))
+        chosen = variable_frame(sol, var, ("e", "d")).filter(pl.col("d").is_in(list(branch_of)))
         if chosen.height == 0:
             continue
         weighted = at_fan_labels(chosen, flex_data, "d")
@@ -712,15 +664,13 @@ DIVEST_BUILT_OUTPUTS: tuple[str, ...] = ("v_divest_built", "v_divested_built", "
 
 
 def write_v_divest_built(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None",
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-    col_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
 ) -> list[Path]:
     """Write the retirements of model-built capacity (:data:`DIVEST_BUILT_OUTPUTS`), one parquet each.
 
@@ -741,11 +691,10 @@ def write_v_divest_built(
     if flex_data is None or getattr(flex_data, "cd_divest_built", None) is None:
         return []
     return _write_cohort_decisions(
-        h, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
+        sol, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
         decision=("v_divest_built_p", "v_divest_built_n"), counted=("v_divested_built_p", "v_divested_built_n"),
         lines=getattr(flex_data, "cdl_divest_built_lines", None),
-        outputs=DIVEST_BUILT_OUTPUTS, realized_periods_csv=realized_periods_csv, provider=provider,
-        col_names_cache=col_names_cache, col_value=col_value)
+        outputs=DIVEST_BUILT_OUTPUTS, realized_periods_csv=realized_periods_csv, provider=provider)
 
 
 #: The parquets of :func:`write_v_extend` (output name → the quantity, per realized investment period and entity; the
@@ -754,15 +703,13 @@ EXTEND_OUTPUTS: tuple[str, ...] = ("v_extend", "v_extended", "v_extend_lines")
 
 
 def write_v_extend(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None",
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-    col_names_cache: Sequence[str] | None = None,
-    col_value: "object | None" = None,
 ) -> list[Path]:
     """Write the life extensions (:data:`EXTEND_OUTPUTS`), one parquet each.
 
@@ -782,15 +729,14 @@ def write_v_extend(
     if flex_data is None or getattr(flex_data, "cd_extend", None) is None:
         return []
     return _write_cohort_decisions(
-        h, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
+        sol, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
         decision=("v_extend_p", "v_extend_n"), counted=("v_extended_p", "v_extended_n"),
         lines=getattr(flex_data, "cdl_extend_lines", None),
-        outputs=EXTEND_OUTPUTS, realized_periods_csv=realized_periods_csv, provider=provider,
-        col_names_cache=col_names_cache, col_value=col_value)
+        outputs=EXTEND_OUTPUTS, realized_periods_csv=realized_periods_csv, provider=provider)
 
 
 def _write_cohort_decisions(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
     output_dir: Path | str,
@@ -801,20 +747,17 @@ def _write_cohort_decisions(
     outputs: tuple[str, ...],
     realized_periods_csv: Path | str | None,
     provider: "object | None",
-    col_names_cache: Sequence[str] | None,
-    col_value: "object | None",
 ) -> list[Path]:
     """The parquets ``outputs`` of a per-cohort decision (``decision`` ``[axis, cohort, d]`` of processes and
     storage nodes) and of its per-entity aggregate (``counted`` ``[axis, d]``): the units decided in d (summed over
     the cohorts), the aggregate and the decided MW times the cost lines ``lines`` (``[e, cohort, d, line, d_report,
     value]``, a fan's branch decisions weighted to its label); rows the realized investment periods, columns the
     entities with a decision column ((entity, line, period_report) for the lines)."""
+    from flextool.engine.output._solution_frames import variable_frame
     from flextool.process_outputs._fan_labels import at_fan_labels
 
-    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
-    values = col_value if col_value is not None else h.getSolution().col_value
-    decided = pl.concat([_solution_frame(names, values, var, ("e", "cohort", "d")) for var in decision])
-    counted_frame = pl.concat([_solution_frame(names, values, var, ("e", "d")) for var in counted])
+    decided = pl.concat([variable_frame(sol, var, ("e", "cohort", "d")) for var in decision])
+    counted_frame = pl.concat([variable_frame(sol, var, ("e", "d")) for var in counted])
     if decided.height == 0:
         return []
     sizes = [param.frame.select(pl.col(col).cast(pl.Utf8).alias("e"), pl.col("value").alias("us"))
