@@ -89,12 +89,14 @@ LAST_AFTER_DISPATCH = [
 ]
 
 
+ONE_ITERATION = [["solve", TRADE_SOLVE, "benders_max_iter", b64(1.0, "float")]]
+
 #: name -> (fixture, base chain, override values, extra CLI flags)
 RUNS = {
     "ti_benders": (TRADE_JSON, TRADE_CHAIN, [], []),
     "ti_mono": (TRADE_JSON, TRADE_CHAIN, _none(TRADE_SOLVE), []),
     "ti_off": (TRADE_JSON, TRADE_CHAIN, [], ["--benders-final-solve", "off"]),
-    "ti_one_iter": (TRADE_JSON, TRADE_CHAIN, [["solve", TRADE_SOLVE, "benders_max_iter", b64(1.0, "float")]], []),
+    "ti_one_iter": (TRADE_JSON, TRADE_CHAIN, ONE_ITERATION, []),
     "inv_benders": (LH2_JSON, INVEST_CHAIN, [], []),
     "inv_mono": (LH2_JSON, INVEST_CHAIN, _none(INVEST_SOLVE), []),
     # P3: the chained Benders solve with its final solve off writes its investment-only results.
@@ -614,10 +616,11 @@ def test_chained_final_solve_not_accepted_writes_the_investment_only_results(run
 
 def _cli_in_process(alt: str, monkeypatch, tmp_path_factory, capsys, caplog) -> tuple[int, str]:
     """``cmd_run_flextool`` on the trade-invest chain (one Benders solve, the last), in this process: the exit
-    code and the console + log text."""
+    code and the console + log text.  One Benders iteration: the final solve runs after a solve that has not converged,
+    too (T8), and only the final solve matters here."""
     from flextool.cli import cmd_run_flextool
 
-    url, scenario = make_db(tmp_path_factory, alt=alt, values=[], base_chain=TRADE_CHAIN, fixture_json=TRADE_JSON)
+    url, scenario = make_db(tmp_path_factory, alt=alt, values=ONE_ITERATION, base_chain=TRADE_CHAIN, fixture_json=TRADE_JSON)
     root = tmp_path_factory.mktemp(f"{alt}_run")
     monkeypatch.delenv("FLEXTOOL_BENDERS_FINAL_SOLVE", raising=False)
     monkeypatch.setattr(sys, "argv", [
@@ -710,23 +713,26 @@ def test_final_solve_out_of_memory_building_the_model_is_w0572(restore_env, monk
 # ---------------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("factor", [0.5, 50.0])
-def test_final_solve_off_snaps_cohort_capacity_within_the_benders_floors(factor, restore_env, monkeypatch,
-                                                                         tmp_path_factory, capsys):
+#: ``{unit: (its unit size in MW, the noise in multiples of the thresholds)}``: two units that invest nothing.
+NOISE = {"wind_C": (800.0, 0.5), "coal_A": (20.0, 50.0)}
+
+
+def test_final_solve_off_snaps_cohort_capacity_within_the_benders_floors(restore_env, monkeypatch, tmp_path_factory, capsys):
     """The Benders solve of y2035, last after a dispatch solve of y2030 (``LAST_AFTER_DISPATCH``), with
-    ``--benders-final-solve off``: its investment-only results are the only ones of y2035.  wind_C invests nothing.
-    After each region's solution is snapped, wind_C's investment column gets *factor* × the sum of the thresholds of
-    the four decisions that build a capacity (``v_invest_p`` alone here: tolerance 1e-7 → 1e-7 units), a value
-    the snap did not see.  wind_C's unit size is its existing 800 MW (no ``virtual_unitsize``), so its investment
-    cohort is factor × 1e-7 × 800 MW and its floor (``_cohort_capacity._decision_floor``) 1e-7 × 800 = 8e-5 MW:
-    factor 0.5 (4e-5 MW, noise) → reported as 0; factor 50 (0.004 MW, a real small investment) → kept.  Before,
-    the investment-only results had no floors (floor 0) and reported the 4e-5 MW of noise."""
+    ``--benders-final-solve off``: its investment-only results are the only ones of y2035.  wind_C and coal_A (which may
+    invest here, at a cost far above the wind's) invest nothing.  After each region's solution is snapped, their investment
+    columns get *factor* × the sum of the thresholds of the four decisions that build a capacity (``v_invest_p`` alone
+    here: tolerance 1e-7 → 1e-7 units), a value the snap did not see.  A unit's size is its existing capacity (no
+    ``virtual_unitsize``), so its investment cohort is factor × 1e-7 × size and its floor
+    (``_cohort_capacity._decision_floor``) 1e-7 × size.  wind_C, 800 MW, factor 0.5: 4e-5 MW, noise, reported as 0; coal_A,
+    20 MW, factor 50: 1e-4 MW, a real small investment, kept.  Before, the investment-only results had no floors (floor
+    0) and reported the 4e-5 MW of noise."""
     from flextool.cli import cmd_run_flextool
     from flextool.engine.output import _solution_noise
 
     real = _solution_noise.snapped_values
     families = ("v_invest_p", "v_divest_p", "v_divest_built_p", "v_extend_p")
-    added: list[float] = []
+    added: dict[str, float] = {}
 
     def noisy(sol, problem):
         got = real(sol, problem)
@@ -736,14 +742,15 @@ def test_final_solve_off_snaps_cohort_capacity_within_the_benders_floors(factor,
         x, floors = got
         x = x.copy()
         for name, cid in zip(var.frame["p"].cast(str).to_list(), var.frame["col_id"].to_list()):
-            if name == "wind_C":
-                assert x[cid] == 0.0
-                x[cid] = factor * sum(floors.threshold(f) for f in families)
-                added.append(float(x[cid]))
+            if name in NOISE:
+                assert x[cid] == 0.0, name
+                x[cid] = added[name] = NOISE[name][1] * sum(floors.threshold(f) for f in families)
         return x, floors
 
     monkeypatch.setattr(_solution_noise, "snapped_values", noisy)
-    url, scenario = make_db(tmp_path_factory, alt="noise_floor_off", values=LAST_AFTER_DISPATCH,
+    may_invest = [["unit", "coal_A", param, b64(value)] for param, value in (
+        ("invest_method", "invest_no_limit"), ("invest_cost", 90_000.0), ("discount_rate", 0.05), ("lifetime_technical", 25.0))]
+    url, scenario = make_db(tmp_path_factory, alt="noise_floor_off", values=LAST_AFTER_DISPATCH + may_invest,
                             base_chain=INVEST_CHAIN, fixture_json=LH2_JSON)
     root = tmp_path_factory.mktemp("noise_floor_off_run")
     os.environ.pop("FLEXTOOL_BENDERS_FINAL_SOLVE", None)
@@ -758,10 +765,10 @@ def test_final_solve_off_snaps_cohort_capacity_within_the_benders_floors(factor,
         code = exc.code or 0
     out = capsys.readouterr()
     assert code == 0, out.out + out.err
-    assert added and all(a == pytest.approx(factor * 1e-7) for a in added)
+    assert added == pytest.approx({unit: factor * 1e-7 for unit, (_, factor) in NOISE.items()})
     run = Run("noise_off", scenario, root, subprocess.CompletedProcess([], 0, stdout="", stderr=""))
-    [cohort] = [r for r in run.table("unit_cohort_capacity__d.csv") if r["unit"] == "wind_C"
-                and r["kind"] == "invested"]
-    assert cohort["period"] == "y2035" and cohort["solve"] == INVEST_SOLVE, cohort
-    expected = 0.0 if factor == 0.5 else factor * 1e-7 * 800.0
-    assert (_numeric(cohort["capacity"]) or 0.0) == pytest.approx(expected, abs=1e-12), cohort
+    for unit, (size, factor) in NOISE.items():
+        [cohort] = [r for r in run.table("unit_cohort_capacity__d.csv") if r["unit"] == unit and r["kind"] == "invested"]
+        assert cohort["period"] == "y2035" and cohort["solve"] == INVEST_SOLVE, cohort
+        expected = 0.0 if factor < 1.0 else factor * 1e-7 * size
+        assert (_numeric(cohort["capacity"]) or 0.0) == pytest.approx(expected, abs=1e-12), cohort
