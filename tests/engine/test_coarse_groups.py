@@ -462,10 +462,11 @@ def test_coarse_price_sign(tmp_path_factory) -> None:
     although the row was written negated (and hydrogen was free).
 
     No storage node is in the model: h2 is balanced once a day all the same (before, a coarse group then did nothing), its
-    demand of 10 MW with the day's 24 h, and west every hour."""
+    demand the sum of the day's hours, 12·8 + 12·12 = 240 MWh and 3 more on the second day, and west every hour."""
     ents = [["node", "h2", None], ["unit", "elz", None], ["unit__inputNode", ["elz", "west"], None],
             ["unit__outputNode", ["elz", "h2"], None], ["group", "daily", None], ["group__node", ["daily", "h2"], None]]
-    vals = [["node", "h2", "node_type", b64("balance")], ["node", "h2", "inflow", b64(-10.0)],
+    demand = b64_map({f"t{h + 1:04d}": -(8.0 if h % 24 < 12 else 12.0) - (3.0 if h == 47 else 0.0) for h in range(48)}, "time")
+    vals = [["node", "h2", "node_type", b64("balance")], ["node", "h2", "inflow", demand],
             ["node", "h2", "penalty_up", b64(10000.0)], ["node", "h2", "penalty_down", b64(10000.0)],
             ["unit", "elz", "efficiency", b64(0.7)], ["unit", "elz", "existing", b64(100.0)],
             ["unit", "elz", "conversion_method", b64("constant_efficiency")],
@@ -475,7 +476,7 @@ def test_coarse_price_sign(tmp_path_factory) -> None:
     fd = _last(steps).flex_data
     pb = build(fd)
     assert row_bounds(pb, "nodeBalanceCoarse_eq") == {
-        f"nodeBalanceCoarse_eq[h2,p2020,{b}]": pytest.approx((240.0, 240.0)) for b in ("t0001", "t0025")}
+        f"nodeBalanceCoarse_eq[h2,p2020,{b}]": pytest.approx((mwh, mwh)) for b, mwh in (("t0001", 240.0), ("t0025", 243.0))}
     assert not row_terms(pb, "nodeBalance_eq", "h2,") and len(row_terms(pb, "nodeBalance_eq", "west,")) == 48
     dual = pl.read_parquet(next((wf / "output_raw").glob("v_dual_node_balance__*.parquet")))
     west, h2 = dual["west"].to_list(), dual["h2"].to_list()
