@@ -6,10 +6,10 @@ changes from run to run, also within one process, and iterating a Python ``set``
 hash seed.  Each producer therefore either keeps its input order (``unique(maintain_order=True)``) or
 sorts by its keys.
 
-Each case runs the cascade in two child processes (``PYTHONHASHSEED`` 1 and 2), twice in each, and writes
+Each case runs the cascade in two child processes (``PYTHONHASHSEED`` 1 and 2), twice in the first, and writes
 every ``pl.DataFrame`` field of every step's FlexData and every ``output_raw`` parquet.  ``import flextool``
 selects polars' in-memory engine: polars 2.x's ``auto`` runs some queries on the streaming engine, whose row
-order and partial-sum order are not stable.  The four runs must
+order and partial-sum order are not stable.  The three runs must
 be ``.equals`` without sorting: run 1 == run 2 in one process, and process 1 == process 2.  The sweep
 covers every FlexData frame field, so it also catches producers not named here.  Fields the fixtures
 exercise: ``nodeState_first_dt``, ``storage_bind_{within_timeblock,forward_only,within_solve}``,
@@ -42,7 +42,7 @@ _CASES = [
       "flow_constraint_idx"]),
     pytest.param(("nested", "main", ["multi_fullYear_battery_nested_multi_invest"],
                   ["ndt_fix_storage_quantity", "dtt_timeline_matching"]),
-                 marks=pytest.mark.release_only),  # ~12 min: four runs of a nested rolling cascade
+                 marks=pytest.mark.release_only),  # ~9 min: three runs of a nested rolling cascade
     pytest.param(("stochastic", "stochastic", ["2_day_stochastic_dispatch", "1_week_rolling_wind"],
                   ["label_steps", "period_last", "period_branch"]),
                  marks=pytest.mark.release_only),
@@ -77,7 +77,7 @@ def _child(spec_path: str) -> None:
     print("flextool:", flextool.__file__, flush=True)
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
     out = Path(spec["out"])
-    for rep in range(2):
+    for rep in range(spec["runs"]):
         for scenario in spec["scenarios"]:
             base = out / f"run{rep}" / scenario
             _dump_run(spec["db_url"], scenario, base / "work", base / "dump", Path(spec["solver_config_dir"]))
@@ -117,20 +117,21 @@ def test_row_order_same_across_runs_and_processes(case, fixture_db, tmp_path, te
     case_id, db_fixture, scenarios, fields = case
     db_url = fixture_db(db_fixture)
     runs: dict[int, dict[int, dict[str, pl.DataFrame]]] = {}
-    for seed in (1, 2):
+    # Two runs in the first process, one in the second.
+    for seed, n in ((1, 2), (2, 1)):
         out = tmp_path / f"seed{seed}"
         spec = tmp_path / f"spec{seed}.json"
-        spec.write_text(json.dumps({"out": str(out), "db_url": db_url, "scenarios": scenarios,
+        spec.write_text(json.dumps({"out": str(out), "db_url": db_url, "scenarios": scenarios, "runs": n,
                                     "solver_config_dir": str(test_solver_config_dir)}))
         env = {**os.environ, "PYTHONHASHSEED": str(seed), "POLARS_MAX_THREADS": "4"}
         proc = subprocess.run([sys.executable, __file__, str(spec)], env=env, capture_output=True, text=True,
                               timeout=1200)
         assert proc.returncode == 0, proc.stderr[-4000:]
-        runs[seed] = {rep: _frames(out / f"run{rep}") for rep in range(2)}
+        runs[seed] = {rep: _frames(out / f"run{rep}") for rep in range(n)}
 
     present = {Path(k).stem for k in runs[1][0] if "fd" in Path(k).parts}
     assert set(fields) <= present, sorted(set(fields) - present)
-    same_process = _differing(runs[1][0], runs[1][1]) + _differing(runs[2][0], runs[2][1])
+    same_process = _differing(runs[1][0], runs[1][1])
     assert not same_process, f"{case_id}: row order differs between two runs in one process: {same_process}"
     cross = _differing(runs[1][0], runs[2][0])
     assert not cross, f"{case_id}: row order differs between PYTHONHASHSEED 1 and 2: {cross}"

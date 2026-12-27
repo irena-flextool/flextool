@@ -19,7 +19,7 @@ import pytest
 from flextool.engine import run_chain_from_db
 from flextool.engine.preprocess import _provider_keys as K
 from tests.db_utils import scenario_chain
-from tests.engine._unit_db import BASE_FIXTURE_JSON, b64, make_db
+from tests.engine._unit_db import BASE_FIXTURE_JSON, FULLYEAR_DAY_ROLLS, b64, make_db
 
 pytestmark = pytest.mark.solver
 
@@ -72,8 +72,10 @@ def test_divest_override_reaches_the_later_solves_of_a_sequence(tmp_path_factory
 
 def test_divest_override_reaches_the_nested_and_rolling_sub_solves(tmp_path_factory) -> None:
     steps = _run(tmp_path_factory, "divest_override_nested",
-                 scenario_chain(BASE_FIXTURE_JSON, "multi_fullYear_battery_nested_multi_invest"), [])
+                 scenario_chain(BASE_FIXTURE_JSON, "multi_fullYear_battery_nested_multi_invest"), FULLYEAR_DAY_ROLLS)
     names = list(steps)
+    # Per period an investment solve, its storage solve and three rolls of 24 h in the period's 72 h.
+    assert [sum(name.startswith(level) for name in names) for level in ("invest", "storage", "dispatch")] == [4, 4, 12], names
     assert names[:3] == ["invest_5weeks_p2020", "storage_fullYear_6h_p2020", "dispatch_fullYear_roll_roll_0"], names
     for name in names:
         assert _divested(steps[name]) == {"coal_plant": OVERRIDE}, name
