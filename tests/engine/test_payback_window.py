@@ -120,9 +120,11 @@ CONSTANTS = {
     "fixed_25": dict(fixed=25.0), "pinned_5": dict(technical=5.0, pinned=True)}
 CONSTANTS_MARKERS = {ANNUITY_NOTICE: [PLANT, "both_10", "automatic_30"], FIXED_NOTICE: ["fixed_25"]}
 
+#: No fixed cost, as a map (coal_plant has a number in the fixture).
+NO_FIXED_COST = dict.fromkeys(PERIODS, 0.0)
 #: Maps only: each payback time and each fixed cost has a value per period.
 MAPS = {
-    PLANT: dict(payback=PERIOD_12, fixed=None), "fixed_map": dict(payback=dict.fromkeys(PERIODS, 12.0), fixed=FIXED_COST_MAP),
+    PLANT: dict(payback=PERIOD_12, fixed=NO_FIXED_COST), "fixed_map": dict(payback=dict.fromkeys(PERIODS, 12.0), fixed=FIXED_COST_MAP),
     "fixed_25": dict(payback=dict.fromkeys(PERIODS, 12.0), fixed=dict.fromkeys(PERIODS, 25.0)),
     "sizes": dict(technical=40.0, payback=dict(zip(PERIODS, (20.0, 40.0, 40.0, 20.0))), rate=0.03, fixed=None),
     "both_10": dict(technical=10.0, payback=dict.fromkeys(PERIODS, 10.0), fixed=None),
@@ -169,7 +171,7 @@ def _runs() -> dict[str, dict]:
             "half_period": dict(units={PLANT: dict(technical=2.25, payback=2.25)}, offset=None,
                                 values=[["solve", "y2020_2035_5week", "years_represented", half_period]]),
             "unequal": _unequal_periods(),
-            "chain": dict(units={PLANT: dict(pinned=True, fixed=None), "fixed_map": dict(pinned=True, fixed=FIXED_COST_MAP)},
+            "chain": dict(units={PLANT: dict(pinned=True, fixed=NO_FIXED_COST), "fixed_map": dict(pinned=True, fixed=FIXED_COST_MAP)},
                           chain=_no_battery_invest(CHAIN))}
 
 

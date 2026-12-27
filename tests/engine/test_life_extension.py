@@ -25,8 +25,8 @@ horizon: the cash flows (E at the start, the parent's salvage S received at the 
   5-year extension, 87 970.56; extend and retire at once: E·D(10) = 61 391.33.
 
 Each case is a plant that alone serves a town of 1000 MW (the slack costs 900 CUR/MWh, a MWh of coal power 50), so its
-decisions are its own and every cheap extension is taken in full.  The cases stand in three models (:data:`RUNS`): only ``salvage`` has a net salvage value, and in
-``never`` no plant has an extension that operates.
+decisions are its own and every cheap extension is taken in full.  The cases stand in four models (:data:`RUNS`): only ``salvage`` has a net salvage value, in ``kept``
+no entity can be invested in or retired, so that the extensions are the only decisions on capacity, and in ``never`` no plant has an extension that operates.
 """
 from __future__ import annotations
 
@@ -35,7 +35,8 @@ import polars as pl
 import pytest
 
 from tests.db_utils import b64_map
-from tests.engine._unit_db import RunCache, b64, utf8, write_run_outputs
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import PLANT, RunCache, b64, inactive, utf8, write_run_outputs
 from tests.engine.test_chain_costs import MEGA, _no_battery_invest
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
 
@@ -80,8 +81,8 @@ RUNS = {
               "retiring": dict(method="invest_retire_period", extra=dict(
                   retire_min_period=RETIRE_200, retire_max_period=RETIRE_200,
                   invest_max_period=b64_map({"p2020": 0.0, "p2025": 0.0, "p2030": 100.0, "p2035": 100.0}))),
-              "no_method": dict(cost=100.0, method="not_allowed"), "firm": dict(cost=100.0, method="not_allowed"),
               "one_life": dict(cost=100.0, lifetime_method="no_reinvestment")},
+    "kept": {"no_method": dict(cost=100.0, method="not_allowed"), "firm": dict(cost=100.0, method="not_allowed")},
     "salvage": {"tie": dict(salvage=200.0), "moved_5": dict(cost=100.0, years=5.0, salvage=200.0),
                 "moved_10": dict(cost=100.0, salvage=200.0), "retired": dict(cost=100.0, salvage=200.0, method="invest_retire_no_limit")},
     "never": {"brief": dict(cost=100.0, years=1.0)},
@@ -96,13 +97,14 @@ MARGIN = ([["group", "cm", None], ["group__node", ["cm", "firm_town"], None]],
 def solved(tmp_path_factory):
     """``solved(run)``: ``(steps, work folder, scenario)`` of a run of :data:`RUNS`, solved once."""
     def get(name: str) -> tuple:
-        ents, vals = MARGIN if name == "plain" else ([], [])
-        vals = MODEL + vals
+        ents, vals = MARGIN if name == "kept" else ([], [])
+        # The fixture's coal_plant may invest (reinvest_automatic): in ``kept`` it is left out.
+        vals = MODEL + vals + ([inactive("unit", PLANT)] if name == "kept" else [])
         for plant, values in RUNS[name].items():
             more = _plant(plant, **values)
             ents, vals = ents + more[0], vals + more[1]
         return _RUNS.get(tmp_path_factory, alt=f"le_{name}", values=vals, entities=ents, base_chain=_no_battery_invest(SINGLE),
-                         results=name == "plain")
+                         results=name == "kept")
 
     return get
 
@@ -208,15 +210,20 @@ def test_extension_without_an_invest_method_is_reported_as_an_extension(solved, 
     """invest_method not_allowed (no investment, no retirement): the existing 500 MW are still extended at p2030 (E 100,
     10 years, the plant's only way to keep producing), and the extension's cost is reported as the extension of
     p2030, the period it starts in: 500 · 100 000·v^10 = 30.695663 M CUR (discounted; no salvage value, so no
-    salvage extended), and annualized that event divided by p2030's investment factor S[10, 15)."""
-    run, plant = solved("plain"), "no_method"
+    salvage extended), and annualized that event divided by p2030's investment factor S[10, 15).  No entity of the model
+    can be invested in or retired."""
+    run, plant = solved("kept"), "no_method"
     step = _last(run)
+    assert step.flex_data.ed_invest_set is None and step.flex_data.ed_divest_set is None
     assert _solution(step, "v_extend_p", plant)[("existing:p2020", "p2030")] * MW == pytest.approx(MW, abs=1e-6)
     assert not _solution(step, "v_invest_p", plant, ("d",))
     write_run_outputs(*run, tmp_path, write_methods=("parquet", "csv"))
     discounted, yearly = (pd.read_csv(next(tmp_path.rglob(f"cost_unit_{kind}__d.csv"))) for kind in ("discounted", "annualized"))
     event = MW * 100_000.0 * V ** 10
     assert event / MEGA == pytest.approx(30.695663, abs=1e-6)
+    # The objective charges it, per unit of 500 MW.
+    (_lower, _upper, cost) = lp_by_name(step)[1][f"v_extend_p[{plant},existing:p2020,p2030]"]
+    assert cost == pytest.approx(event, rel=1e-12)
     for d in ("p2020", "p2025", "p2030", "p2035"):
         row = discounted[(discounted["unit"] == plant) & (discounted["period"] == d)].iloc[0]
         want = event if d == "p2030" else 0.0
@@ -257,7 +264,7 @@ def test_capacity_margin_report_counts_the_extended_capacity(solved) -> None:
     step counted + shortfall = requirement (the report agrees with the LP's own slack)."""
     from flextool.engine.output._capacity_margin import capacity_margin_report
 
-    step, plant = _last(solved("plain")), "firm"
+    step, plant = _last(solved("kept")), "firm"
     assert _solution(step, "v_extend_p", plant)[("existing:p2020", "p2030")] * MW == pytest.approx(MW, abs=1e-6)
     summary, entity = capacity_margin_report(step.flex_data, step.solution)
     firm = entity.filter((pl.col("entity") == plant) & (pl.col("class") == "firm"))
