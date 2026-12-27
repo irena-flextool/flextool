@@ -6,8 +6,9 @@ The internal state node ``S|state`` follows its node X into the structural group
 step, the decomposition region) through the internal membership ``group__follow_node``; every other role reads
 ``group__node`` and sees only X.  Each setup is compared with its twin: a ``node_is_the_storage`` storage on node
 ``bat`` (in the same groups as X) and a connection ``bat_link`` X -> bat with efficiency eta and unit size F.  The two
-LPs are the same up to entity names; the objectives agree to 1e-9 relative and the flows to 1e-7 absolute (HiGHS's
-primal feasibility tolerance), as in ST-3a.  The Benders twins are compared after the final solve (investments pinned
+stand side by side in one model, with the model without a storage where the hand values need it: every name of system
+``c`` ends with ``_c``.  Their LPs are the same up to entity names, so their flows agree to 1e-7 absolute (HiGHS's
+primal feasibility tolerance).  The Benders twins are two models and are compared after the final solve (investments pinned
 to the incumbent), at the toy's ``benders_tolerance`` 1e-6 relative for the objective and 1e-5 for the flows: the
 two runs may stop at different incumbents within the gap.
 
@@ -15,11 +16,11 @@ Storage S: ``efficiency`` 0.81 (eta 0.9), E 100 MWh, F 22.5 MW, one existing, st
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import polars as pl
 import pytest
 
+from tests.db_utils import named_apart
 from tests.engine._unit_db import RunCache, b64, last_stochastic, utf8
 from tests.model.test_round_trip_storage import ETA, STEPS, _base, _flows, _obj, _round_trip, _tmap, _value
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -59,26 +60,49 @@ def _twin(node: str, groups: list[str], *, inflow: list | None = None, **storage
     return entities, values
 
 
-def _run(tmp_path_factory, alt: str, entities: list, values: list, chain: list[str],
-         fixture: Path | None = None) -> dict:
-    kw = {} if fixture is None else {"fixture_json": fixture}
-    steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities, **kw)
+def _run(tmp_path_factory, alt: str, systems: dict[str, tuple], chain: list[str], values: list = ()) -> dict:
+    """The steps of the *systems* ``{name: (entities, values), …}`` (each a sequence of such parts) side by side; the rows of
+    timesets, solves and the model are shared, *values* added."""
+    entities, shared, own = [], list(values), []
+    for name, parts in systems.items():
+        rows = [row for part in parts for row in part[1]]
+        shared += [row for row in rows if row[0] in ("timeset", "solve", "model") and row not in shared]
+        named = named_apart(f"_{name}", [row for part in parts for row in part[0]],
+                            [row for row in rows if row[0] not in ("timeset", "solve", "model")])
+        entities += named[0]
+        own += named[1]
+    steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=shared + own, base_chain=chain, entities=entities)
     return steps
 
 
-def _assert_twins(a: dict, b: dict, *, rel: float = 1e-9, abs_: float = 1e-7) -> None:
-    """Every step of run *a* (built-in) equals the same step of run *b* (twin): objective and flows, S's internal
-    entities named as the twin's."""
-    assert list(a) == list(b)
-    for name in a:
-        sa, sb = a[name], b[name]
-        assert _obj(sa) == pytest.approx(_obj(sb), rel=rel), name
-        fa, fb = _flows(sa), _flows(sb)
-        mapped = {tuple(NAMES.get(x, x) for x in key): v for key, v in fa.items()}
-        for key, values in fb.items():
-            assert mapped.get(key, [0.0] * len(values)) == pytest.approx(values, abs=abs_), (name, key)
-        for key, values in mapped.items():
-            assert fb.get(key, [0.0] * len(values)) == pytest.approx(values, abs=abs_), (name, key)
+def _of(step, system: str) -> dict[tuple[str, str, str], list[float]]:
+    """The flows of *system*, without its suffix and with S's internal entities named as the twin's."""
+    def plain(name: str) -> str:
+        name = name.replace(f"S_{system}|", "S|").removesuffix(f"_{system}")
+        return NAMES.get(name, name)
+    return {tuple(plain(x) for x in key): v for key, v in _flows(step).items()
+            if any(x.endswith(f"_{system}") or x.startswith(f"S_{system}|") for x in key)}
+
+
+def _assert_same_flows(steps_a: dict, a: str, steps_b: dict, b: str, *, abs_: float = 1e-7, total: bool = False) -> None:
+    """System *a* (built-in) has the flows of *b* (twin) in every step; with *total* their sums."""
+    assert list(steps_a) == list(steps_b)
+    for name in steps_a:
+        fa, fb = _of(steps_a[name], a), _of(steps_b[name], b)
+        assert ("bat_link" in {x for key in fa for x in key}) and any(any(v) for v in fb.values()), name
+        for key in fa.keys() | fb.keys():
+            n = len(next(v for v in (fa.get(key), fb.get(key)) if v is not None))
+            pair = [flows.get(key, [0.0] * n) for flows in (fa, fb)]
+            if total:
+                pair = [[sum(values)] for values in pair]
+            assert pair[0] == pytest.approx(pair[1], abs=abs_), (name, key)
+
+
+def _supply_cost(step, system: str, hours: float) -> float:
+    """cheap at 10 and peak at 100 CUR/MWh over the *hours* of the solve (a coarse flow holds for its step)."""
+    flows = _of(step, system)
+    return sum(price * sum(flows[unit, unit, "elec"]) * hours / len(flows[unit, unit, "elec"])
+               for unit, price in (("cheap", 10.0), ("peak", 100.0)))
 
 
 # ── C1: a coarse step ────────────────────────────────────────────────────────────────────────────────────────────
@@ -94,28 +118,31 @@ CO_GROUP = ([["group", "g_co", None], ["group__node", ["g_co", "elec"], None]],
             [["group", "g_co", "new_stepduration", b64(2.0, "float")]])
 
 
-def _c1(tmp_path_factory, which: str):
-    base = _base(**C1_BASE)
-    part = {"none": ([], []), "built_in": _storage("elec"), "twin": _twin("elec", ["g_co"])}[which]
-    entities = base[0] + CO_GROUP[0] + part[0]
-    values = base[1] + CO_GROUP[1] + part[1]
-    return _run(tmp_path_factory, f"st3c_c1_{which}", entities, values, ["init"])
+def _single(tmp_path_factory):
+    """The one solve of 4 h with the systems of C1, G1 and G2."""
+    c1, g2 = _base(**C1_BASE), _base(4, [0.0, -80.0], cheap_avail=[1.0, 0.0])
+    (step,) = _run(tmp_path_factory, "st3c_single", {
+        "c1_none": (c1, CO_GROUP), "c1": (c1, CO_GROUP, _storage("elec")), "c1_twin": (c1, CO_GROUP, _twin("elec", ["g_co"])),
+        "g1": _g1_system(), "g2_none": (g2, NS_GROUP), "g2": (g2, NS_GROUP, _storage("elec", is_non_synchronous="yes")),
+    }, ["init"]).values()
+    return step
 
 
 def test_c1_coarse_step_hand_values(tmp_path_factory) -> None:
-    none = list(_c1(tmp_path_factory, "none").values())[-1]
-    step = list(_c1(tmp_path_factory, "built_in").values())[-1]
-    assert _obj(step) / _obj(none) == pytest.approx(12450.0 / 16000.0, rel=1e-9)
+    step = _single(tmp_path_factory)
+    assert _supply_cost(step, "c1_none", 4.0) == pytest.approx(16000.0, rel=1e-9)
+    assert _supply_cost(step, "c1", 4.0) == pytest.approx(12450.0, rel=1e-9)
     # The state (in units of E = 100 MWh) holds one level per coarse step: 45 MWh after t1-2, 0 after t3-4 (a fine
     # S|state would reach 22.5 after t1).
-    assert _value(step, "v_state", n="S|state") == pytest.approx([0.45, 0.45, 0.0, 0.0], abs=1e-9)
-    flows = _flows(step)
-    assert flows[("S|flow", "elec", "S|state")] == pytest.approx([22.5, 0.0], abs=1e-7)
-    assert flows[("S|flow", "S|state", "elec")] == pytest.approx([0.0, 20.25], abs=1e-7)
+    assert _value(step, "v_state", n="S_c1|state") == pytest.approx([0.45, 0.45, 0.0, 0.0], abs=1e-9)
+    flows = _of(step, "c1")
+    assert flows[("bat_link", "elec", "bat")] == pytest.approx([22.5, 0.0], abs=1e-7)
+    assert flows[("bat_link", "bat", "elec")] == pytest.approx([0.0, 20.25], abs=1e-7)
 
 
 def test_c1_twin(tmp_path_factory) -> None:
-    _assert_twins(_c1(tmp_path_factory, "built_in"), _c1(tmp_path_factory, "twin"))
+    steps = {"": _single(tmp_path_factory)}
+    _assert_same_flows(steps, "c1", steps, "c1_twin")
 
 
 # ── G1: memberships ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -131,11 +158,7 @@ def test_c1_twin(tmp_path_factory) -> None:
 G1_GROUPS = ["g_co", "g_st", "g_ns", "g_cm", "g_res", "g_inv"]
 
 
-def test_g1_memberships(tmp_path_factory) -> None:
-    from flextool.engine.model import _group_slack, _reserve
-    from flextool.engine.model._non_anticipativity import _stochastic_nodes
-    from flextool.engine.preprocess.flex_data import structural_group_node
-
+def _g1_system() -> tuple:
     base = _base(**C1_BASE, invest=True)
     part = _storage("elec", is_non_synchronous="yes")
     res_key = ["rs", "up", "g_res"]
@@ -158,22 +181,30 @@ def test_g1_memberships(tmp_path_factory) -> None:
                  ["reserve__upDown__group", res_key, "penalty_reserve", b64(1000.0, "float")],
                  ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "max_share", b64(1.0, "float")],
                  ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "reliability", b64(1.0, "float")]])
-    steps = _run(tmp_path_factory, "st3c_g1", entities, values, ["init"])
-    fd = list(steps.values())[-1].flex_data
+    return ((entities, values),)
+
+
+def test_g1_memberships(tmp_path_factory) -> None:
+    from flextool.engine.model import _group_slack, _reserve
+    from flextool.engine.model._non_anticipativity import _stochastic_nodes
+    from flextool.engine.preprocess.flex_data import structural_group_node
+
+    fd = _single(tmp_path_factory).flex_data
+    state = "S_g1|state"
     follow = set(utf8(fd.group_follow_node).select("g", "n").iter_rows())
-    assert follow == {(g, "S|state") for g in G1_GROUPS}
+    assert {g for g, n in follow if n == state} == {f"{g}_g1" for g in G1_GROUPS}
     # The structural readers.
     union = set(utf8(structural_group_node(fd)).select("g", "n").iter_rows())
-    assert {("g_co", "S|state"), ("g_st", "S|state"), ("g_co", "elec")} <= union
-    assert "S|state" in set(utf8(_stochastic_nodes(fd))["n"].to_list())
-    assert fd.block_layout.node_block["S|state"] == "g_co"
+    assert {("g_co_g1", state), ("g_st_g1", state), ("g_co_g1", "elec_g1")} <= union
+    assert state in set(utf8(_stochastic_nodes(fd))["n"].to_list())
+    assert fd.block_layout.node_block[state] == "g_co_g1"
     # The other readers.
-    assert "S|state" not in set(utf8(fd.group_node)["n"].to_list())
-    assert "S|state" not in set(utf8(_reserve._group_nodes(fd))["n"].to_list())
-    assert set(utf8(_group_slack.capacity_margin_nodes(fd)).select("g", "n").iter_rows()) == {("g_cm", "elec")}
+    assert state not in set(utf8(fd.group_node)["n"].to_list())
+    assert state not in set(utf8(_reserve._group_nodes(fd))["n"].to_list())
+    assert set(utf8(_group_slack.capacity_margin_nodes(fd)).select("g", "n").iter_rows()) == {("g_cm_g1", "elec_g1")}
     inside = fd.process_group_inside_nonSync
-    assert inside is None or "S|flow" not in set(utf8(inside)["p"].to_list())
-    ge = utf8(fd.group_entity).filter((pl.col("g") == "g_inv") & (pl.col("e") == "S|state"))
+    assert inside is None or "S_g1|flow" not in set(utf8(inside)["p"].to_list())
+    ge = utf8(fd.group_entity).filter((pl.col("g") == "g_inv_g1") & (pl.col("e") == state))
     assert ge.height == 1
 
 
@@ -193,14 +224,10 @@ NS_GROUP = ([["group", "g_ns", None], ["group__node", ["g_ns", "elec"], None]],
 
 
 def test_g2_the_non_synchronous_limit_counts_the_discharge(tmp_path_factory) -> None:
-    base = _base(2, [0.0, -80.0], cheap_avail=[1.0, 0.0])
-    none = list(_run(tmp_path_factory, "st3c_g2_none", base[0] + NS_GROUP[0], base[1] + NS_GROUP[1],
-                     ["init"]).values())[-1]
-    part = _storage("elec", is_non_synchronous="yes")
-    step = list(_run(tmp_path_factory, "st3c_g2", base[0] + NS_GROUP[0] + part[0], base[1] + NS_GROUP[1] + part[1],
-                     ["init"]).values())[-1]
-    assert _obj(step) / _obj(none) == pytest.approx((16.0 / 0.81 * 10.0 + 6400.0) / 8000.0, rel=1e-9)
-    assert _flows(step)[("S|flow", "S|state", "elec")] == pytest.approx([0.0, 16.0], abs=1e-7)
+    step = _single(tmp_path_factory)
+    assert _supply_cost(step, "g2_none", 4.0) == pytest.approx(8000.0, rel=1e-9)
+    assert _supply_cost(step, "g2", 4.0) == pytest.approx(16.0 / 0.81 * 10.0 + 6400.0, rel=1e-9)
+    assert _of(step, "g2")[("bat_link", "bat", "elec")] == pytest.approx([0.0, 16.0, 0.0, 0.0], abs=1e-7)
 
 
 # ── S1: stochastic ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -236,30 +263,32 @@ ST_GROUP = ([["group", "g_st", None], ["group__node", ["g_st", "elec"], None]],
                                  "data": [["no", 0.5]]}]]}] for br in BRANCHES]}]]}, "map")]])
 
 
-def _s1(tmp_path_factory, which: str, inflow: bool):
+def _s1(tmp_path_factory) -> dict:
+    """The systems without a storage, with S and with its twin, and the last two with a stochastic storage inflow."""
     base = _base(2, [0.0, 0.0], cheap_avail=[1.0, 0.0])
-    base_values = [v for v in base[1] if v[:3] != ["node", "elec", "inflow"]]
-    base_values.append(["node", "elec", "inflow", _branch_map({"up": [0.0, -80.0], "down": [0.0, -10.0]})])
-    storage_inflow = _branch_map({"up": [2.0, 2.0], "down": [4.0, 4.0]}) if inflow else None
-    if which == "none":
-        part = ([], [])
-    elif which == "built_in":
-        part = _storage("elec", **(dict(inflow=storage_inflow, penalty_down=1.0) if inflow else {}))
-    else:
-        part = _twin("elec", ["g_st"], inflow=storage_inflow)
-    return _run(tmp_path_factory, f"st3c_s1_{which}_{inflow}", base[0] + ST_GROUP[0] + part[0],
-                base_values + ST_GROUP[1] + part[1], ["init"])
+    base = (base[0], [v for v in base[1] if v[:3] != ["node", "elec", "inflow"]]
+            + [["node", "elec", "inflow", _branch_map({"up": [0.0, -80.0], "down": [0.0, -10.0]})]])
+    inflow = _branch_map({"up": [2.0, 2.0], "down": [4.0, 4.0]})
+    return _run(tmp_path_factory, "st3c_s1", {
+        name: (base, ST_GROUP, part) for name, part in (
+            ("none", ([], [])), ("s", _storage("elec")), ("twin", _twin("elec", ["g_st"])),
+            ("s_inflow", _storage("elec", inflow=inflow, penalty_down=1.0)),
+            ("twin_inflow", _twin("elec", ["g_st"], inflow=inflow)))}, ["init"])
 
 
 def test_s1_storage_use_is_tied_across_forecasts(tmp_path_factory) -> None:
-    none = last_stochastic(_s1(tmp_path_factory, "none", False))
-    step = last_stochastic(_s1(tmp_path_factory, "built_in", False))
-    assert _obj(step) / _obj(none) == pytest.approx((10.0 / 0.81 * 10.0 + 350000.0) / 351000.0, rel=1e-9)
-    frame = utf8(step.solution.value("v_state")).filter(pl.col("n") == "S|state")
-    assert len(set(frame["d"].to_list())) == 2
     from flextool.engine.model._non_anticipativity import _stochastic_nodes
 
-    assert "S|state" in set(utf8(_stochastic_nodes(step.flex_data))["n"].to_list())
+    step = last_stochastic(_s1(tmp_path_factory))
+    # Per forecast t1, t2: the 10 MW of "down", from peak or from the storage; both leave 70 of slack in "up".
+    assert _of(step, "none")[("peak", "peak", "elec")] == pytest.approx([0.0, 10.0] * 2, abs=1e-7)
+    flows = _of(step, "s")
+    assert flows[("bat_link", "bat", "elec")] == pytest.approx([0.0, 10.0] * 2, abs=1e-7)
+    assert flows[("cheap", "cheap", "elec")] == pytest.approx([10.0 / 0.81, 0.0] * 2, abs=1e-7)
+    assert flows[("peak", "peak", "elec")] == pytest.approx([0.0] * 4, abs=1e-7)
+    frame = utf8(step.solution.value("v_state")).filter(pl.col("n") == "S_s|state")
+    assert len(set(frame["d"].to_list())) == 2
+    assert "S_s|state" in set(utf8(_stochastic_nodes(step.flex_data))["n"].to_list())
     by_t = frame.group_by("t").agg(spread=pl.col("value").max() - pl.col("value").min())
     assert by_t["spread"].max() == pytest.approx(0.0, abs=1e-9)
 
@@ -283,9 +312,10 @@ def test_s1_ungrouped_stochastic_storage_inflow_names_the_storage(tmp_path_facto
     assert "S|state" not in text
 
 
-@pytest.mark.parametrize("inflow", [False, True])
+@pytest.mark.parametrize("inflow", ["", "_inflow"], ids=["no_inflow", "inflow"])
 def test_s1_twin(tmp_path_factory, inflow) -> None:
-    _assert_twins(_s1(tmp_path_factory, "built_in", inflow), _s1(tmp_path_factory, "twin", inflow))
+    steps = _s1(tmp_path_factory)
+    _assert_same_flows(steps, f"s{inflow}", steps, f"twin{inflow}")
 
 
 # ── B1 / B2: Benders regions ─────────────────────────────────────────────────────────────────────────────────────
@@ -296,7 +326,23 @@ def test_s1_twin(tmp_path_factory, inflow) -> None:
 # test_b3_tied_storage_on_a_master_hosted_node.
 
 
-def _benders(tmp_path_factory, which: str, *, master_hosted: bool, invest: bool = False):
+_BENDERS: dict = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _free_benders():
+    yield
+    _BENDERS.clear()
+
+
+def _benders(tmp_path_factory, which: str, *, master_hosted: bool) -> dict:
+    """The run of :func:`_solve_benders`, once per module."""
+    if (which, master_hosted) not in _BENDERS:
+        _BENDERS[which, master_hosted] = _solve_benders(tmp_path_factory, which, master_hosted=master_hosted)
+    return _BENDERS[which, master_hosted]
+
+
+def _solve_benders(tmp_path_factory, which: str, *, master_hosted: bool, invest: bool = False) -> dict:
     from tests.engine import _benders_two_region as two_region
     from tests.engine._unit_db import run
 
@@ -366,7 +412,13 @@ def test_b_region_membership(tmp_path_factory, master_hosted) -> None:
 def test_b_twin(tmp_path_factory, master_hosted) -> None:
     a = _benders(tmp_path_factory, "built_in", master_hosted=master_hosted)
     b = _benders(tmp_path_factory, "twin", master_hosted=master_hosted)
-    _assert_twins(a, b, rel=1e-6, abs_=1e-5)
+    assert list(a) == list(b)
+    for name in a:
+        assert _obj(a[name]) == pytest.approx(_obj(b[name]), rel=1e-6), name
+        fa = {tuple(NAMES.get(x, x) for x in key): v for key, v in _flows(a[name]).items()}
+        fb = _flows(b[name])
+        for key in fa.keys() | fb.keys():
+            assert fa.get(key, [0.0] * 48) == pytest.approx(fb.get(key, [0.0] * 48), abs=1e-5), (name, key)
 
 
 def test_b3_tied_storage_on_a_master_hosted_node(tmp_path_factory, monkeypatch) -> None:
@@ -392,7 +444,7 @@ def test_b3_tied_storage_on_a_master_hosted_node(tmp_path_factory, monkeypatch) 
         return real(b, name, var_p, var_n, keys)
 
     monkeypatch.setattr(storage_ties, "_tie", recording)
-    steps = _benders(tmp_path_factory, "built_in", master_hosted=True, invest=True)
+    steps = _solve_benders(tmp_path_factory, "built_in", master_hosted=True, invest=True)
     step = list(steps.values())[-1]
     assert step.is_benders
     # The tie row over S's investment is built twice: in the Benders master (which holds rB, S and the invest
@@ -420,36 +472,29 @@ def _periodic(pattern: list[float], steps: int) -> list[float]:
 #: 12-h cycle: cheap available in hours 1-4, elec demand 40 MW in hours 5-12; peak costs 100 + the hour of the cycle,
 #: so the storage's discharge hours are unique (a constant cost would leave the optimum degenerate).
 ROLL_PEAK = _periodic([100.0 + h for h in range(12)], 72)
-ROLL_AVAIL = _periodic([1.0] * 4 + [0.0] * 8, 48)
-ROLL_INFLOW = _periodic([0.0] * 4 + [-40.0] * 8, 48)
-STORAGE_INFLOW = _tmap([2.0] * 48)
-
-
-def _rolling(tmp_path_factory, which: str):
-    """y2020_2day_dispatch rolling (horizon 24 h, jump 12 h); bind_within_solve with a storage inflow of 2 MW (the
-    horizon-end anchor of a carried state reads it)."""
-    base = _base(48, ROLL_INFLOW, cheap_avail=ROLL_AVAIL, peak_cost=ROLL_PEAK[:48])
-    solve = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-             ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0, "float")],
-             ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0, "float")]]
-    state = dict(storage_binding_method="bind_within_solve")
-    if which == "built_in":
-        part = _storage("elec", inflow=STORAGE_INFLOW, penalty_down=1.0, **state)
-    else:
-        part = _twin("elec", [], inflow=STORAGE_INFLOW, **state)
-    return _run(tmp_path_factory, f"st3c_roll_{which}", base[0] + part[0], base[1] + solve + part[1], ["init"])
+ROLL_AVAIL = _periodic([1.0] * 4 + [0.0] * 8, 24)
+ROLL_INFLOW = _periodic([0.0] * 4 + [-40.0] * 8, 24)
+STORAGE_INFLOW = _tmap([2.0] * 24)
 
 
 def test_rolling_twin(tmp_path_factory) -> None:
-    a = _rolling(tmp_path_factory, "built_in")
-    assert len(a) > 2
-    _assert_twins(a, _rolling(tmp_path_factory, "twin"))
+    """y2020_2day_dispatch rolling over 24 h (horizon 24 h, jump 8 h); bind_within_solve with a storage inflow of 2 MW
+    (the horizon-end anchor of a carried state reads it).  The second roll starts in the middle of a discharge."""
+    base = _base(24, ROLL_INFLOW, cheap_avail=ROLL_AVAIL, peak_cost=ROLL_PEAK[:24])
+    solve = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
+             ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0, "float")],
+             ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(8.0, "float")]]
+    state = dict(inflow=STORAGE_INFLOW, storage_binding_method="bind_within_solve")
+    steps = _run(tmp_path_factory, "st3c_roll", {"s": (base, _storage("elec", penalty_down=1.0, **state)),
+                                                 "twin": (base, _twin("elec", [], **state))}, ["init"], solve)
+    assert len(steps) == 3
+    _assert_same_flows(steps, "s", steps, "twin")
 
 
 NESTED_CHAIN = ["init", "fullYear", "dispatch_fullYear_roll", "storage_fullYear_6h"]
 
 
-def _nested(tmp_path_factory, which: str):
+def test_nested_twin(tmp_path_factory) -> None:
     """storage_fullYear_6h (72 h, 6-h steps, p2020 only) containing the rolling dispatch_fullYear_roll (8 h / 4 h);
     storage_nested_method fix_quantity: the storage solve's levels fix the dispatch rolls' levels."""
     base = _base(72, _periodic([0.0] * 4 + [-40.0] * 8, 72), cheap_avail=_periodic([1.0] * 4 + [0.0] * 8, 72),
@@ -465,43 +510,28 @@ def _nested(tmp_path_factory, which: str):
              ["solve", "dispatch_fullYear_roll", "realized_periods",
               b64({"value_type": "str", "data": ["p2020"]}, "array")]]
     state = dict(storage_nested_method="fix_quantity")
-    part = _storage("elec", **state) if which == "built_in" else _twin("elec", [], **state)
-    return _run(tmp_path_factory, f"st3c_nest_{which}", base[0] + part[0], base[1] + solve + part[1], NESTED_CHAIN)
+    steps = _run(tmp_path_factory, "st3c_nest", {"s": (base, _storage("elec", **state)),
+                                                 "twin": (base, _twin("elec", [], **state))}, NESTED_CHAIN, solve)
+    assert len(steps) == 1 + 72 / 4
+    _assert_same_flows(steps, "s", steps, "twin")
 
 
-def test_nested_twin(tmp_path_factory) -> None:
-    a = _nested(tmp_path_factory, "built_in")
-    assert len(a) > 2
-    _assert_twins(a, _nested(tmp_path_factory, "twin"))
-
-
-def _rp(tmp_path_factory, which: str):
+def test_representative_periods_twin(tmp_path_factory) -> None:
     """The 2day timeset on representative periods: block t0001-t0004 stands for the base periods t0001 and t0005
-    (8 h); bind_within_solve_blended_weights (nodeState_rp)."""
+    (8 h); bind_within_solve_blended_weights (nodeState_rp).
+
+    Every flow's total over the block agrees; the steps of a flow need not.  Demand is 40 MW in both t3 and t4, peak
+    costs the same in both, and the 40.5 MWh the storage delivers fits either way within F = 22.5 MW: any split of the
+    discharge between t3 and t4 (each 18 to 22.5 MW) is optimal, and the two may end at different splits."""
     base = _base(4, [0.0, 0.0, -40.0, -40.0], cheap_avail=[1.0, 1.0, 0.0, 0.0])
     weights = b64({"index_type": "str", "index_name": "base_period", "data": [
         [t, {"type": "map", "index_type": "str", "index_name": "representative_period", "data": [["t0001", 1.0]]}]
         for t in ("t0001", "t0005")]}, "map")
-    values = [["timeset", "2day", "representative_period_weights", weights]]
     state = dict(storage_binding_method="bind_within_solve_blended_weights")
-    part = _storage("elec", **state) if which == "built_in" else _twin("elec", [], **state)
-    return _run(tmp_path_factory, f"st3c_rp_{which}", base[0] + part[0], base[1] + values + part[1], ["init"])
-
-
-def test_representative_periods_twin(tmp_path_factory) -> None:
-    """The objectives agree, and every flow's total over the block; the steps of a flow need not.  Demand is 40 MW
-    in both t3 and t4, peak costs the same in both, and the 40.5 MWh the storage delivers fits either way within
-    F = 22.5 MW: any split of the discharge between t3 and t4 (each 18 to 22.5 MW) is optimal, and the two LPs, the
-    same up to entity names but not in row order, may end at different splits."""
-    a, b = _rp(tmp_path_factory, "built_in"), _rp(tmp_path_factory, "twin")
-    assert list(a) == list(b)
-    for name in a:
-        assert _obj(a[name]) == pytest.approx(_obj(b[name]), rel=1e-9), name
-        totals_a = {tuple(NAMES.get(x, x) for x in key): sum(v) for key, v in _flows(a[name]).items()}
-        totals_b = {key: sum(v) for key, v in _flows(b[name]).items()}
-        assert set(totals_a) == set(totals_b), name
-        for key, total in totals_b.items():
-            assert totals_a[key] == pytest.approx(total, abs=1e-7), (name, key)
+    steps = _run(tmp_path_factory, "st3c_rp", {"s": (base, _storage("elec", **state)),
+                                               "twin": (base, _twin("elec", [], **state))}, ["init"],
+                 [["timeset", "2day", "representative_period_weights", weights]])
+    _assert_same_flows(steps, "s", steps, "twin", total=True)
 
 
 # ── representative-period selection: the storage's inflow counts as the twin node's ──────────────────────────────
