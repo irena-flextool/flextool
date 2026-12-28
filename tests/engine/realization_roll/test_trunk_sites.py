@@ -182,13 +182,19 @@ def test_rolls_without_tail_read_the_realized_branch_flattened(tmp_path_factory)
     """W4 through the plan: jump 2 / horizon 2, the realized series and forecasts made at t01, t03, t05 (each to the
     end).  Roll k reads the series made at its own start (nearest): t01 for t01-t02, t03 for t03-t04, t05 for
     t05-t06, so roll k builds the LP of the model written without stochastic_branches with that series as a plain
-    profile (the oracle: one plain run per series, roll k compared byte for byte)."""
+    profile (the oracle: a plain run with the hours of each roll from its series, compared byte for byte)."""
     case, _ = scm.run_spec(_spec(real_at=OVERLAP, forecast_at=OVERLAP, rolling=(2.0, 2.0)),
                            tmp_path_factory.mktemp("case"))
     assert [s for s, _, _ in case] == ["st", "st", "st"]
-    for k, at in enumerate(("t01", "t03", "t05")):
-        oracle, _ = scm.run_spec(tdr._spec(stochastic=False, rolling=(2.0, 2.0), plain=tdr._made_at(at)),
-                                 tmp_path_factory.mktemp(f"oracle_{at}"))
+    made = {at: tdr._made_at(at) for at in ("t01", "t03", "t05")}
+    # The two hours of each roll have other values in every series, so a roll that read another one differs.
+    hours = {at: (at, f"t0{int(at[1:]) + 1}") for at in made}
+    assert all(len({made[of][t] for of in made if t in made[of]}) == sum(t in series for series in made.values())
+               for at in made for t in hours[at])
+    oracle, _ = scm.run_spec(tdr._spec(stochastic=False, rolling=(2.0, 2.0), plain={t: made[at][t] for at in made for t in hours[at]}),
+                             tmp_path_factory.mktemp("oracle"))
+    assert len(oracle) == 3
+    for k, at in enumerate(made):
         assert not scm.lp_differences([case[k]], [oracle[k]], rtol=0.0), at
         assert case[k][1].read_bytes() == oracle[k][1].read_bytes(), at
 
