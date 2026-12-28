@@ -1,4 +1,6 @@
-## Unreleased
+## Release 4.8.3 (28.12.2026) — rolling runs write their results much faster; wrong results fixed in inflow scaling, `timeset_weights` of rolling and coarse-step solves, maps without an index name and forecasts on timesets with gaps (data version 90)
+
+Data version 90, as in 4.8.2: databases of 4.8.2 need no upgrade.
 
 ### Behaviour changes — read before upgrading
 - **Rolling solves with unequal `timeset_weights` weigh each time step as a single solve does.**  Before, the weights had a mean of
@@ -15,9 +17,9 @@
     time steps.
 
 ### Improvements
-- **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for one of 286,000 × 243,000.  The
-  results do not change.
-- **The input data of a solve is prepared faster**, by 0.7 s for one of 286,000 × 243,000: the efficiency curves of the units and
+- **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for a
+  problem matrix of 286,000 × 243,000.  The results do not change.
+- **The input data of a solve is prepared faster**, by 0.7 s for the same solve: the efficiency curves of the units and
   connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
   are read faster too.  This does not change the results.
 - **Rolling runs write and read their results much faster.**  A year of daily rolls takes 2.3 minutes instead of 6.4: its
@@ -59,9 +61,9 @@
     stops a rolling solve with "the period map has no value for period(s)" in a roll that has none of its time steps.
   - A limit with a period map without a name that lacks a period of the solve now stops the run, as with a named map.  Before,
     depending on the maps of the other entities, there was no limit in that period, without a message.
-- `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
-  has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
-  columns `dual` and `reduced_cost` are empty.
+- **`output_horizon` with Gurobi, COPT or Xpress no longer stops the run after the solve** ("... snapshot constraint rows but
+  the solution has 0 rows"), as it did since 4.2.0.  FlexTool gets no duals from these solvers, so the columns `dual` and
+  `reduced_cost` of the output are empty; the values and all rows are there.
 - **A rolling solve with unequal `timeset_weights` scales the inflow in every roll as the complete solve does.**  This concerns
   nodes with the `inflow_method` *scale_to_annual_flow* or *scale_to_annual_and_peak_flow*.
   Before, each roll used the weights of its own time steps, so the same demand was scaled differently from roll to roll and
