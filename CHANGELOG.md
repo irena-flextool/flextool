@@ -1,7 +1,7 @@
 ## 4.8.3 (unreleased)
 
 ### Improvements
-- **Writing the variables of a large solve takes less time**: 1.8 s instead of 3.1 s for one of 286,000 × 243,000.  The
+- **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for one of 286,000 × 243,000.  The
   results do not change.
 - **The input data of a solve is prepared faster**, by 0.7 s for one of 286,000 × 243,000: the efficiency curves of the units and
   connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
