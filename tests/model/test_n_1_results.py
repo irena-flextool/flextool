@@ -101,9 +101,20 @@ def test_a_line_that_is_the_only_path_loses_its_flow(tmp_path_factory) -> None:
     assert not (folder / "n_1_loading_dt_e.parquet").exists()
 
 
+def test_a_link_that_is_the_only_path_loses_the_power_of_its_failed_poles(tmp_path_factory) -> None:
+    """A-C and B-D, joined by an ``is_DC`` link A-B of 2 poles of 30 MW, demand 40 at B: one pole loses 20 MW, both 40."""
+    line = {"existing": 100.0, "reactance": 0.1}
+    link = {"is_DC": "yes", "existing": 2.0, "virtual_unitsize": 30.0, "circuits_fail_together": "yes"}
+    _, folder = _run(tmp_path_factory, "n1r_link", dc_model(
+        {"ac": ("A", "C", line), "bd": ("B", "D", line), "link": ("A", "B", link)}, 40.0, units={"gA": 20.0},
+        entities=[["group__connection", ["net", "link"], None]]))
+    assert _cells(folder, "n_1_lost_d_e") == {"link": {"p2020": pytest.approx(20.0, abs=1e-5)},
+                                              "link__all_circuits": {"p2020": pytest.approx(40.0, abs=1e-5)}}
+
+
 def test_a_line_that_no_outage_changes(tmp_path_factory) -> None:
     """The triangle with a line cd to 30 MW of demand at D (100 MW).  An outage of the triangle leaves cd at its 30 MW, the first by
-    name is ab; the outage of cd splits the network and loses 30 MW.  bd, as long as the demand is at D only, is not there."""
+    name is ab; the outage of cd splits the network and loses 30 MW."""
     ents, vals = triangle(ratio=2.0, extra=[["node", "D", "inflow", b64(-30.0)], ["node", "D", "node_type", b64("balance")],
                                             ["connection", "cd", "existing", b64(100.0)], ["connection", "cd", "reactance", b64(0.1)]])
     ents += [["node", "D", None], ["group__node", ["net", "D"], None], ["connection", "cd", None],
