@@ -197,6 +197,14 @@ class RollBlock:
         self._cells(table.name, form + (_MULTI if len(names) > 1 else ""), axis, names,
                     cells.kinds if cells.keys else [_NO_TYPE] * len(names), cells.keys, cells.values)
 
+    def set(self, name: str, members: pl.DataFrame) -> None:
+        """The realized *members* of a set, a text column per level, as :meth:`slice` without a pandas index."""
+        self._new(name)
+        kind = "str" if members.height else _NO_TYPE
+        axis = self._add_axis([("solve", kind, (self.solve,) * members.height),
+                               *((column.name, kind, tuple(column.to_list())) for column in members.iter_columns())])
+        self._row(TABLE, name, axis, [], [SET])
+
     def _cells(self, name: str, form: str, axis: int, levels: list, kinds: list[str], keys: list, cells: np.ndarray) -> None:
         """The table *name* with the columns *keys* and their *cells* ``[column, row]``."""
         labels, height, first = [form, *kinds], cells.shape[1], 0
@@ -252,6 +260,9 @@ class RollStore:
         self.run = uuid.uuid4().hex
         self.files = files or FILES_IN_EVERY_RUN
         self.blocks = 0
+        #: Whether the solves write their parameters and sets: the output stage reads them in a run of several solves only (a
+        #: single solve has them in memory).
+        self.wants_slices = True
         self._positions = 0
         self._size = 0
         self._open: "RollBlock | None" = None

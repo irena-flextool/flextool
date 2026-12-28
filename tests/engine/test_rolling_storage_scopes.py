@@ -530,16 +530,13 @@ def test_rolling_forward_free_start_matches_its_end(tmp_path):
     assert levels(rs[-1])[("p1", "t16")] >= start - 1e-6
 
 
-def test_plan_timesteps_output_set(under_two_hour_rolls):
-    """The output set dt_plan_timesteps holds the steps of a solve's own plans_to_lower_solve_periods (it was always
-    empty), and is empty in a solve without them."""
-    from flextool.process_outputs.read_sets import read_sets
-
+def test_plan_timesteps_of_a_solve(under_two_hour_rolls):
+    """``FlexData.plan_timesteps`` holds the steps of a solve's own plans_to_lower_solve_periods (it was always empty), and is
+    empty in a solve without them."""
     steps, _ = under_two_hour_rolls
-    up = read_sets(steps["up"].flex_data, steps["up"].solution, solve_name="up")
-    assert sorted(t for _s, _d, t in up.dt_plan_timesteps) == ["t01", "t05", "t09", "t13"]
-    roll = rolls(steps)[0]
-    assert len(read_sets(roll.flex_data, roll.solution, solve_name=roll.solve_name).dt_plan_timesteps) == 0
+    assert sorted(steps["up"].flex_data.plan_timesteps["step"].to_list()) == ["t01", "t05", "t09", "t13"]
+    plan = rolls(steps)[0].flex_data.plan_timesteps
+    assert plan is None or plan.height == 0
 
 
 def test_storage_usage_output(under_two_hour_rolls, tmp_path):

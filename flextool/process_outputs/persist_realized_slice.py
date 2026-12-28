@@ -25,7 +25,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-import numpy as np
 import pandas as pd
 import polars as pl
 
@@ -63,34 +62,14 @@ _DECISION_PARAMS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 
-def _realized_dt_set(flex_data: "FlexData") -> set[tuple[str, str]]:
-    """Return ``{(period, time), …}`` realized by this roll.
-
-    Source is the in-memory ``flex_data.realized_dispatch`` ``(period,
-    step)`` frame — the same carrier the variable writer prefers
-    (``read_highs_solution._index._load_realized_list``).  Empty / absent →
-    empty set (this roll realized nothing on the dispatch axis).
-    """
-    rd = getattr(flex_data, "realized_dispatch", None)
-    if rd is None or getattr(rd, "height", 0) == 0:
-        return set()
-    pdf = rd.select("period", "step").to_pandas()
-    return set(
-        zip(
-            pdf["period"].astype(str).tolist(),
-            pdf["step"].astype(str).tolist(),
-        )
-    )
-
-
-def _realized_dispatch_periods(flex_data: "FlexData") -> set[str]:
-    """Return ``{period, …}`` appearing in the roll's realized dispatch."""
-    rd = getattr(flex_data, "realized_dispatch", None)
-    if rd is None or getattr(rd, "height", 0) == 0:
-        return set()
-    return set(
-        rd.select("period").unique().to_pandas()["period"].astype(str).tolist()
-    )
+def _realized(flex_data: "FlexData", invest: "set[str] | None") -> tuple[set[str], set[str], pl.DataFrame]:
+    """The periods whose dispatch and whose investment this roll realizes (*invest*; None: the same periods), and its
+    realized steps ``(d, t)``: ``flex_data.realized_dispatch``, the frame that the variable writers use too."""
+    frame = getattr(flex_data, "realized_dispatch", None)
+    steps = (pl.DataFrame(schema={"d": pl.String, "t": pl.String}) if frame is None else
+             frame.select(pl.col("period").cast(pl.String).alias("d"), pl.col("step").cast(pl.String).alias("t")))
+    dispatch = set(steps["d"].to_list())
+    return dispatch, dispatch if invest is None else set(invest), steps
 
 
 def _solve_periods(flex_data: "FlexData") -> set[str]:
@@ -161,11 +140,7 @@ def write_all_params_realized_slice(
     """
     from flextool.process_outputs._solve_parameters import solve_parameters
 
-    dispatch = _realized_dispatch_periods(flex_data)
-    invest = dispatch if realized_invest_periods is None else set(realized_invest_periods)
-    realized = getattr(flex_data, "realized_dispatch", None)
-    steps = (pl.DataFrame(schema={"d": pl.String, "t": pl.String}) if realized is None else
-             realized.select(pl.col("period").cast(pl.String).alias("d"), pl.col("step").cast(pl.String).alias("t")))
+    dispatch, invest, steps = _realized(flex_data, realized_invest_periods)
     tables = solve_parameters(flex_data, solution)
     cells = cells_of(tables, flex_data.dt, {
         t.name: _kept_rows(t, flex_data, steps=steps, dispatch=dispatch, invest=invest) for t in tables})
@@ -174,143 +149,8 @@ def write_all_params_realized_slice(
 
 
 # ---------------------------------------------------------------------------
-# Per-roll SET realized-slice persistence
+# Per-roll sets
 # ---------------------------------------------------------------------------
-#
-# Only the per-roll-VARYING sets
-# (those carrying a ``solve`` index level) are persisted here; the
-# solve-invariant topology sets (``node``, ``process``, ``upDown``, …)
-# carry no ``solve`` level.
-#
-# The realized filter REPLICATES ``drop_levels.drop_levels`` (the locus
-# where sets are realized-intersected + deduped + solve-dropped today),
-# applied per-roll so the disjoint union of slices equals what
-# ``drop_levels`` produces over all rolls:
-#
-# * ``(period, time)``-keyed sets (index carries a ``time`` level) →
-#   keep rows whose CURRENT-step ``(period, time)`` is in this roll's
-#   realized dispatch (``flex_data.realized_dispatch``).  For ``dtt`` /
-#   ``dtttdt`` the adjacency columns (``t_previous``,
-#   ``t_previous_within_timeset``, ``d_previous``,
-#   ``t_previous_within_solve``) are kept VERBATIM — the ``t_previous``
-#   chain is intentionally broken at each roll's realized start; cross-
-#   roll storage continuity is carried by the separate
-#   ``p_roll_continue_state`` handoff, NOT by the adjacency set
-#   (``calc_storage_vre`` special-cases period-first rows).  This is the
-#   resolved current-step rule (matches ``drop_levels`` :156-161, which
-#   intersects the ``(period, time)`` projection against
-#   ``dt_realize_dispatch`` and never touches the ``t_previous*`` /
-#   ``d_previous`` levels).
-# * ``ed_invest`` / ``ed_divest`` ((entity, period)) → keep rows whose ``period`` is in this roll's
-#   realized-INVEST periods (mirrors ``drop_levels`` :162-166, the inner
-#   join against ``d_realize_invest``).
-# * Every other ``(period)``-keyed set → keep rows whose ``period`` is
-#   in this roll's realized DISPATCH ∪ INVEST periods.  Sets that
-#   ``read_sets`` already builds realized (``d_realized_period``,
-#   ``d_realize_invest``, ``d_realize_dispatch_or_invest``,
-#   ``dt_realize_dispatch``) are unchanged by this intersection (it is
-#   identity for them); ``period`` / ``period_in_use`` — which
-#   ``read_sets`` builds from the FULL per-roll ``dt`` incl. foresight —
-#   are trimmed to the realized window so the union is disjoint.
-
-# Invest-keyed sets — realized filter is on realized-INVEST periods
-# (mirrors the ``d_realize_invest`` inner join in ``drop_levels``).
-_INVEST_SETS: frozenset[str] = frozenset(
-    {"ed_invest", "ed_divest"}
-)
-
-# Lead-time sets ((entity, period_invest, period)) — realized filter is on
-# the realized-invest DECISION period (mirrors ``drop_levels``); the
-# period the capacity comes online or is in construction may be a
-# look-ahead period of the deciding solve.
-_DECISION_SETS: dict[str, str] = {
-    "edd_invest_commission": "period_invest",
-    "edd_invest_in_construction": "period_invest",
-}
-
-# dtt / dtttdt — the storage-adjacency sets whose current ``(period,
-# time)`` is the only thing filtered; adjacency columns stay verbatim.
-_ADJACENCY_SETS: frozenset[str] = frozenset({"dtt", "dtttdt"})
-
-
-def _multiindex_has_level(idx: pd.MultiIndex, name: str) -> bool:
-    return isinstance(idx, pd.MultiIndex) and name in (idx.names or ())
-
-
-def _filter_index_by_dt(
-    idx: pd.MultiIndex,
-    realized_dt: set[tuple[str, str]],
-) -> pd.MultiIndex:
-    """Keep entries whose current ``(period, time)`` is realized.
-
-    Filters ONLY on the ``period`` / ``time`` levels — any further
-    adjacency levels (``t_previous`` …) are kept verbatim.
-    """
-    periods = idx.get_level_values("period").astype(str)
-    times = idx.get_level_values("time").astype(str)
-    mask = np.fromiter(
-        (pt in realized_dt for pt in zip(periods, times)),
-        dtype=bool,
-        count=len(idx),
-    )
-    return idx[mask]
-
-
-def _filter_index_by_period(
-    idx: pd.MultiIndex,
-    realized_periods: set[str],
-) -> pd.MultiIndex:
-    """Keep entries whose ``period`` level is realized."""
-    periods = idx.get_level_values("period").astype(str)
-    mask = periods.isin(realized_periods)
-    return idx[mask]
-
-
-def _apply_set_realized_filter(
-    attr: str,
-    idx: pd.MultiIndex,
-    *,
-    realized_dt: set[tuple[str, str]],
-    realized_invest_periods: set[str],
-    realized_dispatch_periods: set[str],
-) -> pd.MultiIndex:
-    """Return the roll's realized slice of varying set ``idx``.
-
-    Replicates ``drop_levels``' per-set realized intersection (see the
-    module-level note above).  The ``solve`` level is left intact —
-    ``drop_levels`` drops it, as for the params.
-    """
-    # The solve's forecast-branch periods are the very rows ``drop_levels``
-    # removes from the outputs, and its fan labels are where the fan's
-    # investment costs are reported, so both are persisted whole (only by a
-    # solve that has forecasts: ``write_all_sets_realized_slice``).
-    if attr in ("forecast_period", "fan_label_period"):
-        return idx
-
-    # (period, time)-keyed sets (incl. dtt / dtttdt) — filter on the
-    # current (period, time); adjacency columns ride along verbatim.
-    if _multiindex_has_level(idx, "time"):
-        return _filter_index_by_dt(idx, realized_dt)
-
-    # Lead-time sets — filter on the realized-invest decision period.
-    if attr in _DECISION_SETS:
-        decided = idx.get_level_values(_DECISION_SETS[attr]).astype(str)
-        return idx[decided.isin(realized_invest_periods)]
-
-    # Invest-keyed sets — filter on realized-invest periods.
-    if attr in _INVEST_SETS:
-        return _filter_index_by_period(idx, realized_invest_periods)
-
-    # Every other (period)-keyed set — filter on realized dispatch ∪
-    # invest periods.
-    if _multiindex_has_level(idx, "period"):
-        return _filter_index_by_period(
-            idx, realized_dispatch_periods | realized_invest_periods,
-        )
-
-    # No period/time level to filter on — leave verbatim (shouldn't
-    # happen for a solve-keyed set, but be conservative).
-    return idx
 
 
 def write_all_sets_realized_slice(
@@ -321,56 +161,16 @@ def write_all_sets_realized_slice(
     block: "RollBlock",
     realized_invest_periods: "set[str] | None" = None,
 ) -> None:
-    """Persist this roll's realized slice of every per-roll-VARYING set.
+    """Add the realized members of every set that varies by solve (:func:`._solve_sets.solve_sets`) to *block*, the block of
+    *solve_name*.  *realized_invest_periods* as for the parameters."""
+    from flextool.process_outputs._solve_sets import solve_sets
 
-    Calls :func:`...read_sets.read_sets` once per roll, selects the
-    varying sets via the structural ``solve``-level tests
-    (``_multi_index_has_solve`` for pandas ``MultiIndex`` sets,
-    ``_series_or_df_has_solve`` for DataFrame / polars sets with a
-    ``solve`` column), applies the per-set realized filter (replicating
-    ``drop_levels``; ``dtt`` / ``dtttdt`` by the resolved current-step
-    rule), and writes each realized slice to
-    *block*.
-
-    Solve-invariant topology sets carry no ``solve`` level and are
-    skipped here.
-
-    Parameters
-    ----------
-    realized_invest_periods : set[str] | None
-        The roll's realized-invest periods (``ed_*`` invest sets).  When
-        ``None``, falls back to the realized-dispatch periods — the same
-        fallback the per-roll param writer uses.
-    """
-    from flextool.process_outputs.read_sets import (
-        _multi_index_has_solve,
-        read_sets,
-    )
-
-    s = read_sets(flex_data, solution, solve_name=solve_name)
-
-    realized_dt = _realized_dt_set(flex_data)
-    realized_dispatch_periods = _realized_dispatch_periods(flex_data)
-    if realized_invest_periods is None:
-        realized_invest_periods = set(realized_dispatch_periods)
-
-    for attr, obj in vars(s).items():
-        if attr in ("forecast_period", "fan_label_period") and len(obj) == 0:
+    dispatch, invest, steps = _realized(flex_data, realized_invest_periods)
+    steps = steps.rename({"d": "period", "t": "time"})
+    for solve_set in solve_sets(flex_data):
+        if solve_set.realized_by == "all" and solve_set.members.height == 0:
             continue
-        if isinstance(obj, pd.MultiIndex):
-            if not _multi_index_has_solve(obj):
-                # Invariant topology — the last solve's is used.
-                continue
-            sliced = _apply_set_realized_filter(
-                attr, obj,
-                realized_dt=realized_dt,
-                realized_invest_periods=set(realized_invest_periods),
-                realized_dispatch_periods=realized_dispatch_periods,
-            )
-        else:
-            # No ``solve`` level — invariant; the last solve's is used.
-            continue
-        block.slice(attr, sliced)
+        block.set(solve_set.name, solve_set.realized(steps=steps, dispatch=dispatch, invest=invest))
 
 
 # ---------------------------------------------------------------------------

@@ -394,7 +394,7 @@ def _read_outputs(
     p = read_parameters_static(flex_data, solution, solve_name=solve_name or "solve")
     s = read_sets_static(flex_data, solution, solve_name=solve_name or "solve")
     # More than one solve with results: the slices of all of them, else the solve's own (not cut to the realized part).
-    if len(rolls.solves_with("dt")) > 1 and rolls.solves_with("step_duration"):
+    if len(rolls.solves_with("dt_realize_dispatch")) > 1 and rolls.solves_with("step_duration"):
         p = over_all_solves(p, rolls)
         s = over_all_solves(s, rolls)
     _backfill_group_indicator_sets(s, str(rolls.path.parent), provider=flex_data_provider)

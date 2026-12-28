@@ -119,10 +119,11 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
     from flextool.process_outputs._no_dispatch_periods import write_benders_marker
 
     write_benders_marker(block, invest_periods if invest_periods is not None else flex_data.realized_invest_periods)
-    write_all_params_realized_slice(flex_data, snap, solve_name=roll_name, block=block,
-                                    realized_invest_periods=invest_periods)
-    write_all_sets_realized_slice(flex_data, snap, solve_name=roll_name, block=block,
-                                  realized_invest_periods=invest_periods)
+    if store.wants_slices:
+        write_all_params_realized_slice(flex_data, snap, solve_name=roll_name, block=block,
+                                        realized_invest_periods=invest_periods)
+        write_all_sets_realized_slice(flex_data, snap, solve_name=roll_name, block=block,
+                                      realized_invest_periods=invest_periods)
     store.finish(block)
 
 

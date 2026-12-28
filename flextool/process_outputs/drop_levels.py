@@ -193,7 +193,7 @@ def _period_level(idx: pd.Index) -> "pd.Index | None":
 
 def run_periods(s: SimpleNamespace) -> list:
     """The periods of the capacity, retirement and cost tables (``s.d_realize_dispatch_or_invest``) in the run's
-    order: each solve's periods in solve order (``read_sets._solve_period_order``), solves in run order, first
+    order: each solve's periods in solve order (``_solve_sets._solve_period_order``), solves in run order, first
     appearance.  Period names are free labels: ``p5`` comes before ``p10`` when the solve has it first."""
     return list(dict.fromkeys(str(d) for d in _period_level(s.d_realize_dispatch_or_invest)))
 
@@ -409,7 +409,6 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     s.solve_period_time = s.dt_realize_dispatch
     if s.solve_period_time.droplevel('solve').duplicated().any():
         s.solve_period_time = s.solve_period_time[~s.solve_period_time.droplevel('solve').duplicated(keep='last')]
-    s.period = s.period.droplevel('solve')
     s.period__time_first = s.period__time_first.droplevel('solve')
     s.period_first_of_solve = s.period_first_of_solve.droplevel('solve')
     s.period_in_use = s.period_in_use.droplevel('solve').unique()
@@ -417,8 +416,6 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     s.d_realize_invest = s.d_realize_invest.droplevel('solve').unique()
     s.d_realized_period = s.d_realized_period.droplevel('solve').unique()
     s.dt_realize_dispatch = s.dt_realize_dispatch.droplevel('solve').unique()
-    s.dt = s.dt.droplevel('solve').unique()
-    s.dt_plan_timesteps = s.dt_plan_timesteps.droplevel('solve')
     # For rolling scenarios, dtt/dtttdt have overlapping timesteps from different solves.
     # Filter to only realized (period, time) pairs, keeping the last solve's mapping.
     s.dtt = s.dtt.droplevel('solve')

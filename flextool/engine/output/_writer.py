@@ -252,11 +252,11 @@ def write_outputs_for_solve(
     )
 
     # This roll's realized slice of every parameter and set that varies by solve
-    # (process_outputs.persist_realized_slice).  Here, while the Solution is live:
+    # (process_outputs.persist_realized_slice), in a run of several solves.  Here, while the Solution is live:
     # ``entity_all_capacity`` needs ``solution.value("v_invest")``.  The
     # realized-invest periods come from the provider frame, the source of the
     # variable writer's ``realized_periods_csv``.
-    if flex_data is not None:
+    if flex_data is not None and store.wants_slices:
         from flextool.process_outputs.persist_realized_slice import (
             write_all_params_realized_slice,
             write_all_sets_realized_slice,
