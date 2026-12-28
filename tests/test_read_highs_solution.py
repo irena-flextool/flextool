@@ -136,6 +136,17 @@ def test_extract_investments_of_processes_and_storages_are_one_table() -> None:
     assert df.loc[("s1", "d1")].to_list() == [3.0, 4.0]
 
 
+def test_extract_a_unit_and_a_storage_of_one_name_give_the_storage_value() -> None:
+    """A node may have the name of a process.  The table has one column for the two, with the storage's number: the
+    storage part comes last in the LP.  It does not depend on the row order of a join (200 names, two periods)."""
+    names = [f"x{i}" for i in range(200)]
+    sol = hand_solution({"v_invest_p": (("p", "d"), [(x, d, 1.0) for d in ("d1", "d2") for x in names]),
+                         "v_invest_n": (("n", "d"), [(x, d, 2.0) for d in ("d1", "d2") for x in names])})
+    df = extract_variable(sol, "v_invest", ("entity",), solve_name="s1", has_time=False)
+    assert list(df.columns) == names
+    assert (df.to_numpy() == 2.0).all()
+
+
 def test_extract_index_after_the_period_is_a_column() -> None:
     """``v_trade[c, n, d, i]``: the tier stands after the period in the LP and is the last column level."""
     sol = hand_solution({"v_trade": (("c", "n", "d", "i"), [("gas", "hub", "d1", "1", 6.0), ("gas", "hub", "d2", "2", 7.0)])})
@@ -174,6 +185,27 @@ def test_extract_col_dual_reads_the_reduced_costs() -> None:
     df = extract_variable(sol, "v_invest", ("entity",), solve_name="s1", has_time=False, source="col_dual")
     assert df.loc[("s1", "d1"), "e1"] == 0.5
     assert df.loc[("s1", "d1"), "e2"] == -1.2
+
+
+@pytest.mark.parametrize("no_duals", [None, np.zeros(0)], ids=["missing", "empty"])
+def test_extract_without_duals_has_the_rows_and_no_columns(no_duals) -> None:
+    """A solver that returns no duals (Gurobi's result file): the table of its realized rows, without columns."""
+    fd = SimpleNamespace(realized_dispatch=pl.DataFrame({"period": ["d1"], "step": ["t1"]}))
+    sol = hand_solution(duals={"nodeBalance_eq": (_STATE, [("nA", "d1", "t1", 1.0)])})
+    sol.row_dual = no_duals
+    df = extract_variable(sol, "nodeBalance_eq", ("node",), solve_name="s1", source="row_dual", flex_data=fd)
+    assert df.shape == (1, 0) and list(df.index) == [("s1", "d1", "t1")]
+
+
+@pytest.mark.parametrize("source", ["row_dual", "col_dual"])
+def test_extract_stops_when_names_and_values_differ_in_number(source) -> None:
+    """Two rows and one number: an error, never a table with a cell missing."""
+    rows = [("nA", "d1", "t1", 1.0), ("nB", "d1", "t1", 2.0)]
+    sol = hand_solution({"v_state": (_STATE, rows)}, duals={"nodeBalance_eq": (_STATE, rows)})
+    setattr(sol, source, np.array([1.0]))
+    with pytest.raises(RuntimeError, match="2 names, 1 values"):
+        extract_variable(sol, "nodeBalance_eq" if source == "row_dual" else "v_state", ("node",), solve_name="s1",
+                         source=source)
 
 
 def test_extract_no_period_produces_solve_only_index() -> None:

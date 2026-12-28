@@ -89,20 +89,22 @@ def write_outputs_for_solve(
 
     ``writer_state`` (optional) carries the handoff writers' cross-solve scratch.
 
-    Raises when ``sol.highs is None``: every solve, in process or through
+    Raises when *sol* has no solver handle or no variables: every solve, in
+    process or through
     :func:`flextool.engine.solve._subprocess_solve.solve_via_subprocess`,
-    returns a Solution with a solver handle.  One without it has been
-    released after its solve, and its tables would be written empty.
+    returns a Solution with both.  One without has been released after its
+    solve (the cascade drops them to free memory), and its tables would be
+    written empty.
 
     ``horizon_cstr_keys`` is the build-time constraint-key snapshot
     (:func:`flextool.engine.output._horizon_dump.snapshot_cstr_keys`) the
     raw horizon dump needs; the dump runs only under
     ``model.output_horizon``.
     """
-    if getattr(sol, "highs", None) is None:
+    if getattr(sol, "highs", None) is None or not getattr(sol, "_vars", None):
         raise RuntimeError(
-            f"The solution of solve '{solve_name}' has no solver handle (sol.highs is None): its results cannot "
-            "be written."
+            f"The solution of solve '{solve_name}' has been released (no solver handle or no variables): its "
+            "results cannot be written."
         )
 
     work_folder = Path(work_folder)

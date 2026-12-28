@@ -88,7 +88,12 @@ def empty_variable_frame(
 
 def _named_frame(names: Sequence[str], values, name: str) -> "pl.DataFrame | None":
     """``(c0, c1, ..., value)`` (Utf8 keys) of the rows ``name[k0,k1,...]`` among the LP names ``names``, in LP order;
-    None without one."""
+    None without one, and without values (``None`` or empty: a solver that returns no duals)."""
+    if values is None or len(values) == 0:
+        return None
+    if len(names) != len(values):
+        raise RuntimeError(f"The solution does not line up with the LP for '{name}': {len(names)} names, "
+                           f"{len(values)} values")
     prefix = f"{name}["
     rows = [(*item[len(prefix):-1].split(","), float(v)) for item, v in zip(names, values)
             if item and item.startswith(prefix)]
@@ -311,8 +316,9 @@ def extract_variable(
         position = {row: i for i, row in enumerate(canonical_rows)}
         rows = pl.LazyFrame([(*row, i) for row, i in position.items()],
                             schema={**dict.fromkeys(row_dims, pl.Utf8), "__row": pl.UInt32}, orient="row")
-        # The inner join drops the cells of a row that is not in the output (e.g. a look-ahead step).
-        realized = placed.join(rows, on=row_dims, how="inner").select("__row", "__first", "value")
+        # The inner join drops the cells of a row that is not in the output (e.g. a look-ahead step).  LP order is kept:
+        # where a process and a storage node share a name, the table's one cell takes the last value, the storage's.
+        realized = placed.join(rows, on=row_dims, how="inner", maintain_order="left").select("__row", "__first", "value")
     else:
         realized = placed.select("__first", "value", __row=pl.lit(0, dtype=pl.UInt32))
     firsts, realized = pl.collect_all([placed.select(pl.col("__first").unique().sort()), realized])

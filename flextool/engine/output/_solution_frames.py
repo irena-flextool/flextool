@@ -7,7 +7,7 @@ from __future__ import annotations
 import polars as pl
 
 #: A decision that the LP keeps as one variable of the processes and one of the storage nodes, under the one name the
-#: result files have.  The two have no entity in common.
+#: result files have.  A node may have the name of a process; the two then have a row each here.
 SPLIT_FAMILIES: dict[str, tuple[str, str]] = {"v_invest": ("v_invest_p", "v_invest_n"),
                                               "v_divest": ("v_divest_p", "v_divest_n")}
 
