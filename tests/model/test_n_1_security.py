@@ -205,6 +205,24 @@ def test_a_coarse_network_has_one_row_per_coarse_step(tmp_path_factory) -> None:
     assert rows.height == 6 and set(rows["b_first"].to_list()) == {"t0001"}
 
 
+@pytest.mark.parametrize("hours, expected", [((0.5, 1.0), 100.0), ((0.0, 1.0), 75.0)], ids=["half", "one_hour_out"])
+def test_the_rating_of_a_coarse_line_is_its_average_in_every_row(tmp_path_factory, hours, expected) -> None:
+    """Demand 100 at B.  A, B and C balance over both hours together, D every hour: ab, ac and cb are coarse, ad and db are not.  The
+    availability of ab averages 0.75 or 0.5, so its flow (the same in both hours) and its rating are at most 75 or 50 MW.
+
+    ab carries P/2, each way round (500) P/4.  With ac, cb, ad or db out ab carries 1000/1500 = 2/3 P; with ab out each way round P/2.
+    So 2/3 P ≤ 75 lets P = 100 through, and 2/3 P ≤ 50 gives P = 75.  The rating of each hour alone (50 and 100, or 0 and 100) would
+    give 75 and 0: a coarse line's flow is its average, so it cannot keep to the lowest hour."""
+    line = {"existing": 100.0, "reactance": 0.1}
+    lines = {"ab": ("A", "B", {**line, "availability": _map("time", dict(zip(STEPS, hours)))}),
+             "ac": ("A", "C", line), "cb": ("C", "B", line), "ad": ("A", "D", line), "db": ("D", "B", line)}
+    step = _solve(tmp_path_factory, "n1_mixed", _model(
+        lines, 100.0, extra=[["group", "coarse", "new_stepduration", b64(2.0)]],
+        entities=[["group", "coarse", None]] + [["group__node", ["coarse", n], None] for n in "ABC"]))
+    assert _mw(step, "gA") == {"t0001": pytest.approx(expected, abs=1e-4)}
+    assert _overload(step) == {}
+
+
 # ─── circuits ──────────────────────────────────────────────────────────────
 
 

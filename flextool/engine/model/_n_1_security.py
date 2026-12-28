@@ -51,35 +51,52 @@ def _on_steps(param: "Param | None", procs: pl.DataFrame, d, default: float) -> 
     return grid.join(rows, on=["p", "d", "t"], how="left").with_columns(pl.col("value").cast(pl.Float64).fill_null(default))
 
 
+def _rates(d, procs: pl.DataFrame) -> pl.DataFrame:
+    """``(p, d, t, available, rate)`` (p Utf8): ``availability`` and ``availability · post_outage_rating_ratio``, the capacity and
+    the rating after an outage per unit of capacity.  Those of a coarse process are the means over its coarse step, in every
+    row: its flow is constant over the step, and its capacity holds for that mean (maxFlow_coarse)."""
+    out = (_on_steps(d.p_process_availability, procs, d, 1.0)
+           .join(_on_steps(d.p_post_outage_rating_ratio, procs, d, 1.0), on=["p", "d", "t"], suffix="_r")
+           .select("p", "d", "t", available="value", rate=pl.col("value") * pl.col("value_r")))
+    steps = getattr(d, "process_coarse_step", None)
+    if not _has_rows(steps):
+        return out
+    steps = steps.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "b_first", "t")), pl.col("w").cast(pl.Float64))
+    keyed = out.with_columns(__d=pl.col("d").cast(pl.Utf8), __t=pl.col("t").cast(pl.Utf8))
+    joined = keyed.join(steps.rename({"d": "__d", "t": "__t"}), on=["p", "__d", "__t"], how="left")
+    return joined.with_columns(
+        pl.when(pl.col("w").is_null()).then(pl.col(c)).otherwise(
+            (pl.col(c) * pl.col("w")).sum().over("p", "__d", "b_first")).alias(c)
+        for c in ("available", "rate")).select(out.columns)
+
+
 def rows_to_write(d: "FlexData") -> pl.DataFrame:
     """``(p, o, d, t)``: the lines p, outages o and steps whose two rows are written: every pair of ``n_1_pair`` × the
     steps of its case (``n_1_case``), without
 
     * the lines with unlimited capacity (existing inf), and
     * the rows that cannot bind while the flows before the outage are within the capacities C (they are, by maxFlow):
-      ``|factor| · max_t C[o] ≤ min_t (r − 1) · C[p]`` for another line, r = the rating after an outage divided by the capacity,
+      ``|factor| · max_t C[o] ≤ min_t (r − 1) · C[p]`` for another line, r = the rating after an outage divided by the capacity
+      (both of :func:`_rates`, as in the rows),
       and ``own ≤ min_t r · share`` for the circuits left of the line itself.  Not with a capacity that this solve can
-      raise (o: an investment, a life extension) or lower (p: a retirement), nor for a coarse line (its capacity holds
-      on average over a coarse step).
+      raise (o: an investment, a life extension) or lower (p: a retirement).
     """
     pairs = d.n_1_pair.with_columns(pl.col("p").cast(pl.Utf8), pl.col("o").cast(pl.Utf8), pl.col("d").cast(pl.Utf8))
     failing = d.n_1_outage_arc.select(pl.col("o").cast(pl.Utf8), pl.col("p").cast(pl.Utf8)).unique()
     procs = pl.concat([pairs.select("p"), failing.select("p")]).unique()
-    available = _on_steps(d.p_process_availability, procs, d, 1.0)
-    ratio = _on_steps(d.p_post_outage_rating_ratio, procs, d, 1.0)
-    limits = (available.join(ratio, on=["p", "d", "t"], suffix="_r")
+    limits = (_rates(d, procs)
               .with_columns(pl.col("d").cast(pl.Utf8))
-              .filter(pl.col("value") > 0.0)        # out of service at 0: no row of the line in the step
-              .group_by("p", "d").agg(least=(pl.col("value") * (pl.col("value_r") - 1.0)).min(),
-                                      most=pl.col("value").max(), ratio=pl.col("value_r").min())
+              .filter(pl.col("available") > 0.0)    # out of service at 0: no row of the line in the step
+              .group_by("p", "d").agg(least=(pl.col("rate") - pl.col("available")).min(),
+                                      most=pl.col("available").max(),
+                                      ratio=(pl.col("rate") / pl.col("available")).min())
               .join(line_capacity(d, procs), on=["p", "d"]))
-    coarse = sorted({str(p) for p in d.processCoarse["p"].to_list()}) if _has_rows(d.processCoarse) else []
     largest = (failing.join(limits, on="p")
                .select("o", "d", largest=pl.when(pl.col("built") | pl.col("extended")).then(float("inf")).otherwise(
                    pl.col("most") * pl.col("mw"))))
     kept = (pairs.join(limits, on=["p", "d"]).join(largest, on=["o", "d"])
             .filter(pl.col("mw").is_finite())
-            .filter(~pl.when(pl.col("p").is_in(coarse) | pl.col("shrinks")).then(False)
+            .filter(~pl.when(pl.col("shrinks")).then(False)
                     .when(pl.col("share") != 1.0).then(pl.col("own") <= pl.col("ratio") * pl.col("share") + ZERO)
                     .otherwise(pl.col("factor").abs() * pl.col("largest") <= (pl.col("least") + ZERO) * pl.col("mw")))
             .select("p", "o", "d", "c"))
@@ -217,9 +234,7 @@ def add_constraints(b: "_Build") -> None:
     d, rows = b.d, b.n_1_rows
     lines = rows.select("p").unique()
     share = _coefficient(d, rows, "share")
-    rate = (_on_steps(d.p_process_availability, lines, d, 1.0)
-            .join(_on_steps(d.p_post_outage_rating_ratio, lines, d, 1.0), on=["p", "d", "t"], suffix="_r")
-            .select(pl.col("p").cast(rows.schema["p"]), "d", "t", value=pl.col("value") * pl.col("value_r")))
+    rate = _rates(d, lines).select(pl.col("p").cast(rows.schema["p"]), "d", "t", value="rate")
     rating = Param(("p", "d", "t"), rate) * d.p_unitsize
 
     # ─── EQ. ─── n_1_rating_forward / n_1_rating_back ────────────────────────
@@ -230,7 +245,8 @@ def add_constraints(b: "_Build") -> None:
     #   ∀ (p,o,d,t) ∈ rows_to_write   (+: forward, −: back)
     #   f[p,d,t] = (v_flow − v_flow_back)[p,s,k,d,t] · unitsize[p], the flow before the outage, first to second node, MW
     #   f[o,d,t] = Σ_{(o,q,s,k) ∈ n_1_outage_arc} sign · (v_flow − v_flow_back)[q,s,k,d,t] · unitsize[q]
-    #   R[p,d,t] = post_outage_rating_ratio[p,d,t] · availability[p,d,t] · unitsize[p]
+    #   R[p,d,t] = post_outage_rating_ratio[p,d,t] · availability[p,d,t] · unitsize[p], of a coarse line the
+    #              Δt-weighted mean of it over the coarse step of t (_rates), in the rows per solve step too
     #   own, factor, share: FlexData.n_1_pair in the case of the step (preprocess/flex_data/_n_1_security.py)
     # The flow of a protected line after an outage, with the dispatch of before it, stays within the line's rating
     # after an outage, or the overload is priced.  All rows of a line, direction and step share one overload: the one

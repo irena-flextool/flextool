@@ -48,7 +48,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 
 **Lines out of service.** A line whose `availability` is 0 in a time step is not in the network in that step: it is no outage, and the other outages are those of the network without it.
 
-**Ratings.** After an outage a line may carry its capacity (× `availability`) × its `post_outage_rating_ratio`.
+**Ratings.** After an outage a line may carry its capacity (× `availability`) × its `post_outage_rating_ratio`. The rating of a line that balances over coarse steps (`new_stepduration`) is the average over its coarse step, as its capacity is.
 
 **Investments.** New capacity raises the rating of a line, so N-1 security can make the model reinforce lines. The reactances and the number of circuits stay those of the existing network, also when a line is extended beyond its lifetime, built again or partly retired. Where the `existing` of a period is 0, the circuits are those of the last period that has any. A solve that can build a *new* line (no `existing` capacity) cannot have N-1 security: this is an input error. Two ways to use it:
 
