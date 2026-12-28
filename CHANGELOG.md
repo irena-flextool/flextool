@@ -16,6 +16,10 @@
   joined in 1.9 s instead of 3.4 s, and the comparison takes at most 0.9 GB instead of 1.2 GB (with a workbook 1.7 GB instead of
   2.1 GB).  Tables, workbook and plots do not change.  The dispatch view of the result viewer opens faster too: it reads only the
   tables it draws.
+- **The plots of a run and of a comparison are prepared faster and with less memory**, most of all in models with many entities.  For a
+  model with 110 unit flows over 14,280 time steps a run prepares its plots in 1.6 s instead of 6.3 s and needs at most 1.6 GB
+  instead of 2.1 GB while it writes its results.  In the result viewer the largest plot of a comparison of four scenarios is ready
+  to draw in 0.07 s instead of 0.3 s.  The plots do not change.
 - **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table**
   (`flextool.result_table.ResultTable`) instead of a pandas table.  "Result files in a Python script" in the documentation of the
   results has the lines that make a pandas table of it, and those that do it with pandas alone.
