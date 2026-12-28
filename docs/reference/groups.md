@@ -25,7 +25,12 @@ The group's `transfer_method`, `base_MVA`, `reference_node`, `candidate_precapac
 - `reference_node` - Name of the reference bus node (angle fixed to zero) for DC power flow. Optional. Each connected network of DC power-flow lines has one reference; groups that share a node are one network. A group's `reference_node` is the reference of the network it is in; two groups that name different nodes in one network is an input error. A network (or a part of a group not connected to its `reference_node`) without one gets the node with the largest existing capacity as its reference (on a tie the first by name; an info note names it). A node that is not a member of the group is ignored with a warning.
 - `candidate_precapacity_to_avoid_big_m` - [MW] Not applied by the model.
 
-A line of a DC power-flow group is part of the network only where it has capacity. In a period without `existing` capacity (and without capacity that an earlier solve built), a solve that cannot invest in the line leaves it out: the power flows as if the line did not exist, and a part of the network that only this line connects gets a reference node of its own. In a solve that can invest in the line, the line holds the voltage angles of its two nodes equal until it is built, as if they were one node, which can make building it look better than it is; a small `existing` capacity does not avoid this. To judge a new line, compare a scenario with the line as `existing` to one without it. FlexTool warns about a line without `existing` capacity in any period (W-0405).
+A line of a DC power-flow group is part of the network only where it can carry something. Otherwise the power flows as if the line did not exist:
+
+- in a period without `existing` capacity, or capacity that an earlier solve built, when the solve cannot give the line any (by an investment or a life extension). A part of the network that only this line connects gets a reference node of its own;
+- in a time step where its `availability` is 0, for example during maintenance.
+
+When the solve itself decides that a line has no capacity, the line stays in the network and holds the voltage angles of its two nodes equal, as if they were one node. Little or nothing then flows between these nodes on other lines. This happens to a new line until it is built, and to a line that the solve retires completely or does not extend beyond its lifetime. It makes building or keeping the line look better than it is, and a small `existing` capacity does not avoid it. The solves after that one know the capacity and have the right flows. To judge such a line, compare a scenario with the line as `existing`, without investment or retirement, to one without it. FlexTool warns about a line without `existing` capacity in any period (W-0405).
 
 ### N-1 security
 
@@ -40,6 +45,8 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 - *`is_DC` connections.* The power that the connection delivered moves to the lines of the network. The losses of the connection are left out of this. With `virtual_unitsize` one of its units fails.
 - *Outages that split the network.* When no other line joins the two ends of the failed line, a part of the network is cut off. Such an outage is not checked, and note W-0410 names the line.
 - Outages of units and storages are not supported yet.
+
+**Lines out of service.** A line whose `availability` is 0 in a time step is not in the network in that step: it is no outage, and the other outages are those of the network without it.
 
 **Ratings.** After an outage a line may carry its capacity (× `availability`) × its `post_outage_rating_ratio`.
 

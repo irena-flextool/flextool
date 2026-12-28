@@ -1,33 +1,23 @@
-"""The DC power-flow network of a solve, period by period: the lines in it and the reference node of each connected
-network.
+"""The DC power-flow network of a solve: the lines in it, per period and step, and the reference node of each connected
+network of a period.
 
-A line without capacity in a period is not in the network of that period: it carries no flow, so a power-flow row
-would hold the angles of its two nodes equal, as if they were one node.  A line that the solve can build stays in the
-network (its row holds the angles equal until it is built): only what is known before the solve is left out.
+A line that cannot carry anything is not in the network: a power-flow row would hold the angles of its two nodes equal,
+as if they were one node.  That is a line without capacity in the period (``dc_line_period`` has the others), and in the steps
+where its ``availability`` is 0 a line with capacity (``dc_line_out``).  Only what is known before the solve is left out: a line
+whose capacity the solve decides (a new line, an extension, a complete retirement) stays in the network, and its row holds the
+angles equal where the solve gives it none.
 """
 from __future__ import annotations
 
 import polars as pl
 
-from flextool.engine.input._axis_enums import frame_of
+from flextool.engine.input._axis_enums import utf8_select
+from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
-from flextool.engine.preprocess.params._cohorts import in_service
-
-
-def _lines_by_period(flex_data: FlexData, lines: set[str]) -> pl.DataFrame:
-    """``(p, d)`` (Utf8): the DC lines *lines* with existing capacity in ``d`` (``p_process_existing_count``) or with an
-    investment option of this solve that is in service in ``d``."""
-    periods = flex_data.dt.select(pl.col("d").cast(pl.Utf8)).unique(maintain_order=True)
-    every = pl.DataFrame({"p": sorted(lines)}, schema={"p": pl.Utf8}).join(periods, how="cross")
-    existing = frame_of(flex_data.p_process_existing_count)
-    built = in_service(flex_data).alive
-    parts = [built.select(pl.col("e").cast(pl.Utf8).alias("p"), pl.col("d").cast(pl.Utf8))]
-    if existing is not None:
-        parts.append(existing.filter(pl.col("value") > 0.0).select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8)))
-    return every.join(pl.concat(parts).unique(), on=["p", "d"], how="semi")
+from flextool.engine.preprocess.flex_data._line_capacity import in_network, line_capacity
 
 
 def apply_dc_network(flex_data: FlexData, provider) -> None:
@@ -40,7 +30,8 @@ def apply_dc_network(flex_data: FlexData, provider) -> None:
     nodes = _frame_values(flex_data.node_dc_power_flow, "n")
     if not nodes or flex_data.dt is None:
         return
-    in_network = _lines_by_period(flex_data, lines)
+    there = line_capacity(flex_data, pl.DataFrame({"p": sorted(lines)}, schema={"p": pl.Utf8})).filter(
+        in_network()).select("p", "d")
     arcs = _dc_arcs_utf8(flex_data)
     order = _provider_get(provider, "input/node_reference_order", nonempty=True)
     rank = dict(order.select("node", "order").iter_rows()) if order is not None else {}
@@ -49,14 +40,33 @@ def apply_dc_network(flex_data: FlexData, provider) -> None:
     references: list[tuple[str, str]] = []
     for d in flex_data.dt.select(pl.col("d").cast(pl.Utf8)).unique(maintain_order=True)["d"].to_list():
         ends = [] if arcs is None else arcs.join(
-            in_network.filter(pl.col("d") == d), on="p", how="semi").select("source", "sink").rows()
+            there.filter(pl.col("d") == d), on="p", how="semi").select("source", "sink").rows()
         network = network_of(nodes, ends)
         first: dict[str, str] = {}
         for n in sorted(nodes, key=lambda n: (rank.get(n, len(nodes)), n)):
             first.setdefault(network[n], n)
         references += [(n, d) for n in sorted(first.values())]
-    flex_data.dc_line_period = in_network.sort("p", "d")
+    flex_data.dc_line_period = there
     flex_data.node_reference_angle = pl.DataFrame(references, schema={"n": pl.Utf8, "d": pl.Utf8}, orient="row")
 
 
-__all__ = ["apply_dc_network"]
+def apply_dc_line_outages(flex_data: FlexData) -> None:
+    """Set ``dc_line_out`` (p, d, t): the steps in which a line of the network has an ``availability`` of 0; None without
+    any.  A coarse line, whose capacity holds on average over a coarse step, is out only in the coarse steps with 0
+    throughout.  After the coarse processes are known.  The reference nodes stay: a part of the network that a step cuts off
+    from them keeps free angles."""
+    lines, availability = flex_data.dc_line_period, flex_data.p_process_availability
+    if lines is None or availability is None:
+        return
+    out = (promote_param_to_dt(availability, flex_data.dt).filter(pl.col("value") <= 0.0)
+           .select(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "t")).collect()
+           .join(lines.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8)), on=["p", "d"], how="semi"))
+    steps = utf8_select(flex_data.process_coarse_step, ("p", "d", "b_first", "t"))
+    if out.height and steps is not None:
+        partly = (steps.join(out.with_columns(__out=pl.lit(True)), on=["p", "d", "t"], how="left")
+                  .filter(~pl.col("__out").fill_null(False).all().over("p", "d", "b_first")))
+        out = out.join(partly, on=["p", "d", "t"], how="anti")
+    flex_data.dc_line_out = out.sort("p", "d", "t") if out.height else None
+
+
+__all__ = ["apply_dc_line_outages", "apply_dc_network"]

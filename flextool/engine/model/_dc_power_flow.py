@@ -239,9 +239,9 @@ def _eq_dc_flow(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # (v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t]) · unitsize[p]
     #   = susceptance[p] · (v_angle[s,d,t] − v_angle[k,d,t])
-    #   ∀ (p,s,k) ∈ DC arcs (dc_arcs_frame) with (p,d) ∈ dc_line_period, (d,t) ∈ dt
-    # A line without capacity in d that the solve cannot build is not in dc_line_period: its flow is 0, and a row
-    # would hold the angles of its nodes equal.
+    #   ∀ (p,s,k) ∈ DC arcs (dc_arcs_frame) with (p,d) ∈ dc_line_period, (d,t) ∈ dt with (p,d,t) ∉ dc_line_out
+    # A line without capacity in d that the solve cannot give any is not in dc_line_period, and a line with availability
+    # 0 in (d,t) is in dc_line_out: its flow is 0, and a row would hold the angles of its nodes equal.
     # Linearised AC flow: the signed flow (MW) on a DC arc follows the angle difference of its end nodes.
     # v_flow_back is absent when the model has no reverse-flow variable.  The rows run over dt.
     # Row rule (coarse steps): a coarse line whose both end nodes are coarse-angle nodes gets one row per coarse
@@ -252,6 +252,8 @@ def _eq_dc_flow(b: _Build) -> None:
     over = dc_arcs.join(d.dt, how="cross").select("p", "source", "sink", "d", "t")
     if d.dc_line_period is not None:
         over = over.join(d.dc_line_period, on=["p", "d"], how="semi")
+    if d.dc_line_out is not None:
+        over = over.join(d.dc_line_out, on=["p", "d", "t"], how="anti")
     if over.height == 0:
         return
     flow_signed = Where(v_flow, dc_arcs)

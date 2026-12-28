@@ -115,6 +115,23 @@ def test_the_network_of_each_period_has_the_lines_of_that_period(tmp_path_factor
     assert refs == [("p2020", "A"), ("p2020", "D"), ("p2025", "A")]
 
 
+@pytest.mark.parametrize("method, before, after", [("dc_power_flow_n_0", 150.0, 150.0), ("dc_power_flow_n_1", 100.0, 100.0)],
+                         ids=["n_0", "n_1"])
+def test_a_line_kept_beyond_its_lifetime_stays_in_the_network(tmp_path_factory, method, before, after) -> None:
+    """ab (100 MW, lifetime 5 years) ends its life at p2025; the solve can keep it for 10 more years at almost no cost, and does: P =
+    150 in both periods (100 with N-1: ab, or ac and cb, must carry all of P)."""
+    ents, vals = _model({"ab": 100.0}, extra=[
+        ["connection", "ab", "lifetime_method", b64("reinvest_choice")], ["connection", "ab", "lifetime_technical", b64(5.0)],
+        ["connection", "ab", "life_extension_cost", b64(0.01)], ["connection", "ab", "life_extension_years", b64(10.0)],
+        ["solve", "y2020_2day_dispatch", "years_represented", _periods({"p2020": 5.0, "p2025": 5.0})],
+        ["solve", "y2020_2day_dispatch", "invest_periods", _names_of(["p2020", "p2025"])],
+        ["solve", "y2020_2day_dispatch", "realized_invest_periods", _names_of(["p2020", "p2025"])]])
+    vals = [v if v[2] != "transfer_method" else [*v[:3], b64(method)] for v in vals]
+    [step] = _solve(tmp_path_factory, "dcu_extend", (ents, vals), extra=_two_periods()).values()
+    _assert_output(step, "p2020", gA=before, gB=180.0 - before)
+    _assert_output(step, "p2025", gA=after, gB=180.0 - after)
+
+
 @pytest.mark.parametrize("invest_cost, expected", [(1.0e6, {"gA": 100.0, "gB": 80.0}), (1.0, {"gA": 150.0, "gB": 30.0})],
                          ids=["not_built", "built"])
 def test_a_dispatch_solve_after_the_investment_solve(tmp_path_factory, invest_cost, expected) -> None:

@@ -421,7 +421,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The line has no `existing` capacity in any period. In a solve that cannot build it, it is not part of the "
        "network and changes nothing. In a solve that can invest in it, it holds the voltage angles of its two nodes "
        "equal until it is built, so the power flows around it as if the two nodes were one, and building it can "
-       "look better than it is. The debug log says whether a solve can build the line.\n\n"
+       "look better than it is. The same holds for a line with capacity in a solve that retires all of it, which this "
+       "warning does not name. The debug log says whether a solve can build the line.\n\n"
        "**How to fix:** if the line exists, give its `existing`. For a new line, compare a scenario with the line as "
        "`existing` to one without it."),
     _w("W-0409", "many rows of N-1 security: {rows} ({lines} lines, {outages} outages, {steps} steps)",

@@ -21,18 +21,19 @@
   - In a database without *transfer physics* the *dc_power_flow* part had no effect; the upgrade drops it and says so.
 
 ### Fixes
-- **A DC power-flow line without capacity no longer changes the flows of the other lines.**  Since 3.21.0 such a line held the
-  voltage angles of its two nodes equal, as if they were one node, so other lines between them carried too little, often
-  nothing.  Example: 180 MW of demand is served over two lines of 100 MW in a row, and a line that does not exist yet
-  connects their ends: the two lines carried nothing instead of 100 MW.  There was a warning about the line (W-0405), not
-  about the flows.
+- **A DC power-flow line that cannot carry anything no longer changes the flows of the other lines**, where that is known before
+  the solve.  Since 3.21.0 such a line held the voltage angles of its two nodes equal, as if they were one node, so other
+  lines between them carried too little, often nothing.  Example: 180 MW of demand is served over two lines of 100 MW in a row, and
+  a line that does not exist yet connects their ends: the two lines carried nothing instead of 100 MW.  There was a warning about
+  a line without `existing` capacity (W-0405), not about the flows.
   - Affected: solves with a line in a `dc_power_flow_n_0` group (before: `dc_power_flow_with_angles`) whose `existing` is 0 or
-    missing, or 0 in some period, or whose capacity has come to the end of its life.  Also a dispatch solve after an investment
-    solve that did not build a new line.  Run these scenarios again.
-  - Now the line is not part of the network in a solve that cannot invest in it.  A part of the network that only such a line
-    connects gets a reference node of its own.
-  - In a solve that can invest in the line nothing changes yet: it still holds the angles equal until it is built.  The advice to
-    give the line a small `existing` capacity is gone; it did not help.
+    missing in some period, whose capacity has come to the end of its life, or whose `availability` is 0 in some time steps.
+    Also a dispatch solve after an investment solve that did not build a new line.  Run these scenarios again.
+  - Now the line is not part of the network in these periods and time steps.  A part of the network that has no line to the rest in a
+    period gets a reference node of its own.
+  - Nothing changes yet where the solve itself decides that a line has no capacity: a new line that it does not build, or a line
+    that it retires completely, still holds the angles equal in that solve.  The advice to give a new line a small
+    `existing` capacity is gone; it did not help.
 
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
 

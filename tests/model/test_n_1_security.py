@@ -243,6 +243,25 @@ def test_the_outage_of_a_link_moves_its_power_to_the_lines(tmp_path_factory) -> 
     _assert_mw(run("n1_poles", {"existing": 2.0, "virtual_unitsize": 30.0}), gA=130.0, gB=30.0)
 
 
+# ─── lines out of service ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("method, first, second", [("dc_power_flow_n_0", 180.0, 180.0), ("dc_power_flow_n_1", 100.0, 500.0 / 3.0)],
+                         ids=["n_0", "n_1"])
+def test_a_line_out_for_maintenance_is_not_in_the_network(tmp_path_factory, method, first, second) -> None:
+    """The triangle with two lines A-C and two C-B, demand 180; ab has ``availability`` 0 in the first hour.
+
+    First hour: all of P goes A-C-B on two lines each: 180 in N-0, and P ≤ 100 with one of the four out.  Second hour: ab (1000)
+    beside 2000 and 2000 in a row (1000) carries P/2, so N-0 gives 180.  With one of the four out the way round has 1000 and 2000 in
+    a row (2000/3), and ab carries 1000 / (1000 + 2000/3) = 3/5 of P ≤ 100: P = 166.7 (the line left beside the failed one 2/5)."""
+    line = {"existing": 100.0, "reactance": 0.1}
+    lines = {"ab": ("A", "B", {**line, "availability": _map("time", {"t0001": 0.0, "t0002": 1.0})}),
+             "ac": ("A", "C", line), "cb": ("C", "B", line), "ac2": ("A", "C", line), "cb2": ("C", "B", line)}
+    step = _solve(tmp_path_factory, "n1_maintenance", _model(lines, 180.0, method=method))
+    assert _mw(step, "gA") == {"t0001": pytest.approx(first, abs=1e-4), "t0002": pytest.approx(second, abs=1e-4)}
+    assert "ab" not in cstr_over(build(step.flex_data), "dc_flow_eq").filter(pl.col("t") == "t0001")["p"].to_list()
+
+
 # ─── investment ────────────────────────────────────────────────────────────
 
 
@@ -260,6 +279,47 @@ def test_n_1_reinforces_the_lines(tmp_path_factory, method, each) -> None:
     _assert_mw(step, gA=150.0)
     if each:
         assert _overload(step) == {}
+
+
+@pytest.mark.parametrize("hours, expected", [({"t0001": 0.0, "t0002": 0.0}, 180.0), ({"t0001": 0.0, "t0002": 1.0}, 100.0)],
+                         ids=["both_hours", "one_hour"])
+def test_a_coarse_line_is_out_when_it_is_out_the_whole_step(tmp_path_factory, hours, expected) -> None:
+    """The network of the test above, N-0, balanced over both hours together: a line's capacity is its mean over them.  Out in both
+    hours: 180 over A-C-B.  Out in one: ab has 50 MW and carries P/2, P = 100."""
+    line = {"existing": 100.0, "reactance": 0.1}
+    lines = {"ab": ("A", "B", {**line, "availability": _map("time", hours)}),
+             "ac": ("A", "C", line), "cb": ("C", "B", line), "ac2": ("A", "C", line), "cb2": ("C", "B", line)}
+    step = _solve(tmp_path_factory, "n1_coarse_out", _model(lines, 180.0, method="dc_power_flow_n_0", extra=[
+        ["group", "net", "new_stepduration", b64(2.0)]]))
+    assert _mw(step, "gA") == {"t0001": pytest.approx(expected, abs=1e-4)}
+
+
+def test_a_line_that_an_earlier_solve_built_is_kept_as_far_as_n_1_needs_it(tmp_path_factory) -> None:
+    """Two lines A-B: l1 100 MW (susceptance 1000), p2 (500) built with 100 MW in p2020; demand 150, ratio 2.  l1 carries 2/3 P = 100,
+    p2 50.  In p2025 p2 can be retired, which saves its fixed cost of 10 CUR/kW a year.  With l1 out it carries 150, so
+    2 · capacity ≥ 150: 75 MW stay and 25 go, without overload.  For the flow before an outage 50 would do; 25 MW less costs 50 MW of
+    overload (2190 MCUR a year), more than the 0.25 MCUR it saves."""
+    line = {"reactance": 0.1, "post_outage_rating_ratio": 2.0}
+    p2 = {**line, "reactance": 0.2, "existing": 0.0, "invest_method": "invest_retire_period", "invest_cost": 1.0,
+          "invest_min_period": _map("period", {"p2020": 100.0, "p2025": 0.0}),
+          "invest_max_period": _map("period", {"p2020": 100.0, "p2025": 0.0}),
+          "retire_max_period": _map("period", {"p2020": 0.0, "p2025": 1000.0}),
+          "fixed_cost": 10.0, "lifetime_technical": 40.0, "lifetime_method": "reinvest_choice"}
+    extra = [["model", "flexTool", "solves", _names(["s1", "s2"])], ["solve", "s1", "reduce_network_detail_method", b64("n_1")]]
+    for solve, period in (("s1", "p2020"), ("s2", "p2025")):
+        extra += [["solve", solve, "period_timeset", _map("period", {period: "2day"})],
+                  ["solve", solve, "solve_mode", b64("single_solve")],
+                  ["solve", solve, "years_represented", _map("period", {period: 5.0})]]
+        extra += [["solve", solve, name, _names([period])]
+                  for name in ("invest_periods", "realized_invest_periods", "realized_periods")]
+    model = _model({"l1": ("A", "B", {**line, "existing": 100.0}), "p2": ("A", "B", p2)}, 150.0, extra=extra,
+                   entities=[["solve", "s1", None], ["solve", "s2", None]])
+    steps = _solve(tmp_path_factory, "n1_retire", model, only=False)
+    last = steps["s2"]
+    retired = utf8(last.solution.value("v_divest_built_p"))["value"].sum() * unitsize(last, "p2")
+    assert retired == pytest.approx(25.0, abs=1e-3)
+    _assert_mw(last, gA=150.0)
+    assert _overload(last) == {}
 
 
 # ─── which rows ────────────────────────────────────────────────────────────

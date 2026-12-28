@@ -199,13 +199,13 @@ NON_SYNC_FIELDS: tuple[str, ...] = (
 )
 DC_FIELDS: tuple[str, ...] = (
     "node_dc_power_flow", "connection_dc_power_flow", "node_reference_angle", "p_connection_susceptance",
-    "process_source_toSink_dc", "dc_line_period",
+    "process_source_toSink_dc", "dc_line_period", "dc_line_out",
 )
 SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,
 }
 N_1_FIELDS: tuple[str, ...] = (
-    "n_1_pair", "n_1_outage_arc", "n_1_line_group", "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
+    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
 )
 #: FlexData fields cleared (set to None) by each ``reduce_network_detail_method`` value.
 NETWORK_FIELDS: dict[str, tuple[str, ...]] = {"none": (), "n_1": N_1_FIELDS, "dc_power_flow": DC_FIELDS + N_1_FIELDS}

@@ -816,13 +816,15 @@ class FlexData:
     # :mod:`flextool._dc_power_flow` for the constraint emission.
     node_dc_power_flow: pl.DataFrame | None = None               # (n,)
     connection_dc_power_flow: pl.DataFrame | None = None         # (p,)
-    # The lines with capacity, or an investment option, in each period: the network of the period, with one reference
-    # node per connected part (flex_data._dc_network).
+    # The lines that have or can get capacity in each period: the network of the period, with one reference node per
+    # connected part; the steps in which one of them has an availability of 0 (flex_data._dc_network).
     dc_line_period: pl.DataFrame | None = None                   # (p, d)
+    dc_line_out: pl.DataFrame | None = None                      # (p, d, t)
     node_reference_angle: pl.DataFrame | None = None             # (n, d)
-    # N-1 security (flex_data._n_1_security): the flow of line p after outage o, the arcs of what fails, the group of
-    # each monitored line.
-    n_1_pair: pl.DataFrame | None = None                         # (p, o, d, own, factor, share)
+    # N-1 security (flex_data._n_1_security): the flow of line p after outage o in the case c (the lines in service) of
+    # the period, the case of each step, the arcs of what fails, the group of each monitored line.
+    n_1_pair: pl.DataFrame | None = None                         # (p, o, d, c, own, factor, share)
+    n_1_case: pl.DataFrame | None = None                         # (d, t, c)
     n_1_outage_arc: pl.DataFrame | None = None                   # (o, p, source, sink, sign)
     n_1_line_group: pl.DataFrame | None = None                   # (p, g)
     p_post_outage_rating_ratio: Param | None = None              # (p[, d][, t])

@@ -230,7 +230,7 @@ def test_field_lists_cover_the_system_fields(tmp_path_factory) -> None:
     patterns = {"reserves": r"reserve|prundt", "inertia": r"inertia", "non_synchronous": r"nonsync|non_sync",
                 "dc_power_flow": r"dc_|_dc|angle|suscept|reactance"}
     # The N-1 security of the DC power flow goes with it, or alone.
-    patterns["n_1"] = r"n_1_(?!value)(pair|outage|line|overload)|post_outage"
+    patterns["n_1"] = r"n_1_(?!value)(pair|case|outage|line|overload)|post_outage"
     fields = {**SYSTEM_FIELDS, "dc_power_flow": DC_FIELDS, "n_1": NETWORK_FIELDS["n_1"]}
     assert set(NETWORK_FIELDS["dc_power_flow"]) == {*DC_FIELDS, *NETWORK_FIELDS["n_1"]}
     names = {f.name for f in dataclasses.fields(FlexData)}
@@ -284,7 +284,9 @@ def test_field_lists_cover_the_system_frames_by_their_columns(tmp_path_factory) 
     plain = _frames(_solve(tmp_path_factory, "rs_dc_plain", ents,
                            [v for v in vals if v[2] != "transfer_method"]).flex_data)
     only_dc = set(dc) - set(plain)
-    assert only_dc - {"process_source_sink_2way_1var"} == set(DC_FIELDS), only_dc ^ set(DC_FIELDS)
+    # dc_line_out needs a line with an availability of 0: none here.
+    expected = set(DC_FIELDS) - {"dc_line_out"}
+    assert only_dc - {"process_source_sink_2way_1var"} == expected, only_dc ^ expected
 
 
 def test_interaction_notes(tmp_path_factory) -> None:

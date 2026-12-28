@@ -28,7 +28,7 @@ from flextool.engine.preprocess._line_graph import network_of
 ZERO = 1e-9
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def transfer_factors(nodes: tuple[str, ...], lines: tuple[tuple[str, str, str, float], ...]) -> np.ndarray:
     """``Φ[line, node]`` of the *lines* ``(name, first node, second node, susceptance)`` in the order given; the
     reference of each connected network is its first node by name (a difference of two columns does not depend on it)."""
