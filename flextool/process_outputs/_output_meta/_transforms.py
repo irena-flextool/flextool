@@ -576,6 +576,49 @@ _RESERVE_REQUIREMENT_D = {
     'requirement_max': RESERVE_REQUIREMENT_MAX,
     'shortfall_max': RESERVE_REQUIREMENT_MAX,
 }
+#: N-1 security (out_n_1_security): the lines after their worst outage.
+N_1_LOADING = Transform(
+    "-", Semantics.RATIO,
+    "Flow of the line after its worst outage divided by its rating after that outage; above 1 the network is not N-1 secure.",
+    algebra="|flow_after| / rating_after",
+)
+N_1_AFTER_OUTAGE = Transform(
+    "MW", Semantics.LEVEL,
+    "Of the line's worst outage: the flow after it (from the first node to the second), the rating after it, and the overload "
+    "that the model priced.",
+    algebra="own · flow + factor · flow of what fails;  share · post_outage_rating_ratio · availability · capacity;  "
+            "vq_n_1_overload_forward + vq_n_1_overload_back",
+)
+N_1_LOADING_MAX = Transform(
+    "-", Semantics.RATIO,
+    "Largest loading after an outage of the period's time steps.",
+    algebra="maxₜ loading",
+)
+N_1_OVERLOAD_HOURS = Transform(
+    "h/a", Semantics.ANNUALIZED,
+    "Hours a year in which an outage would overload the line.",
+    algebra="Σₜ (overload > 0) · step_duration · timestep_weight / period_share",
+)
+N_1_OVERLOAD_ENERGY = Transform(
+    "MWh/a", Semantics.ANNUALIZED,
+    "Overload after the worst outage summed over the period and scaled to a full year.",
+    algebra="Σₜ overload · step_duration · timestep_weight / period_share",
+)
+N_1_WORST_OUTAGE = Transform(
+    "-", Semantics.LEVEL,
+    "Name of the outage after which the line is fullest (text).",
+)
+N_1_LOST = Transform(
+    "MW", Semantics.LEVEL,
+    "Power lost when the outage splits the network: the flow of what fails.",
+)
+N_1_LOST_MAX = Transform(
+    "MW", Semantics.LEVEL,
+    "Largest power lost by the outage in the period's time steps (not a sum).",
+    algebra="maxₜ lost",
+)
+_N_1_LOADING_DT = {'*': N_1_AFTER_OUTAGE, 'loading': N_1_LOADING}
+_N_1_LOADING_D = {'loading_max': N_1_LOADING_MAX, 'overload_hours': N_1_OVERLOAD_HOURS, 'overload_energy': N_1_OVERLOAD_ENERGY}
 _CAPACITY_MARGIN_D_G = {
     '*': CAPACITY_MARGIN_MW,
     'penalty_cost': CAPACITY_MARGIN_PENALTY,
@@ -714,6 +757,12 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "process_reserve_average_d_eppe": RESERVE_AVG,
     "dc_angle_dt_e": ANGLE,
     "dc_angle_diff_dt_e": ANGLE,
+    "n_1_loading_dt_e": _N_1_LOADING_DT,
+    "n_1_loading_d_e": _N_1_LOADING_D,
+    "n_1_worst_outage_dt_e": N_1_WORST_OUTAGE,
+    "n_1_worst_outage_d_e": N_1_WORST_OUTAGE,
+    "n_1_lost_dt_e": N_1_LOST,
+    "n_1_lost_d_e": N_1_LOST_MAX,
     "unit_online_dt_e": ONLINE_COUNT,
     # The stages of a market design (out_market): what each stage fixed, its prices, the realization's deviation.
     "market_online_dt_e": ONLINE_COUNT,
@@ -797,6 +846,8 @@ FORMULA_OVERRIDE: dict[tuple[str, str], str] = {
 }
 
 DOCS_ANCHOR: dict[str, str] = {
+    **{key: "results.html#n-1-security" for key in (
+        "n_1_loading_dt_e", "n_1_loading_d_e", "n_1_worst_outage_dt_e", "n_1_worst_outage_d_e", "n_1_lost_dt_e", "n_1_lost_d_e")},
     **{f"{c}_{t}_ed_p": "results.html#capacity-by-cohort-and-retirements"
        for c in ("unit", "connection", "storage") for t in ("cohort_capacity", "retirement")},
     "annualized_costs_d_p": "results.html#costs",

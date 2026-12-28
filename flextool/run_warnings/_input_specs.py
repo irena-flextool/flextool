@@ -436,10 +436,18 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0410", "outage splits the DC power-flow network; it is not checked",
        "N-1 outage that splits the network", _DC,
        "No other line joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
-       "`dc_power_flow_n_1` group in two. N-1 security does not check the outage: the results say nothing about the "
-       "flows after it.\n\n"
+       "`dc_power_flow_n_1` group in two. N-1 security does not check the lines after this outage. The results have the power "
+       "that it loses (`n_1_lost_dt_e`, `n_1_lost_d_e`).\n\n"
        "**How to fix:** nothing, when a part of the network has one supply line on purpose. Otherwise add the second line.",
        severity=NOTE),
+    _w("W-0411", "solve '{solve}' is not N-1 secure: {lines} lines, {steps} steps, worst {worst} MW on {line} after {outage}",
+       "Network is not N-1 secure", _DC,
+       "The network of a `dc_power_flow_n_1` group does not survive every outage: in some realized time steps a protected line "
+       "would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
+       "was possible or because it was cheaper. The line names the largest overload. The results have each line's loading and "
+       "worst outage (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
+       "**How to fix:** give the model more to choose from (units that can run elsewhere, investments in the lines), correct a "
+       "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` if the overload was only cheaper."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "

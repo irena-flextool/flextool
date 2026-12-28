@@ -57,6 +57,7 @@ from flextool.process_outputs.out_costs import (
 )
 from flextool.process_outputs.out_flowgroup import flowGroup_indicators
 from flextool.process_outputs.out_market import market_results
+from flextool.process_outputs.out_n_1_security import n_1_security
 from flextool.process_outputs.out_fees import co2_fees, constraint_fees, flowgroup_fees, profile_fees
 from flextool.process_outputs.out_flows import (
     unit_outputNode, unit_inputNode,
@@ -474,6 +475,7 @@ ALL_OUTPUTS = [
     nodeGroup_ramp_envelope,
     storage_usage,
     dc_power_flow,
+    n_1_security,
 ]
 
 #: The output functions of a run without any dispatch (its only solve is a Benders solve whose final solve is off

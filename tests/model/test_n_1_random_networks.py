@@ -15,10 +15,11 @@ from __future__ import annotations
 import random
 
 import highspy
+import numpy as np
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import RunCache, b64, unitsize, utf8
+from tests.engine._unit_db import RunCache, b64, unitsize, utf8, write_run_outputs
 
 pytestmark = pytest.mark.solver
 
@@ -96,14 +97,20 @@ def _joined(a: str, b: str, lines: list[list[str]]) -> bool:
     return b in seen
 
 
+def _outages(lines: dict[str, dict]) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
+    """``(line, share of it that fails)`` of the outages of the network of *lines*: those that leave it whole, those that split it."""
+    whole, split = [], []
+    for name, line in lines.items():
+        for share in ([1.0] if line["circuits"] == 1 else [0.5] + ([1.0] if line["together"] else [])):
+            joined = share < 1.0 or _joined(*line["ends"], [x["ends"] for other, x in lines.items() if other != name])
+            (whole if joined else split).append((name, share))
+    return whole, split
+
+
 def _least_cost(net: dict, step: str) -> tuple[float, int]:
     """The least cost of the network in the step, CUR/h, and the number of outages checked."""
     lines = {name: line for name, line in net["lines"].items() if line["available"][step] > 0.0}
-    outages: list[tuple[str, float]] = []       # (line, share of it that fails)
-    for name, line in lines.items():
-        for share in ([1.0] if line["circuits"] == 1 else [0.5] + ([1.0] if line["together"] else [])):
-            if share < 1.0 or _joined(*line["ends"], [x["ends"] for other, x in lines.items() if other != name]):
-                outages.append((name, share))
+    outages, _split = _outages(lines)
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     inf = highspy.kHighsInf
@@ -167,3 +174,68 @@ def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory) -> None:
     assert checked > 50 and 0 < overloaded < 12, (checked, overloaded)     # rows that bind, and networks without overload
     assert any(v == 0.0 for net in networks for line in net["lines"].values() for v in line["available"].values())
     assert pl.Series([line["together"] for net in networks for line in net["lines"].values()]).any()
+
+
+def _flows(lines: dict[str, dict], nodes: list[str], injected: np.ndarray) -> dict[str, float]:
+    """The power flow of the network of *lines* (their ``left``: the share in service) with the power *injected* at the *nodes*."""
+    at = {n: i for i, n in enumerate(nodes)}
+    ends = np.zeros((len(lines), len(nodes)))
+    for row, line in enumerate(lines.values()):
+        ends[row, at[line["ends"][0]]], ends[row, at[line["ends"][1]]] = 1.0, -1.0
+    susceptance = np.array([line["left"] * 100.0 / line["x"] for line in lines.values()])[:, None] * ends
+    angle = np.linalg.lstsq(ends.T @ susceptance, injected, rcond=None)[0]
+    return dict(zip(lines, susceptance @ angle, strict=True))
+
+
+def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory) -> None:
+    """The dispatch is the model's; the flows after each outage come from a power flow of the network that is left.  Per line and step the
+    table has the largest |flow| / rating of all of them (also of the outages whose row the model leaves out), the outage it names is one
+    of the largest, and an outage that splits the network loses the flow of the line."""
+    from flextool.lean_parquet import read_lean_parquet
+
+    networks = [_network(seed) for seed in SEEDS]
+    ents, vals = _database(networks)
+    steps, work, scenario = _RUNS.get(tmp_path_factory, alt="n1_random", base_chain=["init"], entities=ents, values=vals, results=True)
+    folder = write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp("n1_random_out"))
+    [step] = steps.values()
+    generation = {(p, t): v for p, t, v in utf8(step.solution.value("v_flow")).select("p", "t", "value").iter_rows()}
+    size = {p: unitsize(step, p) for net in networks for n in net["nodes"] for p in (f"{n}u", f"{n}x")}
+
+    def cells(name: str) -> dict[tuple, object]:
+        """``{(*labels of the column, step): value}`` of the cells that are not empty."""
+        table = read_lean_parquet(folder / f"{name}.parquet").without_first_level()
+        return {(*column, t): v for i, column in enumerate(table.columns.rows())
+                for t, v in zip(table.rows["time"].to_list(), table.values[f"c{i}"].to_list(), strict=True) if v is not None}
+
+    loading, outage, lost = cells("n_1_loading_dt_e"), cells("n_1_worst_outage_dt_e"), cells("n_1_lost_dt_e")
+    expected_loading, expected_overload, expected_lost = {}, {}, {}
+    for net in networks:
+        for t in STEPS:
+            lines = {name: {**line, "left": 1.0} for name, line in net["lines"].items() if line["available"][t] > 0.0}
+            injected = np.array([generation[f"{n}u", t] * size[f"{n}u"] + generation[f"{n}x", t] * size[f"{n}x"] - net["demand"][n][t]
+                                 for n in net["nodes"]])
+            before = _flows(lines, net["nodes"], injected)
+            whole, split = _outages(lines)
+            after: dict[str, dict[str, tuple[float, float]]] = {name: {} for name in lines}     # line: {outage: (flow, rating)}
+            for failing, share in whole:
+                left = {name: {**line, "left": 1.0 - share if name == failing else 1.0} for name, line in lines.items()
+                        if name != failing or share < 1.0}
+                called = failing + ("__all_circuits" if lines[failing]["circuits"] == 2 and share == 1.0 else "")
+                for name, mw in _flows(left, net["nodes"], injected).items():
+                    line = left[name]
+                    after[name][called] = (mw, line["left"] * line["mw"] * line["circuits"] * line["available"][t] * line["ratio"])
+            for name, flows in after.items():
+                if not flows:
+                    continue
+                full = {o: abs(mw) / rating for o, (mw, rating) in flows.items()}
+                expected_loading[name, "loading", t] = max(full.values())
+                expected_overload[name, "overload", t] = sum(
+                    max(0.0, *(sign * mw - rating for mw, rating in flows.values())) for sign in (1.0, -1.0))
+                assert full[outage[name, t]] == pytest.approx(max(full.values()), abs=2e-6), (name, t)
+            for failing, share in split:
+                called = failing + ("__all_circuits" if lines[failing]["circuits"] == 2 else "")
+                expected_lost[called, t] = abs(before[failing])
+    assert {k: v for k, v in loading.items() if k[1] == "loading"} == {k: pytest.approx(v, abs=1e-5) for k, v in expected_loading.items()}
+    assert {k: v for k, v in loading.items() if k[1] == "overload"} == {k: pytest.approx(v, abs=1e-3) for k, v in expected_overload.items()}
+    assert lost == {k: pytest.approx(v, abs=1e-3) for k, v in expected_lost.items()} and expected_lost
+    assert max(expected_overload.values()) > 1.0 and min(expected_loading.values()) < 0.9

@@ -1,0 +1,106 @@
+"""The results of N-1 security (``transfer_method`` *dc_power_flow_n_1*): the lines after their worst outage and the power that the
+outages lose that split the network.
+
+The engine evaluates both per solve (:mod:`flextool.engine.output._n_1_report`); here they become tables.  Numbers and names of
+outages are in tables of their own.
+"""
+from __future__ import annotations
+
+import polars as pl
+
+from flextool import run_warnings
+from flextool.result_table import ResultTable
+
+#: The parameters of ``n_1_loading_dt_e`` / ``n_1_loading_d_e`` and of ``n_1_worst_outage_d_e``, in column order.
+LOADING_PARAMETERS = ("loading", "flow_after", "rating_after", "overload")
+PERIOD_PARAMETERS = ("loading_max", "overload_hours", "overload_energy")
+WORST_PARAMETERS = ("outage", "outage_kind", "time")
+#: Loadings closer than this are equal: the period shows the first step of them.
+TIE = 1e-6
+
+
+def _wide(report: pl.DataFrame, parameters: tuple[str, ...], rows: list[str], name: str, all_rows: pl.DataFrame) -> ResultTable:
+    """The columns *parameters* of *report* as the table *name*: *rows* by (connection, parameter), the parameters of a connection
+    side by side."""
+    parts = [ResultTable.from_long(report.with_columns(parameter=pl.lit(parameter)), rows=rows, columns=["connection", "parameter"],
+                                   value=parameter, all_rows=all_rows, name=name) for parameter in parameters]
+    lines = report.select("connection").unique().sort("connection")
+    order = lines.join(pl.DataFrame({"parameter": parameters}), how="cross", maintain_order="left_right")
+    return parts[0].beside(*parts[1:]).pick(order)
+
+
+def _with_loading(report: pl.DataFrame) -> pl.DataFrame:
+    """*report* with ``loading`` = |flow_after| / rating_after; empty where the rating is 0."""
+    return report.with_columns(loading=pl.when(pl.col("rating_after") > 0.0).then(pl.col("flow_after").abs() / pl.col("rating_after")))
+
+
+def by_period(report: pl.DataFrame, period_share: ResultTable) -> pl.DataFrame:
+    """``(period, connection, *PERIOD_PARAMETERS, *WORST_PARAMETERS)`` of the steps *report* (in the order of the run)::
+
+        loading_max     = max_t loading                                      its first step gives outage, outage_kind and time
+        overload_hours  = Σ_{t: overload > 0} hours / period_share            hours a year
+        overload_energy = Σ_t overload · hours / period_share                 MWh a year
+
+    A line without a loading in the whole period (its rating is 0) shows the step of its largest overload."""
+    keys = ["period", "connection"]
+    fullest = pl.col("loading").fill_null(-1.0)
+    first = (report.filter(fullest >= fullest.max().over(keys) - TIE)
+             .filter(pl.col("loading").is_not_null() | (pl.col("overload") >= pl.col("overload").max().over(keys)))
+             .group_by(keys, maintain_order=True).agg(pl.col(WORST_PARAMETERS).first()))
+    share = period_share.long().rename({"value": "share"}).select("period", "share")
+    return (report.group_by(keys, maintain_order=True)
+            .agg(loading_max=pl.col("loading").max(), overload_hours=pl.col("hours").filter(pl.col("overload") > 0.0).sum(),
+                 overload_energy=(pl.col("overload") * pl.col("hours")).sum())
+            .join(share, on="period", how="left", maintain_order="left")
+            .with_columns(pl.col("overload_hours", "overload_energy") / pl.col("share")).drop("share")
+            .join(first, on=keys, maintain_order="left"))
+
+
+def warn_overloads(report: pl.DataFrame) -> None:
+    """One warning per solve (the rolls of a rolling solve are one) with an overload in its realized steps."""
+    solves = {name: run_warnings.complete_solve(name) for name in report["solve"].unique().to_list()}
+    over = report.filter(pl.col("overload") > 0.0).with_columns(solve=pl.col("solve").replace(solves))
+    for (solve,), rows in over.group_by("solve", maintain_order=True):
+        worst = rows.sort("overload", descending=True, maintain_order=True).row(0, named=True)
+        lines = rows["connection"].unique().sort().to_list()
+        run_warnings.warn_grouped(
+            "W-0411", lines, solve=solve, lines=len(lines), steps=rows.select("period", "time").n_unique(),
+            worst=f"{worst['overload']:.4g}", line=worst["connection"], outage=worst["outage"])
+
+
+def n_1_security(par, s, v, r, debug):
+    """The tables of N-1 security, over the realized steps:
+
+    * ``n_1_loading_dt_e`` (connection, parameter): *loading*, the flow after the worst outage divided by the rating after it;
+      *flow_after* and *rating_after* [MW], and *overload* [MW], what the model priced;
+    * ``n_1_worst_outage_dt_e`` connection: the name of that outage;
+    * ``n_1_loading_d_e`` and ``n_1_worst_outage_d_e``, per period (:func:`by_period`);
+    * ``n_1_lost_dt_e`` / ``n_1_lost_d_e`` outage: the power [MW] that an outage loses which splits the network, and the largest of the
+      period.
+
+    A step of a solve that left N-1 security out is empty."""
+    results = []
+    steps = s.dt_realize_dispatch
+    periods = steps.select("period").unique(maintain_order=True)
+    lines = getattr(v, "n_1_line", None)
+    if lines is not None and lines.height > 0:
+        warn_overloads(lines)
+        lines = _with_loading(steps.join(lines, on=["period", "time"], how="inner", maintain_order="left_right"))
+        period = by_period(lines, par.complete_period_share_of_year)
+        columns = lines.select("connection").unique().sort("connection")
+        results += [
+            _wide(lines, LOADING_PARAMETERS, ["period", "time"], "n_1_loading_dt_e", steps),
+            ResultTable.from_long(lines, rows=["period", "time"], columns=["connection"], value="outage", all_rows=steps,
+                                  all_columns=columns, name="n_1_worst_outage_dt_e"),
+            _wide(period, PERIOD_PARAMETERS, ["period"], "n_1_loading_d_e", periods),
+            _wide(period, WORST_PARAMETERS, ["period"], "n_1_worst_outage_d_e", periods)]
+    lost = getattr(v, "n_1_lost", None)
+    if lost is not None and lost.height > 0:
+        outages = lost.select("outage").unique().sort("outage")
+        largest = lost.group_by("period", "outage", maintain_order=True).agg(pl.col("lost").max())
+        results += [
+            ResultTable.from_long(lost, rows=["period", "time"], columns=["outage"], value="lost", all_rows=steps, all_columns=outages,
+                                  name="n_1_lost_dt_e"),
+            ResultTable.from_long(largest, rows=["period"], columns=["outage"], value="lost", all_rows=periods, all_columns=outages,
+                                  name="n_1_lost_d_e")]
+    return [(table, table.name) for table in results]

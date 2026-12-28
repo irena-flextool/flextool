@@ -152,6 +152,12 @@ def read_variables(rolls: "StoredRolls", *, group_entity_invest: pl.DataFrame, d
 
     v.reserve_group = read_reserve_report_parts(rolls, RESERVE_PREFIX)
     v.reserve_group_provider = read_reserve_report_parts(rolls, PROVIDER_PREFIX)
+    # N-1 security (engine.output._n_1_report): each protected line after its worst outage and what the outages that split the
+    # network lose, a step from the last solve that realizes it; None without.
+    from flextool.engine.output._n_1_report import LINE_PREFIX, LOST_PREFIX
+
+    v.n_1_line = read_reserve_report_parts(rolls, LINE_PREFIX)
+    v.n_1_lost = read_reserve_report_parts(rolls, LOST_PREFIX)
     # The compliance fees of the priced limits (engine.output._priced_limits_report): a long polars frame over the
     # realized rows, a row from the last solve that has it; None without a fee.
     from flextool.engine.output._priced_limits_report import read_priced_limits_parts

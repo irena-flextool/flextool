@@ -1,7 +1,7 @@
 """Empty output cells for the features a solve left out (``solve.reduce_*_detail_method``).
 
 A sub-solve whose detail level left out a feature (units online, reserves, inertia limits, non-synchronous limits,
-DC power flow; ``preprocess._reduce_detail.OUTPUT_FEATURES``) has no variables of it.  Its per-solve variable
+N-1 security, DC power flow; ``preprocess._reduce_detail.OUTPUT_FEATURES``) has no variables of it.  Its per-solve variable
 parquets carry its rows without value columns, and the variable reader zero-fills them, so the tables of that
 feature would show 0 in the steps the solve dispatched.  "Not modelled" is not 0: those cells are left empty (NaN),
 as are the cells of investments that were not realised.  Solves without a reduction are not touched.
@@ -43,6 +43,8 @@ FEATURE_TABLES: dict[str, tuple[str, ...]] = {
     "inertia": ("nodeGroup_inertia_dt_g", "nodeGroup_unit_node_inertia_dt_gee", "nodeGroup_inertia_largest_flow_dt_g",
                 "nodeGroup_slack_inertia_dt_g", "nodeGroup_slack_inertia_d_g"),
     "non_synchronous": ("nodeGroup_slack_nonsync_dt_g", "nodeGroup_slack_nonsync_d_g"),
+    # Left out with the DC power flow too, which clears the fields of both.
+    "n_1": ("n_1_loading_dt_e", "n_1_worst_outage_dt_e", "n_1_loading_d_e", "n_1_worst_outage_d_e", "n_1_lost_dt_e", "n_1_lost_d_e"),
     "dc_power_flow": ("dc_angle_dt_e", "dc_angle_diff_dt_e"),
 }
 

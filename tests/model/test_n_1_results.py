@@ -1,0 +1,183 @@
+"""The result tables of N-1 security (``engine/output/_n_1_report.py``, ``process_outputs/out_n_1_security.py``).
+
+Hand values, MW, with the networks of ``test_n_1_security.py`` (P = the output of gA; two steps of one hour, so an hour of the
+model stands for 4380 hours of the year).
+
+**Triangle**, demand 180.  Ratio 1: P = 100, ab carries 66.7, ac and cb 33.3.  With ab out the others carry 100, with ac or cb out ab
+does: every line is at 100 of 100.  Ratio 1.2: P = 120, every line at 120 of 120.  Ratio 2: P = 150 (the limit before an outage), every
+line at 150 of 200, and no row of the model can bind.
+
+**Double line**: P = 200, D (2 circuits of 100) carries 133.3 and E 66.7.  One circuit of D out: the other carries 100 of 100 and E
+100 of 100.  E out: D carries 200 of 200, as full as after its own circuit, whose name comes first.  When both circuits can fail
+together: P = 100, D 66.7 and E 33.3.  One circuit out: 50 of 100, and E 50; E out: D 100 of 200; both circuits out: E 100 of 100.
+
+**Overload**: gA alone, demand 150, a penalty of 1000: 150 on every line after its worst outage.  The ratings after an outage are
+140 in the first hour and 100 in the second: 10 and 50 MW over.
+"""
+from __future__ import annotations
+
+import polars as pl
+import pytest
+
+from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_column_meta
+from flextool.result_table import ResultTable
+from tests.engine._unit_db import RunCache, b64, build, cstr_over, write_run_outputs
+from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, dc_model, double_line, names, triangle
+
+pytestmark = pytest.mark.solver
+
+_RUNS = RunCache()
+HOURS = 4380.0
+FIRST_OVER = {"t0001": 1.4, "t0002": 1.0}
+TABLES = {"n_1_loading_dt_e", "n_1_worst_outage_dt_e", "n_1_loading_d_e", "n_1_worst_outage_d_e", "n_1_lost_dt_e", "n_1_lost_d_e"}
+
+
+def _run(tmp_path_factory, alt: str, model: tuple[list, list], *, write_methods=("parquet",)) -> tuple[list, "object"]:
+    """The solves, and the folder of the result tables."""
+    steps, work, scenario = _RUNS.get(tmp_path_factory, alt=alt, base_chain=["init"], entities=model[0], values=model[1], results=True)
+    return list(steps.values()), write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp(f"{alt}_out"), write_methods=write_methods)
+
+
+def _cells(folder, name: str) -> dict[str, dict]:
+    """``{column: {row: value}}`` of the table *name*; labels of one level as they are, of more as a tuple.  The rows are the steps, or
+    the period."""
+    table: ResultTable = read_lean_parquet(folder / f"{name}.parquet").without_first_level()
+    rows = [row[-1] for row in table.rows.rows()]
+    return {column[0] if len(column) == 1 else column: dict(zip(rows, table.values[f"c{i}"].to_list(), strict=True))
+            for i, column in enumerate(table.columns.rows())}
+
+
+def _of(folder, name: str, parameter: str) -> dict[str, list]:
+    """``{connection: values}`` of one parameter."""
+    return {line: list(values.values()) for (line, what), values in _cells(folder, name).items() if what == parameter}
+
+
+def _near(expected: dict[str, list], **kwargs) -> dict:
+    return {k: pytest.approx(v, abs=1e-4, **kwargs) for k, v in expected.items()}
+
+
+def _overloaded(ratio=None, **kwargs) -> tuple[list, list]:
+    extra = [["group", "net", "penalty_n_1_overload", b64(1000.0)], *kwargs.pop("extra", ())]
+    return triangle(150.0, ratio=by_index("time", FIRST_OVER) if ratio is None else ratio, units={"gA": 20.0}, extra=extra, **kwargs)
+
+
+@pytest.mark.parametrize("ratio, flow, loading", [(1.0, 100.0, 1.0), (1.2, 120.0, 1.0), (2.0, 150.0, 0.75)])
+def test_triangle(tmp_path_factory, ratio, flow, loading) -> None:
+    [step], folder = _run(tmp_path_factory, f"n1r_tri_{ratio}", triangle(ratio=ratio))
+    lines = ("ab", "ac", "cb")
+    for parameter, value in (("loading", loading), ("rating_after", 100.0 * ratio), ("overload", 0.0)):
+        assert _of(folder, "n_1_loading_dt_e", parameter) == _near({line: [value] * 2 for line in lines}), parameter
+    # Every line is named after its nodes in the direction of the power.
+    assert _of(folder, "n_1_loading_dt_e", "flow_after") == _near({"ab": [flow] * 2, "ac": [flow] * 2, "cb": [flow] * 2})
+    assert _cells(folder, "n_1_worst_outage_dt_e") == {line: dict.fromkeys(STEPS, outage) for line, outage in
+                                                       (("ab", "ac"), ("ac", "ab"), ("cb", "ab"))}
+    assert _of(folder, "n_1_loading_d_e", "loading_max") == _near({line: [loading] for line in lines})
+    assert _of(folder, "n_1_loading_d_e", "overload_energy") == {line: [0.0] for line in lines}
+    if ratio == 2.0:
+        assert cstr_over(build(step.flex_data), "n_1_rating_forward") is None
+    assert not (folder / "n_1_lost_dt_e.parquet").exists()
+
+
+def test_double_line(tmp_path_factory) -> None:
+    _, folder = _run(tmp_path_factory, "n1r_dbl", double_line())
+    assert _of(folder, "n_1_loading_dt_e", "loading") == _near({"D": [1.0] * 2, "E": [1.0] * 2})
+    assert _of(folder, "n_1_loading_dt_e", "rating_after") == _near({"D": [100.0] * 2, "E": [100.0] * 2})
+    assert _of(folder, "n_1_worst_outage_d_e", "outage") == {"D": ["D"], "E": ["D"]}
+    assert _of(folder, "n_1_worst_outage_d_e", "outage_kind") == {"D": ["circuit"], "E": ["circuit"]}
+
+
+def test_double_line_whose_circuits_fail_together(tmp_path_factory) -> None:
+    _, folder = _run(tmp_path_factory, "n1r_dbl_both", double_line(together=True))
+    assert _of(folder, "n_1_loading_dt_e", "loading") == _near({"D": [0.5] * 2, "E": [1.0] * 2})
+    assert _of(folder, "n_1_worst_outage_d_e", "outage") == {"D": ["D"], "E": ["D__all_circuits"]}
+    assert _of(folder, "n_1_worst_outage_d_e", "outage_kind") == {"D": ["circuit"], "E": ["all_circuits"]}
+
+
+def test_a_line_that_is_the_only_path_loses_its_flow(tmp_path_factory) -> None:
+    """One line A-B, demand 80 at B: its outage loses the 80 MW, in both hours.  No outage leaves a line to look at."""
+    _, folder = _run(tmp_path_factory, "n1r_bridge", dc_model({"ab": ("A", "B", {"existing": 100.0, "reactance": 0.1})}, 80.0))
+    assert _cells(folder, "n_1_lost_dt_e") == {"ab": dict.fromkeys(STEPS, pytest.approx(80.0, abs=1e-5))}
+    assert _cells(folder, "n_1_lost_d_e") == {"ab": {"p2020": pytest.approx(80.0, abs=1e-5)}}       # the largest, not 160
+    assert not (folder / "n_1_loading_dt_e.parquet").exists()
+
+
+def test_a_line_that_no_outage_changes(tmp_path_factory) -> None:
+    """The triangle with a line cd to 30 MW of demand at D (100 MW).  An outage of the triangle leaves cd at its 30 MW, the first by
+    name is ab; the outage of cd splits the network and loses 30 MW.  bd, as long as the demand is at D only, is not there."""
+    ents, vals = triangle(ratio=2.0, extra=[["node", "D", "inflow", b64(-30.0)], ["node", "D", "node_type", b64("balance")],
+                                            ["connection", "cd", "existing", b64(100.0)], ["connection", "cd", "reactance", b64(0.1)]])
+    ents += [["node", "D", None], ["group__node", ["net", "D"], None], ["connection", "cd", None],
+             ["connection__node__node", ["cd", "C", "D"], None]]
+    _, folder = _run(tmp_path_factory, "n1r_spur", (ents, vals))
+    assert _of(folder, "n_1_loading_dt_e", "loading")["cd"] == pytest.approx([0.3, 0.3], abs=1e-6)
+    assert _cells(folder, "n_1_worst_outage_dt_e")["cd"] == dict.fromkeys(STEPS, "ab")
+    assert _of(folder, "n_1_loading_dt_e", "flow_after")["cd"] == pytest.approx([30.0, 30.0], abs=1e-4)
+    assert _cells(folder, "n_1_lost_dt_e") == {"cd": dict.fromkeys(STEPS, pytest.approx(30.0, abs=1e-4))}
+
+
+def test_overload(tmp_path_factory, coded_log) -> None:
+    _, folder = _run(tmp_path_factory, "n1r_over", _overloaded(), write_methods=("parquet", "csv"))
+    lines = ("ab", "ac", "cb")
+    assert _of(folder, "n_1_loading_dt_e", "loading") == _near({line: [150.0 / 140.0, 1.5] for line in lines})
+    assert _of(folder, "n_1_loading_dt_e", "overload") == _near({line: [10.0, 50.0] for line in lines})
+    assert _of(folder, "n_1_loading_d_e", "loading_max") == _near({line: [1.5] for line in lines})
+    assert _of(folder, "n_1_loading_d_e", "overload_hours") == _near({line: [2 * HOURS] for line in lines})
+    assert _of(folder, "n_1_loading_d_e", "overload_energy") == {line: pytest.approx([60.0 * HOURS], rel=1e-6) for line in lines}
+    assert _of(folder, "n_1_worst_outage_d_e", "time") == {line: ["t0002"] for line in lines}
+    units = {tuple(k) if isinstance(k, (list, tuple)) else k: v["unit"]
+             for k, v in read_lean_parquet_column_meta(folder / "n_1_loading_dt_e.parquet").items()}
+    assert {unit for column, unit in units.items() if "'loading'" in str(column)} == {"-"}
+    assert {unit for column, unit in units.items() if "'overload'" in str(column)} == {"MW"}
+    [csv] = (folder.parent.parent / "output_csv" / folder.name).glob("n_1_worst_outage_d_e*.csv")
+    assert "ac,line,t0002" in csv.read_text(encoding="utf-8")
+    [line] = [x for x in coded_log().splitlines() if "is not N-1 secure" in x]
+    assert f"solve '{SOLVE}' is not N-1 secure: 3 lines, 2 steps, worst 50 MW on ab after ac" in line
+
+
+def test_rolls_are_one_solve(tmp_path_factory, coded_log) -> None:
+    """Each hour from its own roll: the table and the one line of the run log are those of the single solve."""
+    steps, folder = _run(tmp_path_factory, "n1r_rolls", _overloaded(extra=ROLLING))
+    assert len(steps) == 2
+    assert _of(folder, "n_1_loading_dt_e", "overload") == _near({line: [10.0, 50.0] for line in ("ab", "ac", "cb")})
+    assert _of(folder, "n_1_loading_d_e", "overload_energy")["ab"] == pytest.approx([60.0 * HOURS], rel=1e-6)
+    assert _of(folder, "n_1_worst_outage_d_e", "time")["ab"] == ["t0002"]
+    [line] = [x for x in coded_log().splitlines() if "is not N-1 secure" in x]
+    assert f"solve '{SOLVE}' is not N-1 secure: 3 lines, 2 steps, worst 50 MW on ab after ac" in line
+
+
+def test_a_coarse_line(tmp_path_factory) -> None:
+    """All nodes balance over both hours together: one flow, and the mean rating of 120 in both hours, 30 MW over in each."""
+    _, folder = _run(tmp_path_factory, "n1r_coarse", _overloaded(extra=[["group", "net", "new_stepduration", b64(2.0)]]))
+    lines = ("ab", "ac", "cb")
+    assert _of(folder, "n_1_loading_dt_e", "loading") == _near({line: [1.25] * 2 for line in lines})
+    assert _of(folder, "n_1_loading_dt_e", "rating_after") == _near({line: [120.0] * 2 for line in lines})
+    assert _of(folder, "n_1_loading_dt_e", "overload") == _near({line: [30.0] * 2 for line in lines})
+
+
+@pytest.mark.parametrize("left_out", ["n_1", "dc_power_flow"])
+def test_a_solve_without_n_1_has_empty_cells(tmp_path_factory, left_out) -> None:
+    """s1 (p2020) leaves N-1 security out, s2 (p2025) has it: no number in p2020, not 0."""
+    extra = [["model", "flexTool", "solves", names(["s1", "s2"])], ["solve", "s1", "reduce_network_detail_method", b64(left_out)]]
+    for solve, period in (("s1", "p2020"), ("s2", "p2025")):
+        extra += [["solve", solve, "period_timeset", by_index("period", {period: "2day"})], ["solve", solve, "solve_mode", b64("single_solve")],
+                  ["solve", solve, "years_represented", by_index("period", {period: 5.0})], ["solve", solve, "realized_periods", names([period])]]
+    _, folder = _run(tmp_path_factory, f"n1r_left_{left_out}", triangle(extra=extra, entities=[["solve", "s1", None], ["solve", "s2", None]]))
+    assert _of(folder, "n_1_loading_d_e", "loading_max")["ab"] == [None, pytest.approx(1.0, abs=1e-6)]
+    assert _of(folder, "n_1_worst_outage_d_e", "outage")["ab"] == [None, "ac"]
+    table = read_lean_parquet(folder / "n_1_worst_outage_dt_e.parquet")
+    assert table.rows["period"].to_list() == ["p2020"] * 2 + ["p2025"] * 2
+    assert table.values["c0"].to_list() == [None, None, "ac", "ac"]
+
+
+def test_a_line_without_rating_has_an_overload_but_no_loading() -> None:
+    """Rating 0 in the first step, with 5 MW after outage x; 40 of 50 MW after y in the second, 40 of 100 after x in the third."""
+    from flextool.process_outputs.out_n_1_security import _with_loading, by_period
+
+    report = pl.DataFrame({"period": ["d"] * 3, "time": ["a", "b", "c"], "connection": ["l"] * 3, "flow_after": [5.0, -40.0, 40.0],
+                           "rating_after": [0.0, 50.0, 100.0], "overload": [5.0, 0.0, 0.0], "outage": ["x", "y", "x"],
+                           "outage_kind": ["line"] * 3, "hours": [2.0, 1.0, 1.0]})
+    rows = _with_loading(report)
+    assert rows["loading"].to_list() == [None, 0.8, 0.4]
+    half = ResultTable.total(pl.DataFrame({"period": ["d"]}), pl.Series([0.5]))
+    assert by_period(rows, half).rows() == [("d", "l", 0.8, 4.0, 20.0, "y", "line", "b")]
+    assert by_period(rows.head(1), half).rows() == [("d", "l", None, 4.0, 20.0, "x", "line", "a")]
