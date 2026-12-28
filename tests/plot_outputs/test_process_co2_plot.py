@@ -18,7 +18,7 @@ from matplotlib.patches import Rectangle  # noqa: E402
 
 from flextool._resources import package_data_path  # noqa: E402
 from flextool.plot_outputs.config import PlotConfig, flatten_new_format  # noqa: E402
-from flextool.plot_outputs.orchestrator import prepare_plot_data  # noqa: E402
+from tests._support.plot_figures import result_figures  # noqa: E402
 
 
 def _shipped_config(variant: str = "default") -> PlotConfig:
@@ -42,9 +42,9 @@ def _emissions() -> pd.DataFrame:
 
 
 def test_process_co2_per_period_stacks_the_periods():
-    figures, total = prepare_plot_data(_emissions(), _shipped_config(), plot_name="Process CO2 emissions")
+    figures = result_figures(_emissions(), _shipped_config(), plot_name="Process CO2 emissions")
 
-    assert total == 1
+    assert len(figures) == 1
     (_name, fig), = figures
     (ax,) = [a for a in fig.axes if a.patches]
     segments = sorted(
@@ -62,9 +62,9 @@ def test_process_co2_per_period_stacks_the_periods():
 
 
 def test_process_co2_total_draws_only_emitting_processes():
-    figures, total = prepare_plot_data(_emissions(), _shipped_config("sum_periods"), plot_name="Process CO2 emissions")
+    figures = result_figures(_emissions(), _shipped_config("sum_periods"), plot_name="Process CO2 emissions")
 
-    assert total == 1
+    assert len(figures) == 1
     (_name, fig), = figures
     (ax,) = [a for a in fig.axes if a.patches]
     assert sorted(t.get_text() for t in ax.get_yticklabels()) == ["c1", "u1"]

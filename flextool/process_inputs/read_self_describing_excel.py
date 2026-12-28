@@ -1461,7 +1461,8 @@ def _parse_strict_bool(
 
 
 def _convert_value(val: str, dtype: str) -> Any:
-    """Convert a string cell value to the appropriate Python type (:data:`NULL_MARKER` to None).
+    """Convert a string cell value to the appropriate Python type (:data:`NULL_MARKER` to None, in a text column
+    :data:`EMPTY_MARKER` to the empty text).
 
     ``float`` cells accept the IEEE non-finite sentinels ``inf`` /
     ``-inf`` / ``nan`` (case-insensitive) — the export writer emits
@@ -1484,6 +1485,8 @@ def _convert_value(val: str, dtype: str) -> Any:
         return None
     base = dtype.split("(", 1)[0].strip().lower() if dtype else ""
     base_tokens = base.replace("/", " ").split()
+    if val == EMPTY_MARKER and "string" in base_tokens:
+        return ""
     if "float" in base_tokens:
         if isinstance(val, str):
             lo = val.strip().lower()
@@ -1572,7 +1575,7 @@ def read_self_describing_excel(
             if sheet_name in skip_sheets:
                 continue
             grid = read_sheet_grid(wb[sheet_name])
-            sheet_data = _read_sheet(grid)
+            sheet_data = read_sheet(grid)
             if sheet_data is not None:
                 results.append(sheet_data)
             elif _holds_data(grid):
@@ -1594,7 +1597,7 @@ def _holds_data(grid: SheetGrid) -> bool:
     return False
 
 
-def _read_sheet(ws: SheetGrid) -> SheetData | None:
+def read_sheet(ws: SheetGrid) -> SheetData | None:
     """The data of one sheet of a self-describing workbook, ``None`` for a sheet that is none of its kinds."""
     from flextool.process_inputs.alternative_sheet import is_alternative_sheet, parse_alternative_sheet
 

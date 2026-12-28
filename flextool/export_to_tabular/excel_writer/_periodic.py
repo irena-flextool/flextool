@@ -368,7 +368,7 @@ def write_periodic_sheet_v2(
                         # (node.existing on node_c and node_p), which writes them.
                         if pname in spec.scalar_params_on_constant_sibling:
                             continue
-                        unindexed.append((param_col_map[pname], _to_native(value)))
+                        unindexed.append((param_col_map[pname], _leaf(value)))
 
                 def _build_left_cells(idx_val: str | None) -> list[tuple[int, Any]]:
                     cells: list[tuple[int, Any]] = [(col_alt, alt)]

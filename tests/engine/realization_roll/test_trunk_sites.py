@@ -22,6 +22,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine import test_deterministic_realization as tdr
 
@@ -33,16 +34,10 @@ class _Stop(BaseException):
     """Ends the run at the first build (not an Exception, so no handler of the run takes it)."""
 
 
-def _live_plan(monkeypatch) -> None:
-    """The realization roll is wired (``_run_model._native_run_model._roll_tail_plans``): only the strict autoscale
-    check is set."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _spec(*, real_at: dict, forecast_at: dict, rolling=(2.0, 4.0), start: str = "t01") -> dict:
     """The model with ``dispatch_realization_method`` ``within_solve``: ``real`` made at the analysis times of
     *real_at* and the forecasts at those of *forecast_at* (``{analysis time: steps it covers}``)."""
-    pack, pmap, nested = scm.pack, scm.pmap, scm.nested
+    pmap, nested = scm.pmap, scm.nested
     spec = tdr._spec(stochastic=True, rolling=rolling, method="within_solve", start=start)
     branches = [(b, nested([(at, nested([(t, v) for t in steps])) for at, steps in forecast_at.items()]))
                 for b, v in tdr.FORECAST.items()]
@@ -53,9 +48,9 @@ def _spec(*, real_at: dict, forecast_at: dict, rolling=(2.0, 4.0), start: str = 
                                for b, w, yes, times in rows]))])
     for row in spec["parameter_values"]:
         if row[:3] == ["profile", "wp", "profile"]:
-            row[3] = pack(pmap(branches), "map")
+            row[3] = b64(pmap(branches), "map")
         elif row[:3] == ["solve", "st", "stochastic_branches"]:
-            row[3] = pack(fan, "map")
+            row[3] = b64(fan, "map")
     return spec
 
 
@@ -65,7 +60,6 @@ def _first_build(spec: dict, folder: Path, monkeypatch):
     from flextool.engine.model import core
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
-    _live_plan(monkeypatch)
     puts: dict[int, dict[str, pl.DataFrame]] = {}
     put = FlexDataProvider.put
 
@@ -184,18 +178,23 @@ def test_split_roll_gap_in_the_realized_series(tmp_path, monkeypatch):
 # Rolls without a tail (horizon = jump): every roll is a deterministic plan; the LP builds and passes G1-G4.
 # ---------------------------------------------------------------------------
 
-def test_rolls_without_tail_read_the_realized_branch_flattened(tmp_path_factory, monkeypatch):
+def test_rolls_without_tail_read_the_realized_branch_flattened(tmp_path_factory):
     """W4 through the plan: jump 2 / horizon 2, the realized series and forecasts made at t01, t03, t05 (each to the
     end).  Roll k reads the series made at its own start (nearest): t01 for t01-t02, t03 for t03-t04, t05 for
     t05-t06, so roll k builds the LP of the model written without stochastic_branches with that series as a plain
-    profile (the oracle: one plain run per series, roll k compared byte for byte)."""
-    _live_plan(monkeypatch)
+    profile (the oracle: a plain run with the hours of each roll from its series, compared byte for byte)."""
     case, _ = scm.run_spec(_spec(real_at=OVERLAP, forecast_at=OVERLAP, rolling=(2.0, 2.0)),
                            tmp_path_factory.mktemp("case"))
     assert [s for s, _, _ in case] == ["st", "st", "st"]
-    for k, at in enumerate(("t01", "t03", "t05")):
-        oracle, _ = scm.run_spec(tdr._spec(stochastic=False, rolling=(2.0, 2.0), plain=tdr._made_at(at)),
-                                 tmp_path_factory.mktemp(f"oracle_{at}"))
+    made = {at: tdr._made_at(at) for at in ("t01", "t03", "t05")}
+    # The two hours of each roll have other values in every series, so a roll that read another one differs.
+    hours = {at: (at, f"t0{int(at[1:]) + 1}") for at in made}
+    assert all(len({made[of][t] for of in made if t in made[of]}) == sum(t in series for series in made.values())
+               for at in made for t in hours[at])
+    oracle, _ = scm.run_spec(tdr._spec(stochastic=False, rolling=(2.0, 2.0), plain={t: made[at][t] for at in made for t in hours[at]}),
+                             tmp_path_factory.mktemp("oracle"))
+    assert len(oracle) == 3
+    for k, at in enumerate(made):
         assert not scm.lp_differences([case[k]], [oracle[k]], rtol=0.0), at
         assert case[k][1].read_bytes() == oracle[k][1].read_bytes(), at
 
@@ -211,7 +210,7 @@ def _rsd_horizon_is_jump(folder: Path) -> Path:
     data = json.loads((FIXTURES / "rolling_separate_dispatch.json").read_text(encoding="utf-8"))
     for row in data["parameter_values"]:
         if row[2] == "rolling_solve_horizon":
-            row[3] = scm.pack(24.0, "float")
+            row[3] = b64(24.0, "float")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "rsd.json"
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -232,7 +231,6 @@ def test_two_stage_realization_roll_reads_its_plan(tmp_path_factory, monkeypatch
         return emit(rows, **kw)
 
     path = _rsd_horizon_is_jump(tmp_path_factory.mktemp("rsd"))
-    _live_plan(monkeypatch)
     monkeypatch.setattr(_native_run_model.solve_writers, "emit_branch_time_start", recording)
     planned, _ = scm.run_capturing(scm.build_db(path, tmp_path_factory.mktemp("planned")),
                                    "rolling_separate_dispatch", tmp_path_factory.mktemp("planned_run"))

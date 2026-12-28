@@ -1,6 +1,6 @@
 """Axis formatting utilities shared across all plot types."""
 import re
-import pandas as pd
+from datetime import datetime
 
 
 def _is_datetime_format(s: str) -> bool:
@@ -37,10 +37,6 @@ def _normalize_axis_bounds(raw) -> list | str | None:
     return result
 
 
-# Backward-compatible aliases
-_normalize_axis_scale = _normalize_axis_bounds
-
-
 def _subplot_axis_bounds(axis_bounds: list | None, idx: int) -> tuple | None:
     """Return the (min, max) bounds for subplot idx, or None for auto."""
     if not axis_bounds:
@@ -48,10 +44,6 @@ def _subplot_axis_bounds(axis_bounds: list | None, idx: int) -> tuple | None:
     if len(axis_bounds) == 1:
         return axis_bounds[0]
     return axis_bounds[idx] if idx < len(axis_bounds) else None
-
-
-# Backward-compatible alias
-_subplot_axis_scale = _subplot_axis_bounds
 
 
 # Gap (inches) between the tick-label region and the y-axis label's right
@@ -169,8 +161,8 @@ def _set_calendar_xticks(ax, time_index, plot_width_inches: float) -> None:
 
 def _set_datetime_xticks(ax, time_index, plot_width_inches: float) -> None:
     """Set x-tick labels for datetime string indices, with smart spacing and minor ticks."""
-    dt = pd.to_datetime(time_index)
-    formatted = dt.strftime('%m-%dT%H:%M')
+    dt = [datetime.fromisoformat(step) for step in time_index]
+    formatted = [t.strftime('%m-%dT%H:%M') for t in dt]
 
     # Estimate how many labels fit
     min_spacing_inches = 1.1  # label width (~0.8in) + gap

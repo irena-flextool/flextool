@@ -16,7 +16,9 @@ import pytest
 
 from tests.assistant import grounding_projects as gp
 
-pytestmark = pytest.mark.solver
+#: The nightly tier: a part of the evaluation tool, which is run by hand.  That the tools read a real run is tested on a
+#: pull request in assistant/test_tools_end_to_end.
+pytestmark = [pytest.mark.solver, pytest.mark.nightly_heavy]
 
 
 @pytest.fixture(scope="module")

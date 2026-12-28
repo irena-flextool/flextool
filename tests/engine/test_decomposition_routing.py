@@ -11,7 +11,7 @@ Solver-free coverage of:
   capacity (the supported invest→dispatch path).
 
 The solver-backed end-to-end routing check lives in
-``test_cli_smoke.py::test_decomposition_benders_db_driven``.
+``test_benders_final_solve.py``.
 """
 from __future__ import annotations
 

@@ -2,7 +2,8 @@
 
 * :mod:`._owner` -- file names, the marker, the log writer, the pipe owner's relay, status file I/O and
   :func:`results_usable` (standard library only; the ``flextool-run`` supervisor loads it from its file);
-* :mod:`._status` -- the engine's :class:`RunRecorder` and :func:`active` / :func:`set_active`;
+* :mod:`._status` -- the engine's :class:`RunRecorder` and :func:`active` / :func:`set_active`; what a record says
+  for display (:func:`effective_state`, :func:`input_change`, :func:`model_warnings`);
 * :mod:`._tee` -- the engine's copy of its own console output when no pipe owner writes the log.
 """
 from flextool.run_record._owner import (
@@ -59,10 +60,13 @@ from flextool.run_record._owner import (
 from flextool.run_record._status import (
     IN_SOLVE_RECORD,
     NULL_RECORDER,
+    InputChange,
     RunRecorder,
     active,
     describe_unusable,
     effective_state,
+    input_change,
+    model_warnings,
     set_active,
 )
 from flextool.run_record._tee import TeeStream, install_tee, set_log_only_sink, write_log_only
@@ -97,6 +101,7 @@ __all__ = [
     "later_version_warning",
     "writer_version_label",
     "ExpectedRun",
+    "InputChange",
     "RunLogOwner",
     "RunLogWriter",
     "RunRecorder",
@@ -108,8 +113,10 @@ __all__ = [
     "effective_state",
     "finalize_unfinished",
     "format_marker",
+    "input_change",
     "install_tee",
     "log_tail_bytes",
+    "model_warnings",
     "now_iso",
     "parse_iso",
     "parse_marker",

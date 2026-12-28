@@ -8,8 +8,8 @@ that list (a carried group value is in ``group_invest_methods``, not R's list).
   written in (C, H), while R read the appended member.
 - **Method parameter defaults**: every ``invest_method`` definition bound to R's list whose default references R
   (in ``hit`` and ``hit-unanchored``; R reads ``cumulative_limits`` there), also a text default the item-279 pre-pass
-  turned into a reference to R.  A default set to another member is the user's and never asked; an empty one is
-  part B's (``list_default_restore``).
+  turned into a reference to R.  A default set to another member is the user's and never asked, nor is an empty one
+  or one that was changed by hand after the last upgrade (:func:`hand_changed_defaults`: the tool leaves it).
 - **Carried group values** (data version 77 and later): group values that read ``cumulative_limits`` and were
   written by the v77 step's commit, which rewrote every group value by name.
 
@@ -22,15 +22,13 @@ Evidence and suggestion (``label`` / ``suggestion``):
   or more shipped members missing; ``legacy member`` when no shipped member is missing or hand-restored.  No
   suggestion;
 - a value written after the overwrite: no suggestion (the user decides);
-- a method parameter default: FlexTool's default (``set:not_allowed``), recommended with :data:`DEFAULT_REASON`;
-  ``keep`` (:data:`HAND_DEFAULT`) when it was changed by hand after the last upgrade
-  (``list_default_restore.changed_by_hand``);
+- a method parameter default: FlexTool's default (``set:not_allowed``), recommended with :data:`DEFAULT_REASON`.  It
+  can be skipped but not kept: FlexTool runs with its own defaults;
 - a carried group value or a ``renamed-back`` value in (C, H): no suggestion.
 
 :func:`groups` puts suspects with the same kind, class, label, suggestion, archive member and context signature
-(``invest_cost``, cumulative cap, inert alternative) in one similarity group.  The defaults and the storages
-are asked first, in one block (:func:`defaults_block`, :func:`results_change`,
-``list_default_restore.block_lines``).
+(``invest_cost``, cumulative cap, inert alternative) in one similarity group.  The defaults are asked first, in one
+block (:func:`defaults_block`, :func:`results_change`, :func:`block_lines`).
 
 TODO(v5.0.0): remove with W-0490 (see ``value_list_history``).
 """
@@ -39,7 +37,6 @@ from __future__ import annotations
 import contextlib
 from dataclasses import dataclass
 
-from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool import value_list_history as vlh
 from flextool.update_flextool import value_list_repair as vr
 
@@ -49,7 +46,6 @@ LEGACY = "legacy member"
 UNKNOWN = "lost member not known"  # + " (hand-restored X)" or " (one of X, Y)": :func:`lost_unknown`
 AFTER = "written after the overwrite"
 SHIPPED = "reads cumulative_limits since the upgrade"
-HAND_DEFAULT = "changed by hand on {date}"
 CARRIED_LABEL = "carried by v77, inert either way"
 RENAMED = "written while R read cumulative_limits"
 CERTAIN_ARCHIVE = "certain (archive)"  # the same row in a same-lineage archive (``value_list_archive``)
@@ -58,8 +54,6 @@ CERTAIN_LABELS: tuple[str, ...] = (CERTAIN, CERTAIN_ARCHIVE)
 
 DEFAULT_REASON = ("Recommended: FlexTool's default. A method parameter default that reads cumulative_limits can "
                   "lead to unwanted behaviour (here: entities that rely on it invest and retire up to 1e6 MW).")
-HAND_REASON = ("Suggested: keep, because it was changed by hand after the last upgrade; set:not_allowed restores "
-               "FlexTool's default.")
 #: FlexTool's default of ``invest_method`` in R's list (``invest_methods``).
 FLEXTOOL_DEFAULT = "not_allowed"
 #: How a prompt line names a method parameter default (no entity).
@@ -89,7 +83,6 @@ class Context:
     relying_cost: int = 0
     relying_cap: int = 0
     uncapped: bool = False  # the reference reads cumulative_limits
-    invest: bool = True  # False for a part B suspect: no invest_cost / cap fields in the text
     relying_names: tuple[tuple[str, bool], ...] = ()  # (entity name, has a cumulative cap), by name
 
     @property
@@ -98,15 +91,11 @@ class Context:
         return self.relying is None and not self.scenarios
 
     def text(self) -> str:
-        if self.relying is not None and not self.invest:
-            out = f"{rely(self.relying)} on it"
-        elif self.relying is not None:
+        if self.relying is not None:
             out = (f"{rely(self.relying)} on it: {self.relying_cost} with invest_cost, {self.relying_cap} "
                    "with a cumulative cap")
             if self.uncapped and self.relying > self.relying_cap:
                 out += f" (without one: {_UNCAPPED})"
-        elif not self.invest:
-            out = f"scenarios: {', '.join(self.scenarios)}" if self.scenarios else "scenarios: none (inert)"
         else:
             cap = "cumulative cap yes" if self.cap else (
                 f"no cumulative cap: {_UNCAPPED}" if self.uncapped else "cumulative cap no")
@@ -121,11 +110,10 @@ class Context:
 
 @dataclass(frozen=True)
 class Suspect:
-    """One item the user answers.  *item* is ``pv:<parameter_value id>``, ``def:<definition id>`` or (part B)
-    ``sn:<storage entity id>:<alternative id>``; *current* the
+    """One item the user answers.  *item* is ``pv:<parameter_value id>`` or ``def:<definition id>``; *current* the
     member its reference reads now in its own list *list_id* (``""``: no member); *suggestion* the pre-selected
-    answer (``set:<member>``; ``keep`` for a part B default kept in an earlier repair or a part A default changed
-    by hand) or ``None``; *reason* why (a method parameter default); *keep_text* what ``keep`` means."""
+    answer (``set:<member>``) or ``None``; *reason* why (a method parameter default); *keep_text* what ``keep``
+    means (a value; for a default, what an earlier repair kept)."""
 
     item: str
     kind: str
@@ -144,7 +132,6 @@ class Suspect:
     keep_text: str = ""
     archive: str | None = None  # the archive's member, translated (archive mode)
     archive_note: str = ""  # what the archive shows, for the prompt and the CSV ``archive`` column
-    part_b: bool = False  # an empty method parameter default or a storage (``list_default_restore``)
 
     @property
     def certain(self) -> bool:
@@ -163,15 +150,65 @@ def rely(n: int) -> str:
 
 
 def defaults_block(suspects) -> tuple[Suspect, ...]:
-    """The suspects of the one block question: every method parameter default and every storage."""
-    return tuple(s for s in suspects if s.kind in (DEFAULT, ldr.STORAGE_KIND))
+    """The suspects of the one block question: every method parameter default."""
+    return tuple(s for s in suspects if s.kind == DEFAULT)
 
 
 def results_change(block) -> bool:
-    """Whether Enter on the block changes results: a storage is in it, or a part A default that Enter sets has
-    an entity relying on it.  Part B restores never change results (the engine falls back to FlexTool's default)."""
-    return any(s.kind == ldr.STORAGE_KIND for s in block) or any(
-        s.kind == DEFAULT and not s.part_b and s.suggestion != "keep" and (s.context.relying or 0) > 0 for s in block)
+    """Whether Enter on the block changes results: an entity relies on one of its defaults."""
+    return any((s.context.relying or 0) > 0 for s in block)
+
+
+# -- the block question (design ``repair_partB_prompt_design.md`` §1c) --------------------------------------------
+W = ("Some invest_method defaults read cumulative_limits instead of not_allowed: a Spine library bug overwrote "
+     "not_allowed in the invest_methods list (W-0490).")
+ENTER = "Enter restores FlexTool's method parameter defaults."
+CHECK_INTRO = " Afterwards, check these entities and give them their own value by hand where needed:"
+CHECK_CLOSING = ("  after the restore they neither invest nor retire; give them their own invest_method if they "
+                 "should")
+YOURS = "If you chose cumulative_limits as a default yourself, give it to the entities as their own value."
+EACH = "e goes through them here, one by one."
+SKIPS = "x skips: the defaults stay as they are, and FlexTool does not run the database until they are its own."
+BLOCK_PROMPT = "  [Enter = restore; e = one by one; x = skip; q = quit] > "
+#: Names per check-list line in the prompt (the report lists all).
+CHECK_NAMES = 8
+
+
+def _names(names, limit: int | None) -> str:
+    if limit is None or len(names) <= limit:
+        return ", ".join(names)
+    return f"{', '.join(names[:limit])} and {len(names) - limit} more (the report lists all)"
+
+
+def check_lines(defaults, limit: int | None = CHECK_NAMES) -> list[str]:
+    """The entities to check by hand after a restore: for each ``invest_method`` default in *defaults* (set to
+    FlexTool's default), its relying entities split by cumulative cap (at most *limit* names per line; ``None``:
+    all), then one closing line."""
+    out = []
+    for s in sorted(defaults, key=lambda s: (s.cls, s.parameter)):
+        for capped, which, how in ((False, "no cumulative cap", "up to 1e6 MW"),
+                                   (True, "with a cumulative cap", "within the cap")):
+            names = [n for n, c in s.context.relying_names if c == capped]
+            if names:
+                out.append(f"  {s.cls}.{s.parameter}, {which}: {_names(names, limit)} could invest and retire {how} "
+                           "until now")
+    return [*out, CHECK_CLOSING] if out else []
+
+
+def block_lines(block) -> list[str]:
+    """The block question's lines (unwrapped; the item lines start with two spaces) for the defaults *block*
+    (:func:`defaults_block`)."""
+    defaults = sorted(block, key=lambda s: (s.cls, s.parameter))
+    out = [W]
+    for s in defaults:
+        old = f"; {s.archive_note}" if s.archive_note else ""  # --archive: what the old copy had (R13)
+        out.append(f"  {s.cls}.{s.parameter}: {rely(s.context.relying or 0)} on the default, which reads {s.current} "
+                   f"(FlexTool's default: {FLEXTOOL_DEFAULT}){old}")
+    if results_change(block):
+        out += [ENTER + CHECK_INTRO, *check_lines([s for s in defaults if (s.context.relying or 0) > 0])]
+    else:
+        out.append(ENTER + " This does not change results: no entity relies on the defaults that Enter changes.")
+    return [*out, YOURS, EACH, SKIPS]
 
 
 def relying_entities(con, class_id: int, def_id: int) -> list[tuple[int, str, bool]]:
@@ -249,10 +286,21 @@ def suspects(a: vr.Analysis) -> tuple[Suspect, ...]:
         return _Reader(con, a).suspects()
 
 
+def hand_changed_defaults(a: vr.Analysis) -> tuple[str, ...]:
+    """One line per ``invest_method`` default that the bug may have changed but that was changed by hand after the last
+    upgrade: the tool does not ask about it and leaves it as it is."""
+    if a.state not in (vr.HIT, vr.HIT_UNANCHORED):
+        return ()
+    from flextool.update_flextool.frozen import _connect_ro
+
+    with contextlib.closing(_connect_ro(a.path)) as con:
+        return _Reader(con, a).hand_changed()
+
+
 class _Reader:
     def __init__(self, con, a: vr.Analysis) -> None:
         self.con, self.a = con, a
-        self.commits = ldr._commits(con)
+        self.commits = vlh.commit_rows(con)
         self.members = {i: (lid, vr._text(v)) for i, lid, v in con.execute(
             "SELECT id, parameter_value_list_id, value FROM list_value")}
         self.lists = dict(con.execute("SELECT id, name FROM parameter_value_list"))
@@ -266,7 +314,7 @@ class _Reader:
         for alt, name in con.execute("SELECT sa.alternative_id, s.name FROM scenario_alternative sa JOIN scenario s "
                                      "ON s.id = sa.scenario_id ORDER BY s.name"):
             self.scenarios.setdefault(alt, []).append(name)
-        self.origins = ldr.moved_value_origins(con)
+        self.origins = vlh.moved_value_origins(con)
         self.overwrite = overwrite_commit(a)
         self.overwrite_date = self.commits.get(self.overwrite, ("?", ""))[0]
 
@@ -306,12 +354,23 @@ class _Reader:
             out += self._carried(group_list[0])
         return tuple(out)
 
+    def _on_r(self, list_id, payload) -> bool:
+        a = self.a
+        return a.state in (vr.HIT, vr.HIT_UNANCHORED) and list_id == a.list_id and payload is not None and \
+            _ref(payload) == a.r.id
+
+    def hand_changed(self) -> tuple[str, ...]:
+        return tuple(f"{cls}.invest_method: its default reads {self._member(payload, list_id)} and was changed by hand "
+                     f"on {self._when(commit)[0]}; this tool leaves it as it is "
+                     "(flextool-reset-defaults sets it back)"
+                     for _id, cls, _cid, list_id, payload, commit in self._definitions()
+                     if self._on_r(list_id, payload) and vlh.changed_by_hand(commit, self.commits))
+
     def _default(self, def_id, cls, class_id, list_id, payload, commit) -> Suspect | None:
         """A suspect only for a default that references R while R reads ``cumulative_limits``: what
-        the bug may have changed.  Another member is the user's choice; an empty default is part B's."""
-        a = self.a
-        if a.state not in (vr.HIT, vr.HIT_UNANCHORED) or list_id != a.list_id or payload is None or \
-                _ref(payload) != a.r.id:
+        the bug may have changed.  Another member, or a change by hand after the last upgrade, is the user's
+        choice (:meth:`hand_changed`)."""
+        if not self._on_r(list_id, payload) or vlh.changed_by_hand(commit, self.commits):
             return None
         current = self._member(payload, list_id)
         relying = relying_entities(self.con, class_id, def_id)
@@ -320,11 +379,6 @@ class _Reader:
                       relying_cost=sum(bool(self.params.get(e, set()) & set(_COSTS)) for e, _, _ in relying),
                       relying_cap=sum(c for _, _, c in relying), relying_names=tuple((n, c) for _, n, c in relying))
         evidence = f"the method parameter default reads {current}; FlexTool's default is {FLEXTOOL_DEFAULT}"
-        if ldr.changed_by_hand(commit, self.commits):
-            label = HAND_DEFAULT.format(date=date)
-            return Suspect(f"def:{def_id}", DEFAULT, cls, "invest_method", "", "", list_id, current, label,
-                           f"{evidence}; {label}" + (f" ({comment})" if comment else ""), "keep", ctx, commit,
-                           reason=HAND_REASON, keep_text=self._keep(current))
         return Suspect(f"def:{def_id}", DEFAULT, cls, "invest_method", "", "", list_id, current, SHIPPED, evidence,
                        f"set:{FLEXTOOL_DEFAULT}", ctx, commit, reason=DEFAULT_REASON, keep_text=self._keep(current))
 

@@ -5,7 +5,7 @@ Every operating cost term is weighted by
     op_factor[d, t] = step_duration[d, t] · timestep_weight[d, t] · inflation_op[d] / period_share[d]
 
 and the product is an inner join: a period or (period, time step) that one of the four Params lacks would drop
-out of the objective without a word (a partial ``solve_data`` CSV of a reloaded run, a hand-built FlexData).
+out of the objective without a word (a hand-built FlexData).
 ``build_flextool`` raises a ``FlexToolConfigError`` naming the parameter and the gap instead.
 
 Vehicle (oracle 107-T1): two one-hour periods p2020 / p2025 (one step t0001 each), weights and shares 1, node n

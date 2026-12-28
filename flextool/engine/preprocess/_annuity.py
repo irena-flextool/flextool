@@ -100,10 +100,14 @@ def level_factor(n: float, life: float, i: float) -> float:
     return _level_sum(n, i) / _level_sum(life, i)
 
 
+#: The classes whose ``discount_rate`` default is looked up, in this order: the first one's stands for all.
+DISCOUNT_RATE_CLASSES = ("unit", "connection", "node")
+
+
 def default_discount_rate(source=None) -> float:
     """The schema default of ``discount_rate`` (unit, connection and node share it), else 0.05."""
     if source is not None:
-        for cls in ("unit", "connection", "node"):
+        for cls in DISCOUNT_RATE_CLASSES:
             try:
                 value = source.parameter_default(cls, "discount_rate")
             except (KeyError, AttributeError):

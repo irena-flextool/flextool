@@ -32,7 +32,6 @@ including the ones with zero-flow-coef input arcs):
 from __future__ import annotations
 
 import sys
-import tempfile
 from pathlib import Path
 
 import polars as pl
@@ -50,17 +49,15 @@ if str(_TEST_DIR) not in sys.path:
 _SCENARIO = "scenario_test_6h_no_carrier_storage"
 
 
-def _build(db_url: str):
-    """Build the h2_trade_parity model and return (flex_data, Problem)."""
-    with tempfile.TemporaryDirectory() as wd:
-        steps = run_chain_from_db(
-            db_url, _SCENARIO,
-            work_folder=Path(wd), csv_dump=False, keep_solutions=True,
-        )
-        last = next(reversed(steps.values()))
-        assert last.flex_data is not None
-        pb = Problem()
-        build_flextool(pb, last.flex_data)
+@pytest.fixture(scope="module")
+def built(fixture_db, tmp_path_factory):
+    """``(flex_data, Problem)`` of the h2_trade_parity model, solved once; the Problem is built from the solve's data."""
+    steps = run_chain_from_db(fixture_db("h2_trade_parity"), _SCENARIO, work_folder=tmp_path_factory.mktemp("indirect"),
+                              csv_dump=False, keep_solutions=True)
+    last = next(reversed(steps.values()))
+    assert last.flex_data is not None
+    pb = Problem()
+    build_flextool(pb, last.flex_data)
     return last.flex_data, pb
 
 
@@ -89,12 +86,10 @@ def _maxflow_record(pb: Problem):
     return rec
 
 
-@pytest.mark.emission
-def test_indirect_output_arcs_existing_only_rhs(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_output_arcs_existing_only_rhs(built) -> None:
     """(a) Every indirect greenfield OUTPUT arc gets RHS = 0 and carries a
     ``−v_invest`` LHS term."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = built
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame  # Param frame (post coef/availability folds)
 
@@ -135,14 +130,12 @@ def test_indirect_output_arcs_existing_only_rhs(
     assert out_inv.get_column("coef").max() < 0.0
 
 
-@pytest.mark.emission
-def test_indirect_input_arcs_follow_invested_capacity(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_input_arcs_follow_invested_capacity(built) -> None:
     """(b) Every indirect INPUT/fuel arc row carries ``−M·v_invest`` with
     ``M > 0`` (input limit per unit of capacity × availability) and RHS
     ``M · existing`` (0 for these greenfield converters) — the fuel follows
     the BUILT capacity, so it is never pinned to 0 (hard infeasibility)."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = built
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame
 
@@ -168,12 +161,10 @@ def test_indirect_input_arcs_follow_invested_capacity(
         f"{inv.filter(pl.col('coef') >= 0.0)}")
 
 
-@pytest.mark.emission
-def test_indirect_zero_coef_aux_arcs_unconstrained(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_zero_coef_aux_arcs_unconstrained(built) -> None:
     """(c) Zero-flow-coef aux arcs (in neither process_input_flows nor
     process_output_flows) keep their loose ``p_flow_upper`` value."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = built
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame
 
@@ -186,8 +177,7 @@ def test_indirect_zero_coef_aux_arcs_unconstrained(
            .join(out_arcs, on=("p", "source", "sink"), how="anti")
            .join(in_arcs, on=("p", "source", "sink"), how="anti")
            .select("p", "source", "sink").unique())
-    if aux.height == 0:
-        pytest.skip("no zero-coef aux arcs in this fixture")
+    assert aux.height > 0, "the fixture has no arc without a flow coefficient"
 
     aux_rows = rhs.join(aux, on=("p", "source", "sink"), how="semi")
     assert aux_rows.height > 0
@@ -196,8 +186,7 @@ def test_indirect_zero_coef_aux_arcs_unconstrained(
         f"p_flow_upper value: {aux_rows.filter(pl.col('value') <= 0.0)}")
 
 
-@pytest.mark.emission
-def test_sinkless_indirect_raises(h2_trade_parity_db_url: str) -> None:
+def test_sinkless_indirect_raises(built) -> None:
     """S1 guard — a sink-less indirect invest unit (no output arc) must
     raise a clear error, never emit silently (which would grant free
     capacity on its un-tightened source arc).
@@ -207,22 +196,19 @@ def test_sinkless_indirect_raises(h2_trade_parity_db_url: str) -> None:
     ``process_output_flows`` on a real indirect build — every indirect
     process then has zero output arcs and the guard must fire.
     """
-    with tempfile.TemporaryDirectory() as wd:
-        steps = run_chain_from_db(
-            h2_trade_parity_db_url, _SCENARIO,
-            work_folder=Path(wd), csv_dump=False, keep_solutions=True,
-        )
-        d = next(reversed(steps.values())).flex_data
-        assert d is not None
+    d, _pb = built
+    output_flows = d.process_output_flows
+    try:
         # Drop every output arc → all indirect processes become sink-less.
-        d.process_output_flows = d.process_output_flows.head(0)
-        pb = Problem()
+        d.process_output_flows = output_flows.head(0)
         with pytest.raises(NotImplementedError, match="without an output"):
-            build_flextool(pb, d)
+            build_flextool(Problem(), d)
+    finally:
+        d.process_output_flows = output_flows
 
 
 @pytest.mark.solver
-def test_indirect_model_stays_feasible(h2_trade_parity_db_url: str) -> None:
+def test_indirect_model_stays_feasible(built) -> None:
     """B2 — the RHS split must not make any indirect converter infeasible.
 
     The fixture has multiple converters (``*_H2toNH3``, ``*_H2toMeOH``,
@@ -232,16 +218,8 @@ def test_indirect_model_stays_feasible(h2_trade_parity_db_url: str) -> None:
     that no converter carries output flow without paying invest (the
     ``v_invest > 0 ⟺ output flow > 0`` capacity discipline).
     """
-    with tempfile.TemporaryDirectory() as wd:
-        steps = run_chain_from_db(
-            h2_trade_parity_db_url, _SCENARIO,
-            work_folder=Path(wd), csv_dump=False, keep_solutions=True,
-        )
-        d = next(reversed(steps.values())).flex_data
-        assert d is not None
-        pb = Problem()
-        build_flextool(pb, d)
-        sol = pb.solve()
+    d, pb = built
+    sol = pb.solve()
 
     assert sol.optimal, "indirect RHS split made the model infeasible"
 
@@ -279,12 +257,10 @@ def test_indirect_model_stays_feasible(h2_trade_parity_db_url: str) -> None:
         f"invest (free capacity leaked): {sorted(free_riders)}")
 
 
-@pytest.mark.emission
-def test_indirect_rhs_row_count_parity(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_rhs_row_count_parity(built) -> None:
     """(d) ``flow_upper_rhs`` covers exactly ``pss_dt`` — no dropped or
     duplicated rows introduced by the RHS split."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = built
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame
 

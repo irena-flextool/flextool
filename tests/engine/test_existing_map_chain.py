@@ -22,9 +22,9 @@ import pandas as pd
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import b64, make_db, run
 from tests.engine.test_chain_costs import _write_csv
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 
 pytestmark = pytest.mark.solver
 
@@ -205,10 +205,12 @@ def test_stochastic_dispatch_reads_the_map_and_the_trunk_investment(tmp_path_fac
 
 @pytest.mark.parametrize("case", ["chain", "rolling"])
 def test_constant_equals_period_map(tmp_path_factory, case) -> None:
+    """``existing`` 300 MW as a constant and as a map of four equal values: the same LP in every solve.  The chain
+    invests in coal, so its later solves add carried investments to both forms."""
     if case == "chain":
         def _go(alt, existing):
-            return run(tmp_path_factory, *make_db(tmp_path_factory, alt=alt, values=[existing, NOT_INVESTABLE],
-                                                  base_chain=CHAIN))
+            return run(tmp_path_factory, *make_db(tmp_path_factory, alt=alt, values=[existing],
+                                                  base_chain=CHAIN_INVEST))
         const = _go("ex_const_chain", ["unit", PLANT, "existing", b64(300.0, "float")])
         as_map = _go("ex_map_chain", _existing([300.0] * 4))
     else:
@@ -219,8 +221,10 @@ def test_constant_equals_period_map(tmp_path_factory, case) -> None:
         const = run(tmp_path_factory, url, scen)
         as_map = _rolling(tmp_path_factory, "ex_map_roll", [300.0] * 4)
     assert list(const) == list(as_map)
+    if case == "chain":
+        assert any(_invested_mw(s) for s in const.values()), "fixture invariant: the chain invests in coal"
     for name in const:
-        _same_lp(const[name], as_map[name])
+        assert_same_lp(const[name], as_map[name])
 
 
 # coal: a 50 MW investment forced in p2025 (invest_min_period = invest_max_period) and 100 MW of the existing

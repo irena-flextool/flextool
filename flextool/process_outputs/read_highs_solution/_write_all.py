@@ -9,6 +9,7 @@ from typing import Collection, Mapping, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import highspy
+    from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
 
@@ -27,6 +28,7 @@ from flextool.process_outputs.read_highs_solution._writers import (
     write_v_dual_node_balance,
     write_v_dual_reserve_balance,
     write_v_extend,
+    write_v_dual_co2_max_cumulative,
     write_v_invest_fan,
     write_v_obj,
     write_v_self_discharge,
@@ -51,6 +53,7 @@ def write_all_variables(
     col_value: "object | None" = None,
     noise_floors: "object | None" = None,
     realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
+    solution: "Solution | None" = None,
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
 
@@ -67,6 +70,7 @@ def write_all_variables(
     ``v_noise_floor_d`` (:func:`.noise_floor_writer.write_v_noise_floor`) for the derived results.
     ``realized_shares``: the solve's realized part of each ladder purchase (``_handoff_commodity.ladder_realized_shares``)
     for the ``realized_part`` specs; None writes them whole.
+    ``solution``: the solve's Solution, for a writer that needs a variable under its LP name (:func:`write_v_self_discharge`).
     """
     specs = specs if specs is not None else VARIABLE_SPECS
     written: list[Path] = []
@@ -119,6 +123,13 @@ def write_all_variables(
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
+        ("v_dual_co2_max_cumulative", lambda: write_v_dual_co2_max_cumulative(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
+            scale_the_objective=scale_the_objective,
+            row_names_cache=row_names_cache,
+            row_dual=row_dual,
+        )),
         ("v_dual_node_balance", lambda: write_v_dual_node_balance(
             h, solve_name=solve_name, output_dir=output_dir,
             realized_dispatch_csv=realized_dispatch_csv,
@@ -136,6 +147,7 @@ def write_all_variables(
         ("v_self_discharge", lambda: write_v_self_discharge(
             h, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
+            solution=solution,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,

@@ -99,7 +99,6 @@ def test_two_bus_case_solves_to_the_hand_value(
 ) -> None:
     from flextool.engine import run_chain_from_db
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     steps = run_chain_from_db(imported, "dc_opf_test", work_folder=tmp_path,
                               solver_config_dir=test_solver_config_dir, keep_solutions=True)

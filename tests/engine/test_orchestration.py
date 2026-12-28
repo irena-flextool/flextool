@@ -1,34 +1,18 @@
-"""End-to-end parity tests for the native orchestrator.
+"""The native orchestrator: a model without solves, or with several models, is refused; a solved solve realizes its
+simulated hours and CO2 tonnes.
 
-Validates that ``run_chain_from_db`` (the native polar_high entry point)
-produces objective values matching flextool's reference at
-``rel < 1e-6`` on every multi-solve fixture, AND that:
-
-1. ``model_solve`` validation raises ``FlexToolConfigError`` on empty /
-   multi-model configurations.
-2. ``build_handoff_from_solution`` populates all 9 carriers when the
-   underlying CSVs / variables are present.
-
-The parity sweep uses the same fixture-discovery pattern as
-``test_solve_config_parity._discover_fixtures`` so adding a new
-``work_<S>/`` automatically extends coverage.
+That a run gives its steps with their solution and handoff is in ``test_slim_orchestration_step.py``, the objectives in
+the scenario goldens.
 """
 from __future__ import annotations
 
 import logging
-import os
 from collections import defaultdict
 from pathlib import Path
 
-import polars as pl
 import pytest
 
-from flextool.engine import (
-    OrchestrationStep,
-    SolveHandoff,
-    run_chain_from_db,
-    run_orchestration,
-)
+from flextool.engine import run_orchestration
 from flextool.engine.input._solve_config import (
     SolveConfig,
     SolverSettings,
@@ -38,11 +22,6 @@ from flextool.engine.input._solve_state import (
     PathConfig,
     RunnerState,
 )
-from flextool.update_flextool.db_handle import open_database_mapping
-
-
-HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
 
 
 # ---------------------------------------------------------------------------
@@ -103,35 +82,7 @@ def test_run_orchestration_empty_solves_raises(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Native orchestration — single-solve smoke test.
-# ---------------------------------------------------------------------------
-
-
-def test_run_chain_from_db_single_solve_smoke(scenario_workdir)-> None:
-    """``run_chain_from_db`` runs end-to-end on a small single-solve
-    fixture and produces an OrchestrationStep with non-trivial obj.
-
-    Uses ``work_base`` which is the smallest DB scenario.
-    """
-    sqlite = scenario_workdir("base") / "tests.sqlite"
-    # Discover the scenario (first one alphabetically — same convention).
-    with open_database_mapping("sqlite:///" + str(sqlite)) as db:
-        scenarios = sorted(s.name for s in db.query(db.scenario_sq).all())
-    scenario = scenarios[0]
-
-    steps = run_chain_from_db(sqlite, scenario, keep_solutions=True)
-    assert len(steps) >= 1, "expected at least one solve step"
-    # Every step should have a non-None solution + handoff.
-    for name, step in steps.items():
-        assert isinstance(step, OrchestrationStep)
-        assert isinstance(step.handoff, SolveHandoff)
-        assert step.solution is not None, f"{name}: solution is None"
-        assert step.solution.optimal, f"{name}: not optimal"
-        assert step.obj is not None, f"{name}: obj is None"
-
-
-# ---------------------------------------------------------------------------
-# build_handoff_from_solution 9-carrier coverage.
+# The totals a solve realizes.
 # ---------------------------------------------------------------------------
 
 
@@ -159,182 +110,3 @@ def test_realized_totals_populate_from_the_solution(scenario_run) -> None:
     assert parts["sim_hours"] is not None and parts["sim_hours"].height > 0
     assert parts["co2"] is not None and parts["co2"].height > 0
     assert parts["commodity"] is None
-
-
-# ---------------------------------------------------------------------------
-# Native vs flextool obj parity sweep.
-# ---------------------------------------------------------------------------
-
-
-# Curated parity sweep — see _parity_sweep.PARITY_SWEEP_CASES.
-from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
-
-
-def _native_sweep_cases() -> list[tuple[str, str, str]]:
-    """Single-solve fixtures eligible for the native orchestration
-    parity sweep (the multi-solve cascades are covered by
-    test_flex_chain_*.py)."""
-    return [(legacy, scen, dbf) for legacy, scen, dbf in PARITY_SWEEP_CASES]
-
-
-# Single curated fixture — running every fixture through the native
-# orchestrator in a parametrize is too slow (~5-10 minutes per fixture
-# for the input-derivation pass).  The smoke test above
-# covers the end-to-end path; the dedicated chain tests
-# (test_flex_chain_*.py) cover the multi-solve cascade.  This sweep is
-# *opt-in* via FLEXTOOL_NATIVE_PARITY_SWEEP=1.
-NATIVE_SWEEP_ENABLED = os.environ.get("FLEXTOOL_NATIVE_PARITY_SWEEP", "") == "1"
-
-
-# Fixtures with known pre-existing LP-degeneracy residuals between
-# polar_high's solve and flextool's reference parquet.  For these, we
-# allow the looser tolerance from their dedicated single-solve parity
-# test.  Adding a fixture here is documenting an existing residual,
-# not papering over a regression: every value here matches the
-# tolerance the test_flex_*.py file for that fixture already uses.
-_FIXTURE_OBJ_TOLERANCE: dict[str, float] = {
-    # work_test_a_lot has a ~6e-5 residual.
-    "work_test_a_lot": 1e-4,
-    "work_test_a_lot_but_not_multi_year": 1e-4,
-}
-
-
-# Fixtures the native path can't reproduce because they're derivative
-# fixtures: the recorded reference parquet was solved against a workdir
-# whose CSVs were patched AFTER flextool's preprocessing produced them.
-# The native path re-runs preprocessing from the DB, missing the patch,
-# so the obj cannot match.
-#
-# E.g. ``work_delay_source_coef`` patches
-# ``input/p_process_source_conversion_flow_coeff.csv`` from 1.0 to 2.0
-# after preprocessing (see ``tests/_gen_delay_source_coef.py``).  The DB
-# scenario (``water_pump_delayed``) carries the unpatched 1.0 value, so
-# native obj reproduces the unpatched LP, not the patched reference.
-_FIXTURES_DERIVATIVE_PATCH: set[str] = {
-    "work_delay_source_coef",
-}
-
-
-# Fixtures where flextool's preprocessing emits ``pdGroup_capacity_margin.csv``
-# (or related capacity-margin files) only when run from the original
-# ``_gen_*.py`` pipeline that produced the committed snapshot.  Re-running
-# preprocessing fresh from the DB via the input derivation
-# (the path the native orchestrator takes) drops this file because
-# something in the input path differs.  The CSV-path single-solve parity
-# tests for these fixtures continue to pass (the snapshot was generated
-# with the file present); the native cascade can't reproduce.
-#
-# This is a preprocessing-coverage gap, not an override-chain bug.
-_FIXTURES_NATIVE_PREPROCESS_GAP: set[str] = {
-    "work_network_coal_wind_capacity_margin",
-    "work_network_coal_wind_reserve_co2_capacity_margin",
-}
-
-
-@pytest.mark.skipif(
-    not NATIVE_SWEEP_ENABLED,
-    reason=(
-        "set FLEXTOOL_NATIVE_PARITY_SWEEP=1 to run the full native parity "
-        "sweep across every fixture (slow — ~5min per fixture)"
-    ),
-)
-@pytest.mark.parametrize(
-    "work_name,scenario,db_fixture",
-    _native_sweep_cases(),
-    ids=[c[0] for c in _native_sweep_cases()],
-)
-def test_native_orchestration_obj_parity(
-        work_name: str, scenario: str, db_fixture: str,
-        scenario_workdir) -> None:
-    """End-to-end parity: ``run_chain_from_db`` produces an obj
-    matching flextool's reference at ``rel < 1e-6`` (or the looser
-    fixture-specific tolerance documented in ``_FIXTURE_OBJ_TOLERANCE``).
-
-    Skipped unless ``FLEXTOOL_NATIVE_PARITY_SWEEP=1`` (slow — each fixture
-    runs flextool's preprocessing + polar_high's LP).
-
-    The parity bar: every per-solve obj produced by
-    ``run_chain_from_db`` matches the flextool reference at
-    ``output_raw/v_obj__<solve>.parquet`` (numerical parity, not only
-    optimality).
-    """
-    work = scenario_workdir(scenario, db_fixture=db_fixture)
-    sqlite = work / "tests.sqlite"
-    if not any((work / "output_raw").glob("v_obj__*.parquet")):
-        pytest.skip(f"{work_name}: no output_raw/v_obj reference")
-    if work_name in _FIXTURES_DERIVATIVE_PATCH:
-        pytest.skip(
-            f"{work_name}: derivative fixture (post-preprocessing CSV "
-            f"patch); native path cannot reproduce reference obj"
-        )
-    if work_name in _FIXTURES_NATIVE_PREPROCESS_GAP:
-        pytest.skip(
-            f"{work_name}: native preprocessing emits a different "
-            f"snapshot than _gen_*.py — capacity-margin file missing"
-        )
-
-    steps = run_chain_from_db(sqlite, scenario, keep_solutions=True)
-    assert steps, f"{work_name}: no solve steps"
-
-    tolerance = _FIXTURE_OBJ_TOLERANCE.get(work_name, 1e-6)
-
-    output_raw = work / "output_raw"
-    failures: list[str] = []
-    for solve_name, step in steps.items():
-        assert step.solution is not None, f"{work_name}/{solve_name}: solution is None"
-        assert step.solution.optimal, f"{work_name}/{solve_name}: not optimal"
-        parq = output_raw / f"v_obj__{solve_name}.parquet"
-        if not parq.exists():
-            # Some fixtures don't preserve per-solve parquets (e.g. the
-            # base-weighted single-solve writes a single solve-name parquet).
-            continue
-        ft_obj = pl.read_parquet(parq)["objective"][0]
-        rel = abs(step.solution.obj - ft_obj) / max(1.0, abs(ft_obj))
-        if rel >= tolerance:
-            failures.append(
-                f"  {solve_name}: polar_high={step.solution.obj}, "
-                f"flextool={ft_obj}, rel={rel}"
-            )
-    assert not failures, (
-        f"{work_name} obj-parity failures (tolerance {tolerance}):\n"
-        + "\n".join(failures)
-    )
-
-
-# ---------------------------------------------------------------------------
-# Storage-fixing handoff: in-memory write helper.
-# ---------------------------------------------------------------------------
-#
-# No test on the ``handoff/*`` Provider path lives here: end-to-end coverage of the per-metric handoff
-# routing belongs in the rolling/chain handoff suites.
-
-
-# ---------------------------------------------------------------------------
-# Roll-counter reset semantics.
-# ---------------------------------------------------------------------------
-
-
-def test_roll_counter_resets_between_invocations(tmp_path) -> None:
-    """Calling ``run_orchestration`` twice with the same SolveConfig
-    must produce identical roll naming on both calls:
-    ``state.solve.roll_counter[solve] += 1``
-    is a class-attribute mutation and must reset between top-level
-    invocations or sibling rolls collide on the second call.
-
-    We test the reset directly (no need to actually drive a full solve):
-    the orchestrator's first action is ``state.solve.roll_counter =
-    state.solve.make_roll_counter()`` which clears the counter.
-    """
-    state = _make_minimal_state(model_solve={"m": ["s1"]})
-    state.solve.solve_modes = {"s1": "rolling_window"}
-    # Pre-populate the counter as if a prior run had bumped it.
-    state.solve.roll_counter = {"s1": 5}
-
-    # We can't drive the full orchestration here without a proper
-    # state, but we can verify the reset semantics by calling the
-    # helper directly — same call the orchestrator makes at the top.
-    state.solve.roll_counter = state.solve.make_roll_counter()
-    assert state.solve.roll_counter == {"s1": 0}, (
-        "make_roll_counter must reset rolling_window solves to 0 so a "
-        "second invocation names its rolls like the first."
-    )

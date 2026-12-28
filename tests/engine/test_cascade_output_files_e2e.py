@@ -317,12 +317,24 @@ def _output_raw_parquets(work: Path) -> list[Path]:
     return sorted(raw.glob("v_*.parquet"))
 
 
+@pytest.fixture(scope="module")
+def base_runs(tmp_path_factory, fixture_db) -> dict:
+    """``{name: (work folder, solutions)}`` of the single-roll scenario: twice in the default mode (``default``, ``again``) and
+    once with the CSV dump (``dump``), each into a folder of its own."""
+    folder, out = tmp_path_factory.mktemp("base_runs"), {}
+    for name, disabled in (("default", True), ("again", True), ("dump", False)):
+        sols = _run_cascade(fixture_db("main"), _SCEN_SINGLE_ROLL, folder / name, csv_disabled=disabled)
+        assert sols, f"{name}: the cascade returned no sub-solves"
+        out[name] = (folder / name, sols)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Default-mode invariants (in-memory cascade).
 # ---------------------------------------------------------------------------
 
 
-def test_default_mode_work_base_clean_bundle(tmp_path: Path, scenario_workdir) -> None:
+def test_default_mode_work_base_clean_bundle(base_runs) -> None:
     """Default mode on ``work_base`` produces a clean output bundle:
 
     * No unexpected CSVs in ``solve_data/`` / ``cross_solve/`` (the
@@ -330,10 +342,7 @@ def test_default_mode_work_base_clean_bundle(tmp_path: Path, scenario_workdir) -
     * ``output_raw/v_*.parquet`` exists.
     * ``manifest.json`` schema correct; raw entries map to real files.
     """
-    db = scenario_workdir(_SCEN_SINGLE_ROLL) / "tests.sqlite"
-    work = tmp_path / "default_mode"
-    sols = _run_cascade(db, _SCEN_SINGLE_ROLL, work, csv_disabled=True)
-    assert sols, "default-mode cascade returned no sub-solves"
+    work, _sols = base_runs["default"]
 
     # Raw parquet trail must be present.
     parquets = _output_raw_parquets(work)
@@ -353,13 +362,10 @@ def test_default_mode_work_base_clean_bundle(tmp_path: Path, scenario_workdir) -
     _validate_manifest(work, must_have_raw=True)
 
 
-def test_default_mode_captures_objective(tmp_path: Path, scenario_workdir) -> None:
+def test_default_mode_captures_objective(base_runs) -> None:
     """Capture the default-mode objective on ``work_base``.  This pins
     the value used by the csv-dump-parity test below."""
-    db = scenario_workdir(_SCEN_SINGLE_ROLL) / "tests.sqlite"
-    work = tmp_path / "default_mode"
-    sols = _run_cascade(db, _SCEN_SINGLE_ROLL, work, csv_disabled=True)
-    obj = _final_objective(sols)
+    obj = _final_objective(base_runs["default"][1])
     assert math.isfinite(obj), f"objective not finite: {obj}"
     # Sanity: work_base's golden objective is ~4.78e9.  Loose bound.
     assert 1e6 < obj < 1e12, f"work_base objective out of expected band: {obj}"
@@ -370,15 +376,11 @@ def test_default_mode_captures_objective(tmp_path: Path, scenario_workdir) -> No
 # ---------------------------------------------------------------------------
 
 
-def test_csv_dump_mode_work_base_emits_legacy_csvs(tmp_path: Path, scenario_workdir) -> None:
+def test_csv_dump_mode_work_base_emits_legacy_csvs(base_runs) -> None:
     """With CSV emission ON, ``solve_data/`` should carry the legacy
     CSV set (sample a few key basenames).  Output_raw parquets still
     emit; manifest still writes."""
-    db = scenario_workdir(_SCEN_SINGLE_ROLL) / "tests.sqlite"
-    work = tmp_path / "csv_dump"
-    sols = _run_cascade(db, _SCEN_SINGLE_ROLL, work, csv_disabled=False)
-    assert sols
-
+    work, _sols = base_runs["dump"]
     sd = work / "solve_data"
     assert sd.is_dir()
     on_disk = {p.name for p in sd.glob("*.csv")}
@@ -400,23 +402,11 @@ def test_csv_dump_mode_work_base_emits_legacy_csvs(tmp_path: Path, scenario_work
     _validate_manifest(work, must_have_raw=True)
 
 
-def test_objective_parity_default_vs_csv_dump(tmp_path: Path, scenario_workdir) -> None:
+def test_objective_parity_default_vs_csv_dump(base_runs) -> None:
     """The default (gate-on) and csv-dump (gate-off) cascade must
     produce the same final objective — this is the default-vs-dump parity
     gate, asserted directly at the cascade-end on ``work_base``."""
-    db = scenario_workdir(_SCEN_SINGLE_ROLL) / "tests.sqlite"
-
-    work_default = tmp_path / "default"
-    sols_default = _run_cascade(
-        db, _SCEN_SINGLE_ROLL, work_default, csv_disabled=True,
-    )
-    obj_default = _final_objective(sols_default)
-
-    work_dump = tmp_path / "dump"
-    sols_dump = _run_cascade(
-        db, _SCEN_SINGLE_ROLL, work_dump, csv_disabled=False,
-    )
-    obj_dump = _final_objective(sols_dump)
+    obj_default, obj_dump = (_final_objective(base_runs[name][1]) for name in ("default", "dump"))
 
     assert math.isclose(obj_default, obj_dump, rel_tol=1e-6), (
         f"default-mode objective {obj_default} does not match csv-dump "
@@ -425,7 +415,7 @@ def test_objective_parity_default_vs_csv_dump(tmp_path: Path, scenario_workdir) 
     )
 
 
-def test_csv_dump_mode_multi_roll_cascade(tmp_path: Path, scenario_workdir) -> None:
+def test_csv_dump_mode_multi_roll_cascade(tmp_path: Path, fixture_db) -> None:
     """Multi-roll cascade under csv-dump mode (CSV emission ON).
     Asserts: cascade completes with > 1 sub-solve, raw parquets per
     sub-solve are emitted, manifest writes.
@@ -437,7 +427,7 @@ def test_csv_dump_mode_multi_roll_cascade(tmp_path: Path, scenario_workdir) -> N
     works correctly; the in-memory seed extension to the loader-side
     reads is a follow-up dispatch.
     """
-    db = scenario_workdir(_SCEN_MULTI_ROLL) / "tests.sqlite"
+    db = fixture_db("main")
     work = tmp_path / "csv_dump_multi"
     sols = _run_cascade(db, _SCEN_MULTI_ROLL, work, csv_disabled=False)
     assert len(sols) >= 2, (
@@ -457,36 +447,16 @@ def test_csv_dump_mode_multi_roll_cascade(tmp_path: Path, scenario_workdir) -> N
 
 
 # ---------------------------------------------------------------------------
-# Legacy disk-only mode.
-# ---------------------------------------------------------------------------
-
-
-def test_legacy_disk_only_mode_skipped() -> None:
-    """The disk-only orchestration path is retired.  The CLI
-    routes through ``run_chain_from_db`` exclusively; ``--csv-dump``
-    only toggles emission of cascade-internal CSVs, NOT a different
-    orchestration entry point.  This test documents the deprecation."""
-    pytest.skip(
-        "Legacy disk-only orchestration is retired.  All cascade "
-        "dispatches go through "
-        "run_chain_from_db; --csv-dump only flips the writer-port "
-        "_write helpers' disk emission gate."
-    )
-
-
-# ---------------------------------------------------------------------------
 # External-consumer smoke test (the "fresh eye" gate from the handoff).
 # ---------------------------------------------------------------------------
 
 
-def test_external_consumer_can_load_bundle(tmp_path: Path, scenario_workdir) -> None:
+def test_external_consumer_can_load_bundle(base_runs) -> None:
     """An external consumer opens ``manifest.json``, walks the bundle,
     and computes a tiny summary stat from each present file.  This
     asserts the bundle is self-describing — i.e. a tool can be written
     without knowing FlexTool internals."""
-    db = scenario_workdir(_SCEN_SINGLE_ROLL) / "tests.sqlite"
-    work = tmp_path / "bundle"
-    _run_cascade(db, _SCEN_SINGLE_ROLL, work, csv_disabled=True)
+    work, _sols = base_runs["default"]
     _validate_manifest(work, must_have_raw=True)
 
     manifest_path = work / "output_raw" / "manifest.json"
@@ -545,19 +515,11 @@ def test_external_consumer_can_load_bundle(tmp_path: Path, scenario_workdir) -> 
 # ---------------------------------------------------------------------------
 
 
-def test_two_independent_runs_produce_independent_manifests(
-    tmp_path: Path, scenario_workdir,
-) -> None:
+def test_two_independent_runs_produce_independent_manifests(base_runs) -> None:
     """Two cascade runs into separate work folders produce two
     independent manifests.  Catches any accidental shared mutable
     state in the bundle/registry plumbing."""
-    db = scenario_workdir(_SCEN_SINGLE_ROLL) / "tests.sqlite"
-
-    work_a = tmp_path / "run_a"
-    work_b = tmp_path / "run_b"
-    sols_a = _run_cascade(db, _SCEN_SINGLE_ROLL, work_a, csv_disabled=True)
-    sols_b = _run_cascade(db, _SCEN_SINGLE_ROLL, work_b, csv_disabled=True)
-    assert sols_a and sols_b
+    (work_a, _), (work_b, _) = base_runs["default"], base_runs["again"]
 
     m_a = _validate_manifest(work_a, must_have_raw=True)
     m_b = _validate_manifest(work_b, must_have_raw=True)

@@ -105,8 +105,6 @@ def test_key_format_errors(scoring, fact, message) -> None:
 
 
 def test_oracle_key(scoring, names) -> None:
-    if not scoring.KEY_PATH.is_file():
-        pytest.skip("answer_key.yaml is written by the independent oracle")
     qset = scoring.load_set()
     key = scoring.load_key()
     assert not key.placeholder

@@ -15,32 +15,20 @@ forecasts ``high`` (weight 1) and ``low`` (weight 3), declared at p1/t01 and p2/
 from __future__ import annotations
 
 import base64
-import importlib.util
 import json
-import sys
 import warnings
 from pathlib import Path
 
+from tests.db_utils import b64, named_apart, new_db
+from tests.engine._lp_rows import lp_snapshot
+
 REPO = Path(__file__).resolve().parents[2]
+
+
 STEPS = ("t01", "t02", "t03", "t04")
 PERIODS = {"p1": "ts_a", "p2": "ts_b"}
 #: The 2-D period parameters a split solve of model A / B carries.
 SPLIT_PARAMS = ("invest_periods", "realized_invest_periods", "realized_periods")
-
-
-def lp_snapshot():
-    """``tools/lp_snapshot.py`` as a module (the MPS capture and the canonical LP diff)."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
-def pack(value, type_name: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), type_name]
 
 
 def pmap(pairs, **kw) -> dict:
@@ -55,15 +43,11 @@ def nested(pairs, **kw) -> dict:
     return {"type": "map", **pmap(pairs, **kw)}
 
 
-def array(values) -> list:
-    return pack({"value_type": "str", "data": list(values)}, "array")
-
-
 def two_d(entries: dict[str, list[str]], inner_index: str | None = None, **kw) -> list:
     """A 2-D period map ``{outer key: [period, ...]}`` (inner value "yes"; *kw* for the outer map, *inner_index*
     the inner maps' index name)."""
     ik = {} if inner_index is None else {"index_name": inner_index}
-    return pack(pmap([(outer, nested([(p, "yes") for p in inner], **ik)) for outer, inner in entries.items()],
+    return b64(pmap([(outer, nested([(p, "yes") for p in inner], **ik)) for outer, inner in entries.items()],
                      **kw), "map")
 
 
@@ -81,18 +65,18 @@ def _base_spec(solves: list[str], alternatives: list[str]) -> dict:
                         ["unit__outputNode", ["gen", "elec"], None]] + [["solve", s, None] for s in solves]
     spec["entity_alternatives"] = [["node", ["elec"], "init", True], ["unit", ["gen"], "init", True]]
     spec["parameter_values"] = [
-        ["model", "flextool", "solves", array(solves), "init"],
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in STEPS]), "map"), "init"],
-        ["timeset", "ts_a", "timeline", pack("tl", "str"), "init"],
-        ["timeset", "ts_a", "timeset_duration", pack(pmap([("t01", 2.0)]), "map"), "init"],
-        ["timeset", "ts_b", "timeline", pack("tl", "str"), "init"],
-        ["timeset", "ts_b", "timeset_duration", pack(pmap([("t03", 2.0)]), "map"), "init"],
-        ["node", "elec", "node_type", pack("balance", "str"), "init"],
-        ["node", "elec", "penalty_up", pack(10000.0, "float"), "init"],
-        ["node", "elec", "penalty_down", pack(10000.0, "float"), "init"],
-        ["node", "elec", "inflow", pack(-100.0, "float"), "init"],
-        ["unit", "gen", "efficiency", pack(1.0, "float"), "init"],
-        ["unit__outputNode", ["gen", "elec"], "other_operational_cost", pack(10.0, "float"), "init"],
+        ["model", "flextool", "solves", b64(solves), "init"],
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in STEPS]), "map"), "init"],
+        ["timeset", "ts_a", "timeline", b64("tl", "str"), "init"],
+        ["timeset", "ts_a", "timeset_duration", b64(pmap([("t01", 2.0)]), "map"), "init"],
+        ["timeset", "ts_b", "timeline", b64("tl", "str"), "init"],
+        ["timeset", "ts_b", "timeset_duration", b64(pmap([("t03", 2.0)]), "map"), "init"],
+        ["node", "elec", "node_type", b64("balance", "str"), "init"],
+        ["node", "elec", "penalty_up", b64(10000.0, "float"), "init"],
+        ["node", "elec", "penalty_down", b64(10000.0, "float"), "init"],
+        ["node", "elec", "inflow", b64(-100.0, "float"), "init"],
+        ["unit", "gen", "efficiency", b64(1.0, "float"), "init"],
+        ["unit__outputNode", ["gen", "elec"], "other_operational_cost", b64(10.0, "float"), "init"],
     ]
     return spec
 
@@ -110,29 +94,29 @@ def model_a(mode: str, *, years: tuple[float, float] = (5.0, 5.0), years_index: 
     spec = _base_spec(solves, [])
     pv = spec["parameter_values"]
     pv += [
-        ["unit", "gen", "existing", pack(0.0, "float"), "init"],
-        ["unit", "gen", "virtual_unitsize", pack(1.0, "float"), "init"],
-        ["unit", "gen", "invest_method", pack("invest_total", "str"), "init"],
-        ["unit", "gen", "invest_cost", pack(1.0, "float"), "init"],
-        ["unit", "gen", "discount_rate", pack(0.05, "float"), "init"],
-        ["unit", "gen", "lifetime_technical", pack(20.0, "float"), "init"],
-        ["unit", "gen", "invest_max_total", pack(1000.0, "float"), "init"],
+        ["unit", "gen", "existing", b64(0.0, "float"), "init"],
+        ["unit", "gen", "virtual_unitsize", b64(1.0, "float"), "init"],
+        ["unit", "gen", "invest_method", b64("invest_total", "str"), "init"],
+        ["unit", "gen", "invest_cost", b64(1.0, "float"), "init"],
+        ["unit", "gen", "discount_rate", b64(0.05, "float"), "init"],
+        ["unit", "gen", "lifetime_technical", b64(20.0, "float"), "init"],
+        ["unit", "gen", "invest_max_total", b64(1000.0, "float"), "init"],
     ]
     pv += [[*row[:3], row[3], "init"] for row in (model_rows or [])]
     yk = {} if years_index is None else {"index_name": years_index}
     year_of = dict(zip(PERIODS, years))
 
     def rows(solve: str, periods: list[str]) -> list:
-        out = [["solve", solve, "solve_mode", pack("single_solve", "str"), "init"],
-               ["solve", solve, "period_timeset", pack(pmap([(p, PERIODS[p]) for p in periods]), "map"), "init"]]
+        out = [["solve", solve, "solve_mode", b64("single_solve", "str"), "init"],
+               ["solve", solve, "period_timeset", b64(pmap([(p, PERIODS[p]) for p in periods]), "map"), "init"]]
         for par in SPLIT_PARAMS:
             if mode == "split" and par in split_params:
                 out.append(["solve", solve, par, two_d({p: [p] for p in PERIODS}), "init"])
             else:
-                out.append(["solve", solve, par, array(periods), "init"])
+                out.append(["solve", solve, par, b64(periods), "init"])
         yr_periods = periods if (mode == "hand" and years_own_periods) else list(PERIODS)
         out.append(["solve", solve, "years_represented",
-                    pack(pmap([(p, year_of[p]) for p in yr_periods], **yk), "map"), "init"])
+                    b64(pmap([(p, year_of[p]) for p in yr_periods], **yk), "map"), "init"])
         out += [["solve", solve, par, value, "init"] for par, value in (solve_rows or [])]
         return out
 
@@ -154,12 +138,8 @@ def write_spec(spec: dict, folder: Path, stem: str = "f") -> Path:
 
 def build_db(json_path: Path, folder: Path) -> str:
     """The migrated database of *json_path* in *folder*; returns its URL."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    url = json_to_db(json_path, folder / f"{json_path.stem}.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(folder / f"{json_path.stem}.sqlite", json_path)
 
 
 def run_capturing(url: str, scenario: str, folder: Path, **run_kwargs):
@@ -195,6 +175,21 @@ def run_spec(spec: dict, folder: Path, scenario: str = "base"):
     """:func:`run_capturing` of *spec* in its own database under *folder*."""
     folder.mkdir(parents=True, exist_ok=True)
     return run_capturing(build_db(write_spec(spec, folder), folder), scenario, folder)
+
+
+def side_by_side(specs: "dict[str, dict]", names: tuple[str, ...]) -> dict:
+    """One spec with the systems of *specs* ``{case: spec}``, which have the same solves: the entities *names* of a case,
+    each in every spec, are ``<name>_<case>`` (:func:`tests.db_utils.named_apart`), all others are shared."""
+    first = next(iter(specs.values()))
+    out = {**first, "entities": [], "entity_alternatives": [], "parameter_values": []}
+    for case, spec in specs.items():
+        count = len(spec["entities"])
+        entities, values = named_apart(f"_{case}", spec["entities"] + spec["entity_alternatives"], spec["parameter_values"],
+                                       names=names)
+        for section, rows in (("entities", entities[:count]), ("entity_alternatives", entities[count:]),
+                              ("parameter_values", values)):
+            out[section] += [row for row in rows if row not in out[section]]
+    return out
 
 
 def lp_differences(case: list, twin: list, rtol: float = 1e-12) -> dict[str, list[str]]:
@@ -261,25 +256,25 @@ def model_b(mode: str, *, fan_periods: tuple[str, ...] = ("p1", "p2"), look_ahea
     profile = pmap(branch_series)
     pv = spec["parameter_values"]
     pv += [
-        ["unit", "gen", "existing", pack(200.0, "float"), "init"],
-        ["unit", "wind", "efficiency", pack(1.0, "float"), "init"],
-        ["unit", "wind", "existing", pack(100.0, "float"), "init"],
-        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
-        ["profile", "wp", "profile", pack(profile, "map"), "init"],
-        ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
+        ["unit", "gen", "existing", b64(200.0, "float"), "init"],
+        ["unit", "wind", "efficiency", b64(1.0, "float"), "init"],
+        ["unit", "wind", "existing", b64(100.0, "float"), "init"],
+        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
+        ["profile", "wp", "profile", b64(profile, "map"), "init"],
+        ["group", "sg", "include_stochastics", b64("yes", "str"), "init"],
     ]
     realized = {row_of[p]: [p] for p in PERIODS}
     invest = {first: list(PERIODS), second: ["p2"]}
 
     def solve_values(solve: str, periods: list[str], fan, values: dict) -> list:
-        out = [["solve", solve, "solve_mode", pack("single_solve", "str"), "init"],
-               ["solve", solve, "period_timeset", pack(pmap([(p, PERIODS[p]) for p in periods]), "map"), "init"],
+        out = [["solve", solve, "solve_mode", b64("single_solve", "str"), "init"],
+               ["solve", solve, "period_timeset", b64(pmap([(p, PERIODS[p]) for p in periods]), "map"), "init"],
                ["solve", solve, "years_represented",
-                pack(pmap([(p, 1.0) for p in PERIODS], index_name="period"), "map"), "init"]]
+                b64(pmap([(p, 1.0) for p in PERIODS], index_name="period"), "map"), "init"]]
         if fan["data"]:
-            out.append(["solve", solve, "stochastic_branches", pack(fan, "map"), "init"])
+            out.append(["solve", solve, "stochastic_branches", b64(fan, "map"), "init"])
             # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
-            out.append(["solve", solve, "dispatch_realization_method", pack("within_solve", "str"), "init"])
+            out.append(["solve", solve, "dispatch_realization_method", b64("within_solve", "str"), "init"])
         out += [["solve", solve, par, value, "init"] for par, value in values.items()]
         return out + [["solve", solve, par, value, "init"] for par, value in (solve_rows or [])]
 
@@ -291,9 +286,9 @@ def model_b(mode: str, *, fan_periods: tuple[str, ...] = ("p1", "p2"), look_ahea
     else:
         for p in PERIODS:
             row = row_of[p]
-            values = {"realized_periods": array([p])}
+            values = {"realized_periods": b64([p])}
             if look_ahead:
-                values.update(invest_periods=array(invest[row]), realized_invest_periods=array([p]))
+                values.update(invest_periods=b64(invest[row]), realized_invest_periods=b64([p]))
             own = invest[row] if look_ahead else [p]
             fan = fans([q for q in fan_periods if q == p]) if look_ahead else fans(fan_periods)
             pv += solve_values(f"st_{row}", own, fan, values)
@@ -315,7 +310,7 @@ def rename_solve(data: dict, old: str, new: str) -> dict:
                 value["data"] = [new if s == old else s for s in value["data"]]
             elif value == old:
                 value = new
-            row[3] = [base64.b64encode(json.dumps(value).encode()).decode("ascii"), row[3][1]]
+            row[3] = b64(value, row[3][1])
     return data
 
 
@@ -338,35 +333,35 @@ def model_a_ladder(mode: str, ladder: dict[str, dict[str, list[str]]], *, lists:
     spec["entities"] = [e for e in spec["entities"] if e[0] != "solve"] + [["solve", s, None]
                                                                            for s in solves + list(contains or [])]
     pv = [r for r in spec["parameter_values"] if r[0] != "solve" and (r[0], r[2]) != ("model", "solves")]
-    pv.append(["model", "flextool", "solves", array(solves), "init"])
+    pv.append(["model", "flextool", "solves", b64(solves), "init"])
     pv += [["unit", "gen", par, value, "init"] for par, value in (unit_rows or [])]
     yk = {} if years_index is None else {"index_name": years_index}
 
     def rows(solve: str, periods: list[str], values: dict) -> list:
-        out = [["solve", solve, "solve_mode", pack("single_solve", "str"), "init"],
-               ["solve", solve, "period_timeset", pack(pmap([(p, PERIODS[p]) for p in periods]), "map"), "init"],
-               ["solve", solve, "years_represented", pack(pmap([(p, 5.0) for p in periods], **yk), "map"),
+        out = [["solve", solve, "solve_mode", b64("single_solve", "str"), "init"],
+               ["solve", solve, "period_timeset", b64(pmap([(p, PERIODS[p]) for p in periods]), "map"), "init"],
+               ["solve", solve, "years_represented", b64(pmap([(p, 5.0) for p in periods], **yk), "map"),
                 "init"]]
         if contains:
-            out.append(["solve", solve, "contains_solves", array(contains), "init"])
+            out.append(["solve", solve, "contains_solves", b64(contains), "init"])
         return out + [["solve", solve, par, value, "init"] for par, value in values.items()]
 
     for solve in contains or []:
-        pv += [["solve", solve, "solve_mode", pack("single_solve", "str"), "init"],
-               ["solve", solve, "period_timeset", pack(pmap(list(PERIODS.items())), "map"), "init"],
-               ["solve", solve, "realized_periods", array(list(PERIODS)), "init"],
-               ["solve", solve, "years_represented", pack(pmap([(p, 5.0) for p in PERIODS], **yk), "map"),
+        pv += [["solve", solve, "solve_mode", b64("single_solve", "str"), "init"],
+               ["solve", solve, "period_timeset", b64(pmap(list(PERIODS.items())), "map"), "init"],
+               ["solve", solve, "realized_periods", b64(list(PERIODS)), "init"],
+               ["solve", solve, "years_represented", b64(pmap([(p, 5.0) for p in PERIODS], **yk), "map"),
                 "init"]]
     if mode == "split":
         ok = {} if outer_index is None else {"index_name": outer_index, "inner_index": "period"}
         values = {par: two_d(entries, **ok) for par, entries in ladder.items()}
-        values.update({par: array(periods) for par, periods in lists.items()})
+        values.update({par: b64(periods) for par, periods in lists.items()})
         pv += rows("inv", list(PERIODS), values)
     else:
         for outer in outers:
             own = list(dict.fromkeys(p for entries in ladder.values() for p in entries.get(outer, [])))
-            values = {par: array(entries[outer]) for par, entries in ladder.items() if entries.get(outer)}
-            values.update({par: array([p for p in periods if p in own]) for par, periods in lists.items()
+            values = {par: b64(entries[outer]) for par, entries in ladder.items() if entries.get(outer)}
+            values.update({par: b64([p for p in periods if p in own]) for par, periods in lists.items()
                            if any(p in own for p in periods)})
             pv += rows(f"inv_{outer}", [p for p in PERIODS if p in own], values)
     spec["parameter_values"] = pv

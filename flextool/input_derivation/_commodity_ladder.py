@@ -7,11 +7,13 @@ Two ladder writers:
 
 Both emit one canonical frame to the :class:`FlexDataProvider`:
 
-* ``input/commodity_ladder_cumulative``  ``(commodity, tier, price, quantity)``
+* ``input/commodity_ladder_cumulative``  ``(commodity, period, tier, price, quantity)``
 * ``input/commodity_ladder_annual``      ``(commodity, period, tier, price, quantity)``
 
-The annual derivation auto-detects 2d vs 3d Spine maps and expands 2d
-maps across the model period list (sourced from the Provider's
+Both ladders take a 2d Spine map (``tier -> {price, quantity}``) or a 3d one (``period -> tier -> {price,
+quantity}``), told apart by their depth.  The period of a 2d cumulative ladder is null: its quantity is one total over
+the periods of the run, which only the run knows.  The annual derivation expands a 2d
+map across the model period list (sourced from the Provider's
 ``input/periods_available`` key — populated by the
 ``_PARAMETER_SPECS`` loop — with DB fallbacks for setups that supply
 periods only through ``solve.period_timeset``).
@@ -25,7 +27,7 @@ import logging
 
 import polars as pl
 
-from flextool import run_warnings
+from flextool.engine.input._solve_state import FlexToolConfigError
 
 
 # ---------------------------------------------------------------------------
@@ -70,16 +72,48 @@ def _quantity_sentinel(quantity: str) -> str:
     return quantity
 
 
-def _iter_flat_ladder_rows(api, value, commodity: str,
-                            logger: logging.Logger) -> list[list]:
-    """Flatten a Spine map ladder value.  Returns the raw list-of-lists
-    from ``convert_map_to_table`` or an empty list on failure.
-    """
+#: How a price ladder is given (the end of the error of a ladder that cannot be read).
+_LADDER_SHAPE = "Give the ladder as a map tier → {price, quantity} or period → tier → {price, quantity}."
+
+
+def _unreadable_ladder(commodity: str, what: str) -> FlexToolConfigError:
+    """The error of a price ladder that cannot be read as written."""
+    return FlexToolConfigError(f"The price ladder of commodity '{commodity}' cannot be read: {what}.  {_LADDER_SHAPE}")
+
+
+def _ladder_tiers(api, pv, parameter: str) -> "dict[tuple[str | None, str], dict[str, str]]":
+    """``{(period, tier): {"price" | "quantity": value}}`` of the ladder value *pv*, the periods in the order of the
+    map and the tiers of each sorted; the period is None for a ladder without a period level.  An empty map, the whole ladder's or one inside it, holds no
+    tier.  A value that is no ladder map stops the run."""
+    commodity = pv["entity_byname"][0]
+    if pv["type"] != "map":
+        raise _unreadable_ladder(commodity, f"{parameter} is a {pv['type']}, not a nested map")
     try:
-        return api.convert_map_to_table(value)
+        flat = api.convert_map_to_table(pv["parsed_value"])
     except Exception as exc:
-        run_warnings.warn("W-0400", commodity, details={commodity: f"cannot be flattened: {exc}"})
-        return []
+        raise _unreadable_ladder(commodity, f"{parameter} cannot be flattened ({exc})") from exc
+    if not flat:
+        return {}
+    # The row length is the depth: [tier, facet, value] (2d) or [period, tier, facet, value] (3d).
+    length = max(len(row) for row in flat)
+    if length < 3:
+        raise _unreadable_ladder(commodity, f"{parameter} is a {length - 1}-level map")
+    tiers: dict[tuple[str | None, str], dict[str, str]] = {}
+    for row in flat:
+        if len(row) == length:
+            period, tier, facet = (None, *row[:2]) if length == 3 else row[:3]
+            tiers.setdefault((None if period is None else str(period), str(tier)), {})[str(facet)] = str(row[-1])
+    _notice_relabelled_tiers(commodity, {tier for _period, tier in tiers})
+    rank = {period: k for k, period in enumerate(dict.fromkeys(period for period, _tier in tiers))}
+    return dict(sorted(tiers.items(), key=lambda kv: (rank[kv[0][0]], _tier_sort_key(kv[0][1]))))
+
+
+def _put_ladder(provider, key: str, rows: "list[tuple[str, str | None, str, dict[str, str]]]") -> None:
+    """The Provider frame *key* ``(commodity, period, tier, price, quantity)``, all Utf8, of *rows* ``(commodity,
+    period, tier, facets)``: a tier without a quantity is unlimited."""
+    provider.put(key, pl.DataFrame(
+        [(c, d, i, facets.get("price"), _quantity_sentinel(facets.get("quantity", "inf"))) for c, d, i, facets in rows],
+        schema=dict.fromkeys(("commodity", "period", "tier", "price", "quantity"), pl.Utf8), orient="row"))
 
 
 def _collect_periods(backend, provider, api) -> tuple[list[str], bool]:
@@ -180,67 +214,20 @@ def _collect_periods(backend, provider, api) -> tuple[list[str], bool]:
 def derive_commodity_ladder_cumulative(
     backend, provider, logger: logging.Logger,
 ) -> None:
-    """Run the cumulative-ladder derivation.
-
-    Emits the Provider frame ``input/commodity_ladder_cumulative`` with
-    columns ``(commodity, tier, price, quantity)`` — one row per
-    (commodity, tier).
-
-    Only the ``commodity.price_ladder_cumulative`` parameter is
-    consulted (always a 2d map: ``Map(tier -> {price, quantity})`` —
-    2d in Spine's counting because ``{price, quantity}`` is a second
-    index layer).  The ``price_method`` filter happens mod-side via
-    the ``commodity_with_ladder_cumulative`` set.
+    """Run the cumulative-ladder derivation: ``commodity.price_ladder_cumulative`` as the Provider frame
+    ``input/commodity_ladder_cumulative`` ``(commodity, period, tier, price, quantity)``, the period null for a ladder
+    without a period level.  The ``price_method`` filter happens through the ``commodity_with_ladder_cumulative``
+    set.
     """
-    api = backend.api
-    rows: list[tuple[str, str, str | None, str]] = []
-
+    rows = []
     for pv in backend.find_parameter_values(
         entity_class_name="commodity",
         parameter_definition_name="price_ladder_cumulative",
     ):
-        if pv["type"] is None:
-            continue
-        if pv["type"] != "map":
-            run_warnings.warn("W-0400", pv["entity_byname"][0], details={
-                pv["entity_byname"][0]: f"price_ladder_cumulative has type {pv['type']} (expected a nested map)"})
-            continue
-        commodity = pv["entity_byname"][0]
-        flat = _iter_flat_ladder_rows(api, pv["parsed_value"], commodity, logger)
-        per_tier: dict[str, dict[str, str]] = {}
-        for entry in flat:
-            # Expected layout: [tier_idx, facet, value] (length 3).
-            if len(entry) < 3:
-                continue
-            tier_str = str(entry[0])
-            facet = str(entry[1])
-            val = entry[-1]
-            per_tier.setdefault(tier_str, {})[facet] = str(val)
-
-        _notice_relabelled_tiers(commodity, per_tier)
-        for tier_str in sorted(per_tier.keys(), key=_tier_sort_key):
-            facets = per_tier[tier_str]
-            quantity = _quantity_sentinel(facets.get("quantity", "inf"))
-            rows.append((commodity, tier_str, facets.get("price"), quantity))
-
-    # All-Utf8 frame to match the legacy CSV's textual schema (consumers
-    # read these through the writer-port ``_read_csv`` helper which
-    # expects string columns).
-    frame = pl.DataFrame(
-        {
-            "commodity": [r[0] for r in rows],
-            "tier": [r[1] for r in rows],
-            "price": [r[2] for r in rows],
-            "quantity": [r[3] for r in rows],
-        },
-        schema={
-            "commodity": pl.Utf8,
-            "tier": pl.Utf8,
-            "price": pl.Utf8,
-            "quantity": pl.Utf8,
-        },
-    )
-    provider.put("input/commodity_ladder_cumulative", frame)
+        if pv["type"] is not None:
+            rows += [(pv["entity_byname"][0], period, tier, facets) for (period, tier), facets
+                     in _ladder_tiers(backend.api, pv, "price_ladder_cumulative").items()]
+    _put_ladder(provider, "input/commodity_ladder_cumulative", rows)
 
 
 # ---------------------------------------------------------------------------
@@ -264,8 +251,7 @@ def derive_commodity_ladder_annual(
     * 3d form (Spine 3d_map): ``Map(period -> Map(tier -> {price,
       quantity}))`` — per-period rows are kept as-is.
     """
-    api = backend.api
-    rows: list[tuple[str, str, str, str | None, str]] = []
+    rows = []
     periods_cache: list[str] | None = None
     periods_from_solves = False
 
@@ -275,96 +261,26 @@ def derive_commodity_ladder_annual(
     ):
         if pv["type"] is None:
             continue
-        if pv["type"] != "map":
-            run_warnings.warn("W-0400", pv["entity_byname"][0], details={
-                pv["entity_byname"][0]: f"price_ladder_annual has type {pv['type']} (expected a nested map)"})
-            continue
         commodity = pv["entity_byname"][0]
-        flat = _iter_flat_ladder_rows(api, pv["parsed_value"], commodity, logger)
-        if not flat:
+        tiers = _ladder_tiers(backend.api, pv, "price_ladder_annual")
+        if any(period is not None for period, _tier in tiers):
+            rows += [(commodity, period, tier, facets) for (period, tier), facets in tiers.items()]
             continue
-
-        # Depth detection via the flat table row length.  Spine's Map
-        # dimension count matches the flat row length: 2d_map yields
-        # length-3 rows, 3d_map yields length-4 rows.
-        #   2d_map: [tier, facet, value]                      → len 3
-        #   3d_map: [period, tier, facet, value]              → len 4
-        max_len = max((len(row) for row in flat), default=0)
-        if max_len == 3:
-            # 2d_map → expand across all model periods.
-            per_tier: dict[str, dict[str, str]] = {}
-            for entry in flat:
-                if len(entry) < 3:
-                    continue
-                tier_str = str(entry[0])
-                facet = str(entry[1])
-                val = entry[-1]
-                per_tier.setdefault(tier_str, {})[facet] = str(val)
-            _notice_relabelled_tiers(commodity, per_tier)
-            if periods_cache is None:
-                periods_cache, periods_from_solves = _collect_periods(backend, provider, api)
-            if periods_from_solves:
-                # Before, these periods were not found and the ladder was skipped.
-                from flextool.engine import _behaviour_changes
-                _behaviour_changes.notice("price_ladder_periods_from_solve_periods", "commodities", [commodity])
-            if not periods_cache:
-                run_warnings.warn("W-0400", commodity, details={
-                    commodity: "price_ladder_annual is a 2-level map but the model has no periods to spread it over"})
-                continue
-            for period in periods_cache:
-                for tier_str in sorted(per_tier.keys(), key=_tier_sort_key):
-                    facets = per_tier[tier_str]
-                    quantity = _quantity_sentinel(facets.get("quantity", "inf"))
-                    rows.append((commodity, period, tier_str, facets.get("price"), quantity))
-        elif max_len >= 4:
-            # 3d_map → per-period.  Flat row layout [period, tier,
-            # facet, value] — Spine nests Map(period -> Map(tier ->
-            # {price, quantity})).
-            per_period_tier: dict[tuple[str, str], dict[str, str]] = {}
-            for entry in flat:
-                if len(entry) < 4:
-                    continue
-                period = str(entry[0])
-                tier_str = str(entry[1])
-                facet = str(entry[2])
-                val = entry[-1]
-                per_period_tier.setdefault(
-                    (period, tier_str), {}
-                )[facet] = str(val)
-
-            _notice_relabelled_tiers(commodity, {t for _p, t in per_period_tier})
-
-            def _sort_key(k: tuple[str, str]) -> tuple:
-                return (k[0], _tier_sort_key(k[1]))
-
-            for (period, tier_str) in sorted(
-                per_period_tier.keys(), key=_sort_key,
-            ):
-                facets = per_period_tier[(period, tier_str)]
-                quantity = _quantity_sentinel(facets.get("quantity", "inf"))
-                rows.append((commodity, period, tier_str, facets.get("price"), quantity))
-        else:
-            run_warnings.warn("W-0400", commodity, details={
-                commodity: f"price_ladder_annual has an unexpected shape (max row length {max_len})"})
+        if not tiers:
             continue
-
-    frame = pl.DataFrame(
-        {
-            "commodity": [r[0] for r in rows],
-            "period": [r[1] for r in rows],
-            "tier": [r[2] for r in rows],
-            "price": [r[3] for r in rows],
-            "quantity": [r[4] for r in rows],
-        },
-        schema={
-            "commodity": pl.Utf8,
-            "period": pl.Utf8,
-            "tier": pl.Utf8,
-            "price": pl.Utf8,
-            "quantity": pl.Utf8,
-        },
-    )
-    provider.put("input/commodity_ladder_annual", frame)
+        # The same ladder in every period of the model.
+        if periods_cache is None:
+            periods_cache, periods_from_solves = _collect_periods(backend, provider, backend.api)
+        if periods_from_solves:
+            # Before, these periods were not found and the ladder was skipped.
+            from flextool.engine import _behaviour_changes
+            _behaviour_changes.notice("price_ladder_periods_from_solve_periods", "commodities", [commodity])
+        if not periods_cache:
+            raise _unreadable_ladder(commodity, "price_ladder_annual is a 2-level map but the model has no "
+                                                "periods to spread it over")
+        rows += [(commodity, period, tier, facets) for period in periods_cache
+                 for (_none, tier), facets in tiers.items()]
+    _put_ladder(provider, "input/commodity_ladder_annual", rows)
 
 
 __all__ = [

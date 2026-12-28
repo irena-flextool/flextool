@@ -14,11 +14,11 @@ e_boiler and dr_increase_demand fail (ratio 1).  Coal provides both.  Built from
 """
 from __future__ import annotations
 
-import collections
 
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import coef, row_terms
 from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, build, solve, unitsize, utf8
 
 pytestmark = pytest.mark.solver
@@ -56,27 +56,8 @@ def _reserves() -> tuple[list, list]:
     return ents, vals
 
 
-def _row_terms(pb, family: str) -> dict[str, dict[str, float]]:
-    """``{row: {column: coefficient}}`` of the canonical rows of ``family``."""
-    m = pb.canonicalise()
-    out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    rows = {i: nm for i, nm in enumerate(m.row_names) if nm.startswith(family + "[")}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            ri = m.row_idx[k]
-            if ri in rows:
-                out[rows[ri]][m.col_names[c]] = m.val[k]
-    return out
-
-
-def _coef(terms: dict[str, float], prefix: str) -> float:
-    hit = [v for c, v in terms.items() if c.startswith(prefix)]
-    assert len(hit) == 1, (prefix, terms)
-    return hit[0]
-
-
 def _balance(pb) -> dict[str, dict[str, float]]:
-    return {r.split(",", 1)[1]: t for r, t in _row_terms(pb, "nodeBalance_eq").items()
+    return {r.split(",", 1)[1]: t for r, t in row_terms(pb, "nodeBalance_eq").items()
             if r.startswith("nodeBalance_eq[west,")}
 
 
@@ -93,17 +74,17 @@ def test_dynamic_requirement_counts_input_drawn(eff) -> None:
     pb = build(eff.flex_data)
     us = unitsize(eff, EB)
     bal = _balance(pb)
-    dyn = _row_terms(pb, "reserveBalance_dynamic_eq")
-    n1 = {r: t for r, t in _row_terms(pb, "reserveBalance_down_n_1_eq").items() if f",{EB}," in r}
+    dyn = row_terms(pb, "reserveBalance_dynamic_eq")
+    n1 = {r: t for r, t in row_terms(pb, "reserveBalance_down_n_1_eq").items() if f",{EB}," in r}
     assert dyn and n1
     for row, terms in dyn.items():
         dt = row.split(",", 3)[3]
-        expected = _coef(bal[dt], f"v_flow[{EB},west,heat,")
+        expected = coef(bal[dt], f"v_flow[{EB},west,heat,")
         assert expected == pytest.approx(-us * 2.0)
-        assert _coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(expected, rel=1e-12), row
+        assert coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(expected, rel=1e-12), row
     for row, terms in n1.items():
         dt = row.split(",", 4)[4]
-        assert _coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(_coef(bal[dt], f"v_flow[{EB},west,heat,"),
+        assert coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(coef(bal[dt], f"v_flow[{EB},west,heat,"),
                                                                          rel=1e-12), row
 
 
@@ -111,11 +92,11 @@ def test_sink_side_flows_unchanged(eff) -> None:
     """Guard: a flow into the node (wind's output) still counts at unitsize × ratio; dr_increase_demand's
     consumption (no efficiency) at unitsize × ratio."""
     pb = build(eff.flex_data)
-    for row, terms in _row_terms(pb, "reserveBalance_dynamic_eq").items():
-        assert _coef(terms, f"v_flow[{WIND},{WIND},west,") == pytest.approx(-unitsize(eff, WIND) * 0.5), row
-    for row, terms in _row_terms(pb, "reserveBalance_down_n_1_eq").items():
+    for row, terms in row_terms(pb, "reserveBalance_dynamic_eq").items():
+        assert coef(terms, f"v_flow[{WIND},{WIND},west,") == pytest.approx(-unitsize(eff, WIND) * 0.5), row
+    for row, terms in row_terms(pb, "reserveBalance_down_n_1_eq").items():
         if f",{DR}," in row:
-            assert _coef(terms, f"v_flow[{DR},west,{DR},") == pytest.approx(-unitsize(eff, DR)), row
+            assert coef(terms, f"v_flow[{DR},west,{DR},") == pytest.approx(-unitsize(eff, DR)), row
 
 
 def test_scale_uses_full_load_input(eff) -> None:
@@ -145,21 +126,21 @@ def test_section_counts_in_requirement(tmp_path_factory) -> None:
                      ["unit", EB, "startup_method", b64("linear", "str")]])
     pb = build(step.flex_data)
     bal = _balance(pb)
-    rows = list(_row_terms(pb, "reserveBalance_dynamic_eq").items())
-    rows += [(r, t) for r, t in _row_terms(pb, "reserveBalance_down_n_1_eq").items() if f",{EB}," in r]
+    rows = list(row_terms(pb, "reserveBalance_dynamic_eq").items())
+    rows += [(r, t) for r, t in row_terms(pb, "reserveBalance_down_n_1_eq").items() if f",{EB}," in r]
     assert rows
     for row, terms in rows:
         dt = ",".join(row.rstrip("]").split(",")[-2:]) + "]"
-        sec = _coef(bal[dt], f"v_online_linear[{EB},")
+        sec = coef(bal[dt], f"v_online_linear[{EB},")
         assert sec < 0.0
-        assert _coef(terms, f"v_online_linear[{EB},") == pytest.approx(sec, rel=1e-12), row
-        assert _coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(_coef(bal[dt], f"v_flow[{EB},west,heat,"),
+        assert coef(terms, f"v_online_linear[{EB},") == pytest.approx(sec, rel=1e-12), row
+        assert coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(coef(bal[dt], f"v_flow[{EB},west,heat,"),
                                                                          rel=1e-12), row
     from flextool.engine.model._reserve import reserve_shortfall_scale
 
     us = unitsize(step, EB)
-    full = -(_coef(next(iter(bal.values())), f"v_flow[{EB},west,heat,"))
-    full += -(_coef(next(iter(bal.values())), f"v_online_linear[{EB},"))
+    full = -(coef(next(iter(bal.values())), f"v_flow[{EB},west,heat,"))
+    full += -(coef(next(iter(bal.values())), f"v_online_linear[{EB},"))
     sc = utf8(reserve_shortfall_scale(step.flex_data).frame)
     n1d = sc.filter(pl.col("r") == "n1d")["value"]
     assert full == pytest.approx(us / 0.5, rel=1e-12)  # the section is part of the 1/efficiency full-load input
@@ -185,12 +166,12 @@ def test_input_drawn_in_rolls(tmp_path_factory) -> None:
         fd = step.flex_data
         pb = build(fd)
         expected = -unitsize(step, EB) / 0.5
-        dyn = _row_terms(pb, "reserveBalance_dynamic_eq")
-        n1 = {r: t for r, t in _row_terms(pb, "reserveBalance_down_n_1_eq").items() if f",{EB}," in r}
+        dyn = row_terms(pb, "reserveBalance_dynamic_eq")
+        n1 = {r: t for r, t in row_terms(pb, "reserveBalance_down_n_1_eq").items() if f",{EB}," in r}
         assert len(dyn) == len(n1) == fd.dt.height, name
         for rows in (dyn, n1):
             for row, terms in rows.items():
-                assert _coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(expected, rel=1e-12), (name, row)
+                assert coef(terms, f"v_flow[{EB},west,heat,") == pytest.approx(expected, rel=1e-12), (name, row)
         sc = utf8(reserve_shortfall_scale(fd).frame)
         assert sc.filter(pl.col("r") == "dyn")["value"].to_list() == pytest.approx([700.0] * fd.dt.height), name
         assert sc.filter(pl.col("r") == "n1d")["value"].to_list() == pytest.approx([200.0] * fd.dt.height), name

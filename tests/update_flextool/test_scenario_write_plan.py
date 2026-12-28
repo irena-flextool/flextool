@@ -1,14 +1,21 @@
-"""The per-scenario planner and the floor alternative of ``db_migration.common`` (the steps whose old meaning came
-from the scenario ranking use them).  Scenarios list their alternatives lowest rank first; the highest-ranked
-alternative with a row wins.  Expected values by hand from that rule."""
+"""The per-scenario planner, the floor alternative and the default of a renamed list member of ``db_migration.common``,
+and the ``Base`` of step 56 (the steps whose old meaning came from the scenario ranking use them).  Scenarios list their
+alternatives lowest rank first; the highest-ranked alternative with a row wins.  Expected values by hand from that
+rule."""
 from __future__ import annotations
+
+import pytest
+from spinedb_api import to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration.v26_v43 import _v36_one_overrides, _v38_node_type_plan
 from flextool.update_flextool.db_migration.v50_v55 import _v50_stepduration_plan
+from flextool.update_flextool.db_migration.v56_methods import _v56_ensure_base
 from flextool.update_flextool.db_migration.v56_renames import _v56_solver_arguments_plan
 from flextool.update_flextool.db_migration.v88_separate_dispatch import plan_design_modes
 from flextool.update_flextool.db_migration.common import (
+    _attach_list_defaults,
+    _detach_list_defaults,
     add_floor_alternative,
     plan_scenario_writes,
     scenario_alternatives,
@@ -67,6 +74,52 @@ def test_the_floor_goes_below_every_scenario_once(tmp_path) -> None:
         add_floor_alternative(db, "floor2", "lower still", empty_scenarios=True)
         assert scenario_alternatives(db) == {"S1": ["floor2", "floor", "a", "b"], "S2": ["floor2", "floor", "b"],
                                              "S3": ["floor2"]}
+
+
+@pytest.mark.parametrize("base_there", [True, False], ids=["empty Base in no scenario", "no Base"])
+def test_step_56_puts_base_below_every_scenario(tmp_path, base_there) -> None:
+    # S1 ranks a 1, b 2: Base at 0.  S2 has no alternative: Base alone, at 1.  A new database has an empty Base.
+    with open_database_mapping(f"sqlite:///{(tmp_path / 'base.sqlite').as_posix()}", create=True) as db:
+        assert db.get_item("alternative", name="Base")
+        if not base_there:
+            db.remove_items("alternative", db.get_item("alternative", name="Base")["id"])
+        for scenario in ("S1", "S2"):
+            db.add_scenario(name=scenario)
+        for alternative, rank in (("a", 1), ("b", 2)):
+            db.add_alternative(name=alternative)
+            db.add_scenario_alternative(scenario_name="S1", alternative_name=alternative, rank=rank)
+        _v56_ensure_base(db)
+        _v56_ensure_base(db)
+        assert {(sa["scenario_name"], sa["alternative_name"]): sa["rank"] for sa in
+                db.get_items("scenario_alternative")} == {("S1", "Base"): 0, ("S1", "a"): 1, ("S1", "b"): 2,
+                                                          ("S2", "Base"): 1}
+
+
+def test_a_default_follows_its_renamed_list_member(tmp_path) -> None:
+    # Two definitions on the list: the default "old" becomes "new", the default "kept" stays; a later update of the
+    # first definition goes through (it failed while the default named the old member).
+    with open_database_mapping(f"sqlite:///{(tmp_path / 'list.sqlite').as_posix()}", create=True) as db:
+        db.add_entity_class(name="node")
+        db.add_parameter_value_list(name="methods")
+        for index, member in enumerate(("old", "kept")):
+            value, typ = to_database(member)
+            db.add_list_value(parameter_value_list_name="methods", value=value, type=typ, index=index)
+        for name, default in (("p", "old"), ("q", "kept")):
+            value, typ = to_database(default)
+            db.add_parameter_definition(entity_class_name="node", name=name, parameter_value_list_name="methods",
+                                        default_value=value, default_type=typ)
+        db.commit_session("a list with two defaults")
+        pending = _detach_list_defaults(db, "methods", {"old": "new"})
+        value, typ = to_database("new")
+        [member] = [m for m in db.get_items("list_value") if m["parsed_value"] == "old"]
+        db.update_list_value(id=member["id"], value=value, type=typ)
+        _attach_list_defaults(db, pending)
+        definition = db.get_item("parameter_definition", entity_class_name="node", name="p")
+        db.update_parameter_definition(id=definition["id"], description="updated later")
+        db.commit_session("renamed")
+    with open_database_mapping(f"sqlite:///{(tmp_path / 'list.sqlite').as_posix()}") as db:
+        assert {d["name"]: (d["parsed_value"], d["description"]) for d in db.get_items("parameter_definition")} == {
+            "p": ("new", "updated later"), "q": ("kept", None)}
 
 
 def test_v36_an_explicit_one_counts_where_it_is_above_another_value() -> None:

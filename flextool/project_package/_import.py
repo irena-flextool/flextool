@@ -29,6 +29,7 @@ from flextool.project_package._common import (
 from flextool.project_package._solver_config import (
     effective_solver_config_files,
     held_file_line,
+    shown_path,
     settle_shipped_solver_config,
     solver_config_activation_hint,
 )
@@ -293,7 +294,7 @@ def _short_diff(mine: Path, shipped: Path, limit: int = 40) -> list[str]:
 
 def describe_import(report: ImportReport) -> list[str]:
     """Lines that tell the user what an import did (for the CLI and the GUI)."""
-    lines = [f"Imported project '{report.name}' to {report.project_path}."]
+    lines = [f"Imported project '{report.name}' to {shown_path(report.project_path)}."]
     if report.manifest.results:
         lines.append("Result runs: " + ", ".join(report.manifest.results))
     lines.extend(report.warnings)

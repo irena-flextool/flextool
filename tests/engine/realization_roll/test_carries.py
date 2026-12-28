@@ -19,11 +19,12 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine.realization_roll import test_split_roll_lp as sr
 from tests.engine.realization_roll import test_trunk_sites as ts
 
-pack, pmap = scm.pack, scm.pmap
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
 STEPS = ("t01", "t02", "t03")
 FACTOR = 8760 / 3
@@ -48,7 +49,7 @@ def _spec(*, entities=(), active=(), values=(), coal_cost: float = 10.0) -> dict
 _COAL_FUEL = ([["node", "coal_n", None], ["commodity", "coal", None], ["commodity__node", ["coal", "coal_n"], None],
                ["unit__inputNode", ["coal_u", "coal_n"], None]],
               [("node", "coal_n")],
-              [["node", "coal_n", "node_type", pack("commodity", "str"), "init"]])
+              [["node", "coal_n", "node_type", b64("commodity", "str"), "init"]])
 
 
 def _jump_coal(step) -> float:
@@ -60,17 +61,17 @@ def _jump_coal(step) -> float:
 
 
 def test_co2_carry_is_the_jumps_emissions(tmp_path, monkeypatch):
-    """T-c1: ``co2_max_period`` 5840 t/a on group ``co2g`` (coal 1 t/MWh, price 0): the module docstring's budget.
+    """T-c1: ``co2_max_annual`` 5840 t/a on group ``co2g`` (coal 1 t/MWh, price 0): the module docstring's budget.
     The carry read by roll k+1 (``p_co2_cum_realized_tonnes``) = the tonnes of the jumps so far, from v_flow x
     content x step duration over the ``p1`` cells: 1 t after R_0, 2 t after R_1."""
     entities, active, values = _COAL_FUEL
     spec = _spec(entities=[*entities, ["group", "co2g", None], ["group__node", ["co2g", "coal_n"], None]],
                  active=active,
-                 values=[*values, ["commodity", "coal", "co2_content", pack(1.0, "float"), "init"],
-                         ["commodity", "coal", "price", pack(0.0, "float"), "init"],
-                         ["group", "co2g", "co2_method", pack("period", "str"), "init"],
-                         ["group", "co2g", "co2_max_period",
-                          pack(pmap([("p1", 5840.0)], index_name="period"), "map"), "init"]])
+                 values=[*values, ["commodity", "coal", "co2_content", b64(1.0, "float"), "init"],
+                         ["commodity", "coal", "price", b64(0.0, "float"), "init"],
+                         ["group", "co2g", "co2_method", b64("annual", "str"), "init"],
+                         ["group", "co2g", "co2_max_annual",
+                          b64(pmap([("p1", 5840.0)], index_name="period"), "map"), "init"]])
     built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
     assert len(built) == 3
     rolls = list(steps.values())
@@ -93,8 +94,8 @@ def test_ladder_carry_is_the_jumps_purchases(tmp_path, monkeypatch):
              "data": [["1", {**tier, "data": [["price", 10.0], ["quantity", 5840.0]]}],
                       ["2", {**tier, "data": [["price", 30.0], ["quantity", float("inf")]]}]]}
     spec = _spec(entities=entities, active=active, coal_cost=0.0,
-                 values=[*values, ["commodity", "coal", "price_method", pack("price_ladder_annual", "str"), "init"],
-                         ["commodity", "coal", "price_ladder_annual", pack(tiers, "map"), "init"]])
+                 values=[*values, ["commodity", "coal", "price_method", b64("price_ladder_annual", "str"), "init"],
+                         ["commodity", "coal", "price_ladder_annual", b64(tiers, "map"), "init"]])
     built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
     assert len(built) == 3
     carried = [ts._values(d, "p_ladder_cum_realized_mwh", "c", "i", "d") for d in datas[1:]]
@@ -110,7 +111,7 @@ def test_flow_group_carry_is_the_jumps_flow(tmp_path, monkeypatch):
     R_1: 0.5 x 3 - 1 = 0.5: x_1 = 0.5, a_1 = 0: 5 + 15 + 15 = 35 -> 102 200; carried 1.5.
     R_2 (t03): 0.5 x 3 - 1.5 = 0 left, gas: 30 -> 87 600."""
     spec = _spec(entities=[["flowGroup", "fg", None], ["flowGroup__unit__node", ["fg", "coal_u", "elec"], None]],
-                 values=[["flowGroup", "fg", "max_cumulative_flow", pack(0.5, "float"), "init"]])
+                 values=[["flowGroup", "fg", "max_cumulative_flow", b64(0.5, "float"), "init"]])
     built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
     assert len(built) == 3
     assert sr._objectives(steps) == pytest.approx([25.0 * FACTOR, 35.0 * FACTOR, 30.0 * FACTOR], rel=1e-9)

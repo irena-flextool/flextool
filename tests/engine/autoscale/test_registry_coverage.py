@@ -321,10 +321,10 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "process_constraint_greater_than_window_total",
     "storage_holding_advance", "storage_holding_advance_group", "storage_holding_delay",
     "storage_holding_delay_group", "storage_holding_baseline", "storage_holding_baseline_group",
-    # Per-path stochastic caps (#52, #58) — model/core/_co2.py ``_eq_co2_max_total`` and
+    # Per-path stochastic caps (#52, #58) — model/core/_co2.py ``_eq_co2_max_cumulative`` and
     # _commodity_ladder.py ``_eq_tier_cap_cumulative`` pass the constraint name as a variable
     # (legacy vs "_path"), so the literal grep above cannot see the "_path" shape.
-    "co2_max_total", "co2_max_total_path",
+    "co2_max_cumulative", "co2_max_cumulative_path", "co2_max_cumulative_realized", "co2_max_cumulative_realized_path",
     "ladder_tier_cap_cumulative_roll", "ladder_tier_cap_cumulative_roll_path",
     # Built-in storage ties — model/_storage_ties.py ``_tie`` takes the family name as an argument.
     "storageInvestTie", "storageDivestTie", "storageDivestBuiltTie", "storageExtendTie",
@@ -340,6 +340,12 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # A round_trip storage's net reserve within a profile — core/_profiles.py (and the coarse rows).
     "profile_flow_upper_limit_reserve", "profile_flow_lower_limit_reserve", "profile_flow_upper_limit_reserve_coarse",
     "profile_flow_lower_limit_reserve_coarse",
+    # ... within the profiles of both its flows.
+    "storage_profiles_reserve_up", "storage_profiles_reserve_down", "storage_profiles_reserve_up_coarse",
+    "storage_profiles_reserve_down_coarse",
+    # ... of a line within the online capacity of its other direction; of a unit within the profiles at its other end.
+    *(f"profile_flow_lower_limit_reserve_online_{kind}{c}" for kind in ("linear", "integer") for c in ("", "_coarse")),
+    *(f"unit_profiles_reserve_{change}{c}" for change in ("more", "less") for c in ("", "_coarse")),
     # Coarse online processes — the same add_cstr with the UC class suffix before "_coarse".
     *(f"{fam}_{kind}_coarse" for fam in ("maxFlow_online", "maxFlow_back_online", "maxOutputSum_online",
                                          "minFlow_minload", "minFlow_output_floor", "maxFlow_online_shutdown",

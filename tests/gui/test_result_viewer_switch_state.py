@@ -182,6 +182,7 @@ def test_a_scenario_switch_moves_an_unavailable_variant() -> None:
         _viewer_settings=types.SimpleNamespace(last_scenario=""),
         _mode=types.SimpleNamespace(get=lambda: "single"),
         _get_selected_scenarios=lambda: ["S2"],
+        _update_run_note=lambda _folders: None,
         _update_tree_availability=lambda: None,
         _plot_tree=_Tree(),
         _is_entry_disabled=lambda _iid: False,
@@ -223,7 +224,8 @@ def _result_folder(project: Path, folder: str, scenario: str) -> None:
 
 
 def _order_stub(project: Path, settings: ProjectSettings) -> types.SimpleNamespace:
-    stub = types.SimpleNamespace(_project_path=project, _settings=settings, saves=[], replots=[])
+    stub = types.SimpleNamespace(_project_path=project, _settings=settings, _shown_folders=set(), saves=[],
+                                 replots=[])
     for name in ("_scan_scenarios", "_folder_keys", "_key_folders", "_on_comp_tree_reordered"):
         setattr(stub, name, types.MethodType(getattr(ResultViewer, name), stub))
     stub._schedule_settings_save = lambda: stub.saves.append(1)

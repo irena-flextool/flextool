@@ -1,0 +1,100 @@
+name: Test shards
+
+# The test suite on one system and Python version, split into jobs.  tests.yml (pull request, merge), tests-nightly.yml,
+# tests-weekly.yml and tests-old-python.yml call it; which event runs what is in docs/dev/testing.md "What CI runs, and
+# when" and is checked by tests/test_ci_shape.py.
+#
+# Each job runs one module-atomic, time-balanced shard (`--shard K/N`, tests/_ci_shard.py; weights in
+# tests/ci_durations.json) with one xdist worker per LOGICAL core (`-n logical`): the public runners have 4 vCPUs = 2
+# SMT cores on Linux / Windows (16 GB) and 3 cores on macOS-15 arm64 (7 GB), and the addopts `-n auto` counts physical
+# cores only (2 workers).  peak_mem.py prints the runner's cores and the run's peak memory.  No `-x`: a failing shard
+# still reports every failure and full timings.
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: "Runner"
+        type: string
+        required: true
+      python:
+        description: "Python version"
+        type: string
+        required: true
+      shards:
+        description: "The shards to run, a JSON list 1..N: the number of jobs"
+        type: string
+        required: true
+      markers:
+        description: >-
+          pytest's -m expression.  It replaces the one of the addopts, so it names the opt-in groups (release_only,
+          axis_enums, commercial_shim) too
+        type: string
+        required: true
+      options:
+        description: "More pytest options, e.g. --platform-set (tests/conftest.py)"
+        type: string
+        default: ""
+      result_files:
+        description: >-
+          The runs that write their result files (tests/_support/result_files.py): `all`, or `where_read`, only those
+          whose test reads them
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+# The tests and every FlexTool run they start are single-threaded (polars and HiGHS): the xdist
+# workers already use every vCPU, so more threads per worker only oversubscribe the runner.
+# A calling workflow's `env` does not reach this one.
+env:
+  FLEXTOOL_THREADS: "1"
+  POLARS_MAX_THREADS: "1"
+
+jobs:
+  shard:
+    name: shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    runs-on: ${{ inputs.os }}
+    # About 2x the slowest shard seen (92 min, Windows): a native hang ends here, not at GitHub's 6 h default.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/constraints.txt
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev]" -c .github/constraints.txt
+
+      - name: Run tests
+        env:
+          # Fail loudly on autoscale-registry gaps instead of silently
+          # degrading to an un-scaled LP. The full suite is verified
+          # gap-free (see docs/dev/architecture.md "Numerical scaling →
+          # Layer 2").
+          FLEXTOOL_AUTOSCALE_STRICT: "1"
+          FLEXTOOL_TEST_RESULT_FILES: ${{ inputs.result_files }}
+          # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
+          FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
+        # The command-line -n overrides the addopts `-n auto`.
+        run: >-
+          python .github/scripts/peak_mem.py
+          pytest tests/ -v --tb=short -n logical --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+          -m "${{ inputs.markers }}" ${{ inputs.options }}
+
+      - name: Watchdog dumps
+        if: always()
+        uses: ./.github/actions/watchdog-dumps
+        with:
+          name: watchdog-${{ inputs.os }}-${{ inputs.python }}-shard${{ matrix.shard }}

@@ -16,9 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from spinedb_api import Array, Map, from_database
+from spinedb_api import Array, Map, from_database, to_database
 
-from db_utils import json_to_db
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
@@ -26,7 +25,8 @@ from flextool.process_inputs.write_self_describing_to_db import write_sheet_data
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import new_db
+
 FIXTURES = Path(__file__).parent / "fixtures"
 CANONICAL = package_data_path("schemas/canonical_databases")
 SOURCES = sorted(FIXTURES.glob("*.json")) + sorted(Path(CANONICAL).glob("*.json"))
@@ -66,7 +66,7 @@ def _dump(path: Path) -> dict[str, dict]:
 def template_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A database initialised from the master template, copied as the target of each import."""
     db = tmp_path_factory.mktemp("template") / "template.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(db))
+    new_db(db)
     return db
 
 
@@ -79,7 +79,7 @@ def template_entities(template_db: Path) -> dict:
 def _round_trip(source: Path, tmp_path: Path, template_db: Path) -> tuple[dict, dict]:
     src = tmp_path / "src.sqlite"
     if source.parent == FIXTURES:
-        json_to_db(source, src)
+        new_db(src, source)
     else:
         initialize_database(str(source), str(src))
     xlsx = tmp_path / "round_trip.xlsx"
@@ -147,11 +147,39 @@ def test_round_trip_keeps_orders_nulls_empties_and_descriptions(tmp_path: Path, 
     assert after["scenario_alternative"] == {("sc", "Base"): 1, ("sc", "alt2"): 2, ("sc", "clear"): 3}
 
 
+def test_a_cumulative_ladder_per_period_comes_back(tmp_path: Path, template_db: Path) -> None:
+    """period → tier → {price, quantity}; the last tier has no quantity in p2."""
+    ladder = Map(["p1", "p2"], [
+        Map(["a", "b"], [Map(["price", "quantity"], [10.0, 5.0]), Map(["price", "quantity"], [20.0, float("inf")])],
+            index_name="tier"),
+        Map(["a", "b"], [Map(["price", "quantity"], [11.0, 8.0]), Map(["price"], [21.0])], index_name="tier"),
+    ], index_name="period")
+    src, dst, xlsx = tmp_path / "src.sqlite", tmp_path / "dst.sqlite", tmp_path / "ladder.xlsx"
+    for path in (src, dst):
+        shutil.copyfile(template_db, path)
+    with open_database_mapping(f"sqlite:///{src.as_posix()}") as db:
+        value, kind = to_database(ladder)
+        db.add_alternative(name="ladder")
+        db.add_entity(entity_class_name="commodity", name="coal")
+        db.add_parameter_value(entity_class_name="commodity", entity_byname=("coal",), alternative_name="ladder",
+                               parameter_definition_name="price_ladder_cumulative", value=value, type=kind)
+        db.commit_session("a ladder per period")
+    export_to_excel(f"sqlite:///{src.as_posix()}", str(xlsx), include_advanced=True, verbose=False)
+    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
+    write_sheet_data_to_db(sheets, f"sqlite:///{dst.as_posix()}", purge_first=True, keep_entities=True)
+    key = ("commodity", ("coal",), "price_ladder_cumulative", "ladder")
+    tiers = [[(10.0, 5.0), (20.0, float("inf"))], [(11.0, 8.0), (21.0, None)]]
+    assert _dump(dst)["parameter_value"][key] == ("Map", tuple(
+        (period, ("Map", tuple((tier, ("Map", (("price", ("float", price)), ("quantity", (
+            "float" if quantity is not None else "NoneType", quantity)))))
+            for tier, (price, quantity) in zip("ab", rows)))) for period, rows in zip(("p1", "p2"), tiers)))
+
+
 def test_an_import_without_purging_sets_the_description_of_a_scenario_it_has(tmp_path: Path,
                                                                             template_db: Path) -> None:
     # The target already has the fixture's scenario sc, without a description; the workbook's description is set.
     src = tmp_path / "src.sqlite"
-    json_to_db(FIXTURES / "excel_round_trip_order.json", src)
+    new_db(src, FIXTURES / "excel_round_trip_order.json")
     xlsx = tmp_path / "round_trip.xlsx"
     export_to_excel(f"sqlite:///{src.as_posix()}", str(xlsx), include_advanced=True, verbose=False)
     dst = tmp_path / "dst.sqlite"

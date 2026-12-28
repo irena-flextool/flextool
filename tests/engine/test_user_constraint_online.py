@@ -38,6 +38,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import RunCache, b64, build, inactive, make_db, utf8
 
@@ -48,24 +49,6 @@ GE = "process_constraint_greater_than"
 UNITS = ("g1", "g2", "g3")
 
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
-def _map(data: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "constraint", "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _entities(units=UNITS, *, constraints=("c_online",), coarse: bool = False) -> list:
@@ -85,24 +68,24 @@ def _values(startup: dict[str, str | None], *, existing: float = 100.0, virtual_
     """The hand-built model; ``startup`` maps each unit to its startup_method (None: unset); ``constant`` gives
     ``c_online`` (Σ online ≥ constant, coefficient 1 on each unit), None leaves the constraint out."""
     vals = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
-            ["solve", SOLVE, "solver_mip_gap", _f(0.0)],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-100.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)]]
+            ["solve", SOLVE, "solver_mip_gap", b64(0.0)],
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-100.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)]]
     for u, method in startup.items():
-        vals += [["unit", u, "conversion_method", _s("min_load_efficiency")], ["unit", u, "efficiency", _f(0.5)],
-                 ["unit", u, "efficiency_at_min_load", _f(0.4)], ["unit", u, "min_load", _f(0.5)],
-                 ["unit", u, "existing", _f(existing)]]
+        vals += [["unit", u, "conversion_method", b64("min_load_efficiency")], ["unit", u, "efficiency", b64(0.5)],
+                 ["unit", u, "efficiency_at_min_load", b64(0.4)], ["unit", u, "min_load", b64(0.5)],
+                 ["unit", u, "existing", b64(existing)]]
         if virtual_unitsize is not None:
-            vals.append(["unit", u, "virtual_unitsize", _f(virtual_unitsize)])
+            vals.append(["unit", u, "virtual_unitsize", b64(virtual_unitsize)])
         if method is not None:
-            vals.append(["unit", u, "startup_method", _s(method)])
+            vals.append(["unit", u, "startup_method", b64(method)])
         if constant is not None:
-            vals.append(["unit", u, "constraint_online_coeff", _map({"c_online": 1.0})])
+            vals.append(["unit", u, "constraint_online_coeff", b64_map({"c_online": 1.0}, "constraint")])
     if constant is not None:
-        vals += [["constraint", "c_online", "sense", _s("greater_than")],
-                 ["constraint", "c_online", "constant", _f(constant)]]
+        vals += [["constraint", "c_online", "sense", b64("greater_than")],
+                 ["constraint", "c_online", "constant", b64(constant)]]
     if coarse:
-        vals.append(["group", "two_h", "new_stepduration", _f(2.0)])
+        vals.append(["group", "two_h", "new_stepduration", b64(2.0)])
     return vals
 
 
@@ -231,7 +214,7 @@ def test_coefficient_without_online_variables_is_an_error(tmp_path_factory) -> N
 
     values = [v for v in _values(dict.fromkeys(UNITS, None), constant=2.0)
               if v[2] not in ("min_load", "efficiency_at_min_load")]
-    values = [["unit", u, "conversion_method", _s("constant_efficiency")] if v[2] == "conversion_method" else v
+    values = [["unit", u, "conversion_method", b64("constant_efficiency")] if v[2] == "conversion_method" else v
               for v in values for u in [v[1]]]
     url, scen = make_db(tmp_path_factory, alt="uco_E", values=values, base_chain=["init"], entities=_entities())
     with pytest.raises(FlexToolConfigError) as err:
@@ -246,12 +229,12 @@ def test_online_term_makes_a_capacity_constraint_per_step(tmp_path_factory) -> N
     """F: c_cap with only an invested-capacity term (g3 investable) is one row per period; an online coefficient
     on g1 makes it a row per step that holds both terms."""
     invest = [["solve", SOLVE, "invest_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],
-              ["unit", "g3", "invest_method", _s("invest_no_limit")], ["unit", "g3", "invest_cost", _f(1000.0)],
-              ["unit", "g3", "lifetime_technical", _f(20.0)],
-              ["unit", "g3", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
-              ["unit", "g3", "discount_rate", _f(0.05)],
-              ["unit", "g3", "constraint_invested_capacity_coeff", _map({"c_cap": 1.0})],
-              ["constraint", "c_cap", "sense", _s("greater_than")], ["constraint", "c_cap", "constant", _f(0.0)]]
+              ["unit", "g3", "invest_method", b64("invest_no_limit")], ["unit", "g3", "invest_cost", b64(1000.0)],
+              ["unit", "g3", "lifetime_technical", b64(20.0)],
+              ["unit", "g3", "lifetime_method", b64("reinvest_automatic")],  # the default before data version 86
+              ["unit", "g3", "discount_rate", b64(0.05)],
+              ["unit", "g3", "constraint_invested_capacity_coeff", b64_map({"c_cap": 1.0}, "constraint")],
+              ["constraint", "c_cap", "sense", b64("greater_than")], ["constraint", "c_cap", "constant", b64(0.0)]]
     base = _values(dict.fromkeys(UNITS, "integer")) + invest
     entities = _entities(constraints=("c_cap",))
     capacity_only = _solve(tmp_path_factory, "uco_F_cap", base, entities)
@@ -259,7 +242,7 @@ def test_online_term_makes_a_capacity_constraint_per_step(tmp_path_factory) -> N
     assert list(row_terms(pb, GE + "_period", "c_cap,")) == [f"{GE}_period[c_cap,p2020]"]
     assert not row_terms(pb, GE, "c_cap,")
     with_online = _solve(tmp_path_factory, "uco_F_online",
-                         base + [["unit", "g1", "constraint_online_coeff", _map({"c_cap": 1.0})]], entities)
+                         base + [["unit", "g1", "constraint_online_coeff", b64_map({"c_cap": 1.0}, "constraint")]], entities)
     pb = build(with_online.flex_data)
     assert not row_terms(pb, GE + "_period", "c_cap,")
     rows = row_terms(pb, GE, "c_cap,")
@@ -276,7 +259,7 @@ def test_minimum_time_method_gives_online_variables(tmp_path_factory) -> None:
     control = _control(tmp_path_factory)
     values = _values(dict.fromkeys(UNITS, None), constant=1.5)
     for u in UNITS:
-        values += [["unit", u, "minimum_time_method", _s("min_uptime")], ["unit", u, "min_uptime", _f(1.0)]]
+        values += [["unit", u, "minimum_time_method", b64("min_uptime")], ["unit", u, "min_uptime", b64(1.0)]]
     step = _solve(tmp_path_factory, "uco_G", values, _entities())
     assert _online(step) == pytest.approx([1.5, 1.5], abs=1e-7)
     assert _fuel(step) == pytest.approx([225.0, 225.0], rel=1e-7)
@@ -293,11 +276,11 @@ def _with_connection(startup: str | None, coeff: dict[str, float]) -> tuple[list
         ["node", "elec2", None], ["group__node", ["electricity", "elec2"], None],
         ["connection", "c1", None], ["connection__node__node", ["c1", "elec", "elec2"], None]]
     values = _values(dict.fromkeys(UNITS, "integer"), constant=2.0) + [
-        ["node", "elec2", "node_type", _s("balance")], inactive("constraint", "c_free"),
-        ["connection", "c1", "existing", _f(100.0)],
-        ["connection", "c1", "constraint_online_coeff", _map(coeff)]]
+        ["node", "elec2", "node_type", b64("balance")], inactive("constraint", "c_free"),
+        ["connection", "c1", "existing", b64(100.0)],
+        ["connection", "c1", "constraint_online_coeff", b64_map(coeff, "constraint")]]
     if startup is not None:
-        values.append(["connection", "c1", "startup_method", _s(startup)])
+        values.append(["connection", "c1", "startup_method", b64(startup)])
     return entities, values
 
 

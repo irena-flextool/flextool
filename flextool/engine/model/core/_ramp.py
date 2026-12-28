@@ -35,8 +35,8 @@ def _eq_ramp(b: _Build) -> None:
     #   SD′ = min(1, ml[p,s,k,d′,t′] + ½ · ramp_speed_down_{side} · 60 · step_duration[d′,t′])
     #   ml = min_load (output-measured arc) or x(min_load) / input_share_max (indirect unit's input arc), 0
     #     without min_load;  F = the arc's floor per unit online (arc_floor_share): min_load on the only arc of
-    #     a unit's output measure, min_load · capacity_min_coeff on an output of a multi-output unit with
-    #     capacity_min_coeff > 0, else 0
+    #     a unit's output measure, min_load · min_share_of_min_load on an output of a multi-output unit with
+    #     min_share_of_min_load > 0, else 0
     #   ∀ (p,s,k) ∈ process_source_sink_ramp_limit_{side}_{dir}, (d,t,d′,t′) ∈ dt_ramp_link; on a link inside one
     #     period (d′ = d) only where ρ̄ < 1
     # On a continuation roll the first step of a period ramps from the previous roll's realized flow
@@ -100,7 +100,7 @@ def _eq_ramp(b: _Build) -> None:
     # block.  Rows inside one period with ρ̄ ≥ 1 cannot bind and are not built (every term of the online-capacity
     # split is still implied there).  Cross-period and carried rows are always
     # built (the capacity, or the online predecessor, can differ).
-    # c scales the room as the arc's capacity is scaled: capacity_max_coeff[p,k] on the sink side; on the source
+    # c scales the room as the arc's capacity is scaled: max_share_of_capacity[p,k] on the sink side; on the source
     # side input_share_max[p,s], or on an indirect unit's input arc p_indirect_input_cap.  v_flow and v_reserve
     # are in units of unitsize, existing_count = capacity / unitsize.  Arcs with conversion_flow_coeff = 0 get no
     # row.
@@ -533,8 +533,8 @@ def _ramp_rate(d, idx_set: "pl.DataFrame", side: str, rows_subset: "pl.DataFrame
             return Param(("p", "source", "sink", "d", "t"), room)
     rate = Param(("p", "source", "sink", "d", "t"), rows_subset.select(*keys, "d", "t", value=pl.col("__room")))
     if side == "sink":
-        if d.p_process_sink_max_capacity_coef is not None:
-            rate = rate * _coef_factor(idx_set, d.p_process_sink_max_capacity_coef, ["p", "sink"])
+        if d.p_process_sink_max_share_of_capacity is not None:
+            rate = rate * _coef_factor(idx_set, d.p_process_sink_max_share_of_capacity, ["p", "sink"])
     else:
         src_factor = _source_ramp_factor(d, idx_set)
         if b is not None and b.has_coarse_proc:
@@ -548,9 +548,9 @@ def _c_param_plain(d, idx_set: "pl.DataFrame", side: str) -> "Param | None":
     """The ramp row's capacity factor ``c`` alone (without ``ρ̄``): :func:`_coef_factor` on the sink side,
     :func:`_source_ramp_factor` on the source side.  ``None`` means 1.0 everywhere."""
     if side == "sink":
-        if d.p_process_sink_max_capacity_coef is None:
+        if d.p_process_sink_max_share_of_capacity is None:
             return None
-        return _coef_factor(idx_set, d.p_process_sink_max_capacity_coef, ["p", "sink"])
+        return _coef_factor(idx_set, d.p_process_sink_max_share_of_capacity, ["p", "sink"])
     return _source_ramp_factor(d, idx_set)
 
 

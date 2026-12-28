@@ -1,45 +1,12 @@
-"""The :class:`FlexData` container (fields, ``dump_csvs``) and its test-only cascade gate."""
+"""The :class:`FlexData` container (fields, ``dump_csvs``)."""
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import polars as pl
 from polar_high import Param
 from flextool.engine.preprocess.params._block_layout import BlockLayout
-
-
-# ---------------------------------------------------------------------------
-# Diagnostic gate for `__setattr__` on FlexData.  Production code never
-# arms this — it's a tool for ``tests/engine/test_native_cascade_parity.py``
-# (and ad-hoc investigation) to compare the cascade's native-override
-# objective against the CSV-seed-preserved objective on the same
-# fixture.
-#
-# When ``_CASCADE_GATE_ACTIVE`` is True (set via ``_cascade_gate()``),
-# ``FlexData.__setattr__`` drops any reassignment of a field that
-# already carries a non-None value.  Construction, handoff overlay,
-# and ``apply_existing_chain`` are unaffected — only direct
-# assignments inside the gated context window are filtered.
-
-_CASCADE_GATE_ACTIVE = False
-
-
-@contextmanager
-def _cascade_gate():
-    """Test-only: while active, ``FlexData.__setattr__`` drops
-    reassignments of fields that already have a seeded value.  Used
-    by the cascade parity test to A/B the cascade override path
-    against the CSV-seed preservation path.
-    """
-    global _CASCADE_GATE_ACTIVE
-    prev = _CASCADE_GATE_ACTIVE
-    _CASCADE_GATE_ACTIVE = True
-    try:
-        yield
-    finally:
-        _CASCADE_GATE_ACTIVE = prev
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +78,7 @@ class FlexData:
     # Share of each period's complete-solve hours that this (sub-)solve's own dt covers:
     # (Σ_t step_duration[d,t] / 8760) / p_period_share[d], snapped to exactly 1.0 when the two
     # agree within 1e-9 relative.  1.0 except in the rolls of a rolling solve, where p_period_share
-    # is the complete (parent) solve's share.  Scales the co2_max_period cap to the roll's window.
+    # is the complete (parent) solve's share.  Scales the co2_max_annual cap to the roll's window.
     # Set by ``apply_derived_a`` (exactly 1.0) or at the load boundary of ``load_flextool``.
     p_window_fraction: Param | None = None  # (d,)
 
@@ -141,10 +108,10 @@ class FlexData:
     p_all_entity_unitsize: Param | None = None  # (e,) — all entities (processes + connections + nodes); used by scaling
     p_flow_upper: Param | None = None            # (p, source, sink, d, t) — structural max per unitsize: existing + invest limit when the solve invests, else the capacity in service
     p_flow_upper_existing: Param | None = None   # (p, source, sink, d) — existing unit count (capacity/unitsize) only; used by maxFlow
-    p_arc_max_cap_coef: Param | None = None      # (p, source, sink) — per-arc capacity factor for DIRECT + indirect OUTPUT arcs (maxToSink: capacity_max_coeff, min'd with an authored input_share_max on direct units; maxFromSource: input_share_max); folded onto p_flow_upper_existing in maxFlow
+    p_arc_max_cap_coef: Param | None = None      # (p, source, sink) — per-arc capacity factor for DIRECT + indirect OUTPUT arcs (maxToSink: max_share_of_capacity, min'd with an authored input_share_max on direct units; maxFromSource: input_share_max); folded onto p_flow_upper_existing in maxFlow
     p_indirect_input_cap: Param | None = None    # (p, source, sink, d, t) — indirect-unit INPUT arcs: input_share_max × full-load input flow per unit of capacity; × availability × capacity = the arc's limit (v_flow upper bound, or maxFlow row when the unit invests/divests)
     process_source_sink_uncapped: pl.DataFrame | None = None  # (p, source, sink) — conversion_flow_coeff = 0 arcs: outside every per-edge capacity / ramp / min-load constraint
-    p_process_sink_max_capacity_coef: Param | None = None    # (p, sink) — unit__outputNode.capacity_max_coeff (explicit rows; default 1.0): ramp / maxFlow_online multiplier
+    p_process_sink_max_share_of_capacity: Param | None = None    # (p, sink) — unit__outputNode.max_share_of_capacity (explicit rows; default 1.0): ramp / maxFlow_online multiplier
     p_process_source_input_share_max: Param | None = None  # (p, source) — unit__inputNode.input_share_max (explicit rows; default 1.0): source-side ramp multiplier (non-indirect arcs)
     p_process_source_input_share_min: Param | None = None  # (p, source) — unit__inputNode.input_share_min (explicit rows; default 0): minInputShare mixing minimum of indirect units
     p_slope: Param | None = None                 # (p, d, t)
@@ -163,34 +130,36 @@ class FlexData:
     p_co2_content: Param | None = None           # (c,)
     p_co2_price: Param | None = None             # (g, d, t)
 
-    # ─── CO2 cap (period) ─────────────────────────────────────────────────
-    group_co2_max_period: pl.DataFrame | None = None
+    # ─── CO2 cap (annual) ─────────────────────────────────────────────────
+    group_co2_max_annual: pl.DataFrame | None = None
     flow_from_co2_capped: pl.DataFrame | None = None        # eff partition (slope)
     flow_from_co2_capped_noEff: pl.DataFrame | None = None  # noEff partition (no slope)
     # (#19) Removal credit: sink-side flow into a CO2-capped node of the same
     # group — (p, source, sink, c, g), unsplit (no slope); reduces the cap's
     # LHS (GMPL .mod:3988-3991).
     flow_to_co2_capped: pl.DataFrame | None = None
-    p_co2_max_period: Param | None = None        # (g, d)
+    p_co2_max_annual: Param | None = None        # (g, d)
     group_d_co2_capped: pl.DataFrame | None = None
 
-    # ─── CO2 cap (multi-period total) — port of v3.32.0 co2_max_total ────
-    # Mirrors co2_max_period but the cap is a single tonnes value per group
-    # spanning the whole horizon.  Active only for groups whose
-    # ``group__co2_method`` is ``total`` / ``price_total`` / ``period_total``
-    # (set materialised in ``solve_data/group_co2_max_total.csv``).  LHS sums
-    # across (d, t); RHS is the per-group ``p_group[g, 'co2_max_total']``
+    # ─── CO2 cap (cumulative over the periods) ────────────────────────────
+    # Mirrors co2_max_annual but the cap is a single tonnes value per group
+    # spanning the whole horizon.  Active only for groups whose ``group__co2_method`` has ``cumulative``
+    # (set materialised in ``solve_data/group_co2_max_cumulative.csv``).  LHS sums
+    # across (d, t); RHS is the per-group ``p_group[g, 'co2_max_cumulative']``
     # scalar (in tonnes).  See .mod:4019-4055 for the legacy formulation.
-    group_co2_max_total: pl.DataFrame | None = None              # (g,)
-    flow_from_co2_capped_total: pl.DataFrame | None = None       # eff partition
-    flow_from_co2_capped_total_noEff: pl.DataFrame | None = None # noEff partition
-    # (#19) Removal credit for the total cap, sibling of flow_to_co2_capped
+    # p_co2_max_cumulative[g, d] is the total from the start of the run up to the end of d: one number stands at the last period
+    # of the run.  co2_period_order gives the periods of the run in the order of time (_co2_carry.co2_totals_over_run).
+    group_co2_max_cumulative: pl.DataFrame | None = None              # (g,)
+    flow_from_co2_capped_cumulative: pl.DataFrame | None = None       # eff partition
+    flow_from_co2_capped_cumulative_noEff: pl.DataFrame | None = None # noEff partition
+    # (#19) Removal credit for the cumulative cap, sibling of flow_to_co2_capped
     # (GMPL .mod:4047-4052).
-    flow_to_co2_capped_total: pl.DataFrame | None = None
-    p_co2_max_total: Param | None = None         # (g,)
+    flow_to_co2_capped_cumulative: pl.DataFrame | None = None
+    p_co2_max_cumulative: Param | None = None         # (g, d)
+    co2_period_order: pl.DataFrame | None = None  # (g, d)
 
     # ─── CO2 cap rolling / chained carry (#38, Q22) ────────────────────────
-    # co2_max_period and co2_max_total each got the full cap again on every roll / chained solve (no
+    # co2_max_annual and co2_max_cumulative each got the full cap again on every roll / chained solve (no
     # accumulator fed the LP) — over-allowing roughly by the number of rolls.  The owner's fix (Q15,
     # reused for Q22) mirrors the commodity ladder's realized-based carried budget: this roll's cap is
     # "budget allocated up to the end of this roll's horizon minus what earlier rolls/solves realized",
@@ -198,22 +167,33 @@ class FlexData:
     # same per-period "share of d's hours reached by the end of this roll's horizon" the ladder's
     # annual tier cap uses, read independently of the ladder gate (f_d_k.csv is always emitted).
     # p_co2_cum_realized_tonnes (g, d) is the realized CO2 total (handoff/cumulative_co2), net of removal credits
-    # (#19). co2_horizon_fraction_reached is the whole-chain fraction (years_represented-weighted) that
-    # p_co2_max_total scales by. See _co2_carry.load_co2_rolling_carry and model/core/'s co2_max_period /
-    # co2_max_total EQ headers.
+    # (#19).  The part of p_co2_max_cumulative that belongs to the time reached comes from run_periods.  See
+    # _co2_carry.load_co2_rolling_carry and model/core/'s co2_max_annual / co2_max_cumulative EQ headers.
     p_co2_f_d_k: Param | None = None             # (d,)
     p_co2_cum_realized_tonnes: Param | None = None  # (g, d)
-    # The same realized tonnes in co2_max_total's units: × years_represented[d] / period_share[d] of the
-    # solve that realized them (the weight co2_max_total's LHS gives them); value null where unknown.
+    # The same realized tonnes in co2_max_cumulative's units: × years_represented[d] / period_share[d] of the
+    # solve that realized them (the weight co2_max_cumulative's LHS gives them); value null where unknown.
     p_co2_cum_realized_represented: Param | None = None  # (g, d)
-    co2_horizon_fraction_reached: float = 1.0
-    # (d,) hours of the solve's periods that earlier solves of the chain realized (item 1042; _co2_carry).
-    p_co2_hours_before_solve: Param | None = None
+    # The part of them that the earlier rolls of this solve instance realized: co2_max_cumulative keeps a solve to its own debt.
+    p_co2_own_realized_represented: Param | None = None  # (g, d)
+    # What the solvers' tolerance leaves open in the realized tonnes, in the same two units (_co2_accumulators.rounding_of):
+    # a right side that asks for removal is that much looser.
+    p_co2_cum_rounding_tonnes: Param | None = None  # (g, d)
+    p_co2_cum_rounding_represented: Param | None = None  # (g, d)
     # The CO2 limits of this roll from the plan of the solve that contains it (co2_max_nested_method
-    # cap_from_upper_level; _co2_carry.load_co2_plan_quota): tonnes per (g, d) replacing co2_max_period·f_d_k·share,
-    # represented tonnes per g replacing co2_max_total·horizon_fraction_reached.  None: the hours share applies.
-    p_co2_plan_quota_period: Param | None = None  # (g, d)
-    p_co2_plan_quota_total: Param | None = None   # (g,)
+    # cap_from_upper_level; _co2_carry.load_co2_plan_quota): tonnes per (g, d) replacing co2_max_annual·f_d_k·share,
+    # represented tonnes per (g, d), the total up to the end of d, replacing the part of co2_max_cumulative that belongs to the
+    # time reached.  None: the hours share applies.
+    p_co2_plan_quota_annual: Param | None = None  # (g, d)
+    p_co2_plan_quota_cumulative: Param | None = None   # (g, d)
+    # The limit of what the solve realizes itself (co2_max_cumulative_realized): at least what is left of the cap.
+    p_co2_plan_quota_realized: Param | None = None   # (g, d)
+    # The part of that plan above the cap, in the unit of the cap's fee ladder: the tiers that the plan has used.
+    p_co2_plan_above_annual: Param | None = None  # (g, d)
+    p_co2_plan_above_cumulative: Param | None = None   # (g, d)
+    # What the solver's tolerance leaves open in the plan: tonnes, represented tonnes up to the end of d.
+    p_co2_plan_rounding_annual: Param | None = None  # (g, d)
+    p_co2_plan_rounding_cumulative: Param | None = None   # (g, d)
     flowgroup_realized: pl.DataFrame | None = None  # (g, d) realized flow-group history, _flowgroup_accumulators
 
     # ─── Indirect-conversion (CHP) ────────────────────────────────────────
@@ -290,7 +270,7 @@ class FlexData:
     nd_invest_set: pl.DataFrame | None = None        # (n, d) — node-side
     nd_divest_set: pl.DataFrame | None = None        # (n, d)
     # The cohort table (preprocess/params/_cohorts.py; apply_derived_c / apply_synthetic_invest_sets, None in a
-    # solve without investment or retirement; the edd_invest seed of a reload without the investment walk):
+    # solve without investment or retirement; the edd_invest seed until the investment walk replaces it):
     # one row per block of capacity (the existing capacity of an entity, each investment decision) with its start
     # of operation and end of life; the periods each cohort is in service; (d_retire, d) the periods a retirement
     # decided in d_retire counts in.  The model's capacity in service is built from them (model/_capacity.py).
@@ -318,15 +298,9 @@ class FlexData:
     ed_lifetime_fixed_cost: Param | None = None      # (e, d)
     ed_lifetime_fixed_cost_divest: Param | None = None
     ed_entity_annual_discounted: Param | None = None
-    # (e, d) the salvage term of a retirement of existing capacity (D(d)·S_d − a_x·S̄_x, CUR/MW) and (e, d) the level
-    # salvage credit of existing capacity in d (a_x·inflation_inv[d], the objective constant with
-    # include_existing_fixed_cost): ``_existing_salvage.apply_retirement_salvage``.
+    # (e, d) the salvage term of a retirement of existing capacity (D(d)·S_d − a_x·S̄_x, CUR/MW):
+    # ``_existing_salvage.apply_retirement_salvage``.
     ed_divest_salvage: Param | None = None
-    ed_existing_salvage_credit: Param | None = None
-    # (e, d) the yearly price of the replacement of existing reinvest_automatic capacity in service in d times
-    # inflation_inv[d] (CUR/MW; the objective constant with include_existing_fixed_cost):
-    # ``_existing_salvage.apply_existing_replacement``.
-    ed_existing_replacement: Param | None = None
     # Retirement of model-built capacity (preprocess/params/_retire_built.py; apply_derived_c, None without an
     # option): (e, cohort, d) the retirement options (the columns of v_divest_built), (e, cohort, d_divest, d) the
     # periods a retirement decided in d_divest counts in, one row per retirable cohort (its decision period in this
@@ -452,7 +426,7 @@ class FlexData:
     pdt_online_linear: pl.DataFrame | None = None  # (p, d, t) — startup-cost obj index, linear
     pdt_online_integer: pl.DataFrame | None = None # (p, d, t) — startup-cost obj index, integer
     p_min_load: Param | None = None                          # (p, d, t) — per-unit min-load floor (minFlow_minload), time-varying
-    p_process_sink_min_capacity_coef: Param | None = None    # (p, sink) — capacity_min_coeff: optional per-output floor (minFlow_output_floor), default 0
+    p_process_sink_min_share_of_min_load: Param | None = None    # (p, sink) — min_share_of_min_load: optional per-output floor (minFlow_output_floor), default 0
     p_startup_cost: Param | None = None                      # (p, d)
     p_section: Param | None = None                           # (p, d, t)
     # Start-up input (unit__inputNode.startup_input_method startup_and_input / startup_only, startup_energy):
@@ -463,8 +437,8 @@ class FlexData:
     startup_to_balance: pl.DataFrame | None = None           # (p, n): n has an energy balance
     startup_from_commodity: pl.DataFrame | None = None       # (p, n, c): n is a node of commodity c
     startup_from_co2_priced: pl.DataFrame | None = None      # (p, n, c, g): n in a CO2-priced group, c with CO2
-    startup_from_co2_capped: pl.DataFrame | None = None      # (p, n, c, g): co2_max_period groups
-    startup_from_co2_capped_total: pl.DataFrame | None = None  # (p, n, c, g): co2_max_total groups
+    startup_from_co2_capped: pl.DataFrame | None = None      # (p, n, c, g): co2_max_annual groups
+    startup_from_co2_capped_cumulative: pl.DataFrame | None = None  # (p, n, c, g): co2_max_cumulative groups
     pdt_uptime_set: pl.DataFrame | None = None               # (p, d, t) — minimum_uptime constraint domain
     pdt_downtime_set: pl.DataFrame | None = None             # (p, d, t) — minimum_downtime constraint domain
     uptime_lookback: pl.DataFrame | None = None              # (p, d, t, d_back, t_back) — startup lookback window
@@ -816,12 +790,12 @@ class FlexData:
     p_flowgroup_fee_below_min_instant_flow: Param | None = None
     p_flowgroup_fee_below_min_instant_flow_quantity: Param | None = None
     # Compliance fees of the CO2 caps (params/_co2_fees.apply_co2_fees): the fee of each tier [CUR/tCO2], (g, d, tier)
-    # on co2_max_period and (g, tier) on co2_max_total, and the tier's cap [tCO2/a of the part of the period reached;
+    # on co2_max_annual and (g, tier) on co2_max_cumulative, and the tier's cap [tCO2/a of the part of the period reached;
     # tCO2 over the horizon], inf = unlimited.  None without a fee.
-    p_co2_fee_above_max_period: Param | None = None
-    p_co2_fee_above_max_period_quantity: Param | None = None
-    p_co2_fee_above_max_total: Param | None = None
-    p_co2_fee_above_max_total_quantity: Param | None = None
+    p_co2_fee_above_max_annual: Param | None = None
+    p_co2_fee_above_max_annual_quantity: Param | None = None
+    p_co2_fee_above_max_cumulative: Param | None = None
+    p_co2_fee_above_max_cumulative_quantity: Param | None = None
     # (g, side): the groups with a cumulative-flow fee on that side in any period (no whole-solve row there)
     flowgroup_cumulative_fee_groups: pl.DataFrame | None = None
 
@@ -866,12 +840,26 @@ class FlexData:
     commodity__tier_cum: pl.DataFrame | None = None              # (c, i)
     p_ladder_ann_price: Param | None = None                      # (c, i, d)
     p_ladder_ann_quantity: Param | None = None                   # (c, i, d)
-    p_ladder_cum_price: Param | None = None                      # (c, i)
-    p_ladder_cum_quantity: Param | None = None                   # (c, i)
+    p_ladder_cum_price: Param | None = None                      # (c, i, d)
+    # The total of a tier up to the end of period d; one number for the whole run is at the last period of the run.
+    p_ladder_cum_quantity: Param | None = None                   # (c, i, d)
     p_commodity_unitsize: Param | None = None                    # (c,)
     p_f_d_k: Param | None = None                                 # (d,)
     p_ladder_cum_realized_mwh: Param | None = None               # (c, i, d)
-    p_ladder_cum_weight: Param | None = None                     # (d,)
+    # The same purchases × years_represented / period_share of the solve that realized them.
+    p_ladder_cum_realized_represented: Param | None = None       # (c, i, d)
+    # The periods of the run (run_periods, below) per commodity in the order of time, the order of its totals
+    # (_total_periods.period_order).
+    ladder_period_order: pl.DataFrame | None = None              # (c, d)
+
+    # ─── The periods of the run (limits that are a total over them: model/_run_totals) ─────
+    # Every period, whether or not this solve holds it: the years it represents, the share of its hours reached by this
+    # solve and the earlier ones, what this solve's own amounts there count for (1; 0 where it holds realized hours again;
+    # less in a period that others have begun), the share reached by the roll of this solve that looked furthest ahead so far,
+    # and the share realized when this solve has realized its own hours of this window (_period_reach.run_periods_reached).  None in a run without such a limit.
+    run_periods: pl.DataFrame | None = None                      # (d, years, reached, weight, furthest, realized)
+    # The steps of this solve that no roll of it realizes, d the period of a forecast branch period; None without one.
+    look_ahead_steps: pl.DataFrame | None = None                 # (d, t)
 
     # ─── Stochastic / multi-branch operational data ──────────────────────
     # All fields populated only when the active solve actually runs a
@@ -947,11 +935,9 @@ class FlexData:
         """Materialise this FlexData to flextool's CSV layout under ``workdir``.
 
         See :mod:`flextool.engine.output._dump_csvs` for the full mapping.
-        The dump is for inspection.  Reloading it is unsupported and lives
-        in ``flextool.engine._csv_reload`` (``copy_runner_meta`` +
-        ``load_from_dump``).
+        The dump is for inspection: nothing reads it back.
 
-        ``include_heavy`` (default ``None``) controls whether the seven
+        ``include_heavy`` (default ``None``) controls whether the eight
         gigabyte-scale CSVs (``p_flow_max.csv`` and friends) are
         written.  ``None`` honours the ``FLEXTOOL_DUMP_CSVS`` env var
         (off by default); pass ``True`` to force-write them.
@@ -959,16 +945,6 @@ class FlexData:
         # Local import — avoids a circular import at module-load.
         from flextool.engine.output._dump_csvs import dump_csvs as _impl
         return _impl(self, workdir, include_heavy=include_heavy)
-
-    def __setattr__(self, name: str, value):
-        # Diagnostic gate: only armed by ``_cascade_gate()`` (used by
-        # the cascade parity test).  Production code paths never see
-        # this branch — the module-level flag stays False end-to-end.
-        if _CASCADE_GATE_ACTIVE:
-            current = self.__dict__.get(name)
-            if current is not None and value is not current:
-                return
-        object.__setattr__(self, name, value)
 
 
 def structural_group_node(d: FlexData) -> "pl.DataFrame | None":

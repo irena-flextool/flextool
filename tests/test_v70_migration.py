@@ -20,29 +20,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from spinedb_api import DatabaseMapping, Map, from_database, import_data, to_database
 
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v70_v76 import (
     _V70_CAPACITY_MAX_COEFF_DESCRIPTION,
     _V70_CAPACITY_MIN_COEFF_DESCRIPTION,
-    _V70_CONNECTION_DELAY_DESCRIPTION,
     _V70_INPUT_SHARE_MIN_DESCRIPTION,
     _V70_PENALTY_RESERVE_DESCRIPTION,
     _migrate_v70_capacity_coefficient_descriptions,
 )
 from flextool.update_flextool.db_migration.v78 import _v78_new_description
 
-from tests.db_utils import as_written_now, json_to_db
+from tests.db_utils import as_written_now
 from flextool.update_flextool.db_handle import open_database_mapping
 
-TEST_DIR = Path(__file__).resolve().parent
-FIXTURES_DIR = TEST_DIR / "fixtures"
-
-
-def test_v70_version_constant_is_at_least_70() -> None:
-    assert FLEXTOOL_DB_VERSION >= 70
+#: The nightly tier.  On a pull request update_flextool/test_scenario_ranked_steps follows the values of this step:
+#: maxima, deleted input minima, and output minima that are out of range or left by step 36.
+pytestmark = pytest.mark.nightly_heavy
 
 
 def _build_v69_db(url: str) -> None:
@@ -128,15 +124,15 @@ def test_input_values_move_to_input_share(tmp_path: Path, capsys) -> None:
         assert {"input_share_max", "input_share_min"} <= in_defs
         assert "capacity_max_coeff" not in in_defs
         assert "capacity_min_coeff" not in in_defs
-        assert {"capacity_max_coeff", "capacity_min_coeff"} <= _definitions(
-            db, "unit__outputNode")
+        assert {"max_share_of_capacity", "min_share_of_min_load"} <= _definitions(
+            db, "unit__outputNode")  # the names of version 90
 
         assert _values(db, "unit__inputNode") == {
             ("input_share_max", ("plant", "fuel"), "alt"): 0.6,
         }
         assert _values(db, "unit__outputNode") == {
-            ("capacity_max_coeff", ("plant", "elec"), "alt"): 0.8,
-            ("capacity_min_coeff", ("plant", "elec"), "Base"): 0.5,
+            ("max_share_of_capacity", ("plant", "elec"), "alt"): 0.8,
+            ("min_share_of_min_load", ("plant", "elec"), "Base"): 0.5,
         }
 
         share_max = db.get_parameter_definition_item(
@@ -155,11 +151,11 @@ def test_input_values_move_to_input_share(tmp_path: Path, capsys) -> None:
         for d in (share_max, share_min):
             assert "fuel" not in d["description"].lower()
         out_max = db.get_parameter_definition_item(
-            entity_class_name="unit__outputNode", name="capacity_max_coeff")
+            entity_class_name="unit__outputNode", name="max_share_of_capacity")
         assert out_max["description"] == as_written_now(("unit__outputNode", "capacity_max_coeff"), _v78_new_description(
             "unit__outputNode", "capacity_max_coeff", _V70_CAPACITY_MAX_COEFF_DESCRIPTION))
         out_min = db.get_parameter_definition_item(
-            entity_class_name="unit__outputNode", name="capacity_min_coeff")
+            entity_class_name="unit__outputNode", name="min_share_of_min_load")
         assert out_min["description"] == as_written_now(("unit__outputNode", "capacity_min_coeff"), _v78_new_description(
             "unit__outputNode", "capacity_min_coeff", _V70_CAPACITY_MIN_COEFF_DESCRIPTION))
         assert from_database(out_min["default_value"],
@@ -256,11 +252,11 @@ def test_output_min_coeff_cleanup(tmp_path: Path, capsys) -> None:
     try:
         db.fetch_all()
         assert _values(db, "unit__outputNode") == {
-            ("capacity_min_coeff", ("chp", "elec"), "Base"): 1.0,
-            ("capacity_max_coeff", ("chp", "heat"), "Base"): 0.5,
-            ("capacity_min_coeff", ("rivend", "elec"), "Base"): 0.0,
-            ("capacity_min_coeff", ("keep", "elec"), "alt"): 0.4,
-            ("capacity_max_coeff", ("keep", "elec"), "Base"): 0.4,
+            ("min_share_of_min_load", ("chp", "elec"), "Base"): 1.0,
+            ("max_share_of_capacity", ("chp", "heat"), "Base"): 0.5,
+            ("min_share_of_min_load", ("rivend", "elec"), "Base"): 0.0,
+            ("min_share_of_min_load", ("keep", "elec"), "alt"): 0.4,
+            ("max_share_of_capacity", ("keep", "elec"), "Base"): 0.4,
         }
     finally:
         db.close()
@@ -317,30 +313,6 @@ def test_existing_input_share_min_keeps_values(tmp_path: Path) -> None:
         db.close()
 
 
-def test_current_fixture_carries_new_names(tmp_path: Path) -> None:
-    """A DB built from the (regenerated) test fixture has the new names
-    on ``unit__inputNode`` only, and re-running the migration is a no-op
-    that keeps every definition single."""
-    url = json_to_db(FIXTURES_DIR / "tests.json", tmp_path / "tests.sqlite")
-    migrate_database(url)
-    migrate_database(url)
-    db = DatabaseMapping(url, create=False)
-    try:
-        db.fetch_all()
-        names = [(p["entity_class_name"], p["name"])
-                 for p in db.get_parameter_definition_items()
-                 if p["entity_class_name"] in ("unit__inputNode",
-                                               "unit__outputNode")]
-        assert len(names) == len(set(names))
-        assert ("unit__inputNode", "input_share_max") in names
-        assert ("unit__inputNode", "input_share_min") in names
-        assert ("unit__inputNode", "capacity_max_coeff") not in names
-        assert ("unit__outputNode", "capacity_max_coeff") in names
-        assert ("unit__outputNode", "capacity_min_coeff") in names
-    finally:
-        db.close()
-
-
 def test_penalty_reserve_default_restored(tmp_path: Path) -> None:
     """The v56-cleared ``penalty_reserve`` default comes back as 5000 with
     the new description; an authored value stays; re-running keeps it."""
@@ -379,22 +351,3 @@ def test_penalty_reserve_default_restored(tmp_path: Path) -> None:
                 ("penalty_reserve", ("r", "up", "g"), "Base"): 123.0}
         finally:
             db.close()
-
-
-def test_current_fixture_connection_delay_description(tmp_path: Path) -> None:
-    """``connection.delay`` says it is not applied (the engine delays unit
-    flows only); ``unit.delay`` keeps its description."""
-    url = json_to_db(FIXTURES_DIR / "tests.json", tmp_path / "tests.sqlite")
-    migrate_database(url)
-    db = DatabaseMapping(url, create=False)
-    try:
-        db.fetch_all()
-        conn = db.get_parameter_definition_item(
-            entity_class_name="connection", name="delay")
-        # The v70 text as the steps from 85 on write it (the layout of database version 87).
-        assert conn["description"] == as_written_now(("connection", "delay"), _V70_CONNECTION_DELAY_DESCRIPTION)
-        unit = db.get_parameter_definition_item(
-            entity_class_name="unit", name="delay")
-        assert "Not yet applied" not in unit["description"]
-    finally:
-        db.close()

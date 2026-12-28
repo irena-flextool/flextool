@@ -265,7 +265,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # ``process_source_sink_uncapped`` (apply_derived_b) and
         # ``p_indirect_input_cap`` (apply_derived_d) are skipped on the
         # synthetic path, so roll sub-solves lost the output
-        # ``capacity_max_coeff``, the ``conversion_flow_coeff = 0``
+        # ``max_share_of_capacity``, the ``conversion_flow_coeff = 0``
         # uncapped edges and the indirect input-arc limits.  The three
         # producers are solve-agnostic; ``p_flow_upper`` (apply_derived_d)
         # comes from the same producer, over this sub-solve's own capacity
@@ -328,7 +328,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # The lineage frames come from the same ``apply_lineage_frames`` call
         # single solves make (it does not touch ``period_in_use_set``): without
         # ``d_leaf`` the per-path families (cumulative ladder tier cap,
-        # co2_max_total, cumulative flow limits, invest totals) pooled every
+        # co2_max_cumulative, cumulative flow limits, invest totals) pooled every
         # forecast of a roll into one row.  A roll without a fan gets a single
         # ``__anchor`` leaf, so its rows stay the legacy ones.
         #

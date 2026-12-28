@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import polars as pl
 
+from flextool.engine.input._axis_enums import filter_isin
 from flextool.process_outputs._inmemory_helpers import (
     series_with_index,
     series_with_multi_index,
@@ -290,27 +291,9 @@ def _with_fan_label_rows(param, flex_data: "FlexData"):
     return param if frame is param.frame else SimpleNamespace(frame=frame)
 
 
-RUN_FIELDS_MISSING_WARNING = (
-    "Warning: the reported costs are built from solve data without the run-level cost fields (a CSV-dump "
-    "reload): investment, retirement and fixed costs are those of each solve's own periods, not over the "
-    "periods of the whole run, and the annualized investment, retirement and fixed costs of new and retired "
-    "capacity are 0.")
-
-
-def warn_if_run_fields_missing(flex_datas) -> bool:
-    """Print :data:`RUN_FIELDS_MISSING_WARNING` (once) when a solve's FlexData has no run-level fields of the
-    reported costs (``p_inflation_op_run`` unset while the solve's own ``p_inflation_op`` is: a CSV-dump reload,
-    whose reported costs fall back to the per-solve lumps, :func:`_run_field`).  Returns whether it printed."""
-    missing = any(getattr(fd, "p_inflation_op_run", None) is None and getattr(fd, "p_inflation_op", None) is not None
-                  for fd in flex_datas if fd is not None)
-    if missing:
-        print(RUN_FIELDS_MISSING_WARNING, flush=True)
-    return missing
-
-
 def _run_field(flex_data: "FlexData", name: str):
     """The run-level field ``<name>_run`` of the reported costs, or the solve's own ``<name>`` when the run field
-    is not set (a csv-dump reload)."""
+    is not set (a FlexData built by hand)."""
     run = getattr(flex_data, f"{name}_run", None)
     return run if run is not None else getattr(flex_data, name, None)
 
@@ -334,6 +317,20 @@ def _node_state_start(flex_data: "FlexData", solution: "Solution", *, solve_name
         return _empty_pdtX_per_entity(flex_data=flex_data, solve_name=solve_name, col_name="node")
     return wide_per_entity(with_solve_column(start, solve_name), row_dims=("solve", "d", "t"), col_dim="n",
                            dt=flex_data.dt, row_names=("solve", "period", "time"), col_name="node")
+
+
+def _ladder_price(flex_data: "FlexData", solve_name: str) -> pd.DataFrame:
+    """The price of each tier of the price ladder that a commodity's ``price_method`` selects (it may have both
+    ladders), ``(solve, period)`` × ``(commodity, tier)``."""
+    from polar_high import Param
+
+    frames = []
+    for price, commodities in ((flex_data.p_ladder_ann_price, flex_data.commodity_with_ladder_annual),
+                               (flex_data.p_ladder_cum_price, flex_data.commodity_with_ladder_cumulative)):
+        if price is not None and commodities is not None:
+            frames.append(filter_isin(price.frame, "c", commodities["c"]).select("c", "i", "d", "value"))
+    return _pdX_multi_col(Param(("c", "i", "d"), pl.concat(frames)) if frames else None, solve_name=solve_name,
+                          col_dims=("c", "i"), col_names=("commodity", "tier"), flex_data=flex_data)
 
 
 def read_parameters(
@@ -394,12 +391,9 @@ def read_parameters(
             index=pd.Index([], name="commodity"),
         )
 
-    # process_sink_conversion_flow_coeff /
-    # process_source_conversion_flow_coeff — Series with MultiIndex
-    # (process, sink|source).  FlexData carries these as
-    # ``p_process_sink_conversion_flow_coeff`` /
-    # ``p_process_source_conversion_flow_coeff`` (dims ``(p, sink)`` /
-    # ``(p, source)``).
+    # process_sink_conversion_flow_coeff — Series with MultiIndex
+    # (process, sink).  FlexData carries it as
+    # ``p_process_sink_conversion_flow_coeff`` (dims ``(p, sink)``).
     if (flex_data.p_process_sink_conversion_flow_coeff is not None
             and flex_data.p_process_sink_conversion_flow_coeff.frame.height > 0):
         p.process_sink_conversion_flow_coeff = series_with_multi_index(
@@ -412,21 +406,6 @@ def read_parameters(
             dtype=float,
             index=pd.MultiIndex.from_arrays(
                 [[], []], names=["process", "sink"]
-            ),
-        )
-
-    if (flex_data.p_process_source_conversion_flow_coeff is not None
-            and flex_data.p_process_source_conversion_flow_coeff.frame.height > 0):
-        p.process_source_conversion_flow_coeff = series_with_multi_index(
-            flex_data.p_process_source_conversion_flow_coeff.frame,
-            dims=("p", "source"),
-            names=["process", "source"],
-        )
-    else:
-        p.process_source_conversion_flow_coeff = pd.Series(
-            dtype=float,
-            index=pd.MultiIndex.from_arrays(
-                [[], []], names=["process", "source"]
             ),
         )
 
@@ -533,21 +512,12 @@ def read_parameters(
     )
 
     # Commodity price ladder (#57): tier prices priced from v_trade, not the
-    # flat commodity_price term.  ladder_price_ann varies per period (solve,
-    # period) × (commodity, tier); ladder_price_cum is one price per
-    # (commodity, tier), the same in every period.  commodity_unitsize is the
-    # v_trade → MWh scale, defaulting to 1.0 for every ladder commodity when
-    # unset (same default _commodity_unitsize_param applies in the LP).
-    p.ladder_price_ann = _pdX_multi_col(
-        flex_data.p_ladder_ann_price, solve_name=solve_name,
-        col_dims=("c", "i"), col_names=("commodity", "tier"), flex_data=flex_data,
-    )
-    _cum_price = getattr(flex_data, "p_ladder_cum_price", None)
-    p.ladder_price_cum = (
-        series_with_multi_index(_cum_price.frame, dims=("c", "i"), names=("commodity", "tier"))
-        if _cum_price is not None and _cum_price.frame.height > 0
-        else pd.Series(dtype=float, index=pd.MultiIndex.from_arrays([[], []], names=("commodity", "tier")))
-    )
+    # flat commodity_price term.  ladder_price: (solve, period) × (commodity,
+    # tier), of the ladder that each commodity's price_method selects.
+    # commodity_unitsize is the v_trade → MWh scale, defaulting to 1.0 for
+    # every ladder commodity when unset (same default
+    # _commodity_unitsize_param applies in the LP).
+    p.ladder_price = _ladder_price(flex_data, solve_name)
     _cwl = getattr(flex_data, "commodity_with_ladder", None)
     _unitsize = getattr(flex_data, "p_commodity_unitsize", None)
     if _unitsize is not None and _unitsize.frame.height > 0:
@@ -632,7 +602,7 @@ def read_parameters(
     # retirement, also one an earlier solve of a chain realized (retirements are the divested column of their
     # period), and without the carried investments and life extensions (a carried life extension is an extension
     # cohort of its own).  So every solve holding a period gives it the same value.  Without the cohort fields (a
-    # csv-dump reload): ``entity_all_existing`` minus ``p_entity_previously_invested_capacity`` (the carried
+    # FlexData built by hand): ``entity_all_existing`` minus ``p_entity_previously_invested_capacity`` (the carried
     # investments in service, net of their own carried retirements).  Single solve: identical to
     # entity_all_existing.
     if getattr(flex_data, "p_entity_pre_existing", None) is not None:
@@ -678,8 +648,7 @@ def read_parameters(
     # entity_user_existing — the reported fixed cost of existing capacity is charged on the user's existing
     # capacity aged over its lifetime (``p_entity_pre_existing``, set for the reported costs, the same as
     # ``entity_pre_existing``): the capacity carried from earlier solves is charged in the lump of the solve that
-    # invested in it, a retirement's saving in the lump of the retirement.  A csv-dump reload does not carry it:
-    # there it is ``entity_pre_existing``.
+    # invested in it, a retirement's saving in the lump of the retirement.
     p.entity_user_existing = p.entity_pre_existing
 
     # entity_all_capacity — post-solve derived.
@@ -792,7 +761,6 @@ def read_parameters(
     # inflation factors — Series((solve, period)).  The reported costs discount from the start of the run
     # (``p_inflation_*_run``); ``inflation_factor_operations_solve`` is the solve's own factor, the one its
     # objective and duals carry (the CO2 price of a period is its dual ÷ this factor of the realizing solve).
-    # A csv-dump reload carries only the solve's own operations factor.
     p.inflation_factor_operations_yearly = _pd_series_solve_period(
         _run_field(flex_data, "p_inflation_op"), solve_name=solve_name,
     )

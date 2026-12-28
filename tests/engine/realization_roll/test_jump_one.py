@@ -11,7 +11,12 @@ t_k is 0.80 + 0.01k at every step it covers (t_k..t04), ``lower`` (weight 3) 0.2
 integer units of 5 MW (``virtual_unitsize`` 5, ``existing`` 2), 20 EUR/MWh, ``startup_cost`` 1 EUR/MW (5 EUR per
 unit start), no min load (except T-a2).
 
-Hand rules used below (weights 1 / 3 -> 0.25 / 0.75):
+Three systems, each with a node, wind and units of its own: the toy, the toy with an outage of coal (``_outage`` after its
+names; the market design only) and the minimum up-time toy (``_min_up``).  In the market design they stand side by side and
+their costs are read apart.  With ``within_solve`` each is alone, so the units online are carried also where no unit has a
+min load (the toy), and the minimum up-time where none has a start-up cost.
+
+Hand rules of the toy (weights 1 / 3 -> 0.25 / 0.75):
 * Jump step on R: wind 5, coal 5 MWh -> 100 EUR.
 * A tail step on forecasts made at t_k: upper wind 8 + 0.1k, coal 2 - 0.1k MWh (1 unit); lower wind 2 + 0.1k, coal
   8 - 0.1k MWh (2 units); weighted 0.25 (40 - 2k) + 0.75 (160 - 2k) = 130 - 2k EUR.
@@ -29,18 +34,15 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64, named_apart
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import cost_of_part, lp_snapshot
+from tests.engine._unit_db import as_market_design
 from tests.engine.realization_roll import test_split_roll_lp as srl
 
-pack = scm.pack
-pytestmark = pytest.mark.solver
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 8760 / 4
-
-
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _made(method: str) -> list[int]:
@@ -55,8 +57,8 @@ def _forecasts(method: str) -> dict:
     return out
 
 
-def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
-    """The §4 toy (module docstring).  *outage* (T-a2): ``coal`` min load 0.5 and in the stochastic group, its
+def _toy(method: str, *, outage: bool = False) -> tuple[list, list, list]:
+    """The entities, the active ones and the values of the §4 toy (module docstring).  *outage* (T-a2): ``coal`` min load 0.5 and in the stochastic group, its
     availability 1 in every forecast and 0 at t02 on ``R``; ``peak`` 10 MW at 100 EUR/MWh covers the gap."""
     entities = [["node", "elec", None], ["unit", "coal", None], ["unit", "wind", None], ["profile", "wp", None],
                 ["unit__outputNode", ["coal", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
@@ -64,12 +66,12 @@ def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
     active = [("node", "elec"), ("unit", "coal"), ("unit", "wind")]
     startup = "integer"
-    values = [*srl._node("elec", "balance", pack(-10.0, "float")),
+    values = [*srl._node("elec", "balance", b64(-10.0, "float")),
               *srl._unit("coal", "elec", 2.0, 20.0), *srl._unit("wind", "elec", 10.0, 0.0),
-              ["unit", "coal", "virtual_unitsize", pack(5.0, "float"), "init"],
-              ["unit", "coal", "startup_method", pack(startup, "str"), "init"],
-              ["unit", "coal", "startup_cost", pack(1.0, "float"), "init"],
-              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+              ["unit", "coal", "virtual_unitsize", b64(5.0, "float"), "init"],
+              ["unit", "coal", "startup_method", b64(startup, "str"), "init"],
+              ["unit", "coal", "startup_cost", b64(1.0, "float"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", srl._series(_forecasts(method)), "init"]]
     if outage:
         entities += [["unit", "peak", None], ["unit__outputNode", ["peak", "elec"], None],
@@ -79,16 +81,25 @@ def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
         for b in ("upper", "lower"):
             avail[b] = {f"t0{k}": {t: 1.0 for t in STEPS[k - 1:]} for k in _made(method)}
         values += [*srl._unit("peak", "elec", 10.0, 100.0),
-                   ["unit", "coal", "min_load", pack(0.5, "float"), "init"],
+                   ["unit", "coal", "min_load", b64(0.5, "float"), "init"],
                    ["unit", "coal", "availability", srl._series(avail), "init"]]
+    return entities, active, values
+
+
+def _model(method: str, systems: dict[str, tuple[list, list, list]]) -> dict:
+    """The *systems* (suffix of their names: their rows) in one rolling solve ``st``, or the two-stage market design when
+    *method* is ``design``, which fixes the units online of the coal units."""
+    entities, active, values = [], [], []
+    for suffix, (ents, on, vals) in systems.items():
+        ents, vals = named_apart(suffix, ents, vals)
+        entities, values = entities + ents, values + vals
+        active += [(cls, name + suffix) for cls, name in on]
     fan = srl._fan([("upper", {f"t0{k}": 1.0 for k in _made(method)}, "no"),
                     ("lower", {f"t0{k}": 3.0 for k in _made(method)}, "no"),
                     ("R", {"t01": 0.0}, "yes")])
     spec = srl._model(STEPS, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values)
     if method == "design":
-        from tests.engine._unit_db import as_market_design
-
-        as_market_design(spec, "st", members=("coal",))
+        as_market_design(spec, "st", members=tuple(f"coal{suffix}" for suffix in systems))
     return spec
 
 
@@ -100,7 +111,7 @@ def _cells(step, var: str, p: str) -> dict[tuple[str, str], float]:
 def _wind_caps(mps) -> dict[tuple[str, str], float]:
     """``{(d, t): wind's flow ceiling in MW}`` of an LP: the ``profile_flow_upper_limit`` rows' rhs over their wind
     flow coefficient (the flow is per unit size, 10 MW)."""
-    lp = scm.lp_snapshot().parse_mps(mps)
+    lp = lp_snapshot().parse_mps(mps)
     out = {}
     for row in lp.rows:
         if not row.startswith("profile_flow_upper_limit[wind,"):
@@ -119,12 +130,25 @@ def _weights(step) -> dict[tuple[str, str], float]:
 
 @pytest.fixture(scope="module")
 def within(tmp_path_factory):
-    return scm.run_spec(_toy("within_solve"), tmp_path_factory.mktemp("jump1_within"))
+    return scm.run_spec(_model("within_solve", {"": _toy("within_solve")}), tmp_path_factory.mktemp("jump1_within"))
 
 
 @pytest.fixture(scope="module")
 def separate(tmp_path_factory):
-    return scm.run_spec(_toy("design"), tmp_path_factory.mktemp("jump1_separate"))
+    from tests._support.coded_warnings import capture_coded
+
+    with capture_coded() as got:
+        built, steps = scm.run_spec(_model("design", {"": _toy("design"), "_outage": _toy("design", outage=True), "_min_up": _min_up_toy("design")}),
+                                    tmp_path_factory.mktemp("jump1_separate"))
+    return built, steps, got
+
+
+def _costs(steps: dict, unit: str = "coal") -> list[float]:
+    """Per solve the cost of the system of *unit* in the solution."""
+    suffix = unit.removeprefix("coal")
+    apart = {"_outage", "_min_up"} if not suffix else set()
+    return [step.solution.obj - sum(cost_of_part(step, other) for other in apart) if not suffix else cost_of_part(step, suffix)
+            for step in steps.values()]
 
 
 REALIZATION = [494_940.0, 490_560.0, 486_180.0, 219_000.0]
@@ -184,7 +208,7 @@ def test_two_stage_design_jump_one(separate):
     the forecasts made at its first step t_{r+1}: 10 x (0.80 / 0.20 + 0.01(r+1)) MW at both its steps, no realized
     step; it fixes coal's 2 units online at t_{r+1} (its fixing window is its 1-h jump).  The realization rolls are T-w2's R_r (same ceilings, weights, units online
     and objectives); solve (1) objectives as in the module docstring."""
-    built, steps = separate
+    built, steps, _got = separate
     names = [s for s, _, _ in built]
     assert names == ["st_uc", "st_dispatch"] * 4, names
     rolls = list(steps.values())
@@ -197,15 +221,15 @@ def test_two_stage_design_jump_one(separate):
         assert _weights(rolls[2 * r]) == {(f"p1_{b}", t): w for b, w in (("upper", 0.25), ("lower", 0.75))
                                           for t in own}, r
         pins = rolls[2 * r + 1].flex_data.p_fix_online.frame.with_columns(pl.col(c).cast(pl.Utf8) for c in "pdt")
-        assert pins.select("p", "d", "t", "value").rows() == [("coal", "p1", STEPS[r], pytest.approx(2.0))], r
+        assert pins.filter(pl.col("p") == "coal").select("p", "d", "t", "value").rows() == [("coal", "p1", STEPS[r], pytest.approx(2.0))], r
     _check_realization_rolls(rolls[1::2], [p for _, p, _ in built[1::2]])
-    objectives = srl._objectives(steps)
+    objectives = _costs(steps)
     assert objectives[0::2] == pytest.approx(SOLVE_ONE, rel=1e-9)
     assert objectives[1::2] == pytest.approx(REALIZATION, rel=1e-9)
 
 
-def test_outage_in_the_jump_on_a_fixed_unit(tmp_path):
-    """T-a2: the market design with the outage (``_toy("design", outage=True)``): coal is unavailable at t02 on R
+def test_outage_in_the_jump_on_a_fixed_unit(separate):
+    """T-a2: the system with the outage (``_toy("design", outage=True)``): coal is unavailable at t02 on R
     only.  The stochastic roll 1 (forecasts made at t02, coal available) fixes 2 units at t02 (the lower forecast
     needs 7.8 MW > one unit).  R_1's jump t02 cannot hold coal online (availability 0 < min load 0.5): the fix is
     lowered to the units the realized data allow, 0 (W-0599 lists it), and ``peak`` covers 10 - 5 = 5 MWh at 100 =
@@ -214,26 +238,26 @@ def test_outage_in_the_jump_on_a_fixed_unit(tmp_path):
     coal unit at its min load 2.5 MW (wind curtailed) 50 + 5 = 55 (peak: 170); lower residual 7.7: two units 154 +
     10 = 164 (one unit + peak 2.7: 100 + 5 + 270).  R_1 = 500 + 0.25 x 55 + 0.75 x 164 = 636.75 -> 1 394 482.5.
     Every solve is optimal."""
-    from tests._support.coded_warnings import capture_coded
-
-    with capture_coded() as got:
-        built, steps = scm.run_spec(_toy("design", outage=True), tmp_path)
+    built, steps, got = separate
     rolls = list(steps.values())
     assert len(rolls) == 8 and all(s.solution.optimal for s in rolls)
     r1 = rolls[3]
     assert built[3][0] == "st_dispatch"
-    assert _cells(rolls[2], "v_online_integer", "coal")[("p1_lower", "t02")] == pytest.approx(2.0, abs=1e-9)
-    assert _cells(r1, "v_online_integer", "coal")[("p1", "t02")] == pytest.approx(0.0, abs=1e-9)
-    assert _cells(r1, "v_flow", "peak")[("p1", "t02")] == pytest.approx(0.5, abs=1e-9)  # 5 MW / 10
-    assert r1.solution.obj == pytest.approx(636.75 * FACTOR, rel=1e-9)
-    assert "W-0599" in got.codes() and not got.names("W-0592")
+    assert _cells(rolls[2], "v_online_integer", "coal_outage")[("p1_lower", "t02")] == pytest.approx(2.0, abs=1e-9)
+    assert _cells(r1, "v_online_integer", "coal_outage")[("p1", "t02")] == pytest.approx(0.0, abs=1e-9)
+    assert _cells(r1, "v_flow", "peak_outage")[("p1", "t02")] == pytest.approx(0.5, abs=1e-9)  # 5 MW / 10
+    assert _costs(steps, "coal_outage")[3] == pytest.approx(636.75 * FACTOR, rel=1e-9)
+    assert got.names("W-0599") == ["coal_outage"] and not got.names("W-0592")
 
 
-def _min_up_toy() -> dict:
-    """The toy's timeline, rolls and node with one ``coal`` unit of 10 MW (``virtual_unitsize`` 10, ``existing`` 1,
+def _min_up_toy(method: str) -> tuple[list, list, list]:
+    """The toy's node with one ``coal`` unit of 10 MW (``virtual_unitsize`` 10, ``existing`` 1,
     ``integer``, min load 0.5, ``minimum_time_method`` min_uptime, ``min_uptime`` 2 h, 20 EUR/MWh, no start-up cost),
     ``peak`` 10 MW at 100 EUR/MWh and ``wind`` 10 MW: realized ``R`` 1, 0, 1, 1 at t01-t04 (made at t01);
-    forecasts ``upper`` (weight 1) / ``lower`` (weight 3) made at t02, t03, t04, 1.0 at every step they cover."""
+    forecasts ``upper`` (weight 1) / ``lower`` (weight 3) made at t02, t03, t04, 1.0 at every step they cover.  The
+    market design (*method* ``design``, whose stochastic stage fixes the units online of ``coal``) has forecasts made at
+    t01 too, and those made at t02 see the 0 of that hour."""
+    made = _made(method)
     entities = [["node", "elec", None], ["unit", "coal", None], ["unit", "peak", None], ["unit", "wind", None],
                 ["profile", "wp", None], ["unit__outputNode", ["coal", "elec"], None],
                 ["unit__outputNode", ["peak", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
@@ -242,21 +266,20 @@ def _min_up_toy() -> dict:
     active = [("node", "elec"), ("unit", "coal"), ("unit", "peak"), ("unit", "wind")]
     series = {"R": {"t01": {"t01": 1.0, "t02": 0.0, "t03": 1.0, "t04": 1.0}}}
     for b in ("upper", "lower"):
-        series[b] = {f"t0{k}": {t: 1.0 for t in STEPS[k - 1:]} for k in (2, 3, 4)}
-    values = [*srl._node("elec", "balance", pack(-10.0, "float")),
+        series[b] = {f"t0{k}": {t: 1.0 for t in STEPS[k - 1:]} for k in made}
+        if method == "design":
+            series[b]["t02"]["t02"] = 0.0
+    values = [*srl._node("elec", "balance", b64(-10.0, "float")),
               *srl._unit("coal", "elec", 1.0, 20.0), *srl._unit("peak", "elec", 10.0, 100.0),
               *srl._unit("wind", "elec", 10.0, 0.0),
-              ["unit", "coal", "virtual_unitsize", pack(10.0, "float"), "init"],
-              ["unit", "coal", "startup_method", pack("integer", "str"), "init"],
-              ["unit", "coal", "min_load", pack(0.5, "float"), "init"],
-              ["unit", "coal", "minimum_time_method", pack("min_uptime", "str"), "init"],
-              ["unit", "coal", "min_uptime", pack(2.0, "float"), "init"],
-              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+              ["unit", "coal", "virtual_unitsize", b64(10.0, "float"), "init"],
+              ["unit", "coal", "startup_method", b64("integer", "str"), "init"],
+              ["unit", "coal", "min_load", b64(0.5, "float"), "init"],
+              ["unit", "coal", "minimum_time_method", b64("min_uptime", "str"), "init"],
+              ["unit", "coal", "min_uptime", b64(2.0, "float"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", srl._series(series), "init"]]
-    fan = srl._fan([("upper", {f"t0{k}": 1.0 for k in (2, 3, 4)}, "no"),
-                    ("lower", {f"t0{k}": 3.0 for k in (2, 3, 4)}, "no"),
-                    ("R", {"t01": 0.0}, "yes")])
-    return srl._model(STEPS, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values)
+    return entities, active, values
 
 
 def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(tmp_path):
@@ -268,15 +291,37 @@ def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(tmp_path
     tail, weights 0.25 / 0.75: 300 -> 657 000.  Roll 2: t03 on R (wind 10), the start at t02 carried from roll 1's
     realized jump keeps coal online at t03 at min load: 100; tails t04: offline (2 h done): 219 000 (without the
     carry: 0).  Roll 3: t04 on R, offline: 0."""
-    built, steps = scm.run_spec(_min_up_toy(), tmp_path)
+    built, steps = scm.run_spec(_model("within_solve", {"_min_up": _min_up_toy("within_solve")}), tmp_path)
     assert len(built) == 4 and not any("realized_dispatch" in s for s, _, _ in built)
     rolls = list(steps.values())
-    online = [_cells(s, "v_online_integer", "coal") for s in rolls]
+    online = [_cells(s, "v_online_integer", "coal_min_up") for s in rolls]
     assert online[1] == pytest.approx({("p1", "t02"): 1.0, ("p1_upper", "t03"): 1.0, ("p1_lower", "t03"): 1.0},
                                       abs=1e-9)
     assert online[2][("p1", "t03")] == pytest.approx(1.0, abs=1e-9)
-    assert _cells(rolls[2], "v_flow", "coal")[("p1", "t03")] == pytest.approx(0.5, abs=1e-9)  # 5 MW / unit size 10
+    assert _cells(rolls[2], "v_flow", "coal_min_up")[("p1", "t03")] == pytest.approx(0.5, abs=1e-9)  # 5 MW / unit size 10
     assert srl._objectives(steps) == pytest.approx([0.0, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
+
+
+def test_min_uptime_across_the_rolls_of_a_stochastic_stage(separate):
+    """The market design of the same toy (hand, factor 2190 per MWh-hour).  Each roll of the stochastic stage plans two
+    steps on the forecasts made at its first one, and fixes the units online of the first for the realization stage.
+    Roll 0 (t01, t02; forecasts made at t01 see wind 10 MW): coal stays offline, 0.
+    Roll 1 (t02, t03; made at t02: no wind, then 10): coal starts at t02, 10 MWh = 200, and its 2 h hold it online at
+    t03 at min load 5 MW = 100: 300.  The realization stage starts it at t02 too.
+    Roll 2 (t03, t04; made at t03: wind 10): only the start at t02 keeps coal online at t03, in both forecasts: 100; at
+    t04 the 2 h are over.  Without the carry the stage would plan coal offline: 0.
+    Roll 3 (t04): 0.
+    The realization stage: roll 0 has t01 on R (0) and t02 on the forecasts made there: 200; rolls 1 and 2 as the
+    stochastic ones, 300 and 100; roll 3: 0."""
+    built, steps, _got = separate
+    assert [s for s, _, _ in built] == ["st_uc", "st_dispatch"] * 4
+    online = [_cells(s, "v_online_integer", "coal_min_up") for s in steps.values()]
+    assert online[4] == pytest.approx({("p1_upper", "t03"): 1.0, ("p1_lower", "t03"): 1.0,
+                                       ("p1_upper", "t04"): 0.0, ("p1_lower", "t04"): 0.0}, abs=1e-9)
+    assert [online[2 * r + 1][("p1", t)] for r, t in enumerate(STEPS)] == pytest.approx([0.0, 1.0, 1.0, 0.0], abs=1e-9)
+    objectives = _costs(steps, "coal_min_up")
+    assert objectives[0::2] == pytest.approx([0.0, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
+    assert objectives[1::2] == pytest.approx([200 * FACTOR, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
 
 
 def _prices(folder, roll: str) -> dict[tuple[str, str], float]:
@@ -298,7 +343,7 @@ def test_jump_price_is_the_base_periods_own_dual(tmp_path, w_b, state, objective
     spec = srl._tw1(w_b)
     for row in spec["parameter_values"]:
         if row[:3] == ["unit", "gas", "existing"]:
-            row[3] = pack(10.0, "float")
+            row[3] = b64(10.0, "float")
     built, steps = scm.run_spec(spec, tmp_path)
     assert len(built) == 2
     first = list(steps.values())[0]

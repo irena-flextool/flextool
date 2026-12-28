@@ -32,7 +32,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_profile_flow_upper_emits_correct_rows(scenario_run)-> None:
     pb, data = build(scenario_run("wind"))
 

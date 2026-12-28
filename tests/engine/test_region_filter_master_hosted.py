@@ -135,7 +135,7 @@ def mb_data(_runs):
     """Build-through fixture data: trade-invest sibling with node invest
     on ``lh2_B``, unit invest on ``liquefier_B`` and a second
     ``liquefier_B`` output arc (⇒ INDIRECT nvar unit).  See
-    ``lh2_master_build_db_url`` in ``tests/conftest.py``."""
+    ``_master_build`` in ``tests/conftest.py``."""
     return load_scenario(_runs[2])
 
 
@@ -767,7 +767,7 @@ class TestMasterNetworkDataValidation:
 
     @pytest.mark.parametrize("field", [
         "flow_from_co2_priced", "flow_to_co2_priced",
-        "flow_from_co2_capped", "flow_to_co2_capped", "flow_to_co2_capped_total",
+        "flow_from_co2_capped", "flow_to_co2_capped", "flow_to_co2_capped_cumulative",
     ])
     def test_co2_flow_on_a_coupling_arc_raises(self, lh2_data, field) -> None:
         """A CO2 flow (priced or capped, emission or removal) on a
@@ -790,8 +790,8 @@ class TestMasterNetworkDataValidation:
                   master_hosted_nodes=MASTER_BIG)
 
     @pytest.mark.parametrize("removal, emission, group", [
-        ("flow_to_co2_capped", "flow_from_co2_capped", "group_co2_max_period"),
-        ("flow_to_co2_capped_total", "flow_from_co2_capped_total", "group_co2_max_total"),
+        ("flow_to_co2_capped", "flow_from_co2_capped", "group_co2_max_annual"),
+        ("flow_to_co2_capped_cumulative", "flow_from_co2_capped_cumulative", "group_co2_max_cumulative"),
     ])
     def test_co2_capped_group_with_a_master_removal_flow_straddles(
         self, lh2_data, removal, emission, group
@@ -836,7 +836,7 @@ class TestMasterNetworkDataValidation:
     @pytest.mark.parametrize("emission, removal", [
         ("flow_from_co2_priced", "flow_to_co2_priced"),
         ("flow_from_co2_capped", "flow_to_co2_capped"),
-        ("flow_from_co2_capped_total", "flow_to_co2_capped_total"),
+        ("flow_from_co2_capped_cumulative", "flow_to_co2_capped_cumulative"),
     ])
     def test_co2_emission_and_credit_of_one_cut_connection_are_accepted(
         self, lh2_data, emission, removal
@@ -880,7 +880,7 @@ class TestMasterNetworkDataValidation:
                 "c": ["co2", "co2"],
                 "g": ["daily_group", "daily_group"],
             }),
-            group_co2_max_period=pl.DataFrame({"g": ["daily_group"]}),
+            group_co2_max_annual=pl.DataFrame({"g": ["daily_group"]}),
         )
         with pytest.raises(RuntimeError, match=r"CO2-capped group"):
             _master(data2, MASTER_BIG)
@@ -989,10 +989,10 @@ class TestAllMasterContentPartition:
         data2 = _copy_with(
             lh2_enum_data,
             flow_from_co2_capped=capped,
-            group_co2_max_period=pl.DataFrame({"g": ["daily_group"]}),
+            group_co2_max_annual=pl.DataFrame({"g": ["daily_group"]}),
         )
         md = _master(data2, MASTER_ALL6)
-        assert _col_values(md.group_co2_max_period, "g") == {"daily_group"}
+        assert _col_values(md.group_co2_max_annual, "g") == {"daily_group"}
         assert md.flow_from_co2_capped.height == 2
         splits = split(
             data2,
@@ -1001,7 +1001,7 @@ class TestAllMasterContentPartition:
             master_hosted_nodes=MASTER_ALL6,
         )
         for s in splits:
-            gm = s.data.group_co2_max_period
+            gm = s.data.group_co2_max_annual
             assert gm is None or "daily_group" not in _col_values(gm, "g"), \
                 s.region
             assert s.data.flow_from_co2_capped.height == 0, s.region
@@ -1023,7 +1023,7 @@ class TestAllMasterContentPartition:
                 "p": ["pipe_BC", "wind_A"], "source": ["lh2_B", "wind_A"],
                 "sink": ["lh2_C", "elec_A"], "c": ["co2", "co2"],
                 "g": ["daily_group", "region_group"]}),
-            group_co2_max_period=pl.DataFrame({"g": ["daily_group", "region_group"]}),
+            group_co2_max_annual=pl.DataFrame({"g": ["daily_group", "region_group"]}),
         )
         md = _master(data2, MASTER_ALL6)
         assert sorted(md.flow_to_co2_capped.select(

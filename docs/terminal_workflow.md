@@ -96,7 +96,8 @@ After `pip install -e .` or `pip install .`, these commands are available direct
 | `flextool-migrate-database` | `flextool.cli.cmd_migrate_database:main` |
 | `flextool-extensions` | `flextool.cli.cmd_extensions:main` (create a new database with core only or a choice of extensions, list and add extensions: [Database extensions](#database-extensions)) |
 | `flextool-freeze` | `flextool.cli.cmd_freeze_database:main` |
-| `flextool-repair-value-list` | `flextool.cli.cmd_repair_value_list:main` (repair a database that warning W-0490 names, and restore method parameter defaults an old upgrade left empty: [Repairing a value list](#repairing-a-value-list-w-0490)) |
+| `flextool-repair-value-list` | `flextool.cli.cmd_repair_value_list:main` (repair a database that warning W-0490 names: [Repairing a value list](#repairing-a-value-list-w-0490)) |
+| `flextool-reset-defaults` | `flextool.cli.cmd_reset_defaults:main` (put a database right that a run stops for its changed defaults: [Resetting changed defaults](#resetting-changed-defaults)) |
 | `flextool-flatten-storages` | `flextool.cli.cmd_flatten_storages:main` (convert old storages, a storage node with one connection or with a charging and / or a discharging unit, into built-in storages in a copy of the database: [Converting existing storages](reference/storages.md#converting-existing-storages)) |
 | `flextool-project` | `flextool.cli.cmd_project_package:main` |
 | `flextool-time-runs` | `flextool.cli.cmd_time_runs:main` |
@@ -407,6 +408,8 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
 | `--no-purge` | Do not purge existing data before importing |
 
+The workbook must be at the data version of the database: otherwise the command changes nothing and says what to do
+(`flextool-read-tabular-input`, below, takes a workbook of any version).
 A sheet that is not a FlexTool sheet (a calculation sheet of your own, say) is left out and named in one line of the
 log.  Values the database refuses are listed after everything else is written, and the command exits with status 1.
 
@@ -487,7 +490,7 @@ Sensitivity overrides that the sensitivity import does not translate are listed 
 
 **Online variables and minimum load.** With `use online` 1, a unit with a `min load`, a `startup cost` or a min up / down time gets online variables, as in FlexTool 2: `startup_method` linear, its `min_load` and `startup_cost`, and `minimum_time_method` for its times. Its `conversion_method` is `min_load_efficiency` (with `efficiency_at_min_load`) when `eff at min load` is set and differs from `efficiency`, else `constant_efficiency`; the minimum load applies either way. With `use online` 0 FlexTool 2 has no online variables and ignores `eff at min load`, and so does the import (min up / down times are kept with `minimum_time_method` none). A storage unit gets these on its discharger. FlexTool 2 leaves online variables, minimum load, start-ups and reserves out of its investment run; FlexTool 4 keeps them in the investment solve too, so the investments take them into account (the report names the units and reserves). A sensitivity of `use online` or of a unit type's `min load`, `eff at min load`, `efficiency`, `startup cost`, `min uptime (h)` or `min downtime (h)` sets the unit's online parameters for that scenario in the same way. So does a `min load` or `efficiency` sensitivity on the `units` sheet, which FlexTool 2 ignored (it reads them only from `unit_type`); the report lists these.
 
-**Storage units.** A unit with `eff charge` becomes a charger (grid to a storage node), the storage node and a discharger (storage node to grid). The upgrade to the current data version makes each storage node a *node_is_the_storage* storage of the same name (the storage size moves to its `unit_size_energy` and `number_of_existing_storages`); `flextool-flatten-storages` can then convert a charger and discharger pair into a built-in storage when the two are one flow capacity with one efficiency (see [Storages](reference/storages.md#converting-existing-storages)). FlexTool 2 limits the charge from the grid to the unit's capacity; a FlexTool 4 unit's capacity is on its output side, so the charger's output gets `capacity_max_coeff` = `eff charge`, below or above 1 (the grid-side charge is then at most the capacity, and so is its ramp). The `fixed cost/kW/year` goes to the discharger, which has the unit's capacity and investment. Only a storage with an inflow series may spill (`penalty_down` 0), as in FlexTool 2; other storage nodes get the loss of load penalty.
+**Storage units.** A unit with `eff charge` becomes a charger (grid to a storage node), the storage node and a discharger (storage node to grid). The upgrade to the current data version makes each storage node a *node_is_the_storage* storage of the same name (the storage size moves to its `unit_size_energy` and `number_of_existing_storages`); `flextool-flatten-storages` can then convert a charger and discharger pair into a built-in storage when the two are one flow capacity with one efficiency (see [Storages](reference/storages.md#converting-existing-storages)). FlexTool 2 limits the charge from the grid to the unit's capacity; a FlexTool 4 unit's capacity is on its output side, so the charger's output gets `max_share_of_capacity` = `eff charge`, below or above 1 (the grid-side charge is then at most the capacity, and so is its ramp). The `fixed cost/kW/year` goes to the discharger, which has the unit's capacity and investment. Only a storage with an inflow series may spill (`penalty_down` 0), as in FlexTool 2; other storage nodes get the loss of load penalty.
 
 **Unit groups.** A unitGroup becomes a group with its units (`group__unit`); its `max invest MW` / `min invest MW` become the group's `invest_max_total` / `invest_min_total` (`invest_method` *invest_total*; FlexTool 2's empty or 0 maximum is `inf`). A storage unit counts once, by its discharger (the charger invests the same). The `max invest MWh` / `min invest MWh` go to a group `<unitGroup>_storage` with the storage nodes of the unitGroup's storage units and reservoirs (inflow units with a storage), since a FlexTool 4 group has one limit for its units and storages alike; the group is made for every unitGroup with such a unit (without limits it limits nothing), so that a sensitivity can set them. A member without its own `max invest (MW)` (or `(MWh)`, for its storage) has no limit of its own when the unitGroup has that maximum (`invest_max_total` `inf`; the group bounds it), as in FlexTool 2; without a group maximum it does not invest. The report lists MWh limits of a unitGroup without a unit with a storage, and those that a group of the workbook with the name `<unitGroup>_storage` keeps out.
 
@@ -597,9 +600,48 @@ flextool-freeze input.sqlite --unfreeze
 
 Freezing writes into the file, so take the SHA-256 of the released file after freezing it. Editing a frozen database (in the database editor, or by importing data into it) is not prevented.
 
+### Resetting changed defaults
+
+A run stops when a parameter's default in the database is not FlexTool's, or when the *active by default* setting of an entity class is not. `flextool-reset-defaults` puts such a database right:
+
+```
+flextool-reset-defaults my_model.sqlite
+```
+
+- **Each changed default becomes a value.** Every entity that has no value of its own in some scenario gets the old default as its value, and the default is set back to FlexTool's. A changed *active by default* setting becomes an entity alternative of each entity that has none, so every scenario keeps its entities.
+- **The values go into one alternative**, the lowest of every scenario, so a value in any other alternative wins. If your scenarios share no such alternative, the command makes a new one, `former_defaults`, and adds it to all of them. Add it to scenarios you make later, too.
+- **An empty default** is set back to FlexTool's. Nothing is written, unless a run read the empty default as something else.
+- **Left out** are values that an entity cannot take, for example `efficiency` on a storage whose `storage_method` is `node_is_the_storage`. The report names them. A storage that has that method in some scenarios only gets no value either, because the value would stand in every scenario; the report names the scenarios that had the old default for it.
+
+The command changes the database in place. Before that it makes a backup, `my_model.sqlite.before_defaults_reset.bak`, which it keeps. It writes a report, `my_model.sqlite.defaults_reset.txt`, that lists every value it wrote. Earlier backups and reports are never overwritten: the next ones get `-1`, `-2`, ... before the suffix. If something fails, the database stays as it was.
+
+**Results can change.** Earlier FlexTool versions used a changed default for some parameters, for others only while no entity had a value of its own, and for others never. Now every entity gets it. The report lists the parameters concerned. It also names the entities that keep their own value but can still read the default: those whose map leaves out a period or a time step, and the node and connection inside a built-in storage. To keep the results of such a map, add the missing entries. If a run then stops with an input error that names one of the written values, remove that value or complete the input as the message says.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The defaults were set back, or they were FlexTool's already |
+| 1 | Nothing was changed: the database is at another data version (migrate it first), it may have the fault of warning W-0490 ([repair it](#repairing-a-value-list-w-0490) first), it has [a value list that is not FlexTool's](#a-value-list-that-is-not-flextools), it is in use, or an error occurred |
+| 2 | Nothing was changed: the database is [frozen](#freeze-a-released-database). The message gives the two commands that reset a copy |
+
+#### A value list that is not FlexTool's
+
+A method parameter takes its values from a list that is stored in the database. If the database's own list does not have FlexTool's default, the default cannot be set back, and `flextool-reset-defaults` changes nothing. The message of the run and of the command names the parameter, the list and the value that is missing. No FlexTool command repairs such a list, and upgrading the same file again does not either. Do one of these:
+
+- **Upgrade an older copy**, if you have one, with this FlexTool, and run that. If its list is not FlexTool's either, the message comes again.
+- **Move the data to a new database** through an Excel file:
+
+    ```
+    flextool-export-to-tabular sqlite:///my_model.sqlite my_model.xlsx
+    flextool-read-tabular-input sqlite:///my_new_model.sqlite --tabular-file-path my_model.xlsx
+    ```
+
+    If the workbook has a parameter or a value that a FlexTool database does not take, the second command names it and makes no database. Correct it in the workbook and run the command again. The new database has FlexTool's defaults: give the entities that should have another value a value of their own.
+
+Do not add the missing value to the list by hand. The database can have other names that FlexTool does not know, and a run would leave their values out without a message; the import names them.
+
 ### Repairing a value list (W-0490)
 
-Warning [W-0490](reference/warnings.md#w-0490) says that an old Spine library may have overwritten the `not_allowed` member of the `invest_methods` value list when the database was upgraded (with it, the method parameter defaults and values that were `not_allowed` now read `cumulative_limits`, which lets those entities invest without limit). `flextool-repair-value-list` repairs such a database. In the same run it also restores method parameter defaults (such as `conversion_method` or `solve_mode`) that an upgrade before FlexTool 4.6.3 left empty.
+Warning [W-0490](reference/warnings.md#w-0490) says that an old Spine library may have overwritten the `not_allowed` member of the `invest_methods` value list when the database was upgraded (with it, the method parameter defaults and values that were `not_allowed` now read `cumulative_limits`; a run stops until the method parameter defaults are FlexTool's, and for each value `cumulative_limits` without a `cumulative_max_capacity`). `flextool-repair-value-list` repairs such a database.
 
 *Method parameters* are the parameters whose value is chosen from a list (methods, yes/no flags, the solver ...); a *method parameter default* is the default value of such a parameter in the database, and *FlexTool's default* is the value FlexTool ships for it.
 
@@ -615,21 +657,21 @@ In PowerShell, quote with single quotes: `flextool-repair-value-list 'C:\models\
 
 **Questions.** The tool asks one question for all method parameter defaults (Enter / `e` / `x` / `q`, with one of two closings), then one per group of similar items, where **Enter** takes the suggestion:
 
-- the **method parameter defaults** (`invest_method` of unit, connection and node that read `cumulative_limits`, and the empty defaults below) and the storage nodes come first, in one block. It says once why they are asked and lists each default with the number of entities that rely on it (that have no value of their own in at least one scenario). If Enter changes no result, it says so; otherwise it lists the entities to check afterwards (those that relied on an `invest_method` default reading `cumulative_limits`, split by whether they have a cumulative cap, and the storage nodes). Enter restores FlexTool's defaults, keeps an `invest_method` default changed by hand after the last upgrade (see **Limits**) and keeps the start of the storage nodes free;
+- the **method parameter defaults** (`invest_method` of unit, connection and storage that read `cumulative_limits`) come first, in one block. It says once why they are asked and lists each default with the number of entities that rely on it (that have no value of their own in at least one scenario). If Enter changes no result, it says so; otherwise it lists the entities to check afterwards (those that relied on such a default, split by whether they have a cumulative cap). Enter restores FlexTool's defaults. A default can be skipped but not kept, because FlexTool is meant to run with its own defaults: a value that should hold for many entities is given to the entities;
 - a **value** saved before the upgrade that read `not_allowed`: the suggestion is `not_allowed` (marked "certain");
 - a **value** saved after the upgrade: there is no suggestion, because nobody can tell from the file whether `cumulative_limits` was meant. Check it against your notes or Excel input.
 
-The keys of the block: **Enter** takes each suggestion, `e` goes through the defaults and storage nodes one by one (offered when Enter changes results or an `invest_method` default that reads `cumulative_limits` is listed), `x` skips them all (they stay as they are; the warning they belong to, W-0490 for an `invest_method` default and W-0491 for the others, stays until a run answers them), `q` quits. The keys of the other questions: `k` keeps the current value, `set:<member>` sets that member (a number works too where the question lists the members), `x` skips, `e` answers each item of a group one by one, `q` quits. A summary and a confirmation come before anything is written. If you quit, the answers so far go to `<name>_repaired.sqlite.value_list_answers.csv` (next to the database, or in the current folder if that folder cannot be written): finish them there and run the tool with `--answers` (see below).
+The keys of the block: **Enter** takes each suggestion, `e` goes through the defaults one by one, `x` skips them all (they stay as they are: W-0490 stays until a run answers them, and FlexTool does not run the database), `q` quits. The keys of the other questions: `k` keeps the current value, `set:<member>` sets that member (a number works too where the question lists the members), `x` skips, `e` answers each item of a group one by one, `q` quits. A summary and a confirmation come before anything is written. If you quit, the answers so far go to `<name>_repaired.sqlite.value_list_answers.csv` (next to the database, or in the current folder if that folder cannot be written): finish them there and run the tool with `--answers` (see below).
 
 **Answering in a file (dry run, answers, apply).** Without a terminal, or to think the answers over:
 
 ```bash
 flextool-repair-value-list my_model.sqlite --dry-run --write-answers answers.csv
-# fill in the "answer" column: keep, set:<member> or skip (empty = skip)
+# fill in the "answer" column: keep (values only), set:<member> or skip (empty = skip)
 flextool-repair-value-list my_model.sqlite --answers answers.csv
 ```
 
-The file is UTF-8 with `,` between columns. Excel with a Finnish (or other `;`) locale opens it as one column on a double-click; open it instead from Excel's **Data → From Text/CSV** (choose "65001: Unicode (UTF-8)" and the comma delimiter, then **Load**), or edit it in any text editor. Save it as **CSV UTF-8**: the tool reads `,` and `;`. Edit only the `answer` column. The `file_key` column ties the file to this database: a file made for another copy (even a copy of the same database with more changes) is refused. A row of a method parameter default or a storage node that this run does not ask about (for example a file written before the database was upgraded) gives a warning and is left as it is. `--accept-certain` answers only the items marked "certain" with their suggestion; method parameter defaults and storage questions are always asked.
+The file is UTF-8 with `,` between columns. Excel with a Finnish (or other `;`) locale opens it as one column on a double-click; open it instead from Excel's **Data → From Text/CSV** (choose "65001: Unicode (UTF-8)" and the comma delimiter, then **Load**), or edit it in any text editor. Save it as **CSV UTF-8**: the tool reads `,` and `;`. Edit only the `answer` column. The `file_key` column ties the file to this database: a file made for another copy (even a copy of the same database with more changes) is refused. A row of a method parameter default that this run does not ask about gives a warning and is left as it is. `--accept-certain` answers only the items marked "certain" with their suggestion; method parameter defaults are always asked.
 
 **An older copy as evidence.** If you have a copy of the database from before the upgrade (data version 21 or older), add `--archive "<old copy>"`: where the old copy proves what a value was, the tool marks it "certain". A copy the tool cannot use is refused, and the message says why.
 
@@ -645,17 +687,15 @@ The file is UTF-8 with `,` between columns. Excel with a Finnish (or other `;`) 
 
 **The repair record ends the warning.** When every item has an answer (`keep` counts as an answer; `skip` does not), the copy holds a record of the repair, and W-0490 and the GUI's "Please check this database" message stop for that copy. A run with a skipped item still writes the other answers, but no record: the warning stays until every item has an answer. Running the tool again on a repaired copy asks nothing and lists the items you kept. To change the decisions, run it again on the original database. A database you fixed by hand (for example by renaming the member back to `not_allowed`) needs one tool run to record the repair; it asks only about what the hand fix does not settle.
 
-**A list the tool cannot read (exit code 4).** First go through the checklist of [W-0490](reference/warnings.md#w-0490) on the database. If the tool still gives exit code 4, run it with `--checked-by-hand`: you confirm that you have checked every item of the checklist by hand (type `yes` at the question; without a terminal, add `--yes`). The tool then changes no value for W-0490: it only writes the repair record into the repaired copy, so W-0490 ends for that copy. Empty method parameter defaults (below) are still asked about as usual. The option is refused for a database the tool can read (run it without the option), while the list still lacks a member (steps 2-3), and for a database with several W-0490 sessions (please report such a file).
+**A list the tool cannot read (exit code 4).** First go through the checklist of [W-0490](reference/warnings.md#w-0490) on the database. If the tool still gives exit code 4, run it with `--checked-by-hand`: you confirm that you have checked every item of the checklist by hand (type `yes` at the question; without a terminal, add `--yes`). The tool then changes no value for W-0490: it only writes the repair record into the repaired copy, so W-0490 ends for that copy. The option is refused for a database the tool can read (run it without the option), while the list still lacks a member (steps 2-3), and for a database with several W-0490 sessions (please report such a file).
 
 **Swapping the repaired copy in.** Check the report, run a scenario on the repaired copy and compare the investments with earlier results. Then close Spine Toolbox and the FlexTool window, move the original out of the way (keep it as the backup) and rename `<name>_repaired.sqlite` to the original name. In a FlexTool GUI project the database is in the project's `input_sources/` folder, so the repaired copy appears there as one more input source until you swap it in; keep the backup outside `input_sources/`, or it is listed as an input source too.
 
-**Restoring empty method parameter defaults.** An upgrade with FlexTool before 4.6.3 could leave method parameter defaults (such as `conversion_method`, `invest_method`, `solve_mode`) empty. Enter restores FlexTool's default for each empty one. This changes no result: FlexTool already uses its default when none is stored. A default emptied by hand is restored too, because restoring it changes nothing; an `invest_method` default changed by hand to `cumulative_limits` is kept, because restoring that one can change results (for the entities that rely on it). One effect of that old upgrade is different: a storage node that relied on the old `storage_start_end_method` default `fix_start` and had its own start value kept its start fixed in an unaffected database, but this database leaves it free. Enter keeps the start free and lists such nodes, so that you can check them; the report (`.value_list_repair.txt`) lists them too, under "Check by hand". Many models bind storage with `storage_binding_method` instead of fixing the start, so check how your model is meant to work. To fix a start here, type `e` and answer `set:fix_start` for that node. Until every storage question has an answer, the default of `storage_start_end_method` stays empty (the summary says so) and the tool asks again at its next run. These defaults have their own repair record; a default emptied again later is asked again. Until a copy holds that record, each run and the GUI give note [W-0491](reference/warnings.md#w-0491) for the database (the GUI message "Method parameter defaults lost in an old upgrade" has no Dismiss message button); only the record ends it, also when you keep some defaults empty (`e`, then `k`).
-
-**Limits.** An `invest_method` default counts as changed by hand when it was saved after the last upgrade (FlexTool's own refresh and repair commits do not count). The GUI upgrades input databases by itself, so a `cumulative_limits` default you chose before the 4.7.0 upgrade is offered `not_allowed`: if you chose it yourself, type `e` and keep it. Removing the database's metadata (for example with a Spine Toolbox purge) removes the repair record, and the warning comes back: run the tool again. A database whose `invest_methods` list was cut down on purpose (a shipped member deleted) cannot get a repair record, so the warning stays. The tool repairs `.sqlite` files only.
+**Limits.** An `invest_method` default that was changed by hand after the last upgrade (FlexTool's own refresh and repair commits do not count) is not asked about: the tool names it and leaves it as it is (`flextool-reset-defaults` [sets it back](#resetting-changed-defaults)). The GUI upgrades input databases by itself, so a `cumulative_limits` default you chose before the 4.7.0 upgrade is offered `not_allowed`: if you chose it yourself, give `cumulative_limits` to the entities as their own value. Removing the database's metadata (for example with a Spine Toolbox purge) removes the repair record, and the warning comes back: run the tool again. A database whose `invest_methods` list was cut down on purpose (a shipped member deleted) cannot get a repair record, so the warning stays. The tool repairs `.sqlite` files only.
 
 ### Sharing a project
 
-`flextool-project` writes a project to one file, checks such a file and imports it (the FlexTool window does the same from **Manage projects… → Export… / Import…**).
+`flextool-project` writes a project to one file, checks such a file and imports it (the FlexTool window does the same from **Projects… → Export… / Verify… / Import…**).
 
 ```bash
 flextool-project export UAE_ref --results WOM_1,WEM_1 -o UAE_ref.flextool.zip
@@ -735,7 +775,7 @@ times can differ a little from that project's runs in the window.
 Plots are off in the timed runs by default because they are the slowest part of a small model's run and an
 exercise does not need them: participants see every plot in the result viewer, which draws them from the results.
 Switch them off for an exercise project with the **Auto-gen** tick of **Scenario pngs** in the FlexTool window
-(see [Outputs](flextool_gui_interface.md#outputs-unified-table); the tick is saved in the project's
+(see [File outputs](flextool_gui_interface.md#file-outputs); the tick is saved in the project's
 `settings.yaml`, so a shared project keeps it), with `--write-methods parquet` on `flextool-run`, or with
 `output-plot` in the Spine Toolbox settings database.
 

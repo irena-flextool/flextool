@@ -18,14 +18,6 @@ from flextool.spinedb_backend._axis_enums import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# Test seam (spec fix_map_reading.md §4 golden snapshot): when False, the
-# per-row period/time placement (§3.1) is bypassed and PERIOD_TIME_PARAMS
-# keys fall through to the legacy positional unroll.  Always True in
-# production; the golden snapshot test flips it to capture the legacy
-# baseline and assert the new path is byte-identical for single-shape /
-# non-registry parameters.
-_PERIOD_TIME_PLACEMENT_ENABLED = True
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -115,6 +107,12 @@ _DEFAULT_INDEX_NAMES = ("period", "tier", "branch", "t", "sub_index")
 _FIXED_INDEX_COLS: dict[str, dict[int, tuple[str, ...]]] = {
     "piecewise_linear_efficiency": {1: ("load",), 2: ("period", "load")},
 }
+
+
+def first_branch(level: Any) -> Any:
+    """The value of a non-empty map level that tells the depth and the labels of the levels below it: the first one,
+    an empty map passed over where it can be (it holds no value, so it says nothing about them)."""
+    return next((v for v in level.values if not (hasattr(v, "indexes") and len(v.values) == 0)), level.values[0])
 
 
 class _ValueUnroll:
@@ -345,8 +343,7 @@ class _ValueUnroll:
         # parameter no longer collide by position.  Returns ``None`` when
         # nothing can be classified (no enums + silent labels, etc.); the
         # legacy positional path below then runs, byte-for-byte as before.
-        if (_PERIOD_TIME_PLACEMENT_ENABLED
-                and self._period_time_placement(entity_class, parameter_name, rows)):
+        if self._period_time_placement(entity_class, parameter_name, rows):
             pt = self._unroll_period_time_rows(
                 rows, ent_cols, parameter_name, entity_class,
             )
@@ -590,7 +587,7 @@ class _ValueUnroll:
                 # Probe the first child value to continue.
                 if len(cur.values) == 0:
                     break
-                cur = cur.values[0]
+                cur = first_branch(cur)
                 continue
             if isinstance(cur, TimeSeries):
                 cols.append("t")

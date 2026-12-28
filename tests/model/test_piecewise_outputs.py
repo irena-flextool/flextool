@@ -27,7 +27,8 @@ from fractions import Fraction as Fr
 import pandas as pd
 import pytest
 
-from tests.model._piecewise_oracle_db import balance_node, make_oracle_db, merge, scalar, time_settings, unit
+from tests.db_utils import b64
+from tests.model._piecewise_oracle_db import balance_node, make_oracle_db, merge, time_settings, unit
 from tests.model.test_piecewise_oracles import CASES, E_CURVE, _pw
 
 pytestmark = pytest.mark.solver
@@ -41,11 +42,11 @@ def _o3_coarse() -> tuple:
     """O3 on four 1-h steps, its two balance nodes in a group with ``new_stepduration`` 2 h (module docstring)."""
     group = ([["group", "two_h", None], ["group__node", ["two_h", "power_bal"], None],
               ["group__node", ["two_h", "h2"], None]],
-             [["group", "two_h", "new_stepduration", scalar(2.0)]])
+             [["group", "two_h", "new_stepduration", b64(2.0)]])
     return merge(time_settings(4, ["p2030"]), group,
                  balance_node("power_bal", 60.0, penalty_down=1000.0, penalty_up=10000.0),
                  balance_node("h2", -30.0, penalty_down=1000.0, penalty_up=10000.0),
-                 unit("E", ["power_bal"], ["h2"], _pw(E_CURVE, existing=scalar(100.0))))
+                 unit("E", ["power_bal"], ["h2"], _pw(E_CURVE, existing=b64(100.0))))
 
 
 def _o3_delayed() -> tuple:
@@ -54,7 +55,7 @@ def _o3_delayed() -> tuple:
                  balance_node("power_bal", {"t01": 60.0, "t02": 50.0, "t03": 55.0},
                               penalty_down=1000.0, penalty_up=10000.0),
                  balance_node("h2", -30.0, penalty_down=1000.0, penalty_up=10000.0),
-                 unit("E", ["power_bal"], ["h2"], _pw(E_CURVE, existing=scalar(100.0), delay=scalar(1.0))))
+                 unit("E", ["power_bal"], ["h2"], _pw(E_CURVE, existing=b64(100.0), delay=b64(1.0))))
 
 
 _CASES = {**CASES, "O3-coarse": _o3_coarse, "O3-delayed": _o3_delayed}
@@ -64,11 +65,6 @@ _CASES = {**CASES, "O3-coarse": _o3_coarse, "O3-delayed": _o3_delayed}
 def _free_runs():
     yield
     _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _write(tmp_path_factory, name: str, *, caplog):

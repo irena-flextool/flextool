@@ -29,13 +29,14 @@ checked-in ``.sqlite``).
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -43,19 +44,8 @@ BASE = "network_coal_wind_battery_invest_cumulative"
 PERIODS = ("p2020", "p2025", "p2030", "p2035")
 
 
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _overlay(data: dict, extra: tuple = ()) -> tuple[dict, str]:
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     retire = lps._pmap({"p2020": 40.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
     data = lps._overlay(
         data, name="storage_divest_history", base=BASE,
@@ -70,19 +60,13 @@ def _overlay(data: dict, extra: tuple = ()) -> tuple[dict, str]:
     return data, "storage_divest_history"
 
 
-def _solve(tmp_path_factory, monkeypatch, extra: tuple = ()):
+def _solve(tmp_path_factory, extra: tuple = ()):
     """Build the DB from the overlay (plus ``extra`` values) and run it, under autoscale-strict."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     data, scenario = _overlay(json.loads((FIXTURES / "tests.json").read_text()), extra)
     work = tmp_path_factory.mktemp("storage_divest_history")
-    json_path = work / "fixture.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / "fixture.sqlite")
-    migrate_database(url)
+    url = new_db(work / "fixture.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "work", keep_solutions=True)
     assert steps, "run_chain_from_db produced no orchestration steps"
     assert len(steps) == 1, f"expected a single solve, got {list(steps)}"
@@ -91,8 +75,8 @@ def _solve(tmp_path_factory, monkeypatch, extra: tuple = ()):
     return step
 
 
-def test_divested_storage_capacity_stays_retired_in_later_periods(tmp_path_factory, monkeypatch):
-    step = _solve(tmp_path_factory, monkeypatch)
+def test_divested_storage_capacity_stays_retired_in_later_periods(tmp_path_factory):
+    step = _solve(tmp_path_factory)
 
     divest = step.solution.value("v_divest_n").filter(pl.col("n") == "battery")
     p2020_divest = divest.filter(pl.col("d") == "p2020")["value"][0]
@@ -105,7 +89,7 @@ def test_divested_storage_capacity_stays_retired_in_later_periods(tmp_path_facto
 
 
 @pytest.mark.parametrize("field", ["dd_forward", "cohort_alive"])
-def test_node_divest_without_its_retirement_map_is_refused(tmp_path_factory, monkeypatch, field):
+def test_node_divest_without_its_retirement_map_is_refused(tmp_path_factory, field):
     """A node-divest-only model whose retirement map is missing stops the build, and so
     does an investing model without its in-service investment map.
 
@@ -121,7 +105,7 @@ def test_node_divest_without_its_retirement_map_is_refused(tmp_path_factory, mon
 
     # The inverter and coal_plant invest but never retire (invest_total / invest_no_limit; coal_plant's
     # cumulative_limits would retire its existing capacity, #218), so only the battery node divests.
-    step = _solve(tmp_path_factory, monkeypatch,
+    step = _solve(tmp_path_factory,
                   extra=(["connection", "battery_inverter", "invest_method", "invest_total"],
                          ["unit", "coal_plant", "invest_method", "invest_no_limit"]))
     fd = step.flex_data

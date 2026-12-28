@@ -27,7 +27,7 @@ Hard rules:
   CLI wrapper in :mod:`flextool.cli.cmd_run_flextool`, not by
   ``run_chain_from_db`` itself.
 * A provider snapshot carries the objective scale the solve was built with
-  (one row), so an offline reload does not need it passed separately.
+  (one row).
 * A ``decomposition=benders`` solve dumps its (undecomposed) inputs the same
   way, and its provider carries the scale the Benders master and regions
   were built with.
@@ -36,23 +36,18 @@ from __future__ import annotations
 
 import logging
 import os
-import sys
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).parent
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine import run_chain_from_db  # noqa: E402
 from flextool.engine.preprocess._dump_stamp import read_dump_stamp  # noqa: E402
 from flextool.engine.preprocess.flex_data import FlexData  # noqa: E402
 from flextool.engine.solve import _orchestration  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -60,10 +55,7 @@ def small_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     """Same fixture as :mod:`tests.test_workdir_empty_default`, copied
     here so the two files have independent module-scoped state.
     """
-    db_path = tmp_path_factory.mktemp("db_csv_dump") / "tests.sqlite"
-    url = json_to_db(TEST_DIR / "fixtures" / "tests.json", db_path)
-    migrate_database(url, up_to=40)
-    return url
+    return new_db(tmp_path_factory.mktemp("db_csv_dump") / "tests.sqlite", TEST_DIR / "fixtures" / "tests.json")
 
 
 # A single ``decomposition=benders`` solve over three ``benders_regional`` groups.
@@ -72,10 +64,8 @@ BENDERS_SCENARIO = "lh2_three_region_trade_invest"
 
 @pytest.fixture(scope="module")
 def benders_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    db_path = tmp_path_factory.mktemp("db_csv_dump_benders") / "lh2_trade_invest.sqlite"
-    url = json_to_db(TEST_DIR / "fixtures" / "lh2_three_region_trade_invest.json", db_path)
-    migrate_database(url)
-    return url
+    return new_db(tmp_path_factory.mktemp("db_csv_dump_benders") / "lh2_trade_invest.sqlite",
+                  TEST_DIR / "fixtures" / "lh2_three_region_trade_invest.json")
 
 
 def _csv_files_under(directory: Path) -> list[Path]:
@@ -132,8 +122,8 @@ class TestCsvDumpRoundTrip:
 
         assert dump_calls, "csv_dump=True never called dump_csvs (the flag did not reach the per-sub-solve gate)"
         assert set(dump_calls) == {workdir}
-        # Written only by ``dump_csvs``.
-        assert (workdir / "input" / "p_entity_unitsize.csv").is_file()
+        # In this run only ``dump_csvs`` writes it.
+        assert (workdir / "solve_data" / "steps_in_use.csv").is_file()
         stamp = read_dump_stamp(workdir)
         assert stamp is not None and "dump_csvs" in stamp["writers"], stamp
         solve_data_csvs = _csv_files_under(workdir / "solve_data")
@@ -155,7 +145,7 @@ class TestCsvDumpRoundTrip:
         steps = _run(small_db_url, "coal", workdir)
         assert next(reversed(list(steps.values()))).optimal
         assert dump_calls == []
-        assert not (workdir / "input" / "p_entity_unitsize.csv").exists()
+        assert not (workdir / "solve_data" / "steps_in_use.csv").exists()
         assert read_dump_stamp(workdir) is None
 
     def test_csv_dump_keeps_the_lp(
@@ -238,7 +228,7 @@ class TestCsvDumpRoundTrip:
         assert len(built_scales) == 1, built_scales
 
         assert dump_calls == [workdir], "the Benders solve did not run the per-sub-solve dump_csvs"
-        assert (workdir / "input" / "p_entity_unitsize.csv").is_file()
+        assert (workdir / "solve_data" / "steps_in_use.csv").is_file()
         stamp = read_dump_stamp(workdir)
         assert stamp is not None and "dump_csvs" in stamp["writers"], stamp
         failed = [r.getMessage() for r in caplog.records if "dump_csvs failed" in r.getMessage()]

@@ -16,7 +16,6 @@ path where a single parameter varies.  Values worked out by hand in each docstri
 """
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 
@@ -25,7 +24,9 @@ import pytest
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
-from tests.engine._unit_db import RunCache, b64, build, last_stochastic, utf8
+from tests.db_utils import scenario_chain
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import RunCache, b64, last_stochastic, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -36,21 +37,6 @@ T48 = [f"t{i:04d}" for i in range(1, 49)]
 STEPS = T48[0::2]
 SOLVE = "y2020_2day_dispatch"
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def S(v: float) -> list:
-    return b64(float(v), "float")
 
 
 def tm(a: float, b: float, steps: list[str] = T48) -> list:
@@ -66,28 +52,17 @@ def ptm(period: str, a: float, b: float) -> list:
         "data": [[t, (a if i % 2 == 0 else b)] for i, t in enumerate(T48)]}]]}, "map")
 
 
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
-
-
-STEP2 = [["solve", SOLVE, "new_stepduration", S(2.0)]]
+STEP2 = [["solve", SOLVE, "new_stepduration", b64(2.0)]]
 ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
-           ["solve", SOLVE, "rolling_solve_horizon", S(24.0)],
-           ["solve", SOLVE, "rolling_solve_jump", S(12.0)]]
+           ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
+           ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]]
 
 # Vehicle A: coal_wind_inertia (west, coal_plant from coal_market, wind_plant, group electricity, flowGroup
 # to_west_node, and the user constraint coal_plant_floor: coal_plant's output >= 150, which FLAGS_A switches on so
 # that it carries the compliance fees).  FLAGS_A also gives to_west_node 2-h windows (flow_window: one solve step)
 # for its window flow limits, and adds the window_total constraint coal_window (ENTITIES_A: coal_plant's output over
 # each 2-h window >= its constant).  (class, entity, parameter, map, the equivalent constant)
-CHAIN_A = _chain(TESTS_JSON, "coal_wind_inertia")
+CHAIN_A = scenario_chain(TESTS_JSON, "coal_wind_inertia")
 SERIES_A = [
     ("group", "electricity", "inertia_limit", tm(100.0, 300.0), 200.0),
     ("group", "electricity", "non_synchronous_limit", tm(0.2, 0.6), 0.4),
@@ -113,18 +88,18 @@ SERIES_A = [
 ]
 ENTITIES_A = [["constraint", "coal_window", None]]
 FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
-           ["group", "electricity", "penalty_non_synchronous", S(4000.0)],
+           ["group", "electricity", "penalty_non_synchronous", b64(4000.0)],
            ["group", "electricity", "co2_method", b64("price", "str")],
            ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", b64("yes", "str")],
            ["constraint", "coal_plant_floor", "sense", b64("greater_than", "str")],
-           ["constraint", "coal_plant_floor", "constant", S(150.0)],
+           ["constraint", "coal_plant_floor", "constant", b64(150.0)],
            ["unit__outputNode", ["coal_plant", "west"], "constraint_flow_coeff",
             b64({"index_type": "str", "index_name": "constraint",
                  "data": [["coal_plant_floor", 1.0], ["coal_window", 1.0]]}, "map")],
-           ["flowGroup", "to_west_node", "flow_window", S(2.0)],
+           ["flowGroup", "to_west_node", "flow_window", b64(2.0)],
            ["constraint", "coal_window", "sense", b64("greater_than", "str")],
            ["constraint", "coal_window", "constraint_period_method", b64("window_total", "str")],
-           ["constraint", "coal_window", "constraint_window", S(2.0)]]
+           ["constraint", "coal_window", "constraint_window", b64(2.0)]]
 
 # Vehicle B: init / west / coal / wind / network / coal_min_load / reserve / battery.  coal_plant has
 # min_load_efficiency with efficiency 0.4 and (here) a constant min_load 0.3; the connection west_east and the storage
@@ -145,13 +120,13 @@ SERIES_B = [
     ("storage__profile", ["battery", "wind_profile"], "fee_above", tm(1.0, 3.0), 2.0),
     ("storage__profile", ["battery", "wind_profile"], "fee_below", tm(4.0, 6.0), 5.0),
 ]
-FLAGS_B = [["unit", "coal_plant", "min_load", S(0.3)]]
+FLAGS_B = [["unit", "coal_plant", "min_load", b64(0.3)]]
 ENTITIES_B = [["connection__profile", ["west_east", "wind_profile"], None],
               ["storage__profile", ["battery", "wind_profile"], None]]
 
 
 def _values(series: list, *, constant: bool) -> list:
-    return [[c, e, p, S(k) if constant else m] for c, e, p, m, k in series]
+    return [[c, e, p, b64(k) if constant else m] for c, e, p, m, k in series]
 
 
 def _run(tmp_path_factory, alt: str, values: list, chain: list[str], fixture: Path = TESTS_JSON,
@@ -319,7 +294,7 @@ def test_timeset_weights_take_the_step_mean(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize(("label", "adder", "expected"), [
     ("period_time_map", ptm("p2020", 10.0, 30.0), -1166.0),
-    ("constant", S(10.0), -1146.0),
+    ("constant", b64(10.0), -1146.0),
     ("period_map", b64({"index_type": "str", "index_name": "period", "data": [["p2020", 10.0]]}, "map"), -1146.0),
 ])
 def test_energy_margin_adder_sums_over_the_step(tmp_path_factory, label, adder, expected) -> None:
@@ -363,32 +338,20 @@ def test_energy_margin_adder_time_map_is_refused(tmp_path_factory, index_name) -
 # The LP of the maps equals the LP of the equivalent constants
 
 
-def _lp(fd) -> dict:
-    m = build(fd).canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
 def _assert_same_lp(steps: dict, ref: dict) -> None:
     assert list(steps) == list(ref)
     for name in ref:
-        lp, lp_ref = _lp(steps[name].flex_data), _lp(ref[name].flex_data)
-        assert lp["rows"].keys() == lp_ref["rows"].keys(), name
-        assert lp["cols"].keys() == lp_ref["cols"].keys(), name
-        for row, (lo, hi, terms) in lp_ref["rows"].items():
-            got = lp["rows"][row]
+        (rows, cols), (ref_rows, ref_cols) = lp_by_name(steps[name].flex_data), lp_by_name(ref[name].flex_data)
+        assert rows.keys() == ref_rows.keys(), name
+        assert cols.keys() == ref_cols.keys(), name
+        for row, (lo, hi, terms) in ref_rows.items():
+            got = rows[row]
             assert (got[0], got[1]) == pytest.approx((lo, hi), rel=1e-12), (name, row)
             assert got[2].keys() == terms.keys(), (name, row)
             for col, v in terms.items():
                 assert got[2][col] == pytest.approx(v, rel=1e-12), (name, row, col)
-        for col, v in lp_ref["cols"].items():
-            assert lp["cols"][col] == pytest.approx(v, rel=1e-12), (name, col)
+        for col, v in ref_cols.items():
+            assert cols[col] == pytest.approx(v, rel=1e-12), (name, col)
         assert float(steps[name].solution.obj) == pytest.approx(float(ref[name].solution.obj), rel=1e-9)
 
 
@@ -405,7 +368,7 @@ def test_rolling_solve_maps_equal_constants(tmp_path_factory, which) -> None:
     _assert_same_lp(steps, _vehicle(tmp_path_factory, which, constant=True, extra=ROLLING))
 
 
-STOCH_CHAIN = _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
+STOCH_CHAIN = scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
 STOCH_ENTITIES = [["group", "sys", None], ["group__node", ["sys", "demand_node"], None]]
 SERIES_S = [
     ("group", "sys", "inertia_limit", ptm("period1", 100.0, 300.0), 200.0),
@@ -415,12 +378,12 @@ SERIES_S = [
     ("unit", "coal_plant", "efficiency", tm(0.4, 0.5), 1.0 / 2.25),
     ("node", "demand_node", "penalty_up", tm(900.0, 1100.0), 1000.0),
 ]
-FLAGS_S = [["solve", "2day_dispatch", "new_stepduration", S(2.0)],
+FLAGS_S = [["solve", "2day_dispatch", "new_stepduration", b64(2.0)],
            ["group", "sys", "has_inertia", b64("yes", "str")],
-           ["group", "sys", "penalty_inertia", S(5000.0)],
-           ["unit__outputNode", ["coal_plant", "demand_node"], "inertia_constant", S(4.0)],
+           ["group", "sys", "penalty_inertia", b64(5000.0)],
+           ["unit__outputNode", ["coal_plant", "demand_node"], "inertia_constant", b64(4.0)],
            ["group", "sys", "has_non_synchronous", b64("yes", "str")],
-           ["group", "sys", "penalty_non_synchronous", S(4000.0)],
+           ["group", "sys", "penalty_non_synchronous", b64(4000.0)],
            ["unit__outputNode", ["wind_plant", "demand_node"], "is_non_synchronous", b64("yes", "str")]]
 
 
@@ -460,7 +423,7 @@ def test_stochastic_branch_series_combine_by_kind(tmp_path_factory) -> None:
     avail = {"realized": (0.9, 0.7), "upper": (0.6, 0.4), "lower": (0.5, 0.3), "mid": (1.0, 0.8)}
     prof = {"realized": (0.2, 0.4), "upper": (0.1, 0.3), "lower": (0.5, 0.7), "mid": (0.0, 0.2)}
     eff = {"realized": (0.4, 0.5), "upper": (0.5, 0.5), "lower": (0.25, 0.5), "mid": (0.8, 0.4)}
-    values = [["solve", "2day_dispatch", "new_stepduration", S(2.0)],
+    values = [["solve", "2day_dispatch", "new_stepduration", b64(2.0)],
               ["node", "hydro_reservoir", "inflow", _branch_map(inflow)],
               ["unit", "wind_plant", "availability", _branch_map(avail)],
               ["profile", "wind", "profile", _branch_map(prof)],
@@ -501,7 +464,7 @@ def test_group_step_and_solve_step_agree(tmp_path_factory, label, values) -> Non
     rows over each coarse step: the mean price, availability and slope) gives the same objective as the solve's
     new_stepduration = 2 h (the aggregated values: price 30, availability 0.8, slope 2.25), one time-varying
     parameter at a time (with two, the mean of a product is not the product of the means)."""
-    group = _run(tmp_path_factory, f"c13_grp_{label}", [["group", "all2h", "new_stepduration", S(2.0)]] + values,
+    group = _run(tmp_path_factory, f"c13_grp_{label}", [["group", "all2h", "new_stepduration", b64(2.0)]] + values,
                  ORACLE_CHAIN, entities=ALL_NODES)
     solve = _run(tmp_path_factory, f"c13_slv_{label}", STEP2 + values, ORACLE_CHAIN)
     assert float(list(group.values())[-1].solution.obj) == pytest.approx(

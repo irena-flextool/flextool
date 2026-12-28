@@ -15,33 +15,21 @@ Databases are built from JSON (never a checked-in ``.sqlite``).
 from __future__ import annotations
 
 import csv
-import json
 from pathlib import Path
 
 import pytest
 
-from tests.engine._unit_db import b64, build, cstr_over, make_db, utf8
+from tests._support.coded_warnings import capture_coded
+from tests.db_utils import FIXTURES, b64_map, scenario_chain
+from tests.engine._lp_rows import assert_same_lp
+from tests.engine._unit_db import PLANT_CHAIN, RunCache, b64, build, cstr_over, utf8, write_run_outputs
+from tests.model._weekly_rolling import NESTED_CHAIN, NESTED_PERIODS, NO_CHILD_SOLVES
 
-REPO = Path(__file__).resolve().parents[2]
-FIXTURES = REPO / "tests" / "fixtures"
 TESTS_JSON = FIXTURES / "tests.json"
 STOCHASTICS_JSON = FIXTURES / "stochastics.json"
 RECOURSE_JSON = FIXTURES / "stoch_two_period_invest.json"
-OUTPUT_CONFIG = str(REPO / "flextool" / "schemas" / "default_plots.yaml")
 BIG = 100000.0
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def s(v: str) -> list:
-    return b64(v, "str")
+_RUNS = RunCache()
 
 
 def periods_array(periods: list[str]) -> list:
@@ -49,82 +37,20 @@ def periods_array(periods: list[str]) -> list:
 
 
 def margin(group: str) -> list:
-    return [["group", group, "capacity_margin_absolute", scalar(BIG)],
-            ["group", group, "capacity_margin_method", s("absolute")]]
-
-
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
-def _deterministic_rolling_json(tmp_path_factory, storage: bool = True) -> Path:
-    """``stochastics.json`` without branches (the c8 / c10 rolling vehicle); without *storage*, also without the
-    storage ``hydro_reservoir`` (its rows)."""
-    data = json.loads(STOCHASTICS_JSON.read_text())
-    if not storage:
-        for key in ("entities", "entity_alternatives", "parameter_values"):
-            data[key] = [r for r in data[key] if r[0] not in ("storage", "storage__node", "storage__profile",
-                                                               "group__storage")
-                         or "hydro_reservoir" not in json.dumps(r[1])]
-    data["parameter_values"] = [
-        pv for pv in data["parameter_values"]
-        if pv[2] not in ("stochastic_branches", "include_stochastics")
-        and not (pv[0] == "profile" and pv[1] == "wind" and pv[4] in ("1week_rolling", "2day"))]
-    data["entities"] += [["connection", "link", None],
-                         ["connection__node__node", ["link", "gas_market", "coal_market"], None]]
-    data["entity_alternatives"].append(["connection", ["link"], "init", True])
-    out = tmp_path_factory.mktemp("cm_json") / "stochastics_det.json"
-    out.write_text(json.dumps(data))
-    return out
+    return [["group", group, "capacity_margin_absolute", b64(BIG)],
+            ["group", group, "capacity_margin_method", b64("absolute")]]
 
 
 ELEC_G = [["group", "elec_g", None], ["group__node", ["elec_g", "demand_node"], None]]
 CM_G = [["group", "cm_g", None], ["group__node", ["cm_g", "elec"], None]]
 
-_RUNS: dict = {}
-_WORK: dict = {}
 
-
-def _run(tmp_path_factory, veh: str, values: list, *, warm: bool = True, storage: bool = True) -> dict:
-    from flextool.engine import run_chain_from_db
-
-    key = json.dumps([veh, values, warm, storage])
-    if key not in _RUNS:
-        entities: list = []
-        if veh == "roll":
-            fj, chain, entities = _deterministic_rolling_json(tmp_path_factory, storage), \
-                _chain(STOCHASTICS_JSON, "1_week_rolling_wind"), ELEC_G
-        elif veh == "stoch":
-            fj, chain, entities = STOCHASTICS_JSON, _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"), ELEC_G
-        elif veh == "invdisp":
-            fj, chain = TESTS_JSON, _chain(TESTS_JSON, "5weeks_invest_fullYear_dispatch_coal_wind")
-        elif veh == "lookahead":
-            fj = TESTS_JSON
-            chain = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "5weeks"]
-        elif veh == "nested":
-            fj, chain = TESTS_JSON, _chain(TESTS_JSON, "multi_fullYear_battery_nested_multi_invest")
-        elif veh == "recourse":
-            fj, chain, entities = RECOURSE_JSON, _chain(RECOURSE_JSON, "recourse"), CM_G
-        else:
-            raise ValueError(veh)
-        alt = f"c11b_{len(_RUNS)}"
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, fixture_json=fj,
-                            entities=entities)
-        work = tmp_path_factory.mktemp(f"{alt}_w")
-        steps = run_chain_from_db(url, scen, work_folder=work, keep_solutions=True, warm=warm)
-        assert steps, "run_chain_from_db produced no orchestration steps"
-        for step in steps.values():
-            assert step.solution is not None, "solve produced no solution"
-        _RUNS[key] = steps
-        _WORK[id(steps)] = work
-    return _RUNS[key]
+def _get(tmp_path_factory, name: str, values: list, chain: list[str], fixture: Path = TESTS_JSON, *,
+         entities: list | None = None, results: bool = False) -> tuple[dict, Path, str]:
+    steps, folder, scenario = _RUNS.get(tmp_path_factory, alt=f"cm_{name}", values=values, base_chain=chain,
+                                        fixture_json=fixture, entities=entities, results=results)
+    assert steps and all(step.solution is not None for step in steps.values())
+    return steps, folder, scenario
 
 
 def _rows(step) -> int:
@@ -143,45 +69,46 @@ def _slack(step) -> dict[str, float]:
     return {d: float(x) for d, x in utf8(v).select("d", "value").iter_rows()}
 
 
-def _objs(steps: dict) -> list[float]:
-    return [float(st.solution.obj) for st in steps.values()]
-
-
-def _assert_same_objs(a: dict, b: dict) -> None:
-    oa, ob = _objs(a), _objs(b)
-    assert len(oa) == len(ob)
-    for x, y in zip(oa, ob):
-        assert x == pytest.approx(y, rel=1e-9)
+def _assert_no_margin(steps: dict, without: dict) -> None:
+    """No row and no slack in any solve, and each LP is that of the run *without* the margin."""
+    assert list(steps) == list(without)
+    for name, step in steps.items():
+        assert _rows(step) == 0, name
+        assert _slack(step) == {}, name
+        assert_same_lp(step, without[name])
 
 
 # ---------------------------------------------------------------------------
 # Solves without investment periods: no capacity margin
 
+SOLVE = "y2020_2day_dispatch"
+#: The solve in two rolls of 24 h.
+ROLLS = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
+         ["solve", SOLVE, "rolling_solve_jump", b64(24.0)]]
+
 
 def test_no_margin_in_rolling_dispatch(tmp_path_factory) -> None:
-    """Deterministic rolling dispatch: no row or slack in any roll; every roll equals the model without the
-    margin.  Before: 96 rows and roll 0 objective 483 152 446 066.18 (vs 21 107 366.18)."""
-    steps = _run(tmp_path_factory, "roll", margin("elec_g"))
-    assert len(steps) == 7
-    for name, st in steps.items():
-        assert _rows(st) == 0, name
-        assert _slack(st) == {}, name
-    _assert_same_objs(steps, _run(tmp_path_factory, "roll", []))
+    """Rolling dispatch: no row or slack in any roll.  Before: a row per step, and the penalty of the shortfall in each
+    roll's objective."""
+    steps, _, _ = _get(tmp_path_factory, "roll", ROLLS + margin("capacity_margin"), PLANT_CHAIN)
+    without, _, _ = _get(tmp_path_factory, "roll_free", ROLLS, PLANT_CHAIN)
+    assert len(steps) == 2
+    _assert_no_margin(steps, without)
 
 
 def test_no_margin_in_stochastic_dispatch(tmp_path_factory) -> None:
-    """``2_day_stochastic_dispatch``: no rows (before 240), objective of the model without the margin."""
-    steps = _run(tmp_path_factory, "stoch", margin("elec_g"))
-    st = list(steps.values())[-1]
-    assert _rows(st) == 0
-    assert _slack(st) == {}
-    _assert_same_objs(steps, _run(tmp_path_factory, "stoch", []))
+    """``2_day_stochastic_dispatch``: no rows (before 240)."""
+    chain = scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
+    steps, _, _ = _get(tmp_path_factory, "stoch", margin("elec_g"), chain, STOCHASTICS_JSON, entities=ELEC_G)
+    without, _, _ = _get(tmp_path_factory, "stoch_free", [], chain, STOCHASTICS_JSON, entities=ELEC_G)
+    _assert_no_margin(steps, without)
 
 
 def test_margin_in_invest_solve_not_in_dispatch_solve(tmp_path_factory) -> None:
     """Invest solve → full-year dispatch solve: the invest solve has 20 rows and one slack, the dispatch solve
     none and objective 0.  Before: the dispatch solve had 72 rows and paid 65 192 500 000 of margin penalty."""
-    steps = _run(tmp_path_factory, "invdisp", margin("capacity_margin"))
+    steps, _, _ = _get(tmp_path_factory, "invdisp", margin("capacity_margin"),
+                       scenario_chain(TESTS_JSON, "5weeks_invest_fullYear_dispatch_coal_wind"))
     inv, disp = steps["invest_1year_5weeks"], steps["y2020_fullYear_dispatch"]
     assert _rows(inv) == 20
     assert set(_slack(inv)) == {"p2020"}
@@ -190,99 +117,95 @@ def test_margin_in_invest_solve_not_in_dispatch_solve(tmp_path_factory) -> None:
     assert float(disp.solution.obj) == pytest.approx(0.0, abs=1e-6)
 
 
+LOOK_AHEAD = dict(values=margin("capacity_margin") + [["solve", "y2020_5week", "invest_periods", periods_array(["p2020"])]],
+                  chain=["init", "west", "coal", "coal_invest", "wind", "wind_invest", "5weeks"])
+
+
 def test_margin_only_in_invest_periods(tmp_path_factory) -> None:
     """``y2020_5week`` with dt periods p2020 + p2025 and ``invest_periods [p2020]``: rows and slack only for
     p2020 (before: 40 rows, slacks on both periods)."""
-    steps = _run(tmp_path_factory, "lookahead",
-                 margin("capacity_margin") + [["solve", "y2020_5week", "invest_periods", periods_array(["p2020"])]])
-    st = list(steps.values())[-1]
-    over = cstr_over(build(st.flex_data), "capacityMargin")
+    steps, _, _ = _get(tmp_path_factory, "lookahead", **LOOK_AHEAD, results=True)
+    (step,) = steps.values()
+    over = cstr_over(build(step.flex_data), "capacityMargin")
     assert over.height == 20
     assert set(over["d"].to_list()) == {"p2020"}
-    assert set(_slack(st)) == {"p2020"}
+    assert set(_slack(step)) == {"p2020"}
 
 
-def test_nested_chain_margin_in_invest_sub_solves_only(tmp_path_factory) -> None:
-    """Nested multi-invest chain: each ``invest_5weeks_<p>`` sub-solve keeps its rows for its own invest
-    periods (20 rows per period); the storage and dispatch children have none."""
-    steps = _run(tmp_path_factory, "nested",
-                 [["group", "capacity_margin", "capacity_margin_absolute", scalar(100.0)],
-                  ["group", "capacity_margin", "capacity_margin_method", s("absolute")]])
-    invest = {n: st for n, st in steps.items() if n.startswith("invest_")}
-    assert sorted(invest) == ["invest_5weeks_p2020", "invest_5weeks_p2025", "invest_5weeks_p2030",
-                              "invest_5weeks_p2035"]
-    others = {n: st for n, st in steps.items() if not n.startswith("invest_")}
-    assert others
-    for name, st in invest.items():
-        periods = sorted(set(utf8(st.flex_data.dt)["d"].to_list()))
-        assert _rows(st) == 20 * len(periods), name
-        assert sorted(_slack(st)) == periods, name
-    for name, st in others.items():
-        assert _rows(st) == 0, name
-        assert _slack(st) == {}, name
-    for name, st in invest.items():
-        assert sorted(utf8(st.flex_data.period_invest)["d"].to_list()) == sorted(_slack(st)), name
-    for name, st in others.items():
-        assert st.flex_data.period_invest is not None and st.flex_data.period_invest.height == 0, name
+def test_margin_in_nested_investment_sub_solves(tmp_path_factory) -> None:
+    """Nested investment: each ``invest_5weeks_<p>`` sub-solve keeps the rows of its own invest periods, 20 per period."""
+    steps, _, _ = _get(tmp_path_factory, "nested", [NO_CHILD_SOLVES, *margin("capacity_margin")], NESTED_CHAIN)
+    assert list(steps) == [f"invest_5weeks_{p}" for p in NESTED_PERIODS]
+    for name, step in steps.items():
+        periods = sorted(set(utf8(step.flex_data.dt)["d"].to_list()))
+        assert _rows(step) == 20 * len(periods), name
+        assert sorted(_slack(step)) == periods, name
+        assert sorted(utf8(step.flex_data.period_invest)["d"].to_list()) == periods, name
 
 
-#: Without the storage ``hydro_reservoir`` (``_run(storage=False)``), its node a commodity node.
-NO_STORAGE = [["node", "hydro_reservoir", "node_type", s("commodity")]]
+#: A second margin group, whose margin is given for p2025 only (a period of ``model.periods_available``).
+LATE_G = [["group", "late", None], ["group__node", ["late", "west"], None]]
+LATE = [["group", "late", "capacity_margin_method", b64("absolute")],
+        ["group", "late", "capacity_margin_absolute", b64_map({"p2025": 5.0})],
+        ["model", "flexTool", "periods_available", periods_array(["p2020", "p2025"])]]
 
 
 @pytest.mark.parametrize("storage", [True, False], ids=["with-storage", "no-storage-node"])
 def test_rolling_with_invest_periods_builds_no_margin(tmp_path_factory, storage) -> None:
-    """A rolling solve with ``invest_periods [period1]``: every roll's dt is in period1, but a roll builds no
-    investment (no investment column whatever the data), so no roll builds the margin: no row, no slack, and every
-    roll equals the model without the margin and without invest_periods (a roll's invest_periods reach no other
-    row).  Before: dt.height rows per roll (24 per day of the roll's horizon) and a slack on period1 in each.  The
-    same without a storage node (``hydro_reservoir`` a commodity node): the roll is recognised without storage
-    data."""
-    extra = [] if storage else NO_STORAGE
-    steps = _run(tmp_path_factory, "roll",
-                 margin("elec_g") + extra + [["solve", "1week_rolling", "invest_periods", periods_array(["period1"])]],
-                 storage=storage)
-    assert len(steps) == 7
-    for name, st in steps.items():
-        assert st.flex_data.solve_is_rolling, name
-        assert storage or st.flex_data.nodeState is None or st.flex_data.nodeState.height == 0, name
-        assert st.flex_data.period_invest.height == 1, name
-        assert _rows(st) == 0, name
-        assert _slack(st) == {}, name
-    _assert_same_objs(steps, _run(tmp_path_factory, "roll", extra, storage=storage))
+    """A rolling solve with ``invest_periods [p2020]``: every roll's dt is in p2020, but a roll builds no
+    investment (no investment column whatever the data), so no roll builds the margin, and its LP is that of the
+    solve without the margin and without invest_periods.  Before: a row per step of the roll's horizon and a slack on
+    p2020 in each.  The same without a storage: the roll is recognised without storage data.  As a roll has no margin,
+    the map of the group ``late`` need not give p2020 (a single investment solve stops on such a map).
+
+    The results: the run notes no shortfall (W-0530), the slack table has no value for p2020 and the costs have no
+    capacity margin penalty."""
+    chain = [*PLANT_CHAIN, "battery"] if storage else PLANT_CHAIN
+    with capture_coded() as got:
+        steps, folder, scenario = _get(
+            tmp_path_factory, f"roll_invest_{storage}", ROLLS + margin("capacity_margin") + LATE
+            + [["solve", SOLVE, "invest_periods", periods_array(["p2020"])]], chain, entities=LATE_G, results=storage)
+    assert "W-0530" not in got.codes()
+    without, _, _ = _get(tmp_path_factory, "roll_free", ROLLS, chain)
+    assert len(steps) == 2
+    for name, step in steps.items():
+        fd = step.flex_data
+        assert fd.solve_is_rolling, name
+        assert (fd.nodeState is not None and fd.nodeState.height > 0) == storage, name
+        assert fd.period_invest.height == 1, name
+        assert sorted(utf8(fd.groupCapacityMargin)["g"].to_list()) == ["capacity_margin", "late"], name
+    _assert_no_margin(steps, without)
+    if storage:
+        out = _csv_outputs(tmp_path_factory, steps, folder, scenario)
+        table = out / "slack__capacity_margin__d.csv"
+        assert not table.exists() or all(v in ("", "0", "0.0") for r in _csv_rows(table) for k, v in r.items()
+                                         if k not in ("solve", "period")), _csv_rows(table)
+        costs = _csv_rows(out / "annualized_costs__d.csv")
+        assert costs and all(float(r.get("capacity margin penalty") or 0.0) == 0.0 for r in costs)
+
+
+def _recourse(tmp_path_factory) -> tuple[dict, Path, str]:
+    return _get(tmp_path_factory, "recourse", margin("cm_g"), scenario_chain(RECOURSE_JSON, "recourse"), RECOURSE_JSON,
+                entities=CM_G, results=True)
 
 
 def test_recourse_keeps_branch_periods(tmp_path_factory) -> None:
     """Recourse investment: the margin keeps its rows in the forecast branch periods; the period labels p2035 /
     p2040 have no dispatch, so no margin row: 4 branch periods × 3 steps = 12 rows (18 when the labels had
     rows), slacks on the four branch periods."""
-    steps = _run(tmp_path_factory, "recourse", margin("cm_g"))
-    st = list(steps.values())[-1]
-    assert _rows(st) == 12
-    assert sorted(_slack(st)) == ["p2035_high", "p2035_low", "p2040_high", "p2040_low"]
+    (step,) = _recourse(tmp_path_factory)[0].values()
+    assert _rows(step) == 12
+    assert sorted(_slack(step)) == ["p2035_high", "p2035_low", "p2040_high", "p2040_low"]
 
 
 # ---------------------------------------------------------------------------
 # Outputs
 
 
-def _write_outputs(steps: dict, name: str, monkeypatch) -> Path:
-    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-    from flextool.process_outputs.write_outputs import write_outputs
-
-    workdir = _WORK[id(steps)]
-    monkeypatch.chdir(workdir)
-    last = next(reversed(steps.values()))
-    provider = getattr(last, "flex_data_provider", None)
-    if provider is not None:
-        provider.snapshot_processed_inputs(workdir)
-    write_outputs(
-        scenario_name=name, output_location=str(workdir), subdir=name, output_config_path=OUTPUT_CONFIG,
-        write_methods=["csv"], fallback_output_location=str(workdir), raw_output_dir=str(workdir / "output_raw"),
-        solution=last.solution, solve_name=last.solve_name,
-        flex_data=last.flex_data,
-        flex_data_provider=FlexDataProvider())
-    return workdir / "output_csv" / name
+def _csv_outputs(tmp_path_factory, steps: dict, folder: Path, scenario: str) -> Path:
+    out = tmp_path_factory.mktemp("cm_out")
+    write_run_outputs(steps, folder, scenario, out, write_methods=("parquet", "csv"))
+    return out / "output_csv" / scenario
 
 
 def _csv_rows(path: Path) -> list[dict]:
@@ -290,12 +213,10 @@ def _csv_rows(path: Path) -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def test_outputs_look_ahead_period_without_margin(tmp_path_factory, monkeypatch) -> None:
+def test_outputs_look_ahead_period_without_margin(tmp_path_factory) -> None:
     """Look-ahead p2025 has no margin: the outputs are written, the p2025 slack cell is empty and its capacity
     margin penalty is 0."""
-    steps = _run(tmp_path_factory, "lookahead",
-                 margin("capacity_margin") + [["solve", "y2020_5week", "invest_periods", periods_array(["p2020"])]])
-    out = _write_outputs(steps, "cm_lookahead", monkeypatch)
+    out = _csv_outputs(tmp_path_factory, *_get(tmp_path_factory, "lookahead", **LOOK_AHEAD, results=True))
     slack = {r["period"]: r["capacity_margin"] for r in _csv_rows(out / "slack__capacity_margin__d.csv")}
     assert slack["p2025"] == ""
     assert slack["p2020"] != ""
@@ -303,65 +224,13 @@ def test_outputs_look_ahead_period_without_margin(tmp_path_factory, monkeypatch)
     assert float(costs["p2025"]) == 0.0
 
 
-def test_outputs_recourse(tmp_path_factory, monkeypatch) -> None:
+def test_outputs_recourse(tmp_path_factory) -> None:
     """Recourse with the margin: the outputs are written; the period labels p2035 / p2040 have no dispatch, so
     their slack cells are empty; every forecast branch period has its own slack in the LP, and none of those
     unrealized rows reaches the normal outputs (they hold realized rows only)."""
-    steps = _run(tmp_path_factory, "recourse", margin("cm_g"))
-    out = _write_outputs(steps, "cm_recourse", monkeypatch)
+    steps, folder, scenario = _recourse(tmp_path_factory)
+    out = _csv_outputs(tmp_path_factory, steps, folder, scenario)
     slack = {r["period"]: r["cm_g"] for r in _csv_rows(out / "slack__capacity_margin__d.csv")}
     assert slack == {"p2035": "", "p2040": ""}
     (step,) = steps.values()
-    lp = {r["d"]: r["value"] for r in utf8(step.solution.value("vq_capacity_margin")).iter_rows(named=True)
-          if r["g"] == "cm_g"}
-    assert all(lp[d] > 0 for d in ("p2035_high", "p2035_low", "p2040_high", "p2040_low"))
-
-
-def test_outputs_rolling_with_invest_periods_have_no_margin(tmp_path_factory, monkeypatch) -> None:
-    """Rolling solve with ``invest_periods [period1]`` and a margin group whose shortfall would be 1e5 MW in every
-    roll: no roll has the margin, so the run notes no shortfall (W-0530), the slack table has no value for period1
-    and the costs have no capacity margin penalty."""
-    from tests._support.coded_warnings import capture_coded
-
-    vals = margin("elec_g") + [["group", "elec_g", "penalty_capacity_margin", scalar(1.0)],
-                               ["solve", "1week_rolling", "invest_periods", periods_array(["period1"])]]
-    with capture_coded() as got:
-        steps = _run(tmp_path_factory, "roll", vals)
-    assert "W-0530" not in got.codes()
-    out = _write_outputs(steps, "cm_roll_invest", monkeypatch)
-    slack_csv = out / "slack__capacity_margin__d.csv"
-    if slack_csv.exists():
-        assert all(v in ("", "0", "0.0") for r in _csv_rows(slack_csv) for k, v in r.items()
-                   if k not in ("solve", "period")), _csv_rows(slack_csv)
-    costs = _csv_rows(out / "annualized_costs__d.csv")
-    assert costs and all(float(r.get("capacity margin penalty") or 0.0) == 0.0 for r in costs)
-
-
-def test_rolling_period_map_margin_need_not_cover_the_rolls(tmp_path_factory) -> None:
-    """A rolling solve with ``invest_periods [period1]`` and a period map of ``capacity_margin_absolute`` (of
-    ``period2``, kept in ``model.periods_available``).  A roll has no capacity margin, so the map need not give
-    period1 (a single investment solve stops on such a map); every roll equals the run without the margin."""
-    vals = [["group", "elec_g", "capacity_margin_method", s("absolute")],
-            ["group", "elec_g", "capacity_margin_absolute",
-             b64({"index_type": "str", "index_name": "period", "data": [["period2", 5.0]]}, "map")],
-            ["solve", "1week_rolling", "invest_periods", periods_array(["period1"])],
-            ["model", "flextool", "periods_available", periods_array(["period2"])]]
-    from flextool.engine import run_chain_from_db
-
-    url, scen = make_db(tmp_path_factory, alt="c11b_cover", values=vals, base_chain=_chain(STOCHASTICS_JSON,
-                        "1_week_rolling_wind"), fixture_json=_deterministic_rolling_json(tmp_path_factory),
-                        entities=ELEC_G)
-    steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("c11b_cover_w"), keep_solutions=True,
-                              warm=False)
-    assert len(steps) == 7 and all(_rows(st) == 0 for st in steps.values())
-    _assert_same_objs(steps, _run(tmp_path_factory, "roll", []))
-
-
-# ---------------------------------------------------------------------------
-# Warm start
-
-
-def test_rolling_margin_warm_equals_cold(tmp_path_factory) -> None:
-    """Rolling solve with an absolute margin group: warm rolls equal cold."""
-    vals = margin("elec_g")
-    _assert_same_objs(_run(tmp_path_factory, "roll", vals, warm=True), _run(tmp_path_factory, "roll", vals, warm=False))
+    assert all(_slack(step)[d] > 0 for d in ("p2035_high", "p2035_low", "p2040_high", "p2040_low"))

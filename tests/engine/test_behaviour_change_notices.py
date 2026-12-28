@@ -3,8 +3,12 @@ version (or the not-yet-published release) and how to silence it."""
 from __future__ import annotations
 
 import dataclasses
+import json
+from types import SimpleNamespace
 
+import polars as pl
 import pytest
+from polar_high import Param
 
 from flextool.engine import _behaviour_changes as bc
 from flextool.update_flextool import install_info
@@ -83,6 +87,27 @@ def test_display_text_puts_each_notice_in_its_own_paragraph() -> None:
     text = bc.display_text([first, second])
     assert text.split("\n\n") == ["\n".join(first), "\n".join(second)]
     assert text.count("\n\n") == 1 and "Affected projects: p." in text.split("\n\n")[1].splitlines()
+
+
+@pytest.mark.parametrize(("starts", "named"), [({"battery": 0.1}, "ev"), ({}, None)])
+def test_the_storages_that_the_new_default_frees_are_named(coded_log, starts, named) -> None:
+    """The database was upgraded from the default fix_start.  battery has a method of its own, ev has none.  With a
+    start value on battery the old default fixed ev at 0 and the new one does not: ev is named.  With no start value
+    anywhere the old default did nothing: no line.  A rewritten method is named where the storage is in the solve."""
+    from flextool.engine.preprocess.params._direct._entities import _storage_behaviour_notices
+
+    methods = pl.DataFrame({"name": ["battery"], "value": ["fix_start"]})
+    source = SimpleNamespace(parameter_explicit=lambda _cls, _name: methods)
+    start = Param(("n",), pl.LazyFrame({"n": list(starts), "value": list(starts.values())})) if starts else None
+    data = SimpleNamespace(nodeState=pl.DataFrame({"n": ["battery", "ev"]}), p_state_start=start)
+    bc.start_run({CHANGE: "77", "storage_fix_method_rewritten": json.dumps({"since": 77, "rewrites": [
+        ["battery", "base", "default fix_start", "fix_start"], ["gone", "base", "fix_end", "fix_nothing"]]})})
+    _storage_behaviour_notices(source, data)
+    lines = coded_log.notices()
+    assert len(lines) == (2 if named else 1), lines
+    if named:
+        assert f"storage nodes: {named}." in lines[0]
+    assert "battery (alternative base: default fix_start -> fix_start)" in lines[-1] and "gone" not in lines[-1]
 
 
 def test_zero_cost_notice_detail_lists_fresh_entities_only(coded_log, monkeypatch) -> None:

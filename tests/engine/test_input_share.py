@@ -13,9 +13,9 @@ Each input arc ``s`` carries the limit::
     a    = x(availability) = (slope · W(availability) + section) / (slope · W(1) + section)
 
 ``W(y)`` is the most output-side fuel energy per unit of capacity the outputs
-can demand under ``Σ out ≤ y · capacity`` and ``out_k ≤ capacity_max_coeff_k ·
+can demand under ``Σ out ≤ y · capacity`` and ``out_k ≤ max_share_of_capacity_k ·
 capacity`` (greedy: outputs by descending ``conv_k``, each filled up to
-``min(capacity_max_coeff_k, remaining)``).  ``input_share_max`` (default 1)
+``min(max_share_of_capacity_k, remaining)``).  ``input_share_max`` (default 1)
 is the largest share of the full-load fuel the input may supply: with 1 the
 input alone runs the unit at full output (no effective limit).  ``a``
 replaces plain availability on the input arc (#102): the min-load section is
@@ -40,84 +40,21 @@ constraint switched off.
 """
 from __future__ import annotations
 
-import base64
-import json
-import sys
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import append_override_rows, inactive
+from tests.engine._unit_db import CHP_CHAIN, GAS, GAS_ENTITIES, b64, inactive, make_db, run
 
-FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
-TESTS_DIR = FLEXTOOL_ROOT / "tests"
-BASE_FIXTURE_JSON = TESTS_DIR / "fixtures" / "tests.json"
 
 UNIT = "coal_chp"
 COAL = "coal_market"
-GAS = "gas_market"
 CAPACITY = 1000.0
 EFFICIENCY = 0.9
-CHP_CHAIN = ["init", "west", "coal_chp", "heat"]
-GAS_ENTITIES = [
-    ["commodity", "gas", None],
-    ["node", GAS, None],
-    ["commodity__node", ["gas", GAS], None],
-    ["unit__inputNode", [UNIT, GAS], None],
-]
-
-
-def _b64(x, kind: str) -> list:
-    """Spine import-format packed value."""
-    return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
-
-
-def _make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
-             values: list, base_chain: list[str] | None = None,
-             entities: list | None = None) -> tuple[str, str]:
-    """``tests.json`` + override alternative ``alt`` appended to
-    ``base_chain``; returns ``(url, scenario)``."""
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
-    data = json.loads(BASE_FIXTURE_JSON.read_text())
-    data["alternatives"].append([alt, ""])
-    for ent in entities or []:
-        data["entities"].append(ent)
-        if ent[0] == "node":
-            # ``node`` is not active by default: activate it in ``alt``.
-            data["entity_alternatives"].append(["node", [ent[1]], alt, True])
-    append_override_rows(data, alt, values)
-    scenario = f"{alt}_test"
-    chain = list(base_chain or CHP_CHAIN) + [alt]
-    data["scenarios"].append([scenario, False, ""])
-    for a, before in zip(chain, chain[1:] + [None]):
-        data["scenario_alternatives"].append([scenario, a, before])
-    work = tmp_path_factory.mktemp(f"{alt}_db")
-    json_path = work / f"{alt}.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / f"{alt}.sqlite")
-    migrate_database(url)
-    return url, scenario
-
-
-def _run(tmp_path_factory, url: str, scenario: str) -> dict:
-    from flextool.engine import run_chain_from_db
-
-    steps = run_chain_from_db(
-        url, scenario, work_folder=tmp_path_factory.mktemp(f"{scenario}_w"),
-        keep_solutions=True)
-    assert steps, "run_chain_from_db produced no orchestration steps"
-    for step in steps.values():
-        assert step.solution is not None, "solve produced no solution"
-    return steps
 
 
 def _solve(tmp_path_factory, url: str, scenario: str):
-    return list(_run(tmp_path_factory, url, scenario).values())[-1]
+    return list(run(tmp_path_factory, url, scenario).values())[-1]
 
 
 def _utf8(df: pl.DataFrame, cols=("p", "source", "sink")) -> pl.DataFrame:
@@ -125,20 +62,20 @@ def _utf8(df: pl.DataFrame, cols=("p", "source", "sink")) -> pl.DataFrame:
                            if c in df.columns)
 
 
-def _flow(step, source: str, sink: str) -> pl.Series:
+def _flow(step, source: str, sink: str, unit: str = UNIT) -> pl.Series:
     """Flow in MW (v_flow × unitsize), ordered by (d, t)."""
     us = float(_utf8(step.flex_data.p_unitsize.frame, ("p",))
-               .filter(pl.col("p") == UNIT)["value"][0])
+               .filter(pl.col("p") == unit)["value"][0])
     rows = (_utf8(step.solution.value("v_flow"))
-            .filter((pl.col("p") == UNIT) & (pl.col("source") == source)
+            .filter((pl.col("p") == unit) & (pl.col("source") == source)
                     & (pl.col("sink") == sink))
             .sort("d", "t"))
-    assert rows.height > 0, f"no v_flow rows for {UNIT} {source}->{sink}"
+    assert rows.height > 0, f"no v_flow rows for {unit} {source}->{sink}"
     return rows["value"] * us
 
 
 def _demand(node: str, mw: float) -> list:
-    return ["node", node, "inflow", _b64(-mw, "float")]
+    return ["node", node, "inflow", b64(-mw, "float")]
 
 
 def _no_ratio_constraint() -> list:
@@ -146,17 +83,17 @@ def _no_ratio_constraint() -> list:
 
 
 def _gas(price: float, share: float | None = None) -> list:
-    vals = [["node", GAS, "node_type", _b64("commodity", "str")],
-            ["commodity", "gas", "price", _b64(price, "float")]]
+    vals = [["node", GAS, "node_type", b64("commodity", "str")],
+            ["commodity", "gas", "price", b64(price, "float")]]
     if share is not None:
         vals.append(["unit__inputNode", [UNIT, GAS], "input_share_max",
-                     _b64(share, "float")])
+                     b64(share, "float")])
     return vals
 
 
 def _share(node: str, share: float) -> list:
     return ["unit__inputNode", [UNIT, node], "input_share_max",
-            _b64(share, "float")]
+            b64(share, "float")]
 
 
 def _build(fd):
@@ -190,7 +127,7 @@ class _StubSource:
             ("unit__outputNode", "conversion_flow_coeff"): pl.DataFrame(
                 {"unit": ["chp"] * len(conv), "node": list(conv),
                  "value": list(conv.values())}),
-            ("unit__outputNode", "capacity_max_coeff"): pl.DataFrame(
+            ("unit__outputNode", "max_share_of_capacity"): pl.DataFrame(
                 {"unit": ["chp"] * len(capcoef), "node": list(capcoef),
                  "value": list(capcoef.values())}),
         }
@@ -236,12 +173,12 @@ def test_single_fuel_reaches_full_output_with_default_share(
     ``input_share_max = 1`` the input alone runs the unit at full output
     either way, and supplies exactly the conversion-equation fuel."""
     tag = str(src_conv).replace(".", "_")
-    url, scen = _make_db(
-        tmp_path_factory, alt=f"share_conv_{tag}",
+    url, scen = make_db(
+        tmp_path_factory, alt=f"share_conv_{tag}", base_chain=CHP_CHAIN,
         values=_no_ratio_constraint() + [
             _demand("west", CAPACITY), _demand("heat", 0.0),
             ["unit__inputNode", [UNIT, COAL], "conversion_flow_coeff",
-             _b64(src_conv, "float")]])
+             b64(src_conv, "float")]])
     step = _solve(tmp_path_factory, url, scen)
     west = _flow(step, UNIT, "west")
     assert west.to_list() == pytest.approx([CAPACITY] * west.len(), rel=1e-6)
@@ -255,8 +192,8 @@ def test_two_fuels_share_reach_full_output_together(tmp_path_factory) -> None:
     """Each fuel may supply at most 60 % of the full-load fuel.  With both
     available the unit reaches full output; the cheaper coal is pinned at
     its share and gas supplies the remaining 40 %."""
-    url, scen = _make_db(
-        tmp_path_factory, alt="two_fuels_both",
+    url, scen = make_db(
+        tmp_path_factory, alt="two_fuels_both", base_chain=CHP_CHAIN,
         entities=GAS_ENTITIES,
         values=_no_ratio_constraint() + _gas(30.0, share=0.6) + [
             _share(COAL, 0.6), _demand("west", CAPACITY),
@@ -277,8 +214,8 @@ def test_two_fuels_share_one_fuel_cannot_reach_full_output(
     """Gas is priced out (dearer than the west slack penalty): coal alone
     may supply only 60 % of the full-load fuel, so west stops at 600 MW
     and the rest is unserved."""
-    url, scen = _make_db(
-        tmp_path_factory, alt="two_fuels_coal_only",
+    url, scen = make_db(
+        tmp_path_factory, alt="two_fuels_coal_only", base_chain=CHP_CHAIN,
         entities=GAS_ENTITIES,
         values=_no_ratio_constraint() + _gas(1.0e5, share=0.6) + [
             _share(COAL, 0.6), _demand("west", CAPACITY),
@@ -299,8 +236,8 @@ def test_share_binds_without_investment_as_variable_bound(
     """Constant capacity: the coal limit 0.3 · L · availability · capacity
     is the ``v_flow`` column upper bound and the fuel arc has no
     ``maxFlow`` row.  West (700 MW demand) is limited to 0.3 · 1000."""
-    url, scen = _make_db(
-        tmp_path_factory, alt="share_bound",
+    url, scen = make_db(
+        tmp_path_factory, alt="share_bound", base_chain=CHP_CHAIN,
         values=_no_ratio_constraint() + [
             _share(COAL, 0.3), _demand("west", 700.0),
             _demand("heat", 0.0)])
@@ -351,15 +288,15 @@ def test_unequal_output_coefficients_use_fuel_share_without_online_var(
     ``slope · W(1) · availability · capacity`` (#102 also over-restricted a
     unit with no online variable at all when its outputs' coefficients
     differ)."""
-    url, scen = _make_db(
-        tmp_path_factory, alt="unequal_shares_avail",
+    url, scen = make_db(
+        tmp_path_factory, alt="unequal_shares_avail", base_chain=CHP_CHAIN,
         values=_no_ratio_constraint() + [
             _demand("west", CAPACITY), _demand("heat", 0.0),
-            ["unit", UNIT, "availability", _b64(0.8, "float")],
-            ["unit__outputNode", [UNIT, "west"], "conversion_flow_coeff", _b64(2.0, "float")],
-            ["unit__outputNode", [UNIT, "west"], "capacity_max_coeff", _b64(0.5, "float")],
-            ["unit__outputNode", [UNIT, "heat"], "conversion_flow_coeff", _b64(0.2, "float")],
-            ["unit__outputNode", [UNIT, "heat"], "capacity_max_coeff", _b64(0.5, "float")],
+            ["unit", UNIT, "availability", b64(0.8, "float")],
+            ["unit__outputNode", [UNIT, "west"], "conversion_flow_coeff", b64(2.0, "float")],
+            ["unit__outputNode", [UNIT, "west"], "max_share_of_capacity", b64(0.5, "float")],
+            ["unit__outputNode", [UNIT, "heat"], "conversion_flow_coeff", b64(0.2, "float")],
+            ["unit__outputNode", [UNIT, "heat"], "max_share_of_capacity", b64(0.5, "float")],
         ])
     step = _solve(tmp_path_factory, url, scen)
     fd = step.flex_data
@@ -398,22 +335,22 @@ def test_share_binds_with_investment_and_scales_with_built_capacity(
     the LP builds 600 / 0.3 = 2000 MW so that coal alone can fuel the
     600 MW west demand.  The fuel arc keeps its maxFlow row (invest
     variables present) and no variable bound."""
-    url, scen = _make_db(
-        tmp_path_factory, alt="share_row_invest",
+    url, scen = make_db(
+        tmp_path_factory, alt="share_row_invest", base_chain=CHP_CHAIN,
         entities=GAS_ENTITIES,
         values=_no_ratio_constraint() + _gas(600.0) + [
             _share(COAL, 0.3), _demand("west", INV_WEST),
             _demand("heat", 0.0),
-            ["unit", UNIT, "existing", _b64(0.0, "float")],
-            ["unit", UNIT, "virtual_unitsize", _b64(1.0, "float")],
-            ["unit", UNIT, "invest_method", _b64("invest_total", "str")],
-            ["unit", UNIT, "invest_max_total", _b64(5000.0, "float")],
-            ["unit", UNIT, "invest_cost", _b64(1.0, "float")],
-            ["unit", UNIT, "lifetime_technical", _b64(20.0, "float")],
-            ["unit", UNIT, "lifetime_method", _b64("reinvest_automatic", "str")],
-            ["unit", UNIT, "discount_rate", _b64(0.05, "float")],
+            ["unit", UNIT, "existing", b64(0.0, "float")],
+            ["unit", UNIT, "virtual_unitsize", b64(1.0, "float")],
+            ["unit", UNIT, "invest_method", b64("invest_total", "str")],
+            ["unit", UNIT, "invest_max_total", b64(5000.0, "float")],
+            ["unit", UNIT, "invest_cost", b64(1.0, "float")],
+            ["unit", UNIT, "lifetime_technical", b64(20.0, "float")],
+            ["unit", UNIT, "lifetime_method", b64("reinvest_automatic", "str")],
+            ["unit", UNIT, "discount_rate", b64(0.05, "float")],
             ["solve", "y2020_2day_dispatch", "invest_periods",
-             _b64({"type": "array", "value_type": "str",
+             b64({"type": "array", "value_type": "str",
                    "data": ["p2020"]}, "array")],
         ])
     step = _solve(tmp_path_factory, url, scen)
@@ -446,22 +383,22 @@ def test_multi_period_investment_fuel_not_limited_below_need(
     to read ``fuel − Σinvest ≤ p_flow_upper``, whose RHS is the period's
     own investment limit — 200 MW · L in p2025.)"""
     period_cap = {"p2020": 800.0, "p2025": 200.0}
-    url, scen = _make_db(
+    url, scen = make_db(
         tmp_path_factory, alt="share_multi_period",
         base_chain=["init", "west", "coal_chp", "heat", "2x5y"],
         values=_no_ratio_constraint() + [
             _demand("west", 600.0), _demand("heat", 300.0),
-            ["unit", UNIT, "existing", _b64(0.0, "float")],
-            ["unit", UNIT, "virtual_unitsize", _b64(1.0, "float")],
-            ["unit", UNIT, "invest_method", _b64("invest_period", "str")],
+            ["unit", UNIT, "existing", b64(0.0, "float")],
+            ["unit", UNIT, "virtual_unitsize", b64(1.0, "float")],
+            ["unit", UNIT, "invest_method", b64("invest_period", "str")],
             ["unit", UNIT, "invest_max_period",
-             _b64({"index_type": "str", "index_name": "period",
+             b64({"index_type": "str", "index_name": "period",
                    "data": [[k, v] for k, v in period_cap.items()]},
                   "map")],
-            ["unit", UNIT, "invest_cost", _b64(1.0, "float")],
-            ["unit", UNIT, "lifetime_technical", _b64(20.0, "float")],
-            ["unit", UNIT, "lifetime_method", _b64("reinvest_automatic", "str")],  # the default before data version 86
-            ["unit", UNIT, "discount_rate", _b64(0.05, "float")],
+            ["unit", UNIT, "invest_cost", b64(1.0, "float")],
+            ["unit", UNIT, "lifetime_technical", b64(20.0, "float")],
+            ["unit", UNIT, "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
+            ["unit", UNIT, "discount_rate", b64(0.05, "float")],
         ])
     step = _solve(tmp_path_factory, url, scen)
     inv = dict(_utf8(step.solution.value("v_invest_p"), ("p", "d"))
@@ -497,11 +434,11 @@ def test_direct_unit_input_share_caps_flow(tmp_path_factory) -> None:
     """``coal_plant`` (direct, coal_market → west, existing 500 MW): an
     authored ``input_share_max = 0.5`` caps its flow at 0.5 · capacity
     (input ≤ 0.5 × full-load input ⇔ output ≤ 0.5 × capacity)."""
-    url, scen = _make_db(
+    url, scen = make_db(
         tmp_path_factory, alt="share_direct",
         base_chain=["init", "west", "coal"],
         values=[["unit__inputNode", ["coal_plant", COAL], "input_share_max",
-                 _b64(0.5, "float")]])
+                 b64(0.5, "float")]])
     step = _solve(tmp_path_factory, url, scen)
     fd = step.flex_data
     us = float(_utf8(fd.p_unitsize.frame, ("p",))
@@ -517,20 +454,20 @@ def test_rolling_sub_solves_apply_input_share_and_output_coeffs(
         tmp_path_factory) -> None:
     """Roll sub-solves (``<solve>_roll_<n>``) take the synthetic-solve
     loader path.  It must carry ``p_indirect_input_cap`` (extraction CHP:
-    W = 2·0.8 + 0.2·0.2 = 1.64) and the output ``capacity_max_coeff``:
+    W = 2·0.8 + 0.2·0.2 = 1.64) and the output ``max_share_of_capacity``:
     with ``input_share_max = 0.5`` the coal flow is bounded by
     0.5 · 1.64 / 0.9 · 1000 MW in every roll and binds."""
-    url, scen = _make_db(
+    url, scen = make_db(
         tmp_path_factory, alt="share_rolling",
         base_chain=CHP_CHAIN + ["coal_chp_extraction", "fullYear",
                                 "dispatch_fullYear_roll"],
         values=_no_ratio_constraint() + [
             _share(COAL, 0.5),
             ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon",
-             _b64(36.0, "float")],
+             b64(36.0, "float")],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump",
-             _b64(24.0, "float")]])
-    steps = _run(tmp_path_factory, url, scen)
+             b64(24.0, "float")]])
+    steps = run(tmp_path_factory, url, scen)
     limit = 0.5 * (2.0 * 0.8 + 0.2 * 0.2) / EFFICIENCY
     rolls = [k for k in steps if "_roll_" in k]
     assert len(rolls) >= 2, f"expected roll sub-solves, got {list(steps)}"
@@ -560,39 +497,62 @@ def test_rolling_sub_solves_apply_input_share_and_output_coeffs(
 
 
 # ── Delayed inputs: the limit divides by conversion_flow_coeff too ───────
-_DELAY_1H = ["unit", UNIT, "delay", _b64(
+_DELAY_1H = ["unit", UNIT, "delay", b64(
     {"index_type": "float", "rank": 1, "data": [[1.0, 1.0]],
      "index_name": "constraint", "type": "map"}, "map")]
 
 
+#: unit → the ``conversion_flow_coeff`` of its coal: coal_chp and two units like it, each with nodes of its own.
+SRC_CONV = {UNIT: 2.0, "chp_1": 1.0, "chp_half": 0.5}
+
+
+@pytest.fixture(scope="module")
+def shares(tmp_path_factory):
+    """``shares(delayed)``: the step of a model in which every unit of :data:`SRC_CONV` has ``input_share_max = 0.6`` on coal
+    and a demand of 1000 MW at west and none at heat; with *delayed* every unit has a delay of 1 h, else none."""
+    got = {}
+
+    def get(delayed: bool):
+        if delayed not in got:
+            ents, values = [], _no_ratio_constraint()
+            for u, src_conv in SRC_CONV.items():
+                west, heat = ("west", "heat") if u == UNIT else (f"{u}_west", f"{u}_heat")
+                if u != UNIT:
+                    ents += [["unit", u, None], ["unit__inputNode", [u, COAL], None]]
+                    values += [["unit", u, "efficiency", b64(EFFICIENCY)], ["unit", u, "existing", b64(CAPACITY)]]
+                    for node in (west, heat):
+                        ents += [["node", node, None], ["unit__outputNode", [u, node], None]]
+                        values += [["node", node, "node_type", b64("balance")], ["node", node, "penalty_up", b64(900.0)],
+                                   ["node", node, "penalty_down", b64(800.0)]]
+                values += [["unit__inputNode", [u, COAL], "conversion_flow_coeff", b64(src_conv)],
+                           ["unit__inputNode", [u, COAL], "input_share_max", b64(0.6)],
+                           _demand(west, CAPACITY), _demand(heat, 0.0)]
+                if delayed:
+                    values.append(["unit", u, *_DELAY_1H[2:]])
+            url, scen = make_db(tmp_path_factory, alt=f"dshare_{delayed}", base_chain=CHP_CHAIN, values=values, entities=ents)
+            got[delayed] = _solve(tmp_path_factory, url, scen)
+        return got[delayed]
+
+    return get
+
+
 @pytest.mark.parametrize("delayed", [False, True])
-@pytest.mark.parametrize("src_conv", [2.0, 1.0, 0.5])
-def test_delayed_input_share_divides_by_conversion_coeff(
-        tmp_path_factory, src_conv: float, delayed: bool) -> None:
+@pytest.mark.parametrize("unit", list(SRC_CONV))
+def test_delayed_input_share_divides_by_conversion_coeff(shares, unit: str, delayed: bool) -> None:
     """``input_share_max = 0.6`` on coal: west (1000 MW demand) stops at
     600 MW and coal at 0.6 · 1000 / 0.9 / conv, delayed (1 h) or not.  The
     delayed conversion term multiplies the input by its
     ``conversion_flow_coeff`` like the undelayed one, so the limit divides
     by it too (it used ``min(conv, 1)``: with conv 2 a delayed unit ran at
     west 1000 / coal 555.6)."""
-    tag = f"{str(src_conv).replace('.', '_')}_{int(delayed)}"
-    values = _no_ratio_constraint() + [
-        ["unit__inputNode", [UNIT, COAL], "conversion_flow_coeff",
-         _b64(src_conv, "float")],
-        _share(COAL, 0.6), _demand("west", CAPACITY), _demand("heat", 0.0)]
-    if delayed:
-        values.append(_DELAY_1H)
-    url, scen = _make_db(tmp_path_factory, alt=f"dshare_{tag}",
-                         values=values)
-    step = _solve(tmp_path_factory, url, scen)
-    if delayed:
-        assert UNIT in _utf8(step.flex_data.process_delayed,
-                             ("p",))["p"].to_list()
-    west = _flow(step, UNIT, "west")
+    step = shares(delayed)
+    lagged = step.flex_data.process_delayed
+    assert (set() if lagged is None else set(_utf8(lagged, ("p",))["p"].to_list())) == (set(SRC_CONV) if delayed else set())
+    west = _flow(step, unit, "west" if unit == UNIT else f"{unit}_west", unit)
     n = west.len()
     assert west.to_list() == pytest.approx([0.6 * CAPACITY] * n, rel=1e-6)
-    assert _flow(step, COAL, UNIT).to_list() == pytest.approx(
-        [0.6 * CAPACITY / EFFICIENCY / src_conv] * n, rel=1e-6)
+    assert _flow(step, COAL, unit, unit).to_list() == pytest.approx(
+        [0.6 * CAPACITY / EFFICIENCY / SRC_CONV[unit]] * n, rel=1e-6)
 
 
 def test_delayed_input_share_rolling_csv_chain(tmp_path_factory) -> None:
@@ -605,20 +565,20 @@ def test_delayed_input_share_rolling_csv_chain(tmp_path_factory) -> None:
     step takes the previous roll's realized coal input."""
     rolling = [
         ["solve", "y2020_2day_dispatch", "solve_mode",
-         _b64("rolling_window", "str")],
+         b64("rolling_window", "str")],
         ["solve", "y2020_2day_dispatch", "rolling_solve_horizon",
-         _b64(24.0, "float")],
+         b64(24.0, "float")],
         ["solve", "y2020_2day_dispatch", "rolling_solve_jump",
-         _b64(12.0, "float")],
+         b64(12.0, "float")],
     ]
-    url, scen = _make_db(
-        tmp_path_factory, alt="dshare_roll",
+    url, scen = make_db(
+        tmp_path_factory, alt="dshare_roll", base_chain=CHP_CHAIN,
         values=_no_ratio_constraint() + rolling + [
             ["unit__inputNode", [UNIT, COAL], "conversion_flow_coeff",
-             _b64(2.0, "float")],
+             b64(2.0, "float")],
             _share(COAL, 0.6), _demand("west", CAPACITY),
             _demand("heat", 0.0), _DELAY_1H])
-    steps = _run(tmp_path_factory, url, scen)
+    steps = run(tmp_path_factory, url, scen)
     limit = 0.6 / EFFICIENCY / 2.0
     rolls = [k for k in steps if "_roll_" in k]
     assert len(rolls) >= 2, f"expected roll sub-solves, got {list(steps)}"

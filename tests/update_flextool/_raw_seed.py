@@ -42,7 +42,7 @@ def _uncell(value):
 
 def dump_rows(path: Path, source: str, *, blank_users: bool = True, keep_data: bool = False) -> dict:
     """The seed of the SQLite file *path* (*source* says where it came from; *keep_data*: the rows of
-    :data:`DATA_TABLES` too, for a run-time copy that is never committed)."""
+    :data:`DATA_TABLES` too, for a run-time copy, or a database of our own such as ``data/v84_storages.json``)."""
     con = sqlite3.connect(f"file:{Path(path).resolve().as_posix()}?mode=ro", uri=True)
     try:
         master = con.execute("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL "

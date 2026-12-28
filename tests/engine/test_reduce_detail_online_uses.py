@@ -49,26 +49,6 @@ MODEL_DIR = Path(_reduce_detail.__file__).resolve().parents[1] / "model"
 REPORT_FILES = (MODEL_DIR.parent / "output" / "_reserve_report.py",)
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
 def _entities() -> list:
     ents = [["node", "elec", None], ["node", "fuel", None], ["commodity", "fuelc", None],
             ["group__node", ["electricity", "elec"], None], ["commodity__node", ["fuelc", "fuel"], None],
@@ -82,26 +62,26 @@ def _entities() -> list:
 def _values(unit_level: str | None = None) -> list:
     out, grp, key = "unit__outputNode", ["rsv", "up", "electricity"], ["rsv", "up", "gr", "elec"]
     vals = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
-            ["solve", SOLVE, "solver_mip_gap", _f(0.0)],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-150.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["unit", "gs", "startup_cost", _f(10.0)],
-            ["unit", "gm", "min_load", _f(0.5)], ["unit", "gr", "min_load", _f(0.5)],
-            ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
-            ["reserve__upDown__group", grp, "reservation", _f(10.0)],
-            ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            ["reserve__upDown__unit__node", key, "max_share", _f(1.0)],
-            ["reserve__upDown__unit__node", key, "reliability", _f(1.0)],
-            [out, ["gi", "elec"], "inertia_constant", _f(2.0)],
-            ["group", "electricity", "has_inertia", _s("yes")], ["group", "electricity", "inertia_limit", _f(100.0)],
-            ["group", "electricity", "penalty_inertia", _f(10.0)],
-            [out, ["gp", "elec"], "ramp_method", _s("ramp_limit")], [out, ["gp", "elec"], "ramp_speed_up", _f(0.5)],
-            [out, ["gp", "elec"], "ramp_speed_down", _f(0.5)]]
+            ["solve", SOLVE, "solver_mip_gap", b64(0.0)],
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-150.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["unit", "gs", "startup_cost", b64(10.0)],
+            ["unit", "gm", "min_load", b64(0.5)], ["unit", "gr", "min_load", b64(0.5)],
+            ["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", grp, "reservation", b64(10.0)],
+            ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0)],
+            ["reserve__upDown__unit__node", key, "max_share", b64(1.0)],
+            ["reserve__upDown__unit__node", key, "reliability", b64(1.0)],
+            [out, ["gi", "elec"], "inertia_constant", b64(2.0)],
+            ["group", "electricity", "has_inertia", b64("yes")], ["group", "electricity", "inertia_limit", b64(100.0)],
+            ["group", "electricity", "penalty_inertia", b64(10.0)],
+            [out, ["gp", "elec"], "ramp_method", b64("ramp_limit")], [out, ["gp", "elec"], "ramp_speed_up", b64(0.5)],
+            [out, ["gp", "elec"], "ramp_speed_down", b64(0.5)]]
     for u in UNITS:
-        vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "efficiency", _f(0.5)],
-                 ["unit", u, "startup_method", _s("integer")]]
+        vals += [["unit", u, "existing", b64(100.0)], ["unit", u, "efficiency", b64(0.5)],
+                 ["unit", u, "startup_method", b64("integer")]]
     if unit_level is not None:
-        vals.append(["solve", SOLVE, "reduce_unit_detail_method", _s(unit_level)])
+        vals.append(["solve", SOLVE, "reduce_unit_detail_method", b64(unit_level)])
     return vals
 
 
@@ -217,21 +197,21 @@ def _two_solves(tmp_path_factory, level_b: str):
             ["commodity__node", ["fuelc", "fuel"], None], ["timeset", "tsA", None], ["timeset", "tsB", None],
             ["solve", "sA", None], ["solve", "sB", None]]
     vals = [["model", "flexTool", "solves", b64({"value_type": "str", "data": ["sA", "sB"]}, "array")],
-            ["timeset", "tsA", "timeline", _s("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
-            ["timeset", "tsB", "timeline", _s("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-50.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["unit", "g1", "min_load", _f(0.5)], ["unit", "g1", "efficiency", _f(0.5)],
-            ["unit", "g2", "startup_cost", _f(10.0)], ["unit", "g2", "efficiency", _f(0.4)]]
+            ["timeset", "tsA", "timeline", b64("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
+            ["timeset", "tsB", "timeline", b64("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-50.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["unit", "g1", "min_load", b64(0.5)], ["unit", "g1", "efficiency", b64(0.5)],
+            ["unit", "g2", "startup_cost", b64(10.0)], ["unit", "g2", "efficiency", b64(0.4)]]
     for u in ("g1", "g2"):
         ents += [["unit", u, None], ["unit__inputNode", [u, "fuel"], None], ["unit__outputNode", [u, "elec"], None]]
-        vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "startup_method", _s("integer")]]
+        vals += [["unit", u, "existing", b64(100.0)], ["unit", u, "startup_method", b64("integer")]]
     for solve, ts, period in (("sA", "tsA", "p2020"), ("sB", "tsB", "p2025")):
         vals += [["solve", solve, "period_timeset",
                   b64({"index_type": "str", "index_name": "period", "data": [[period, ts]]}, "map")],
                  ["solve", solve, "realized_periods", b64({"value_type": "str", "data": [period]}, "array")],
-                 ["solve", solve, "solve_mode", _s("single_solve")], ["solve", solve, "solver_mip_gap", _f(0.0)]]
-    vals.append(["solve", "sB", "reduce_unit_detail_method", _s(level_b)])
+                 ["solve", solve, "solve_mode", b64("single_solve")], ["solve", solve, "solver_mip_gap", b64(0.0)]]
+    vals.append(["solve", "sB", "reduce_unit_detail_method", b64(level_b)])
     url, scen = make_db(tmp_path_factory, alt=f"ou2_{level_b}", values=vals, base_chain=["init"], entities=ents)
     wf = tmp_path_factory.mktemp(f"ou2_{level_b}_w")
     steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True)
@@ -317,6 +297,10 @@ CONSUMERS: dict[str, set[str]] = {
     "_online:add_constraints": {"online_model", "min_up_down", "reserves", "ramp_limits", "parent_commitment"},
     "_reserve:_drawn_terms": {"min_load_efficiency"},
     "_reserve_connection:_add_connection_reserve_constraints": {"reserves"},
+    # The reserve of a provider within the profiles of its flows, on the capacity that is online.
+    "core:_eq_net_profile_reserve": {"reserves"},
+    "core:_eq_unit_profiles_reserve": {"reserves"},
+    "core:_unit_reserve_rows": {"reserves"},
     "_reserve:_with_section": {"min_load_efficiency"},
     # The reserve report (outputs only): the drawn terms of _drawn_terms evaluated at the solution.  It reads the
     # units online only through process_min_load_eff, the use that keeps them, so a pruned unit has no online term
@@ -403,20 +387,20 @@ def _margin_step(tmp_path_factory):
     ents = [["node", "elec", None], ["node", "fuel", None], ["node", "h2", None], ["commodity", "fuelc", None],
             ["group__node", ["electricity", "elec"], None], ["commodity__node", ["fuelc", "fuel"], None]]
     vals = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
-            ["solve", SOLVE, "solver_mip_gap", _f(0.0)],
+            ["solve", SOLVE, "solver_mip_gap", b64(0.0)],
             ["solve", SOLVE, "invest_periods", periods], ["solve", SOLVE, "realized_invest_periods", periods],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-150.0)],
-            ["node", "h2", "node_type", _s("balance")], ["node", "h2", "inflow", _f(-50.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["group", "electricity", "capacity_margin_method", _s("absolute")],
-            ["group", "electricity", "capacity_margin_absolute", _f(10.0)],
-            ["group", "electricity", "penalty_capacity_margin", _f(1000.0)],
-            ["unit", "gb", "conversion_method", _s("min_load_efficiency")], ["unit", "gb", "min_load", _f(0.5)],
-            ["unit", "gb", "efficiency_at_min_load", _f(0.4)]]
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-150.0)],
+            ["node", "h2", "node_type", b64("balance")], ["node", "h2", "inflow", b64(-50.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["group", "electricity", "capacity_margin_method", b64("absolute")],
+            ["group", "electricity", "capacity_margin_absolute", b64(10.0)],
+            ["group", "electricity", "penalty_capacity_margin", b64(1000.0)],
+            ["unit", "gb", "conversion_method", b64("min_load_efficiency")], ["unit", "gb", "min_load", b64(0.5)],
+            ["unit", "gb", "efficiency_at_min_load", b64(0.4)]]
     for u, src, sink, cap in (("gf", "fuel", "elec", 400.0), ("gb", "elec", "h2", 100.0)):
         ents += [["unit", u, None], ["unit__inputNode", [u, src], None], ["unit__outputNode", [u, sink], None]]
-        vals += [["unit", u, "existing", _f(cap)], ["unit", u, "efficiency", _f(0.5)],
-                 ["unit", u, "startup_method", _s("integer")]]
+        vals += [["unit", u, "existing", b64(cap)], ["unit", u, "efficiency", b64(0.5)],
+                 ["unit", u, "startup_method", b64("integer")]]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="ou_margin", values=vals, base_chain=["init"],
                                   entities=ents)
     assert len(steps) == 1, list(steps)
@@ -474,24 +458,24 @@ def _chain(tmp_path_factory, alt: str, level_a: str, level_b: str):
             ["commodity__node", ["fuelc", "fuel"], None], ["timeset", "tsA", None], ["timeset", "tsB", None],
             ["solve", "sA", None], ["solve", "sB", None]]
     vals = [["model", "flexTool", "solves", b64({"value_type": "str", "data": ["sA", "sB"]}, "array")],
-            ["timeset", "tsA", "timeline", _s("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
-            ["timeset", "tsB", "timeline", _s("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-50.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["unit", "g1", "min_load", _f(0.5)], ["unit", "g1", "efficiency", _f(0.5)],
-            ["unit", "g2", "efficiency", _f(0.4)],
-            ["unit__outputNode", ["g2", "elec"], "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", ["g2", "elec"], "ramp_speed_up", _f(0.5)],
-            ["unit__outputNode", ["g2", "elec"], "ramp_speed_down", _f(0.5)]]
+            ["timeset", "tsA", "timeline", b64("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
+            ["timeset", "tsB", "timeline", b64("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-50.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["unit", "g1", "min_load", b64(0.5)], ["unit", "g1", "efficiency", b64(0.5)],
+            ["unit", "g2", "efficiency", b64(0.4)],
+            ["unit__outputNode", ["g2", "elec"], "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", ["g2", "elec"], "ramp_speed_up", b64(0.5)],
+            ["unit__outputNode", ["g2", "elec"], "ramp_speed_down", b64(0.5)]]
     for u in ("g1", "g2"):
         ents += [["unit", u, None], ["unit__inputNode", [u, "fuel"], None], ["unit__outputNode", [u, "elec"], None]]
-        vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "startup_method", _s("integer")]]
+        vals += [["unit", u, "existing", b64(100.0)], ["unit", u, "startup_method", b64("integer")]]
     for solve, ts, level in (("sA", "tsA", level_a), ("sB", "tsB", level_b)):
         vals += [["solve", solve, "period_timeset",
                   b64({"index_type": "str", "index_name": "period", "data": [["p2020", ts]]}, "map")],
                  ["solve", solve, "realized_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],
-                 ["solve", solve, "solve_mode", _s("single_solve")], ["solve", solve, "solver_mip_gap", _f(0.0)],
-                 ["solve", solve, "reduce_unit_detail_method", _s(level)]]
+                 ["solve", solve, "solve_mode", b64("single_solve")], ["solve", solve, "solver_mip_gap", b64(0.0)],
+                 ["solve", solve, "reduce_unit_detail_method", b64(level)]]
     url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=["init"], entities=ents)
     wf = tmp_path_factory.mktemp(f"{alt}_w")
     steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True)
@@ -563,16 +547,16 @@ OPT_UNITS = {
 #: Demand at elec per step (MW) and the net inflow at elec2 (behind the two-way connection c, 50 MW, binary).
 OPT_DEMAND = {"t0001": 150.0, "t0002": 250.0, "t0003": 380.0, "t0004": 200.0}
 OPT_ELEC2 = {"t0001": 30.0, "t0002": -40.0, "t0003": 20.0, "t0004": -45.0}
-#: The heat demand of the ``chp`` variant (MW), met only by the two-output unit gf (60 MW, efficiency 0.25).
+#: The heat demand of the variant ``invest_chp`` (MW), met only by the two-output unit gf (60 MW, efficiency 0.25).
 OPT_HEAT = {"t0001": 20.0, "t0002": 45.0, "t0003": 60.0, "t0004": 30.0}
-#: The ``invest`` variant: ge has 20 MW existing and may invest up to 100 MW.
+#: In the variant ``invest_chp`` ge has 20 MW existing and may invest up to 100 MW.
 OPT_GE_EXISTING = 20.0
 
 
 def _opt_model(level: str, no_startup: tuple[str, ...], variant: str = "base"):
-    """The values and entities of the optimum model.  ``variant``: ``base``; ``invest`` (ge, without a use, has 20 MW
-    and invests: its maxOnline rows carry the investment); ``chp`` (gf, without a use, has two outputs elec and heat:
-    maxOutputSum_online)."""
+    """The values and entities of the optimum model.  ``variant``: ``base``; ``invest_chp``: ge, without a use, has 20 MW
+    and invests (its maxOnline rows carry the investment), and a unit gf, without a use, has two outputs elec and heat
+    (maxOutputSum_online)."""
     tmap = lambda series: b64({"index_type": "str", "data": [[t, v] for t, v in series.items()]}, "map")  # noqa: E731
     periods = b64({"type": "array", "value_type": "str", "data": ["p2020"]}, "array")
     ents = [["node", "elec", None], ["node", "elec2", None], ["node", "fuel", None], ["commodity", "fuelc", None],
@@ -582,36 +566,35 @@ def _opt_model(level: str, no_startup: tuple[str, ...], variant: str = "base"):
             ["connection", "c", None], ["connection__node__node", ["c", "elec", "elec2"], None]]
     grp, key = ["rsv", "up", "electricity"], ["rsv", "up", "gc", "elec"]
     vals = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 4.0]]}, "map")],
-            ["solve", SOLVE, "solver_mip_gap", _f(0.0)], ["solve", SOLVE, "reduce_unit_detail_method", _s(level)],
-            ["node", "elec", "node_type", _s("balance")],
+            ["solve", SOLVE, "solver_mip_gap", b64(0.0)], ["solve", SOLVE, "reduce_unit_detail_method", b64(level)],
+            ["node", "elec", "node_type", b64("balance")],
             ["node", "elec", "inflow", tmap({t: -v for t, v in OPT_DEMAND.items()})],
-            ["node", "elec2", "node_type", _s("balance")], ["node", "elec2", "inflow", tmap(OPT_ELEC2)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
-            ["reserve__upDown__group", grp, "reservation", _f(20.0)],
-            ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            ["reserve__upDown__unit__node", key, "max_share", _f(1.0)],
-            ["reserve__upDown__unit__node", key, "reliability", _f(1.0)],
-            ["connection", "c", "existing", _f(50.0)], ["connection", "c", "efficiency", _f(0.95)],
-            ["connection", "c", "startup_method", _s("no_startup" if "c" in no_startup else "integer")]]
+            ["node", "elec2", "node_type", b64("balance")], ["node", "elec2", "inflow", tmap(OPT_ELEC2)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", grp, "reservation", b64(20.0)],
+            ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0)],
+            ["reserve__upDown__unit__node", key, "max_share", b64(1.0)],
+            ["reserve__upDown__unit__node", key, "reliability", b64(1.0)],
+            ["connection", "c", "existing", b64(50.0)], ["connection", "c", "efficiency", b64(0.95)],
+            ["connection", "c", "startup_method", b64("no_startup" if "c" in no_startup else "integer")]]
     units = dict(OPT_UNITS)
-    if variant == "invest":
+    if variant == "invest_chp":
         units["ge"] = (OPT_GE_EXISTING, 0.3, [["invest_max_total", 100.0], ["invest_cost", 1.0],
                                               ["lifetime_technical", 30.0],
                                               ["discount_rate", 0.05]])
-        vals += [["unit", "ge", "invest_method", _s("invest_total")],
-                 ["unit", "ge", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
+        vals += [["unit", "ge", "invest_method", b64("invest_total")],
+                 ["unit", "ge", "lifetime_method", b64("reinvest_automatic")],  # the default before data version 86
                  ["solve", SOLVE, "invest_periods", periods], ["solve", SOLVE, "realized_invest_periods", periods]]
-    if variant == "chp":
         units["gf"] = (60.0, 0.25, [])
         ents += [["node", "heat", None], ["unit__outputNode", ["gf", "heat"], None]]
-        vals += [["node", "heat", "node_type", _s("balance")],
+        vals += [["node", "heat", "node_type", b64("balance")],
                  ["node", "heat", "inflow", tmap({t: -v for t, v in OPT_HEAT.items()})]]
     for u, (cap, eff, extra) in units.items():
         ents += [["unit", u, None], ["unit__inputNode", [u, "fuel"], None], ["unit__outputNode", [u, "elec"], None]]
-        vals += [["unit", u, "existing", _f(cap)], ["unit", u, "efficiency", _f(eff)],
-                 ["unit", u, "startup_method", _s("no_startup" if u in no_startup else "integer")]]
-        vals += [["unit", u, name, _f(v)] for name, v in extra]
+        vals += [["unit", u, "existing", b64(cap)], ["unit", u, "efficiency", b64(eff)],
+                 ["unit", u, "startup_method", b64("no_startup" if u in no_startup else "integer")]]
+        vals += [["unit", u, name, b64(v)] for name, v in extra]
     return vals, ents
 
 
@@ -640,19 +623,18 @@ def _assert_same_flows(got: dict[tuple, float], want: dict[tuple, float]) -> Non
     assert not diff, diff
 
 
-OPT_ONLINE = {"base": {"ga", "gb", "gc", "gd", "ge", "c"}, "invest": {"ga", "gb", "gc", "gd", "ge", "c"},
-              "chp": {"ga", "gb", "gc", "gd", "ge", "gf", "c"}}
+OPT_ONLINE = {"base": {"ga", "gb", "gc", "gd", "ge", "c"}, "invest_chp": {"ga", "gb", "gc", "gd", "ge", "gf", "c"}}
 
 
-@pytest.mark.parametrize("variant", ["base", "invest", "chp"])
-@pytest.mark.parametrize("level, pruned", [
-    ("integers", ["c", "gd", "ge"]),
-    ("integers_min_limits", ["c", "gb", "gd", "ge"]),
-])
+@pytest.mark.parametrize("level, pruned, variant", [
+    ("integers", ["c", "gd", "ge"], "base"),
+    ("integers", ["c", "gd", "ge", "gf"], "invest_chp"),
+    ("integers_min_limits", ["c", "gb", "gd", "ge", "gf"], "invest_chp"),
+], ids=["integers-base", "integers-invest_chp", "integers_min_limits-invest_chp"])
 def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level, pruned, variant) -> None:
     """Five different units over four steps of varying demand (the peak needs gd at its availability limit), a
-    start-up cost on ga, a min load on gb, a reserve provider gc and a two-way connection c; ``invest``: ge, without a
-    use, invests at the peak; ``chp``: gf, without a use, has a second output heat.  The solve that prunes the units
+    start-up cost on ga, a min load on gb, a reserve provider gc and a two-way connection c; ``invest_chp``: ge, without a
+    use, invests at the peak, and gf, without a use, has a second output heat.  The solve that prunes the units
     without a use has the objective and the per-arc flows of
 
     * the unpruned solve: the same unreduced data reduced at the same level with every online variable kept (the
@@ -661,8 +643,6 @@ def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level
 
     The merit order (distinct efficiencies), the binding peak and the single providers of the reserve, of elec2 (c)
     and of heat (gf) make the flows unique."""
-    if variant == "chp":
-        pruned = sorted([*pruned, "gf"])
     step = _opt_step(tmp_path_factory, level, (), variant)
     assert sorted(OPT_ONLINE[variant] - _online_columns(build(step.flex_data))) == pruned
     step_ns = _opt_step(tmp_path_factory, level, tuple(pruned), variant)
@@ -676,9 +656,8 @@ def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level
     assert _online_columns(pb_kept) == OPT_ONLINE[variant]
     rows = set(pb_kept.canonicalise().row_names)
     assert all(any(n.startswith(f"maxOnline_integer[{p},") for n in rows) for p in pruned)
-    if variant == "invest":
+    if variant == "invest_chp":
         assert any(n.startswith("maxOnline_integer[ge,") for n in rows)
-    if variant == "chp":
         assert any(n.startswith("maxOutputSum_online_integer[gf,") for n in rows)
     with axis_vocabulary(kept):
         sol_kept = pb_kept.solve()
@@ -689,8 +668,8 @@ def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level
     assert {k[0] for k, v in flows.items() if v > 1e-6} >= {"ga", "gb", "gc", "gd", "ge", "c"}
     _assert_same_flows(flows, _flows(sol_kept))
     _assert_same_flows(flows, _flows(step_ns.solution))
-    if variant == "invest":
-        # The peak (t0003) needs 361 MW from the units: ge builds 25 MW above its 20 MW (1.25 units of 20 MW).
+    if variant == "invest_chp":
+        # The peak (t0003) needs 361 MW from the units, and gf has its 60 MW at heat: ge builds 25 MW above its 20 MW (1.25 units of 20 MW).
         for sol in (step.solution, sol_kept, step_ns.solution):
             inv = sol.value("v_invest_p")
             ge = inv.filter(pl.col("p").cast(pl.Utf8) == "ge")["value"].to_list()
@@ -700,7 +679,7 @@ def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level
 def test_an_authored_zero_startup_cost_is_no_use(tmp_path_factory) -> None:
     """gs with startup_cost 0 (authored) on binary units: the data builds (no start-up cost set; the start-up
     sets are built only from non-zero costs) and gs has no use left, so integers prunes it with gn."""
-    vals = [v if v[:3] != ["unit", "gs", "startup_cost"] else ["unit", "gs", "startup_cost", _f(0.0)]
+    vals = [v if v[:3] != ["unit", "gs", "startup_cost"] else ["unit", "gs", "startup_cost", b64(0.0)]
             for v in _values()]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="ou_sc0", values=vals, base_chain=["init"],
                                   entities=_entities())

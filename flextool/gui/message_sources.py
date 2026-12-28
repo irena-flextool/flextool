@@ -7,11 +7,10 @@ its messages, texts included, from current facts at every recompute.  No Tk here
   ``possible_value_list_overwrite_ro`` flags (:meth:`~flextool.gui.input_sources.InputSourceManager.value_list_findings`),
   with a "Copy repair command" button.  Not dismissable: a valid repair record (the repair tool) ends the finding,
   and with it the message.  TODO(v5.0.0): remove with W-0490.
-- ``list_defaults_lost`` (W-0491, package P7b): one message per input-source database whose method parameter
-  defaults an upgrade before 4.6.3 left empty
-  (:meth:`~flextool.gui.input_sources.InputSourceManager.list_defaults_findings`), with the same button.  Not
-  dismissable and not attention (a note: it opens the list by itself at two project opens per set of empty
-  defaults); only the repair tool's part B record ends it.  TODO(v5.0.0): remove with W-0491.
+- ``changed_defaults``: one message per input-source database whose defaults are not FlexTool's, so that a run of it stops
+  (:meth:`~flextool.gui.input_sources.InputSourceManager.changed_defaults`), with a "Copy reset command" button
+  where that command can help.  A
+  dismissal holds for those differences only.  Not for a database with a W-0490 message: that is repaired first.
 - ``database_upgraded``: the pending upgrade events (one per database, posted by :func:`post_upgrades` after a
   migration run) of the databases that are input sources of the open project, all in one message: the database's
   own message for one, a grouped message listing each database (``GuiMessage.covers``) for several.
@@ -26,6 +25,7 @@ its messages, texts included, from current facts at every recompute.  No Tk here
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from collections.abc import Callable, Iterable
@@ -33,7 +33,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from flextool._child_python import user_shell
 from flextool.cli.cmd_repair_value_list import repair_command
+from flextool.cli.cmd_reset_defaults import reset_command
 from flextool.gui.messages import (
     MESSAGE_SPECS,
     USER_KEY,
@@ -51,11 +53,11 @@ _logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from flextool.gui.input_sources import PlanningNote
-    from flextool.update_flextool.list_default_restore import LostDefaults
+    from flextool.update_flextool.shipped_defaults import DefaultDifference
     from flextool.update_flextool.value_list_history import Finding
 
 _VALUE_LIST = MESSAGE_SPECS["value_list_check"]
-_LIST_DEFAULTS = MESSAGE_SPECS["list_defaults_lost"]
+_DEFAULTS = MESSAGE_SPECS["changed_defaults"]
 _UPGRADED = MESSAGE_SPECS["database_upgraded"]
 _UNREADABLE = MESSAGE_SPECS["database_unreadable"]
 _SOLVER = MESSAGE_SPECS["solver_defaults_updated"]
@@ -261,8 +263,20 @@ def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]
     return tuple(out)
 
 
+#: SQLite's own words for a file that is not a database (``SQLITE_NOTADB``) or a damaged one (``SQLITE_CORRUPT``).
+_DAMAGED_DETAILS = ("file is not a database", "database disk image is malformed")
+
+
 def unreadable_text(note: PlanningNote) -> tuple[str, tuple[str, ...]]:
-    """Title and paragraphs of a ``database_unreadable`` message (inventory L2b)."""
+    """Title and paragraphs of a ``database_unreadable`` message (inventory L2b).  A file whose read failed because
+    it is not a database or is damaged says that first; the frozen-marker wording is for a database whose marker
+    could not be read (a locked file)."""
+    if note.kind == "frozen_unreadable" and any(words in note.text.lower() for words in _DAMAGED_DETAILS):
+        return "FlexTool cannot read this database file", (
+            "This file is not a FlexTool database, or it is damaged.",
+            "Replace it with a good copy, or delete it from the input sources; this message goes away once FlexTool "
+            "can read the file.",
+            f"Details: {note.text}")
     if note.kind == "frozen_unreadable":
         return "FlexTool cannot tell whether this file is frozen", (
             "FlexTool could not read the file's frozen marker, so it did not check whether the file needs an "
@@ -281,37 +295,33 @@ def unreadable_text(note: PlanningNote) -> tuple[str, tuple[str, ...]]:
 
 REPAIR_LABEL = "Copy repair command"
 REPAIR_COPIED = "Copied"
-
-
-def repair_shell(os_name: str = os.name) -> str:
-    """The shell the copied repair command is written for: PowerShell on Windows (the default shell of Windows
-    Terminal; a cmd-quoted command fails there when the Python path has a space), a POSIX shell elsewhere."""
-    return "powershell" if os_name == "nt" else "posix"
+RESET_LABEL = "Copy reset command"
+DEFAULTS_TITLE = "A run of this database stops"
 
 
 def repair_tooltip(os_name: str = os.name) -> str:
-    """Where to paste the copied repair command (:func:`repair_shell`)."""
+    """Where to paste the copied repair command (:func:`~flextool._child_python.user_shell`)."""
     return "Paste into PowerShell" if os_name == "nt" else "Paste into a terminal"
 
 
-LIST_DEFAULTS_TITLE = "Method parameter defaults lost in an old upgrade"
-_STORAGE_DEFAULT = "storage.storage_start_end_method"
+def changed_defaults_text(found: list[DefaultDifference]) -> tuple[str, tuple[str, ...]]:
+    """Title and paragraphs of the ``changed_defaults`` message: the message of the run, and the command.  Where the
+    command cannot help (``not_flextools_lists``), what is wrong; the steps that work are on the documentation page."""
+    from flextool.update_flextool.shipped_defaults import differences_message, not_flextools_lists
 
-
-def list_defaults_text(names: Iterable[str]) -> tuple[str, tuple[str, ...]]:
-    """Title and paragraph of a ``list_defaults_lost`` message (W-0491) for the empty bug-reachable *names*: the
-    storage sentence only when ``storage.storage_start_end_method`` is among them (the one default that can change
-    results)."""
-    first = "An earlier upgrade left some method parameter defaults of this database empty."
-    stays = "This message stays until the repair is recorded."
-    if _STORAGE_DEFAULT in set(names):
-        return LIST_DEFAULTS_TITLE, (
-            f"{first} Results can differ only in storage start and end handling (storage_start_end_method). The "
-            "repair tool makes a repaired copy and lists those storages to check: use \"Copy repair command\" "
-            f"and paste it into a terminal. {stays}",)
-    return LIST_DEFAULTS_TITLE, (
-        f"{first} Results do not change. The repair tool makes a repaired copy with FlexTool's defaults: use "
-        f"\"Copy repair command\" and paste it into a terminal. {stays}",)
+    first, *rest = differences_message(found).splitlines()
+    if lists := not_flextools_lists(found):
+        rest = rest[:rest.index(lists)]
+    named = [line.strip() for line in rest if line.startswith("  ")]
+    if lists:
+        return DEFAULTS_TITLE, (
+            first, "\n".join(named), lists,
+            "Upgrade an older copy of the database instead, or move the data to a new database through an Excel file: the "
+            "documentation shows how.")
+    return DEFAULTS_TITLE, (
+        first, "\n".join(named), *(line for line in rest if not line.startswith("  ")),
+        "The Copy reset command button copies the command that does this, to paste into a terminal; it keeps a backup and "
+        "writes a report, and results can change.")
 
 
 SOLVER_DEFAULTS_TITLE = "This project's solver settings were updated"
@@ -359,10 +369,10 @@ W0490_UNREADABLE = ("Please check this database", (
 
 # -- sources ---------------------------------------------------------------------------------------------------------
 def copy_repair_action(path: Path, clipboard: Callable[[str], None]) -> MessageAction:
-    """The "Copy repair command" button: puts ``repair_command(path, shell=repair_shell())`` (the repair tool's one
+    """The "Copy repair command" button: puts ``repair_command(path, shell=user_shell())`` (the repair tool's one
     command builder) on the clipboard; the button then reads "Copied" for a moment.  The GUI never runs the tool."""
     def run() -> str:
-        clipboard(repair_command(path, shell=repair_shell()))
+        clipboard(repair_command(path, shell=user_shell()))
         return REPAIR_COPIED
     return MessageAction(REPAIR_LABEL, run, tooltip=repair_tooltip())
 
@@ -396,20 +406,29 @@ def value_list_source(findings: Callable[[], Iterable[tuple[Path, list[Finding] 
     return source
 
 
-def list_defaults_source(findings: Callable[[], Iterable[tuple[Path, LostDefaults]]],
-                         clipboard: Callable[[str], None]) -> MessageSource:
-    """``list_defaults_lost`` (W-0491) messages, one per database in *findings()* (``list_defaults_findings``);
-    the instance is the hash of the database's full set of empty defaults, so a changed set is a new message.
-    TODO(v5.0.0): remove with W-0491."""
+def changed_defaults_source(differences: Callable[[], Iterable[tuple[Path, list[DefaultDifference]]]],
+                            damaged: Callable[[], Iterable[Path]], clipboard: Callable[[str], None]) -> MessageSource:
+    """``changed_defaults`` messages, one per database in *differences()* that is not in *damaged()* (the databases with a
+    W-0490 message)."""
     def source(_store: MessageStore) -> list[GuiMessage]:
+        from flextool.update_flextool.shipped_defaults import difference_line, not_flextools_lists
+
+        found_list = list(differences())
+        skip = {database_key(p) for p in damaged()} if found_list else set()
         out = []
-        for path, lost in findings():
-            try:        # one database failing must not hide the others' messages
-                title, paragraphs = list_defaults_text(lost.names)
-                out.append(GuiMessage(_LIST_DEFAULTS, database_key(path), Path(path).name, title, paragraphs,
-                                      instance=lost.empty_hash, action=copy_repair_action(path, clipboard)))
-            except Exception:
-                _logger.exception("Message list: the W-0491 message of %s failed", path)
+        for path, found in found_list:
+            if database_key(path) in skip:
+                continue
+            title, paragraphs = changed_defaults_text(found)
+            instance = hashlib.sha256("\n".join(map(difference_line, found)).encode("utf-8")).hexdigest()[:16]
+
+            def run(path: Path = path) -> str:
+                clipboard(reset_command(path, shell=user_shell()))
+                return REPAIR_COPIED
+
+            action = None if not_flextools_lists(found) else MessageAction(RESET_LABEL, run, tooltip=repair_tooltip())
+            out.append(GuiMessage(_DEFAULTS, database_key(path), Path(path).name, title, paragraphs, instance=instance,
+                                  action=action))
         return out
     return source
 
@@ -524,9 +543,9 @@ def project_sources(main: Any, project_dir: Path, project_name: str) -> list[Mes
         m = mgr()
         return m.value_list_findings() if m is not None else []
 
-    def list_defaults_findings() -> list[tuple[Path, LostDefaults]]:
+    def changed_defaults() -> list[tuple[Path, list[DefaultDifference]]]:
         m = mgr()
-        return m.list_defaults_findings() if m is not None else []
+        return m.changed_defaults() if m is not None else []
 
     def clipboard(text: str) -> None:
         main.clipboard_clear()
@@ -534,7 +553,7 @@ def project_sources(main: Any, project_dir: Path, project_name: str) -> list[Mes
 
     return [
         value_list_source(value_list_findings, clipboard, unreadable_paths),
-        list_defaults_source(list_defaults_findings, clipboard),
+        changed_defaults_source(changed_defaults, lambda: [p for p, _found in value_list_findings()], clipboard),
         unreadable_source(notes),
         upgraded_source(database_keys),
         solver_defaults_source(project_dir, project_name),

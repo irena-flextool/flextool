@@ -657,14 +657,17 @@ class Transcript(ttk.Frame):
     def render_history(self, messages: list[Message] | tuple[Message, ...], provider: str, *,
                        seed: str | None = None) -> None:
         """A saved conversation: questions, answers (Markdown), tool calls closed with their stored result, the
-        context blocks hidden behind one line each.  *seed* (the summary the chat's first question started with)
-        is not shown: the first question is shown as the user typed it."""
+        context blocks hidden behind one line each, and the line that a question reached its limit without an
+        answer.  *seed* (the summary the chat's first question started with) is not shown: the first question is
+        shown as the user typed it."""
         from flextool.assistant import prompt
-        from flextool.assistant.session import continuation_part, continuing_text
+        from flextool.assistant.llm_errors import render
+        from flextool.assistant.session import UNANSWERED, continuation_part, continuing_text
 
         self.clear()
         results = {m.tool_call_id: m for m in messages if m.role == "tool"}
         first = True
+        unanswered = False              # the question being shown reached its limit without an answer
         for m in messages:
             if m.kind == "continuation":
                 part = continuation_part(m)
@@ -676,6 +679,9 @@ class Transcript(ttk.Frame):
             if m.role == "user":
                 if m.kind == "limit":
                     continue                # the session's own instruction
+                if unanswered:
+                    self.error(render("no_answer"), [])
+                unanswered = m.kind == UNANSWERED
                 # The leading block is the question's context line; a block inside the text (a question that got no
                 # answer went on with the next one) is left out of the question shown.
                 rest = prompt.strip_context_block(m.text)
@@ -699,6 +705,8 @@ class Transcript(ttk.Frame):
                     self._ensure_newline()
                 for call in m.tool_calls:
                     self._history_tool(call, results.get(call.id), provider)
+        if unanswered:
+            self.error(render("no_answer"), [])
         self.text.see("end")
 
     def _context_line(self, block: str) -> None:

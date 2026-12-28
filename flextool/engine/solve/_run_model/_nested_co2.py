@@ -6,22 +6,37 @@ U is the solve that directly contains the sub-solve S; it hands its plan for the
 period d (the end of the roll's last step of d on the base timeline):
 
     Q_per[g,d] = Pl[g,d](h) + M_per[g,d]·f[d](h)                                           (tonnes)
-    Q_tot[g]   = R_rep,U[g] + Σ_{d∈U} y_d/s_d·Pl[g,d](h_d) + M_tot[g]·G(h)                    (represented)
-    G(h)       = Σ_{d∈U} y_d·f[d](h_d) / Σ_{d∈U} y_d
+    Pl_tot[g,D](h) = R_rep,U[g,D] + Σ_{d∈U, d≤D} w[d]·Pl[g,d](h_d) + M_tot[g,D]·G(h)   (represented; D: the end of a total)
+    Q_tot[g,D] = max(Pl_tot(h) − X, min(Pl_tot(h), E(h)));  X = max(0, Pl_tot(z) − E(z));  E(h) = max(E, R_rep,U + G(h)·(E − R_rep,U))
+    E          = R_rep,U + max(U's right side, U's emissions up to D)
+    G(h)       = Σ_{d∈U, d≤D} y_d·f[d](h_d) / Σ_{d∈U, d≤D} y_d
 
 Pl: U's cumulative planned tonnes (``SolveHandoff.co2_plan``), linear by hours inside a U step, 0 at the start of the
 period; f: the share of U's hours of d reached by h; a period of U before the roll's periods counts whole (its plan
-end, f = 1), a later one 0.  M, R_rep,U, y/s: ``SolveHandoff.co2_plan_allowance``.  The rows written here
-(``solve_data/co2_plan_quota``) replace the hours share of the rows ``co2_max_period`` / ``co2_max_total``
+end, f = 1), a later one 0.  M, R_rep,U, w (y_d/s_d, what a tonne of the plan counts in U's row): ``SolveHandoff.
+co2_plan_allowance``.  A period that counts nothing in U's row (an earlier solve realized it) is in neither sum: what was
+emitted there is in R_rep,U.
+
+E is what may be emitted up to the end of D (below a cap for net removal E(h) is the share of the time reached).  U can plan to
+emit more before, because it removes CO2 later.  S may do that as far as it realizes the removal itself: z is the end of its
+last hour, and a removal that U plans before z for a period that another solve realizes is left out of Pl_tot(z).  With
+each total go ``realized`` = max(Q_tot, E(h)), for the row over the hours that S realizes itself, ``above``, the tonnes of
+U's plan above the cap, and ``rounding``, what the solver's tolerance leaves open in the plan.
+
+A row of ``co2_max_annual`` has ``above`` and ``rounding`` too, of U's plan for the period.  The rows written here
+(``solve_data/co2_plan_quota``) replace the hours share of the rows ``co2_max_annual`` / ``co2_max_cumulative``
 (``model.core._co2``).  A group without a plan for a period of S keeps the hours share (warning W-0650)."""
 from __future__ import annotations
+
+import math
 
 import polars as pl
 
 from flextool.engine.preprocess.flex_data._handoff_co2 import capped_plan_groups
 from flextool.engine.solve._run_model._nested_storage import _plan_level, _upper_steps
 
-_QUOTA_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "value": pl.Float64}
+_QUOTA_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "value": pl.Float64, "total": pl.Boolean, "realized": pl.Float64,
+                 "above": pl.Float64, "rounding": pl.Float64}
 
 
 def _put(provider, rows: list) -> None:
@@ -68,10 +83,10 @@ def _hours_points(upper: list, period: str, time_index) -> "tuple[dict, float]":
 
 def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str | None",
                    parent_complete: "str | None", parent_handoff, active_time_lists: dict,
-                   complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set) -> None:
-    """Put ``solve_data/co2_plan_quota`` (``[group, period, value]``, module docstring) for the sub-solve ``solve``:
-    a period row per (group, period of the roll) with a plan, one row with a null period per group of a total cap
-    with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
+                   complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set, own_steps: dict) -> None:
+    """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total, realized, above, rounding]``, module docstring) for the sub-solve ``solve``:
+    (*own_steps* ``{period: [steps]}``: what all its rolls realize): a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
+    group of a cumulative cap with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
     for the periods without a plan; raises when U's plan cannot serve the solve (:func:`_check_span`, a stochastic U without
     a realised branch)."""
     period_groups, total_groups = capped_plan_groups(provider)
@@ -135,17 +150,19 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                           f"of solve '{parent_complete}'.")
 
     unused_per: dict[tuple[str, str], float] = {}
-    weight: dict[tuple[str, str], tuple[float, float]] = {}
-    unused_tot: dict[str, tuple[float, float]] = {}
+    of_period: dict[tuple[str, str], tuple["float | None", float]] = {}   # (above, rounding)
+    counted: dict[str, list[tuple[int, str, float, float]]] = {}   # per group (position, period, weight, years)
+    totals: dict[str, list[tuple]] = {}   # per group (position, period, unused, carried, at_end, above, rounding)
     if allowance is not None and allowance.height > 0:
-        for g, d, unused, carried, w, y in allowance.iter_rows():
-            if d is None:
-                unused_tot[str(g)] = (float(unused or 0.0), float(carried or 0.0))
+        for g, d, unused, carried, w, y, total, position, at_end, above, rounding in allowance.iter_rows():
+            if total:
+                totals.setdefault(g, []).append((position, d, unused, carried, at_end, above, rounding))
                 continue
+            of_period[(g, d)] = (above, rounding)
             if unused is not None:
-                unused_per[(str(g), str(d))] = float(unused)
-            if w is not None:
-                weight[(str(g), str(d))] = (float(w), float(y if y is not None else 1.0))
+                unused_per[(g, d)] = unused
+            if w is not None and position is not None:
+                counted.setdefault(g, []).append((position, d, w, y))
 
     # The horizon end of the roll in each of its periods, a forecast branch period too (its own last step: the
     # forecast's horizon end), and the latest of them per real period (α(d)).
@@ -163,11 +180,17 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
         latest[a] = max(latest.get(a, at), at)
     first_rank = min((at[0] for at in ends.values()), default=None)
     rank_of = {u[4]: u[0] for u in upper}
+    # The end of the last hour that the solve realizes, in each period of which it realizes some.
+    own_ends: dict[str, tuple] = {}
+    for d, steps in own_steps.items():
+        spans = [span for step in steps if (span := time_index.span(d, str(step.timestep), step.duration)) is not None]
+        if spans:
+            own_ends[d] = max((span[0], span[3]) for span in spans)
     hours_cache: dict[str, tuple] = {}
 
-    def reached(g: str, d: str, at: "tuple | None") -> tuple[float, float]:
+    def reached(g: str, d: str, at: "tuple | None", first_rank: "int | None" = first_rank) -> tuple[float, float]:
         """``(Pl[g,d](h), f[d](h))`` for a period d of U and the horizon end ``at`` of the roll in it (None: the roll
-        has no step of d; module docstring)."""
+        has no step of d; whole before the period of rank *first_rank*, the roll's first one; module docstring)."""
         values = planned[g][d]
         if at is not None:
             if d not in hours_cache:
@@ -187,21 +210,31 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             a = anchor.get(d, d)
             if has_plan(g, a):
                 level, share = reached(g, a, at)
-                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share))
+                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None, *of_period.get((g, a), (None, 0.0))))
     for g in sorted(total_groups):
-        if g in missing or g not in unused_tot:
-            continue
-        unused, carried = unused_tot[g]
-        total, years_reached, years_all = carried, 0.0, 0.0
-        for d in planned[g]:
-            if (g, d) not in weight:
-                continue
-            w, y = weight[(g, d)]
-            level, share = reached(g, d, latest.get(d))
-            total += w * level
-            years_reached += y * share
-            years_all += y
-        rows.append((g, None, total + unused * (years_reached / years_all if years_all > 0 else 1.0)))
+        for end, last, unused, carried, at_end, above, rounding in totals.get(g, ()) if g not in missing else ():
+            def planned_up_to(level_of) -> tuple[float, float]:
+                """``(Pl_tot, E)`` where the plan has reached ``level_of(period) = (Pl, f)``."""
+                total, years_reached, years_all = carried, 0.0, 0.0
+                for position, d, w, y in counted.get(g, ()):
+                    if position <= end:
+                        level, share = level_of(d)
+                        total += w * level
+                        years_reached += y * share
+                        years_all += y
+                share = years_reached / years_all if years_all > 0 else 1.0
+                return total + unused * share, max(at_end, carried + share * (at_end - carried))
+
+            def when_done(d: str) -> tuple[float, float]:
+                level, share = reached(g, d, own_ends.get(d), max(at[0] for at in own_ends.values()))
+                others = d not in own_ends and rank_of[d] > min(at[0] for at in own_ends.values())
+                return (max(level, 0.0) if others else level), share
+
+            limit, most = planned_up_to(lambda d: reached(g, d, latest.get(d)))
+            if limit > most + rounding:
+                planned_end, most_end = planned_up_to(when_done) if own_ends else (math.inf, most)
+                limit = max(limit - max(0.0, planned_end - most_end), most)
+            rows.append((g, last, limit, True, max(limit, most), above, rounding))
     _put(provider, rows)
 
 
@@ -234,13 +267,13 @@ def _check_span(*, state, solve_periods: list, complete_solve_name: str, parent_
 
 
 def _period_capped(source, groups: set, periods: list) -> set:
-    """The ``groups`` with a finite ``co2_max_period`` in some of ``periods`` (a constant, or a period map's value;
+    """The ``groups`` with a finite ``co2_max_annual`` in some of ``periods`` (a constant, or a period map's value;
     ``inf`` is no limit)."""
     if not groups or source is None:
         return set()
     from flextool.engine.input._param_shapes import resolve_param_shape
 
-    resolved = resolve_param_shape(source, "group", "co2_max_period")
+    resolved = resolve_param_shape(source, "group", "co2_max_annual")
     frame = resolved.frame if resolved is not None else None
     if frame is None or frame.height == 0:
         return set()
@@ -254,8 +287,8 @@ def _period_capped(source, groups: set, periods: list) -> set:
 
 def check_co2_plan_sources(solve_cfg, provider, rp_weights, source=None) -> None:
     """Raise :class:`FlexToolConfigError` before anything solves when a solve that contains other solves lists
-    periods in its ``plans_to_lower_solve_periods`` while a group capped in one of them (a finite ``co2_max_period``
-    there, or a ``co2_max_total``) has ``co2_max_nested_method`` *cap_from_upper_level*, and the solve cannot plan
+    periods in its ``plans_to_lower_solve_periods`` while a group capped in one of them (a finite ``co2_max_annual``
+    there, or a ``co2_max_cumulative``) has ``co2_max_nested_method`` *cap_from_upper_level*, and the solve cannot plan
     CO2 for a roll: it uses representative periods (its emissions are per representative block, not per hour of the
     period) or it is a rolling solve (no single plan of the whole period).  ``source``: the run's input reader."""
     period_groups, total_groups = capped_plan_groups(provider)
@@ -282,23 +315,3 @@ def check_co2_plan_sources(solve_cfg, provider, rp_weights, source=None) -> None
             f"{why} of the period, so it cannot hand a CO2 plan to the solves it contains. Hand the plan from a "
             "solve without representative periods that is not rolling (one that this solve contains), or set "
             "co2_max_nested_method to evenly_over_time.")
-
-
-def co2_plan_exempt_instances(views: dict, groups: list, solve_cfg, complete_solve: dict, provider) -> set:
-    """The solve instances of ``views`` (``_co2_total_scope.solve_period_views``) exempt from the check that a
-    solve with ``co2_max_total`` sees every period: every group of ``groups`` (those with a total limit row) has
-    ``co2_max_nested_method`` *cap_from_upper_level*, and the solve that contains the instance hands its plans for
-    every period the instance sees (``SolveConfig.plan_periods_handed``)."""
-    if not groups:
-        return set()
-    _period_groups, total_groups = capped_plan_groups(provider)
-    if not set(groups) <= total_groups:
-        return set()
-    out = set()
-    for (solve, parent), seen in views.items():
-        if parent is None:
-            continue
-        upper = complete_solve.get(parent, parent)
-        if seen and set(seen) <= solve_cfg.plan_periods_handed(upper, solve):
-            out.add((solve, parent))
-    return out

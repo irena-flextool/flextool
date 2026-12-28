@@ -1,6 +1,7 @@
 """The net draw of a solved step from commodity nodes, weighted per commodity: the measure the LP's commodity rows use.
 
-For each ``v_flow[p, source, sink, d, t]`` whose ``source`` is a node of commodity ``c`` — ``coef[c] · value · us ·
+For each flow ``[p, source, sink, d, t]`` (``v_flow``; the net flow of a one-variable connection, so below 0 where it runs from
+sink to source) whose ``source`` is a node of commodity ``c`` — ``coef[c] · value · us ·
 dur · rpw`` (noEff) or that × ``slope`` (eff: ``slope`` already carries a direct unit's conversion_flow_coeff ratio,
 #10 / Q12); for each whose ``sink`` is such a node, minus the same flow piece (no slope); plus, on an eff arc of a
 ``min_load_efficiency`` process, ``coef · v_online · section · us · dur · rpw`` (core/'s ``_eff_fuel_input``); plus
@@ -51,10 +52,10 @@ def commodity_node_draw(flex_data, sol, cn: pl.DataFrame, coef: pl.DataFrame, dt
     weighted by ``coef`` (``[c, content]``), per commodity and node (module docstring).  ``dt`` (``[d, t]``)
     restricts the steps; None takes every step of the solve.  ``measure`` names the caller in the warning about a
     missing ``p_section``.  Empty when nothing is drawn."""
-    from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._coarse_flows import net_flow_values, var_values
 
     # Every fine step, also of coarse processes (one LP column per coarse step).
-    v_flow = var_values(sol, flex_data, "v_flow")
+    v_flow = net_flow_values(sol, flex_data)
     if v_flow is None or v_flow.height == 0:
         return empty_draw()
 

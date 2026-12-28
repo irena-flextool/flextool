@@ -42,7 +42,6 @@ def _synthetic_result() -> CalibResult:
         penalty_by_node={"west": 1.2, "east": 0.0},
     )
     return CalibResult(
-        converged=False,
         iterations_run=2,
         final_adders={"west": 50.0, "east": 5.0},
         trajectory=[baseline, step1],
@@ -148,7 +147,6 @@ def test_format_summary_converged_and_no_flags():
         penalty_by_node={"west": 0.0},
     )
     result = CalibResult(
-        converged=True,
         iterations_run=2,
         final_adders={"west": 40.0},
         trajectory=[baseline, final],
@@ -157,50 +155,55 @@ def test_format_summary_converged_and_no_flags():
     )
     text = format_summary(result)
     assert "CONVERGED" in text and "NOT CONVERGED" not in text
-    assert "MODULO" not in text
+    assert "UNSERVED" not in text
     # No flagged nodes -> the resource-capped section says none.
     lines = text.splitlines()
     capped_idx = next(i for i, ln in enumerate(lines) if "Resource-capped" in ln)
     assert lines[capped_idx + 1].strip() == "none"
 
 
-def test_format_summary_stalled_converged_modulo():
-    """A stalled run renders the 'converged modulo resource-capped' status."""
-    baseline = IterRecord(
-        iteration=0,
-        adders={},
-        residual={"west": 100.0},
-        curtailment={"west": 0.0},
-        penalty_total=1.0,
-        penalty_by_node={"west": 1.0},
-    )
-    stalled = IterRecord(
-        iteration=1,
-        adders={"west": 40.0},
-        residual={"west": 60.0},
-        curtailment={"west": 30.0},
-        penalty_total=0.8,
-        penalty_by_node={"west": 0.8},
-    )
-    result = CalibResult(
-        converged=False,
-        iterations_run=2,
-        final_adders={"west": 40.0},
-        trajectory=[baseline, stalled],
-        guard_flagged_nodes=["west"],
-        stop_reason="stalled",
-    )
+def _stalled_result() -> CalibResult:
+    """'west' went from 100 to 60 to 59 MWh (a drop of 1 of 60, below 5 %): capped, 59 MWh left."""
+    records = [IterRecord(iteration=k, adders=adders, residual={"west": mwh}, curtailment={"west": 0.0},
+                          penalty_total=mwh / 100, penalty_by_node={"west": mwh / 100})
+               for k, (adders, mwh) in enumerate([({}, 100.0), ({"west": 40.0}, 60.0), ({"west": 64.0}, 59.0)])]
+    return CalibResult(iterations_run=3, final_adders={"west": 64.0}, trajectory=records, guard_flagged_nodes=["west"],
+                       stop_reason="stalled")
+
+
+def test_a_stalled_run_is_converged_and_its_summary_says_what_stays_unserved():
+    """The status holds both: converged, and the MWh that no margin removes, with the reason.  It is neither a run
+    that needs more iterations nor one without a shortage."""
+    result = _stalled_result()
+    assert result.converged and result.remaining_unserved == 59.0
+    lines = format_summary(result).splitlines()
+    status = next(i for i, ln in enumerate(lines) if ln.startswith("Status:"))
+    assert lines[status] == ("Status: CONVERGED, WITH 59.0 MWh STILL UNSERVED, after 3 solve(s) (2 adjustment "
+                             "iteration(s)).")
+    assert lines[status + 1] == (
+        "The calibration cannot remove it: 59.0 MWh on 1 resource-capped node(s), where a larger margin did not help: "
+        "they need firm capacity, imports or storage. More iterations would only repeat the last solve.")
+    text = "\n".join(lines)
+    assert "NOT CONVERGED" not in text and "raise --iterations" not in text
+    # The node stands in the resource-capped section with its shortage.
+    capped = text[text.index("Resource-capped nodes"):]
+    assert "west" in capped and "59.0 MWh" in capped
+
+
+def test_the_summary_csv_of_a_stalled_run_has_the_shortage_beside_converged(tmp_path: Path):
+    """The last row, and only it, is converged; its total is the energy that stays unserved."""
+    _, summary_path = write_report(_stalled_result(), out_dir=tmp_path)
+    with summary_path.open(newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [(r["total_unserved_mwh"], r["converged"]) for r in rows] == [
+        ("100.0", "False"), ("60.0", "False"), ("59.0", "True")]
+
+
+def test_a_run_that_could_place_no_margin_is_not_converged():
+    """Timed sizing had no investment step for the shortage: not converged, and the summary names the other sizing."""
+    result = CalibResult(iterations_run=1, final_adders={}, stop_reason="no_step_to_size", trajectory=[
+        IterRecord(iteration=0, adders={}, residual={"west": 100.0}, curtailment={}, penalty_total=1.0,
+                   penalty_by_node={"west": 1.0})])
+    assert not result.converged
     text = format_summary(result)
-    # A stalled run is "converged modulo the resource-capped nodes" — it must
-    # NOT read as a plain budget-exhausted failure, and it must NOT tell the
-    # operator to just raise --iterations (the demand-margin lever is spent).
-    assert "MODULO" in text
-    assert "NOT CONVERGED" not in text
-    assert "modulo" in text.lower()
-    assert "exhausted" in text.lower()
-    assert "raise --iterations" not in text
-    # The residual is tied to the resource-capped, guard-flagged node.
-    lines = text.splitlines()
-    capped_idx = next(i for i, ln in enumerate(lines) if "Resource-capped" in ln)
-    capped_block = "\n".join(lines[capped_idx:])
-    assert "west" in capped_block
+    assert "NOT CONVERGED" in text and "--sizing uniform" in text

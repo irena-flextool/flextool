@@ -47,13 +47,8 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
 
     # Total cost from solver (M CUR).  Iterate solve names in
     # natural-sort order (so ``roll_0, roll_1, ..., roll_10, ...``
-    # not ``roll_1, roll_10, ...``).  ``v.obj.index`` carries the
-    # parquet-concat order, which depends on
-    # ``solve_data/solve__p_entity_pre_existing.csv`` — written as a
-    # header-only stub by the engine cascade for some rolling-solve
-    # paths, leaving the sort key unstable.  Natural-sort here is
-    # the writer-side guard that matches v3.32.0's numeric solve
-    # ordering.
+    # not ``roll_1, roll_10, ...``), whatever order ``v.obj.index``
+    # carries (that of the parquet concat), as v3.32.0 ordered them.
     f.write('\n')
     if investment_only:
         f.write('"Solve","Objective","The Benders upper bound (investment, operation and penalty costs); the run '
@@ -92,9 +87,8 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     if not investment_only:
         f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Discounted total of operational, penalty, fee, investment and fixed costs"\n')
         f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
-        # The total the objectives count: the calculated total without the objective constants of existing
-        # capacity (its fixed cost, the replacement of reinvest_automatic capacity and its salvage credits), which
-        # the optimised objective leaves out (include_existing_fixed_cost is not set by a run).
+        # The total the objectives count: the calculated total without the constants of existing capacity (its fixed
+        # cost, the replacement of reinvest_automatic capacity and its salvage credits), which they leave out.
         constants = (r.costFixedPreExisting_d.sum() + lines_d[list(PRE_EXISTING_LINES)].sum().sum()) / 1000000
         f.write(f'"Total cost counted in the objective (M CUR)",{total_cost_full - constants:.12g},'
                 '"The solver objective for one deterministic solve that realizes every period it optimises; with '

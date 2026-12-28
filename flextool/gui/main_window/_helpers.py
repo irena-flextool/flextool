@@ -12,20 +12,20 @@ logger = logging.getLogger(__name__)
 _SOLVER_DEFAULT = "default"
 
 
-# Unicode checkbox characters for Treeview checkbox simulation.
-# Checked = filled square U+25A0, unchecked = empty square U+25A1. Solid-vs-empty
-# is the highest-contrast pair and both render large; the previous checked glyph
-# U+25A3 differed from U+25A1 only by a small inner mark, so it read as "small /
-# hard to tell if checked", most acutely on Windows.
-CHECK_ON = "\u25a0"   # ■
-CHECK_OFF = "\u25a1"  # □
 STATUS_OK = "\u2713"      # ✓
 STATUS_ERR = "\u2717"     # ✗
+# Over the empty Available scenarios list while no input source is ticked.
+AVAILABLE_HINT = "Tick an input source to list its scenarios"
 # The tooltip of a red row whose database has a message in the message list.
 ERROR_ROW_TIP = "FlexTool cannot use this file. Double-click for what to do."
 STATUS_EMPTY = "\u25cb"   # (no scenarios; Geometric Shapes circle — was U+2300 diameter sign)
 STATUS_EDITING = "\u25b6" # open in editor (Geometric Shapes; was U+23F3)
 STATUS_RETIRED = "\u2298" # ghost row: input file gone, only results remain
+# Available scenarios rows of a source open for editing: blue, not the red of a file FlexTool cannot use
+# (its colours: ``row_colours.ROW_TAG_STYLES``).
+EDITING_SOURCE_TAG = "editing_source"
+# Available scenarios rows of a database newer than this FlexTool: listed in grey, never checkable.
+NEWER_SOURCE_TAG = "newer_source"
 # Frozen sqlite (``flextool-freeze``; a snowflake, as Tk 8.6 cannot show the
 # non-BMP lock emoji): at the current version and runnable, or older and not.
 STATUS_FROZEN = "\u2744"
@@ -72,6 +72,10 @@ _GEN_RING = "\u21bb"                  # recycle ring -- the clickable affordance
 _GEN_PENDING = f"{_GEN_RING} \u2013"  # not produced yet (ring + en-dash placeholder)
 _GEN_EXISTS = f"{_GEN_RING} \u2713"   # produced (ring + check)
 _GEN_FAILED = f"{_GEN_RING} \u2717"   # last run failed (ring + cross)
+
+#: How often (ms) the input sources are checked for being open in another program or the database editor: a
+#: closed editor clears its marks within this time.
+LOCK_CHECK_MS = 2000
 
 #: When a row's run record could not be read, the executed list is scanned again after this many ms, at most
 #: ``UNREADABLE_RESCANS`` times in a row.

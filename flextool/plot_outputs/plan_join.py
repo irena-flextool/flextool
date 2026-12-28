@@ -10,42 +10,34 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 
-import pandas as pd
+import polars as pl
 
 from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel
 from flextool.plot_outputs.plan import PlotPlan
-from flextool.plot_outputs.plan._selectors import _encode_row_selector
 
 logger = logging.getLogger(__name__)
-
-#: The outer column level of a joined plan's ``processed_df``: the member's position in the join.
-MEMBER_LEVEL = '__file_member__'
 
 #: Layout lengths that are the configured sizes (equal in every member); the others are text-sized margins and the
 #: joined plan takes the widest, so every page reserves the same margins.
 _CONFIGURED_LENGTHS = {'base_width', 'subplot_height', 'base_bar_length'}
 
 
-def _member_label(member: int, label) -> list:
-    """A column label of a member's frame as a column label of the joined frame."""
-    if isinstance(label, (list, tuple)):
-        return [member, *label]
-    return [member, label]
-
-
-def _member_selector(member: int, plan: PlotPlan, selector):
-    """*selector* (of one subplot of *plan*) as a selector of the joined frame: every column named with the member
-    in front, and an empty (all-columns / all-rows) selector spelled out, since the joined frame holds the other
-    members too."""
-    columns = list(plan.processed_df.columns)
-    if plan.chart_type != 'bar':
-        return [_member_label(member, c) for c in (selector or columns)]
-    if isinstance(selector, dict):
-        rows, cols = selector.get('rows'), selector.get('cols')
-    else:
-        rows, cols = selector, None
-    return {'rows': rows or _encode_row_selector(plan.processed_df),
-            'cols': [_member_label(member, c) for c in (cols or columns)]}
+def _joined_data(plans: list[PlotPlan]) -> dict:
+    """The data fields of a joined plan: the series of each member after those of the members before it, and so the bar
+    labels of bar charts; time charts have the same rows."""
+    bars = plans[0].chart_type == 'bar'
+    series: list[list[str]] = []
+    subplots, frames = [], []
+    n_rows = 0
+    for plan in plans:
+        offset = len(series)
+        series.extend(plan.series)
+        frame = plan.frame.rename({f's{i}': f's{offset + i}' for i in range(len(plan.series))})
+        frames.append(frame if bars or not frames else frame.drop(plan.row_labels().columns))
+        subplots.extend(replace(sub, series=[offset + i for i in sub.series],
+                                rows=sub.rows and [n_rows + r for r in sub.rows]) for sub in plan.subplots)
+        n_rows += len(frame)
+    return {'frame': pl.concat(frames, how='diagonal' if bars else 'horizontal'), 'series': series, 'subplots': subplots}
 
 
 def join_member_plans(plans: list[PlotPlan]) -> PlotPlan:
@@ -57,21 +49,12 @@ def join_member_plans(plans: list[PlotPlan]) -> PlotPlan:
     member's plan is returned (with a log line).
     """
     first = plans[0]
-    if first.chart_type != 'bar' and any(not p.processed_df.index.equals(first.processed_df.index)
-                                         for p in plans[1:]):
+    if first.chart_type != 'bar' and any(not p.row_labels().equals(first.row_labels()) for p in plans[1:]):
         logger.info("Plot %s: file members with their own rows are not joined; the viewer shows the first",
                     first.plot_name)
         return first
 
-    frame = pd.concat([p.processed_df for p in plans], axis=1, keys=range(len(plans)), names=[MEMBER_LEVEL])
-    if first.chart_type == 'bar':
-        # The bars of every member in the order they come in the members (concat may sort a union of rows).
-        rows = list(dict.fromkeys(label for p in plans for label in p.processed_df.index))
-        frame = frame.reindex(pd.MultiIndex.from_tuples(rows, names=first.processed_df.index.names)
-                              if isinstance(first.processed_df.index, pd.MultiIndex)
-                              else pd.Index(rows, name=first.processed_df.index.name))
-
-    specs: list = []
+    n_subplots = 0
     batches: list[list[int]] = []
     titles: list[str] = []
     xlabels: list = []
@@ -79,15 +62,13 @@ def join_member_plans(plans: list[PlotPlan]) -> PlotPlan:
     ranges: list = []
     colors: dict = {}
     layout = dict(first.layout_params)
-    for member, plan in enumerate(plans):
-        offset = len(specs)
-        specs.extend((title, _member_selector(member, plan, selector))
-                     for title, selector in plan.effective_plot_specs)
+    for plan in plans:
         for f, batch in enumerate(plan.file_batches):
-            batches.append([offset + i for i in batch])
+            batches.append([n_subplots + i for i in batch])
             titles.append(plan.plot_name)
             xlabels.append(_file_xlabel(plan, f))
             ylabels.append(_file_ylabel(plan, f))
+        n_subplots += len(plan.subplots)
         ranges.extend(plan.subplot_y_ranges)
         for label, color in (plan.shared_color_map or {}).items():
             colors.setdefault(label, color)
@@ -98,15 +79,15 @@ def join_member_plans(plans: list[PlotPlan]) -> PlotPlan:
     return replace(
         first,
         total_file_count=len(batches),
-        processed_df=frame,
-        effective_plot_specs=specs,
+        **_joined_data(plans),
         file_batches=batches,
         shared_color_map=colors or None,
         layout_params=layout,
         batch_xlabels=xlabels,
         batch_ylabels=ylabels,
-        subplot_y_ranges=ranges if len(ranges) == len(specs) else [],
+        subplot_y_ranges=ranges if len(ranges) == n_subplots else [],
         joined_members=True,
         batch_titles=titles,
         bar_extents=None,
+        legend_entries=None,
     )

@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from flextool import run_record
 
 #: The UI body font size, in points, until the user picks another (UI settings -> UI font size).
 DEFAULT_FONT_SIZE_PT = 9
@@ -277,6 +281,9 @@ class GlobalSettings:
     code_font_size_pt: int = 0    # TkFixedFont (logs, code views); 0 = auto = body
     # Check PyPI / the git remote for a newer version once at startup.
     check_updates_on_startup: bool = True
+    # Open the Execution jobs window by itself when a run or another job starts (UI settings).  Off: the progress
+    # shows beside the run button and the window opens on request.
+    open_execution_window_on_run: bool = False
     # env_fingerprint() of the environment for which the polars native
     # self-check last passed.  Empty / mismatched => the check re-runs once
     # at startup (so a fresh install or a swapped polars build is verified
@@ -322,8 +329,9 @@ class InputSourceInfo:
     name: str
     file_type: str  # "xlsx" or "sqlite"
     number: int
-    # "ok", "error", "empty", "editing", "retired", or "frozen_old" (a frozen
+    # "ok", "error", "empty", "editing", "retired", "frozen_old" (a frozen
     # sqlite older than this FlexTool that the user did not migrate: not runnable)
+    # or "newer" (a sqlite newer than this FlexTool: its scenarios are listed, not runnable)
     status: str
     scenarios: list[str] = field(default_factory=list)
     # Set when the source lives outside the project; stored as POSIX path
@@ -343,6 +351,8 @@ class InputSourceInfo:
     # The FlexTool data version a workbook (xlsx, ods) records, None for a database or a workbook without one;
     # the row shows it when it is not this FlexTool's (``version_mark``).
     data_version: int | None = None
+    # The FlexTool data version of a database newer than this FlexTool (status "newer"), else None.
+    newer_version: int | None = None
 
     @property
     def key(self) -> str:
@@ -394,3 +404,11 @@ class ExecutedScenarioInfo:
     parquet_state: str | None = None
     checkable: bool = True
     unusable_reason: str | None = None
+    #: The result folder (``None`` for a run that failed before its folder existed).
+    folder: Path | None = None
+    #: The input file then and now (``run_record.input_change``) of a checkable row; ``None`` when not known.
+    input_change: run_record.InputChange | None = None
+    #: The run's warnings that change what the model did (``run_record.model_warnings``) of a checkable row.
+    model_warnings: list[str] = field(default_factory=list)
+    #: The log of a run that failed before its folder existed (the job's log; ▶ shows it), else ``None``.
+    log_lines: tuple[str, ...] | None = None

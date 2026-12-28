@@ -24,13 +24,11 @@ design, independent of the code): the authored series is ``0.1 · i`` at step
 from __future__ import annotations
 
 import itertools
-from pathlib import Path
 
 import polars as pl
 import pytest
 import spinedb_api as api
 
-import flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.engine.preprocess.emit._period_params import derive_pdtNodeInflow
@@ -42,7 +40,8 @@ from flextool.engine.preprocess.emit._solve_writers import (
     project_branch_time_start_rows,
 )
 
-SCHEMA_JSON = Path(flextool.__file__).parent / "schemas" / "spinedb_schema.json"
+from tests.db_utils import new_db
+
 _FACTOR = {"high": 1.0, "low": 0.5, "real": 0.8}
 _counter = itertools.count()
 
@@ -87,13 +86,8 @@ def _run(tmp_path_factory, *, n_periods: int, fans: list[tuple[str, str, str, st
     at their start (the rule the rolling cases of item 228 pin).
     """
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp(f"fan{next(_counter)}")
-    db = work / "t.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db))
-    url = f"sqlite:///{db.resolve().as_posix()}"
     steps = _steps(4 * n_periods)
     ent = [("model", "flextool"), ("timeline", "tl"), ("node", "s"), ("unit", "src"),
            ("unit__outputNode", ("src", "s")), ("profile", "prof"),
@@ -144,14 +138,10 @@ def _run(tmp_path_factory, *, n_periods: int, fans: list[tuple[str, str, str, st
     for k in range(1, n_periods + 1):
         values += [("timeset", f"ts{k}", "timeline", "tl"),
                    ("timeset", f"ts{k}", "timeset_duration", _m({f"t{4 * k - 3:04d}": 4.0}, "time"))]
-    with open_database_mapping(url) as m:
-        _, err = api.import_data(
-            m, alternatives=[("a", "")], scenarios=[("sc", False, "")],
-            scenario_alternatives=[("sc", "a", None)], entities=ent,
-            entity_alternatives=[("node", ("s",), "a", True), ("unit", ("src",), "a", True)],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not err, err
-        m.commit_session("fixture")
+    url = new_db(work / "t.sqlite", alternatives=[("a", "")], scenarios=[("sc", False, "")],
+                 scenario_alternatives=[("sc", "a", None)], entities=ent,
+                 entity_alternatives=[("node", ("s",), "a", True), ("unit", ("src",), "a", True)],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
     return run_chain_from_db(url, "sc", work_folder=work / "w", keep_solutions=True)
 
 

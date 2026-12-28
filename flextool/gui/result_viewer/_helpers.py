@@ -39,6 +39,9 @@ def _scenario_unit_context(viewer, scenario: str):
 _DISPATCH_GROUP_PREFIX = "dispatch_"
 _DISPATCH_NODE_PREFIX = "dispatchnode_"
 _DISPATCH_UNGROUPED_LABEL = "Ungrouped nodes"
+#: What Dispatch mode shows for a scenario without a node group to plot.
+NO_DISPATCH_GROUP = ("No node group to plot dispatch for in this scenario (Dispatch shows node groups with "
+                     "print_dispatch); use Single")
 #: The views of a dispatch-tree item (node or nodeGroup): the dispatch, the ramp envelope over time and the ramp
 #: histogram (frequency of the net-load and demand ramp rates).
 _DISPATCH_VIEWS = ("Dispatch", "Ramp envelope", "Ramp frequency")

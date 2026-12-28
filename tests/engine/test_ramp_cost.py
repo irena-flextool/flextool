@@ -31,18 +31,6 @@ TOL = 1e-6
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _cost(method: str = "ramp_cost", rc: float = RC, cls: str = OUT, rel: list | None = None) -> list:
     rel = rel or REL
     return [[cls, rel, "ramp_method", b64(method, "str")], [cls, rel, "ramp_cost", b64(rc, "float")]]
@@ -140,7 +128,7 @@ def test_both_directions_charged_first_step_free(tmp_path_factory) -> None:
     share = float(utf8(fd.p_period_share.frame).filter(pl.col("d") == "p2020")["value"][0])
     assert step.solution.obj - without.solution.obj == pytest.approx(1200.0 * infl / share, rel=1e-6)
     with open(out / "costs_discounted.csv", encoding="utf-8", newline="") as fh:
-        system = {r["category"]: float(r["0"]) for r in csv.DictReader(fh)}
+        system = {r["category"]: float(r["value"]) for r in csv.DictReader(fh)}
     with open(out / "cost_unit_discounted__d.csv", encoding="utf-8", newline="") as fh:
         unit = [r for r in csv.DictReader(fh) if r["unit"] == PLANT]
     discount = sum(system.values()) * 1e6 / step.solution.obj

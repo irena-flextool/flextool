@@ -1,8 +1,10 @@
 """The helpers the migration steps share: commits, bounded removals, definitions, value lists, texts, per-scenario
 resolution."""
+import functools
 import json
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from spinedb_api import Map, from_database, import_data, SpineDBAPIError, to_database
@@ -303,6 +305,61 @@ def _attach_list_defaults(db, pending: list[tuple[object, str]]) -> None:
         db.update_parameter_definition(id=pdef_id, default_value=val, default_type=typ)
 
 
+def _rename_list_members(db, version: int, list_name: str, renames: dict[str, str]) -> None:
+    """Rename the members of value list *list_name* by *renames* ``{old member: new member}`` (no list: nothing).
+
+    Each member is renamed in place (its index, so the list order, is kept); when the new name is already a member
+    (a database built from the current template but stamped with an older version, or a member the user added), the
+    old member is removed instead (never a duplicate).  Every stored value, and a default, of every definition that
+    uses the list then reads the new name; each renamed stored value is printed.  Idempotent: a rerun finds the new
+    names.
+
+    A stored value and a default refer to their list member, so a value follows the in-place rename on its own and
+    is found by its old name only before it.  A default that still refers to the old member makes every later update
+    of its definition fail ("not in the list"), so it is cleared before the members change and set to the new name
+    after (:func:`_detach_list_defaults`, :func:`_attach_list_defaults`).
+    """
+    if not db.get_item("parameter_value_list", name=list_name):
+        return
+    pdefs = [d for d in db.get_items("parameter_definition") if d["parameter_value_list_name"] == list_name]
+    pending = _detach_list_defaults(db, list_name, renames)
+    renamed = []
+    for pdef in pdefs:
+        for pv in db.find_parameter_values(entity_class_name=pdef["entity_class_name"],
+                                           parameter_definition_name=pdef["name"]):
+            parsed = from_database(pv["value"], pv["type"])
+            if isinstance(parsed, str) and parsed in renames:
+                renamed.append(f"{pv['entity_class_name']} {'/'.join(pv['entity_byname'])} "
+                               f"{pdef['name']} [{pv['alternative_name']}]: {parsed} -> {renames[parsed]}")
+    items = db.get_items("list_value", parameter_value_list_name=list_name)
+    members = {x["parsed_value"] for x in items}
+    for item in sorted(items, key=lambda x: x["index"]):
+        new = renames.get(item["parsed_value"])
+        if new is None:
+            continue
+        if new in members:
+            db.remove_item("list_value", item["id"])
+        else:
+            val, typ = to_database(new)
+            db.update_list_value(id=item["id"], value=val, type=typ)
+            members.add(new)
+    for pdef in pdefs:
+        # A value of a removed old member (the new name was already a member) still reads the old name.
+        _rename_values(db, pdef["entity_class_name"], pdef["name"], renames)
+    _attach_list_defaults(db, pending)
+    if renamed:
+        print(f"v{version}: value names changed: " + ", ".join(renamed))
+
+
+def _rename_values(db, cls: str, name: str, renames: dict[str, str]) -> None:
+    """The stored text values of definition *cls*.*name* that *renames* ``{old: new}`` names, in every alternative."""
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        parsed = from_database(pv["value"], pv["type"])
+        if isinstance(parsed, str) and parsed in renames:
+            val, typ = to_database(renames[parsed])
+            db.update_parameter_value(id=pv["id"], value=val, type=typ)
+
+
 def remove_parameters_manual(db,obj_param_names):
     sq_def = db.object_parameter_definition_sq
     id_list = []
@@ -483,6 +540,13 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     # v86: the storage plan renames (v86.V86_RENAMES).
     (86, "storage", "storage_nested_fix_method", "storage", "storage_nested_method"),
     (86, "solve", "fix_storage_periods", "solve", "plans_to_lower_solve_periods"),
+    # v90: the names of the CO2 limits and of the shares of a unit's outputs.
+    (90, "group", "co2_max_period", "group", "co2_max_annual"),
+    (90, "group", "co2_max_total", "group", "co2_max_cumulative"),
+    (90, "group", "fee_above_co2_max_period", "group", "fee_above_co2_max_annual"),
+    (90, "group", "fee_above_co2_max_total", "group", "fee_above_co2_max_cumulative"),
+    (90, "unit__outputNode", "capacity_max_coeff", "unit__outputNode", "max_share_of_capacity"),
+    (90, "unit__outputNode", "capacity_min_coeff", "unit__outputNode", "min_share_of_min_load"),
 )
 
 #: The definition names a later step brings back after an earlier step removed or renamed them: (class, name) ->
@@ -499,6 +563,16 @@ _REUSED_DEFINITIONS: dict[tuple[str, str], tuple[int, tuple[tuple[str, str, bool
     ("model", "discount_offset_operations"): (82, (("model", "social_discount_rate", True),
                                                    ("model", "inflation_offset_operations", False))),
 }
+
+
+def renamed_to(cls: str, name: str) -> tuple[str, str]:
+    """The ``(class, name)`` that the definition *cls*.*name* of an older data version has now; its own when no step
+    renames it."""
+    key = (cls, name)
+    for _version, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
+        if (old_cls, old) == key:
+            key = (new_cls, new)
+    return key
 
 
 def _later_definition(db, version: int, cls: str, name: str) -> tuple[str, str] | None:
@@ -527,6 +601,19 @@ def _upsert_definition(db, version: int, cls: str, name: str, **fields) -> None:
         _already_applied(version, f"{cls}.{name} is {later[0]}.{later[1]}")
         return
     db.add_update_item("parameter_definition", entity_class_name=cls, name=name, **fields)
+
+
+def _not_renamed_later(db, version: int, rows: list) -> list:
+    """The definition rows *rows* ``[class, name, ...]`` that step *version* adds, without those that the database has under
+    a later name (:func:`_later_definition`): the step is already applied to them."""
+    out = []
+    for row in rows:
+        later = _later_definition(db, version, row[0], row[1])
+        if later is None:
+            out.append(row)
+        else:
+            _already_applied(version, f"{row[0]}.{row[1]} is {later[0]}.{later[1]}")
+    return out
 
 
 def _reused_later(db, version: int, cls: str, name: str) -> bool:
@@ -642,12 +729,21 @@ def _replace_text_pairs(db, texts: dict[tuple[str, str], tuple[str, str]]) -> No
 
 
 def is_laid_out(text: str) -> bool:
-    """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`):
-    the text edits of the earlier steps leave it alone, so an earlier step run again on a database at 87 (a stamp
-    below its content) changes nothing that the walk on to 87 would not restore."""
-    from flextool.update_flextool.db_migration.v87_layout import LAID_OUT_TEXTS
+    """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`) or
+    a later step rewrites it (:data:`.v89.V89_TEXTS`, :data:`.v90_names.V90_NAME_TEXTS`, :data:`.v90.V90_TEXTS`): the text edits of the earlier steps
+    leave it alone, so an earlier step run again on a database at 87 or later (a stamp below its content) changes
+    nothing that the walk on would not restore."""
+    return text in _laid_out_texts()
 
-    return text in LAID_OUT_TEXTS
+
+@functools.cache
+def _laid_out_texts() -> frozenset[str]:
+    from flextool.update_flextool.db_migration.v87_layout import LAID_OUT_TEXTS
+    from flextool.update_flextool.db_migration.v89 import V89_TEXTS
+    from flextool.update_flextool.db_migration.v90 import V90_TEXTS
+    from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
+
+    return LAID_OUT_TEXTS | {new for texts in (V89_TEXTS, V90_NAME_TEXTS, V90_TEXTS) for _old, new in texts.values()}
 
 
 def edited_text(edits, text: str) -> str:
@@ -678,14 +774,23 @@ def _apply_text_edits(db, edits: dict[tuple[str, str], tuple[tuple[str, str], ..
 # --- unit sizes and counts (v85, the storage flattening tool) -----------------------------------------------------
 
 def _values(v) -> list[float]:
-    return [float(x) for x in v.values] if isinstance(v, Map) else [float(v)]
+    """The numbers of a scalar or a period Map as the engine reads them: a null entry is 0, and so is a value without
+    numbers (null, or an empty Map: both cancel a lower alternative's value)."""
+    if isinstance(v, Map):
+        return [0.0 if x is None else float(x) for x in v.values] or [0.0]
+    return [0.0 if v is None else float(v)]
+
+
+def _scaled(v, scale):
+    """*v* (without null entries) with *scale* applied to each number; a null and an empty Map stay as they are."""
+    if isinstance(v, Map) and len(v.indexes):
+        return Map(list(v.indexes), [scale(float(x)) for x in v.values], index_name=v.index_name)
+    return v if v is None or isinstance(v, Map) else scale(float(v))
 
 
 def _times(n, u: float):
     """``n × u``: the engine's existing capacity of a count ``n`` (a scalar or a period Map) and a unit size."""
-    if isinstance(n, Map):
-        return Map(list(n.indexes), [float(x) * u for x in n.values], index_name=n.index_name)
-    return float(n) * u
+    return _scaled(n, lambda x: x * u)
 
 
 def _count_of(e: float, u: float) -> float:
@@ -828,11 +933,12 @@ def plan_scenario_writes(scenarios, wanted, *, current=None, fallback=None, igno
         unmet=unmet)
 
 
-def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: bool = False) -> None:
+def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: bool = False, only=None) -> None:
     """The alternative *name* at one rank below the lowest of every scenario that has alternatives (a scenario that
     already has it is left as it is): values written there are what a scenario reads where none of its own
     alternatives has a value, in every scenario.  *empty_scenarios*: a scenario without alternatives gets it at rank
-    1 too (it read the definition defaults that the floor keeps).  No commit."""
+    1 too (it read the definition defaults that the floor keeps).  *only*: these scenarios instead of every one.  No
+    commit."""
     db.add_update_item("alternative", name=name, description=description)
     lowest: dict[str, int] = {s["name"]: 2 for s in db.find_scenarios()} if empty_scenarios else {}
     holding = set()
@@ -841,5 +947,152 @@ def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: b
         if sa["alternative_name"] == name:
             holding.add(sa["scenario_name"])
     for scenario, rank in sorted(lowest.items()):
-        if scenario not in holding:
+        if scenario not in holding and (only is None or scenario in only):
             db.add_update_item("scenario_alternative", scenario_name=scenario, alternative_name=name, rank=rank - 1)
+
+
+# --- a default that a step changes (or puts back) where scenarios relied on what a run read until then --------------
+
+def scenarios_or_all(db) -> dict[str, list[str]]:
+    """:func:`scenario_alternatives` without the scenarios that hold no alternative (they run nothing); all alternatives
+    as :data:`NO_SCENARIO` when none is left."""
+    scenarios = {s: alts for s, alts in scenario_alternatives(db).items() if alts}
+    return scenarios or {NO_SCENARIO: [a["name"] for a in db.get_items("alternative")]}
+
+
+def former_default_homes(held, scenarios: dict[str, list[str]], absent=()) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Where the former default of one entity goes, so that every scenario reads what it read: ``(alternatives,
+    scenarios that none of them can serve)``.  Pure.
+
+    *held*: the alternatives with a value of the entity; *scenarios* ``{scenario: [alternative, ...]}``, lowest rank
+    first; *absent*: the scenarios whose model does not have the entity (they read nothing).  A scenario without a value
+    needs one in an alternative of its own.  An alternative is fit when it ranks below the value read in each scenario
+    that has both.  The fit alternative that serves the most scenarios is taken first (then the lowest rank), until all
+    are served or none is left."""
+    present = {s: alts for s, alts in scenarios.items() if s not in absent}
+    read = {s: winning_alternative(alts, held) for s, alts in present.items()}
+    left = [s for s in present if read[s] is None]
+    valued = [(alts, alts.index(read[s])) for s, alts in present.items() if read[s] is not None]
+    candidates = [a for a in dict.fromkeys(a for s in left for a in present[s])
+                  if all(a not in alts or alts.index(a) < at for alts, at in valued)]
+    homes = []
+    while left and (best := max(candidates, key=lambda a: sum(a in present[s] for s in left), default=None)) is not None:
+        served = [s for s in left if best in present[s]]
+        if not served:
+            break
+        homes.append(best)
+        left = [s for s in left if s not in served]
+    return tuple(homes), tuple(left)
+
+
+def scenarios_without(db, entity_class: str, bynames, scenarios) -> dict[tuple, frozenset]:
+    """``{byname: scenarios}`` whose model does not have the entity of *entity_class*: it, or one of the entities it
+    joins, is switched off there (:func:`inactive_in_scenarios`)."""
+    bynames = sorted(bynames)
+    off: dict[tuple, set] = {byname: set() for byname in bynames}
+    for scenario, byname in inactive_in_scenarios(db, entity_class, bynames, scenarios):
+        off[byname].add(scenario)
+    dimensions = db.item(db.mapped_table("entity_class"), name=entity_class)["dimension_name_list"] or ()
+    for at, dimension in enumerate(dimensions):
+        inactive: dict[str, set] = {}
+        for scenario, name in inactive_in_scenarios(db, dimension, {byname[at] for byname in bynames}, scenarios):
+            inactive.setdefault(name, set()).add(scenario)
+        for byname in bynames:
+            off[byname] |= inactive.get(byname[at], set())
+    return {byname: frozenset(names) for byname, names in off.items()}
+
+
+def scenarios_on_the_default(db, cls: str, name: str) -> dict[tuple, tuple[str, ...]]:
+    """``{byname: scenarios}``: the scenarios that have the entity of *cls* in their model and read no value of *name* (a
+    null row reads as no value).  An entity without a row that no scenario has in its model: every scenario.  The
+    entities that rely on the default in no scenario are left out."""
+    scenarios = scenarios_or_all(db)
+    rows: dict[tuple, dict[str, object]] = {}
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        rows.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"]
+    without = scenarios_without(db, cls, {tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)},
+                                scenarios)
+    out = {}
+    for byname, absent in without.items():
+        held = rows.get(byname, {})
+        relying = tuple(s for s, alts in scenarios.items() if s not in absent and winning_value(alts, held) is None)
+        if relying or not held and len(absent) == len(scenarios):
+            out[byname] = relying or tuple(scenarios)
+    return out
+
+
+def write_former_default(db, cls: str, name: str, old, version: int) -> str:
+    """:func:`place_former_default` for the upgrade to data version *version*: *old* is what a run read until then, and
+    the new alternative is ``former_defaults_from_v<version>_migration``.  Returns how many were written in which
+    alternatives, as text (``""``: none).  No commit."""
+    written: dict[str, int] = {}
+    for _byname, alternative in place_former_default(
+            db, cls, name, old, f"former_defaults_from_v{version}_migration",
+            f"Made by the upgrade to data version {version}: former defaults that these scenarios relied on.  At their "
+            "lowest rank, so a value in any other alternative wins."):
+        written[alternative] = written.get(alternative, 0) + 1
+    return ", ".join(f"{n} in alternative {a}" for a, n in sorted(written.items()))
+
+
+def place_former_default(db, cls: str, name: str, old, floor: str = "", description: str = "", *,
+                         home: Callable[[], str] | None = None, skip=frozenset()) -> list[tuple[tuple, str]]:
+    """Write *old* for the entities of *cls* that a scenario has in its model and reads without a value of *name*.  A
+    null row reads as no value, so it gets *old* where it stands.  The other entities get it in
+    :func:`former_default_homes`; the scenarios that no alternative of theirs can serve get the new alternative *floor*
+    (*description*) at their lowest rank.  An entity without any value that no scenario has in its model gets *old* too,
+    where an alternative can hold it.
+
+    *home* (called when a value is to be written) gives one alternative that is the lowest of every scenario: the
+    entities get *old* there and nowhere else (but for the null rows).  *skip*: the bynames that get nothing.  Returns
+    ``[(byname, alternative)]`` of the values written.  No commit."""
+    scenarios = scenarios_or_all(db)
+    value, type_ = to_database(old)
+    held: dict[tuple, set[str]] = {}
+    written: list[tuple[tuple, str]] = []
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        byname = tuple(pv["entity_byname"])
+        held.setdefault(byname, set()).add(pv["alternative_name"])
+        if pv["parsed_value"] is None and byname not in skip:
+            db.update_parameter_value(id=pv["id"], value=value, type=type_)
+            written.append((byname, pv["alternative_name"]))
+    # A set: a file from before the SpineDB entity schema can hold two entities of the same members, with one value key.
+    bynames = {tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)}
+    without = scenarios_without(db, cls, bynames, scenarios)
+    plans: dict[tuple, tuple] = {}
+    for byname in sorted(bynames - set(skip)):
+        key = (frozenset(held.get(byname, ())), without[byname])
+        if key not in plans:
+            homes, left = former_default_homes(key[0], scenarios, key[1])
+            if not homes and not left and not key[0]:  # in no scenario's model, and no value at all
+                homes, left = former_default_homes(key[0], scenarios)
+                left = left if home is not None else ()
+            plans[key] = (homes, left)
+        homes, left = plans[key]
+        if home is not None:
+            homes = (home(),) if homes or left else ()
+        elif left:
+            add_floor_alternative(db, floor, description, only=left)
+            # An earlier default can have put it into a scenario already: then it can be among the homes.
+            homes = tuple(dict.fromkeys((*homes, floor)))
+        for alternative in homes:
+            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                                   alternative_name=alternative, value=value, type=type_)
+            written.append((byname, alternative))
+    return written
+
+
+def lowest_alternative(db, name: str, description: str) -> str:
+    """The alternative that is the lowest of every scenario, so that a value in it is what a scenario reads where none of
+    its other alternatives has one: an existing one, else the new alternative *name* (``<name>_2``, ... when it is
+    taken), which :func:`add_floor_alternative` puts into every scenario.  No commit."""
+    lowest = {alternatives[0] for alternatives in scenarios_or_all(db).values() if alternatives}
+    if len(lowest) == 1:
+        return lowest.pop()
+    taken = {a["name"] for a in db.get_items("alternative")}
+    free = name
+    n = 1
+    while free in taken:
+        n += 1
+        free = f"{name}_{n}"
+    add_floor_alternative(db, free, description)
+    return free

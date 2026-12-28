@@ -243,10 +243,22 @@ def test_weight_zero_default_matches_explicit_zero_bit_for_bit(
 
 
 def test_weight_zero_converges_to_monolith(ti_data, monolith_obj, monkeypatch):
-    """Sanity: the OFF path still converges to the monolith optimum with a
-    valid lower bound (no regression from the in-out threading)."""
+    """Without a weight the loop runs with weight 0 (each cut at the master's own point, exact Benders) and converges
+    to the monolith optimum with a valid lower bound.  Any weight converges to the same optimum, only later, so the
+    weight the loop gets is read too."""
+    from flextool.engine.solve import _benders
+
+    weights: list[float] = []
+    real_loop = _benders._loop.solve_benders_loop
+
+    def loop(*args, options, **kwargs):
+        weights.append(options.in_out_weight)
+        return real_loop(*args, options=options, **kwargs)
+
+    monkeypatch.setattr(_benders._loop, "solve_benders_loop", loop)
     monkeypatch.delenv(_BENDERS_IN_OUT_WEIGHT_ENV, raising=False)
     res = _solve(ti_data, monolith_obj)
+    assert weights == [0.0]
     assert res.converged, (
         f"OFF-path Benders did not converge: gap={res.gap:.3e} after "
         f"{res.iterations} iters"

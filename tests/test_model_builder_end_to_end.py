@@ -18,6 +18,7 @@ Neither model has any node slack: the demand is a demand (a negative inflow) and
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,7 @@ import pytest
 import yaml
 
 from flextool.model_builder.build_model import ModelBuilder, build_model
+from tests.db_utils import new_db
 from tests.engine._unit_db import unitsize, utf8
 
 _SPEC = {
@@ -37,11 +39,6 @@ _SPEC = {
     "technologies": {"natgas": {"elec": {"ocgt": {
         "conversion_method": "constant_efficiency", "efficiency": 0.5, "invest_cost": 1}}}},
 }
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _params(spec: dict) -> dict[tuple[str, str, str], object]:
@@ -67,15 +64,13 @@ def _slack_total(step) -> float:
     ({"p2025": 5, "p2030": 5}, 3_505_528.43),
 ])
 def test_built_model_solves_without_slack(tmp_path: Path, periods: dict | None, objective: float) -> None:
-    from flextool._resources import package_data_path
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool import initialize_database
 
     spec = dict(_SPEC) if periods is None else {**_SPEC, "periods": periods}
     yaml_path = tmp_path / "spec.yaml"
     yaml_path.write_text(yaml.safe_dump(spec), encoding="utf-8")
     db_path = tmp_path / "built.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
+    new_db(db_path)
     build_model(yaml_path, db_url=f"sqlite:///{db_path}", seed=1)
 
     steps = run_chain_from_db(f"sqlite:///{db_path}", "generated_scenario", work_folder=tmp_path / "work",
@@ -127,6 +122,22 @@ def test_periods_from_the_spec() -> None:
     default = {p: v for (c, _, p), v in _params(_SPEC).items() if c == "solve"}
     assert list(default["years_represented"].indexes) == ["p2025"]
     assert list(default["years_represented"].values) == [1.0]
+
+
+def test_the_seed_decides_the_random_values(tmp_path: Path) -> None:
+    """Two builds with one seed write the same model, and a build with another seed other series and demands."""
+    spec = {**_SPEC, "profiles": {"flat": {"auto_correlate": {
+        "pattern_length_average": 4, "distribution": {"min": 0.2, "mode": 0.5, "max": 1.0}}}}}
+    spec["grids"] = {"elec": {**_SPEC["grids"]["elec"], "demand": {"source": "flat", "distribution": {"min": 5000, "mode": 8760, "max": 12000}}}}
+    yaml_path = tmp_path / "spec.yaml"
+    yaml_path.write_text(yaml.safe_dump(spec), encoding="utf-8")
+    written = []
+    for name, seed in (("first", 42), ("again", 42), ("other", 43)):
+        build_model(yaml_path, output_path=tmp_path / f"{name}.json", seed=seed)
+        written.append(json.loads((tmp_path / f"{name}.json").read_text(encoding="utf-8"))["parameter_values"])
+    first, again, other = ({(cls, str(entity), name): value for cls, entity, name, value, *_ in rows} for rows in written)
+    assert first == again
+    assert {name for (_cls, _entity, name), value in first.items() if other.get((_cls, _entity, name)) != value} >= {"inflow", "annual_flow"}
 
 
 @pytest.mark.parametrize("periods", [{}, {"p2025": 0}, {"p2025": "five"}, ["p2025"]])

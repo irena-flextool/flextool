@@ -22,7 +22,7 @@ import pytest
 
 from tests.db_utils import storage_rows
 from tests.engine import _solve_copy_models as scm
-from tests.engine._unit_db import b64_auto
+from tests.engine._unit_db import b64
 
 STEPS = ("t01", "t02", "t03", "t04")
 PERIOD_STEPS = {"p1": ("t01", "t02"), "p2": ("t03", "t04")}
@@ -31,11 +31,6 @@ FIRST_STEP = {"p1": "t01", "p2": "t03"}
 WIND = {"high": {"p1": 0.8, "p2": 0.8}, "low": {"p1": 0.2, "p2": 0.0}, "real": {"p1": 0.1, "p2": 0.1}}
 PERIOD_OF = {t: p for p, steps in PERIOD_STEPS.items() for t in steps}
 WEIGHT = {"high": 1.0, "low": 3.0}
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _spec(*, reveal: str, method: str | None, realized: list[str], realized_invest: list[str],
@@ -47,7 +42,7 @@ def _spec(*, reveal: str, method: str | None, realized: list[str], realized_inve
     ``invest_periods`` instead of the 1-D lists; ``stochastic_branches`` then holds a fan at every period."""
     from flextool.update_flextool.fixture_schema import schema_sections
 
-    pack, pmap, nested = scm.pack, scm.pmap, scm.nested
+    pmap, nested = scm.pmap, scm.nested
     spec = schema_sections("packed")
     spec["alternatives"] = [["init", ""]]
     spec["scenarios"] = [["base", False, ""]]
@@ -68,67 +63,67 @@ def _spec(*, reveal: str, method: str | None, realized: list[str], realized_inve
     forecasts = [(b, nested([(FIRST_STEP[p], nested([(t, WIND[b][PERIOD_OF[t]])
                                                      for t in STEPS[STEPS.index(FIRST_STEP[p]):]]))
                              for p in fans])) for b in WEIGHT]
-    profile = pack(pmap(forecasts + [("real", nested(real))]), "map")
+    profile = b64(pmap(forecasts + [("real", nested(real))]), "map")
     fan = pmap([(p, nested([(b, nested([(FIRST_STEP[p], nested([("no", w)]))])) for b, w in WEIGHT.items()]
                            + [("real", nested([(FIRST_STEP[p], nested([("yes", 0.0)]))]))])) for p in fans])
     pv = [
-        ["model", "flextool", "solves", scm.array(["st"]), "init"],
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
+        ["model", "flextool", "solves", b64(["st"]), "init"],
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
          "init"],
-        ["timeset", "ts1", "timeline", pack("tl", "str"), "init"],
-        ["timeset", "ts1", "timeset_duration", pack(pmap([("t01", 2.0)], index_name="time"), "map"), "init"],
-        ["timeset", "ts2", "timeline", pack("tl", "str"), "init"],
-        ["timeset", "ts2", "timeset_duration", pack(pmap([("t03", 2.0)], index_name="time"), "map"), "init"],
-        ["node", "elec", "node_type", pack("balance", "str"), "init"],
-        ["node", "elec", "penalty_up", pack(10000.0, "float"), "init"],
-        ["node", "elec", "penalty_down", pack(10000.0, "float"), "init"],
-        ["node", "elec", "inflow", pack(-100.0, "float"), "init"],
-        ["unit", "gen", "efficiency", pack(1.0, "float"), "init"],
-        ["unit", "gen", "existing", pack(0.0, "float"), "init"],
-        ["unit", "gen", "virtual_unitsize", pack(1.0, "float"), "init"],
-        ["unit", "gen", "invest_method", pack("invest_total", "str"), "init"],
-        ["unit", "gen", "invest_cost", pack(1.0, "float"), "init"],
-        ["unit", "gen", "discount_rate", pack(0.05, "float"), "init"],
-        ["unit", "gen", "lifetime_technical", pack(20.0, "float"), "init"],
-        ["unit", "gen", "invest_max_total", pack(1000.0, "float"), "init"],
-        ["unit__outputNode", ["gen", "elec"], "other_operational_cost", pack(10.0, "float"), "init"],
-        ["unit", "wind", "efficiency", pack(1.0, "float"), "init"],
-        ["unit", "wind", "existing", pack(100.0, "float"), "init"],
-        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+        ["timeset", "ts1", "timeline", b64("tl", "str"), "init"],
+        ["timeset", "ts1", "timeset_duration", b64(pmap([("t01", 2.0)], index_name="time"), "map"), "init"],
+        ["timeset", "ts2", "timeline", b64("tl", "str"), "init"],
+        ["timeset", "ts2", "timeset_duration", b64(pmap([("t03", 2.0)], index_name="time"), "map"), "init"],
+        ["node", "elec", "node_type", b64("balance", "str"), "init"],
+        ["node", "elec", "penalty_up", b64(10000.0, "float"), "init"],
+        ["node", "elec", "penalty_down", b64(10000.0, "float"), "init"],
+        ["node", "elec", "inflow", b64(-100.0, "float"), "init"],
+        ["unit", "gen", "efficiency", b64(1.0, "float"), "init"],
+        ["unit", "gen", "existing", b64(0.0, "float"), "init"],
+        ["unit", "gen", "virtual_unitsize", b64(1.0, "float"), "init"],
+        ["unit", "gen", "invest_method", b64("invest_total", "str"), "init"],
+        ["unit", "gen", "invest_cost", b64(1.0, "float"), "init"],
+        ["unit", "gen", "discount_rate", b64(0.05, "float"), "init"],
+        ["unit", "gen", "lifetime_technical", b64(20.0, "float"), "init"],
+        ["unit", "gen", "invest_max_total", b64(1000.0, "float"), "init"],
+        ["unit__outputNode", ["gen", "elec"], "other_operational_cost", b64(10.0, "float"), "init"],
+        ["unit", "wind", "efficiency", b64(1.0, "float"), "init"],
+        ["unit", "wind", "existing", b64(100.0, "float"), "init"],
+        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
         ["profile", "wp", "profile", profile, "init"],
-        ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
-        ["solve", "st", "solve_mode", pack("single_solve", "str"), "init"],
-        ["solve", "st", "period_timeset", pack(pmap([("p1", "ts1"), ("p2", "ts2")], index_name="period"), "map"),
+        ["group", "sg", "include_stochastics", b64("yes", "str"), "init"],
+        ["solve", "st", "solve_mode", b64("single_solve", "str"), "init"],
+        ["solve", "st", "period_timeset", b64(pmap([("p1", "ts1"), ("p2", "ts2")], index_name="period"), "map"),
          "init"],
-        ["solve", "st", "years_represented", pack(pmap([("p1", 1.0), ("p2", 1.0)], index_name="period"), "map"),
+        ["solve", "st", "years_represented", b64(pmap([("p1", 1.0), ("p2", 1.0)], index_name="period"), "map"),
          "init"],
-        ["solve", "st", "stochastic_branches", pack(fan, "map"), "init"],
+        ["solve", "st", "stochastic_branches", b64(fan, "map"), "init"],
     ]
     if two_d is None:
-        pv += [["solve", "st", "invest_periods", scm.array(list(invest)), "init"],
-               ["solve", "st", "realized_periods", scm.array(list(realized)), "init"],
-               ["solve", "st", "realized_invest_periods", scm.array(list(realized_invest)), "init"]]
+        pv += [["solve", "st", "invest_periods", b64(list(invest)), "init"],
+               ["solve", "st", "realized_periods", b64(list(realized)), "init"],
+               ["solve", "st", "realized_invest_periods", b64(list(realized_invest)), "init"]]
     else:
         pv += [["solve", "st", "invest_periods", scm.two_d(two_d_invest or two_d), "init"],
                ["solve", "st", "realized_periods", scm.two_d(two_d), "init"],
                ["solve", "st", "realized_invest_periods", scm.two_d(two_d), "init"]]
     if method is not None:
-        pv.append(["solve", "st", "invest_solve_branching_method", pack(method, "str"), "init"])
+        pv.append(["solve", "st", "invest_solve_branching_method", b64(method, "str"), "init"])
     if storage:
         # res: one storage of 100 MWh.
         s_ents, s_vals = storage_rows("res", unit_size_energy=100.0, number_of_existing_storages=1.0,
                                       storage_start_end_method="fix_start", storage_state_start=0.0,
-                                      storage_binding_method="bind_forward_only", pack=b64_auto,
+                                      storage_binding_method="bind_forward_only", pack=b64,
                                       alternative="init", described=True)
         spec["entities"] += [["node", "res", None], *s_ents, ["unit", "turbine", None],
                              ["unit__inputNode", ["turbine", "res"], None],
                              ["unit__outputNode", ["turbine", "elec"], None]]
         spec["entity_alternatives"] += [["node", ["res"], "init", True], ["storage", ["res"], "init", True],
                                         ["unit", ["turbine"], "init", True]]
-        pv += [*s_vals, ["node", "res", "inflow", pack(20.0, "float"), "init"],
-               ["unit", "turbine", "efficiency", pack(1.0, "float"), "init"],
+        pv += [*s_vals, ["node", "res", "inflow", b64(20.0, "float"), "init"],
+               ["unit", "turbine", "efficiency", b64(1.0, "float"), "init"],
                ["unit", "turbine", "existing",
-                pack(pmap([("p1", 0.0), ("p2", 100.0)], index_name="period"), "map"), "init"]]
+                b64(pmap([("p1", 0.0), ("p2", 100.0)], index_name="period"), "map"), "init"]]
     spec["parameter_values"] = pv
     return spec
 

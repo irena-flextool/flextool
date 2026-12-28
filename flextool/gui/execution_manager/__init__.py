@@ -26,7 +26,9 @@ from flextool.run_record import (
     RUN_LOG_OWNER_ENV,
     ExpectedRun,
     RunLogOwner,
+    model_warnings,
     now_iso,
+    read_status_file,
 )
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.execution_manager._helpers import logger
@@ -34,6 +36,7 @@ from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobTyp
 from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, scope_command
 from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S, stop_aux_tree
 from flextool.gui.execution_manager._commands import _JobCommands
+from flextool.gui.execution_manager._outcomes import FailedRun, missing_folder_reason, unwritten_record_reason
 
 
 # Why the GUI stopped a job: the ``kill_reason`` of the job and the error message of its run record.
@@ -124,10 +127,16 @@ class ExecutionManager(_JobCommands):
         self._on_run_record_closed = on_run_record_closed
         self._on_comparison_done = on_comparison_done
         self._scheduler_thread: threading.Thread | None = None
-        self._comparison_scenarios: list[str] = []
+        #: When the running batch started (:meth:`start`): the comparison after it looks at the jobs that ended since.
+        self._batch_started_at: datetime | None = None
         self._pending_select_job_id: int | None = None  # for auto-selecting new jobs in UI
 
         self._converted_xlsx: set[Path] = set()  # the workbook sources (their files) converted for this batch
+        # Runs whose result folder cannot tell the executed list what happened (``_outcomes``): a failed run without
+        # a folder, by (source number, scenario); a run whose final record could not be written, by its folder:
+        # (run_id, reason).  Read through ``failed_runs`` / ``unwritten_record``.
+        self._failed_runs: dict[tuple[int, str], FailedRun] = {}
+        self._unwritten_records: dict[Path, tuple[str, str]] = {}
         self._watchdog: MemoryWatchdog | None = None
 
         # Register cleanup for when the Python process exits (by a weak reference: atexit does not keep it alive).
@@ -424,6 +433,16 @@ class ExecutionManager(_JobCommands):
         self._notify_status_change(job)
         return job
 
+    def record_finished_job(self, job_type: JobType, display_name: str, action_key: str, lines: list[str], *,
+                            success: bool, source_path: Path | None = None) -> ExecutionJob:
+        """Add a finished auxiliary job whose log is *lines*: the record of something the GUI did itself (a
+        database change, an editor that would not start), shown in the Execution window with the jobs."""
+        job = self.add_auxiliary_job(job_type, display_name, action_key, source_path=source_path)
+        for line in lines:
+            self.append_stdout(job.job_id, line)
+        self.finish_job(job.job_id, success)
+        return job
+
     def start_auxiliary_job(self, job: ExecutionJob) -> bool:
         """Start the PENDING auxiliary job *job* (``add_auxiliary_job(pending=True)``): RUNNING from now.  False,
         and nothing changes, when it was stopped (KILLED) or removed from the list while it waited: its worker then
@@ -453,6 +472,7 @@ class ExecutionManager(_JobCommands):
                 return
             job.process = None
             if job.status is JobStatus.KILLED:
+                self._note_stop_locked(job)
                 return
             now = datetime.now()
             job.end_time = now
@@ -483,6 +503,7 @@ class ExecutionManager(_JobCommands):
                 return
             self._wind_down = False
             self._stopped = False
+            self._batch_started_at = datetime.now()
 
         # Pre-create the shared results.sqlite once, in-process, before any
         # scenario subprocess runs. Each run writes its alternative at the
@@ -699,6 +720,7 @@ class ExecutionManager(_JobCommands):
                         return
                     job.status = JobStatus.RUNNING
                     job.start_time = datetime.now()
+                    self._failed_runs.pop((job.source_number, job.scenario_name), None)
                 self._notify_status_change(job)
 
                 # xlsx conversion must be done before jobs are dispatched
@@ -888,7 +910,14 @@ class ExecutionManager(_JobCommands):
                 proc.wait()
         except Exception:
             logger.exception("Could not stop the engine of job %d (%s)", job.job_id, job.scenario_name)
+        with self._lock:
+            self._note_stop_locked(job)
         if owner is None:
+            if self._note_missing_folder(job, None) and self._on_run_record_closed is not None:
+                try:
+                    self._on_run_record_closed(job)
+                except Exception:
+                    logger.exception("on_run_record_closed callback failed for job %d", job.job_id)
             return
         try:
             with self._lock:
@@ -912,12 +941,77 @@ class ExecutionManager(_JobCommands):
         except Exception:
             logger.exception("Could not finish the run record of job %d (%s)", job.job_id, job.scenario_name)
             return
-        if owner.record_changed and self._on_run_record_closed is not None:
+        changed = owner.record_changed
+        try:
+            changed = self._note_outcome(job, owner, proc) or changed
+        except Exception:
+            logger.exception("Could not note the outcome of job %d (%s)", job.job_id, job.scenario_name)
+        if changed and self._on_run_record_closed is not None:
             try:
                 self._on_run_record_closed(job)
             except Exception:
                 logger.exception("on_run_record_closed callback failed for job %d", job.job_id)
 
+
+    def _note_outcome(self, job: ExecutionJob, owner: RunLogOwner, proc: subprocess.Popen | None) -> bool:
+        """After the run record is finished: the run's model-changing warnings (``job.model_warnings``), a run whose
+        final record could not be written (the job FAILED, its log's last line says so), a failed run that left
+        no result folder (``failed_runs``).  Returns whether the executed list must be read again."""
+        if owner.record_error is not None and owner.folder is not None and owner.run_id is not None:
+            reason = unwritten_record_reason(owner.record_error)
+            with self._lock:
+                self._unwritten_records[owner.folder.resolve()] = (owner.run_id, reason)
+                if job.status is not JobStatus.KILLED:
+                    job.status = JobStatus.FAILED
+                job.stdout_lines.append(reason[0].upper() + reason[1:] + ".")
+            self._notify_status_change(job)
+            return True
+        if owner.folder is not None:
+            if job.status is JobStatus.SUCCESS:
+                found = tuple(model_warnings(read_status_file(owner.folder)))
+                with self._lock:
+                    job.model_warnings = found
+            return False
+        return self._note_missing_folder(job, proc.returncode if proc is not None else None)
+
+    def _note_missing_folder(self, job: ExecutionJob, returncode: int | None) -> bool:
+        """Keep a FAILED scenario job whose result folder does not exist as a failed run (``failed_runs``)."""
+        if job.job_type is not JobType.SCENARIO or job.status is not JobStatus.FAILED or not job.output_subdir:
+            return False
+        folder = project_paths.parquet_dir(self.project_path) / job.output_subdir
+        if folder.exists():
+            return False
+        reason = missing_folder_reason(folder, self.project_path, returncode)
+        with self._lock:
+            self._failed_runs[(job.source_number, job.scenario_name)] = FailedRun(
+                job.source_number, job.scenario_name, folder, reason, job.finish_timestamp, tuple(job.stdout_lines))
+        return True
+
+    def failed_runs(self) -> list[FailedRun]:
+        """The scenario runs of this session that failed before their result folder existed (the latest of each)."""
+        with self._lock:
+            return list(self._failed_runs.values())
+
+    def forget_failed_run(self, source_number: int, scenario_name: str) -> None:
+        """Drop the failed run of *scenario_name* of source *source_number* (its row was deleted)."""
+        with self._lock:
+            self._failed_runs.pop((source_number, scenario_name), None)
+
+    def unwritten_record(self, folder: Path, run_id: str | None) -> str | None:
+        """The reason when the final run record of the run *run_id* in *folder* could not be written (it still
+        says ``running``), else ``None``."""
+        with self._lock:
+            known = self._unwritten_records.get(folder.resolve())
+        return known[1] if known is not None and known[0] == run_id else None
+
+    @staticmethod
+    def _note_stop_locked(job: ExecutionJob) -> None:
+        """End a job the window stopped with its reason as the last line of its log, once (caller holds the lock)."""
+        if job.status is not JobStatus.KILLED or job.stop_noted:
+            return
+        job.stop_noted = True
+        reason = job.kill_reason or KILL_REASON_WINDOW
+        job.stdout_lines.append(reason[0].upper() + reason[1:] + ".")
 
     # ------------------------------------------------------------------
     # Control methods

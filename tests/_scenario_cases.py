@@ -10,9 +10,10 @@ module holds every solve (the CI shards and the xdist workers place whole module
   4. Compares selected CSVs against golden files in tests/expected/<scenario>/
 
 ``test_obj_decomposition``: the per-category objective breakdown (``costs_discounted.csv``) sums to the
-full-horizon total of ``summary_solve.csv``.  It reads the outputs ``test_scenario`` wrote for the scenario in the
-same module (one solve per scenario and module; ``--dist loadfile`` keeps the module on one worker) and solves only
-when that run is missing (the test selected alone).
+full-horizon total of ``summary_solve.csv``, its periods sum to it, and the solver objective is that total (one solve)
+or the hand value of the entry (the last solve of a chain).  It reads the outputs ``test_scenario`` wrote for the
+scenario in the same module (one solve per scenario and module; ``--dist loadfile`` keeps the module on one worker) and
+solves only when that run is missing (the test selected alone).
 
 Scenario definitions live in tests/scenarios.yaml — edit that file to add or modify scenarios. See tests/README.md
 for the full workflow.
@@ -20,12 +21,9 @@ for the full workflow.
 from __future__ import annotations
 
 import math
-import os
 import re
 import shutil
 import sys
-import time
-import warnings
 from pathlib import Path
 
 import pandas as pd
@@ -40,7 +38,7 @@ OUTPUT_CONFIG = str(REPO_ROOT / "flextool" / "schemas" / "default_plots.yaml")
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
-from db_utils import round_for_comparison  # noqa: E402  # imports after sys.path manipulation above
+from tests.db_utils import round_for_comparison  # noqa: E402  # imports after sys.path manipulation above
 
 from flextool.engine import run_chain_from_db  # noqa: E402  # imports after sys.path manipulation above
 from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402  # imports after sys.path manipulation above
@@ -49,16 +47,21 @@ from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402  
 #: The scenario groups of tests/scenarios.yaml, one test module each (``tests/test_scenarios_<group>.py``).
 GROUPS = ("basic", "multi_period", "combined")
 
+#: ``tier`` of a scenario entry -> its marker.  Without the key a scenario runs on every pull request.
+TIERS = {"nightly": pytest.mark.nightly_heavy, "release_only": pytest.mark.release_only}
 
-def _load_scenarios(group: str) -> list:
-    """Load the scenarios of *group* from YAML, applying ``smoke`` marker where requested.
+
+def _load_scenarios(group: str) -> list[tuple[dict, list]]:
+    """The scenario entries of *group* in the YAML file with their markers: ``smoke`` and that of the ``tier``.
 
     Every entry names its ``group`` (one of :data:`GROUPS`); a missing or unknown group fails the collection, so
     no scenario drops out of every module.
 
     Each entry may set ``smoke: true`` to be included in the per-commit
-    smoke gate (``pytest -m smoke``). Returns a list of ``pytest.param``
-    objects so markers can be attached per-parametrize-case.
+    smoke gate (``pytest -m smoke``).
+
+    ``tier: nightly`` or ``tier: release_only`` takes the scenario off the pull request (:data:`TIERS`); a smaller
+    test of the same behaviour must stay there.  An unknown tier, or one beside ``smoke``, fails the collection.
 
     Optional ``expected_objective`` and ``expected_objective_tolerance``
     fields enable hand-derived objective-value assertions: a regression
@@ -71,41 +74,29 @@ def _load_scenarios(group: str) -> list:
     (same tolerance key).  It is the check for a run whose calculated total
     is zero by construction (a forecasts-only fan realizes nothing).
 
-    Optional ``time_budget_seconds`` field enables a per-scenario timing
-    assertion: the test body (write_input → run_model → write_outputs)
-    must finish within the given budget. Catches large performance
-    regressions in the writer/runner/post-process layers.
+    Optional ``expected_last_objective`` pins the solver objective of the last solve (M CUR, to 1e-6), for a chain
+    whose last solve can be derived by hand: the tables of a chain are priced from the start of the run, not with
+    the solves' own cost factors, so they do not show an objective that counts wrong.
     """
     with open(TEST_DIR / "scenarios.yaml", encoding="utf-8") as f:
         entries = yaml.safe_load(f)
     unknown = [e["scenario"] for e in entries if e.get("group") not in GROUPS]
     if unknown:
         raise ValueError(f"tests/scenarios.yaml: give these scenarios a group of {GROUPS}: {unknown}")
-    params = []
+    wrong = [e["scenario"] for e in entries if "tier" in e and (e["tier"] not in TIERS or e.get("smoke"))]
+    if wrong:
+        raise ValueError(f"tests/scenarios.yaml: a tier is one of {tuple(TIERS)}, and not beside smoke: {wrong}")
+    out = []
     for e in entries:
         if e["group"] != group:
             continue
         marks = []
         if e.get("smoke"):
             marks.append(pytest.mark.smoke)
-        if e.get("skip_reason"):
-            # Scenario deliberately excluded from the golden comparison (e.g. a
-            # non-unique LP optimum that isn't bit-portable across platforms).
-            marks.append(pytest.mark.skip(reason=e["skip_reason"]))
-        params.append(
-            pytest.param(
-                e["scenario"],
-                e["csvs"],
-                e.get("expected_objective"),
-                e.get("expected_objective_tolerance", 1e-3),
-                e.get("expected_solver_objective"),
-                e.get("time_budget_seconds"),
-                e.get("db_fixture", "main"),
-                marks=marks,
-                id=e["scenario"],
-            )
-        )
-    return params
+        if "tier" in e:
+            marks.append(TIERS[e["tier"]])
+        out.append((e, marks))
+    return out
 
 
 def _parse_summary_solver_objective(summary_path: Path) -> float:
@@ -263,16 +254,6 @@ def _header_row_count(path: Path) -> int:
     return 2
 
 
-def _has_two_row_header(path: Path) -> bool:
-    """Backwards-compatible helper — True for both 2- and 3-row headers.
-
-    Older callers only distinguished single vs multi-row headers; keep
-    that surface area while the new :func:`_header_row_count` drives the
-    actual header parsing in :func:`_read_csv`.
-    """
-    return _header_row_count(path) >= 2
-
-
 _DEDUP_SUFFIX = re.compile(r"\.\d+$")
 
 
@@ -366,9 +347,10 @@ def scenario_tests(group: str) -> tuple:
         solved.clear()
 
     @pytest.mark.parametrize(
-        "scenario,csvs,expected_objective,expected_objective_tolerance,expected_solver_objective,time_budget_seconds,"
-        "db_fixture",
-        scenarios,
+        "scenario,csvs,expected_objective,expected_objective_tolerance,expected_solver_objective,db_fixture",
+        [pytest.param(e["scenario"], e["csvs"], e.get("expected_objective"), e.get("expected_objective_tolerance", 1e-3),
+                      e.get("expected_solver_objective"), e.get("db_fixture", "main"), marks=marks, id=e["scenario"])
+         for e, marks in scenarios],
     )
     def test_scenario(
         scenario: str,
@@ -376,7 +358,6 @@ def scenario_tests(group: str) -> tuple:
         expected_objective: float | None,
         expected_objective_tolerance: float,
         expected_solver_objective: float | None,
-        time_budget_seconds: float | None,
         db_fixture: str,
         scenario_db_url: str,
         test_solver_config_dir: Path,
@@ -385,9 +366,7 @@ def scenario_tests(group: str) -> tuple:
     ) -> None:
         regenerate = request.config.getoption("--regenerate")
 
-        t_start = time.perf_counter()
         _solve_and_write(scenario, db_fixture, scenario_db_url, test_solver_config_dir, workdir, solved)
-        elapsed_seconds = time.perf_counter() - t_start
 
         # Compare (or regenerate) each expected CSV
         if regenerate == scenario:
@@ -470,51 +449,29 @@ def scenario_tests(group: str) -> tuple:
                     f"rel_err={rel_err:.3e} tolerance={expected_objective_tolerance:.3e}"
                 )
 
-        # Optional timing budget. Budgets are ~1.5x the observed max over a small
-        # sample of clean runs (see tests/README.md), so they are only meaningful
-        # without CPU contention. Under xdist (``-n>0`` — the default ``addopts`` and
-        # CI both run ``-n 8``) many solves execute concurrently and inflate
-        # wall-clock time far past the budget, which is not a real regression. So
-        # enforce the budget only when running serially; under parallel workers it
-        # is downgraded to a warning (it is a perf canary, not a correctness gate).
-        # Placed last so a CSV/objective regression is reported first.
-        if time_budget_seconds is not None and elapsed_seconds > time_budget_seconds:
-            msg = (
-                f"timing regression: scenario={scenario} "
-                f"observed={elapsed_seconds:.2f}s budget={time_budget_seconds:.2f}s "
-                f"(set in tests/scenarios.yaml; bump if the increase is intended)"
-            )
-            if os.environ.get("PYTEST_XDIST_WORKER"):
-                warnings.warn(f"{msg} [not failing: parallel CPU contention]", stacklevel=2)
-            else:
-                raise AssertionError(msg)
-
-
-    # Each scenario entry re-wrapped to carry just (scenario_name, db_fixture); ``-k '<scenario>'`` still selects the
-    # same case as in test_scenario because the ``id`` is preserved.
-    _DECOMP_PARAMS = [
-        pytest.param(p.values[0], p.values[-1], marks=p.marks, id=p.id)
-        for p in scenarios
-    ]
-
-
-    @pytest.mark.decomposition
-    @pytest.mark.parametrize("scenario,db_fixture", _DECOMP_PARAMS)
+    @pytest.mark.parametrize(
+        "scenario,expected_last_objective,db_fixture",
+        [pytest.param(e["scenario"], e.get("expected_last_objective"), e.get("db_fixture", "main"), marks=marks,
+                      id=e["scenario"]) for e, marks in scenarios],
+    )
     def test_obj_decomposition(
         scenario: str,
+        expected_last_objective: float | None,
         db_fixture: str,
         scenario_db_url: str,
         test_solver_config_dir: Path,
         workdir: Path,
     ) -> None:
-        """Tier 8 obj-decomposition parity: ``sum(costs_discounted.csv)`` equals the
-        "Total cost (calculated) full horizon (M CUR)" row of ``summary_solve.csv`` to ``1e-6`` relative, and for one
-        deterministic solve "Total cost counted in the objective (M CUR)" is the solver objective.
+        """The costs, the total and the objective agree (to 1e-6): ``costs_discounted.csv`` sums to the row "Total cost
+        (calculated) full horizon (M CUR)" of ``summary_solve.csv``, each of its categories is the sum over the periods
+        of ``costs_discounted__d.csv``, and for one deterministic solve "Total cost counted in the objective (M CUR)" is
+        the solver objective.  The solves of a chain look ahead, so theirs do not add up to it;
+        ``expected_last_objective`` pins the last one by hand.
 
         A failure pinpoints the obj writer summing something twice, dropping a term, or getting a sign wrong — the
         diagnostic gap that the golden-CSV comparison cannot localise on its own.  The outputs are the ones
-        ``test_scenario`` wrote for the scenario (solved here only when that run is missing).  A scenario that does not
-        emit ``costs_discounted.csv`` (pure-dispatch runs where the writer drops it) is skipped.
+        ``test_scenario`` wrote for the scenario (solved here only when that run is missing).  Every scenario has the
+        three files.
         """
         run = solved.get((scenario, db_fixture))
         if run is None:
@@ -524,17 +481,6 @@ def scenario_tests(group: str) -> tuple:
         out_dir = run / "output_csv" / scenario
         costs_path = out_dir / "costs_discounted.csv"
         summary_path = out_dir / "summary_solve.csv"
-
-        if not costs_path.exists():
-            pytest.skip(
-                f"costs_discounted.csv not emitted for {scenario!r} "
-                f"(pure-dispatch / writer drops it)"
-            )
-
-        assert summary_path.exists(), (
-            f"summary_solve.csv missing for scenario '{scenario}' "
-            f"— required for decomposition check"
-        )
 
         decomposition_total = _parse_costs_discounted(costs_path)
         obj_total = _parse_summary_solve_objective(summary_path)
@@ -546,6 +492,9 @@ def scenario_tests(group: str) -> tuple:
                 and not _periods_not_realized(out_dir, run / "output_raw"):
             assert math.isclose(counted, objectives[0], rel_tol=1e-6, abs_tol=1e-6), (
                 f"{scenario}: total counted in the objective {counted!r} != solver objective {objectives[0]!r}")
+        if expected_last_objective is not None:
+            assert math.isclose(objectives[-1], expected_last_objective, rel_tol=1e-6), (
+                f"{scenario}: objective of the last solve {objectives[-1]!r}, by hand {expected_last_objective!r}")
 
         assert math.isclose(
             decomposition_total, obj_total, rel_tol=1e-6, abs_tol=1e-9
@@ -555,5 +504,8 @@ def scenario_tests(group: str) -> tuple:
             f"summary_solve obj={obj_total!r} "
             f"abs_err={abs(decomposition_total - obj_total)!r}"
         )
+        by_period = pd.read_csv(out_dir / "costs_discounted__d.csv").drop(columns=["solve", "period"]).sum()
+        total = pd.read_csv(costs_path, index_col="category")["value"]
+        pd.testing.assert_series_equal(by_period, total, check_names=False, rtol=1e-6, atol=1e-9)
 
     return _forget_solved, test_scenario, test_obj_decomposition

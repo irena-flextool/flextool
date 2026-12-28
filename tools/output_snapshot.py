@@ -84,9 +84,10 @@ def _fixture_by_name(name: str) -> Fixture:
 # ---------------------------------------------------------------------------
 
 def _run_cli_like(db_url: str, scenario: str, work: Path, solver_cfg: Path, *,
-                  csv_dump: bool = False):
+                  csv_dump: bool = False, output_options: dict | None = None):
     """Run one fixture the way the CLI does: the cascade, then ``write_outputs`` with the CLI's
-    call shape (``cmd_run_flextool.py`` l.966-985).  Returns the last :class:`OrchestrationStep`."""
+    call shape (``cmd_run_flextool.py`` l.966-985), parquets only unless *output_options* (more ``write_outputs``
+    arguments) say otherwise.  Returns the last :class:`OrchestrationStep`."""
     from flextool.engine import run_chain_from_db
     from flextool.process_outputs.write_outputs import write_outputs
 
@@ -108,12 +109,12 @@ def _run_cli_like(db_url: str, scenario: str, work: Path, solver_cfg: Path, *,
         output_location=str(work / "out"),
         subdir=scenario,
         output_config_path=str(OUTPUT_CONFIG),
-        write_methods=["parquet"],
         raw_output_dir=str(work / "output_raw"),
         flex_data=last.flex_data,
         solution=last.solution,
         solve_name=last.solve_name,
         flex_data_provider=last.flex_data_provider,
+        **{"write_methods": ["parquet"], **(output_options or {})},
     )
     return last
 

@@ -60,11 +60,15 @@ from flextool.update_flextool import db_migration as m
 from flextool.update_flextool.db_migration import common, v57_v69, v78, v79 as dm_v79, v80, v81, v82, v83
 from flextool.update_flextool.db_migration import migrate_database
 
-from tests.db_utils import as_v85_writes, before_v87_text, names_before_v85
+from tests.db_utils import as_v85_writes, before_v87_text, name_before_v90, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import import_sections
+
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
 
 
 PREFIX = m.BEHAVIOUR_CHANGE_MARKER_PREFIX
@@ -167,7 +171,8 @@ def _shipped() -> dict:
     out = {}
     before_v85 = names_before_v85()
     for r in schema["parameter_definitions"]:
-        key = before_v85.get((r[0], r[1]), (r[0], r[1]))
+        key = name_before_v90((r[0], r[1]))
+        key = before_v85.get(key, key)
         text, suffix = v83_back.get(key, before_v87_text((r[0], r[1]), r[4])), later.get(key)
         key = old_names.get(key, key)
         if key in v81_back:

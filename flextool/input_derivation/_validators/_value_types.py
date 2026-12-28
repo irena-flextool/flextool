@@ -15,17 +15,22 @@ _INDEXED_TYPES = frozenset(("time_series", "array", "time_pattern"))
 
 _HEADER = "Values of a type the parameter does not take:\n  "
 
+#: The price ladders: an empty map inside one (a period, a tier, a quantity) gives nothing there, as an empty ladder
+#: gives no ladder, so it does not count as a branch with fewer levels.
+_LADDERS = frozenset((("commodity", "price_ladder_annual"), ("commodity", "price_ladder_cumulative")))
+
 #: The data of an empty map in its database JSON (a list or, in the older form, an object).
 _RAW_EMPTY_DATA = re.compile(rb'"data"\s*:\s*(?:\[\s*\]|\{\s*\})')
 
 
-def _map_depths(raw: bytes) -> set[int]:
+def _map_depths(raw: bytes, empty_branches: bool = True) -> set[int]:
     """The depths of the leaves of a map value's database JSON, as spinedb-api's ``map_dimensions`` counts them:
     the map itself is depth 1, a nested map one level more, a time series or array inside a map one level more.
     An empty map has no leaves (the empty set: it fits any map rank; the Excel import writes one to cancel a lower
     alternative's value).  A map without a nested typed value (no ``"type"`` in its JSON: a quoted key or text
     cannot hold that sequence unescaped) is depth 1, or empty, without being decoded; a nested one is decoded as
-    JSON and walked (no value objects)."""
+    JSON and walked (no value objects).  An empty map inside a map counts as a leaf unless *empty_branches* is
+    False."""
     if b'"type"' not in raw:
         return set() if _RAW_EMPTY_DATA.search(raw) else {1}
     depths: set[int] = set()
@@ -39,7 +44,7 @@ def _map_depths(raw: bytes) -> set[int]:
             elements = [e[1] if isinstance(e, list) and len(e) == 2 else e for e in data]
         else:
             elements = []
-        if not elements:
+        if not elements and empty_branches:
             depths.add(depth)
         for element in elements:
             kind = element.get("type") if isinstance(element, dict) else None
@@ -112,7 +117,7 @@ def validate_value_types(db) -> None:
     from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 
     types = shipped_schema().value_types
-    depth_seen: dict[bytes, set[int]] = {}
+    depth_seen: dict[tuple[bytes, bool], set[int]] = {}
     errors: list[str] = []
     for pv in db.find_parameter_values():
         kind = pv["type"]
@@ -127,9 +132,10 @@ def validate_value_types(db) -> None:
             raw = pv["value"]
             if isinstance(raw, str):
                 raw = raw.encode()
-            depths = depth_seen.get(raw)
+            key = (raw, (cls, par) not in _LADDERS)
+            depths = depth_seen.get(key)
             if depths is None:
-                depths = depth_seen[raw] = _map_depths(raw)
+                depths = depth_seen[key] = _map_depths(*key)
             if _holds_time_series(raw):
                 entity = ", ".join(str(b) for b in pv["entity_byname"])
                 errors.append(f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}'): "

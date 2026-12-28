@@ -1,7 +1,6 @@
-"""Stage-2: polar_high ``base`` model on real flextool-generated data
-(the ``scenario_run`` cascade, rebuilt through ``load_scenario``) — parity vs flextool's recorded
-``v_obj``, plus parameter perturbations validated against a closed-form
-re-evaluation."""
+"""The scenario ``base`` (a node with only its shortfall and surplus): the objective of the LP, rebuilt from the run's
+provider, equals a closed form when the penalties or the demand are scaled.  The objective of the run itself is in
+``test_obj_decomposition[base]``."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -53,28 +52,8 @@ def _solve(data) -> "Solution":
 
 
 @pytest.fixture(scope="module")
-def run(scenario_run):
-    return scenario_run(SCENARIO)
-
-
-@pytest.fixture(scope="module")
-def work(run):
-    return run.work_folder
-
-
-@pytest.fixture(scope="module")
-def base_data(run):
-    return load_scenario(run)
-
-
-def test_base_parity(base_data, work):
-    """polar_high's obj must match flextool's recorded v_obj within 1e-6 rel."""
-    sol = _solve(base_data)
-    flextool_obj = pl.read_parquet(
-        work / "output_raw" / "v_obj__y2020_2day_dispatch.parquet"
-    )["objective"][0]
-    assert sol.optimal
-    assert abs(sol.obj - flextool_obj) / max(1.0, flextool_obj) < 1e-6
+def base_data(scenario_run):
+    return load_scenario(scenario_run(SCENARIO))
 
 
 @pytest.mark.parametrize("perturbation", [

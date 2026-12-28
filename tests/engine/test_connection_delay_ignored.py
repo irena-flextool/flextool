@@ -12,8 +12,8 @@ engine reads, the engine's delay distributions and ``process_delayed``),
 so the connection is modelled exactly as without a delay, and
 ``validate_connection_delay`` warns once per connection.
 
-Fixture: ``tests.json`` network chain (``init, west, coal, wind,
-network``) + an override alternative, built from JSON.
+Each case is a pair of lines from west to a node of its own with the same demand, one line with the ``delay``, one
+without, all in one solve of ``tests.json`` (``init, west, coal, wind``), built from JSON.
 """
 from __future__ import annotations
 
@@ -21,75 +21,64 @@ import polars as pl
 import pytest
 
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import b64, run, make_db, utf8
+from tests.engine._lp_rows import assert_same_part
+from tests.engine._unit_db import b64, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
-CHAIN = ["init", "west", "coal", "wind", "network"]
-CONN = "west_east"
+DELAY = b64(3.0)
+DELAY_MAP = b64({"index_type": "float", "rank": 1, "data": [[2.0, 0.5], [3.0, 0.5]], "index_name": "constraint", "type": "map"},
+                "map")
+#: ``{case: (transfer_method, delay, demand of each node in MW)}``
+CASES = {"regular": ("regular", DELAY, 60.0), "one_way": ("unidirectional", DELAY, 70.0),
+         "lossless": ("no_losses_no_variable_cost", DELAY, 80.0), "mapped": ("regular", DELAY_MAP, 90.0)}
 
 
-def _solve(tpf, alt: str, method: str, delay: list | None):
-    values = [["connection", CONN, "transfer_method", b64(method, "str")]]
-    if delay is not None:
-        values.append(["connection", CONN, "delay", delay])
-    url, scen = make_db(tpf, alt=alt, values=values, base_chain=CHAIN)
-    return list(run(tpf, url, scen).values())[-1]
-
-
-def _conn_frame(df: pl.DataFrame | None) -> pl.DataFrame:
-    if df is None:
-        return pl.DataFrame()
-    df = utf8(df)
-    return df.filter(pl.col("p") == CONN).sort(df.columns)
-
-
-def _flows(step) -> pl.DataFrame:
-    return (utf8(step.solution.value("v_flow"))
-            .filter(pl.col("p") == CONN)
-            .sort("source", "sink", "d", "t"))
-
-
-_MAP_3H = b64({"index_type": "float", "rank": 1,
-               "data": [[2.0, 0.5], [3.0, 0.5]],
-               "index_name": "constraint", "type": "map"}, "map")
-
-
-@pytest.mark.parametrize("method,delay", [
-    ("regular", b64(3.0, "float")),
-    ("unidirectional", b64(3.0, "float")),
-    ("no_losses_no_variable_cost", b64(3.0, "float")),
-    ("regular", _MAP_3H),
-], ids=["regular", "unidirectional", "no_losses_no_variable_cost",
-        "regular_map"])
-def test_connection_delay_is_ignored(tmp_path_factory,
-                                     method: str, delay: list) -> None:
-    """The delayed connection solves exactly like the undelayed one (same
-    objective, flows, arc classification) and is not in any delay set;
-    one warning names it."""
-    tag = f"{method}_{'map' if delay is _MAP_3H else 'c'}"
-    base = _solve(tmp_path_factory, f"cd_no_{tag}", method, None)
+@pytest.fixture(scope="module")
+def lines(tmp_path_factory):
+    """``(step, warnings)`` of the solve with the lines ``<case>_plain`` and ``<case>_delayed``."""
+    ents, vals = [], []
+    for case, (method, delay, mw) in CASES.items():
+        for name in (f"{case}_plain", f"{case}_delayed"):
+            line, node = f"line_{name}", f"node_{name}"
+            ents += [["node", node, None], ["connection", line, None], ["connection__node__node", [line, "west", node], None]]
+            vals += [["node", node, k, b64(v)] for k, v in (("node_type", "balance"), ("inflow", -mw), ("penalty_up", 9000.0),
+                                                            ("penalty_down", 9000.0))]
+            vals += [["connection", line, k, b64(v)] for k, v in (("transfer_method", method), ("existing", 200.0),
+                                                                  ("efficiency", 0.8))]
+        vals.append(["connection", f"line_{case}_delayed", "delay", delay])
+    url, scen = make_db(tmp_path_factory, alt="connection_delay", values=vals, base_chain=["init", "west", "coal", "wind"],
+                        entities=ents)
     with capture_coded() as got:
-        delayed = _solve(tmp_path_factory, f"cd_yes_{tag}", method, delay)
+        (step,) = run(tmp_path_factory, url, scen).values()
+    return step, got
 
-    assert delayed.solution.obj == pytest.approx(base.solution.obj, rel=1e-9)
-    fb, fd = _flows(base), _flows(delayed)
-    assert fd.height == fb.height > 0
-    assert fd.select("source", "sink", "d", "t").equals(
-        fb.select("source", "sink", "d", "t"))
-    assert fd["value"].to_list() == pytest.approx(
-        fb["value"].to_list(), rel=1e-9, abs=1e-9)
 
-    for field in ("process_source_sink_eff", "process_source_sink_noEff",
-                  "process_source_sink_2way_1var"):
-        assert _conn_frame(getattr(delayed.flex_data, field)).equals(
-            _conn_frame(getattr(base.flex_data, field))), field
-    for field in ("process_delayed", "process_delayed__duration",
-                  "process_source_delayed", "process_source_sink_delayed"):
-        assert _conn_frame(getattr(delayed.flex_data, field)).height == 0, \
-            field
-    pdw = delayed.flex_data.p_process_delay_weight
-    if pdw is not None:
-        assert _conn_frame(pdw.frame).height == 0
+@pytest.mark.parametrize("case", list(CASES))
+def test_connection_delay_is_ignored(lines, case) -> None:
+    """The line with the delay is the part of the LP of the line without, in the same arc sets, and in no delay set.  Every
+    hour it brings the demand of its own hour, with its losses."""
+    step, _ = lines
+    fd = step.flex_data
+    line = f"line_{case}_delayed"
+    assert_same_part(step, f"_{case}_plain", f"_{case}_delayed")
 
-    assert [n for call in got.calls if call.code == "W-0220" for n in call.names] == [CONN]
+    def arcs(field: str, name: str) -> list[tuple]:
+        frame = getattr(fd, field)
+        rows = [] if frame is None else utf8(frame).filter(pl.col("p") == name).rows()
+        return sorted(tuple(x.replace("_delayed", "_plain") for x in row) for row in rows)
+
+    for field in ("process_source_sink_eff", "process_source_sink_noEff", "process_source_sink_2way_1var"):
+        assert arcs(field, line) == arcs(field, f"line_{case}_plain"), field
+    for field in ("process_delayed", "process_delayed__duration", "process_source_delayed", "process_source_sink_delayed"):
+        assert not arcs(field, line), field
+    weight = fd.p_process_delay_weight
+    assert weight is None or utf8(weight.frame).filter(pl.col("p") == line).height == 0
+    flows = utf8(step.solution.value("v_flow")).filter((pl.col("p") == line) & (pl.col("source") == "west"))
+    assert flows.height == 48
+    assert flows["value"].to_list() == pytest.approx([CASES[case][2] / 200.0] * 48, rel=1e-9)     # units of 200 MW, at the sink
+
+
+def test_each_delay_is_named_once(lines) -> None:
+    _, got = lines
+    assert sorted(n for call in got.calls if call.code == "W-0220" for n in call.names) == sorted(f"line_{c}_delayed" for c in CASES)

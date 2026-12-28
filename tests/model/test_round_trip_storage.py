@@ -23,17 +23,11 @@ import math
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import RunCache, b64, b64_auto, time_map, utf8
+from tests.engine._unit_db import RunCache, b64, time_map, utf8
 
 STEPS = [f"t{i:04d}" for i in range(1, 73)]
 _RUNS = RunCache()
 ETA = 0.9
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
 
 
 # ── model builders ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -84,7 +78,7 @@ def _round_trip(**parameters):
     method = parameters.get("storage_method", "round_trip_combined_limit")
     raw = {"storage_method": method, "efficiency": ETA if method in ONE_WAY else ETA * ETA,
            "storage_start_end_method": "fix_start", "storage_state_start": 0.0, **parameters}
-    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items() if v is not None]
+    values = [["storage", "S", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items() if v is not None]
     return entities, values
 
 
@@ -94,7 +88,7 @@ def _twin(*, energy: float, flow: float, transfer: str = "regular", count: float
     ``link`` elec -> bat (bat -> elec when *swap*) with efficiency eta, ``virtual_unitsize`` *flow*."""
     from tests.db_utils import storage_rows
 
-    ents, vals = storage_rows("bat", unit_size_energy=energy, number_of_existing_storages=count, pack=b64_auto,
+    ents, vals = storage_rows("bat", unit_size_energy=energy, number_of_existing_storages=count, pack=b64,
                               described=True, storage_start_end_method="fix_start", **storage)
     ends = ["bat", "elec"] if swap else ["elec", "bat"]
     entities = [["node", "bat", None], *ents, ["connection", "link", None],
@@ -104,9 +98,9 @@ def _twin(*, energy: float, flow: float, transfer: str = "regular", count: float
     # The battery node has no slack unless *node* gives one (as the built-in storage's state node): penalty_method
     # off by default.
     node_raw = {"node_type": "balance", "penalty_method": "off", **(node or {})}
-    values = [*(["node", "bat", k, v if isinstance(v, list) else b64_auto(v)] for k, v in node_raw.items()),
+    values = [*(["node", "bat", k, v if isinstance(v, list) else b64(v)] for k, v in node_raw.items()),
               *vals,
-              *(["connection", "link", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items())]
+              *(["connection", "link", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items())]
     return entities, values
 
 
@@ -404,7 +398,7 @@ def test_r6_cost_table_equals_the_objective_term(tmp_path_factory, method) -> No
     values = _base(**R1_BASE)[1] + _round_trip(number_of_existing_storages=1.0, **R1_SIZES, other_operational_cost=2.0,
                                                other_operational_cost_method=method)[1]
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt=f"r6_{method}", values=values, base_chain=["init"],
-                                entities=entities)
+                                entities=entities, results=True)
     folder = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"r6_{method}_out"))
     table = read_lean_parquet(folder / "costs_dt_p.parquet")
     column = [c for c in table.columns if (c[-1] if isinstance(c, tuple) else c) == "other operational"]
@@ -653,7 +647,7 @@ def _multi_period(tmp_path_factory, alt: str, **params):
     entities = [["storage", "S", None], ["storage__node", ["S", "west"], None]]
     raw = {"storage_method": "round_trip_combined_limit", "unit_size_energy": 100.0, "unit_size_flow": 50.0,
            "invest_cost_energy": 1.0, "lifetime_method": "reinvest_choice", **params}
-    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+    values = [["storage", "S", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items()]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=_no_battery_invest(SINGLE),
                                   entities=entities)
     return list(steps.values())[-1]

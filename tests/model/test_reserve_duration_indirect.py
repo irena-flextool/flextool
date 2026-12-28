@@ -24,7 +24,7 @@ import polars as pl
 import pytest
 
 from tests.db_utils import storage_rows
-from tests.engine._unit_db import RunCache, b64, b64_auto, build, cstr_over, utf8
+from tests.engine._unit_db import RunCache, b64, build, cstr_over, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -42,21 +42,10 @@ ETA = 0.9
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _model(unit: str) -> tuple[list, list]:
     """Entities and values of the fuel store, the unit on it and the reserve (module docstring)."""
     st_ents, st_vals = storage_rows("fuel_store", unit_size_energy=1.0, number_of_existing_storages=20.0,
-                                    pack=b64_auto, described=True)
+                                    pack=b64, described=True)
     grp = ["rs", "up", "electricity"]
     link = ["rs", "up", unit, "west"]
     entities = [["node", "fuel_store", None], ["unit", unit, None], ["unit__inputNode", [unit, "fuel_store"], None],

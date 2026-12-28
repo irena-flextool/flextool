@@ -184,8 +184,19 @@ class VariantsMixin:
             return
         self._focus_col = col_idx
 
-        # Find which entry row was clicked (match y to tree bbox)
-        for iid, entry in self._tree_entry_map.items():
+        iid = self._variant_row_at(event.y)
+        if iid is not None:
+            # Select this entry in tree
+            self._plot_tree.selection_set(iid)
+            self._plot_tree.see(iid)
+            # Try to activate the focused cell
+            self._try_activate_focused()
+            self._redraw_variant_grid()
+
+    def _variant_row_at(self, y_px: int) -> str | None:
+        """The plot entry (tree iid) whose variant-grid row is at height *y_px*, or None (the grid's rows line up
+        with the visible tree rows)."""
+        for iid in self._tree_entry_map:
             try:
                 bbox = self._plot_tree.bbox(iid)
             except (tk.TclError, ValueError):
@@ -193,14 +204,9 @@ class VariantsMixin:
             if not bbox:
                 continue
             _, y, _, row_h = bbox
-            if y <= event.y < y + row_h:
-                # Select this entry in tree
-                self._plot_tree.selection_set(iid)
-                self._plot_tree.see(iid)
-                # Try to activate the focused cell
-                self._try_activate_focused()
-                self._redraw_variant_grid()
-                return
+            if y <= y_px < y + row_h:
+                return iid
+        return None
 
     def _find_nearest_available(self, available: set[str]) -> str:
         """Find nearest available variant letter to the active one.

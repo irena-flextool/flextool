@@ -1,6 +1,7 @@
 """Dispatch area plots: render and save stacked-area dispatch plots for nodeGroups and nodes."""
 
 import logging
+from collections.abc import Callable, Collection
 from typing import NamedTuple
 
 import pandas as pd
@@ -10,12 +11,14 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 import numpy as np
 
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.scenario_comparison.constants import DEFAULT_SPECIAL_COLORS
 from flextool.scenario_comparison.data_models import TimeSeriesResults, DispatchMappings
 from flextool.scenario_comparison.dispatch_data import (
     prepare_dispatch_data,
     prepare_node_dispatch_data,
 )
+from flextool.scenario_comparison.step_frames import insert_timeline_breaks
 from flextool.plot_outputs.format_helpers import unique_series_names
 from flextool.plot_outputs.plot_lines import draw_stacked_area, plot_line
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
@@ -219,7 +222,7 @@ def _build_dispatch_figure(
     colors: dict | None = None,
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
-    break_times: pd.MultiIndex | None = None,
+    break_times: Collection[tuple[str, str]] | None = None,
     area: tuple[float | None, float | None] | None = None,
 ) -> plt.Figure | None:
     """Build a dispatch stacked-area Figure and return it (without saving or closing).
@@ -227,8 +230,6 @@ def _build_dispatch_figure(
     Returns None if there's nothing to plot.  *area* (the plot area's ``(width, height)`` in inches on screen) fits
     the drawing area to it (:func:`step_plot_layout`).
     """
-    from flextool.plot_outputs.format_helpers import has_timeline_breaks, insert_timeline_breaks
-
     # Colors of the stacked columns ('Curtailed' is drawn as a line)
     plot_cols = [col for col in df_dispatch.columns if col != 'Curtailed']
     plot_colors = dispatch_column_colors(plot_cols, colors)
@@ -237,7 +238,7 @@ def _build_dispatch_figure(
     df_plot = df_dispatch.iloc[timeline[0]:timeline[1]]
 
     # Insert NaN rows at timeline breaks for visual gaps
-    if has_timeline_breaks(break_times):
+    if break_times:
         df_plot = insert_timeline_breaks(df_plot, break_times)
         if inflow_series is not None:
             inflow_series = insert_timeline_breaks(
@@ -271,7 +272,7 @@ def _build_dispatch_figure(
     # drawn there (pandas' stacked plot.area filled it with 0).  The x axis is
     # the row position; _set_step_ticks labels it with the steps.
     if has_area:
-        draw_stacked_area(ax, df_plot[plot_cols].reset_index(drop=True), plot_colors)
+        draw_stacked_area(ax, plot_cols, df_plot[plot_cols].to_numpy(dtype=float), plot_colors)
 
     # Use integer x-positions for line overlays so NaN gap rows create visible gaps
     # (matching the area chart's internal integer positioning)
@@ -284,7 +285,7 @@ def _build_dispatch_figure(
 
     # Plot demand line
     if has_demand:
-        if has_timeline_breaks(break_times):
+        if break_times:
             inflow_plot = inflow_series
         else:
             inflow_plot = inflow_series.iloc[timeline[0]:timeline[1]]
@@ -371,7 +372,7 @@ def plot_dispatch_area(
     colors: dict | None = None,
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
-    break_times: pd.MultiIndex | None = None,
+    break_times: Collection[tuple[str, str]] | None = None,
     write_plot_data: bool = False,
 ) -> None:
     """Create a stacked area dispatch plot with demand line.
@@ -403,6 +404,23 @@ def plot_dispatch_area(
     plt.close(fig)
 
 
+class _DispatchKind(NamedTuple):
+    """The dispatch plots of the nodeGroups, or of the nodes: the *names* plotted, how the data of one in a scenario are
+    prepared, and what is kept per (scenario, name) or per name."""
+
+    kind: str
+    names: list[str]
+    prepare: Callable[[str, str], tuple[pd.DataFrame | None, pd.Series | None]]
+    frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]]
+    #: Per (scenario, name): each plot scales to itself.
+    ylims: dict[tuple[str, str], tuple[float, float]]
+    #: Per name, over all scenarios, for one legend and stacking order.
+    columns: dict[str, list[str]]
+
+    def what(self, name: str, scenario: str) -> str:
+        return f"the dispatch plot of {self.kind} '{name}' in scenario '{scenario}'"
+
+
 def create_dispatch_plots(
     results: TimeSeriesResults,
     mappings: DispatchMappings,
@@ -410,11 +428,12 @@ def create_dispatch_plots(
     scenarios: list[str],
     write_xlsx: bool = False,
     plot_rows: list[int] | tuple[int, int] | None = None,
-    break_times: pd.MultiIndex | dict[str, pd.MultiIndex] | None = None,
+    break_times: Collection[tuple[str, str]] | dict[str, Collection[tuple[str, str]]] | None = None,
     debug: bool = False,
     settings_path: str | Path | None = None,
     write_plot_data: bool = False,
     unit_ctx: dict | None = None,
+    failures: ViewerFailures | None = None,
 ) -> None:
     """Create dispatch plots for all nodeGroups (and, in debug, all nodes), and their ramp envelope and ramp
     frequency plots (:func:`~flextool.scenario_comparison.ramp_plots.create_ramp_plots`).
@@ -441,8 +460,12 @@ def create_dispatch_plots(
     *break_times*: the ``(period, time)`` break steps, as ``{scenario: breaks}``
     (each scenario's own plot breaks where its own timeline does) or one set for
     all scenarios.
+
+    A plot that cannot be made does not stop the others: it is collected in *failures* under its scenario and
+    nodeGroup or node; without *failures* they are raised at the end.
     """
     plot_dir = Path(plot_dir)
+    collected = failures if failures is not None else ViewerFailures(f"the dispatch plots in {plot_dir}")
 
     # Dispatch colors + stacking order now come from the project's
     # ``plot_settings.yaml`` (``entities`` for per-entity flows, new
@@ -505,10 +528,6 @@ def create_dispatch_plots(
     # ~1000x larger) would force the smaller scenario onto the larger one's
     # axis and flatten it.  Columns stay keyed by group/node (unioned across
     # scenarios) so the legend / stacking order is consistent between plots.
-    ng_ylims: dict[tuple[str, str], tuple[float, float]] = {}
-    node_ylims: dict[tuple[str, str], tuple[float, float]] = {}
-    ng_columns: dict[str, list[str]] = {}
-    node_columns: dict[str, list[str]] = {}
     # No node curation: ``config['nodes']`` is no longer consumed.  Per-node
     # dispatch is a debug-only convenience covering ALL nodes that have
     # dispatch data (discovered from the results), and is skipped entirely
@@ -518,48 +537,28 @@ def create_dispatch_plots(
     )
     nodes = available_dispatch_nodes(results) if debug else []
 
+    def group_data(scenario: str, group: str) -> tuple[pd.DataFrame | None, pd.Series | None]:
+        return prepare_dispatch_data(results, mappings, scenario, group, config_order=config_order)
+
+    def node_data(scenario: str, node: str) -> tuple[pd.DataFrame | None, pd.Series | None]:
+        return prepare_node_dispatch_data(results, scenario, node)
+
+    kinds = [_DispatchKind("nodeGroup", node_groups, group_data, {}, {}, {}), _DispatchKind("node", nodes, node_data, {}, {}, {})]
+
     # Each (scenario, group) and (scenario, node) frame is built once: the y-limits and the column union below,
     # then the plots.
-    ng_frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]] = {}
-    node_frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]] = {}
     for scenario in scenarios:
-        for ng in node_groups:
-            df_dispatch, inflow = ng_frames[(scenario, ng)] = prepare_dispatch_data(
-                results, mappings, scenario, ng, config_order=config_order,
-            )
-            if df_dispatch is not None and not df_dispatch.empty:
-                ymin, ymax = _compute_ylim(df_dispatch, timeline, inflow)
-                # ylim: per (scenario, group) — each plot scales to itself.
-                ng_ylims[(scenario, ng)] = (ymin, ymax)
-                # columns: unioned per group for consistent legend/stacking.
-                if ng in ng_columns:
-                    for col in df_dispatch.columns:
-                        if col not in ng_columns[ng]:
-                            ng_columns[ng].append(col)
-                else:
-                    ng_columns[ng] = list(df_dispatch.columns)
-
-        for node in nodes:
-            df_node, inflow_node = node_frames[(scenario, node)] = prepare_node_dispatch_data(
-                results, scenario, node
-            )
-            if df_node is not None and not df_node.empty:
-                ymin, ymax = _compute_ylim(df_node, timeline, inflow_node)
-                node_ylims[(scenario, node)] = (ymin, ymax)
-                if node in node_columns:
-                    for col in df_node.columns:
-                        if col not in node_columns[node]:
-                            node_columns[node].append(col)
-                else:
-                    node_columns[node] = list(df_node.columns)
-
-    # Add small margin to y-axis limits
-    for key, (ymin, ymax) in ng_ylims.items():
-        margin = (ymax - ymin) * 0.05
-        ng_ylims[key] = (ymin - margin, ymax + margin)
-    for key, (ymin, ymax) in node_ylims.items():
-        margin = (ymax - ymin) * 0.05
-        node_ylims[key] = (ymin - margin, ymax + margin)
+        for kind in kinds:
+            for name in kind.names:
+                with collected.item(kind.what(name, scenario)):
+                    df, inflow = kind.prepare(scenario, name)
+                    if df is not None and not df.empty:
+                        ymin, ymax = _compute_ylim(df, timeline, inflow)
+                        margin = (ymax - ymin) * 0.05
+                        kind.ylims[(scenario, name)] = (ymin - margin, ymax + margin)
+                        columns = kind.columns.setdefault(name, [])
+                        columns += [col for col in df.columns if col not in columns]
+                    kind.frames[(scenario, name)] = df, inflow
 
     # Resolve per-column colors now that the union of dispatch columns
     # (nodeGroup + node, base + split parts) is known.  Special tokens map to
@@ -568,7 +567,7 @@ def create_dispatch_plots(
     # takes a palette color in ``dispatch_column_colors`` when the plot is drawn.
     union_columns: list[str] = []
     seen_cols: set[str] = set()
-    for col_list in list(ng_columns.values()) + list(node_columns.values()):
+    for col_list in [columns for kind in kinds for columns in kind.columns.values()]:
         for col in col_list:
             scol = str(col)
             if scol not in seen_cols:
@@ -583,111 +582,63 @@ def create_dispatch_plots(
             break_times.get(scenario) if isinstance(break_times, dict) else break_times
         )
 
-        # Plot nodeGroup dispatches
-        for ng in node_groups:
-            df_dispatch, inflow = ng_frames[(scenario, ng)]
-
-            has_dispatch = df_dispatch is not None and not df_dispatch.empty
-            has_demand = inflow is not None and not inflow.empty
-            if has_dispatch or has_demand:
-                if df_dispatch is None or df_dispatch.empty:
-                    # Create a minimal DataFrame so plot_dispatch_area can
-                    # draw the demand line even when there are no supply flows.
-                    idx = inflow.index if has_demand else pd.RangeIndex(1)
-                    df_dispatch = pd.DataFrame(index=idx)
-                # Ensure consistent columns across scenarios for same nodeGroup.
-                # Build the missing columns in one DataFrame and concat once;
-                # the per-column ``df_dispatch[col] = 0.0`` loop triggered a
-                # pandas PerformanceWarning about frame fragmentation when
-                # ng_columns[ng] had many entries.
-                if ng in ng_columns:
-                    missing = [
-                        c for c in ng_columns[ng]
-                        if c not in df_dispatch.columns
-                    ]
-                    if missing:
-                        zeros = pd.DataFrame(
-                            0.0, index=df_dispatch.index, columns=missing,
-                        )
-                        df_dispatch = pd.concat(
-                            [df_dispatch, zeros], axis=1,
-                        )
-                    df_dispatch = df_dispatch[ng_columns[ng]]
-                output_path = plot_dir / safe_file_component(f"dispatch_nodeGroup_{ng}_{scenario}.png")
-                plot_dispatch_area(
-                    df_dispatch, inflow, output_path,
-                    title=f"{ng} - {scenario}",
-                    ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), group=ng),
-                    colors=colors,
-                    timeline=timeline,
-                    ylim=ng_ylims.get((scenario, ng)),
-                    break_times=scenario_breaks,
-                    write_plot_data=write_plot_data,
-                )
-
-                if write_xlsx:
-                    excel_data[f"{ng}_{scenario}"] = df_dispatch
-            else:
-                print(f"  No dispatch data for nodeGroup {ng}")
-
-        # Plot individual node dispatches
-        for node in nodes:
-            df_node, inflow_node = node_frames[(scenario, node)]
-            has_node_dispatch = df_node is not None and not df_node.empty
-            has_node_demand = inflow_node is not None and not inflow_node.empty
-            if has_node_dispatch or has_node_demand:
-                if df_node is None or df_node.empty:
-                    idx = inflow_node.index if has_node_demand else pd.RangeIndex(1)
-                    df_node = pd.DataFrame(index=idx)
-                # Ensure consistent columns across scenarios for same node.
-                # Same fragmentation fix as the nodeGroup branch above —
-                # build missing zero-columns in one DataFrame + concat once
-                # instead of per-column ``df_node[col] = 0.0`` assignment.
-                if node in node_columns:
-                    missing = [
-                        c for c in node_columns[node]
-                        if c not in df_node.columns
-                    ]
-                    if missing:
-                        zeros = pd.DataFrame(
-                            0.0, index=df_node.index, columns=missing,
-                        )
-                        df_node = pd.concat([df_node, zeros], axis=1)
-                    df_node = df_node[node_columns[node]]
-                output_path = plot_dir / safe_file_component(f"dispatch_node_{node}_{scenario}.png")
-                plot_dispatch_area(
-                    df_node, inflow_node, output_path,
-                    title=f"{node} - {scenario}",
-                    ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), node=node),
-                    colors=colors,
-                    timeline=timeline,
-                    ylim=node_ylims.get((scenario, node)),
-                    break_times=scenario_breaks,
-                    write_plot_data=write_plot_data,
-                )
-                if write_xlsx:
-                    excel_data[f"node_{node}_{scenario}"] = df_node
-            else:
-                print(f"  No dispatch data for node {node}")
+        for kind in kinds:
+            for name in kind.names:
+                if (scenario, name) not in kind.frames:
+                    continue            # its data could not be made (collected above)
+                df, inflow = kind.frames[(scenario, name)]
+                has_demand = inflow is not None and not inflow.empty
+                if (df is None or df.empty) and not has_demand:
+                    print(f"  No dispatch data for {kind.kind} {name}")
+                    continue
+                with collected.item(kind.what(name, scenario)):
+                    if df is None or df.empty:
+                        # Create a minimal DataFrame so plot_dispatch_area can
+                        # draw the demand line even when there are no supply flows.
+                        df = pd.DataFrame(index=inflow.index)
+                    # The same columns for all scenarios of a nodeGroup or node (in one step: single inserts
+                    # fragment the frame).
+                    if name in kind.columns:
+                        missing = [c for c in kind.columns[name] if c not in df.columns]
+                        if missing:
+                            df = pd.concat([df, pd.DataFrame(0.0, index=df.index, columns=missing)], axis=1)
+                        df = df[kind.columns[name]]
+                    if write_xlsx:
+                        excel_data[f"{name}_{scenario}" if kind.kind == "nodeGroup" else f"node_{name}_{scenario}"] = df
+                    plot_dispatch_area(
+                        df, inflow, plot_dir / safe_file_component(f"dispatch_{kind.kind}_{name}_{scenario}.png"),
+                        title=f"{name} - {scenario}",
+                        ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario),
+                                               **{"group" if kind.kind == "nodeGroup" else "node": name}),
+                        colors=colors,
+                        timeline=timeline,
+                        ylim=kind.ylims.get((scenario, name)),
+                        break_times=scenario_breaks,
+                        write_plot_data=write_plot_data,
+                    )
 
     # Ramp envelope and ramp frequency plots of the same nodeGroups (and, in debug, nodes).
     from flextool.scenario_comparison.ramp_plots import create_ramp_plots
 
-    create_ramp_plots(
-        results, plot_dir, scenarios, groups=node_groups, nodes=nodes,
-        plot_rows=plot_rows, break_times=break_times, template=template,
-        write_plot_data=write_plot_data, unit_ctx=unit_ctx,
-    )
+    with collected.item("the ramp plots"):          # those of single plots are collected one by one inside
+        create_ramp_plots(
+            results, plot_dir, scenarios, groups=node_groups, nodes=nodes,
+            plot_rows=plot_rows, break_times=break_times, template=template,
+            write_plot_data=write_plot_data, unit_ctx=unit_ctx, failures=collected,
+        )
 
     # Write Excel file
     if write_xlsx and excel_data:
-        excel_path = plot_dir / "dispatch_data.xlsx"
-        used_sheet_names: set[str] = set()
-        # Strings as text: a name starting with '=' is not made a formula (XLSX_TEXT_OPTIONS).
-        with pd.ExcelWriter(excel_path, engine='xlsxwriter', engine_kwargs=XLSX_TEXT_OPTIONS) as writer:
-            for name, df in excel_data.items():
-                # At most 31 characters and distinct without regard to case (two long node names could collide).
-                sheet_name = excel_sheet_name(name, used_sheet_names)
-                # merge_cells=False: every row shows its period
-                df.to_excel(writer, sheet_name=sheet_name, merge_cells=False)
-        print(f"Wrote dispatch data to {excel_path}")
+        with collected.item("the workbook of the dispatch data (dispatch_data.xlsx)"):
+            excel_path = plot_dir / "dispatch_data.xlsx"
+            used_sheet_names: set[str] = set()
+            # Strings as text: a name starting with '=' is not made a formula (XLSX_TEXT_OPTIONS).
+            with pd.ExcelWriter(excel_path, engine='xlsxwriter', engine_kwargs=XLSX_TEXT_OPTIONS) as writer:
+                for name, df in excel_data.items():
+                    # At most 31 characters and distinct without regard to case (two long node names could collide).
+                    sheet_name = excel_sheet_name(name, used_sheet_names)
+                    # merge_cells=False: every row shows its period
+                    df.to_excel(writer, sheet_name=sheet_name, merge_cells=False)
+            print(f"Wrote dispatch data to {excel_path}")
+    if failures is None:
+        collected.raise_collected()

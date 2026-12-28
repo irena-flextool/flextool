@@ -30,9 +30,8 @@ test fails if any value in the selected CSVs drifts.
   module, so the CI shards and xdist workers can spread the solves)
 - **Manifest:** `tests/scenarios.yaml` (87 scenarios as of this writing)
 - **Goldens:** `tests/expected/<scenario>/`
-- **Source DB:** `tests/fixtures/tests.json` → `tests.sqlite` via
-  `tests/db_utils.py:json_to_db` (rebuilt fresh per session by the
-  `test_db_url` fixture in `conftest.py`)
+- **Source DB:** `tests/fixtures/tests.json` → `tests.sqlite` (built fresh per
+  session by the `fixture_db` fixture in `conftest.py`)
 - **Solver:** HiGHS, with `tests/highs.opt` in place of the shipped
   `flextool/solver_config/highs.opt.template` (a workspace's `solver_config/highs.opt`)
   for tighter tolerances and `threads=1` (deterministic)
@@ -84,33 +83,24 @@ done
    `python tests/db_utils.py export tests/tests.sqlite tests/fixtures/tests.json`
 3. Add an entry to `tests/scenarios.yaml` (its `group` and 2-3 CSVs from
    `flextool/schemas/default_plots.yaml` that exercise the feature).
+   The scenario needs one optimum (`docs/dev/testing.md` "Golden objectives
+   & scenario goldens").
 4. Generate goldens: `pytest tests/test_scenarios_*.py --regenerate my_new_scenario`
 5. Inspect `tests/expected/my_new_scenario/` and commit `tests.json`
    and the new goldens together.
 
 ### Optional scenario-entry fields
 
-A scenario entry in `tests/scenarios.yaml` can carry up to three
-optional fields beyond the required `scenario` and `csvs`:
+A scenario entry in `tests/scenarios.yaml` can carry optional fields
+beyond the required `scenario`, `group` and `csvs`:
 
 | Field | Default | Purpose |
 |---|---|---|
 | `smoke: true` | (absent) | Includes the scenario in `pytest -m smoke` — the per-commit fast gate. About 5 short scenarios are marked. |
+| `tier: nightly` or `tier: release_only` | (absent: every pull request) | Runs the scenario at night only, or by hand before a minor release (`pytest -m release_only`; to regenerate its goldens add the same `-m`). Only for a long scenario whose behaviour a smaller test holds on the pull request; name that test above the entry. Not beside `smoke`. |
 | `expected_objective: <number>` | (no check) | Hand-derived total system cost (in M CUR) read from `summary_solve.csv`. About 10 scenarios where the optimum is easy to verify. Comment the derivation above the field so future edits can re-check. |
 | `expected_objective_tolerance: <relative>` | `1.0e-3` | Relative tolerance for the objective check. Use `1.0e-5` for slack-only or fully-deterministic dispatch; relax for scenarios where penalty variables make the objective sensitive to small slack shifts. |
-| `time_budget_seconds: <wall>` | (no check) | Asserts that the wrapped block (the input derivation + `run_model` + `write_outputs`) completes within this wall-clock budget. Set to `~1.5 ×` the observed maximum on a representative machine, rounded up to 0.5 s. About 60 scenarios have budgets; the long multi-roll / nested ones are skipped because their wall-clock variance defeats the assertion. |
-
-A failing timing assertion looks like:
-
-```
-AssertionError: timing regression: scenario=coal observed=6.34s budget=4.00s
-(set in tests/scenarios.yaml; bump if the increase is intended)
-```
-
-Bump the budget when the regression is intentional (e.g. you knowingly
-added preprocessing work). If you don't recognise the cause, treat it
-as a real regression — the budgets are set with 50 % slack so they
-shouldn't trip on noise.
+| `expected_last_objective: <number>` | (no check) | Hand-derived solver objective of the last solve of a chain (M CUR, to 1e-6), checked in `test_obj_decomposition`. The tables of a chain do not show an objective that counts wrong. Comment the derivation above the field. |
 
 ### DB fixture maintenance
 
@@ -214,7 +204,7 @@ doesn't fit cleanly into the Layer-1 manifest. One file per feature:
 |------|------|
 | `test_lh2_three_region.py` | flex-temporal stack on the 3-region LH2 fixture (hourly + daily blocks coexist) |
 | `test_commodity_ladder_smoke.py` | commodity-ladder mechanism (price tiers, indirect conversion) — single-solve |
-| `test_commodity_ladder_rolling.py` | commodity ladder under rolling-horizon orchestration |
+| `test_commodity_ladder_rolling.py` | the rolls of a rolling solve share a price ladder's quantity |
 | `test_cost_aggregation_semantics.py` | post-process cost aggregations match the LP objective |
 | `test_years_represented.py` | inflation-factor scaling (years_represented) — kept for `solve_data/p_years_represented.csv` row-pattern assertions; the cost-scaling part was promoted to Layer-1 scenarios `years_represented_half` + `years_represented_2_5` |
 | `test_xlsx_workflow.py` | full xlsx → DB → solve pipeline (slow, multi-minute) |
@@ -268,14 +258,14 @@ Roughly grouped:
   `test_timeset_weights.py`, `test_bind_intraperiod_blocks.py`,
   `test_dc_power_flow.py`, `test_unidirectional_connection.py`,
   `test_mod_varcost_node_as_process.py`,
-  `test_representative_periods.py` (some `@pytest.mark.slow`),
+  `test_representative_periods.py`,
   `test_gui_startup.py` (GUI-only smoke)
 
 ### Running
 
 ```bash
-# Layer 4 = everything not slow and not solver-dependent
-pytest -m "not slow and not solver"
+# Layer 4 = everything not solver-dependent
+pytest -m "not solver"
 ```
 
 ---
@@ -329,7 +319,7 @@ pytest tests/test_lh2_three_region.py tests/test_xlsx_workflow.py \
        tests/test_commodity_ladder_smoke.py
 
 # Layer 4 (fast — the smoke gate)
-pytest -m "not slow and not solver"
+pytest -m "not solver"
 ```
 
 Layer 1 is unmarked (the scenario sweep is fast individually but slow

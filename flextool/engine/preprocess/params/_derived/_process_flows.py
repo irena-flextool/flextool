@@ -555,9 +555,9 @@ def apply_derived_b(
             source, pss_frame, active_solve, workdir,
             ctx=ctx, provider=provider)
 
-    # ─── §3.3.3b p_arc_max_cap_coef (per-arc capacity_max_coeff) ───────
+    # ─── §3.3.3b p_arc_max_cap_coef (per-arc max_share_of_capacity) ───────
     # ``p_flow_upper_existing`` is existing_count only and drops the
-    # per-arc ``capacity_max_coeff`` that the .mod's maxToSink /
+    # per-arc ``max_share_of_capacity`` that the .mod's maxToSink /
     # maxFromSource apply.  Carry the factor here so the model/core/ maxFlow
     # consumer can fold it onto every arc bound by the existing-only RHS
     # (direct arcs + indirect output arcs; indirect input arcs carry it

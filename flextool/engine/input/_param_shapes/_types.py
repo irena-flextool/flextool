@@ -84,12 +84,11 @@ class Shape(Enum):
       constrained by a ``parameter_value_list``.  Used by the
       ``{node, unit, connection}.invest_method`` family.
     * ``MAP_TIER_FACET`` — depth-2 Map ``Map(tier -> {price, quantity})``
-      via :data:`LeafKind.FACET_PRICE_QUANTITY`.  Used by
-      ``commodity.price_ladder_cumulative`` and the depth-2 variant of
-      ``commodity.price_ladder_annual``.
+      via :data:`LeafKind.FACET_PRICE_QUANTITY`: the depth-2 variant of
+      ``commodity.price_ladder_annual`` / ``price_ladder_cumulative``.
     * ``MAP_PERIOD_TIER_FACET`` — depth-3 Map
-      ``Map(period -> Map(tier -> {price, quantity}))``.  Used by the
-      depth-3 variant of ``commodity.price_ladder_annual``.
+      ``Map(period -> Map(tier -> {price, quantity}))``: their depth-3
+      variant.
 
     A possible alternative is to make ``Shape`` a derived view over
     ``ParamAxes(map_levels, leaf)`` and let registry entries quote axis

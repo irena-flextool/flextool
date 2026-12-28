@@ -11,6 +11,7 @@ the multi-roll case) per-roll coverage.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -23,7 +24,10 @@ OUTPUT_CONFIG = str(REPO_ROOT / "flextool" / "schemas" / "default_plots.yaml")
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
+from flextool.cli._timing import TimingRecorder  # noqa: E402
 from flextool.engine import run_chain_from_db  # noqa: E402  # imports after sys.path manipulation above
+from flextool.engine.input import _db_reader  # noqa: E402
+from flextool.engine.input._spinedb_reader import SpineDbReader  # noqa: E402
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider  # noqa: E402
 from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402  # imports after sys.path manipulation above
 
@@ -118,6 +122,39 @@ def test_timings_csv_exists_and_has_expected_schema(
     assert read_input["seconds"].iloc[0] > 0
     assert read_input.index[0] < df.index[df["phase"] == "preprocessing_global"][0]
 
+
+
+def test_read_input_covers_both_reads_of_the_database(
+    test_db_url: str, workdir: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run reads the database twice: where the input is derived and in its ``SpineDbReader``, each time with the check
+    of the defaults first.  Both reads lie within the one ``read_input`` row, so none of that time is untimed."""
+    spans: dict[str, list[tuple[float, float]]] = {"check": [], "reader": [], "read_input": []}
+
+    def spanned(name, function):
+        def call(*args, **kwargs):
+            start = time.perf_counter()
+            result = function(*args, **kwargs)
+            spans[name].append((start, time.perf_counter()))
+            return result
+        return call
+
+    record = TimingRecorder.record
+
+    def recorded(self, phase, *, seconds, t_start=None, **kwargs):
+        if phase == "read_input":
+            spans["read_input"].append((t_start, t_start + seconds))
+        return record(self, phase, seconds=seconds, t_start=t_start, **kwargs)
+
+    monkeypatch.setattr(TimingRecorder, "record", recorded)
+    monkeypatch.setattr(_db_reader, "check_defaults", spanned("check", _db_reader.check_defaults))
+    monkeypatch.setattr(SpineDbReader, "__init__", spanned("reader", SpineDbReader.__init__))
+    run_chain_from_db(test_db_url, "coal", work_folder=workdir)
+
+    assert (len(spans["check"]), len(spans["reader"]), len(spans["read_input"])) == (2, 1, 1)
+    (start, end), = spans["read_input"]
+    for name in ("check", "reader"):
+        assert all(start <= a and b <= end for a, b in spans[name]), (name, spans)
 
 
 @pytest.mark.smoke

@@ -183,10 +183,11 @@ def _validate_feature_groups_in_one_region(
       requirement would apply once per region); only the families active in the solve (``_group_slack.has_*``: a
       capacity margin needs investment periods; ``reduce_system_detail_method`` may leave inertia, non-synchronous
       and reserves out).  A storage window / holding time group with storages in two regions.
-    * A CO2 cap (``co2_method`` period / total) whose capped flows and start-up draws are of processes on two
+    * A CO2 cap (``co2_method`` annual / cumulative) whose capped flows and start-up draws are of processes on two
       sides (each region would emit up to the whole cap).
     * A flowGroup flow limit (cumulative, instant, window) whose member flows are on two sides.
-    * A commodity price ladder at a node that processes on two sides buy from (each region would buy every tier).
+    * A commodity with a limited tier in its price ladder that processes on two sides buy, at one node or at several (each
+      region would buy the whole tier).  A ladder without a limited tier splits exactly.
     * An investment, retirement or cumulative-capacity limit group (:func:`_limit_groups`: a limit value set, not
       only the method) whose entities (``group_entity``) are on two sides.
 
@@ -266,19 +267,20 @@ def _validate_feature_groups_in_one_region(
         by_side = _sides(procs - set(cut_procs))
         if len(by_side) > 1:
             errors.append(f"flow limit group {g!r} has flows of processes {_where(by_side)}")
-    # Commodity price ladders: the processes buying from (or selling into) the ladder's node.
-    ladder = getattr(data, "cnd_ladder", None)
+    # Commodity price ladders with a limited tier: the processes buying at (or selling into) the commodity's nodes.
     pss = data.process_source_sink
-    if ladder is not None and ladder.height > 0 and pss is not None:
-        ladder_nodes = {(str(c), str(n)) for c, n in ladder.select("c", "n").unique().iter_rows()}
+    ladder_nodes = _limited_ladder_nodes(data)
+    ladder_errors: list[str] = []
+    if ladder_nodes and pss is not None:
         traders: dict[str, set[str]] = {}
         for p, source, sink in pss.select(pl.col("p", "source", "sink").cast(pl.Utf8)).iter_rows():
             for n in (source, sink):
                 traders.setdefault(n, set()).add(p)
-        for c, n in sorted(ladder_nodes):
-            by_side = _sides(traders.get(n, set()) - {n})
+        for c, nodes in sorted(ladder_nodes.items()):
+            by_side = _sides(set().union(*(traders.get(n, set()) for n in nodes)) - nodes)
             if len(by_side) > 1:
-                errors.append(f"price ladder of commodity {c!r} at node {n!r} is bought by processes {_where(by_side)}")
+                ladder_errors.append(f"commodity {c!r}, which has a limited tier in its price ladder (node "
+                                     f"{', '.join(map(repr, sorted(nodes)))}), is bought by processes {_where(by_side)}")
     limit_groups = _limit_groups(data)
     max_errors: list[str] = []
     ge = data.group_entity
@@ -294,10 +296,15 @@ def _validate_feature_groups_in_one_region(
                     errors.append(f"investment limit group {g!r} {text}")
                 else:
                     max_errors.append(f"investment maximum group {g!r} {text}")
+    if ladder_errors:
+        raise FlexToolConfigError(
+            "Benders decomposition: " + "; ".join(ladder_errors) + ".  Each region would buy the whole quantity of the tier.  "
+            "Buy the commodity in one region only, give each region a commodity with a ladder of its own, or solve the model "
+            "without Benders decomposition.")
     if errors or max_errors:
         why = []
         if errors:
-            why.append("each region would hold all of a group's requirement, cap or tiers")
+            why.append("each region would hold all of a group's requirement or cap")
         if max_errors:
             why.append("each region could use all of a group's maximum")
         raise FlexToolConfigError(
@@ -310,10 +317,30 @@ def _validate_feature_groups_in_one_region(
 #: The CO2-cap frames with a process ``p`` and a CO2 group ``g``: the capped emissions and removal credits of flows,
 #: and the start-up draws (:func:`_validate_feature_groups_in_one_region`).
 _CO2_CAP_TERM_FIELDS: tuple[str, ...] = (
-    "flow_from_co2_capped", "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_total",
-    "flow_from_co2_capped_total_noEff", "flow_to_co2_capped_total", "startup_from_co2_capped",
-    "startup_from_co2_capped_total",
+    "flow_from_co2_capped", "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_cumulative",
+    "flow_from_co2_capped_cumulative_noEff", "flow_to_co2_capped_cumulative", "startup_from_co2_capped",
+    "startup_from_co2_capped_cumulative",
 )
+
+
+def _limited_ladder_nodes(data: FlexData) -> dict[str, set[str]]:
+    """``{commodity: its nodes}`` of the commodities on a price ladder (annual or cumulative) with a limited tier."""
+    from flextool.engine.model._commodity_ladder import _INF_SENTINEL
+
+    ladder = getattr(data, "cnd_ladder", None)
+    if ladder is None or ladder.height == 0:
+        return {}
+    limited: set[str] = set()
+    for tiers, quantity in (("cndi_ladder_ann", "p_ladder_ann_quantity"), ("cndi_ladder_cum", "p_ladder_cum_quantity")):
+        sold, given = getattr(data, tiers, None), getattr(data, quantity, None)
+        if sold is not None and given is not None:
+            commodities = set(sold["c"].cast(pl.Utf8))
+            limited |= commodities & set(given.frame.filter(pl.col("value") < _INF_SENTINEL)["c"].cast(pl.Utf8))
+    out: dict[str, set[str]] = {}
+    for c, n in ladder.select(pl.col("c", "n").cast(pl.Utf8)).unique().iter_rows():
+        if c in limited:
+            out.setdefault(c, set()).add(n)
+    return out
 
 
 def _flow_limit_members(data: FlexData) -> dict[str, set[str]]:
@@ -394,11 +421,11 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
 _CO2_ARC_FIELDS: tuple[tuple[str, str, bool], ...] = (
     ("flow_from_co2_priced", "CO2-priced", True), ("flow_from_co2_priced_noEff", "CO2-priced", True),
     ("flow_to_co2_priced", "CO2-priced", False),
-    ("flow_from_co2_capped", "CO2-capped (period)", True), ("flow_from_co2_capped_noEff", "CO2-capped (period)", True),
-    ("flow_to_co2_capped", "CO2-capped (period)", False),
-    ("flow_from_co2_capped_total", "CO2-capped (total)", True),
-    ("flow_from_co2_capped_total_noEff", "CO2-capped (total)", True),
-    ("flow_to_co2_capped_total", "CO2-capped (total)", False),
+    ("flow_from_co2_capped", "CO2-capped (annual)", True), ("flow_from_co2_capped_noEff", "CO2-capped (annual)", True),
+    ("flow_to_co2_capped", "CO2-capped (annual)", False),
+    ("flow_from_co2_capped_cumulative", "CO2-capped (cumulative)", True),
+    ("flow_from_co2_capped_cumulative_noEff", "CO2-capped (cumulative)", True),
+    ("flow_to_co2_capped_cumulative", "CO2-capped (cumulative)", False),
 )
 
 

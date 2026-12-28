@@ -18,6 +18,7 @@ emitters, solve orchestration, handoff) are in [engine.md](engine.md).
 | Scaling / solve acceptance | [Numerical scaling](#numerical-scaling), [Scaling range guard](#scaling-range-guard), [Solve acceptance](#solve-acceptance) |
 | Options, env vars, threads, solver files | [Runtime options](#runtime-options), [Solver layout](#solver-layout), [solver option trust](../solvers/option_trust_internals.md) |
 | Tests and fixtures | [Test layout](#test-layout-and-fixture-architecture), [testing.md](testing.md) |
+| Add a warning or an input check | [Run warnings: when to warn](#run-warnings-when-to-warn) |
 | GUI / AI assistant | [gui](#flextoolgui-tkinter-desktop-application), [assistant.md](assistant.md) |
 
 ## Project Purpose
@@ -103,7 +104,7 @@ packages. The installed entry points are `[project.scripts]` (and `[project.gui-
 | `cmd_update_flextool` | `flextool-update` | `git pull` + project-side migration in one step. |
 | `cmd_extensions` | `flextool-extensions` | Create a database with a choice of extensions, list and add extensions (`update_flextool/extensions.py`). |
 | `cmd_freeze_database` | `flextool-freeze` | Freeze / unfreeze a released database. |
-| `cmd_repair_value_list` | `flextool-repair-value-list` | Repair a database that W-0490 names and restore method defaults an old upgrade left empty. |
+| `cmd_repair_value_list` | `flextool-repair-value-list` | Repair a database that W-0490 names. |
 | `cmd_project_package` | `flextool-project` | Export / import a project package (`project_package/`). |
 | `cmd_time_runs` | `flextool-time-runs` | Time scenario runs phase by phase. |
 | `cmd_trust_workspace` | `flextool-trust-workspace` | Trust a workspace's or project's solver option files on this computer. |
@@ -362,31 +363,15 @@ parquet stash, `_solve_order.txt`, `manifest.json`) and the `solve_data/` handof
 refused rather than followed. The GUI and Spine Toolbox give each job / execution a fresh work folder, so
 this clearing is a no-op there. `ExecutionManager` starts at most one job per output folder ("Run record").
 
-#### CSV dump (supported) and CSV reload (unsupported)
+#### CSV dump
 
 `--csv-dump` / the GUI "Full" debug level, `FlexData.dump_csvs` and
 `FlexDataProvider.snapshot_processed_inputs` write a CSV dump for inspection. Both writers stamp the folder with
-`_dump_meta.json` (`dump_format`, FlexTool version, schema version, git hash; `preprocess/_dump_stamp.py`). The
-writers are supported; nothing in a run reads a dump back. The main loader is provider-only: it never reads `input/` or
+`_dump_meta.json` (`dump_format`, FlexTool version, schema version, git hash; `preprocess/_dump_stamp.py`).
+Nothing reads a dump back. The loader is provider-only: it never reads `input/` or
 `solve_data/` on disk, so a dump or stale CSVs in a reused work folder cannot change a run
-(`test_loader_and_model_have_no_disk_arms` in `tests/engine/test_meta_provider_invariants.py`).
-
-Reloading a model from a dump lives only in `flextool/engine/_csv_reload/`: `load_from_dump(dump_dir, *, db_url=None,
-scenario=None, force=False)`, `copy_runner_meta`, and the offline output writer (`python -m
-flextool.engine._csv_reload.offline_outputs`, outputs from an MPS + solution file). It is **unsupported**: it is not
-kept in sync with the engine, it warns on every call, and it refuses a dump without a stamp or with another dump
-format or schema version unless `force=True`. A reloaded model has no solve-to-solve carry and can differ from the
-solved model. The stamp does not detect leftover CSVs from earlier runs in a reused folder (the CLI work folder
-defaults to the current directory and is never cleaned), so reload only from a folder that holds a single dump. Nothing outside the package imports it (`test_csv_reload_is_a_leaf`), and its tests in
-`tests/csv_reload/` run only with `pytest -m csv_reload`. Do not update the package when you change the engine;
-whoever needs the reload brings it up to date first (and then updates `VERIFIED_FLEXTOOL` / `VERIFIED_SCHEMA` in
-`_csv_reload/_stamp.py`).
-
-The offline output writer replaces the removed `python -m flextool.process_outputs.read_highs_solution` and needs
-`--dump`. It reads the solve's `scale_the_objective` from the dump's `solve_data/scale_the_objective.csv`: the
-sub-solve provider holds the scale its LP was built with, so a provider snapshot (`--csv-dump`, a run's work folder)
-carries it. `--scale` is an optional override (an MPS built at another scale); a missing or header-only file is an
-error, never a silent default.
+(`test_loader_and_model_have_no_disk_arms` in `tests/engine/test_meta_provider_invariants.py`). A new `FlexData` field
+is written by the dump or says why not (`tests/engine/test_flexdata_field_routes.py`).
 
 #### Parameter shapes & `(d,t)` broadcasting
 
@@ -419,7 +404,7 @@ right-hand side wrecks the scaling).  Two ways to drop the no-limit rows:
   `invest_min_period`, `retire_min_period`, `cumulative_min_capacity`).
 - Otherwise the Param keeps them and the consumer leaves the row out with `without_no_limit_rows(domain, param,
   side)` and passes `drop_no_limit_rows(param, side)` as the right-hand side — for a family whose row domain does
-  not come from the Param (`co2_max_period` → `group_d_co2_capped`, the investment maxima,
+  not come from the Param (`co2_max_annual` → `group_d_co2_capped`, the investment maxima,
   `non_synchronous_limit` → `non_sync_rows`, `capacity_margin_absolute` / `capacity_margin_relative` →
   `capacity_margin_rows`, the user constraint constant → `cdt_le` / `cdt_ge`).  The variable bounds of an entity
   investment read an unlimited `invest_max_period` / `cumulative_max_capacity` period as the no-limit bound
@@ -597,20 +582,49 @@ extraction step.
 ### `flextool/plot_outputs/` — PNG / SVG plots and plot plans
 
 Static plots (lines, bars, stacked area) plus a persistence layer that
-saves precomputed *plot plans* (one parquet per result key) so the GUI's
+saves precomputed *plot plans* (a JSON + parquet pair per plot and file member) so the GUI's
 `ResultViewer` can re-render without recomputing pivots / pagination.
 
 | File | Purpose |
 |---|---|
-| `orchestrator.py` | `plot_dict_of_dataframes`, `prepare_plot_data`, `compute_all_plot_plans`. |
+| `orchestrator.py` | `compute_all_plot_plans` (every plan, computed once: saved for the viewer, returned for the images), `write_plot_files` (the image files, drawn from those plans). |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
-| `plan/` | `compute_plot_plans_for_result`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_selectors`, `_render` (`build_figure_from_plan`), `_time_plan` / `_bar_plan` (the planners), `_compute` (per result). |
+| `plan/` | `config_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
+| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`read_wide_table` from its parquet file; the pandas results of a run through `process_outputs/_plot_frames.py`), the plot's rules applied to it, the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
-| `plot_bars.py` / `plot_bars_detail.py` | Bar chart orchestration and rendering. |
+| `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
 | `color_template.py` | Stable color assignment across scenarios. |
-| `shared_manifest.py`, `plan_union.py` | Per-scenario plan availability + cross-scenario union. |
-| `perf.py` | Internal timing. |
+| `shared_manifest.py` | The value ranges of the plots across scenarios. |
+| `unit_labels.py` | Axis labels whose unit follows the nodes' `unit_of_measure`. |
+| `fit_area.py`, `plan_join.py` | The result viewer only: a plan fitted to its plot area, the files of an 'f' plot joined into one plan. |
+
+Rules that hold across these modules:
+
+- **One producer.** A plot is planned once (`compute_all_plot_plans`); the image files and the viewer both draw that
+  plan (`build_figure_from_plan`), so they show the same. The viewer computes a plan itself (`compute_live_plan`, the
+  same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.
+- **Polars inside.** The package does not import pandas (guard test). A table comes in from its parquet file or
+  through `process_outputs/_plot_frames.py`; an empty cell is null all the way, never 0.
+- **Order.** `ordering.py` alone orders labels: those listed in `plot_settings.yaml` (or `subplot_order`) first; then
+  periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
+  alphabetically without regard to case, numbers as numbers. Planners and renderers never sort.
+- **Compared scenarios** keep their own timelines, merged into one (`ordering.merged_rows`, through
+  `plan_union.RowMerges`): a common step has one place, a step that only some scenarios have stands at its place among
+  them; where the scenarios give no common order, the first seen comes first. The combined tables and the workbook of
+  a comparison use the same row order.
+- **Legends.** `legend_helpers.legends_shown` says which subplots have one: with `right`, the last of each row and every
+  one with other items than its neighbour. The layout functions reserve the room for them, on screen too (`fit_area`).
+- **Shared value axes.** `_axis_bounds.json` (`shared_manifest.py`) holds the ranges of each scenario's time plots by
+  subplot, with the items of a part of a split subplot, and the plan version. A plan's own range always counts; those of
+  the ticked scenarios widen it. A bound of the plot configuration (`axis_bounds`, also `shared`) wins over both.
+- **Failures cost what failed.** Each plot, plan and file is an item of `ViewerFailures`: logged at once, raised at the
+  end, after every other output is written.
+- **Units.** A label is a template filled from the nodes of each subplot; without a configured label the table's unit
+  stands on the value axis, and only where every drawn value has it.
+- **Saved plans have a version** (`PLAN_SCHEMA_VERSION`). Raise it when the saved form changes, or what a plan shows. A
+  plan with another version is ignored without a message, and the viewer computes the plot from the result table; the
+  file is replaced when the scenario's outputs are written again.
 
 ### `flextool/scenario_comparison/` — multi-scenario analysis
 
@@ -621,6 +635,8 @@ renders comparison plots.
 |---|---|
 | `data_models.py` | `TimeSeriesResults`, `DispatchMappings`. |
 | `db_reader.py` | Load scenario parquet files into `TimeSeriesResults`. |
+| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`union_raw_data`) on the merged rows (`RowMerges`) for the plots. |
+| `step_frames.py` | Timeline gaps and drawn data of the pandas frames of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
 | `dispatch_data.py` / `dispatch_plots.py` | Per-scenario dispatch DataFrame prep and stacked-area rendering. |
@@ -636,6 +652,7 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 | `export_to_excel.py` | Orchestrator: reads the DB, builds the sheet specs, writes and saves the workbook. |
 | `db_reader.py` | `DatabaseContents` + `read_database()`. |
 | `sheet_config.py` | `SheetSpec`, `build_sheet_specs()`. |
+| `workbook_check.py` | `WorkbookCheck`: reads each written sheet back as the import does; a value that does not come back stops the export and is named. |
 | `excel_writer/` | Sheet writers, one module per layout (`_constant`, `_periodic`, `_transposed`, `_ladder`, `_meta_sheets`), the v2 metadata (`_v2_metadata`) and shared value helpers (`_common`). |
 | `formatting.py` | Cell formatting / type conversion. |
 | `export_settings.yaml` | Export configuration. |
@@ -699,7 +716,7 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | File | Purpose |
 |---|---|
 | `self_update.py` (`update_flextool`) | `git pull` + project-side migration. |
-| `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v89`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version and its read-only schema check. |
+| `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v90`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version and its read-only schema check. |
 | `migration_backup.py` | The pre-migration copy (`<db>.premigration.bak`) and its atomic restore on failure; shared by `migrate_database` and the window's upgrade. |
 | `initialize_database.py` (`initialize_database`) | Create new DB from JSON template. |
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |
@@ -810,7 +827,7 @@ from flextool.spinedb_backend import SpineDBBackend
 from flextool.process_inputs import TabularReader, write_to_flextool_input_db
 from flextool.process_outputs.write_outputs import write_outputs
 from flextool.process_outputs.process_results import post_process_results
-from flextool.plot_outputs import plot_dict_of_dataframes
+from flextool.plot_outputs import compute_all_plot_plans, write_plot_files
 from flextool.scenario_comparison import get_scenario_results
 from flextool.export_to_tabular import export_to_excel
 from flextool.update_flextool import (
@@ -981,6 +998,49 @@ folder in a session (`scenario_lists.later_results_warnings`), the assistant's r
 `results_warning` and `run_notes` adds it to every result read, and the two readers above log it.
 
 `ExecutionManager` also starts at most one job per output folder at a time (`_pick_next_pending`).
+
+## Run warnings: when to warn
+
+A check of the input or of a solve has four outcomes.  `flextool/run_warnings/registry.py` holds the codes (its
+docstring says where each range lives and how to add one); retired codes stay in `RETIRED`.
+
+| Outcome | How | The user sees |
+|---|---|---|
+| Error | `FlexToolConfigError` (no code) | the run stops with the message |
+| Shown warning | a code in `CHANGES_MODEL` (with why) | the scenario name is orange in Executed scenarios; the hover lists it |
+| Log warning | a code, not in `CHANGES_MODEL` | the line in the run log only |
+| No warning | nothing | nothing |
+
+Pick the outcome by these rules (agreed with the owner, December 2026):
+
+- **A default that is not FlexTool's → error**, before every other check (`engine/input/_db_reader.check_defaults`): the
+  readers do not take a parameter's default in one way (engine.md, "The defaults").
+- **A value of a method the entity does not use → no warning.**  Values kept for another method (a curve on a
+  constant-efficiency unit, flow parameters on a `startup_only` arc, the efficiency of a one-variable connection)
+  are the user's way to switch methods.
+- **An explicit choice → no warning; the same effect from a missing input → shown warning.**  Read whether the
+  method or flag has an authored value (`find_parameter_values` with `type` not None), not only its effective
+  value: a limit whose switch is not set at all is a forgotten switch (W-0101, W-0103, W-0109, W-0231).
+- **A method without a value it needs → error**, where the value would act on the run (`_validators._limits`: a model that
+  runs right is never stopped for a setting without effect), unless a natural default exists (then no warning: a flat part-load
+  curve) or the default is 0 and changes the results (then a shown warning: W-0206).
+- **A 0 in a limit is a value, never "no limit"** (that is `inf`, or no value where the limit is optional).  A limit that is
+  switched on and 0 throughout → log (W-0112), the exception to "an explicit choice → no warning".
+- **Input that matches nothing → error**: keys that are no period or time step of any timeline in the database,
+  a reference node outside its group, a value that cannot be read in its documented shape.  Keys of another
+  scenario's periods or timelines are normal: no warning.
+- **Something the user defined is left out → shown** (a connection without nodes, a process without a method, a
+  storage without a node).  **Only slack can balance a node → shown.**  **Missing data read as 0 where it changes
+  the results → shown.**
+- **A combination that cannot have an effect → shown** when the fix is easy and makes the model clearer (W-0213,
+  W-0224, W-0505, W-0522).
+- **A natural consequence of the time structure or horizon → log** (an investment that would start after the
+  horizon, forecasts no solve fans out at, a look-back cut at a solve start).
+- **Inputs that contradict each other numerically → shown.**  **A solve that did not deliver what was asked →
+  shown** (a capacity margin paid as penalty, a Benders final solve that failed).
+- **Advice** (a likely mistake that the model follows as given, units of measure, plots, numerics) → log.
+- A message says what the run does now, never what an earlier FlexTool did.  A warning that exists only because a
+  default is impractical is a reason to change the default at the next schema change.
 
 ## AI assistant tools
 

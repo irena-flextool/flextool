@@ -17,14 +17,14 @@ never read a checked-in ``.sqlite``).
 
 from __future__ import annotations
 
-from spinedb_api import Map, import_data
+from spinedb_api import Map
 
-from flextool._resources import package_data_path
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
-from flextool.update_flextool import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import new_db
 
 PERIOD_LENGTH = 24
 N_PERIODS = 6
@@ -52,10 +52,6 @@ def _wind_availability() -> list[float]:
 
 def _build_controlled_db(db_path: str) -> str:
     """Initialise a schema-complete DB with two solves, each period_timeset."""
-    initialize_database(
-        str(package_data_path("schemas/spinedb_schema.json")), db_path
-    )
-    url = f"sqlite:///{db_path}"
 
     keys = _timestep_keys()
     timeline_map = Map(keys, [1.0] * len(keys))
@@ -78,19 +74,8 @@ def _build_controlled_db(db_path: str) -> str:
             ("solve", solve_name, "period_timeset", period_timeset_map, ALT)
         )
 
-    with open_database_mapping(url) as db:
-        _, errors = import_data(
-            db,
-            alternatives=[(ALT, "altname fixture")],
-            scenarios=[(SCENARIO, True, "altname scenario")],
-            scenario_alternatives=[(SCENARIO, ALT)],
-            entities=entities,
-            parameter_values=parameter_values,
-        )
-        if errors:
-            raise RuntimeError(f"fixture import errors: {errors[:5]}")
-        db.commit_session("altname fixture")
-    return url
+    return new_db(db_path, alternatives=[(ALT, "altname fixture")], scenarios=[(SCENARIO, True, "altname scenario")],
+                  scenario_alternatives=[(SCENARIO, ALT)], entities=entities, parameter_values=parameter_values)
 
 
 def _alternative_names(url: str) -> set[str]:

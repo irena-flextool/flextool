@@ -174,6 +174,13 @@ def _session(tmp_path: Path, backend, preset_id: str = "gemini") -> tuple[Sessio
     return session, ledger
 
 
+class NoWait(threading.Event):
+    """The stop of a question that must not wait: every wait of the gate, the pacing and the retries is on it."""
+
+    def wait(self, timeout: float | None = None) -> bool:
+        raise AssertionError(f"waited {timeout} s")
+
+
 def test_a_long_wait_ends_the_other_chat_at_once_without_sending(tmp_path, fake_backends):
     clock = Clock()
     gate = ProviderGate(parallel=1, clock=clock)
@@ -186,9 +193,7 @@ def test_a_long_wait_ends_the_other_chat_at_once_without_sending(tmp_path, fake_
     assert gate.state(KEY)[2] == pytest.approx(4600.0)
 
     second, ledger = _session(tmp_path, GatedBackend(other, gate, KEY, label="Google Gemini"))
-    started = time.monotonic()
-    result = second.run_turn("question", lambda ev: None, threading.Event())
-    assert time.monotonic() - started < 1.0
+    result = second.run_turn("question", lambda ev: None, NoWait())
     assert isinstance(result.error, GateLongWait)
     assert result.error.user_message == ("Google Gemini asks to wait about 60 minutes before the next request. Ask "
                                          "again later, or switch provider in the settings.")

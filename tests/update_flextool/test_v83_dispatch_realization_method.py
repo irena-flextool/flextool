@@ -200,6 +200,7 @@ def _set_default(db, value) -> None:
     db.update_item("parameter_definition", id=_pdef(db)["id"], default_value=raw, default_type=typ)
 
 
+@pytest.mark.nightly_heavy
 def test_no_scenario_writes_into_the_branches_alternative(v82_schema_db_url: str, tmp_path: Path,
                                                           capsys: pytest.CaptureFixture) -> None:
     """No scenario: the pseudo-scenario of all alternatives.  st has branches and no method → within_solve in base;
@@ -220,6 +221,7 @@ def test_no_scenario_writes_into_the_branches_alternative(v82_schema_db_url: str
     assert "v83: dispatch_realization_method within_solve written" in capsys.readouterr().out
 
 
+@pytest.mark.nightly_heavy
 def test_scenarios(v82_schema_db_url: str, tmp_path: Path) -> None:
     """a: method in E above the target in S1, S2 without E → written into base, E kept.  b: branches in a1 (S1) and
     a2 (S2) → one write per target.  c: branches only in a1 → written into a1 only.  d: the method only in U, which
@@ -238,6 +240,7 @@ def test_scenarios(v82_schema_db_url: str, tmp_path: Path) -> None:
                                 ("d", "U"): "separate_dispatch", ("d", "base"): "within_solve"}
 
 
+@pytest.mark.nightly_heavy
 def test_undecided_writes_nothing_and_prints(v82_schema_db_url: str, tmp_path: Path,
                                              capsys: pytest.CaptureFixture) -> None:
     """S1 = [E, base]: a write into base (for S2 = [base]) would rank above E's separate_dispatch → undecided."""
@@ -251,6 +254,7 @@ def test_undecided_writes_nothing_and_prints(v82_schema_db_url: str, tmp_path: P
     assert UNDECIDED_PRINT in capsys.readouterr().out.splitlines()
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("default", [None, "separate_dispatch"])
 def test_null_and_user_default_are_kept(v82_schema_db_url: str, tmp_path: Path, default) -> None:
     """The engine never reads the default: a NULL or user-set default stays, the writes are as with the shipped one,
@@ -275,6 +279,7 @@ def test_null_and_user_default_are_kept(v82_schema_db_url: str, tmp_path: Path, 
         assert _members(db) == MEMBERS
 
 
+@pytest.mark.nightly_heavy
 def test_a_null_row_in_the_target_is_overwritten(v82_schema_db_url: str, tmp_path: Path) -> None:
     """A null method row (b'null', no type) in the branches' alternative: the engine reads it as absent (within_solve
     today) → candidate, and the row itself gets within_solve (no second row in base)."""
@@ -288,6 +293,7 @@ def test_a_null_row_in_the_target_is_overwritten(v82_schema_db_url: str, tmp_pat
         assert _methods(db) == {("v", "base"): "within_solve"}
 
 
+@pytest.mark.nightly_heavy
 def test_a_null_row_above_a_method_is_overwritten(v82_schema_db_url: str, tmp_path: Path) -> None:
     """S1 = [base, L, H]: branches in base, separate_dispatch in L, a null row in H.  The engine reads H's null as
     absent (within_solve today), so S1 is a candidate; H ranks above base → H gets within_solve, L is kept."""
@@ -301,6 +307,7 @@ def test_a_null_row_above_a_method_is_overwritten(v82_schema_db_url: str, tmp_pa
         assert _methods(db) == {("v", "L"): "separate_dispatch", ("v", "H"): "within_solve"}
 
 
+@pytest.mark.nightly_heavy
 def test_edited_description_is_kept(v82_schema_db_url: str, tmp_path: Path) -> None:
     with open_database_mapping(_copy(v82_schema_db_url, tmp_path)) as db:
         db.update_item("parameter_definition", id=_pdef(db)["id"], description=OLD_TEXT + " My note.")
@@ -309,6 +316,7 @@ def test_edited_description_is_kept(v82_schema_db_url: str, tmp_path: Path) -> N
         assert _pdef(db)["parsed_value"] == "deterministic"
 
 
+@pytest.mark.nightly_heavy
 def test_rerun_writes_nothing(v82_schema_db_url: str, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """In the session (a rerun of the part) and after the commit: no write, one already-applied log per rerun and
     none on the first run."""
@@ -335,6 +343,7 @@ def test_rerun_writes_nothing(v82_schema_db_url: str, tmp_path: Path, caplog: py
             db.commit_session("rerun")
 
 
+@pytest.mark.nightly_heavy
 def test_guard_stops_on_a_changed_member(v82_schema_db_url: str, tmp_path: Path,
                                          monkeypatch: pytest.MonkeyPatch) -> None:
     url = _copy(v82_schema_db_url, tmp_path)

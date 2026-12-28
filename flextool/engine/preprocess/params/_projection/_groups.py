@@ -1,4 +1,4 @@
-"""Group, constraint, reserve and investment sets: the CO2 period-cap groups, the constraint sense
+"""Group, constraint, reserve and investment sets: the CO2 annual-cap groups, the constraint sense
 partitions, the group slack sets (capacity margin, inertia, non-synchronous, membership), the reserve sets and
 the investment-method filters of entities and groups.
 
@@ -16,7 +16,7 @@ from flextool.engine.input._axis_enums import (
     get_global_axis_enums,
     rename_to_axis,
 )
-from flextool.engine.preprocess._co2_methods import CO2_MAX_PERIOD_METHODS
+from flextool.engine.preprocess._co2_methods import CO2_MAX_ANNUAL_METHODS
 from flextool.engine.preprocess._reserve_methods import RESERVE_METHODS_BY_PARTITION, RESERVE_NO_RESERVE
 from flextool.engine.preprocess.params._projection._common import (
     _empty,
@@ -32,12 +32,12 @@ if TYPE_CHECKING:
 # §1.4 — CO2 group set Projections
 # ---------------------------------------------------------------------------
 
-def group_co2_max_period(source: "InputSource") -> pl.DataFrame:
-    """Groups whose ``co2_method`` caps the emissions per period (``period``, ``price_period``,
-    ``period_total``, ``price_period_total``).
+def group_co2_max_annual(source: "InputSource") -> pl.DataFrame:
+    """Groups whose ``co2_method`` caps the annual emissions (``annual`` and its combinations,
+    ``CO2_MAX_ANNUAL_METHODS``).
 
-    The same set as the period-cap rows of the LP (the method-gated ``solve_data/group_co2_max_period``,
-    ``emit/_leaf_sets.derive_group_co2``).  A group with ``co2_max_period`` but another method has no cap
+    The same set as the annual-cap rows of the LP (the method-gated ``solve_data/group_co2_max_annual``,
+    ``emit/_leaf_sets.derive_group_co2``).  A group with ``co2_max_annual`` but another method has no cap
     (an input warning); a capping method without the value is an input error
     (``params/_direct.require_co2_cap_values``).
 
@@ -47,7 +47,7 @@ def group_co2_max_period(source: "InputSource") -> pl.DataFrame:
     if df is None:
         return _empty({"g": pl.Utf8})
     return (df.lazy()
-              .filter(pl.col("value").cast(pl.Utf8).is_in(list(CO2_MAX_PERIOD_METHODS)))
+              .filter(pl.col("value").cast(pl.Utf8).is_in(list(CO2_MAX_ANNUAL_METHODS)))
               .select(alias_to_axis("name", "g"))
               .unique()
               .sort("g")

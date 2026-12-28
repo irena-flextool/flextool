@@ -40,9 +40,9 @@
 # Recipe fields:
 #   source              relative path (from repo root) of the source JSON
 #   exclude_scenarios   scenarios to drop from the source before exporting
-#   exclude_alternatives alternatives exclusive to those scenarios — dropped
-#                       so entity_alternatives / parameter_values bound to
-#                       them cascade away.  Listing the alternatives keeps
+#   exclude_alternatives alternatives exclusive to those scenarios, or meant
+#                       for the tests only — dropped so entity_alternatives /
+#                       parameter_values bound to them cascade away.  Listing the alternatives keeps
 #                       the filter explicit and auditable; orphan-sweeping
 #                       heuristics drop too much (naked structural entities
 #                       like `reserve primary` legitimately have no values
@@ -66,6 +66,16 @@ templates_examples:
     - unidirectional
     - half_year
     - two_and_half_year
+    # Data that gives golden scenarios one optimum.  In tests.json these
+    # alternatives are at the end of 21 scenarios; the shipped scenarios of
+    # the same names go without them, as their how-tos describe them.
+    - wind_variable_cost
+    - battery_high_temperature
+    - ev_standby_loss
+    - coal_efficiency_by_temperature
+    - dr_shift_loss
+    - power_market
+    - coal_plant_300
   exclude_entities:
     # west-east-aux is the only "hyphenated" connection; its multi-dim
     # connection__node__node child cascades when the parent is removed.
@@ -74,6 +84,10 @@ templates_examples:
     # years_represented_* edge-case scenarios.
     - [solve, y2020_2_5_year]
     - [solve, y2020_half_year]
+    # Only the alternative power_market turns these on.
+    - [commodity, power]
+    - [node, power_market]
+    - [connection, interconnector]
 
 # howto_stochastics.json — generated from the stochastics fixture.
 howto_stochastics:

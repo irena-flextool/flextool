@@ -13,15 +13,12 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import (
     CHP, PLANT, PLANT_CHAIN, b64, build, cstr_over, inactive, make_db, run, solve, utf8,
 )
 
 OTHER_PERIOD = "p2030"
-
-
-def period_map(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def _minload_units(step, kind: str = "linear") -> set[str]:
@@ -38,7 +35,7 @@ def test_min_load_only_in_another_period_equals_zero_min_load(tmp_path_factory) 
                      values=[["unit", PLANT, "startup_method", b64("linear", "str")],
                              ["unit", PLANT, "min_load", value]])
 
-    other = case("ml_other_period", period_map({OTHER_PERIOD: 0.4}))
+    other = case("ml_other_period", b64_map({OTHER_PERIOD: 0.4}))
     zero = case("ml_zero", b64(0.0, "float"))
     assert other.solution.obj == pytest.approx(zero.solution.obj, rel=1e-9)
     assert _minload_units(other) == _minload_units(zero) == set()
@@ -59,7 +56,7 @@ def test_unit_with_min_load_only_in_another_period_has_no_floor_rows(tmp_path_fa
                              ["unit", PLANT, "startup_method", b64("linear", "str")],
                              ["unit", PLANT, "min_load", value]])
 
-    other = case("ml2_other_period", period_map({OTHER_PERIOD: 0.4}))
+    other = case("ml2_other_period", b64_map({OTHER_PERIOD: 0.4}))
     zero = case("ml2_zero", b64(0.0, "float"))
     assert _minload_units(other) == _minload_units(zero) == {CHP}
     assert sorted(utf8(other.flex_data.process_minload)["p"].to_list()) == [CHP]
@@ -77,7 +74,7 @@ def test_reservation_only_in_another_period_equals_no_reservation(tmp_path_facto
         return solve(tmp_path_factory, alt=alt, base_chain=chain,
                      values=[["reserve__upDown__group", group, "reservation", value]])
 
-    other = case("res_other_period", period_map({OTHER_PERIOD: 10.0}))
+    other = case("res_other_period", b64_map({OTHER_PERIOD: 10.0}))
     zero = case("res_zero", b64(0.0, "float"))
     for step in (other, zero):
         prundt = step.flex_data.prundt
@@ -101,7 +98,7 @@ def test_rolling_min_load_only_in_another_period_equals_zero_min_load(tmp_path_f
                                                ["unit", PLANT, "min_load", value]])
         return run(tmp_path_factory, url, scen)
 
-    other = case("mlr_other_period", period_map({OTHER_PERIOD: 0.4}))
+    other = case("mlr_other_period", b64_map({OTHER_PERIOD: 0.4}))
     zero = case("mlr_zero", b64(0.0, "float"))
     assert len(other) == len(zero) > 1
     for a, b in zip(other.values(), zero.values()):

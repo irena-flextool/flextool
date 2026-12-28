@@ -125,8 +125,8 @@ in the region of its group's nodes; the master has none (master-hosted mode: the
 master-hosted). A group whose requirement or limit sums over members on two sides (two regions, or a region and the
 master) is refused before any solve (`_checks._validate_feature_groups_in_one_region`): a capacity margin, inertia,
 non-synchronous, reserve-requirement or storage-window group by its nodes, a CO2 cap by the processes of its capped
-flows and start-up draws, a flowGroup flow limit by the processes of its member flows, a commodity price ladder by
-the processes trading at its node, an investment limit group by its entities. A user constraint over two sides is
+flows and start-up draws, a flowGroup flow limit by the processes of its member flows, a commodity with a limited
+tier in its price ladder by the processes trading at any of its nodes, an investment limit group by its entities. A user constraint over two sides is
 held by the master (§2.3); one that a node term keeps on two sides is refused (`_validate_user_constraints`).
 
 ```python
@@ -683,7 +683,18 @@ Engine wiring:
 
 - The `RecursiveSolveBuilder` walks the solve tree at
   ``define_solve_recursive`` time and threads `ParentSolveInfo` into
-  nested children.
+  nested children.  A rolling child of a rolling parent rolls over the
+  child's steps in the time that the parent's roll realizes
+  (`_steps_in_roll`, by hours, so the step lengths may differ); a
+  single child runs once (`_check_runs_once` stops the run otherwise).
+- Before the first solve, `_realized_overlap.unrealized_steps` compares
+  all steps of each solve of the run with those that the sub-solves
+  realize, and W-0560 reports what the results will lack of its
+  `realized_periods`.
+- After the last tree, `check_shared_time` stops the run when solves
+  share a period of the rolling solve they contain and its runs would
+  not continue from each other (a part of the period, or not in the
+  order of time).
 - The parent's realised capacity / storage state rides
   `SolveHandoff.realized_cohort` / `realized_retire` /
   `fix_storage` / `plan_timesteps`.

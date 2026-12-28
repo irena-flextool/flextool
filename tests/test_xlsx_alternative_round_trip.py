@@ -15,14 +15,11 @@ import openpyxl
 import pytest
 from spinedb_api import to_database
 
-from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
-from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
-from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.initialize_database import initialize_database
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import db_of_workbook, new_db
+
 ALTERNATIVES = [("Base", "default"), ("init", "the data"), ("extra", "a scenario's own")]
 
 
@@ -35,7 +32,7 @@ def _alternatives(url: str) -> list[tuple[str, str | None]]:
 def workbook(tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("alt_rt")
     src = out / "src.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
+    new_db(src)
     url = f"sqlite:///{src}"
     with open_database_mapping(url) as db:
         for alt in db.get_alternative_items():
@@ -57,11 +54,7 @@ def workbook(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _import(xlsx: Path, folder: Path) -> str:
-    db = folder / "rt.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(db))
-    url = f"sqlite:///{db}"
-    write_sheet_data_to_db(read_self_describing_excel(str(xlsx)), url, purge_first=True, keep_entities=True)
-    return url
+    return db_of_workbook(xlsx, folder / "rt.sqlite")
 
 
 def test_every_alternative_comes_back_with_its_description(workbook, tmp_path) -> None:

@@ -25,7 +25,7 @@ Modules, by topic:
 - ``_time_facts``: the periods and time steps of the scenario and of the whole database
   (:class:`DatabaseTimeFacts`, :func:`database_time_facts`), the solves that run, the period-axis parameters.
 - ``_time``: timelines without durations, ``inflow`` keyed by period, time-series keys off every timeline.
-- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period annual
+- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period price
   ladders without a period of the solves that run.
 - ``_network``: groups, nodes and connections (capacity margin, group limits and memberships, node connections,
   connection node pairs, units of measure, connection delay and start-up, reserves, ladder methods).
@@ -34,6 +34,8 @@ Modules, by topic:
 - ``_names``: entity and solve names the model cannot carry (``,``, quotes; file-name rules for solves; a unit and a
   connection of one name).
 - ``_constraint_keys``: keys of the user-constraint coefficients that name no constraint.
+- ``_limits``: limits that a method or switch needs and the scenario does not give, and the group limits with their
+  switches (:data:`GROUP_LIMITS`).
 - ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
 
 The validators keep no module state.  ``input_derivation.run`` calls them in its own order, in stages whose errors
@@ -70,13 +72,12 @@ from flextool.input_derivation._validators._network import (
     validate_group_output_memberships,
     validate_ladder_methods,
     validate_non_sync_one_variable_connections,
-    validate_reserve_links_without_max_share as validate_reserve_links_without_max_share,
     validate_units_of_measure,
     warn_node_connections,
 )
 from flextool.input_derivation._validators._processes import (
     validate_min_load_efficiency_inputs,
-    validate_output_min_coeff,
+    validate_min_share_of_min_load,
     validate_piecewise_linear_inputs,
     validate_startup_inputs as validate_startup_inputs,
     validate_unit_input_shares,
@@ -108,7 +109,7 @@ __all__ = [
     "validate_units_of_measure",
     "validate_connection_delay",
     "validate_unit_input_shares",
-    "validate_output_min_coeff",
+    "validate_min_share_of_min_load",
     "validate_node_inflow_not_period",
     "validate_time_series_keys",
     "validate_period_keys",

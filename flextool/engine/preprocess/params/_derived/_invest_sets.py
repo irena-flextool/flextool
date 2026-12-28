@@ -316,9 +316,6 @@ def p_entity_max_units_from_source(source: "InputSource",
 
     # cumulative_max_capacity[e, d]: constant or period map via the shape resolver, default 0.
     cmc_map = _ed_period_value_map(source, "cumulative_max_capacity", piu)
-    # Entities that author cumulative_max_capacity at all (any period) — an entity
-    # absent here never set the parameter, as opposed to an authored-but-zero value.
-    cmc_authors = {e for (e, _d) in cmc_map}
     # ed_invest_cumulative: ed_invest pairs with cumulative_limits method.
     ed_invest_cumulative = {(e, d) for (e, d) in ed_invest.iter_rows()
                              if "cumulative_limits" in methods_by_e.get(e, set())}
@@ -350,25 +347,17 @@ def p_entity_max_units_from_source(source: "InputSource",
             if d not in period_set:
                 continue  # defensive; piu is the period_in_use list
             if (e, d) in ed_invest_cumulative:
-                if e in cmc_authors:
-                    # A period map that leaves out an investment period of the solve never gets here:
-                    # pass 1b refuses it (``require_period_coverage``).  The 0.0 is only reached for
-                    # a period the solve does not invest in.
-                    v = (existing_map.get((e, d), 0.0) + p_unc if (e, d) in cmc_unlimited
-                         else cmc_map.get((e, d), 0.0))
-                else:
-                    # A cumulative_limits entity that never authors
-                    # cumulative_max_capacity (e.g. only cumulative_min_capacity, a floor with no
-                    # ceiling) is unconstrained above, not pinned to v_invest = 0 — the floor would
-                    # otherwise be unmeetable.  The real ceiling (if any) is still enforced by
-                    # {max,min}Cumulative_capacity_{p,n} (_cumulative_invest.py); this value only
-                    # bounds the variable itself.
-                    v = existing_map.get((e, d), 0.0) + p_unc
+                # The maximum is given (a missing one is an input error,
+                # input_derivation._validators._limits), and a period map that leaves out an
+                # investment period of the solve is refused in pass 1b (``require_period_coverage``): the 0.0
+                # is only reached for a period the solve does not invest in.
+                v = (existing_map.get((e, d), 0.0) + p_unc if (e, d) in cmc_unlimited
+                     else cmc_map.get((e, d), 0.0))
             else:
                 v = existing_map.get((e, d), 0.0)
                 in_period = (e, d) in ed_invest_period
                 # The maxima a period / total method reads are given (a missing one is an input error,
-                # input_derivation._validators._missing_maxima; a period map covers the investment periods).
+                # input_derivation._validators._limits; a period map covers the investment periods).
                 if in_period and not in_total:
                     v += imp_map[(e, d)]
                 if in_total and not in_period:

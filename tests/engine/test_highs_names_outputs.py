@@ -162,7 +162,7 @@ def test_outputs_equal_with_names_kept_out_space_names(
     "wind_battery_invest_lifetime_renew_4solve",
     # The rolling window cut to p2020's first 12 h: three warm rolls of the same solve (the whole 72-roll
     # scenario took ~110 s for the twin).
-    pytest.param("fullYear_roll", marks=pytest.mark.slow),
+    "fullYear_roll",
 ])
 def test_outputs_equal_with_names_kept_out_multi_solve(
         scenario, tmp_path, tmp_path_factory, monkeypatch, test_db_url, test_solver_config_dir) -> None:

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 import spinedb_api as api
-from spinedb_api import Map, import_data
+from spinedb_api import Map
 
 from flextool.representative_periods import preprocess as pp
 from flextool.representative_periods.clustering import (
@@ -40,15 +40,10 @@ from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
 from flextool.representative_periods.weights import compute_weight_matrix
-from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
-_SCHEMA = (
-    Path(__file__).resolve().parents[3]
-    / "flextool"
-    / "schemas"
-    / "spinedb_schema.json"
-)
+from tests.db_utils import new_db
+
 
 # 8 timesteps → with period_length 2 gives 4 base periods.
 _KEYS = [f"t{i:02d}" for i in range(1, 9)]
@@ -70,57 +65,46 @@ def _build_db(
     the inflow are time-varying, so the default profile/inflow stack also has
     two usable features.
     """
-    initialize_database(str(_SCHEMA), str(db_path))
-    url = f"sqlite:///{db_path}"
 
     # Demand and availability chosen so periods are clearly distinguishable.
     demand = Map(_KEYS, [-10.0, -40.0, -80.0, -20.0, -15.0, -90.0, -30.0, -25.0])
     wind_pf = Map(_KEYS, [0.9, 0.2, 0.1, 0.8, 0.7, 0.05, 0.6, 0.5])
     timeline = Map(_KEYS, [1.0] * len(_KEYS))
 
-    with open_database_mapping(url) as db:
-        _count, errors = import_data(
-            db,
-            alternatives=[[scenario_name, ""]],
-            scenarios=[[scenario_name, True, ""]],
-            scenario_alternatives=[[scenario_name, scenario_name]],
-            entities=[
-                ["node", ["n1"], None],
-                ["profile", ["wind_profile"], None],
-                ["unit", ["wind"], None],
-                ["timeline", ["main"], None],
-                ["unit__outputNode", ["wind", "n1"], None],
-                ["unit__node__profile", ["wind", "n1", "wind_profile"], None],
-            ],
-            # Activate every entity in the scenario's alternative — the scenario
-            # filter drops parameter values of entities that are not active, so
-            # without this the reader (running inside the filter) sees no inflow
-            # / existing / VRE.
-            entity_alternatives=[
-                ["node", ["n1"], scenario_name, True],
-                ["profile", ["wind_profile"], scenario_name, True],
-                ["unit", ["wind"], scenario_name, True],
-                ["timeline", ["main"], scenario_name, True],
-                ["unit__outputNode", ["wind", "n1"], scenario_name, True],
-                [
-                    "unit__node__profile",
-                    ["wind", "n1", "wind_profile"],
-                    scenario_name,
-                    True,
-                ],
-            ],
-            parameter_values=[
-                ["node", "n1", "inflow", demand, scenario_name],
-                ["profile", "wind_profile", "profile", wind_pf, scenario_name],
-                ["timeline", "main", "timestep_duration", timeline, scenario_name],
-                # NO profile_method → schema default upper_limit → VRE.
-                ["unit", "wind", "existing", wind_existing, scenario_name],
-                ["unit", "wind", "invest_method", "invest_no_limit", scenario_name],
-            ],
-        )
-        assert not errors, errors
-        db.commit_session("netload preprocess fixture")
-    return url
+    return new_db(db_path, alternatives=[[scenario_name, ""]], scenarios=[[scenario_name, True, ""]],
+                  scenario_alternatives=[[scenario_name, scenario_name]],
+                  entities=[
+                      ["node", ["n1"], None],
+                      ["profile", ["wind_profile"], None],
+                      ["unit", ["wind"], None],
+                      ["timeline", ["main"], None],
+                      ["unit__outputNode", ["wind", "n1"], None],
+                      ["unit__node__profile", ["wind", "n1", "wind_profile"], None],
+                  ],
+                  # Activate every entity in the scenario's alternative — the scenario filter drops parameter values
+                  # of entities that are not active, so without this the reader (running inside the filter) sees no
+                  # inflow / existing / VRE.
+                  entity_alternatives=[
+                      ["node", ["n1"], scenario_name, True],
+                      ["profile", ["wind_profile"], scenario_name, True],
+                      ["unit", ["wind"], scenario_name, True],
+                      ["timeline", ["main"], scenario_name, True],
+                      ["unit__outputNode", ["wind", "n1"], scenario_name, True],
+                      [
+                          "unit__node__profile",
+                          ["wind", "n1", "wind_profile"],
+                          scenario_name,
+                          True,
+                      ],
+                  ],
+                  parameter_values=[
+                      ["node", "n1", "inflow", demand, scenario_name],
+                      ["profile", "wind_profile", "profile", wind_pf, scenario_name],
+                      ["timeline", "main", "timestep_duration", timeline, scenario_name],
+                      # NO profile_method → schema default upper_limit → VRE.
+                      ["unit", "wind", "existing", wind_existing, scenario_name],
+                      ["unit", "wind", "invest_method", "invest_no_limit", scenario_name],
+                  ])
 
 
 def _read_timeset_maps(url: str, alt: str, timeset_name: str) -> tuple[Map, Map]:

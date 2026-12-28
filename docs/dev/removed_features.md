@@ -25,6 +25,13 @@ Each line: name — what it did — why removed — commit to restore from (the 
   folder of an imported project to `solver_config/` — compatibility for a development build only — `f97887955^`.
 - `execution_limits` / `max_workers` in `projects.yaml` — global execution limits — loaded and saved but never
   read (the project's own limits apply); an existing key is ignored and dropped on the next save — `23488fbab^`.
-- CSV reload (`flextool/engine/_csv_reload/`) — rebuilds a model from a CSV dump without the database — shelved,
-  not removed: the code and its opt-in tests (`tests/csv_reload/`, `-m csv_reload`) stay in the tree unmaintained;
-  the CSV dump itself is maintained — see `flextool/engine/_csv_reload/CLAUDE.md`.
+- CSV reload (`flextool/engine/_csv_reload/`, tests in `tests/csv_reload/`) — rebuilt a model from a CSV dump without
+  the database, and wrote a solve's outputs from an MPS file and a solution file — nothing used it and it had fallen
+  behind the engine; the CSV dump stays — `9fecdadcb`.
+- Files of `--csv-dump` that nothing read: the entity lists `entity`, `node`, `process_unit` and `process_connection` of
+  `FlexData.dump_csvs` (a run's dump has the run's own tables of the same names), the wide unit sizes
+  `input/p_entity_unitsize.csv` (`solve_data/p_entity_unitsize.csv` has them, one row each) and the
+  always empty `solve_data/solve__p_entity_pre_existing.csv` — duplicates — `9fecdadcb`.
+- `include_existing_fixed_cost` (`build_flextool`, with the FlexData fields `ed_existing_salvage_credit` and
+  `ed_existing_replacement`) — added the fixed cost, the replacements and the salvage credits of existing capacity to
+  the objective, a constant — no run set it, only tests did; the cost tables report the same amounts — `8f343bd61`.

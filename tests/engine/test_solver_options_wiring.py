@@ -9,7 +9,6 @@ override alternative (never a checked-in ``.sqlite``).
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import sys
@@ -18,11 +17,16 @@ from pathlib import Path
 import pytest
 from polar_high import Problem
 
-from flex_toy_existing_fixed_cost import data as toy_data
+from flex_toy_one_unit import data as toy_data
 
 from flextool.engine.input._solve_config import SolverConfig
 from flextool.engine.solve import _benders
 from flextool.engine.solve._solver_dispatch import _resolve_effective_highs_options
+
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
+
+pytestmark = pytest.mark.platform
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -39,17 +43,6 @@ EXPECTED = {
     "random_seed": 0,
     "simplex_scale_strategy": 2,
 }
-
-
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
 
 
 def _norm(value):
@@ -109,19 +102,14 @@ def test_build_flextool_does_not_set_solver_options() -> None:
 
 @pytest.fixture(scope="module")
 def options_db(tmp_path_factory) -> tuple[str, Path]:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base=["init", "west", "coal"],
         values=[["solve", SOLVE, "solver_arguments",
                  {"index_type": "str", "index_name": "x", "data": [["presolve", "off"]]}],
                 ["solve", SOLVE, "solver_mip_gap", 0.05]])
     work = tmp_path_factory.mktemp("solver_options_db")
-    (work / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     cfg = work / "solver_config"
     cfg.mkdir()
     (cfg / "highs.opt").write_text(HIGHS_OPT, encoding="utf-8")
@@ -292,17 +280,12 @@ def test_solver_precommand_is_never_run(tmp_path, monkeypatch) -> None:
     process (the command would come from the input database, so it must never reach a shell)."""
     import subprocess
 
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     marker = tmp_path / "precommand_ran"
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base=["init", "west", "coal"],
         values=[["solve", SOLVE, "solver_precommand", f"touch {marker}"]])
-    (tmp_path / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "f.json", tmp_path / "f.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "f.sqlite", data)
 
     started: list[str] = []
     real_popen = subprocess.Popen
@@ -349,19 +332,14 @@ class _Stop(Exception):
 
 @pytest.fixture(scope="module")
 def benders_db(tmp_path_factory) -> tuple[str, Path]:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base="lh2_three_region_trade_invest",
         values=[["solve", "lh2_trade_invest", "solver_arguments",
                  {"index_type": "str", "index_name": "x",
                   "data": [["primal_feasibility_tolerance", 1e-9]]}]])
     work = tmp_path_factory.mktemp("benders_options_db")
-    (work / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     cfg = work / "solver_config"
     cfg.mkdir()
     (cfg / "highs.opt").write_text("dual_feasibility_tolerance=1e-8\n", encoding="utf-8")
@@ -446,8 +424,6 @@ def test_benders_converges_with_threads_and_parallel_regions(tmp_path, monkeypat
     master (threads 2) and the single-threaded parallel region pass share HiGHS' global scheduler.  Before, the
     master's warm re-solve after the region pass was rejected by HiGHS and Benders crashed."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     monkeypatch.delenv("FLEXTOOL_BENDERS_WORKERS", raising=False)
     monkeypatch.delenv("FLEXTOOL_THREADS", raising=False)  # no budget: the cores, so threads=2 is kept
@@ -458,8 +434,7 @@ def test_benders_converges_with_threads_and_parallel_regions(tmp_path, monkeypat
         (cfg / "highs.opt").write_text("parallel=off\n", encoding="utf-8")
     else:
         (cfg / "highs.opt").write_text("threads=2\nparallel=on\n", encoding="utf-8")
-    url = json_to_db(FIXTURES / "lh2_three_region_trade_invest.json", tmp_path / "f.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "f.sqlite", FIXTURES / "lh2_three_region_trade_invest.json")
     seen: list[dict] = []
     real = _benders._loop.WarmProblem
 
@@ -578,17 +553,11 @@ def test_scaling_config_comes_from_run_options(monkeypatch) -> None:
 
 @pytest.fixture(scope="module")
 def gurobi_db(tmp_path_factory) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(data, name="custom", base=["init", "west", "coal"],
+    data = lp_snapshot()._overlay(data, name="custom", base=["init", "west", "coal"],
                                    values=[["solve", SOLVE, "solver", "gurobi"]])
     work = tmp_path_factory.mktemp("gurobi_db")
-    (work / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "f.sqlite", data)
 
 
 def test_second_run_in_a_process_uses_its_own_solver_config(gurobi_db, tmp_path, monkeypatch) -> None:

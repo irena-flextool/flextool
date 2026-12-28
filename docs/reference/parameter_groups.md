@@ -77,19 +77,35 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 
 **Errors**
 
+- A parameter default that differs from FlexTool's, or an entity class whose `active_by_default` does. This is checked
+  first, for the whole database, and the message names at most ten of them. FlexTool reads some defaults from the
+  database and some from its own code, so a changed one would count for some entities and not for others. Give the value
+  to the entities that should have it, and set the default back. The command `flextool-reset-defaults` does both
+  ([Resetting changed defaults](../terminal_workflow.md#resetting-changed-defaults)).
 - An *upper_limit* or *fixed* `unit__node__profile`, `storage__profile` or `connection__profile` link whose `profile`
   has no value in the scenario (it would hold the flow or the storage state at 0). The message names the link and
   the profile, and the alternatives that hold the profile's value when the scenario does not include them.
   A *lower_limit* link without a value is allowed (a floor of 0).
 - `efficiency` of a unit or a connection at or below 0.
 - Unit `min_load` outside [0, 1]; `availability` below 0 (unit, connection, node).
-- `capacity_max_coeff` below 0.
+- `max_share_of_capacity` below 0.
 - A minimum above its maximum, when the `invest_method` uses that pair: `invest_min_period` / `invest_max_period`,
   `retire_min_period` / `retire_max_period`, `cumulative_min_capacity` / `cumulative_max_capacity` (compared per
   period; a constant applies to every period), `invest_min_total` / `invest_max_total`, `retire_min_total` /
   `retire_max_total` (unit, connection, node, group). No capacity could meet both.
+- A maximum that the `invest_method` reads and the scenario does not give (unit, connection, storage, group):
+  `invest_max_period` / `retire_max_period`, `invest_max_total` / `retire_max_total`, and `cumulative_max_capacity` with
+  *cumulative_limits*. Give 0 to forbid, `inf` for no limit. *cumulative_limits* with only a
+  `cumulative_min_capacity` is asked for the maximum only where it would act: a solve of the run invests (it has
+  `invest_periods` and does not roll), and a group has a member that may invest, retire or have its life extended.
+- A group limit that is switched on and has no value, where it would act: `capacity_margin_absolute` /
+  `capacity_margin_relative` with their `capacity_margin_method` (a solve of the run invests), `inertia_limit` with
+  `has_inertia` and `non_synchronous_limit` with `has_non_synchronous` (not left out of every solve by
+  `reduce_system_detail_method`). The group must have a balance node: a CO2 group of fuel nodes is not asked.
+- For both: an empty map (it cancels the value of a lower alternative) is no value.
+- `ramp_speed_up` / `ramp_speed_down` of 0 on a flow whose `ramp_method` limits ramps, or below 0: leave the speed empty for no limit.
 - `lifetime_technical` or `payback_time` at or below 0 on an entity that can invest or retire (the investment would be charged for no years).
-- A map key of a period parameter (`existing`, `invest_cost`, `startup_cost`, `co2_max_period`, `lifetime_technical`, and
+- A map key of a period parameter (`existing`, `invest_cost`, `startup_cost`, `co2_max_annual`, `lifetime_technical`, and
   every other parameter that takes a period map) that is not a period: the readers would drop the value without a
   word (*y2020* for *p2020* gave no capacity). Periods are the keys of every `period_timeset`, the solve period lists,
   `years_represented`, the first level of `stochastic_branches`, the stochastic branch periods (*p2035_high*: the
@@ -112,8 +128,6 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 
 **Warnings**
 
-- A `storage__profile` or `connection__profile` link without a `profile_method` (the default *none* does not apply the
-  profile).
 - `availability` above 1.5, and a profile above 1.5 on an *upper_limit* / *fixed* unit link: values above 1.5 look
   like percentages (95 for 0.95). A capacity factor slightly above 1 (rounding, measured data) is not reported. The
   profile check runs right after the data is read.
@@ -131,7 +145,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
   profile ties: only `max_flow_for_unconstrained_variables` bounds it. Such an input is a free dump load on its node,
   such an output a free source. Tie it with a user constraint (`constraint_flow_coeff`), or give it a non-zero
   `conversion_flow_coeff`. A unit with an input whose outputs all have
-  coefficient 0 gets one warning (it uses no input). `capacity_max_coeff` / `capacity_min_coeff` on such an output
+  coefficient 0 gets one warning (it uses no input). `max_share_of_capacity` / `min_share_of_min_load` on such an output
   has no effect.
 - A node (not *commodity*) without any unit (`unit__inputNode`, `unit__outputNode`) or connection
   (`connection__node__node`) in the scenario: with an `inflow` only the penalty slack (`penalty_up` /

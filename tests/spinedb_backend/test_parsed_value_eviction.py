@@ -91,8 +91,7 @@ def _get_map_class_param(backend: SpineDBBackend) -> tuple[str, str]:
         if len(map_rows) > best_count:
             best = (cls, par)
             best_count = len(map_rows)
-    if best is None:
-        pytest.skip("No (class, param) with map-typed rows in examples.sqlite")
+    assert best is not None, "no map-typed value in examples.sqlite"
     return best
 
 
@@ -115,9 +114,6 @@ def test_parsed_value_reparse_after_eviction(
     earlier (``_parsed_then_evict``) gets the same value."""
     cl_par = _get_map_class_param(backend_with_index)
     rows = backend_with_index._get_parameter_value_index()[cl_par]
-    if not rows:
-        pytest.skip("no rows for selected (class, param)")
-
     sample = rows[0]
     # Force parse, snapshot a serialisable form, drop, re-parse.
     before = sample["parsed_value"]

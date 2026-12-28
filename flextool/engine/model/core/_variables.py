@@ -258,7 +258,8 @@ def _reserve_coupling(b: _Build) -> None:
     # v_flow: factor 1 where v_flow is the input (an indirect unit's input arc, a sink-less unit), 1/slope
     # on a direct input→output arc.  Down at the source raises the flow (maxFlow, maxFlow_online,
     # maxInputFlow_online, profile_flow_upper_limit); up at the source lowers it
-    # (profile_flow_lower_limit; the floors in _unit_floors).  Connections are not coupled.
+    # (profile_flow_lower_limit; the floors in _unit_floors).  Connections have rows of their own for it:
+    # connection_reserve_* (_reserve_connection) and profile_flow_*_limit_reserve (_profiles).
     unit_arcs = _unit_floors.all_unit_arcs(b.d)
     if unit_arcs is None:
         return

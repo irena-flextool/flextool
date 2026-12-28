@@ -17,10 +17,15 @@ Hand-derived expectations, from ``extensions.EXTENSIONS`` (user constraints: the
 - the unit ``u`` with ``constraint_capacity_coeff`` (``c1`` | 2) in alternative ``Base``: imported from a workbook
   that lists no extension, the target gets user constraints, the log line names the ``constraint`` class (the entity
   ``c1``) and ``unit.constraint_capacity_coeff``, and the value is there.
+- a workbook of FlexTool 4.8.0 or 4.8.1 (data versions 88 and 89) lists its extensions too: its database keeps that
+  choice through the upgrade (:func:`older`), whichever way it is imported: the window's three ways and
+  ``flextool-read-tabular-input`` share the import plan, and the command without an upgrade refuses it.
 """
 from __future__ import annotations
 
+import shutil
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import openpyxl
@@ -28,10 +33,17 @@ import pytest
 from spinedb_api import Map, to_database
 
 from flextool._resources import package_data_path
+from flextool.process_inputs import detect_excel_format
+from flextool.process_inputs.workbook_import import import_workbook
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import METADATA_PREFIX
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.shipped_defaults import default_differences
+
+from tests._support.older_workbook import as_workbook_of
+from tests.db_utils import plain
+from tests.update_flextool._rerun import diff, restamp_file, snapshot
 
 UC = "user_constraints"
 EVERY = frozenset({"complex_investments", "complex_solves", "reserves", "stochastics", "transfer_physics", UC})
@@ -110,8 +122,6 @@ def test_core_only_export_has_no_extension_sheet_or_row(workbooks) -> None:
 
 
 def test_full_export_carries_the_installed_list(workbooks) -> None:
-    from flextool.process_inputs import detect_excel_format
-
     texts = _sheet_texts(workbooks["full"])
     assert "unit_constraint_c" in texts
     info = detect_excel_format(workbooks["full"])
@@ -121,8 +131,6 @@ def test_full_export_carries_the_installed_list(workbooks) -> None:
 
 @pytest.mark.parametrize("name, installed", [("core", {}), ("full", dict.fromkeys(EVERY, str(FLEXTOOL_DB_VERSION)))])
 def test_round_trip_keeps_the_extensions(workbooks, tmp_path, name, installed) -> None:
-    from flextool.process_inputs.workbook_import import import_workbook
-
     target = tmp_path / "back.sqlite"
     import_workbook(workbooks[name], target)
     assert _installed(target) == installed
@@ -145,9 +153,6 @@ def _drop_extension_rows(src: Path, dst: Path) -> None:
 
 
 def test_values_of_an_uninstalled_extension_install_it(workbooks, tmp_path, capfd) -> None:
-    from flextool.process_inputs import detect_excel_format
-    from flextool.process_inputs.workbook_import import import_workbook
-
     xlsx = tmp_path / "no_list.xlsx"
     _drop_extension_rows(workbooks["full"], xlsx)
     assert detect_excel_format(xlsx).extensions == frozenset()   # the database starts core only
@@ -164,101 +169,156 @@ def test_values_of_an_uninstalled_extension_install_it(workbooks, tmp_path, capf
     assert list(value.indexes) == ["c1"] and list(value.values) == [2.0]
 
 
-def _definitions(path: Path) -> set[tuple[str, str]]:
-    con = sqlite3.connect(path)
-    try:
-        return set(con.execute("SELECT c.name, d.name FROM parameter_definition d "
-                               "JOIN entity_class c ON c.id = d.entity_class_id"))
-    finally:
-        con.close()
+def _fee_ladder(price: float) -> Map:
+    return Map(["1", "2"], [Map(["price", "quantity"], [price, 100.0]), Map(["price", "quantity"], [2.0 * price, float("inf")])], index_name="tier")
+
+
+#: Data, most of it with another name or meaning at data versions 88 and 89 (the CO2 limits, their fee ladders, the shares of
+#: a unit's output): ``(class, entity, parameter, value)``.
+_OLDER = [("group", ("g",), "co2_method", "annual"), ("group", ("g",), "co2_max_annual", 5.0),
+          ("unit__outputNode", ("u", "n"), "max_share_of_capacity", 0.8), ("profile", ("p",), "profile", 0.5),
+          ("reserve__upDown__group", ("primary", "up", "g"), "reservation", 10.0),
+          ("unit__outputNode", ("u", "n"), "min_share_of_min_load", 0.5),
+          ("group", ("h",), "co2_method", "price_annual_cumulative"), ("group", ("h",), "co2_price", 3.0),
+          ("group", ("h",), "co2_max_annual", Map(["p2030", "p2040"], [2e6, 1e6], index_name="period")),
+          ("group", ("h",), "co2_max_cumulative", 5e6), ("group", ("h",), "fee_above_co2_max_annual", _fee_ladder(60.0)),
+          ("group", ("h",), "fee_above_co2_max_cumulative", _fee_ladder(65.0))]
+_LINKS = [("node", ("n",)), ("group", ("g",)), ("group", ("h",)), ("connection", ("c",)), ("profile", ("p",)),
+          ("unit__outputNode", ("u", "n")), ("connection__profile", ("c", "p")), ("reserve", ("primary",)),
+          ("reserve__upDown__group", ("primary", "up", "g")), ("reserve__upDown__unit__node", ("primary", "up", "u", "n"))]
+
+
+@pytest.fixture(scope="module")
+def older(tmp_path_factory):
+    """``older(name, version)``: the workbook of FlexTool 4.8.0 (data version 88) or 4.8.1 (89) of a database with the
+    data above, with the extension *reserves* only, or with all of them (*full*, with a coefficient of user constraints
+    too)."""
+    folder = tmp_path_factory.mktemp("older")
+
+    def build(name: str, version: int) -> Path:
+        now = folder / f"{name}.xlsx"
+        if not now.exists():
+            url = _db(folder / f"{name}.sqlite", None if name == "full" else (name,), coeff=name == "full")
+            with open_database_mapping(url) as db:
+                for cls, byname in _LINKS:
+                    db.add_entity(entity_class_name=cls, entity_byname=byname)
+                for cls, byname, parameter, content in _OLDER:
+                    value, type_ = to_database(content)
+                    db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=parameter,
+                                           alternative_name="Base", value=value, type=type_)
+                db.commit_session("older data")
+            _export(url, now)
+        return as_workbook_of(version, now, folder / f"{name}_{version}.xlsx")
+
+    return build
+
+
+def _values(path: Path) -> dict[tuple, object]:
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        return {(v["entity_class_name"], v["entity_byname"], v["parameter_definition_name"]): plain(v["parsed_value"])
+                for v in db.get_items("parameter_value") if v["entity_class_name"] != "unit"}
+
+
+def _schema(path: Path) -> dict:
+    """The schema with its descriptions and defaults.  The members of a list without their order: an upgrade leaves the
+    order of the members that a list has."""
+    parts = snapshot(path)
+    return {**{part: parts[part] for part in ("definitions", "classes", "lists", "parameter_groups")},
+            "list_values": {name: sorted(value for _index, value in members) for name, members in parts["list_values"].items()}}
 
 
 @pytest.fixture
-def one_version_later(monkeypatch):
-    """The import plan as a FlexTool one data version later makes it: a workbook of this version is an older one,
-    imported into the v25 template migrated up to its version (which has every extension), then migrated."""
+def one_upgrade(tmp_path_factory, monkeypatch):
+    """The database that the import of an older workbook starts from is built once: the first import prepares it itself, up to
+    data version 88, and leaves a copy; the later ones start from the copy and go on to their own version."""
     from flextool.process_inputs import workbook_import
+    from flextool.update_flextool.db_migration import migrate_database
 
-    monkeypatch.setattr(workbook_import, "CURRENT_FLEXTOOL_DB_VERSION", FLEXTOOL_DB_VERSION + 1)
+    prepare = workbook_import.prepare_import_database
 
+    def prepare_once(plan, db_path) -> None:
+        if plan.template != workbook_import.V25_TEMPLATE:
+            return prepare(plan, db_path)
+        at_88 = _PREPARED.get(88)
+        if at_88 is None:
+            prepare(replace(plan, pre_migrate_to=88), db_path)
+            _PREPARED[88] = at_88 = tmp_path_factory.mktemp("prepared") / "at_88.sqlite"
+            shutil.copyfile(db_path, at_88)
+        else:
+            shutil.copyfile(at_88, db_path)
+        migrate_database(str(db_path), up_to=plan.pre_migrate_to, keep_copy=False)
 
-def test_an_older_core_only_workbook_stays_core_only(workbooks, tmp_path, one_version_later) -> None:
-    from flextool.process_inputs.workbook_import import V25_TEMPLATE, import_workbook, plan_workbook_import
-
-    plan = plan_workbook_import(workbooks["core"])
-    assert (plan.template, plan.pre_migrate_to, plan.migrate_after) == (V25_TEMPLATE, FLEXTOOL_DB_VERSION, True)
-    assert "--new-target" in plan.import_args(workbooks["core"], "sqlite:///x.sqlite")
-    target = tmp_path / "back.sqlite"
-    import_workbook(workbooks["core"], target)
-    assert _installed(target) == {}
-    assert not {"constraint", "reserve", "upDown", "reserve__upDown__group"} & _classes(target)
-    have = _definitions(target)
-    assert not {("connection", "reactance"), ("group", "transfer_method"), ("group", "non_synchronous_limit")} & have
-    assert {("unit", "efficiency"), ("connection", "transfer_method")} <= have
-    # the description a core-only database gets: no DC power-flow bullet
-    assert "dc_power_flow_with_angles" not in _description(target, "connection", "startup_method")
+    monkeypatch.setattr(workbook_import, "prepare_import_database", prepare_once)
 
 
-def test_an_older_workbook_keeps_the_extension_it_has_data_of(workbooks, tmp_path, one_version_later,
-                                                              capfd) -> None:
-    """The full workbook without its list: user constraints stay (the workbook has their data) and say so; the
-    other extensions are left out."""
-    from flextool.process_inputs.workbook_import import import_workbook
+#: Data version: the database of :func:`one_upgrade` (per process, as the module runs on one worker).
+_PREPARED: dict[int, Path] = {}
 
-    xlsx = tmp_path / "no_list.xlsx"
-    _drop_extension_rows(workbooks["full"], xlsx)
-    target = tmp_path / "back.sqlite"
+
+@pytest.mark.usefixtures("one_upgrade")
+@pytest.mark.parametrize("name, version, installed", [("reserves", 88, {"reserves"}), ("full", 89, EVERY)])
+def test_a_workbook_of_an_older_version_keeps_its_choice_of_extensions(older, tmp_path, name, version, installed) -> None:
+    """The database is built at the workbook's version, takes the values under the names of that version, and is then
+    upgraded: it ends as a new database with the extensions that the workbook lists (descriptions and defaults too).  A
+    link that a run of that version read without a value keeps what the run read: the profile *none*, the reserve 0.  The
+    import keeps no copy of a database from before an upgrade: that database is its own."""
+    xlsx = older(name, version)
+    info = detect_excel_format(xlsx)
+    assert (info.version, info.extensions) == (version, installed)
+    target, new = tmp_path / "back.sqlite", tmp_path / "new.sqlite"
     import_workbook(xlsx, target)
-    assert ("Installed the extension User constraints (user_constraints): the workbook has data of constraint, "
-            "unit.constraint_capacity_coeff.") in capfd.readouterr().out
-    assert _installed(target) == {UC: "88"}
-    assert "constraint" in _classes(target) and "reserve" not in _classes(target)
-    assert ("connection", "reactance") not in _definitions(target)
+    assert [p.name for p in tmp_path.iterdir()] == ["back.sqlite"]
+    assert _installed(target).keys() == installed
+    initialize_database(str(SCHEMA), str(new), extensions=installed)
+    assert diff(_schema(new), _schema(target)) == []
+    with open_database_mapping(f"sqlite:///{target.as_posix()}") as db:
+        assert default_differences(db) == []
+    assert _values(target) == {
+        **{(cls, byname, parameter): plain(value) for cls, byname, parameter, value in _OLDER},
+        ("connection__profile", ("c", "p"), "profile_method"): "none",
+        ("reserve__upDown__unit__node", ("primary", "up", "u", "n"), "max_share"): 0.0}
 
 
-def _description(path: Path, cls: str, name: str) -> str:
-    con = sqlite3.connect(path)
-    try:
-        (text,) = con.execute("SELECT d.description FROM parameter_definition d JOIN entity_class c "
-                              "ON c.id = d.entity_class_id WHERE c.name = ? AND d.name = ?", (cls, name)).fetchone()
-    finally:
-        con.close()
-    return text
-
-
-def test_an_older_workbook_keeps_reserves_it_has_data_of(tmp_path, one_version_later, capfd) -> None:
-    """A workbook (no list) with the reserve ``primary`` and its ``reserve__upDown__group`` *primary--up--g*
-    (``reservation`` 10): reserves stay with the ``upDown`` entities up and down, and the log says why; user
-    constraints and transfer physics are left out."""
-    from flextool.process_inputs.workbook_import import import_workbook
-
-    url = _db(tmp_path / "res.sqlite")
-    with open_database_mapping(url) as db:
-        db.add_entity(entity_class_name="group", entity_byname=("g",))
-        db.add_entity(entity_class_name="reserve", entity_byname=("primary",))
-        db.add_entity(entity_class_name="reserve__upDown__group", entity_byname=("primary", "up", "g"))
-        value, type_ = to_database(10.0)
-        db.add_parameter_value(entity_class_name="reserve__upDown__group", entity_byname=("primary", "up", "g"),
-                               parameter_definition_name="reservation", alternative_name="Base",
-                               value=value, type=type_)
-        db.commit_session("reserve")
-    xlsx = tmp_path / "res_no_list.xlsx"
-    _drop_extension_rows(_export(url, tmp_path / "res.xlsx"), xlsx)
-    target = tmp_path / "back.sqlite"
+@pytest.mark.usefixtures("one_upgrade")
+def test_a_workbook_of_an_older_version_gets_the_extensions_it_has_data_of(older, tmp_path, capfd) -> None:
+    """The workbook of every extension without its list: user constraints and reserves stay, since it has data of them, and
+    the log says why.  The other extensions are left out, as they all are when a list is empty and the workbook has no data
+    of any."""
+    xlsx, target = tmp_path / "no_list.xlsx", tmp_path / "back.sqlite"
+    _drop_extension_rows(older("full", 89), xlsx)
     import_workbook(xlsx, target)
     out = capfd.readouterr().out
+    assert ("Installed the extension User constraints (user_constraints): the workbook has data of constraint, "
+            "unit.constraint_capacity_coeff.") in out
     assert "Installed the extension Reserves (reserves): the workbook has data of " in out
     assert "reserve__upDown__group.reservation" in out
-    assert _installed(target) == {"reserves": "88"}
-    assert {"reserve", "upDown", "reserve__upDown__group"} <= _classes(target)
-    assert not {"constraint"} & _classes(target)
-    assert ("connection", "reactance") not in _definitions(target)
-    con = sqlite3.connect(target)
-    try:
-        updown = {r[0] for r in con.execute("SELECT e.name FROM entity e JOIN entity_class c "
-                                            "ON c.id = e.class_id WHERE c.name = 'upDown'")}
-        (reservation,) = con.execute("SELECT count(*) FROM parameter_value v JOIN parameter_definition d "
-                                     "ON d.id = v.parameter_definition_id WHERE d.name = 'reservation'").fetchone()
-    finally:
-        con.close()
-    assert updown == {"up", "down"} and reservation == 1
+    assert _installed(target).keys() == {UC, "reserves"}
+    have = snapshot(target)
+    assert {"constraint", "reserve", "upDown", "reserve__upDown__group"} <= have["classes"].keys()
+    assert not {("connection", "reactance"), ("group", "transfer_method")} & have["definitions"].keys()
+    assert {("upDown", ("up",)), ("upDown", ("down",))} <= set(have["entities"])
+    assert _values(target)["reserve__upDown__group", ("primary", "up", "g"), "reservation"] == 10.0
+
+
+def test_the_direct_command_refuses_a_workbook_of_another_version(older, workbooks, tmp_path, monkeypatch) -> None:
+    """``flextool-read-self-describing-tabular-input`` writes into the database it is given and upgrades nothing.  An older
+    workbook has other names, and its links without a value mean something else: the command stops before it deletes
+    anything, with and without ``--no-purge``, and names the way that works.  So it does with a workbook newer than the
+    database."""
+    from flextool.cli import cmd_read_self_describing_tabular_input
+
+    target = tmp_path / "input.sqlite"
+    url = _db(target, ())
+    for xlsx, version, extra, advice in (
+            (older("reserves", 89), FLEXTOOL_DB_VERSION, [], "flextool-read-tabular-input"),
+            (older("reserves", 89), FLEXTOOL_DB_VERSION, ["--no-purge"], "Update to current version"),
+            (workbooks["core"], 89, [], "flextool-migrate-database")):
+        if version != FLEXTOOL_DB_VERSION:
+            restamp_file(target, version)
+        before = snapshot(target)
+        monkeypatch.setattr("sys.argv", ["import", str(xlsx), url, *extra])
+        with pytest.raises(SystemExit) as stopped:
+            cmd_read_self_describing_tabular_input.main()
+        assert f"is of FlexTool data version {detect_excel_format(xlsx).version}" in str(stopped.value.code)
+        assert advice in str(stopped.value.code)
+        assert diff(before, snapshot(target)) == []

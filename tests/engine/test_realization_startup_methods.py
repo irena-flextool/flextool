@@ -42,13 +42,12 @@ from __future__ import annotations
 
 import base64
 import json
-import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 
+from tests.db_utils import b64, new_db
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import as_single_within_solve, build, utf8
 
@@ -67,10 +66,6 @@ PINNED_OBJECTIVE = 8_760_000.0
 REDECIDED = {"linear": (0.4, 1_752_000.0), "integer": (1.0, 4_380_000.0)}
 
 
-def _enc(value) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "str" if isinstance(value, str) else "float"]
-
-
 def _variant(startup: str, form: str, fixed: bool):
     """The fixture with the peaker's *startup* (in the group ``fix_in_uc`` when *fixed*), min_load 1 and realized CF
     0.8, as the market design (*form* ``design``) or a single ``within_solve`` solve."""
@@ -81,16 +76,16 @@ def _variant(startup: str, form: str, fixed: bool):
             d["entities"].append(["group__unit", ["fix_in_uc", "peaker"], None])
         for r in d["parameter_values"]:
             if r[1] == "peaker" and r[2] == "startup_method":
-                r[3] = _enc(startup)
+                r[3] = b64(startup)
             elif r[1] == "peaker" and r[2] == "min_load":
-                r[3] = _enc(1.0)
+                r[3] = b64(1.0)
             elif r[1] == "wprof" and r[2] == "profile":
                 m = json.loads(base64.b64decode(r[3][0]).decode())
                 for branch in m["data"]:
                     if branch[0] == "rlz":
                         for cell in branch[1]["data"][0][1]["data"]:
                             cell[1] = 0.8
-                r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+                r[3] = b64(m, r[3][1])
     return patch
 
 
@@ -114,52 +109,35 @@ def _connection_variant(fixed: bool):
                                      ["connection", ["link"], "init", True]]
         cmap = {"type": "map", "index_type": "str", "index_name": "constraint", "data": [["c_full", None]]}
         d["parameter_values"] += [
-            ["node", "ext", "node_type", _enc("balance"), "base"],
-            ["unit", "gen", "efficiency", _enc(1.0), "base"],
-            ["unit", "gen", "existing", _enc(1000.0), "base"],
-            ["unit__outputNode", ["gen", "ext"], "other_operational_cost", _enc(10.0), "base"],
-            ["connection", "link", "transfer_method", _enc("unidirectional"), "base"],
-            ["connection", "link", "existing", _enc(2.0), "base"],
-            ["connection", "link", "virtual_unitsize", _enc(50.0), "base"],
-            ["connection", "link", "startup_method", _enc("integer"), "base"],
+            ["node", "ext", "node_type", b64("balance"), "base"],
+            ["unit", "gen", "efficiency", b64(1.0), "base"],
+            ["unit", "gen", "existing", b64(1000.0), "base"],
+            ["unit__outputNode", ["gen", "ext"], "other_operational_cost", b64(10.0), "base"],
+            ["connection", "link", "transfer_method", b64("unidirectional"), "base"],
+            ["connection", "link", "existing", b64(2.0), "base"],
+            ["connection", "link", "virtual_unitsize", b64(50.0), "base"],
+            ["connection", "link", "startup_method", b64("integer"), "base"],
             ["connection", "link", "constraint_online_coeff", _map(cmap, 50.0), "base"],
             ["connection__node", ["link", "elec"], "constraint_flow_coeff", _map(cmap, -1.0), "base"],
-            ["constraint", "c_full", "sense", _enc("less_than"), "base"],
-            ["constraint", "c_full", "constant", _enc(0.0), "base"]]
+            ["constraint", "c_full", "sense", b64("less_than"), "base"],
+            ["constraint", "c_full", "constant", b64(0.0), "base"]]
     return patch
 
 
 def _map(template: dict, coeff: float) -> list:
     value = {**template, "data": [[template["data"][0][0], coeff]]}
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "map"]
+    return b64(value, "map")
 
 
 def _run(tmp_path: Path, patch) -> tuple[dict, Path]:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
 
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     patch(data)
-    fixture = tmp_path / "fixture.json"
-    fixture.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(fixture, tmp_path / "db.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "db.sqlite", data)
     work = tmp_path / "work"
     work.mkdir()
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        steps = run_chain_from_db(url, SCENARIO, work_folder=work, warm=False, keep_solutions=True)
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    steps = run_chain_from_db(url, SCENARIO, work_folder=work, warm=False, keep_solutions=True)
     return steps, work
 
 

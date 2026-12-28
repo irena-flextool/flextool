@@ -23,19 +23,16 @@ start on the new capacity: no storage, production 4.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import polars as pl
 import pytest
 import spinedb_api as api
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import build
 
-REPO = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
 STEPS = ["t0001", "t0002", "t0003", "t0004"]
 FO_B, WS_B = "bind_forward_only_blended_weights", "bind_within_solve_blended_weights"
 TOL = 1e-6
@@ -53,13 +50,8 @@ def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mi
     ``ts`` follows it; returns every step (a dict).  ``weights``: {base period: {block: weight}} in place of each
     block representing its own base period."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("rp_chain_ends")
-    db_path = work / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "ts"), ("node", "s"), ("unit", "src"),
                 ("unit__outputNode", ("src", "s")), ("solve", "sol")]
     values = [
@@ -116,15 +108,11 @@ def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mi
     values += [("node", "s", k, v) for k, v in s.items() if k not in NODE_PARAMETERS]
     entities += [tuple(e) for e in s_entities]
     values += [tuple(v) for v in s_values]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
-            scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
-            entity_alternatives=[("node", ("s",), "tiny", True), ("storage", ("s",), "tiny", True),
-                                 ("unit", ("src",), "tiny", True)],
-            parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
-        assert not errors, errors[:5]
-        db.commit_session("rp chain ends tiny model")
+    url = new_db(work / "tiny.sqlite", alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
+                 scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
+                 entity_alternatives=[("node", ("s",), "tiny", True), ("storage", ("s",), "tiny", True),
+                                      ("unit", ("src",), "tiny", True)],
+                 parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
     steps = run_chain_from_db(url, "tiny_s", work_folder=work / "w", keep_solutions=True)
     if sequence:
         assert all(st.solution is not None and st.solution.optimal for st in steps.values())
@@ -178,7 +166,7 @@ def test_fuel_tank_is_not_bought(tmp_path_factory):
     pb = build(step.flex_data)
     assert list(row_terms(pb, "rp_inter_period_start_fix")) == ["rp_inter_period_start_fix[s,p1,t0001]"]
     assert list(row_terms(pb, "rp_inter_period_end_match")) == ["rp_inter_period_end_match[s,p1,t0001,p1,t0003]"]
-    assert not row_terms(pb, "storage_state_start_binding")
+    assert not row_terms(pb, "storage_state_start_binding_cyclic_period")
 
 
 def test_fuel_tank_is_not_bought_without_representative_periods(tmp_path_factory):

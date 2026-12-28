@@ -3,7 +3,7 @@
 An objective target / bound / cutoff or an absolute gap (HiGHS ``objective_bound``, ``objective_target``,
 ``mip_abs_gap``; Gurobi ``BestObjStop``, ``MIPGapAbs``; ...) is written in the currency of the model's cost data.
 The solver compares it with the objective it works on: the cost × ``scale_the_objective`` (s, default 1e-6) and,
-for HiGHS, × ``2**user_objective_scale`` (N).  The objective constant (the existing fixed cost, O) is part of the
+for HiGHS, × ``2**user_objective_scale`` (N).  The objective constant (O; profile fees have one) is part of the
 objective and is scaled with it (item 245).  So HiGHS must get ``2**N · (s·V − O)`` for a level V and
 ``2**N · s·G`` for a gap G.
 
@@ -14,54 +14,42 @@ from those formulas, never read from the code.  Databases are built from JSON fi
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
 from polar_high import Problem
 
-from flex_toy_existing_fixed_cost import data as toy_data
+from flex_toy_one_unit import data as toy_data
 
 from flextool.engine import build_flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.solve import _benders
 from flextool.engine.solve._orchestration._highs_options import _format_solver_args_line, _highs_echo_translations
 
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 SOLVE = "y2020_2day_dispatch"
 
 
-
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 # ---------------------------------------------------------------------------
-# Item 245 and the objective scale on the Problem (toy: dispatch 1 000 €, existing fixed cost 5 000 €)
+# Item 245 and the objective scale on the Problem (toy: dispatch 1 000 €, and a constant of 5 000 €)
 # ---------------------------------------------------------------------------
 
 
 def _toy(scale: float = 1e-6) -> Problem:
     pb = Problem()
-    build_flextool(pb, toy_data(), include_existing_fixed_cost=True, scale_the_objective=scale)
+    build_flextool(pb, toy_data(), scale_the_objective=scale)
+    pb.add_obj_constant(5000.0 * scale)
     return pb
 
 
-def test_existing_fixed_cost_constant_is_scaled_with_the_objective() -> None:
-    """The fixture's objective is 1 000 € of fuel plus a 5 000 € constant: with s = 1e-6 the solved objective is
-    6 000 × 1e-6 = 0.006 and the constant 5 000 × 1e-6 = 0.005 (before item 245 the constant stayed 5 000)."""
+def test_the_constant_is_in_the_solved_objective() -> None:
+    """1 000 € of fuel plus a 5 000 € constant: with s = 1e-6 the solved objective is 6 000 × 1e-6 = 0.006."""
     pb = _toy()
-    assert pb._obj_offset == pytest.approx(0.005, rel=1e-12)
     pb.set_solver_options({"output_flag": False})
     sol = pb.solve()
     assert sol.obj == pytest.approx(0.006, rel=1e-9)
@@ -96,18 +84,12 @@ def test_solver_args_line_shows_the_solver_value_and_the_written_value() -> None
 
 
 def _db(tmp_path_factory, name: str, arguments: list[list]) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base=["init", "west", "coal"],
         values=[["solve", SOLVE, "solver_arguments", {"index_type": "str", "index_name": "x", "data": arguments}]])
     work = tmp_path_factory.mktemp(name)
-    (work / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "f.sqlite", data)
 
 
 #: An objective bound far above the optimum (inactive) and an absolute gap, in €.
@@ -198,18 +180,14 @@ def test_save_memory_child_gets_the_scaled_values(options_db, factor, bound, gap
 
 def test_benders_refuses_an_objective_bound_naming_option_and_layer(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads((FIXTURES / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base="lh2_three_region_trade_invest",
         values=[["solve", "lh2_trade_invest", "solver_arguments",
                  {"index_type": "str", "index_name": "x",
                   "data": [["objective_bound", 4.5e9], ["mip_abs_gap", 1e5]]}]])
-    (tmp_path / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "f.json", tmp_path / "f.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "f.sqlite", data)
     with pytest.raises(FlexToolConfigError) as err:
         run_chain_from_db(input_db_url=url, scenario_name="custom", work_folder=tmp_path / "w")
     msg = str(err.value)

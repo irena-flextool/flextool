@@ -50,8 +50,10 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
     K.HANDOFF_ONLINE_HISTORY:     ("process", "period", "step",
                                    "startup", "shutdown", "duration", "hours_to_end"),
     K.HANDOFF_CUMULATIVE_CO2:     ("group", "period", "value", "represented"),
+    K.HANDOFF_OWN_CO2:            ("group", "period", "represented"),
+    K.HANDOFF_CO2_ROUNDING:       ("group", "period", "value", "represented"),
     K.HANDOFF_CUMULATIVE_COMMODITY: ("commodity", "tier", "period",
-                                      "p_ladder_cum_realized_mwh"),
+                                      "p_ladder_cum_realized_mwh", "represented"),
     K.HANDOFF_CUM_SIM_HOURS:      ("period", "p_ladder_cum_sim_hours"),
     K.HANDOFF_CUMULATIVE_FLOWGROUP: ("group", "period", "flow", "hours", "weight"),
     K.HANDOFF_CUMULATIVE_USER_CONSTRAINT: ("constraint", "period", "value", "hours"),
@@ -195,6 +197,8 @@ def translate_delay_history_to_provider(timeline, solve: str, provider, active_t
 # Provider key, the frame its readers take (the storage use is read by the cascade itself).
 TOTAL_KEYS: tuple[tuple[str, str], ...] = (
     ("co2", K.HANDOFF_CUMULATIVE_CO2),
+    ("own_co2", K.HANDOFF_OWN_CO2),
+    ("co2_rounding", K.HANDOFF_CO2_ROUNDING),
     ("commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
     ("sim_hours", K.HANDOFF_CUM_SIM_HOURS),
     ("flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),
@@ -205,10 +209,10 @@ TOTAL_KEYS: tuple[tuple[str, str], ...] = (
 def translate_totals_to_provider(timeline, provider, *, solve: "str | None" = None, produced: bool = False) -> None:
     """Write the running totals of the run's realized timeline (``solve._realized_timeline.RealizedTimeline``) as
     their ``handoff/<field>`` Provider entries: what ``solve`` reads, realized by the sub-solves that started before it
-    (an empty header-only frame where nothing is).  ``produced``: the totals after ``solve``'s own write, under the
+    (an empty header-only frame where nothing is), of a scoped total those of its own solve instance.  ``produced``: the totals after ``solve``'s own write, under the
     ``produced_handoff/<field>`` keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
     for quantity, key in TOTAL_KEYS:
-        frame = timeline.total(quantity) if produced else timeline.total(quantity, solve=solve)
+        frame = timeline.total(quantity, solve=None if produced else solve, scope=timeline.scope(solve or timeline.current))
         if frame is None:
             frame = _empty_handoff_frame(key)
         provider.put(K.produced_handoff_key(key) if produced else key, frame)

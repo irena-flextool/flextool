@@ -8,6 +8,15 @@ import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+
+def start_serving(server: socketserver.BaseServer) -> threading.Thread:
+    """Serve on a thread of its own; it looks for a shutdown every 0.01 s (the default 0.5 s is what a test waits
+    when it closes its server)."""
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    thread.start()
+    return thread
+
+
 Answer = tuple[int, object] | tuple[int, object, dict[str, str]]
 
 
@@ -53,8 +62,7 @@ class FakeServer:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.thread = start_serving(self.server)
 
     @property
     def paths(self) -> list[str]:
@@ -107,7 +115,7 @@ class RawServer:
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        start_serving(self.server)
 
     @property
     def lines(self) -> list[str]:

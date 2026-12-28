@@ -12,7 +12,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from spinedb_api import Map
 
-from flextool.export_to_tabular.db_reader import DatabaseContents
+from flextool.export_to_tabular.db_reader import DatabaseContents, map_depth
 from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_LABEL, INDEX_NAME_ROW
 
 from flextool.export_to_tabular.formatting import (
@@ -31,7 +31,7 @@ from flextool.export_to_tabular.index_names import (
     shape_level_names,
     sheet_index_names,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, map_depth
+from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, number_types
 from flextool.export_to_tabular.excel_writer._common import (
     _leaf,
     check_sheet_size,
@@ -109,7 +109,7 @@ def write_array_transposed_sheet_v2(
                     continue
                 value = db_contents.parameter_values.get(key)
                 if value is not None and _is_array(value):
-                    arr = [_to_native(v) for v in value.values]
+                    arr = [_leaf(v) for v in value.values]
                     columns.append((alt, entity_byname, arr))
                     column_index_names[(alt, entity_byname)] = index_name_of(
                         value, entity_class, pname, "constant")
@@ -117,7 +117,7 @@ def write_array_transposed_sheet_v2(
                         max_array_len = len(arr)
                 elif value is not None and _is_scalar(value):
                     # String value = single-element array
-                    columns.append((alt, entity_byname, [_to_native(value)]))
+                    columns.append((alt, entity_byname, [_leaf(value)]))
                     column_index_names[(alt, entity_byname)] = array_index_name()
                     if 1 > max_array_len:
                         max_array_len = 1
@@ -274,6 +274,18 @@ def _get_nested_index_names(value: Any, depth: int, shape_names: tuple[str, ...]
     return names
 
 
+def _multi_index_depth(spec: SheetSpec, db_contents: DatabaseContents, pname: str) -> int | None:
+    """The number of index levels of the maps on the multi-index sheet *spec* of *pname*, None without one: one sheet
+    holds the maps of one depth, 2 on the _pt sheet of a parameter split by depth (period + time), 3 or more on its
+    _s sheet.  Where the database holds several, the deepest that the parameter's type list has, else the deepest."""
+    depths = {map_depth(value) for (cls, _byname, name, _alt), value in db_contents.parameter_values.items()
+              if name == pname and cls in spec.entity_classes and _is_map(value)
+              and not is_ladder_value(cls, pname, value)}
+    depths = {d for d in depths if d >= 2 and (spec.period_time is None or (d == 2) == spec.period_time)}
+    declared = {d for d in depths if f"{d}d_map" in number_types(db_contents, spec.entity_classes, pname)}
+    return max(declared or depths, default=None)
+
+
 def write_stochastic_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
@@ -292,6 +304,7 @@ def write_stochastic_sheet_v2(
         return
 
     pname = spec.parameter_names[0]
+    sheet_depth = _multi_index_depth(spec, db_contents, pname)
     dtype = _get_param_data_type(pname, spec.entity_classes, db_contents, layout="timeseries")
     desc = _get_param_description(pname, spec.entity_classes, db_contents)
 
@@ -317,8 +330,8 @@ def write_stochastic_sheet_v2(
                 if value is None or not _is_map(value) or is_ladder_value(entity_class, pname, value):
                     continue  # a tier ladder of a fee: on its ladder sheet
                 depth = map_depth(value)
-                if depth < 2 or (spec.period_time is not None and (depth == 2) != spec.period_time):
-                    continue  # one sheet holds the maps of one depth: period + time (_pt) or stochastic (_s)
+                if depth != sheet_depth:
+                    continue
 
                 if not index_names:
                     index_names = _get_nested_index_names(

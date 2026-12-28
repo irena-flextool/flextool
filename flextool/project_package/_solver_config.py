@@ -152,28 +152,47 @@ TRUST_PROJECT_SETTING = ("\"Trust this project's solver option files\" (Solver o
                          "the project open)")
 
 
+def shown_path(path: Path) -> Path:
+    """*path* as an import message shows it: relative to the current folder (the workspace, where FlexTool and the
+    GUI run, so ``projects/<name>`` works in a terminal there) when it is inside it, else as it is."""
+    try:
+        return path.relative_to(Path.cwd())
+    except ValueError:
+        return path
+
+
 def held_file_line(name: str, problems: list[str]) -> str:
-    """What a held shipped option file waits for (the import report).  The rule is
+    """What a held shipped option file waits for (the import report): each refused option first, on a line of its
+    own, with the closest listed name ("Did you mean 'x'?") on the next line, then what was done.  The rule is
     the one a run applies (item 240 B3): an imported project's option files get the input database's rules until
     the user trusts them, so renaming the file back alone does not make the refused lines pass."""
-    return (f"Solver options {name}: kept as {SOLVER_CONFIG_DIR}/{name}{HELD_SUFFIX} and not used, because this "
-            "project's solver option files get the input database's rules until you trust them, and those refuse "
-            f"{'; '.join(problems)}. To use the file as it is, read it, rename it to {name} and tick "
-            f"{TRUST_PROJECT_SETTING}.")
+    lines = []
+    for problem in problems:
+        # The closest listed name ends an unlisted name's reason (_option_checks._unlisted_problem).
+        lead, _, suggestion = problem.partition("; did you mean ")
+        lines.append(f"Solver options {name}, {lead}.")
+        if suggestion:
+            lines.append(f"Did you mean {suggestion}")
+    above = "the line above" if len(problems) == 1 else "the lines above"
+    lines.append(f"Solver options {name}: kept as {SOLVER_CONFIG_DIR}/{name}{HELD_SUFFIX} and not used, because "
+                 f"this project's solver option files get the input database's rules until you trust them, and "
+                 f"those refuse {above}. To use the file as it is, read it, rename it to {name} and tick "
+                 f"{TRUST_PROJECT_SETTING}.")
+    return "\n".join(lines)
 
 
 def solver_config_activation_hint(project_path: Path, workspace_dirs: list[Path]) -> str:
     """Where the shipped solver options of an imported project are and how its runs use them: ahead of the
     workspace's, with the input database's rules until the user trusts the project's files (item 240 B3).  It
-    never sends the files to a trusted place without saying that they would be trusted there."""
-    workspace = ", ".join(str(folder) for folder in workspace_dirs)
-    return (f"The shipped solver options are in {project_path / SOLVER_CONFIG_DIR}. Runs of this project use "
+    never sends the files to a trusted place without saying that they would be trusted there.  Paths are shown
+    relative to the workspace (:func:`shown_path`)."""
+    project = shown_path(project_path)
+    workspace = ", ".join(str(shown_path(folder)) for folder in workspace_dirs)
+    return (f"The shipped solver options are in {project / SOLVER_CONFIG_DIR}. Runs of this project use "
             f"them ahead of the workspace's ({workspace}), file by file, with the input database's rules (a file "
             "option takes only a plain file name; no server or licence settings; only parameter names in "
             f"FlexTool's list) until you trust them: read them, then tick {TRUST_PROJECT_SETTING} (or run "
-            f"flextool-trust-workspace {project_path} in a terminal). Delete a file there to use the workspace's. "
-            "A file copied into the workspace's solver_config, or into a folder named by --solver-config-dir or "
-            "FLEXTOOL_SOLVER_CONFIG_DIR, is trusted there (a copy you make is your own edit): its file paths and "
-            "server settings reach the solver, so read it first.")
-
-
+            f"flextool-trust-workspace {project} in a terminal in the workspace). Delete a file there to use the "
+            "workspace's. A file copied into the workspace's solver_config, or into a folder named by "
+            "--solver-config-dir or FLEXTOOL_SOLVER_CONFIG_DIR, is trusted there (a copy you make is your own "
+            "edit): its file paths and server settings reach the solver, so read it first.")

@@ -2,7 +2,7 @@
 
 It must end a test stuck in C code that holds the GIL, which pytest-timeout's ``thread`` method cannot do, and
 leave the stacks in a file (xdist drops a worker's output): also of a test that pytest-timeout ends, and the native
-stacks the session's process takes of a stuck xdist worker.
+stacks that the watcher takes of a stuck process (the controller of an xdist worker, a child process without xdist).
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from pathlib import Path
 import pytest
 
 from tests._support import watchdog
+
+pytestmark = pytest.mark.dev_tools
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -48,6 +50,14 @@ from tests._support import watchdog
 
 def test_armed_state():
     assert watchdog.WATCHDOG.armed is {expected}
+"""
+
+_THREADS_TEST = """
+import threading
+
+
+def test_threads():
+    assert [t.name for t in threading.enumerate() if "watchdog" in t.name] == {expected}
 """
 
 
@@ -158,28 +168,39 @@ def test_a_run_without_a_timeout_arms_nothing(tmp_path, timeout, armed):
     assert not dumps.exists() or list(dumps.iterdir()) == []  # a clean exit deletes its file
 
 
+@pytest.mark.parametrize("xdist, names", [(True, ["flextool-test-watchdog"]), (False, [])], ids=["xdist", "alone"])
+def test_a_process_that_runs_tests_without_xdist_has_no_thread_of_the_watchdog(tmp_path, xdist, names):
+    """A second thread can run the garbage collector: it aborts a process that has Tk objects to free."""
+    proc, dumps, _ = _run_pytest(tmp_path, _THREADS_TEST.format(expected=names), "--timeout=60", xdist=xdist)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert list(dumps.iterdir()) == []
+
+
 def test_the_watchdog_ends_a_test_that_holds_the_gil_in_c(tmp_path):
-    """pytest-timeout's 1 s timer cannot run while the test holds the GIL in a 30 s C call; the watchdog (1 s
-    grace) ends the process after 2 s and leaves the test's name and stack in its file."""
-    proc, dumps, elapsed = _run_pytest(tmp_path, _GIL_HOLDING_TEST, "--timeout=1", "-o",
-                                       f"{watchdog.GRACE_INI}=1")
+    """pytest-timeout's 2 s timer cannot run while the test holds the GIL in a 30 s C call; the watchdog (3 s
+    grace) ends the process after 5 s and leaves the test's name and stack in its file.  The watcher, a process of its
+    own, took the native snapshot before (from 1.5 s on, it looks once a second)."""
+    proc, dumps, elapsed = _run_pytest(tmp_path, _GIL_HOLDING_TEST, "--timeout=2", "-o",
+                                       f"{watchdog.GRACE_INI}=3")
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert elapsed < 25, f"the process ran {elapsed:.0f} s: the watchdog did not end it"
-    files = list(dumps.iterdir())
-    assert len(files) == 1 and files[0].name.startswith("main-")
-    dump = files[0].read_text(encoding="utf-8")
+    (log,) = dumps.glob("*.log")
+    assert log.name.startswith("main-")
+    dump = log.read_text(encoding="utf-8")
     assert dump.startswith("test_inner.py::test_hold_the_gil_in_c\n")
-    assert "Timeout (0:00:02)!" in dump
+    assert "Timeout (0:00:05)!" in dump
     assert "in test_hold_the_gil_in_c" in dump.split("Timeout", 1)[1]  # the stack of the stuck test
     if getattr(sys, "_is_gil_enabled", lambda: True)():
         assert "Timeout +++" not in proc.stdout + proc.stderr, "pytest-timeout fired: the GIL was not held"
+    native = log.with_name(log.stem + watchdog.NATIVE_SUFFIX).read_text(encoding="utf-8")
+    assert f"native snapshot of pid {log.stem.split('-')[1]}" in native
 
 
 def test_a_worker_that_pytest_timeout_ends_leaves_its_stacks(tmp_path):
     """Under xdist, pytest-timeout's own stack dump is lost with the worker's output.  The test sleeps in Python
     past its 8 s timeout: the worker's file holds the test's Python stack, written 2 s (a quarter of 8 s) before
-    pytest-timeout ends it, and the session's process wrote the worker's native snapshot (``gdb`` on Linux,
-    ``sample`` on macOS)."""
+    pytest-timeout ends it, and the controller wrote the worker's native snapshot (``gdb`` on Linux, ``sample`` on
+    macOS)."""
     proc, dumps, elapsed = _run_pytest(tmp_path, _SLEEPING_TEST, "--timeout=8", xdist=True)
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "crashed while running" in proc.stdout, proc.stdout

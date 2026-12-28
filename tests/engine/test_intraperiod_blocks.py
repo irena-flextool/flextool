@@ -16,28 +16,18 @@ battery) with override alternatives, built from JSON under the pytest tmp dir.
 from __future__ import annotations
 
 import json
+import logging
 
 import polars as pl
 import pytest
 
+from tests.db_utils import scenario_chain
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
 FIX = FLEXTOOL_ROOT / "tests" / "fixtures"
-
-
-def _chain(scenario: str) -> list[str]:
-    data = json.loads((FIX / "tests.json").read_text())
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -57,22 +47,60 @@ def _roll_values(horizon: float, jump: float, periods: tuple[str, ...] = ("p2020
             ["storage", "battery", "self_discharge_loss", b64(loss, "float")]]
 
 
-def _q4_values(*, loss: float = 0.0, inflow: dict | None = None, start: float = 0.0,
-               extra: list | None = None) -> list:
-    """48-h rolls jumping 24 h over the 72-h p2020 of fullYear, inverter off, 10 MWh into the battery in t0003
-    (or *inflow*), fix_start *start*, horizon free: rolls hold t0001–t0048, t0025–t0072 and t0049–t0072."""
+def _storages(storages: dict[str, dict]) -> tuple[list, list]:
+    """The entities and values of storages like the fixture's battery (50 MWh, blocks chained within a period, horizon free)
+    without a connection, each at a node of its own: *loss*, *inflow* (MWh by step), *start* (share, ``fix_start``; None:
+    ``fix_nothing``)."""
     from tests.engine._unit_db import time_map
 
-    return (_roll_values(48.0, 24.0, loss=loss)
-            + [["storage", "battery", "storage_solve_horizon_method", b64("free", "str")],
-               ["storage", "battery", "storage_state_start", b64(start, "float")],
-               ["node", "battery", "inflow", time_map(inflow if inflow is not None else {"t0003": 10.0}, 0.0)],
-               ["connection", "battery_inverter", "existing", b64(0.0, "float")]]
-            + (extra or []))
+    ents, vals = [], []
+    for name, (loss, inflow, start) in storages.items():
+        ents += [["node", name, None], ["storage", name, None], ["storage__node", [name, name], None]]
+        given = {"number_of_existing_storages": 1.0, "unit_size_energy": 50.0, "self_discharge_loss": loss,
+                 "storage_method": "node_is_the_storage", "storage_binding_method": "bind_intraperiod_blocks",
+                 "storage_solve_horizon_method": "free",
+                 "storage_start_end_method": "fix_nothing" if start is None else "fix_start"}
+        vals += [["storage", name, param, b64(value)] for param, value in given.items()]
+        vals += [["node", name, param, b64(value)] for param, value in (
+            ("node_type", "balance"), ("penalty_up", 3000.0), ("penalty_down", 3000.0))]
+        vals.append(["node", name, "inflow", time_map(inflow, 0.0)])
+        if start is not None:
+            vals.append(["storage", name, "storage_state_start", b64(start)])
+    return ents, vals
 
 
-def _rolls(tmp_path_factory, alt: str, values: list) -> list:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=ROLL_CHAIN)
+#: The storages of the 48-h rolls that jump 24 h over the 72-h p2020 of fullYear (they hold t0001–t0048, t0025–t0072 and
+#: t0049–t0072): loss, inflow, start.  ``pinned`` stands beside the fixture's battery, which has a reference value for the
+#: horizon and its inverter; in ``open`` no storage has a start or a reference value.
+Q4 = {"pinned": {"sealed": (0.0, {"t0003": 10.0}, 0.0), "leaky": (0.01, {"t0003": 10.0}, 0.0), "steady": (0.0, {}, 0.1)},
+      "open": {"free": (0.0, {"t0030": 10.0}, None), "free_leaky": (0.01, {"t0030": 10.0}, None)}}
+
+
+@pytest.fixture(scope="module")
+def q4(tmp_path_factory):
+    """``q4(name)``: ``(rolls, warnings)`` of a model of :data:`Q4`, solved once."""
+    got = {}
+
+    def get(name: str) -> tuple:
+        if name not in got:
+            ents, vals = _storages(Q4[name])
+            chain = ROLL_CHAIN if name == "pinned" else [a for a in ROLL_CHAIN if "battery" not in a]
+            loss = [] if name == "pinned" else ["battery"]
+            values = [v for v in _roll_values(48.0, 24.0) if v[1] not in loss]
+            lines, handler = [], logging.Handler(logging.WARNING)
+            handler.emit = lambda record: lines.append(record.getMessage())
+            logging.getLogger("flextool").addHandler(handler)
+            try:
+                got[name] = (_rolls(tmp_path_factory, f"ibr_{name}", values + vals, chain=chain, entities=ents), lines)
+            finally:
+                logging.getLogger("flextool").removeHandler(handler)
+        return got[name]
+
+    return get
+
+
+def _rolls(tmp_path_factory, alt: str, values: list, *, chain: list[str] = ROLL_CHAIN, entities: list | None = None) -> list:
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
     steps = run(tmp_path_factory, url, scen)
     return [steps[k] for k in sorted((k for k in steps if k.startswith(f"{ROLL}_roll_")),
                                      key=lambda k: int(k.rsplit("_", 1)[1]))]
@@ -86,8 +114,8 @@ def _lag(fd) -> dict[tuple[str, str], tuple[str, str]]:
     return {(d, t): (dp, tp) for d, t, dp, tp in utf8(fd.dtttdt_block_lag).iter_rows()}
 
 
-def _states_mwh(step) -> dict[tuple[str, str], float]:
-    v = utf8(step.solution.value("v_state")).filter(pl.col("n") == "battery")
+def _states_mwh(step, node: str = "battery") -> dict[tuple[str, str], float]:
+    v = utf8(step.solution.value("v_state")).filter(pl.col("n") == node)
     return {(d, t): x * SU for d, t, x in v.select("d", "t", "value").iter_rows()}
 
 
@@ -95,16 +123,17 @@ def _state_cols(row: dict[str, float]) -> dict[str, float]:
     return {c: v for c, v in row.items() if c.startswith("v_state[") and abs(v) > 1e-12}
 
 
-def _carry_mwh(fd) -> float:
-    return float(utf8(fd.p_roll_continue_state.frame).filter(pl.col("n") == "battery")["value"][0])
+def _carry_mwh(fd, node: str = "battery") -> float:
+    return float(utf8(fd.p_roll_continue_state.frame).filter(pl.col("n") == node)["value"][0])
 
 
-def test_rolling_blocks_cut_at_realized_end(tmp_path_factory) -> None:
+@pytest.mark.parametrize("name", list(Q4))
+def test_rolling_blocks_cut_at_realized_end(q4, name) -> None:
     """The blocks of each roll are its timeset blocks cut after the last realized step when the roll continues past
     it: {t0001: 24, t0025: 24}, {t0025: 24, t0049: 24}, {t0049: 24}.  p2020 (72 h) is held in part by every roll, so
     its blocks chain forward: the roll's first step has no lag row, a later block continues from the previous step.
     Before: the run stopped with an error (c15c interim)."""
-    rolls = _rolls(tmp_path_factory, "ibr_cut", _q4_values())
+    rolls = q4(name)[0]
     want = [{("p2020", "t0001"): 24, ("p2020", "t0025"): 24}, {("p2020", "t0025"): 24, ("p2020", "t0049"): 24},
             {("p2020", "t0049"): 24}]
     assert len(rolls) == 3
@@ -119,94 +148,88 @@ def test_rolling_blocks_cut_at_realized_end(tmp_path_factory) -> None:
             assert lag[("p2020", b)] == ("p2020", f"t{int(b[1:]) - 1:04d}")
 
 
-@pytest.mark.parametrize("loss", [0.0, 0.01])
-def test_rolling_blocks_carry(tmp_path_factory, loss) -> None:
+@pytest.mark.parametrize("node", ["sealed", "leaky"])
+def test_rolling_blocks_carry(q4, node) -> None:
     """The level is carried from roll to roll: roll 0's realized block decays by its own 24 h (a = e^{−24λ},
     g = (1 − a)/(24λ), λ = ln(1 + loss)) and holds 10·g MWh (loss 0.01: 8.8956; loss 0: 10), and each later roll
     starts from the state at the previous roll's realized end.  Roll 1's first block row holds −su on its own state,
     the carried level in its bounds and no state of a later block (no loop).  Rolls 1 and 2 hold the end of p2020,
     which the rolls hold only in part, and close it at the level roll 0 began it at (fix_start 0): the 10 MWh that
-    cannot leave (inverter off) go to the slack.  Before the per-period closure the chain stayed open and the
+    cannot leave (no connection) go to the slack.  Before the per-period closure the chain stayed open and the
     realized blocks held 10·g·a and 10·g·a² MWh; before that, the run stopped with an error (c15c interim)."""
     import math
 
     from tests.engine._lp_rows import row_bounds as bounds_of
 
-    rolls = _rolls(tmp_path_factory, f"ibr_carry{int(loss * 100)}", _q4_values(loss=loss))
+    rolls, loss = q4("pinned")[0], Q4["pinned"][node][0]
     h = 24 * math.log1p(loss)
     g = (1 - math.exp(-h)) / h if loss > 0 else 1.0
-    s = _states_mwh(rolls[0])
+    s = _states_mwh(rolls[0], node)
     for k in range(1, 25):
         assert s[("p2020", f"t{k:04d}")] == pytest.approx(10.0 * g, rel=1e-7), k
     for step in rolls[1:]:
-        assert bounds_of(build(step.flex_data), "storage_state_roll_close", "battery,") == {
-            "storage_state_roll_close[battery,p2020,t0072]": (pytest.approx(0.0, abs=1e-9),
+        assert bounds_of(build(step.flex_data), "storage_state_roll_close", f"{node},") == {
+            f"storage_state_roll_close[{node},p2020,t0072]": (pytest.approx(0.0, abs=1e-9),
                                                                pytest.approx(0.0, abs=1e-9))}
-        assert _states_mwh(step)[("p2020", "t0072")] == pytest.approx(0.0, abs=1e-6)
+        assert _states_mwh(step, node)[("p2020", "t0072")] == pytest.approx(0.0, abs=1e-6)
     # The carry handed to a roll is the previous roll's state at its realized end (the step before the roll's first).
     for prev, step, first in zip(rolls, rolls[1:], (25, 49)):
-        assert _carry_mwh(step.flex_data) == pytest.approx(_states_mwh(prev)[("p2020", f"t{first - 1:04d}")],
+        assert _carry_mwh(step.flex_data, node) == pytest.approx(_states_mwh(prev, node)[("p2020", f"t{first - 1:04d}")],
                                                            rel=1e-9)
     if loss == 0.0:
         pb = build(rolls[1].flex_data)
-        row = "nodeBalanceBlock_eq[battery,p2020,t0025]"
-        assert _state_cols(row_terms(pb, "nodeBalanceBlock_eq", "battery,")[row]) == {
-            "v_state[battery,p2020,t0048]": pytest.approx(-SU, rel=1e-12)}
-        lo, hi = row_bounds(pb, "nodeBalanceBlock_eq", "battery,")[row]
-        assert lo == hi == pytest.approx(-_carry_mwh(rolls[1].flex_data), rel=1e-12) and lo == pytest.approx(-10.0)
+        row = f"nodeBalanceBlock_eq[{node},p2020,t0025]"
+        assert _state_cols(row_terms(pb, "nodeBalanceBlock_eq", f"{node},")[row]) == {
+            f"v_state[{node},p2020,t0048]": pytest.approx(-SU, rel=1e-12)}
+        lo, hi = row_bounds(pb, "nodeBalanceBlock_eq", f"{node},")[row]
+        assert lo == hi == pytest.approx(-_carry_mwh(rolls[1].flex_data, node), rel=1e-12) and lo == pytest.approx(-10.0)
 
 
-@pytest.mark.parametrize("loss", [0.0, 0.01])
-def test_rolling_blocks_open_start(tmp_path_factory, loss) -> None:
+@pytest.mark.parametrize("node", ["free", "free_leaky"])
+def test_rolling_blocks_open_start(q4, node) -> None:
     """fix_nothing: roll 0's first block has no state change — its state columns sum to −h_b·su (0 without a loss:
     the constant state of an open block only decays) and its bounds hold no start constant — while roll 1 starts
     from the carried level.  No start pin of any family."""
     import math
-    vals = _q4_values(loss=loss, inflow={"t0030": 10.0},
-                      extra=[["storage", "battery", "storage_start_end_method", b64("fix_nothing", "str")]])
-    rolls = _rolls(tmp_path_factory, f"ibr_open{int(loss * 100)}", vals)
+    rolls, loss = q4("open")[0], Q4["open"][node][0]
     pb0 = build(rolls[0].flex_data)
-    row = "nodeBalanceBlock_eq[battery,p2020,t0001]"
+    row = f"nodeBalanceBlock_eq[{node},p2020,t0001]"
     h_b = 24 * math.log1p(loss)
-    assert sum(_state_cols(row_terms(pb0, "nodeBalanceBlock_eq", "battery,")[row]).values()) == pytest.approx(
+    assert sum(_state_cols(row_terms(pb0, "nodeBalanceBlock_eq", f"{node},")[row]).values()) == pytest.approx(
         -h_b * SU, abs=1e-9)
-    assert row_bounds(pb0, "nodeBalanceBlock_eq", "battery,")[row] == (0.0, 0.0)
-    for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-        assert row_terms(pb0, fam, "battery,") == {}
+    assert row_bounds(pb0, "nodeBalanceBlock_eq", f"{node},")[row] == (0.0, 0.0)
+    assert row_terms(pb0, "storage_state_start_binding_cyclic_period", f"{node},") == {}
     pb1 = build(rolls[1].flex_data)
-    carry = _carry_mwh(rolls[1].flex_data)
-    assert carry == pytest.approx(_states_mwh(rolls[0])[("p2020", "t0024")], abs=1e-9)
+    carry = _carry_mwh(rolls[1].flex_data, node)
+    assert carry == pytest.approx(_states_mwh(rolls[0], node)[("p2020", "t0024")], abs=1e-9)
     if loss > 0:
         # The open first block has no flows (inflow only at t0030) and loses h_b·S·su = 0, so its state is 0.
         assert carry == pytest.approx(0.0, abs=1e-9)
-    lo, _hi = row_bounds(pb1, "nodeBalanceBlock_eq", "battery,")["nodeBalanceBlock_eq[battery,p2020,t0025]"]
+    lo, _hi = row_bounds(pb1, "nodeBalanceBlock_eq", f"{node},")[f"nodeBalanceBlock_eq[{node},p2020,t0025]"]
     # The carried level enters the row weighted by 1 − β of the block (β = 1 − h_b/(e^{h_b} − 1); 0 without a loss).
     beta = 0.0 if loss == 0 else 1 - h_b / math.expm1(h_b)
     assert lo == pytest.approx(-(1 - beta) * carry - 10.0, abs=1e-9)
 
 
-def test_rolling_blocks_fix_start(tmp_path_factory) -> None:
-    """fix_start 0.1, no inflow, inverter off, no loss: roll 0's first block starts from 0.1 · 50 = 5 MWh (the start
+def test_rolling_blocks_fix_start(q4) -> None:
+    """fix_start 0.1, no inflow, no connection, no loss: roll 0's first block starts from 0.1 · 50 = 5 MWh (the start
     energy in its bounds; no start pin row), and every block of every roll holds 5 MWh."""
-    vals = _q4_values(inflow={}, start=0.1)
-    rolls = _rolls(tmp_path_factory, "ibr_fix", vals)
+    rolls, node = q4("pinned")[0], "steady"
     pb0 = build(rolls[0].flex_data)
-    assert row_bounds(pb0, "nodeBalanceBlock_eq", "battery,")["nodeBalanceBlock_eq[battery,p2020,t0001]"] == (
+    assert row_bounds(pb0, "nodeBalanceBlock_eq", f"{node},")[f"nodeBalanceBlock_eq[{node},p2020,t0001]"] == (
         pytest.approx(-5.0), pytest.approx(-5.0))
-    for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-        assert row_terms(pb0, fam, "battery,") == {}
+    assert row_terms(pb0, "storage_state_start_binding_cyclic_period", f"{node},") == {}
     for step in rolls:
-        for v in _states_mwh(step).values():
+        for v in _states_mwh(step, node).values():
             assert v == pytest.approx(5.0, abs=1e-9)
     # Later rolls chain on from the carried level (5 MWh), with no fix_start pin and no start energy.
     for step in rolls[1:]:
-        assert _carry_mwh(step.flex_data) == pytest.approx(5.0, abs=1e-9)
+        assert _carry_mwh(step.flex_data, node) == pytest.approx(5.0, abs=1e-9)
         pb = build(step.flex_data)
-        for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-            assert row_terms(pb, fam, "battery,") == {}
+        assert row_terms(pb, "storage_state_start_binding_cyclic_period", f"{node},") == {}
 
 
-def test_rolling_blocks_reference_value(tmp_path_factory) -> None:
+def test_rolling_blocks_reference_value(q4) -> None:
     """use_reference_value 0.4 (tests.json battery, inverter on): roll 0 holds p2020 in part, so its blocks chain
     forward and its last step is pinned to 0.4 · 50 = 20 MWh.  Rolls 1 and 2 hold the end of p2020 and close the
     period there at the level roll 0 began it at, which replaces the reference pin at that step.  Before the
@@ -214,7 +237,7 @@ def test_rolling_blocks_reference_value(tmp_path_factory) -> None:
     not rolling the node is excluded from the pin) the run stopped with an error."""
     from tests.engine._lp_rows import row_bounds as bounds_of
 
-    rolls = _rolls(tmp_path_factory, "ibr_ref", _roll_values(48.0, 24.0))
+    rolls = q4("pinned")[0]
     pb0 = build(rolls[0].flex_data)
     assert set(row_terms(pb0, "storage_state_solve_horizon_reference_value", "battery,")) == {
         "storage_state_solve_horizon_reference_value[battery,p2020,t0048]"}
@@ -249,7 +272,6 @@ def test_rolling_whole_period_loops(tmp_path_factory, caplog) -> None:
     p2020's end, with the reference-value pin at the roll's end); roll 1 holds p2025 whole: it loops and takes no
     carry although the previous roll handed one over, and has no reference-value pin.  No warning: the jump is a
     whole period."""
-    import logging
     caplog.set_level(logging.WARNING)
     rolls = _rolls(tmp_path_factory, "ibr_whole", _roll_values(96.0, 72.0, ("p2020", "p2025")))
     assert len(rolls) == 2
@@ -268,21 +290,17 @@ def test_rolling_whole_period_loops(tmp_path_factory, caplog) -> None:
     assert row_bounds(pb1, "nodeBalanceBlock_eq", "battery,")["nodeBalanceBlock_eq[battery,p2025,t0001]"] == (0.0, 0.0)
     assert row_terms(pb1, "storage_state_solve_horizon_reference_value", "battery,") == {}
     # Looping and carried (a state was realised before roll 1): neither the carry nor a fix_start pin.
-    for fam in ("storage_state_start_binding", "storage_state_start_binding_cyclic_period"):
-        assert row_terms(pb1, fam, "battery,") == {}
+    assert row_terms(pb1, "storage_state_start_binding_cyclic_period", "battery,") == {}
     assert not [r for r in caplog.records if "whole number of periods" in r.getMessage()]
 
 
-def test_rolling_jump_not_whole_periods_warns(tmp_path_factory, caplog) -> None:
+def test_rolling_jump_not_whole_periods_warns(q4) -> None:
     """48-h rolls jumping 24 h over the 72-h p2020: rolls 1 and 2 start inside the period; one warning names the
-    solve, the first such roll and the node."""
-    import logging
-
-    caplog.set_level(logging.WARNING)
-    _rolls(tmp_path_factory, "ibr_warn", _q4_values())
-    hits = [r.getMessage() for r in caplog.records if "whole number of periods" in r.getMessage()]
+    solve, the first such roll and the nodes."""
+    hits = [line for line in q4("open")[1] if "whole number of periods" in line]
     assert len(hits) == 1
-    assert f"'{ROLL}'" in hits[0] and f"'{ROLL}_roll_1'" in hits[0] and "battery" in hits[0]
+    assert f"'{ROLL}'" in hits[0] and f"'{ROLL}_roll_1'" in hits[0]
+    assert "2 storage nodes (free, ...)" in hits[0]
 
 
 def test_rolling_single_roll_equals_single_solve(tmp_path_factory) -> None:
@@ -338,19 +356,17 @@ def _jump1_spec() -> dict:
     """One period p1 of four 1 h steps t01..t04 (one timeset block; factor 8760 / 4 = 2190), a deterministic rolling
     solve with jump 1 and horizon 2.  Node ``elec``: demand 1 MW, 1 MWh of lossless bind_intraperiod_blocks storage,
     fix_start 0.  ``gas`` 2 MW at 10 / 20 / 25 / 60 EUR/MWh in t01..t04, ``peak`` 10 MW at 100."""
-    from tests.engine import _solve_copy_models as scm
     from tests.engine.realization_roll import test_split_roll_lp as sr
 
-    pack = scm.pack
     steps = ("t01", "t02", "t03", "t04")
     s_entities, s_active, s_values = sr._storage("elec", 1.0)
-    values = [*sr._node("elec", "balance", pack(-1.0, "float")), *s_values,
-              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
-              ["storage", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"],
+    values = [*sr._node("elec", "balance", b64(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", b64("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", b64(0.0, "float"), "init"],
+              ["storage", "elec", "storage_binding_method", b64("bind_intraperiod_blocks", "str"), "init"],
               *sr._unit("gas", "elec", 2.0, dict(zip(steps, (10.0, 20.0, 25.0, 60.0)))),
               *sr._unit("peak", "elec", 10.0, 100.0)]
-    spec = sr._model(steps, jump=1, horizon=2, fan=pack("", "str"),
+    spec = sr._model(steps, jump=1, horizon=2, fan=b64("", "str"),
                      entities=[["node", "elec", None], *s_entities, ["unit", "gas", None], ["unit", "peak", None],
                                ["unit__outputNode", ["gas", "elec"], None],
                                ["unit__outputNode", ["peak", "elec"], None]],
@@ -403,7 +419,7 @@ def test_synthetic_subsolve_gets_blocks(tmp_path_factory) -> None:
     fixture = tmp_path_factory.mktemp("ib_fx") / "tests_no_child.json"
     fixture.write_text(json.dumps(data))
     url, scen = make_db(tmp_path_factory, alt="ib_syn", values=[], fixture_json=fixture,
-                        base_chain=_chain("multi_fullYear_battery_nested_multi_invest")
+                        base_chain=scenario_chain(FIX / "tests.json", "multi_fullYear_battery_nested_multi_invest")
                         + ["bind_battery_intraperiod_blocks"])
     steps = run(tmp_path_factory, url, scen)
     assert len(steps) == 8 and all(k.rsplit("_", 1)[-1].startswith("p20") for k in steps), list(steps)
@@ -478,7 +494,6 @@ def test_block_state_is_end_of_block(tmp_path_factory) -> None:
         for t in ts:
             assert got[t] == pytest.approx(want, abs=1e-6), (b_first, t, got[t])
     pb = build(step.flex_data)
-    assert row_terms(pb, "storage_state_start_binding", "battery,") == {}
     pins = row_terms(pb, "storage_state_start_binding_cyclic_period", "battery,")
     assert set(pins) == {"storage_state_start_binding_cyclic_period[battery,p2020,t0040]"}, sorted(pins)
 

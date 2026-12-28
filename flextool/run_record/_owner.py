@@ -499,6 +499,9 @@ class RunLogOwner:
         self._closed = False
         #: Whether :meth:`close` changed the run's ``_run_status.json`` (it finished a record the engine left).
         self.record_changed = False
+        #: The error of :meth:`close` writing the record the engine left ``running`` (a full disk): the record on
+        #: disk still says ``running`` although the run has ended.
+        self.record_error: OSError | None = None
         for line in preamble:
             self._buffer_line(line)
 
@@ -628,6 +631,7 @@ class RunLogOwner:
                     )
                 except OSError as exc:
                     _logger.warning("Cannot finish the run record in %s: %s", self.folder, exc)
+                    self.record_error = exc
                     finalized = False
                 self.record_changed = finalized
                 if finalized and writer is not None and not writer.closed:

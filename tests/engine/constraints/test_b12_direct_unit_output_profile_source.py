@@ -66,21 +66,16 @@ on the tiny ``init`` 2-day single-solve timeline.
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).resolve().parents[2]
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine import run_chain_from_db  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 FIXTURES_DIR = TEST_DIR / "fixtures"
 
@@ -134,9 +129,7 @@ def _add_direct_output_profile_scenario(db_url: str) -> None:
 
 @pytest.fixture(scope="module")
 def direct_profile_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    db_path = tmp_path_factory.mktemp("db_direct_prof") / "tests.sqlite"
-    url = json_to_db(FIXTURES_DIR / "tests.json", db_path)
-    migrate_database(url)
+    url = new_db(tmp_path_factory.mktemp("db_direct_prof") / "tests.sqlite", FIXTURES_DIR / "tests.json")
     _add_direct_output_profile_scenario(url)
     return url
 

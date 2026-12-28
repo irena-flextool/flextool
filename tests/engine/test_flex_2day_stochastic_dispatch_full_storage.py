@@ -1,8 +1,7 @@
-"""``2_day_stochastic_dispatch`` (full topology) — A6 parity test.
+"""``2_day_stochastic_dispatch``: the forecasts share one storage use.
 
-Full fixture: 4 branches × hydro_reservoir storage + hydro_plant +
-wind_plant + gas_plant + coal_plant + demand_node.  Exercises BOTH
-features added in A6:
+4 branches × hydro_reservoir storage + hydro_plant +
+wind_plant + gas_plant + coal_plant + demand_node:
 
 * ``pdt_branch_weight`` factor on every dispatch-class objective term
   (~0.25 per branch on a 4-branch fixture)
@@ -15,11 +14,7 @@ Plus the ``storage_state_solve_horizon_reference_value`` end-state
 constraint (mod:2802-2822) which the fixture's
 ``storage_solve_horizon_method=use_reference_value`` activates — pins
 v_state at the last (d, t) of period_last to ``reference_value ×
-existing/unitsize``.
-
-Pre-A6: polar_high was 3.85× higher than flextool (combination of missing
-4× pdt_branch_weight and cheaper-LP storage drift).
-Post-A6: machine-epsilon parity.
+existing/unitsize``.  The objective is pinned by the golden of the scenario.
 """
 
 import polars as pl
@@ -40,9 +35,8 @@ pytestmark = pytest.mark.solver
 SCENARIO = "2_day_stochastic_dispatch"
 
 
-def test_2day_stochastic_dispatch_full_storage_parity(scenario_run):
+def test_2day_stochastic_dispatch_full_storage(scenario_run):
     run = scenario_run(SCENARIO, db_fixture="stochastic")
-    work = run.work_folder
     # The stochastic solve (the realization solve the fan's designation adds runs after it).
     data = load_scenario(run, step="2day_dispatch")
 
@@ -67,17 +61,11 @@ def test_2day_stochastic_dispatch_full_storage_parity(scenario_run):
     sol = pb.solve()
     assert sol.optimal
 
-    # Prefer golden_obj.json if present, fall back to parquet.
-    from _golden import assert_obj_within
-    assert_obj_within(sol.obj, work,
-                       parquet_glob="v_obj__2day_dispatch.parquet")
-
     # v_state must be equal across the FORECAST branches at every
     # dt_non_anticipativity timestep (forecast-to-forecast).  Under the
     # corrected ground the realised trunk ``period1`` is NO LONGER an NA hub
     # — it floats and may pick a different equal-cost storage trajectory —
-    # so it is EXCLUDED from the cross-branch spread (the golden OBJECTIVE,
-    # asserted above, is unchanged: the tie was non-binding in single-solve).
+    # so it is EXCLUDED from the cross-branch spread.
     v_state_df = sol.value("v_state").with_columns(
         pl.col("d").cast(pl.Utf8).alias("__d"))
     forecasts = v_state_df.filter(pl.col("__d") != "period1")

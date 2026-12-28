@@ -91,10 +91,8 @@ def test_contract_loads_and_validates_against_schema(
     contract: dict, contract_schema: dict
 ) -> None:
     """Both files parse, and the contract validates against the schema."""
-    try:
-        import jsonschema
-    except ImportError:
-        pytest.skip("jsonschema not installed")
+    import jsonschema
+
     # Use the draft 2020-12 validator explicitly (the schema declares
     # $schema as draft/2020-12).
     validator_cls = jsonschema.validators.validator_for(contract_schema)
@@ -222,9 +220,8 @@ def test_synthetic_allowlist_axes_exist(contract: dict) -> None:
 
 
 def test_mixed_vocab_columns_have_entity_axis(contract: dict) -> None:
-    """When `mixed_vocab_columns.confirmed` is non-empty, the contract
-    must include the entity-union axis ('e') against which those
-    columns are cast.
+    """The contract names columns of mixed vocabulary, and the entity-union
+    axis ('e') against which they are cast.
 
     This is a sanity check: the cascade casts source/sink/entity columns
     against `pl.Enum(node ∪ unit ∪ connection)`, so the contract must
@@ -232,8 +229,7 @@ def test_mixed_vocab_columns_have_entity_axis(contract: dict) -> None:
     """
     mvc = contract.get("mixed_vocab_columns", {})
     confirmed = mvc.get("confirmed", [])
-    if not confirmed:
-        pytest.skip("no mixed-vocab columns declared yet")
+    assert confirmed, "the contract declares no column of mixed vocabulary"
     axes_by_name = {a["name"]: a for a in contract["axes"]}
     assert "e" in axes_by_name, (
         "mixed_vocab_columns lists "

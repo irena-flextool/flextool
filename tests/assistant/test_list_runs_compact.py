@@ -27,6 +27,9 @@ from tests.assistant.conftest import (
     many_run_scenarios,
     write_parquet,
 )
+from tests.db_utils import scenario_chain
+
+TESTS_JSON = Path(__file__).parents[1] / "fixtures" / "tests.json"
 
 NO_RECORD_NOTE = ("43 runs have no run record (state no_record, verified false): the run's success is not known; "
                   "results may be from a failed or older run. Say so when you use them.")
@@ -222,35 +225,25 @@ def test_compare_runs_overview_is_short(mctx) -> None:
     assert len(text) <= 3_200 and approx_tokens(text, "json") <= 2_100
 
 
+def _values_that_differ(scenario_a: str, scenario_b: str) -> int:
+    """Counted from the fixture file: the parameters whose value differs, where the last alternative of a scenario that
+    sets a parameter gives its value."""
+    rows = json.loads(TESTS_JSON.read_text(encoding="utf-8"))["parameter_values"]
+    a, b = ({(cls, str(entity), parameter): value for of in scenario_chain(TESTS_JSON, scenario)
+             for cls, entity, parameter, value, alternative in rows if alternative == of}
+            for scenario in (scenario_a, scenario_b))
+    return sum(a.get(key) != b.get(key) for key in a.keys() | b.keys())
+
+
 def test_compare_inputs_is_short(mctx) -> None:
-    """The largest pair of tests.json: 167 values that differ.  Counts by alternative and class are complete; 30
-    rows by default.  Before: 87 rows cut at the character cap, 19 810 characters (about 9 200 tokens).
-
-    Data version 81 moves each ``lifetime`` value to ``lifetime_technical`` only (``payback_time`` stays empty and
-    falls back to it), so the four ``lifetime`` values that differ (battery_invest: node battery and connection
-    battery_inverter; coal_invest: unit coal_plant; wind_invest: unit wind_plant) are still four values.
-
-    Data version 85 (storages in their own class) turns the 159 of data version 84 into 164: battery's size was one
-    differing value (``virtual_unitsize`` 1 in battery_invest, ``existing`` 50 in both) and is two
-    (``unit_size_energy`` 50 / 1, ``number_of_existing_storages`` 1 / 50): +1.  ev_battery (only in test_a_lot) had
-    5 node values and 2 profiles; it has ``node_type`` balance, 6 storage values (count, self_discharge_loss,
-    storage_binding_method, storage_method, storage_start_end_method, unit_size_energy) and the 2 profiles: +2.
-    water_sink (only in test_a_lot) had 4 node values; it has ``node_type`` balance and 5 storage values (count,
-    storage_method, storage_start_end_method, storage_state_start, unit_size_energy): +2.
-
-    Data version 86 (lifetime_method defaults to reinvest_choice) writes reinvest_automatic next to each
-    lifetime_technical that relied on the old default, so the four differing lifetimes (battery_invest: storage
-    battery and connection battery_inverter; coal_invest: unit coal_plant; wind_invest: unit wind_plant, all in
-    test_a_lot only) bring four lifetime_method values: 164 + 4 = 168.
-
-    Data version 87 (entity alternatives replace is_enabled) turns the one differing is_enabled value (``yes`` on
-    reserve__upDown__unit__node primary/up/wind_plant/west in alternative reserve, only in test_a_lot) into entity
-    alternative rows (Base inactive, reserve active), which are not parameter values: 168 - 1 = 167."""
-    text = _text(mctx, "compare_inputs", scenario_a="5weeks_battery_intraperiod_blocks", scenario_b="test_a_lot")
+    """Two scenarios with little in common: 173 values that differ.  Counts by alternative and class are complete; 30 rows
+    by default.  With a row for each value such a pair (159 values) had 87 rows cut at the character cap, 19 810
+    characters (about 9 200 tokens)."""
+    text = _text(mctx, "compare_inputs", scenario_a="csp_fixed_design", scenario_b="all")
     out = json.loads(text)
-    assert out["total_values"] == 167
-    assert sum(n for per_class in out["by_alternative"].values() for n in per_class.values()) == 167
+    assert out["total_values"] == 173 == _values_that_differ("csp_fixed_design", "all")
+    assert sum(n for per_class in out["by_alternative"].values() for n in per_class.values()) == 173
     assert len(out["differences"]) == 30
-    assert out["shown"] == (f"30 of {out['total_rows']} rows (167 values); pass alternative or entity_class, or a "
+    assert out["shown"] == (f"30 of {out['total_rows']} rows (173 values); pass alternative or entity_class, or a "
                             "larger max_rows")
     assert len(text) <= 8_000 and approx_tokens(text, "json") <= 3_800

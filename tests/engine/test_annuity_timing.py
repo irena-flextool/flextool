@@ -18,6 +18,10 @@ independently.  In the model (``tests.json`` single solve, 5-year periods p2020 
 5 %, lifetime_technical = payback_time = 10, invest_cost 400 CUR/kW) a p2020 investment is in service in years 0 … 9 and
 each year's investment factor is 1.05^−(k + off): its objective coefficient is the PV of the loan, 400 000 CUR/MW,
 at every offset (before: 420 000 at off 0).
+
+The operating costs of a year fall ``discount_offset_operations`` years into it (default 0.5): the factor of the five
+years of p2020 is Σ_{k=0..4} 1.05^−(k + 0.5) = 4.436393 by default, Σ_{k=0..4} 1.05^−(k + 0.25) = 4.490838 at 0.25,
+whatever the offset of the investment payments.
 """
 from __future__ import annotations
 
@@ -51,15 +55,11 @@ def test_annuity_factor_is_worth_the_investment_cost(off) -> None:
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-def _values(off: float) -> list:
+def _values(off: float, off_operations: float | None = None) -> list:
     return [["model", "flexTool", "social_discount_rate", b64(R, "float")],
             ["model", "flexTool", "discount_offset_investment", b64(off, "float")],
+            *([["model", "flexTool", "discount_offset_operations", b64(off_operations, "float")]]
+              if off_operations is not None else []),
             ["unit", PLANT, "invest_cost", b64(400.0, "float")],
             ["unit", PLANT, "discount_rate", b64(R, "float")],
             ["unit", PLANT, "fixed_cost", b64(0.0, "float")],
@@ -74,14 +74,19 @@ def _plant(param) -> dict[str, float]:
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("off", [0.0, 0.5, 1.0])
-def test_investment_is_worth_its_cost_at_every_offset(tmp_path_factory, off) -> None:
+@pytest.mark.parametrize(("off", "off_operations", "operations"),
+                         [(0.0, None, 4.436393), (0.5, None, 4.436393), (1.0, 0.25, 4.490838)],
+                         ids=["0.0", "0.5", "1.0"])
+def test_investment_is_worth_its_cost_at_every_offset(tmp_path_factory, off, off_operations, operations) -> None:
     """The objective coefficient of a p2020 investment (10 years in service, social_discount_rate = discount_rate) is
     the PV of its loan, 400 CUR/kW · 1000 = 400 000 CUR/MW, at every offset; the reported cost of that decision
-    (``edl_invest_lines_run``) is that one investment event at its start of operation, p2020 (no salvage value)."""
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"ann_off_{str(off).replace('.', '_')}", values=_values(off),
-                            base_chain=_no_battery_invest(SINGLE))
+    (``edl_invest_lines_run``) is that one investment event at its start of operation, p2020 (no salvage value).
+    The factor of the operating costs of p2020 follows ``discount_offset_operations`` alone."""
+    steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"ann_off_{str(off).replace('.', '_')}",
+                            values=_values(off, off_operations), base_chain=_no_battery_invest(SINGLE))
     fd = list(steps.values())[-1].flex_data
+    factor = utf8(fd.p_inflation_op.frame)
+    assert dict(zip(factor["d"], factor["value"]))["p2020"] == pytest.approx(operations, rel=1e-6)
     assert _plant(fd.ed_entity_annual_discounted)["p2020"] == pytest.approx(400_000.0, rel=1e-12)
     lines = fd.edl_invest_lines_run.filter((pl.col("e") == PLANT) & (pl.col("d") == "p2020"))
     assert {(li, d): v for li, d, v in lines.select("line", "d_report", "value").iter_rows()} == pytest.approx(

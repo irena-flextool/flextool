@@ -17,10 +17,11 @@ import pytest
 
 from flextool.engine.input._param_shapes import _SHAPE_LABELS, Shape, shape_rank
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.spinedb_backend._axis_enums import FlexDataIntegrityError
 from tests._support.fields import field_diff
-from tests.engine._unit_db import CHP, PLANT, PLANT_CHAIN, TIMESTEPS, b64, make_db, run, solve
-from tests.engine.test_ladder_by_shape import TESTS_JSON, _lps, _tier
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
+from tests.engine._unit_db import BASE_FIXTURE_JSON, CHP, PLANT, PLANT_CHAIN, TIMESTEPS, b64, make_db, run, solve
+from tests.engine.test_ladder_by_shape import _tier
 from flextool.update_flextool.db_handle import open_database_mapping
 
 CHAIN = ["init", "west", "coal_chp", "heat", "coal"]
@@ -75,21 +76,17 @@ def test_period_name_on_the_tier_level_of_a_ladder_is_an_error(tmp_path_factory)
     import json
 
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     ladder = {"index_type": "str", "rank": 2, "index_name": "period",
               "data": [["1", _tier(20.0, 100000.0)], ["2", _tier(30.0, float("inf"))]]}
-    data = json.loads(TESTS_JSON.read_text())
+    data = json.loads(BASE_FIXTURE_JSON.read_text(encoding="utf-8"))
     data["parameter_values"] = [
         v for v in data["parameter_values"]
         if not (v[0] == "commodity" and v[1] == "coal" and v[2] == "price_ladder_annual")]
-    data = _lps()._overlay(data, name="lp_ladder_period", base="coal_ladder_annual",
+    data = lp_snapshot()._overlay(data, name="lp_ladder_period", base="coal_ladder_annual",
                            values=[["commodity", "coal", "price_ladder_annual", ladder]])
     work = tmp_path_factory.mktemp("lp_ladder_period")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     with pytest.raises(FlexToolConfigError, match=r"commodity 'coal', parameter 'price_ladder_annual': level 1 "
                                                   r"of the value is named 'period'"):
         run_chain_from_db(url, "lp_ladder_period", work_folder=work / "w", warm=False)
@@ -130,14 +127,16 @@ def test_unnamed_period_map_next_to_period_time_map(tmp_path_factory) -> None:
 
 def test_one_level_map_keyed_by_periods_and_time_steps_is_an_error(tmp_path_factory) -> None:
     """An unnamed 1-level map whose keys are both a period and time steps, next to a 2-level map, cannot be
-    placed: FlexDataIntegrityError naming coal_chp."""
+    placed: it is read as a time series, and its period key, no time step of timeline y2020, stops the run with a
+    message naming coal_chp and the key."""
     both = {"p2020": 0.5, **{t: 0.5 for t in TIMESTEPS}}
     url, scen = make_db(tmp_path_factory, alt="lp_mix_both", base_chain=CHAIN,
                         values=[["unit", PLANT, "availability", map2("x", "x", _PT)],
                                 ["unit", CHP, "availability", map1("x", both)]])
-    with pytest.raises(FlexDataIntegrityError, match="coal_chp"):
+    with pytest.raises(FlexToolConfigError,
+                       match=r"unit 'coal_chp' parameter 'availability' \(alternative 'lp_mix_both'\): 1 of its 73 "
+                             r"time keys is not a time step of any timeline \(p2020\)"):
         run(tmp_path_factory, url, scen)
-
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])

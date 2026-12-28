@@ -41,6 +41,12 @@ class FlexToolSolveError(FlexToolError):
     """Raised for solver execution errors."""
 
 
+class ModelStatusError(FlexToolSolveError):
+    """Raised when a solve's model has no solution: the solver proved it infeasible or unbounded (or could not tell
+    which).  The message is the solve's acceptance message, which names the solve, says why and what to check; the
+    CLI prints it without a traceback (with ``--debug``, the traceback too)."""
+
+
 class ScalingRangeError(FlexToolConfigError):
     """Raised before a solve when its limits and bounds span more than the
     solver can enforce accurately after scaling (the scaling guard,
@@ -158,6 +164,10 @@ class RunnerState:
     # ``solver.run`` so per-roll diagnostics / handoff capture can find
     # the correct row.  ``None`` outside an active solve iteration.
     current_roll_index: int | None = None
+    # The acceptance (``_acceptance.Acceptance``) of the solve the cascade just rejected: ``_run_model`` raises
+    # :class:`ModelStatusError` with its message when the solver proved the model has no solution.  ``None``
+    # outside a rejected solve.
+    rejected_acceptance: object | None = None
     # LP scaling: the orchestration loop sets this to the
     # ``ScaleTable`` for the currently-active solve just before calling
     # ``solver.run``.  ``_run_highs`` uses it to update bound-scaling
@@ -193,6 +203,9 @@ class RunnerState:
     # directly (without going through the CLI) bootstrap their own in
     # ``FlexToolRunner.__init__``.  Always non-None inside an active run.
     timing_recorder: "TimingRecorder | None" = None
+    # ``perf_counter()`` when the run began to read its input: the start of the ``read_input`` row, which ends when the
+    # run's reader exists.  ``None`` (no row) for a caller that prepared the input itself.
+    read_input_start: float | None = None
     # HiGHS thread count (CLI override; solver_runner defaults to 4 when None).
     highs_threads: int | None = None
     # The run's operator options (flags over environment variables), see :mod:`flextool.run_options`.

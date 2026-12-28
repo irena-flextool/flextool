@@ -37,17 +37,6 @@ CUMULATIVE = ONE_INVEST_PERIOD + [["group", GROUP, "invest_method", b64("cumulat
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def pmap(values: dict) -> list:
     return b64({"type": "map", "index_type": "str", "index_name": "period",
                 "data": [[k, float(v)] for k, v in values.items()]}, "map")
@@ -104,10 +93,12 @@ def test_a_missing_investment_period_is_an_error(tmp_path_factory) -> None:
 
 
 def test_minimum_in_the_investment_period_only(tmp_path_factory) -> None:
-    """cumulative_min_capacity {p2020: 1700} (no maximum): one row in p2020: 1500 + invested ≥ 1700 ⇒ at least
+    """cumulative_min_capacity {p2020: 1700} (maximum inf, no limit): one row in p2020: 1500 + invested ≥ 1700 ⇒ at least
     200 MW; the control invests more than that, so the floor need not bind — only the row domain is checked."""
     step = _step(tmp_path_factory, "grp_cum_min_inv_only",
-                 CUMULATIVE + [["group", GROUP, "cumulative_min_capacity", pmap({"p2020": 1700})]])
+                 CUMULATIVE + [["group", GROUP, "cumulative_max_capacity", b64(float("inf"), "float")],
+                               ["group", GROUP, "cumulative_min_capacity", pmap({"p2020": 1700})]])
+    assert _rows(step) == set()  # no maximum row
     over = cstr_over(build(step.flex_data), "minInvestGroup_entity_cumulative")
     assert {(g, d) for g, d in over.select("g", "d").iter_rows()} == {(GROUP, "p2020")}
     assert sum(_invested_mw(step).values()) >= 1700.0 - EXISTING - 1e-6
@@ -142,6 +133,7 @@ def test_retire_only_group_limits_in_the_investment_period_only(tmp_path_factory
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="grp_cum_ret_ctl", values=RETIRING_COAL, base_chain=CHAIN)
     assert _retired_mw(steps[SOLVE]) > 50.0 + 1.0
     values = RETIRING_COAL + [["group", "firm", "invest_method", b64("cumulative_limits", "str")],
+                              ["group", "firm", "cumulative_max_capacity", b64(float("inf"), "float")],
                               ["group", "firm", "cumulative_min_capacity", pmap({"p2020": 450, "p2030": 500})]]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="grp_cum_ret", values=values, base_chain=CHAIN,
                                   entities=RETIRE_GROUP)

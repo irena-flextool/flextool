@@ -52,7 +52,8 @@ from pathlib import Path
 import pytest
 
 from tests._support.fields import field_diff
-from tests.engine.test_cyclic_fix_start import _lp_snapshot
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -75,21 +76,14 @@ def _timeline_default_data() -> dict:
     fixture patch, reused verbatim), plus a fresh ``timeline_default_twin`` scenario on the SAME
     (already-patched) data: ``2day.timeset_duration`` authored explicitly as the full 72-step
     block.  Both scenarios live in one DB so a single build serves every test below."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = lps.PATCHES["timeline_default"](json.loads(TESTS_JSON.read_text()))
     return lps._overlay(data, name="timeline_default_twin", base="base", values=[
         ["timeset", "2day", "timeset_duration", lps._pmap({"t0001": 72.0}, index_name="t")]])
 
 
 def _build_db(tmp_path: Path, data: dict) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
-    json_path = tmp_path / "f.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, tmp_path / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "f.sqlite", data)
 
 
 def _reader(url: str, scenario: str):
@@ -168,13 +162,13 @@ def _patch_rule3_default(data: dict) -> dict:
     data["parameter_values"] = [
         v for v in data["parameter_values"]
         if not (v[0] == "timeset" and v[1] == "2day" and v[2] == "timeline" and v[4] == "init")]
-    return _lp_snapshot()._overlay(data, name="rule3_default", base="base", values=[])
+    return lp_snapshot()._overlay(data, name="rule3_default", base="base", values=[])
 
 
 def test_rule3_sole_timeline_default_builds_the_same_lp(tmp_path_factory):
     """``base`` with ``2day.timeline`` missing must build the identical LP to ``base`` itself --
     before the fix this raises (``dt`` is ``None``, no override possible)."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     case_lp, case_obj = _build_and_run(tmp_path_factory, _patch_rule3_default, "rule3_default")
     twin_lp, twin_obj = _build_and_run(tmp_path_factory, lambda d: d, "base")
 
@@ -197,20 +191,15 @@ def test_rule2_default_builds_the_same_lp_as_the_explicit_twin(tmp_path):
     explicit full-timeline twin.  Passes before the fix too (the CSV seed already applies the
     legacy Rule 2 default for this single-relevant-timeset scenario) -- it guards the DB-side
     producer once the CSV seed is no longer the only thing giving the right answer."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = _timeline_default_data()
-    json_path = tmp_path / "f.json"
-    json_path.write_text(json.dumps(data))
 
     import warnings
 
     from flextool.engine import run_chain_from_db
     from flextool.engine.model import core
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    url = json_to_db(json_path, tmp_path / "f.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "f.sqlite", data)
 
     def _run(scenario: str, tag: str):
         built: list[tuple[str, Path, float]] = []
@@ -247,26 +236,7 @@ def test_rule2_default_builds_the_same_lp_as_the_explicit_twin(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# (c) FlexData level, fail-before: the 9 fields with no CSV seed to fall back on.
-# ---------------------------------------------------------------------------
-
-def test_flexdata_fields_match_the_twin_without_any_seed(tmp_path):
-    """With the 9 fields nulled right before ``_apply_db_overrides`` runs, ``timeline_default``
-    must end up with the same values as the explicit twin -- there is no CSV seed left to mask a
-    gap.  Before the fix, ``dt_and_step_duration_from_source`` returns ``None`` for
-    ``timeline_default`` and ``apply_derived_a`` bails before writing ANY of the 9 fields, so they
-    stay ``None`` (the twin, whose ``timeset_duration`` is authored directly, is unaffected)."""
-    url = _build_db(tmp_path, _timeline_default_data())
-    case_fd = _run_ablated(url, "timeline_default", tmp_path / "w_case")
-    twin_fd = _run_ablated(url, "timeline_default_twin", tmp_path / "w_twin")
-
-    for field in _ABLATED_FIELDS:
-        diff = field_diff(getattr(case_fd, field), getattr(twin_fd, field))
-        assert diff is None, f"{field}: {diff}"
-
-
-# ---------------------------------------------------------------------------
-# (c), extended: the exact 3c7726a9 trigger shape.
+# (c) FlexData level, fail-before: the 9 fields with no CSV seed to fall back on, on the exact 3c7726a9 trigger shape.
 # ---------------------------------------------------------------------------
 
 _GENERATED_YAML = """\
@@ -342,12 +312,10 @@ technologies:
 
 
 def _build_generated_db(tmp_path: Path, tag: str, yaml_path: Path) -> str:
-    from flextool._resources import package_data_path
-    from flextool.update_flextool import initialize_database
     from flextool.model_builder.build_model import build_model
 
     db_path = tmp_path / f"{tag}.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
+    new_db(db_path)
     build_model(str(yaml_path), db_url=f"sqlite:///{db_path}", seed=42)
     return f"sqlite:///{db_path}"
 
@@ -403,7 +371,7 @@ def _patch_roll_default(data: dict) -> dict:
     data["parameter_values"] = [
         v for v in data["parameter_values"]
         if not (v[0] == "timeset" and v[2] == "timeset_duration" and v[4] in ("init", "fullYear"))]
-    return _lp_snapshot()._overlay(data, name="roll_default", base="fullYear_roll", values=[])
+    return lp_snapshot()._overlay(data, name="roll_default", base="fullYear_roll", values=[])
 
 
 #: ``dispatch_fullYear_roll`` rolls 4 periods x 72 steps = 288 steps with jump 4 (72 rolls).  Jump 96 and horizon
@@ -413,7 +381,7 @@ THREE_ROLLS = 3
 
 def three_rolls(data: dict, *, name: str, base: str) -> dict:
     """Scenario ``name`` = ``base`` with ``dispatch_fullYear_roll`` re-rolled to jump 96, horizon 144 (3 rolls)."""
-    return _lp_snapshot()._overlay(data, name=name, base=base, values=[
+    return lp_snapshot()._overlay(data, name=name, base=base, values=[
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 96.0],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 144.0]])
 
@@ -424,7 +392,7 @@ def test_rolling_whole_timeline_default_builds_the_same_lp_in_three_rolls(tmp_pa
     (``create_assumptive_parts``): a roll is a synthetic solve, for which ``_apply_db_overrides`` skips
     ``apply_derived_a``, so the DB-side readers and their Rule 2 default (``timeset_duration_lf``) do not run here.
     The tests (a) and (c) above check that default."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
 
     def case_data(data):
         data = _patch_roll_default(data)
@@ -447,13 +415,12 @@ def test_rolling_whole_timeline_default_builds_the_same_lp_in_three_rolls(tmp_pa
     assert sum(case_obj) == pytest.approx(sum(twin_obj), rel=1e-9)
 
 
-@pytest.mark.slow
 @pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_whole_timeline_default_builds_the_same_lp(tmp_path_factory):
     """``fullYear_roll`` (72 rolls) with no ``timeset_duration`` anywhere must build the identical
     LP, roll by roll, to plain ``fullYear_roll``: ``TimelineConfig``'s Rule 2 over every roll (the
     DB-side readers do not run for the rolls, see the 3-roll test above)."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     case_lp, case_obj = _build_and_run(tmp_path_factory, _patch_roll_default, "roll_default")
     twin_lp, twin_obj = _build_and_run(tmp_path_factory, lambda d: d, "fullYear_roll")
 

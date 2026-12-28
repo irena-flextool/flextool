@@ -1,3 +1,739 @@
+## Release 4.8.2 (28.12.2026) — wrong results fixed in nested rolling solves, storages, cumulative CO2 caps and price ladders, reserves and lossless connections; easier FlexTool window; faster plots; changed parameter defaults stop the run (data version 90)
+
+Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter
+groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,
+`co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
+`new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
+per period too, and `co2_max_cumulative` (before `co2_max_total`) a period map.  Some parameters and choices have new names.
+No stored value changes; the links and storages that relied on a default that changes here get a value written.  For what
+changes in the results, see the first two sections below.
+
+### Behaviour changes — read before upgrading
+- **A database whose defaults differ from FlexTool's no longer runs.**  The run stops before it reads the data and names
+  the parameters, at most ten.  The same holds for the *active by default* setting of an entity class.
+  - Before, a changed parameter default counted for some entities and not for others, without a message.  For example, a
+    default `inertia_limit` was dropped for every group as soon as one group had a value of its own.
+  - Give the value to the entities that should have it, and set the default back to FlexTool's.
+  - The command `flextool-reset-defaults model.sqlite` does both.  It gives the old default to each entity without a value,
+    sets FlexTool's default back, keeps a backup and writes a report.  Results can change where earlier versions did not
+    use the changed default.
+  - The upgrade to data version 90 puts back the method defaults that the example databases of FlexTool 3.23 to 4.1.1 left
+    empty.
+  - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.
+
+- **New names: the CO2 limits are *annual* and *cumulative*, and the shares of a unit's outputs say what they are shares of.**
+  *Annual* is per year in each period, *cumulative* is over the periods that the scenario solves.  The upgrade renames them
+  in your database, and no result changes.
+
+  | Before | Now |
+  |---|---|
+  | `co2_max_period` | `co2_max_annual` |
+  | `co2_max_total` | `co2_max_cumulative` |
+  | `fee_above_co2_max_period`, `fee_above_co2_max_total` | `fee_above_co2_max_annual`, `fee_above_co2_max_cumulative` |
+  | `co2_method` *period*, *total* | *annual*, *cumulative* |
+  | `co2_method` *price_period*, *price_total* | *price_annual*, *price_cumulative* |
+  | `co2_method` *period_total*, *price_period_total* | *annual_cumulative*, *price_annual_cumulative* |
+  | `unit__outputNode` `capacity_max_coeff` | `max_share_of_capacity` |
+  | `unit__outputNode` `capacity_min_coeff` | `min_share_of_min_load` |
+  | results `group_CO2_price_period__d`, `group_CO2_price_total__d` | `group_CO2_price_annual__d`, `group_CO2_price_cumulative__d` |
+
+  - Change these yourself where they use an old name: your own scripts and queries, your own plot settings (the tables
+    `co2_price_period_d_g` and `co2_price_total_d_g` are `co2_price_annual_d_g` and `co2_price_cumulative_d_g`), and lists of
+    result tables.  An Excel workbook that an earlier FlexTool exported can still be imported.
+  - In the results, `group_fee_d_glstp` names the limit *annual* or *cumulative* (before *period*, *total*), and
+    `group_co2_plan_dt_gp` has `limit_cumulative` (before `limit_total`).  Old results keep their names: run the scenario again
+    before you compare it with a new run.
+  - A parameter of your own that already has one of the new names is kept as `<name>_own`; the upgrade says so.
+
+- **`cumulative_limits` needs `cumulative_max_capacity`** in a run that invests.  A unit, connection, storage or group
+  with that `invest_method` and only a `cumulative_min_capacity`, or whose maximum is cancelled by an empty map, now
+  stops with an input error.  Give `inf` for no upper limit; the results are then the same as before.
+
+- **A group limit that is switched on needs its value.**  `capacity_margin_method`, `has_inertia` and
+  `has_non_synchronous` now stop the run with an input error when
+  the limit is missing and would act: the group has a balance node, and some solve has the limit (for a capacity margin:
+  invests).  Before, the margin and the non-synchronous share were read as 0 and inertia as no requirement, with a
+  warning (W-0102): give 0 to keep the results.  The run log names a switched-on limit that is 0 (W-0112).
+
+- **The `quantity` of a cumulative price ladder is one total over all the periods that the scenario solves**, as its
+  documentation says.  A purchase counts for the time it stands for: a sample week is scaled up to its year and
+  multiplied by `years_represented`, as `co2_max_cumulative` counts emissions.
+  - Before, this held only for one period that represents one year.  One period of 5 years could buy 25 times the
+    quantity, and two periods of one year twice the quantity.  Releases before 4.2.0 did not scale the purchases up at
+    all.
+  - A model of one period that represents one year keeps its results.  A model of several years buys less of the limited
+    tiers, so its costs rise.  Periods shorter than a year can buy more than before.
+  - Solves that each hold only some of the scenario's periods share the quantity by `years_represented`.  What one solve
+    leaves unused moves on to the next, and the run log says which part each solve may use at most (W-0408).
+  - The share of a roll or a solve can be smaller than its need.  It then buys the dearer tiers; without an unlimited tier
+    it has no solution, where the run before could have one.  Give the ladder an expensive last tier with `quantity`
+    `inf`, or give the quantity per period, a new form, to choose the parts.
+  - A scenario that solves only some periods may use the whole quantity in them: give it one that fits.
+
+- **`co2_max_cumulative` (before `co2_max_total`) counts what was really emitted when several solves share it.**  A
+  solve that holds a period again which an earlier solve has realized no longer counts its own plan there.  Before, in
+  releases 4.7.1 to 4.8.1, such a run could emit more than the cap or had to stay well below it, and
+  `fee_above_co2_max_cumulative` was settled on too few tonnes.  With `co2_max_nested_method` *cap_from_upper_level*
+  (4.8.0, 4.8.1) a finished period could be emitted twice.
+  - Affected: runs with this cap in which two or more solves follow each other, and three kinds of runs of one solve:
+    - a solve that looks ahead over periods that it does not realize, and plans to remove CO2 there: it emits less than before,
+      as this removal no longer counts (see below);
+    - a market design: its real-time stage may now emit what the day-ahead stage planned.  Before, it could get less and
+      leave demand unserved;
+    - a stochastic solve that realizes only some of its periods, with a fee: the fee is settled against the part of the cap
+      that belongs to the realized time.  Before, it was settled against the whole cap, so often nothing was paid.
+
+    Any other single or rolling solve, alone or under one upper solve, keeps its results.
+  - Solves that hold only some of the scenario's periods no longer stop the run.  They share the cap by
+    `years_represented`, what one solve leaves unused moves on to the next, and the run log says which part each solve may
+    use at most (W-0408).  A solve that must emit more than its part has no solution: give the cap per period, a new form,
+    or a fee.
+  - With CO2 removal, a solve counts only on the removal that it realizes itself.  Before, the first solves of a chain could
+    emit far more than the cap because they planned to remove CO2 in the last periods, and the last solve could be left with
+    more than it was able to remove.  Now they emit less, and no solve owes for another one.  To emit early and remove later,
+    let one solve, single or rolling, realize all the periods.
+  - Time that `rolling_duration` cuts off keeps no part of the cap, so such a run may emit more than before.
+  - `co2_price_cumulative_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
+    every period showed the price of the last roll or solve.
+
+### Fixes
+- **A rolling dispatch solve inside a rolling storage solve lost hours, or the run gave no results.**  This concerns nested
+  solves (`contains_solves`) that both have `solve_mode` *rolling_window*, in these cases:
+  - **The two share one period (releases 3.19.0 to 4.8.1):** the model has one period, or one storage solve for each period
+    above a dispatch solve with several.  Usually the run ended with "The solves finished, but writing the results failed" and
+    gave no results.  When the last storage solve had a single roll, the run ended normally and the results lacked the hours
+    before (24 of 48 h in an example).
+  - **Three rolling levels, or one dispatch solve in several storage solves that share a period (all releases up to 4.8.1):**
+    the same.  With several periods the run ended normally with hours missing; the log said only that rolls of the dispatch
+    solve realize the same time steps.
+  - The first dispatch roll under a storage roll then also began anew: with the start levels of the storages, and without the
+    ramps, the units online and the minimum up and down times of the roll before.
+  - Now every hour is in the results once, and each roll continues from the one before.  Run such models again.
+- **`rolling_duration` of a rolling storage solve also ends the dispatch solve in it.**  Before, the dispatch went on to the
+  end of the last `rolling_solve_jump`, without a storage plan: with 30 h and a jump of 12 h it covered 36 h.
+- **Kinds of nesting that cannot give right results stop with an input error that says what works.**  The how-to on solve
+  sequences says which solve can contain which.
+  - A *single_solve* in a rolling solve with several rolls.  It ran again in each roll, over whole periods, and usually the run
+    ended without results.
+  - A dispatch solve in two solves that have the same period, where one of them has only a part of it, for example two single
+    storage solves that each have half of the period.  It ran twice over that time, and the storage levels of the second run
+    could be wrong.
+  - The same with whole periods where the solves do not follow the time, for example first p2 and p3, then p1 and p2.  The
+    storage levels then jumped from one period to the next.  Storage solves that overlap in the order of time, p1 and p2, then
+    p2 and p3, run as before: the later run of p2 counts (W-0506).
+    The error also stops models in which such an order gave right results before: those without storage, and most of those
+    whose storages close within each period (*bind_within_period*).  Put the solves in the order of time, or let them share
+    no period.
+- **`storage_nested_method` *fix_usage* now holds with a rolling storage solve between an investment solve and the dispatch.**
+  Each roll of the storage solve got its cap on the use of the storage as if the rolls before it had used nothing.  So a later
+  roll could draw energy that the upper plan keeps for later, or the run stopped as infeasible.  Now the cap counts what the
+  dispatch in the earlier rolls used.  Run such models again.  A run that finished can now stop as infeasible, where the steps
+  of the upper solve are longer than the rolls: use steps that the rolls divide, or *follow_quantity*.
+- **A warning says when the results lack hours that a solve should realize** (W-0560), for example when a storage solve does
+  not cover the time, or a whole period, of the dispatch solve in it.
+- **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
+  connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
+  commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its
+  second.
+  - With the commodity node second, energy bought cost nothing, and buying and selling at once earned money.  With the
+    commodity node first, energy sold earned nothing.
+  - Price ladders, `co2_price`, `co2_max_annual` and `co2_max_cumulative` missed the same flows, so a run could emit more
+    than its cap.
+  - Costs, investments and emissions of such models change: run them again.  They now get the results of a *regular*
+    connection with `efficiency` 1.
+  - The results show energy bought in `commodity_cost` and energy sold in `commodity_sales`, and the cost tables add up to the
+    objective.  Before, a purchase could stand as a negative sale, and its CO2 was missing where no group had a CO2 price or
+    cap.
+  - **A *lower_limit* or *fixed* profile holds on a lossless connection**, as documented: it limits the signed flow, from the
+    first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
+    could deliver 50, and a negative *upper_limit*, which asks for flow from the second node to the first, had no solution.  A
+    profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways at once could avoid it.
+    In a market design, a flow that an earlier stage fixed beyond the limit is lowered to it, and a stochastic stage plans one flow
+    for all its forecasts unless the profile asks for flow: a *fixed* one, a *lower_limit* above 0 or an *upper_limit* below 0.
+  - Lossless connections between other nodes change only with such a profile or fee, with an *upper_limit* on a connection that
+    also holds reserve, or with a *fix_usage* storage (both have an entry below).
+- **Reserve now keeps to the profiles of the flows that hold it.**  Affected are models where a unit, connection or storage has both
+  a profile and a reserve: run them again.
+  - **A flow with a *fixed* profile offers no reserve**: it has no headroom.  Before, a unit, connection or storage could hold
+    reserve there that would take it off its profile when used.  Other providers now hold the reserve, or it is left short at
+    `penalty_reserve`; the run log names the links that can offer nothing (W-0113).
+    - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
+      with *upper_limit* and *lower_limit*.  The reserve price includes the fee, and the fee tables show the reserve's part.
+    - A storage with a fixed charge or discharge still offers reserve with its other flow.
+    - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
+  - **Profiles at one end of a unit also limit the reserve at its other end**, with every `profile_method`.  This also changes
+    units with *upper_limit* and *lower_limit* profiles.  A CHP plant could hold upward reserve for which its *upper_limit* left no fuel, and a
+    plant with both its fuels or both its outputs fixed still held reserve.  Now all the flows at the other end count together: a fuel or an
+    output without a limit still leaves room for the reserve, and with fees the reserve pays that of the flow that gives the room.
+  - **The reserve at both ends of a unit keeps to a profile on its own**, as one change of the unit would cover both.  Before, a unit with one
+    input and one output and a profile added up the upward reserve at its output and the downward reserve at its input (or the other
+    way round): it could hold less than it was able to, and a fee was paid twice.  It can now hold more reserve under a profile.
+  - **The reserve of a connection stays within its *upper_limit* or *lower_limit* profile at both nodes.**  Using the reserve could
+    break the limit before.
+    - A one-way or lossless connection counted only its reserve at the second node.  A one-way line of 100 MW with an
+      *upper_limit* of 0.5 that sends 40 MW could hold 60 MW of downward reserve at its first node; now 10.
+    - A two-way connection (*regular*, *variable_cost_only*, *exclusive_mip*) did not count its downward reserve under an
+      *upper_limit*, nor its upward reserve at the node that a *lower_limit* makes it draw from.
+    - With online variables, the other direction of a two-way connection counts only up to the online capacity.  A *regular* line of 100 MW with
+      an efficiency of 0.8, a *lower_limit* of 0.3 and 60 MW online that sends 60 MW and gets 30 MW back could hold 100 MW of upward
+      reserve at its first node; now 67.5.
+    - A lossless connection also counts the reverse flow that its reserve can stop, so it can hold more than before: the same line
+      with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
+    - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
+      what is above the limit.
+  - **A storage keeps the profiles of its charge and discharge when it provides reserve** (wrong since 4.8.0, in these cases):
+    - *round_trip_exclusive_mip* with a *lower_limit*: it counted on the other direction, which it cannot use in that step.  A
+      storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.
+    - *round_trip_combined_limit* with a *lower_limit*: it counted on the whole capacity for the other direction, beside the
+      limited one that shares it.
+    - Profiles on both the charge and the discharge: each was kept on its own, not both together.
+- **The upgrade could limit a unit by a profile that did not limit it before**, in releases 4.8.0 and 4.8.1.  The examples of
+  FlexTool 4.0.0 to 4.1.1 have no default for `profile_method` of `unit__node__profile`, and a run up to 4.7.3 did not
+  apply the profile of a link without a method of its own.  The upgrade to data version 87 set the default *upper_limit*,
+  so such a link began to limit its unit (for example *RoR_plant* of the hydro reservoir example).
+  - A database upgraded from FlexTool 4.7.3 or older now keeps its results: the upgrade writes *none* on these links.
+  - A database that 4.8.0 or 4.8.1 upgraded is not changed: give such a link `profile_method` *none* if its profile
+    should not limit the unit.
+- **A profile link without its own `profile_method` now reads the forecasts of its profile**, in releases 4.0.0 to 4.8.1 it
+  did not count when FlexTool decided whether a profile has forecasts.
+  - Affected: a profile with a value per forecast (a stochastic profile) whose only links in a group with
+    `include_stochastics` have no `profile_method`, so they are on its default.
+  - Without a forecast marked `realized: yes` the run stopped with the message that no unit, connection or node that uses
+    the profile is in a group with `include_stochastics`.  With one, every forecast read the realized values.  Now each
+    forecast reads its own, in every link of that profile, so results can change.
+  - A link with an explicit `profile_method` was right, and stays as it was.
+
+- **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
+  *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a
+  certain kind.  Every unit now runs at its own full-load efficiency, as documented.
+  - Affected: solves at one of these two levels, typically investment solves, single or rolling, that have both
+    - a *min_load_efficiency* unit with a `min_load` and an `efficiency_at_min_load` that differs from its
+      `efficiency` (a *piecewise_linear* unit with a rising curve of two points counts as one), and
+    - a *piecewise_linear* unit with online variables (a `startup_method`, or a curve that rises from its first point)
+      and a curve of three or more points, or of two points with a falling efficiency, whose full output weighted by
+      `conversion_flow_coeff` is not equal to its capacity: for example an output with a `conversion_flow_coeff` of 2,
+      or a single output with a `max_share_of_capacity` below 1.
+
+    Any two units of the solve count; they need not be connected.  Other solves are unchanged.
+  - A unit less efficient at min load (the usual case) used too little fuel: with `efficiency` 0.5,
+    `efficiency_at_min_load` 0.4 and `min_load` 0.5 it burned 150 MW for an output of 100 MW instead of 200 MW.  Its
+    fuel, fuel cost and CO2 go up, and an investment solve may build less of it: it looked cheaper to run than it is.
+  - A unit more efficient at min load used too much fuel, and with several outputs it could not reach its full output.
+    Its fuel goes down, and an investment solve may build more of it.
+  - Run such scenarios again, also the dispatch solves that use the capacities of an affected investment solve.
+- **The upgrade of a FlexTool 4.7 or older database brought back storage capacity that an alternative had cancelled, in
+  releases 4.8.0 and 4.8.1.**  A scenario now keeps the storage capacity it had before the upgrade; the upgrade names
+  the rare scenario where that is not possible.
+  - Affected: a storage node whose `existing` was null in an alternative above one that gives it a value.  The upgrade
+    dropped the null without a message, so a scenario with both alternatives got the existing storage back and its
+    results changed.  The same happened to a `virtual_unitsize` that was null or 0 above another one: the scenario read
+    `existing` as a number of units instead of MWh.
+  - An empty map in place of the null (the Excel import writes one for a cell marked empty), or a null in a period map,
+    stopped the upgrade with an error; the file was left as it was.  Such a database upgrades now.
+  - A null in a period map of `existing` of a storage node, a unit or a connection becomes 0 in that period, as FlexTool
+    4.7 read it.  For a unit or a connection the upgrade kept the null, and the run stopped with "the period map has no
+    value for period(s) …"; in a database that is already upgraded, write the 0 yourself.
+  - An `existing` or `virtual_unitsize` in an alternative that no scenario has is now converted for the scenarios it could
+    be added to; where no value suits them all, the upgrade names it.  Before, a scenario made with it later could have
+    another storage capacity.
+  - A database that 4.8.0 or 4.8.1 already upgraded is not corrected by a later upgrade.  The upgrade kept the file as it
+    was beside it as `<database>.v84.bak` (the number is the data version it had): upgrade a copy of that file again.
+    Where `existing` was null, setting `number_of_existing_storages` to 0 in that alternative gives the same.
+- The same upgrade dropped a null `is_enabled` of a constraint or a reserve link in an alternative above one with *no*:
+  the entity was in the model of FlexTool 4.7 and went out of it.  It now gets an active entity alternative there, unless
+  its own entity alternatives kept it out.  In a database that is already upgraded, set the entity active in that
+  alternative yourself.
+- **A block storage with a fixed start and end gave energy that it never took in, in a solve on representative periods**
+  (`storage_binding_method` *bind_intraperiod_blocks* with `storage_start_end_method` *fix_start_end*; wrong since 4.6.0).
+  The run log said that the storage chains forward, but its flows did not change its level.  So the cost and the unserved
+  load came out too low, and investments could too.  With a `self_discharge_loss` the run stopped after the solve
+  ("more than one previous state").
+  - The storage now runs as documented: as *bind_forward_only_blended_weights*, or as *bind_within_timeblock* in a solve
+    that also has periods without representative periods.
+  - Run such scenarios again, also the solves that use the investments or the storage levels of such a solve.  Other
+    storages do not change; for solves without representative periods see the next entry.
+- **A block storage with a fixed start and end gave energy for being built** (`storage_binding_method`
+  *bind_intraperiod_blocks* with `storage_start_end_method` *fix_start_end*; wrong since 4.2.0).  New capacity starts filled
+  to `storage_state_start`.  Where `storage_state_end` is lower, that energy has to come back, or every MWh built gives the
+  difference for nothing.  Since 4.6.0 this holds for the other binding methods; for blocks it was forgotten.
+  - Affected are solves without representative periods that can invest in such a storage in their first period, with
+    `storage_state_end` below `storage_state_start`.  With 0.6 and 0.4, each MWh built gave 0.2 MWh: a model with
+    expensive energy built far too much storage, and its cost and unserved load came out too low.
+  - The storage now follows the documented limit, as with the other binding methods: it builds in the first period at most
+    `storage_state_end` × existing / (`storage_state_start` − `storage_state_end`), so nothing where no storage exists.  To
+    let the solve build more, set `storage_state_end` to at least `storage_state_start`, or leave the start free
+    (*fix_nothing*).
+  - An investment solve that does not reach the end of the model cannot ask the energy back.  It now names these storages too
+    (warning W-0535).
+  - Run such models again, also the solves that use their investments.
+- **Storage built in a solve with forecasts from its first time step gave energy for nothing** (release 4.8.1 too).
+  - Affected are solves whose `stochastic_branches` start at their first time step and that decide investments once for all
+    forecasts (*operations_only*, the default of `invest_solve_branching_method`).  They invest in a storage with *fix_start*,
+    or with *fix_start_end* and `storage_state_end` below `storage_state_start`, that chains forward; on representative
+    periods too.
+  - Such a solve did not ask back the start energy of what it built.  Where nothing existed, it built 100 MWh for a load of
+    20 MWh and served it without charging.  Now the limit of the entry above holds there too, and the warnings W-0534, W-0535
+    and W-0538 say the same as without forecasts.
+  - Run such models again, also the solves that use their investments.
+- **A storage with a `self_discharge_loss` lost energy in every time step after capacity that it built was retired, and
+  gained energy from nothing after its life was extended** (wrong since 4.6.0).  The start energy of a storage belongs in
+  one time step; the part of the retired or the extended capacity stood in every step of that period.
+  - Affected is a storage with all of these: a `self_discharge_loss`; a level it starts from (`storage_state_start` or a
+    reference value, since 4.8.0 also a max holding time); and an `invest_method` that both builds and retires
+    (*invest_retire_…*, *cumulative_limits*) or a `life_extension_cost`.
+  - Costs, storage use and investments were wrong.  For example, a storage that built 300 MWh and retired 100 of them five
+    years later lost 49 MWh too much in every hour from then on.  Retiring looked too dear and extending the life too cheap.
+    A storage with a max holding time whose capacity falls from one period to the next could have no solution.
+  - Run such models again.  Without a `self_discharge_loss`, or without these options, nothing changes.
+- **A reserve group could count its reserve twice** (wrong since 4.2.0), so too little reserve was held and the shortfall was
+  reported too small.
+  - It happened when all of these held:
+    - the group's `reserve_method` combines *timeseries* or *dynamic* with *large_failure*, and one of its units or
+      connections has a `large_failure_ratio`;
+    - another group has the same reserve and direction, and *large_failure* does not apply to it: its method is without it, or
+      none of its units and connections has a `large_failure_ratio`;
+    - a unit, connection or storage that provides a reserve has a coarser time step (`new_stepduration` of a group).
+  - Only very small solves escaped: those with fewer than 100 reserve decisions, counting one for each provider, reserve,
+    direction and time step.  Two units that provide upward and downward reserve have 192 over 48 hours.
+  - Since 4.6.0 the log of such a run has lines "reserve requirement check: …" with a deficit larger than the shortfall.
+  - Run such models again.  They can hold more reserve now, or pay more `penalty_reserve`.
+- **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The results showed too
+  little loss after an investment and too much after a retirement.  Affected is a storage with a `self_discharge_loss`
+  - that starts from `storage_state_start` (since 4.6.0): the first time step of the solve that decides the capacity, and
+  - with a max holding time (since 4.8.0): the first time step of a period in which its capacity changes.
+
+  With *bind_intraperiod_blocks* it is the whole first block, and with a group's `new_stepduration` the whole first coarse
+  step.  Run such scenarios again to get the right loss.  Storage levels, costs and investments stay as they were, except
+  for storages whose built capacity is retired or whose life is extended (the entry on `self_discharge_loss` above).
+- **A spatial Benders run stops when two regions buy a commodity with a limited tier in its price ladder.**  Before, this
+  was refused only when they bought at the same node.  With a node of the commodity in each region, every region planned
+  with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
+  message says what to do: buy the commodity in one region, or solve without Benders decomposition.  A ladder whose tiers
+  are all unlimited no longer stops the run.
+- **The plan of a *fix_usage* storage counts charge and discharge over a lossless connection** (`transfer_method`
+  *no_losses_no_variable_cost*; wrong since 4.0.0), and over the storage's own flow with `storage_method`
+  *round_trip_simultaneous_allowed* and `efficiency` 1 (since 4.8.0).  Before, only one of the two counted, both in the use
+  that the containing solve planned and in the limit of the solve below it, so that solve could use too much or too little.
+- **A fee on a profile at the input of a `piecewise_linear` unit with one input and one output is charged as documented**
+  (wrong since 4.8.0, where the curve has several lines).  The profile limits the unit's output, but its `fee_above` or
+  `fee_below` stayed with the input.  So the profile stayed hard on a side that a fee should have made soft, and a curtailment
+  cost was charged on the fuel.  With the profile at the output the fee was right.
+- **A run stopped with "constraint 'profile_flow_upper_limit_reserve' already declared"** when a storage had an *upper_limit* (or a
+  *lower_limit*) on both its charge and its discharge and provided upward and downward reserve (4.8.0 and 4.8.1).
+- **`co2_max_cumulative` and `co2_max_annual` no longer stop a roll when the rolls before it have used up the cap**
+  (releases 4.2.0 to 4.8.1: "infeasible").  It happened where the rounding of the solver left a limit just below 0
+  tonnes, or asked for a trifle more CO2 removal than a roll below a plan (`co2_max_nested_method`
+  *cap_from_upper_level*) is able to do: in systems of some GW, mostly with removal.  Such a limit is now looser by 1e-7
+  of the tonnes emitted and removed.  With `co2_max_cumulative` it also happened in a rolling solve that goes on over a
+  period which it does not realize: its last rolls look less far ahead and got a limit below 0.
+- A run that ends above `co2_max_cumulative` says so in the log (W-0655), with the tonnes: a cap for net removal when
+  nobody solved the last part of it.
+- **A fee ladder in `fee_above_co2_max_cumulative` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
+  documentation offers, stopped every run with "shapes … are not all in its PARAM_ALLOWED_SHAPES entry".  A constant fee
+  was not affected.
+- **Rolls below a plan no longer get the tiers of a CO2 fee ladder that the plan has used** (`fee_above_co2_max_annual`
+  as a ladder with a limited tier and `co2_max_nested_method` *cap_from_upper_level*; 4.8.0, 4.8.1).  Before, they could
+  emit more than the plan at the price of the first tiers, also beyond the end of the ladder.
+- **A negative `co2_max_cumulative` or `co2_max_annual` (net removal) also holds when nothing in the group can emit
+  CO2.**  Before, the cap was left out of such a group without a word, so nothing had to be removed.
+- `fee_above_co2_max_cumulative` had too large a weight in the objective of a run with a period of 0 `years_represented`
+  (4.8.0, 4.8.1): the model could keep to the cap although the fee was cheaper.
+- **`rolling_duration` 0 stops the run**, as does a negative value other than -1.  Before, 0 meant the whole timeline on
+  a market design, and one roll of a single step on a rolling solve.  Give no value for the whole timeline.
+- Input that matches nothing stops the run with a message instead of a warning: time-series keys that are no time
+  step of any timeline in the database (was W-0309), period-map keys that look like time steps but are on no
+  timeline (W-0311), a price ladder that cannot be read (W-0400), and a DC power-flow group whose `reference_node`
+  is not one of its members (W-0402).  Before, the values were left out and the run went on.
+- `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
+  connection or unit as cancelled, not as the value of the lower alternative.
+- **`flextool-read-self-describing-tabular-input` took a workbook of another data version than the database.**  It upgrades
+  nothing, so parameters with a new name were refused after the data of the database was gone, and a link without a value
+  got today's default.  It now stops before it changes anything.
+  - To replace the data of a database by an older workbook, use `flextool-read-tabular-input`, which upgrades it as the
+    window does.
+  - To add the data of an older workbook (`--no-purge`), update the workbook first: right-click it in the window →
+    **Update to current version…**.
+- **The Excel export left values out, or changed them, without a message.**  It reads each sheet back as the import does
+  and compares the values with the database.  It writes every value now, or stops and names those that a workbook
+  cannot hold and why (then no file is written).  The export of a large database takes about a third longer.
+  - Affected: databases that FlexTool upgraded from an older version.  `use_for_representative_periods` of a group
+    (a database from before data version 68, FlexTool 4.0.0) and `reserve_duration` (before version 75, FlexTool 4.3.0)
+    were on no sheet, so a workbook made from such a database lost them, and so did the database made from the workbook.
+    In some older ones a period + time `penalty_up` or `penalty_down` was also lost when another node had a stochastic
+    one.
+  - If you replaced such a database by its workbook (**Convert** in the window), compare the two parameters with the
+    database in the `converted` folder.
+  - The export of a database at an older data version stops where a parameter of a solve, the model, a timeline or a
+    timeset has a new name since (it left such a value out before) and says so: upgrade the database first.
+  - It also stops for a value of a type that its parameter does not take (an array in `inflow` came back as its first
+    number, a map with a null for a whole period lost the period) and for a text with a space at its start or end.
+  - An empty text is exported as `(empty)`, which the import reads back in a column of texts; it was lost before.  So
+    were maps of a solve whose index is named *time*.  A text that reads as a number in a map of texts (the solver option
+    `10800`, a timeset named *2030*) stays a text; it came back as a number.
+- Every run writes `summary_solve.csv` into `output_csv/<scenario>/`, also with CSV output off (**Scenario csvs**
+  without **Auto-gen**, or `--write-methods` without `csv`); it is then the only result file there, next to
+  `timings.csv`.  A later **Gen.** of the csvs keeps it.  Before, only a run with CSV output wrote it, and a later
+  **Gen.** deleted it.
+- **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
+  the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
+  results and the batch re-ran one of them.  Before, it compared the scenarios of the batch and of earlier batches of
+  the session, also a single one: re-running one scenario replaced a three-scenario comparison made with **Gen.** by a
+  "comparison" of that one scenario in the same folder.  The comparison job's log starts with "Comparing N
+  scenarios: …"; the "Found and combined only 1 out of 5 possible files" lines (a result only some scenarios write)
+  are no longer printed.
+- The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
+  folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
+  it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario
+  selected without a word.  When the folder cannot be shown, the plot area says why and no other scenario stays
+  selected.
+- Dispatch mode on a scenario without a node group to plot clears the plot and says "No node group to plot dispatch
+  for in this scenario (Dispatch shows node groups with print_dispatch); use Single", with **Prev / Next**
+  disabled.  Before, the previous scenario's figure stayed on screen, and File 1/2 with an active **Next** could stay.
+- The messages in the viewer's plot area (the Network view's "no location" message, for one) wrap to the width of
+  the area; before, a long one was cut off on both sides.
+- Enter in the viewer's **Duration** box or on the **Start** slider returns the focus to the Plots list, so the next ↓
+  or S goes to the viewer instead of changing Duration.  Hovering a variant letter (`p a h w l` …) shows the same
+  tooltip as the plot name: each letter with its unit and scope.
+- Executed scenarios says when a result is out of date, incomplete or warned about:
+  - A run with warnings that change what the model did (an input left out or ignored, a value replaced, a method
+    overridden, a capacity margin not met; e.g. W-0303, a node that nothing drains) shows its scenario name in
+    orange, and its tooltip lists them.  Its row in the Execution jobs window is orange too.  Warnings that only
+    advise do not count.  Before, a run with its demand left out looked like a clean run.
+  - A scenario whose input file was saved after its run is shown in italic, and its tooltip says "the input file
+    changed after this run (run 10:40, file 10:52); FlexTool cannot tell which scenarios the change affects".  The
+    Result viewer says the same, in italic, under its scenario list.  The ✓ of **Comparison pngs** and **Comparison
+    Excel** turns italic when a checked scenario was run again after the comparison was made.  Before, an old result
+    looked current.
+  - A run that failed before its result folder existed (a read-only `output_parquet`) is a red row that names the
+    folder and the reason, e.g. "could not write the results: permission denied on output_parquet"; ▶ shows its job
+    log.  Before, nothing showed in the main window.
+  - A run whose final run record could not be written (a full disk) is red in both windows, with "results may be
+    incomplete: the run record could not be written (no space left on the disk)".  A record left unfinished by a run
+    that has ended on this computer says so, never "may still be running elsewhere".
+  - A job stopped from the window ends its log with "Stopped from the FlexTool window.", and a failed or stopped job
+    keeps its red colour while it is selected.
+- Warnings follow one set of rules (see the warnings reference):
+  - Values kept for a method the entity does not use give no warning any more: `piecewise_linear_efficiency` on a
+    unit of another `conversion_method` (W-0201), `efficiency` on a piecewise_linear unit (W-0202), flow parameters
+    on a `startup_only` arc (W-0207), and the `efficiency` and `other_operational_cost` of a one-variable connection
+    (W-0589, W-0590, W-0591).  Keeping such values to switch methods, or for a faster variant, is a valid choice.
+  - A min_load_efficiency unit without `efficiency_at_min_load` uses its `efficiency` at minimum load without a
+    warning (W-0200), and a time series keyed on another scenario's timeline is not reported (W-0308).
+  - A limit whose method or flag is set to something else is your choice and no longer warns: a group limit with
+    its `capacity_margin_method`, `has_inertia` or `has_non_synchronous` set (W-0101), a CO2 cap with a
+    `co2_method` set (W-0103), `increase_reserve_ratio` with a `reserve_method` set (W-0109), and `min_uptime` /
+    `min_downtime` with a `minimum_time_method` set (W-0231).  They still warn when the method or flag is not set
+    at all.
+  - Orange in Executed scenarios: a start-up input without `startup_energy` (W-0206), a part-load curve without an
+    input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
+    (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
+    only (W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
+  - W-0214 says what the run does: "min_share_of_min_load below 1 does not lower the minimum load".  Its text and the
+    reference say what `min_share_of_min_load` is for: it restricts how a unit splits its output between two or more
+    outputs, and has no effect on a unit with one output.  A share on a unit with several outputs no longer gives the
+    warning, unless all its outputs have 0.
+- The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
+  follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the
+  dark theme's colours, such as a dark red behind black text for a file FlexTool cannot use.
+- Check marks and queueing:
+  - Every list and dialog draws a checked row as a tick in a box (☑) and an unchecked one as an empty box (☐).
+    Before, a filled and a hollow square were hard to tell apart, worst at small sizes on the dark theme.
+  - The run button counts the checked scenarios: "Add 90 checked scenarios to the execution list [F9]", updated as
+    checks change, so the scenarios of a newly added source (which arrive checked) are visible before F9.  Before, the
+    button showed no count and stayed greyed after adding a source until the next click.
+  - F9 with scenarios that are already waiting or running adds only the others, without a note.  When the input
+    source of a running one was opened in the database editor from FlexTool after it started, FlexTool asks whether to
+    restart all checked scenarios, add only the ones not yet running, or cancel.
+  - With no input source ticked, Available scenarios is empty and says "Tick an input source to list its
+    scenarios".  Before, it listed the scenarios of every source, so unticking the only source seemed to do nothing.
+- Input-source rows mean one thing each:
+  - The scenarios of a source open in the database editor have a blue background, with the tooltip "tests.sqlite is open in
+    the database editor."; they clear within about 2 s of the editor closing.  An editor still open when FlexTool
+    starts again (or one you started yourself) is found when the project opens, so FlexTool still asks "Run with
+    uncommitted changes?".  Before, the rows were the same red as a file FlexTool cannot use, without a tooltip, the
+    red stayed for up to 13 s, and after a restart the open editor was forgotten.
+  - A database newer than this FlexTool is a red row whose tooltip names its data version and this FlexTool's; its
+    scenarios are listed in grey and cannot be checked.  The warning box appears once per database in a session, also
+    when you switch to another project and back.  Before, the row looked usable, its scenarios could be checked, and
+    the box came back after a project switch.
+  - A file that is not a database, or a damaged one, is reported as "FlexTool cannot read this database file", first
+    saying "This file is not a FlexTool database, or it is damaged."  Before, the message said FlexTool could not tell
+    whether the file was frozen, and the cause was only on its last line.
+  - Such a file is no longer kept open after FlexTool looked at it, and an empty one stays empty.  Before, Windows could
+    refuse to delete or replace the file for a while, and listing the input sources wrote 4 kB into an empty file.
+- Failure messages say what failed and what to check:
+  - An infeasible or unbounded solve ends the run log with its reason, e.g. "solve for y2020_2day_dispatch is
+    infeasible: no assignment of the variables satisfies all constraints. Check nodes with penalty_method off and
+    hard constraints without slack."  The executed row's tooltip says the same.  Before, the log went on with
+    "Error: 1" and a Python traceback that read like a crash; `--debug` still shows the traceback.
+  - A scenario with no nodes stops with "This scenario has no nodes; add a node with an inflow (see the tutorial,
+    Step 1)."  A scenario whose nodes are all commodity nodes keeps its message about `node_type`.  Neither shows a
+    traceback any more.  Before, an empty scenario (the tutorial seed before Step 1) got the `node_type` message.
+  - A misspelled parameter header in an Excel file gives one line for the column: "sheet 'unit_c' column 'exisitng'
+    is not a parameter of unit (did you mean 'existing'?); 29 values not imported".  Before, there was one line for
+    each value and no suggestion.
+  - A normal run's log no longer has the note "plot settings name results this run did not write; not plotted" (the
+    code W-0406 is retired): leaving out a plot of a result the run does not write is normal.  The debug log lists
+    them.
+  - **Add** in Database extensions records "Added extensions: Reserves, Stochastics to core.sqlite" as a job in the
+    Execution window, as the documentation says.  Before, nothing in the window said what was added.
+  - The import message of a project whose shipped solver option file has an unknown option names the option first,
+    with "Did you mean 'mip_feasibility_tolerance'?" on its own line, and then says that the file is held.  Its
+    paths are relative to the workspace (`projects/teamcase/solver_config`).  Before, it was one long paragraph with
+    three full paths.
+- The project dialog, the Add dialog and project packages:
+  - **Create** in the project dialog opens the new project.  Before, it was only added to the list, and the next step
+    of the tutorial, **Add…**, needed a project.  The buttons that act on a project sit under the list, so none is
+    cut off at the dialog's default size (before, **Cancel** showed as "Canc").
+  - The project dialog has **Rename…** (a folder rename, as F2 does) and **Verify…**, which checks a package file
+    and shows what `flextool-project verify` prints: versions, warnings, and whether every file matches its checksum.
+    A project is not renamed while one of its databases is open in the database editor.
+  - The Add dialog says what it added on a line at its bottom.  Before, a "File added" box had to be closed after each
+    copy.  The **New name** field is emptied once a copy is made, also after a copy that updates or converts an
+    older Excel file: before, the old name stayed, and Ctrl+A did not select it, so a new name typed over it was put
+    in front of it (`demand_dbold_case.sqlite`).
+  - Ctrl+A selects all of the text in every text field.  Before, it moved the cursor to the start of the line.
+  - A full file path typed in the file chooser's **Location**, then Enter, chooses that file.  Before, the chooser
+    went back to its folder.
+  - A project package carries only the input sources of `input_sources/`.  Before, it carried every file there,
+    such as the copy an Excel update keeps (`old_case.v25.bak.xlsx`).  The export dialog lists the files it leaves
+    out.
+  - *Solver options → On this computer* lists a received solver option file of the project that waits for review
+    (`highs.opt.review`) with "Review this file: it came with an imported project".  Before, it said that no file
+    differed from FlexTool's defaults.
+- Windows that covered the main window, ran off the screen or opened things unasked:
+  - The Execution jobs window no longer opens by itself when a run or another job starts.  The progress shows beside
+    the run button: "4 to run · 2 running" over "3 done · 1 failed", the failed count in red; a click on it, or
+    **Execution jobs…**, opens the window.  *UI settings → Open the execution window when a run starts* brings back
+    the window opening by itself.  Before, it opened at almost the size of the screen over the main window on every
+    run and every **Gen.**, and hid a dialog that was still open.
+  - The Execution jobs window opens beside the main window when there is room, else at the right edge of the screen,
+    so the lists and the run button stay in view.  It opens on the running job, so **Progress** shows its log at
+    once (before: the last waiting job, and an empty pane).  Jobs waiting for a free thread are counted ("3 to run")
+    in the normal colour; red is kept for a memory limit and a memory guard that is off (before: "Thread limited" in
+    red for the normal queue).  **Close** closes it while jobs run, which go on.  A waiting job shows "…" instead of
+    a square that read as an empty check box.  An open dialog stays above the window when its job opens it.
+  - **Gen.** on Comparison pngs no longer opens the first comparison picture in the system's image viewer.  The ✓ and
+    **Show** of the row are the way to look.
+  - Every FlexTool window opens inside the screen: the run log (before: 1800 pixels wide, its close button off a
+    1600-pixel screen), the Png settings and Colors and order windows and the dialogs, sized to the monitor's work
+    area.
+  - After a font size change the main window grows to the size its widgets need, up to the screen, so no button or
+    name is cut (before: at 12 pt the run button was cut until the window was maximised).
+  - **Ctrl-A** in a list of the main window selects that list's rows.  Before, it did what **A** does: it selected
+    the available scenarios, so a press in Executed scenarios moved the focus away.  Ctrl-E, Ctrl-V and Ctrl-X no longer
+    act as **E**, **V** and **X**.
+  - The marks of **Gen.** belong to the open project.  Before, an output that failed (✗) in one project was marked as
+    failed in the project opened next, and one still being made when the project was left kept its button off there.
+  - The Update dialog: after a check that could not tell (offline, or no answer), **Update** is off and the status
+    says it stays off until a check finds a newer version.  Before, a failed check turned **Update** on.
+  - The number fields of the Execution jobs window (Memory budget/job, Min free RAM, Allow swap, Max. parallel
+    executions, Threads per run) take only numbers as you type, like the Time limit field.  Before, `abc` could be
+    typed and was ignored without a word.
+  - **Refresh** says "Refreshed 14:05:09" in the line at the bottom of the window, and the first-start line ends with
+    "done" before it goes.  The key help of Colors and order wraps in a narrow window instead of being cut, and after
+    a colour edit Alt+↑ / Alt+↓ move the row without a click on it first.
+- The docs name the controls the window has.  The Png settings section describes the one-section dialog with
+  **Dispatch plots** and **Colors, order...** (before: two sections and an **Edit dispatch plots…** button that does
+  not exist); **Projects…** replaces **Manage projects…**, **File outputs** the "Outputs table".  The GUI page now
+  describes the status column and the ▽ header of the input sources, the looks of an executed scenario (orange,
+  italic, red), the variant letters `p a h w l` and the greyed plot names of the viewer, the Execution window's
+  **Force start selected**, **Copy log text** and **Memory guard**, and what the ✓ of **Gen.** says.  The tutorial
+  follows the window: **Create** opens the project, the Add dialog's line instead of a "File added" box, the run
+  button "Add 1 checked scenario to the execution list [F9]", **Edit…** from the right-click menu for a new value,
+  when *Run with uncommitted changes?* is asked, and the slack plot in place of the empty Dispatch view.
+  `install_gui.md` describes the first start (the template and example databases made in the folder, then the
+  project dialog), the how-to pages the GUI path to their databases, and `reading_results.md` which tables need a
+  feature and where `summary_solve.csv` is.  The tutorial (after the first run, and at each later run) and
+  `reading_results.md` say to change the input until a scenario's name is no longer orange, and to skim the run log.
+  A test checks that every bold control name of the GUI page and the tutorial is in the window.
+- Plots that weight periods by the years they represent (the totals over periods, the averages over periods; rules
+  `y` and `z`) are weighted in the result viewer's comparison mode, and in single mode when the viewer computes a
+  plot itself (a result without its saved plot plan, or after a colour edit).  Before, the viewer took every period
+  as one year there: a total over periods representing 2 and 3 years showed 10 + 20 = 30 instead of
+  10 × 2 + 20 × 3 = 80.  The PNG files were weighted, except that in a scenario comparison an average over periods
+  divided every scenario by the first scenario's years: a scenario whose periods represent other years than the
+  first one's got a wrong average in the comparison plots.  Both since 4.0.
+- **Some scenario comparison plots showed the sum of the scenarios as if it were one result.**  If you took numbers from
+  one of these pictures (PNG or result viewer), or from the plotted-data CSV files marked below, check them:
+  - *Connection rightward* and *Connection rightward total*: one bar for all scenarios (for example 34.0 million MWh for
+    one scenario's 31.1 and another's 3.0).  The plotted-data CSV had the scenarios apart.
+  - *NodeGroup inertia of unit flows* and *NodeGroup inertia of unit flows weekly avg*: one stack, in which each unit's
+    area was its sum over the scenarios.  The plotted-data CSV had the same sums.
+  - *Reserve from process to node*: one stack, in which each reserve's area was its sum over the scenarios.  The
+    plotted-data CSV had the same sums.
+  - *Reserve from process to node weekly avg*: one line for each reserve, its sum over the scenarios.  The plotted-data
+    CSV had the same sums.
+  - *Extras VRE potential weekly avg*: one line for each unit, its sum over the scenarios.  The plotted-data CSV had the
+    same sums.
+
+  Each scenario has its own bars, subplot or line now, and its own columns or rows in the plotted-data CSV files.  The
+  result tables and the comparison workbook always had the scenarios apart.
+- Many plots stated a wrong unit or had it on the wrong axis.  In comparisons, *Violation of capacity margin* said MWh
+  for MW, and the hourly and weekly plots of unit, storage and node flows, curtailment and connection losses said MWh for
+  power (now MWh/h).  In comparisons and single plots alike, the hourly and weekly plots of loss of load, excess load and
+  the other slacks had the unit on the time axis (those of nodes and of non-synchronous sources also said MWh), the
+  node balance bars had it beside the node names, the hourly *NodeGroup inflow* said MWh/h for MWh, and the ramp plots
+  MW/h for the change in MW from step to step.  *Extras annuity of entities* (a debug plot) said CUR/MW/a; its values are
+  the cost per MW over the lifetime, CUR/MW, as its result table says.
+- *Costs discounted* of one scenario shows its cost categories as a stack; it was one bar without categories, labelled `0`.
+- Periods and time steps whose names sort differently as text (`p10` before `p2`, `t10` before `t2`) stood in text order
+  in some plots, such as the weekly averages, which then averaged steps that do not follow each other.
+- In a plot with one file per node group (*NodeGroup indicators*), a scenario has the same colour in every file.
+- The shared legend of a stacked plot lists the items in the order they are stacked.
+- In a plot with one legend at the end of each row of subplots, a subplot that shows other items than its neighbour, as
+  the parts of a split plot do (*Loss of load* or *Connection losses* with many nodes or connections), has its own
+  legend.  Before, its lines or bars had no legend, or seemed to belong to the neighbour's, which had the same
+  colours.  Legends no longer overlap, reach over the edge of the picture, or cover the end of the last label
+  on a value or time axis (`4,000,000`).
+- In a stacked time plot, an item with positive and negative values has the colour of the legend on both sides of zero.
+- The value axis of a time plot in the result viewer always holds all that is drawn.  Lines could be outside it when a
+  part of a split plot showed other items than the scenario results it shared its axis with.
+- The result viewer draws time plots with the value axis that the plot configuration sets (`axis_bounds`), as the PNG
+  files do: the percent subplots of *NodeGroup indicators* from 0 to 100 %, and one axis for all subplots with `shared`
+  (*Costs line-plot* in a comparison).  Before, each subplot had the range of its own data.  Where a small viewer shows
+  the subplots on several pages, a unit or a tick format that is set for each subplot stays with its subplot.
+- With `multiply_by`, `axis_bounds: shared` is the range of the multiplied values.
+- A bar plot leaves the place empty where a value is not known, such as the capacity factor of a unit without
+  capacity; its plotted-data CSV said 0 when the plot sums or averages over the periods.
+- The parts of a split plot without subplot titles are called `1/2`, `2/2`; they were called `None_1`, `None_2` or had no
+  title.
+- A plot that cannot be drawn, for example because of an error in your own plot configuration, no longer stops the other
+  plots and the CSV and Excel files, in a run or in a scenario comparison; the log names it, and the run ends as failed.
+  So with the dispatch and ramp plots of a comparison, each named with its scenario and node group.
+  The same holds for an old image that cannot be deleted because another program has it open: the log names it when it
+  stays beside the new ones.  A failure to write the value ranges that the scenarios' plots share
+  (`_axis_bounds.json`) is reported too; it was only a line in the log.
+- A scenario comparison matches the dimensions of the scenarios' tables by name when they come in another order, as they
+  can in results of different FlexTool versions; before, they were matched by position.  A scenario whose table has
+  another number of dimensions is left out; a line under the title of the plot and the end of the comparison say so.
+- A scenario that is not ticked in the result viewer's comparison is hidden in *Costs discounted* too.
+- `costs_discounted.csv` calls its one value column `value`, as do its entries in `units.csv` and `datapackage.json` and
+  the workbook.  It was called `0` in the CSV files (in files written again from the parquet files, by the scenario's
+  name), and in the workbook of a run with plots.
+- A calibration that stops because no further energy margin helps is reported as converged, with the energy that stays
+  unserved.  `python -m flextool.calibrate` exits with 0, so the window shows the job as finished.
+  - The last line of the log, the status in the summary and the last row of `calibration_summary.csv` give the MWh.  The
+    first two also say why: on nodes where a larger margin did not help (they need firm capacity, imports or storage),
+    or on nodes with an energy margin of their own, which the calibration leaves as set.
+  - Before, the exit code was 4, a failed job in the window, while the summary said "converged modulo resource-capped
+    nodes".  Exit code 4 stays for a calibration that ran out of iterations.
+  - `timed` sizing can only place a margin at the time steps of the investment solve.  A calibration that stops because a
+    node is short at other steps only is not converged (exit code 4), and the summary says so.  Before, the summary
+    called the node resource-capped.
+  - `python -m flextool.calibrate --help` lists the exit codes.
+- The AI assistant says when a question ends without an answer.  A model that reaches the tool limit is asked to answer
+  with what it has; some ask for another tool instead.
+  - The chat shows what the model wrote before, if anything, and then "The tool limit for this question was reached
+    before the model gave an answer.", also when the chat is opened again.  Without any text it says "The model returned
+    an empty answer."  `flextool-assistant -q` exits with code 1.
+  - Before, the question counted as answered: a sentence such as "Let me look." stood as the answer, or nothing was
+    shown at all.
+- A `non_synchronous_limit` or a capacity margin of 0 on a group whose method or flag was never set is reported as
+  ignored (W-0101), as other values are.
+- An empty map, which cancels the value of a lower alternative, is no value for a maximum: the input error asks for one.
+  In 4.8.0 and 4.8.1 a run with a cancelled `invest_max_period` ended with a `KeyError`.
+- The parameter descriptions and the documentation say what 0, `inf` and no value mean for the flow-group limits, the
+  cumulative maximum and the group limits.
+- **A free commodity from an annual price ladder, in every release since 3.27.0.**  With `price_ladder_annual` given per
+  period, a tier listed in only some of the periods was free and unlimited in the others, so the commodity cost nothing
+  there and the model used too much of it.  Now a tier is not sold in a period that does not list it.  Run such
+  scenarios again.  Ladders with the same tiers in every period, and ladders without periods, are not affected.
+- **Wrong commodity cost in the results of a commodity with both price ladders, in releases 4.2.0 to 4.8.1.**  With
+  `price_ladder_annual` and `price_ladder_cumulative` both given and `price_method` *price_ladder_cumulative*, the cost
+  tables used the prices of the annual ladder.  The solution and its objective were right.
+- An empty map in a commodity price ladder counts as not given.  A `price_method` whose ladder is an empty map stops the
+  run and names the commodity; before, the commodity could not be bought, without a word.  An empty map for a period, a
+  tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
+- The list of a run's raw result files, `output_raw/manifest.json`, describes seven tables of investment duals as they
+  are: `v_dual_invest_unit`, `_connection` and `_node` have the level `entity`, and the four duals of the limits over the
+  whole horizon (`v_dual_maxInvest_total`, …) have no period.  The tables themselves do not change.
+- A unit `delay` of 0 means no delay, and the unit is modelled as one without the parameter.  Before, the run stopped with
+  a `DelayDataError`.
+- **The results of a scenario in which a commodity has two or more nodes, or a node two or more commodities (a fuel and a
+  levy, for example), are written.**  In releases 4.0.0 to 4.8.1 the solve finished and the run then stopped with "Length
+  mismatch" while it calculated the costs.
+- A compliance fee of `inf` as a constant or for a period (no fee) works next to a fee that varies in time on another
+  constraint, group or profile.  In releases 4.8.0 and 4.8.1 the run stopped with a message about a time series with `inf`
+  in some time steps.
+- A unit or connection with the name of a node that is active in the same scenario stops the run with an input error that
+  names the two; rename one of them.  In releases 4.0.0 to 4.8.1 such a run stopped with an internal error, mostly
+  "rhs Param has duplicate keys".  Where one of the two could invest and the other retire, it could use up the computer's
+  memory.  A storage may still have the name of a node, unit or connection.
+
+### Improvements
+- **The FlexTool window says when a run of a database would stop** because its defaults are not FlexTool's: a message in the
+  project's message list names them, and a button copies the command that puts the database right.
+- **New links work without a method or a share.**  `profile_method` of a `storage__profile` and a `connection__profile` link
+  now defaults to *upper_limit*, as that of a `unit__node__profile` link, and `max_share` of a reserve link (unit,
+  connection or storage) to 1, the whole capacity.  Before, a link without them did nothing.
+  - An upgraded database keeps its results: where a scenario has such a link in its model and reads no value for it, the
+    upgrade writes the old value (*none*, or a `max_share` of 0) and prints how many.  It uses an alternative that the
+    scenario has.  Only a scenario where that would hide a value of another scenario gets a new alternative,
+    `former_defaults_from_v90_migration`, at its bottom.
+  - A link added after the upgrade to a profile without a value in the scenario stops the run with a message, as a
+    `unit__node__profile` link does.
+  - A new link that should only raise the reserve requirement (`increase_reserve_ratio`) and hold no reserve needs
+    `max_share` 0.
+  - The warnings about such links (W-0110 and W-0306) are gone.
+- **The upgrade puts empty method defaults back.**  Databases that began as an example of FlexTool 3.23 to 4.1.1, or that an
+  old Spine library damaged, have method parameters without a default where FlexTool ships one.  A run used
+  FlexTool's default there, or the upgrade writes what it used (a storage without a `storage_method` was
+  *node_is_the_storage*), so results do not change, with one exception.
+  - The exception is an empty default of `constraint` `sense`: a user constraint without a sense of its own was not enforced
+    and now applies as *equal*.  The upgrade names these constraints and their scenarios; give them the sense you mean.
+  - Where the lost default had kept the start of storages fixed (`storage_start_end_method`), the upgrade names the
+    storages to check.
+  - Note W-0491 and the window's message "Method parameter defaults lost in an old upgrade" are gone, and
+    `flextool-repair-value-list` no longer asks about empty defaults: nothing is left for them to do after the upgrade.
+  - `flextool-repair-value-list` no longer keeps a changed `invest_method` default: it restores FlexTool's, or leaves the
+    default alone when you skip it or when it was changed by hand after the last upgrade.
+  - The `howto_stochastics` example of 3.41.3 to 4.1.1 had *fix_usage* as the default of `storage_nested_method`, which runs
+    ignored.  The upgrade writes it on the storages without a value of their own and says how to undo that.
+- `price_ladder_cumulative` takes a ladder per period too (period → tier → `price`, `quantity`), also in Excel.  The
+  quantity is then the total from the start of the model to the end of that period, so more of a resource can be
+  revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and
+  so is a solved period without a ladder.
+- `co2_max_cumulative` takes a period map too, also in Excel: the total from the start of the model to the end of each
+  period, as the quantity of a cumulative price ladder.  A constant stays one total for all periods, and `inf` sets no
+  total at the end of a period.  A total that falls from one period to the next is an input error, and so is a solved
+  period without a value.  `fee_above_co2_max_cumulative` is paid once, on the largest excess over any of the totals.
+- Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a
+  comparison of four scenarios in 36 s instead of 41 s.  Each plot is computed once, for the image file and the
+  result viewer alike.
+- In the result viewer's Dispatch mode, a node or node group that was shown before comes back faster (0.08 s instead of
+  0.12 s), and so does a move of the time window.
+- Bar plots write "0" where a result is exactly zero and leave the place blank where there is no value.  A value label
+  no longer rounds a small value to zero (`0.10%` instead of `0%`), and writes a very small one as `1e-17`.
+- The result viewer shows what the image files had: `(1/2)` in the title of a time plot with several files, and the unit
+  of the weekly costs.
+- In your own plot configuration, a role that the chart does not draw (`l` in a bar plot, `g` or `e` in a time plot)
+  leaves the plot out with a warning that names the dimension.  Before, the values were added up without a word; use
+  `m` for a sum you want.
+- The result viewer no longer reads the plots that FlexTool 4.8.1 and older saved in a result folder (`plot_plans/`).  It
+  makes the plots of 4.8.0 and 4.8.1 results from the result tables when you open them, without a message.  Results of
+  older versions still need a new run.
+- `docs/how_to/investment.md` explains in one place what the *total* and the *cumulative* limits of investments count
+  (retirements, existing capacity, the end of life), with an example.
+- `docs/results.md` describes the order of the labels in plots, and what "0" and a blank place mean.
+- Python library: `flextool.plot_outputs.plot_dict_of_dataframes` is replaced by `compute_all_plot_plans`, which computes
+  the plots, and `write_plot_files`, which draws the image files.
+- `--csv-dump` no longer writes `input/p_entity_unitsize.csv` and `solve_data/solve__p_entity_pre_existing.csv`.  The unit
+  sizes are in `solve_data/p_entity_unitsize.csv`, one row each; the other file was always empty.
+- FlexTool installs only a polar-high version that it was tested with (`polar-high>=3.16.2,<3.17`); a new minor version
+  comes with a FlexTool release.  Version 3.16.2 corrects a fault in which a term of one time step could enter every
+  step; the entries under Fixes name the FlexTool results that it changed.  A new installation gets the newest fixes
+  (3.16.x), an existing one with `pip install --upgrade "polar-high<3.17"`.  FlexTool still runs with a newer version
+  that you install yourself: the run log then names it and the command that installs a tested one.
+- Developers: the unsupported reload of a CSV dump (`flextool.engine._csv_reload`, with its offline output writer) is
+  removed.  A model is loaded from its database.
+- Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and
+  scenario comparisons and compares two such snapshots (plans within `rtol 1e-12`, PNGs pixel by pixel, CSVs byte by
+  byte), so a change of the plotting code shows every plot it changes.
+- **Add → Add outside input file to the project (reference only, not copied)** copies a file of FlexTool's
+  `templates` folder into the project and says so, so that editing the input source does not change FlexTool's own
+  template.  Other files are referenced as before, and so are the templates a project already references.
+
 ## Release 4.8.1 (24.12.2026) — fixes from a review of the engine, the input readers and the database upgrades; calibrator energy margin sized right; Excel export and import give back the database; faster input reading, rolling runs and window start (data version 89)
 
 Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
@@ -59,6 +795,7 @@ a parameter of your own uses stays).
   below the axis; its colour and place among the dispatch bands in `categories: dispatch:` of
   `plot_settings.yaml`).  An error while preparing a dispatch is shown (the viewer's "Plot error", a failed
   comparison) instead of a missing plot.
+
 
 ### Fixes
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as

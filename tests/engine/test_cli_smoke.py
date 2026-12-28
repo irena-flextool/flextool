@@ -1,15 +1,20 @@
-"""CLI subprocess smoke tests covering the default run path and the
-Benders decomposition entry point.
+"""CLI subprocess smoke tests: the default run path, ``--csv-dump`` and the group flows of a run's outputs.
+
+A Benders run from the command line is in ``test_benders_final_solve.py``; the options that a run hands to the engine
+(``--highs-threads`` and the others) are in ``test_cli_run_options.py``.
 """
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import new_db
+
+pytestmark = pytest.mark.platform
 
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -150,17 +155,8 @@ def group_scenario_db(tmp_path):
     Per repo rule we build the DB from JSON/schema — never read a
     checked-in ``.sqlite``.
     """
-    if not TESTS_JSON_FIXTURE.exists():
-        pytest.skip(f"tests.json fixture not present: {TESTS_JSON_FIXTURE}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
 
-    db_path = tmp_path / "group_scenario.sqlite"
-    db_url = json_to_db(TESTS_JSON_FIXTURE, db_path)
-    migrate_database(db_url)
+    db_url = new_db(tmp_path / "group_scenario.sqlite", TESTS_JSON_FIXTURE)
     return db_url, GROUP_SCENARIO
 
 
@@ -258,205 +254,3 @@ def test_backfill_group_indicator_sets_requires_provider(tmp_path) -> None:
     s2 = SimpleNamespace()
     _backfill_group_indicator_sets(s2, str(tmp_path), provider=FlexDataProvider())
     assert not hasattr(s2, "nodeGroupDispatch")
-
-
-# ---------------------------------------------------------------------------
-# decomposition=benders — DB-driven, per-solve routing (v60/v62)
-# ---------------------------------------------------------------------------
-
-
-TI_FIXTURE_JSON = (
-    FLEXTOOL_ROOT / "tests" / "fixtures" / "lh2_three_region_trade_invest.json"
-)
-
-
-@pytest.fixture
-def lh2_three_region_db(tmp_path):
-    """Materialise the LH2 trade-invest JSON fixture into a fresh SQLite,
-    migrate it to the current schema, and return ``(db_url, scenario)``.
-
-    The native ``solve_benders`` coordinator and its DB schema pieces
-    (``group.decomposition_method`` + the v60/v62 ``solve.decomposition``)
-    are exercised here; the fixture pins three groups (``region_A/B/C``)
-    at ``benders_regional`` plus the invest-eligible cross-region trade
-    pipes ``pipe_AB`` / ``pipe_BC`` (Benders requires investable trade
-    connections — the no-invest base LH2 scenario is not Benders-solvable).
-    """
-    if not TI_FIXTURE_JSON.exists():
-        pytest.skip(f"trade-invest JSON fixture not present: {TI_FIXTURE_JSON}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-    db_path = tmp_path / "lh2_trade_invest.sqlite"
-    db_url = json_to_db(TI_FIXTURE_JSON, db_path)
-    migrate_database(db_url)
-    return db_url, "lh2_three_region_trade_invest"
-
-
-@pytest.mark.solver
-def test_decomposition_benders_db_driven(
-    lh2_three_region_db, tmp_path, capsys,
-) -> None:
-    """The fixture authors ``solve.decomposition = benders`` (migrated
-    from the legacy ``lagrangian`` value), so the ``lh2_trade_invest``
-    solve routes through the native coordinator
-    (``engine.solve._benders.solve_benders``) from inside the
-    orchestrator — no CLI flag.
-
-    Acceptance bar:
-
-    1. ``run_chain_from_db`` returns without error and the solve's
-       :class:`OrchestrationStep` carries the Benders objective in ``obj``,
-       a convergence flag in ``optimal``, and the real Solution of its final
-       solve (item 287: the whole model with the Benders investments fixed),
-       ``benders_results == "full"``.
-    2. The step is flagged ``is_benders``.
-    3. The run emits live per-iteration LB/UB progress lines plus a final
-       valid-lower-bound summary to stdout (the observability the
-       orchestrator adds for Benders solves).
-    """
-    db_url, scenario = lh2_three_region_db
-    work_folder = tmp_path / "work"
-    work_folder.mkdir()
-
-    from flextool.engine import run_chain_from_db
-
-    steps = run_chain_from_db(
-        db_url, scenario, work_folder=work_folder, keep_solutions=True,
-    )
-    assert steps, "run_chain_from_db produced no orchestration steps"
-
-    # Single solve in this scenario (``lh2_trade_invest``); it must have
-    # been routed through the Benders driver, so its step carries the
-    # decomposition objective and the convergence flag plus a
-    # :class:`SnapshotSolution` invest carrier.
-    from flextool.engine.solve._orchestration import SnapshotSolution
-
-    step = next(reversed(list(steps.values())))
-    assert step.obj is not None, (
-        "Benders solve step has no objective — routing did not fire"
-    )
-    assert step.optimal in (True, False), (
-        f"expected a bool convergence flag, got {step.optimal!r}"
-    )
-    assert step.benders_results == "full"
-    assert step.solution is not None and not isinstance(step.solution, SnapshotSolution), (
-        "Benders step should carry its final solve's Solution, "
-        f"got {type(step.solution).__name__}"
-    )
-    assert step.is_benders is True, (
-        "Benders region-driven step must carry is_benders=True"
-    )
-
-    # Observability: a start banner, at least one live per-iteration line,
-    # and the final valid-lower-bound summary reach stdout.
-    out = capsys.readouterr().out
-    assert "[benders" in out, (
-        f"no Benders progress lines in stdout:\n{out}"
-    )
-    assert "start:" in out and "regions" in out, (
-        f"Benders start banner missing:\n{out}"
-    )
-    assert "iter" in out and "LB=" in out, (
-        f"live per-iteration progress lines missing:\n{out}"
-    )
-    assert "lower bound (valid)" in out, (
-        f"final valid-lower-bound summary missing:\n{out}"
-    )
-
-
-def test_orchestration_step_is_benders_defaults_false() -> None:
-    """A normally-constructed :class:`OrchestrationStep` (the monolithic /
-    dispatch path) must default ``is_benders`` to ``False`` so the
-    cmd_run_flextool guard only skips write_outputs for the Benders
-    region-driven case.
-    """
-    from flextool.engine.solve._orchestration import OrchestrationStep
-
-    step = OrchestrationStep(
-        solve_name="dispatch_solve",
-        solution=None,
-        handoff=None,
-    )
-    assert step.is_benders is False
-
-
-# The cmd_run_flextool guard that skips write_outputs for a Benders last solve without its final solve's results
-# (``benders_results != "full"``, item 287) is covered end to end by ``test_benders_final_solve.py`` (T3, T4, T9).
-
-
-# ---------------------------------------------------------------------------
-# --highs-threads — CLI flag plumbs through to HiGHS via env var
-# ---------------------------------------------------------------------------
-
-
-def _run_cli_with_threads(
-    work_base_db_with_scenario, tmp_path, n_threads: int,
-) -> subprocess.CompletedProcess:
-    """Drive the default CLI path with ``--highs-threads N``.  Returns
-    the completed process so individual tests can assert on rc/stdout.
-    """
-    sqlite, scenario = work_base_db_with_scenario
-    work_folder = tmp_path / "work"
-    work_folder.mkdir()
-    # Scrub any inherited env var so the CLI's own conversion is the
-    # only thing setting ``FLEXTOOL_HIGHS_THREADS`` for the subprocess.
-    env = dict(os.environ)
-    env.pop("FLEXTOOL_HIGHS_THREADS", None)
-    return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "flextool.cli.cmd_run_flextool",
-            f"sqlite:///{sqlite}",
-            "--scenario-name", scenario,
-            "--work-folder", str(work_folder),
-            "--write-methods", "csv", "parquet",
-            "--output-location", str(tmp_path),
-            "--highs-threads", str(n_threads),
-        ],
-        capture_output=True,
-        text=True,
-        cwd=str(FLEXTOOL_ROOT),
-        timeout=300,
-        env=env,
-    )
-
-
-def test_cli_highs_threads_default(work_base_db_with_scenario, tmp_path) -> None:
-    """``--highs-threads 1`` is the default-equivalent path: keeps the
-    DETERMINISM_OPTIONS pin in place, leaves ``parallel="off"``, and the
-    solve completes without errors.
-    """
-    _, scenario = work_base_db_with_scenario
-    result = _run_cli_with_threads(work_base_db_with_scenario, tmp_path, 1)
-    assert result.returncode == 0, (
-        f"CLI failed with --highs-threads 1 (rc={result.returncode}):\n"
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    )
-    output_parquet = tmp_path / "output_parquet" / scenario
-    assert output_parquet.exists() and any(output_parquet.glob("*.parquet")), (
-        f"output_parquet/<scenario>/ missing or empty under "
-        f"--highs-threads 1: {output_parquet}"
-    )
-
-
-def test_cli_highs_threads_two(work_base_db_with_scenario, tmp_path) -> None:
-    """``--highs-threads 2`` flips HiGHS into parallel mode and the
-    solve still completes.  We deliberately do NOT assert numerical
-    parity: multi-threaded HiGHS is non-deterministic by design, and
-    the user-facing flag's contract is exactly that trade-off.
-    """
-    _, scenario = work_base_db_with_scenario
-    result = _run_cli_with_threads(work_base_db_with_scenario, tmp_path, 2)
-    assert result.returncode == 0, (
-        f"CLI failed with --highs-threads 2 (rc={result.returncode}):\n"
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    )
-    output_parquet = tmp_path / "output_parquet" / scenario
-    assert output_parquet.exists() and any(output_parquet.glob("*.parquet")), (
-        f"output_parquet/<scenario>/ missing or empty under "
-        f"--highs-threads 2: {output_parquet}"
-    )

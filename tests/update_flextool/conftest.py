@@ -1,8 +1,6 @@
 """Shared fixtures of the migration tests."""
 from __future__ import annotations
 
-import contextlib
-import io
 import sqlite3
 
 import pytest
@@ -11,7 +9,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 
-from tests.update_flextool._rerun import (ONLINE_STAGES, TEMPLATES, already_applied_records, copy_db,
+from tests.update_flextool._rerun import (ONLINE_STAGES, TEMPLATES, already_applied_records, at_version, copy_db,
                                           import_v75_seed_data, migrate, online_data, quiet, seed_data, url_of,
                                           version_of)
 
@@ -22,15 +20,9 @@ def v82_schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     (about 12 s, once per session).  The v83 parts are called directly on copies of it.  Its ``startup_methods`` is
     [no_startup, linear, binary], ``dispatch_realization_methods`` [within_solve, separate_dispatch] with the default
     within_solve, and the descriptions the v83 parts replace are the shipped v82 texts."""
-    from flextool._resources import package_data_path
-    from flextool.update_flextool.db_migration import migrate_database
     from flextool.update_flextool.db_migration.v83 import _v83_superseded_texts
-    from flextool.update_flextool.initialize_database import initialize_database
 
-    path = tmp_path_factory.mktemp("v82_schema_db") / "v82.sqlite"
-    with contextlib.redirect_stdout(io.StringIO()):
-        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
-        migrate_database(f"sqlite:///{path}", up_to=82)
+    path = at_version(tmp_path_factory, 82)
     # The old texts of the v83 parts are what a v82 database holds (else the parts would keep them as edited).
     old = {key: pair[0] for key, pair in _v83_superseded_texts().items()}
     con = sqlite3.connect(path)
@@ -48,15 +40,7 @@ def v82_schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
 def v84_schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     """A database with the schema of data version 84 (node storage parameters, before the storage class) and no
     entities: the bundled v25 template migrated to 84, once per session."""
-    from flextool._resources import package_data_path
-    from flextool.update_flextool.db_migration import migrate_database
-    from flextool.update_flextool.initialize_database import initialize_database
-
-    path = tmp_path_factory.mktemp("v84_schema_db") / "v84.sqlite"
-    with contextlib.redirect_stdout(io.StringIO()):
-        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
-        migrate_database(f"sqlite:///{path}", up_to=84)
-    return f"sqlite:///{path}"
+    return url_of(at_version(tmp_path_factory, 84))
 
 
 @pytest.fixture(scope="session")
@@ -64,30 +48,14 @@ def v85_schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     """A database with the schema of data version 85 (FlexTool 4.8.0: storage class, ``lifetime_method`` default
     reinvest_automatic, ``storage_nested_fix_method``, ``fix_storage_periods``) and no entities: the bundled v25
     template migrated to 85, once per session."""
-    from flextool._resources import package_data_path
-    from flextool.update_flextool.db_migration import migrate_database
-    from flextool.update_flextool.initialize_database import initialize_database
-
-    path = tmp_path_factory.mktemp("v85_schema_db") / "v85.sqlite"
-    with contextlib.redirect_stdout(io.StringIO()):
-        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
-        migrate_database(f"sqlite:///{path}", up_to=85)
-    return f"sqlite:///{path}"
+    return url_of(at_version(tmp_path_factory, 85))
 
 
 @pytest.fixture(scope="session")
 def v86_schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     """A database with the schema of data version 86 (FlexTool 4.8.0) and no entities: the bundled v25 template
     migrated to 86, once per session."""
-    from flextool._resources import package_data_path
-    from flextool.update_flextool.db_migration import migrate_database
-    from flextool.update_flextool.initialize_database import initialize_database
-
-    path = tmp_path_factory.mktemp("v86_schema_db") / "v86.sqlite"
-    with contextlib.redirect_stdout(io.StringIO()):
-        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
-        migrate_database(f"sqlite:///{path}", up_to=86)
-    return f"sqlite:///{path}"
+    return url_of(at_version(tmp_path_factory, 86))
 
 
 # The clean migration chains of the rerun tests (tests/update_flextool/test_rerun_convergence*.py): module scope, so

@@ -10,17 +10,11 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine._unit_db import as_market_design
 from tests.engine.realization_roll import test_split_roll_lp as srl
 from tests.engine.realization_roll import test_trunk_sites as ts
-
-pack = scm.pack
-
-
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _set_solve(spec: dict, name: str, value) -> dict:
@@ -36,10 +30,41 @@ def _state(step) -> float:
     return srl._value(step.solution.value("v_state"), n="elec", d="p1", t="t01")
 
 
+def _listed(monkeypatch, solve: str = "st") -> None:
+    """The database carries the marker of W-0635 (v83 part 3) listing *solve*."""
+    from flextool.engine import _behaviour_changes
+
+    marker = '{"since": 83, "solves": ["%s"]}' % solve
+    markers = {"rolling_within_solve_one_solve": marker}
+    monkeypatch.setattr(_behaviour_changes, "read_markers_from_url", lambda url: dict(markers))
+
+
+@pytest.fixture(scope="module")
+def jump_one(tmp_path_factory):
+    """``jump_one(w_b)``: ``(built, steps, coded warnings)`` of T-w1 with the weight *w_b* of forecast B, solved once.  The database's
+    marker of W-0635 lists the solve (0.5) or another one (0.25); ``None``: 0.5 without a marker."""
+    from flextool.engine import _behaviour_changes
+    from tests._support.coded_warnings import capture_coded
+
+    runs: dict = {}
+
+    def get(w_b: float | None) -> tuple:
+        if w_b not in runs:
+            with pytest.MonkeyPatch.context() as patch, capture_coded() as got:
+                if w_b is None:
+                    patch.setattr(_behaviour_changes, "read_markers_from_url", lambda url: {})
+                else:
+                    _listed(patch, "st" if w_b == 0.5 else "other")
+                runs[w_b] = (*scm.run_spec(srl._tw1(w_b or 0.5), tmp_path_factory.mktemp("tw1")), got)
+        return runs[w_b]
+
+    return get
+
+
 @pytest.mark.parametrize(("w_b", "state", "objectives"), [
     (0.5, 1.0, [87_600.0, 0.0]),
     (0.25, 0.0, [76_650.0, 131_400.0])])
-def test_within_solve_is_one_solve_per_roll(tmp_path, w_b, state, objectives):
+def test_within_solve_is_one_solve_per_roll(jump_one, w_b, state, objectives):
     """T-w1 (jump 1, two rolls): 2 solves, no realization solve (today 4).  Factor 8760 / 2 = 4380 per step.
 
     R_0 = p1 t01 on R (wind 0) + p1_A / p1_B t02 (forecasts made at t02: A wind 1, B wind 0, weights 1 - w_B, w_B).
@@ -47,7 +72,7 @@ def test_within_solve_is_one_solve_per_roll(tmp_path, w_b, state, objectives):
     the realized storage at the end of t01 is 1, cost 20 x 4380 = 87 600; R_1 (t02, deterministic on R) discharges:
     0.  w_B 0.25: 7.5 < 10, storage 0, cost (10 + 0.25 x 30) x 4380 = 76 650; R_1 buys 1 MWh at 30: 131 400.
     No price is asserted (gas is capped: the t01 price lies anywhere in [10, 15])."""
-    built, steps = scm.run_spec(srl._tw1(w_b), tmp_path)
+    built, steps, _got = jump_one(w_b)
     names = [s for s, _, _ in built]
     assert len(names) == 2 and not any("realized_dispatch" in s for s in names), names
     first = list(steps.values())[0]
@@ -105,23 +130,9 @@ def test_within_solve_without_a_realized_branch_stops(tmp_path):
 # after the checks of §6.4 have passed; a stopped solve never reaches the notice.
 # ---------------------------------------------------------------------------
 
-def _listed(monkeypatch, solve: str = "st") -> None:
-    """The database carries the marker of W-0635 (v83 part 3) listing *solve*."""
-    from flextool.engine import _behaviour_changes
-
-    marker = '{"since": 83, "solves": ["%s"]}' % solve
-    markers = {"rolling_within_solve_one_solve": marker}
-    monkeypatch.setattr(_behaviour_changes, "read_markers_from_url", lambda url: dict(markers))
-
-
-def test_listed_solves_get_their_notice(tmp_path, monkeypatch):
+def test_listed_solves_get_their_notice(jump_one):
     """T-w1 ``within_solve`` runs (2 rolls): W-0635 names 'st' once."""
-    from tests._support.coded_warnings import capture_coded
-
-    _listed(monkeypatch)
-    with capture_coded() as got:
-        scm.run_spec(srl._tw1(0.5), tmp_path / "within")
-    assert got.names("W-0635") == ["st"]
+    assert jump_one(0.5)[2].names("W-0635") == ["st"]
 
 
 def test_a_stopped_solve_gets_no_notice(tmp_path, monkeypatch):
@@ -139,20 +150,12 @@ def test_a_stopped_solve_gets_no_notice(tmp_path, monkeypatch):
     assert not got.names("W-0635")
 
 
-@pytest.mark.parametrize("markers", ["another_solve", "no_marker"])
-def test_an_unlisted_solve_gets_no_notice(tmp_path, monkeypatch, markers):
-    """The same run as :func:`test_listed_solves_get_their_notice` (``within_solve``), but the database's marker lists
+@pytest.mark.parametrize("w_b", [0.25, None], ids=["another_solve", "no_marker"])
+def test_an_unlisted_solve_gets_no_notice(jump_one, w_b):
+    """Runs like the one of :func:`test_listed_solves_get_their_notice` (``within_solve``), but the database's marker lists
     only a solve 'other' (or the database carries no marker: it was made at 83, nothing was upgraded): 'st' runs with
     the new realization, yet is in no list, so W-0635 is not announced."""
-    from flextool.engine import _behaviour_changes
-    from tests._support.coded_warnings import capture_coded
-
-    if markers == "another_solve":
-        _listed(monkeypatch, solve="other")
-    else:
-        monkeypatch.setattr(_behaviour_changes, "read_markers_from_url", lambda url: {})
-    with capture_coded() as got:
-        _built, steps = scm.run_spec(srl._tw1(0.5), tmp_path)
+    _built, steps, got = jump_one(w_b)
     assert steps and all(s.solution.optimal for s in steps.values())
     assert not got.names("W-0635")
 
@@ -169,8 +172,8 @@ def test_listed_rolling_within_solve_with_delays_gets_realization_rolls(tmp_path
     spec = ts._spec(real_at=ts.OVERLAP, forecast_at=ts.OVERLAP)
     spec["entities"] += [["node", "fuel", None], ["unit__inputNode", ["gen", "fuel"], None]]
     spec["entity_alternatives"].append(["node", ["fuel"], "init", True])
-    spec["parameter_values"] += [*srl._node("fuel", "balance", pack(100.0, "float")),
-                                 ["unit", "gen", "delay", pack(1.0, "float"), "init"]]
+    spec["parameter_values"] += [*srl._node("fuel", "balance", b64(100.0, "float")),
+                                 ["unit", "gen", "delay", b64(1.0, "float"), "init"]]
     with capture_coded() as got:
         built, _steps = scm.run_spec(spec, tmp_path)
     assert not any("__realized_dispatch" in s for s, _, _ in built)
@@ -183,7 +186,7 @@ def test_rolling_solve_with_invest_branching_is_refused(tmp_path, monkeypatch):
     says it is a rolling solve and points to ``dispatch_realization_method`` (``SolveConfig.check_invest_branching``)."""
     _listed(monkeypatch)
     spec = _set_solve(srl._tw1(0.5), "invest_solve_branching_method",
-                      pack("investments_after_reveal_period", "str"))
+                      b64("investments_after_reveal_period", "str"))
     with pytest.raises(FlexToolConfigError) as err:
         scm.run_spec(spec, tmp_path)
     text = str(err.value)

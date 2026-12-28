@@ -25,6 +25,7 @@ and, with no charge after t04, keeps 0 MWh with 10 MWh short.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import polars as pl
@@ -35,11 +36,9 @@ from flextool.engine.input._market_config import ONCE, MarketDesign, MarketStage
 from flextool.engine.input._solve_state import ActiveTimeEntry, FlexToolConfigError
 from flextool.engine.input._storage_view import NODE_PARAMETERS
 from flextool.engine.solve._run_model._market_clock import plan_stage_rolls, tie_end
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._unit_db import build, utf8
 
-FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"
 ALT, SCENARIO = "market", "market_s"
 STEPS = [f"t{i:02d}" for i in range(1, 13)]
 
@@ -77,12 +76,6 @@ def design(*stages: str) -> dict:
 
 
 def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str]) -> str:
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
-
-    db_path = Path(tmp_dir) / "market.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "full"), ("node", "tank"), ("node", "load"),
                 ("unit", "dis"), ("unit", "gen"), ("unit__inputNode", ("dis", "tank")),
                 ("unit__outputNode", ("dis", "load")), ("unit__outputNode", ("gen", "tank"))]
@@ -112,17 +105,11 @@ def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str]) -> str:
     for solve, params in solves.items():
         for par, val in params.items():
             values.append(("solve", solve, par, val))
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
-            scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
-            entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
-                                                                   ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
-            parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
-        if errors:
-            raise RuntimeError(f"import errors: {errors[:5]}")
-        db.commit_session("market model")
-    return url
+    return new_db(Path(tmp_dir) / "market.sqlite", alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
+                  scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
+                  entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
+                                                                         ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
+                  parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
 
 
 def run(tmp_path: Path, solves: dict, top: list[str]) -> dict:
@@ -160,6 +147,33 @@ def gen_mwh(step) -> float:
     rows = utf8(step.solution.value("v_flow")).filter(pl.col("p") == "gen")
     us = float(utf8(step.flex_data.p_unitsize.frame).filter(pl.col("p") == "gen")["value"][0])
     return float(rows["value"].sum()) * us
+
+
+@pytest.mark.parametrize(("offset", "duration", "lacks"), [
+    pytest.param(2.0, None, "p1: t01-t02", id="the_last_stage_decides_later"),
+    pytest.param(0.0, 8.0, None, id="the_duration_cuts_t09_to_t12"),
+    pytest.param(2.0, 8.0, "p1: t01-t02", id="both"),
+])
+def test_the_hours_that_the_last_stage_does_not_realize_are_in_the_log(tmp_path, monkeypatch, caplog, offset, duration,
+                                                                       lacks) -> None:
+    """The last stage realizes from its decision_offset on.  What the rolling_duration of the design cuts off is no loss."""
+    from flextool.engine import run_chain_from_db
+    from flextool.engine.solve._run_model import _native_run_model
+
+    class Stop(Exception):
+        """The run stops where the warnings have been written, before the first solve."""
+
+    def stop(*_args, **_kwargs):
+        raise Stop
+
+    monkeypatch.setattr(_native_run_model, "split_period_hours", stop)
+    market = design("rt") if duration is None else {**design("rt"), "rolling_duration": duration}
+    url = build_db(tmp_path, {"mk": market, "rt": stage(1.0, 1.0, decision_offset=offset)}, top=["mk"])
+    with caplog.at_level(logging.DEBUG, logger="flextool.warnings"), pytest.raises(Stop):
+        run_chain_from_db(url, SCENARIO, work_folder=tmp_path / "work")
+    found = [r.getMessage() for r in caplog.records if "W-0560" in r.getMessage()]
+    assert bool(found) == (lacks is not None)
+    assert lacks is None or any(lacks in text for text in found)
 
 
 # Realized end states of the tank (hand derivation in the module docstring), t01..t12.

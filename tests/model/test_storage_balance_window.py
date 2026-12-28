@@ -27,12 +27,6 @@ SIZES = dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_sto
 ETA = 0.9
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _steps(tmp_path_factory, alt: str, entities: list, values: list) -> dict:
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
     return steps
@@ -333,10 +327,10 @@ def test_a9_rolling_measures_the_windows_as_cut_by_the_periods(tmp_path_factory)
 
 
 def test_a6_windows_follow_the_forecast_paths(tmp_path_factory) -> None:
-    from tests.model.test_balance_penalty_shapes import STOCHASTICS_JSON, _chain
+    from tests.model._weekly_rolling import ROLL_CHAIN, STOCHASTICS_JSON
 
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="twa_a6", fixture_json=STOCHASTICS_JSON,
-                                  base_chain=_chain(STOCHASTICS_JSON, "1_week_rolling_wind"),
+                                  base_chain=ROLL_CHAIN,
                                   values=[["storage", "hydro_reservoir", "storage_balance_window", b64(48.0, "float")]])
     rolls = list(steps.values())
 

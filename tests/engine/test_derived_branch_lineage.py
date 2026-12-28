@@ -13,8 +13,7 @@ T9 pins the region-filter pass-through.  T10-T12 are integration
 assertions on the 4.0.3 multi-period stochastic fixture
 (``tests/fixtures/stoch_two_period.json``), including the first
 stochastic dump round-trip (T12 — the lineage rebuild inputs survive a
-``dump_csvs``; the dump → reload half, with the run-metadata copy, is in
-``tests/csv_reload/test_derived_branch_lineage.py``).
+``dump_csvs``).
 """
 from __future__ import annotations
 
@@ -455,7 +454,7 @@ def test_t11_enum_hygiene(stoch_enum_data):
 
 
 def test_t12_stoch_dump_keeps_lineage_inputs(stoch_run, stoch_wf, tmp_path):
-    """T12 writer half (F2, r3): dump the cascade's stochastic FlexData and
+    """T12 (F2, r3): dump the cascade's stochastic FlexData and
     assert the lineage frames REBUILD identically from the CSVs on disk
     (no §3.1.1 inconsistency raise).  ``period_in_use_set`` is a FlexData
     field, so ``dump_csvs`` writes it; ``period__branch`` and
@@ -464,10 +463,7 @@ def test_t12_stoch_dump_keeps_lineage_inputs(stoch_run, stoch_wf, tmp_path):
     round-trip in the suite — existing round-trip tests cover
     deterministic fixtures only.
 
-    The builders run directly against the CSVs.  The reload half (the
-    run-metadata copy into the dump with ``copy_runner_meta`` and a
-    ``load_from_dump`` of the dumped tree) is in
-    ``tests/csv_reload/test_derived_branch_lineage.py`` (c24 S1-8)."""
+    The builders run directly against the CSVs."""
     fd = stoch_run.last_flex_data
     out_dir = tmp_path / "dumped"
     fd.dump_csvs(out_dir)

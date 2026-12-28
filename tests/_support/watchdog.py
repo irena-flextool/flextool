@@ -10,17 +10,20 @@ This plugin (``pytest_plugins`` of ``tests/conftest.py``) wraps pytest-timeout's
 *T* (marker, ``--timeout``, ``PYTEST_TIMEOUT``, ini, ``func_only``).  With no timeout (``--timeout=0``)
 pytest-timeout does not call the hooks, so nothing is armed.  For each test it writes, to the worker's file:
 
-* at ``T - lead`` (lead: a quarter of *T*, at most 30 s): every Python thread's stack, from a Python timer
-  (``faulthandler.dump_traceback``).  This is the dump of a test that pytest-timeout then ends at *T*;
+* at ``T - lead`` (lead: a quarter of *T*, at most 30 s), in an xdist worker: every Python thread's stack, from a
+  Python timer (``faulthandler.dump_traceback``).  This is the dump of a test that pytest-timeout then ends at *T*
+  (without xdist pytest-timeout's own dump reaches the terminal);
 * at ``T + grace`` (ini ``flextool_watchdog_grace``, 60 s): every Python thread's stack from ``faulthandler``'s C
   watchdog, which then ends the process (``_exit(1)``) without the GIL: the case pytest-timeout cannot reach.
 
-The process that runs the session (the xdist controller) watches the files of its workers: when a worker's test
-passes ``T - lead`` it writes the worker's native stacks and a memory and process snapshot to
-``<file stem>.native.txt`` (macOS ``sample``, Linux ``gdb``; Windows has the snapshot only).  The controller is
-not stuck when a worker is, so this needs nothing from the stuck process.  Without xdist the process watches
-itself, which works while the stuck test does not hold the GIL.  On Linux each worker allows any process
-of the user to trace it (``PR_SET_PTRACER``), as Yama's default lets only a tracer's own descendants be traced.
+A process that runs no tests watches the files: when a test passes ``T - lead`` it writes the native stacks of the
+test's process and a memory and process snapshot to ``<file stem>.native.txt`` (macOS ``sample``, Linux ``gdb``;
+Windows has the snapshot only).  Under xdist that is the controller, in a thread.  Without xdist it is a child process,
+started at the first test: it needs nothing from the stuck process, and a thread beside the tests would now and then
+run the garbage collector, which aborts the process when it frees Tk objects outside their thread
+(``Tcl_AsyncDelete``).  So the watchdog has no Python thread in a process that runs tests without xdist, as the window
+tests do.  On Linux a process that runs tests allows any process of the user to trace it (``PR_SET_PTRACER``), as
+Yama's default lets only a tracer's own descendants be traced.
 
 The files are ``<folder>/<worker>-<pid>.log``.  The folder is ``FLEXTOOL_TEST_WATCHDOG_DIR``, else
 ``<temp>/flextool_test_watchdog``.  At each arm the file is rewritten with the test's node id and its deadlines; a
@@ -64,6 +67,10 @@ def lead_seconds(timeout: float) -> float:
 
 def watchdog_folder() -> Path:
     return Path(os.environ.get(DIR_ENV) or Path(tempfile.gettempdir()) / "flextool_test_watchdog")
+
+
+def _in_xdist_worker() -> bool:
+    return "PYTEST_XDIST_WORKER" in os.environ
 
 
 def _allow_tracing() -> None:
@@ -128,6 +135,8 @@ class _Watchdog:
                        f"deadlines: arm={now:.3f} dump_at={now + dump_in:.3f} kill_at={now + kill_in:.3f}\n")
         faulthandler.dump_traceback_later(kill_in, exit=True, file=file)
         self.armed = True
+        if not _in_xdist_worker():
+            return
         self.timer = threading.Timer(dump_in, self._dump_python, (timeout - dump_in,))
         self.timer.daemon = True
         self.timer.name = "flextool-test-watchdog"
@@ -169,7 +178,7 @@ class _Watchdog:
 WATCHDOG = _Watchdog()
 
 
-# --- the watcher in the session's process ---------------------------------------------------------------------------
+# --- the watcher -----------------------------------------------------------------------------------------------------
 def _run(cmd: list[str], timeout: float = 60.0) -> str:
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -250,31 +259,48 @@ def watch_once(folder: Path, now: float | None = None) -> list[Path]:
     return written
 
 
+def watch(folder: Path, stop: threading.Event) -> None:
+    """Call :func:`watch_once` every :data:`POLL_S` until *stop* is set."""
+    while not stop.wait(POLL_S):
+        try:
+            watch_once(folder)
+        except Exception as exc:  # noqa: BLE001 -- the watcher never stops the session
+            print(f"flextool test watchdog: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+
 class _Watcher:
-    """A daemon thread of the session's process that calls :func:`watch_once` every :data:`POLL_S`."""
+    """:func:`watch` in a daemon thread (of the xdist controller) or in a child process (without xdist)."""
 
     def __init__(self) -> None:
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
+        self.child: subprocess.Popen | None = None
 
-    def start(self) -> None:
-        folder = watchdog_folder()
-
-        def loop() -> None:
-            while not self.stop.wait(POLL_S):
-                try:
-                    watch_once(folder)
-                except Exception as exc:  # noqa: BLE001 -- the watcher never stops the session
-                    print(f"flextool test watchdog: {type(exc).__name__}: {exc}", file=sys.stderr)
-
-        self.thread = threading.Thread(target=loop, name="flextool-test-watchdog-watcher", daemon=True)
+    def start_thread(self) -> None:
+        self.thread = threading.Thread(target=watch, args=(watchdog_folder(), self.stop),
+                                       name="flextool-test-watchdog-watcher", daemon=True)
         self.thread.start()
+
+    def start_child(self) -> None:
+        """This file as a program, once.  It ends when its stdin closes: at :meth:`close`, or when this process
+        dies.  ``-I``: its folder is not on the child's import path."""
+        if self.child is None:
+            self.child = subprocess.Popen([sys.executable, "-I", __file__, str(watchdog_folder())],
+                                          stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def close(self) -> None:
         self.stop.set()
         if self.thread is not None:
             self.thread.join(timeout=5)
             self.thread = None
+        if self.child is not None:
+            self.child.stdin.close()
+            try:
+                self.child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait()
+            self.child = None
 
 
 WATCHER = _Watcher()
@@ -286,10 +312,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # The session's process watches its xdist workers, or itself without xdist (then only a stuck test that does
-    # not hold the GIL lets the watcher's thread run; faulthandler still dumps the Python stacks of one that does).
-    if "PYTEST_XDIST_WORKER" not in os.environ:
-        WATCHER.start()
+    # xdist has set ``dist`` and ``tx`` by now: with both, this process is the controller and runs no test.
+    if config.getoption("dist", "no") != "no" and config.getoption("tx", None):
+        WATCHER.start_thread()
 
 
 def grace_seconds(config: pytest.Config) -> float:
@@ -304,6 +329,8 @@ def watchdog_seconds(config: pytest.Config, timeout: float) -> float:
 @pytest.hookimpl(wrapper=True, optionalhook=True)
 def pytest_timeout_set_timer(item: pytest.Item, settings):
     WATCHDOG.arm(item.nodeid, settings.timeout, grace_seconds(item.config))
+    if not _in_xdist_worker():
+        WATCHER.start_child()
     return (yield)
 
 
@@ -316,3 +343,14 @@ def pytest_timeout_cancel_timer(item: pytest.Item):
 def pytest_unconfigure(config: pytest.Config) -> None:
     WATCHER.close()
     WATCHDOG.close()
+
+
+def _main(folder: str) -> None:
+    """The child process of :meth:`_Watcher.start_child`."""
+    stop = threading.Event()
+    threading.Thread(target=lambda: (sys.stdin.read(), stop.set()), daemon=True).start()
+    watch(Path(folder), stop)
+
+
+if __name__ == "__main__":
+    _main(sys.argv[1])

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.engine._unit_db import RunCache, b64_auto
+from tests.engine._unit_db import RunCache, b64
 from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _flows, _obj, _value
 
 _RUNS = RunCache()
@@ -21,16 +21,10 @@ C = 1.0 / 30.0
 KG = dict(unit_of_measure="kg", unit_conversion=C)
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _storage(method: str, **parameters):
     entities = [["storage", "S", None], ["storage__node", ["S", "elec"], None]]
     raw = {"storage_method": method, "storage_start_end_method": "fix_start", "storage_state_start": 0.0, **parameters}
-    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items() if v is not None]
+    values = [["storage", "S", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items() if v is not None]
     return entities, values
 
 
@@ -291,7 +285,6 @@ def test_the_default_penalty_is_per_storage_unit(tmp_path_factory) -> None:
 
 @pytest.mark.solver
 def test_group_invest_limit_in_the_storage_unit(tmp_path_factory) -> None:
-    from tests.engine._unit_db import b64_auto
     from tests.model.test_round_trip_storage import _capacity
 
     ents, vals = _storage("round_trip_combined_limit", unit_size_energy=400.0, unit_size_flow=100.0, efficiency=0.81,
@@ -299,8 +292,8 @@ def test_group_invest_limit_in_the_storage_unit(tmp_path_factory) -> None:
                           lifetime_method="reinvest_automatic",
                           unit_of_measure="kg", unit_conversion=C4)
     ents += [["group", "G", None], ["group__storage", ["G", "S"], None]]
-    vals += [["group", "G", "invest_method", b64_auto("invest_total")],
-             ["group", "G", "invest_max_total", b64_auto(80.0)]]
+    vals += [["group", "G", "invest_method", b64("invest_total")],
+             ["group", "G", "invest_max_total", b64(80.0)]]
     step = _run(tmp_path_factory, _base(**R3_BASE), (ents, vals), "g_round_trip")
     # The state node's unit size is 400 kg = 100 MWh.
     assert _capacity(step, "v_invest_n", "n", "S|state", 400.0 * C4) / C4 == pytest.approx(80.0, rel=1e-6)

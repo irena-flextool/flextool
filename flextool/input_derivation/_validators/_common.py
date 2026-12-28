@@ -1,6 +1,7 @@
 """Row access and value readers the validators share: parameter-value rows (:func:`_pv_rows`), explicit
-values of a class or an arc, string values, the numeric screens (:func:`_first_bad`, :func:`_raw_numbers`,
-:func:`_bad_hit`, :func:`_has_hit`) and the message helper :func:`_where`.
+values of a class or an arc, string values, a method's value or default (:func:`_effective_values`), the numeric
+screens (:func:`_first_bad`, :func:`_raw_numbers`, :func:`_bad_hit`, :func:`_has_hit`) and the message helper
+:func:`_where`.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -12,6 +13,9 @@ import warnings
 from collections.abc import Iterable
 
 import numpy as np
+
+from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.spinedb_backend._storage_view_mapping import is_projected
 
 
 class _RowsView:
@@ -64,6 +68,12 @@ def _entities_with_value(db, entity_class: str, parameter: str, value: str) -> s
     return {pv["entity_byname"][0]
             for pv in db.find_parameter_values(entity_class_name=entity_class, parameter_definition_name=parameter)
             if pv["type"] is not None and pv["parsed_value"] == value}
+
+
+def delayed_units(db) -> set[str]:
+    """The units with a ``delay``: a value other than the constant 0, which is no delay."""
+    return {pv["entity_byname"][0] for pv in db.find_parameter_values(
+        entity_class_name="unit", parameter_definition_name="delay") if pv["type"] is not None and pv["parsed_value"] != 0}
 
 
 def _numeric_values(parsed) -> list[float]:
@@ -126,6 +136,20 @@ def _str_values(src, entity_class: str, parameter: str) -> dict[tuple[str, ...],
     (``src``: a ``SpineDBBackend`` or a DatabaseMapping, :func:`_pv_rows`)."""
     return {tuple(pv["entity_byname"]): str(pv["parsed_value"])
             for pv in _pv_rows(src, entity_class, parameter) if pv["type"] is not None}
+
+
+def _effective_values(src, entity_class: str, parameter: str) -> dict[str, tuple[str, bool]]:
+    """``{entity: (value, whether it is the default)}`` of a method or switch of a one-dimensional class, as the
+    engine reads it: the scenario's explicit value, else the default of the parameter's definition (an entity is left
+    out when there is neither).  The entities the storage view makes of a storage are not the user's: left out."""
+    out = {names[0]: (value, False) for names, value in _str_values(src, entity_class, parameter).items()}
+    db = getattr(src, "_db", src)
+    default = parameter_definition_default(db, entity_class, parameter)
+    if default is not None:
+        for ent in db.find_entities(entity_class_name=entity_class):
+            if not is_projected(ent):
+                out.setdefault(ent["entity_byname"][0], (str(default), True))
+    return out
 
 
 def _first_bad(parsed, bad) -> tuple[str | None, float] | None:

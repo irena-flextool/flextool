@@ -2,7 +2,7 @@
 
 Reserve held upward at a node the process delivers into competes with its flow for the units online:
 
-* ``maxFlow_online_<kind>``: ``v_flow + Σ_r v_reserve_up ≤ v_online · availability · capacity_max_coeff``
+* ``maxFlow_online_<kind>``: ``v_flow + Σ_r v_reserve_up ≤ v_online · availability · max_share_of_capacity``
   per capped arc (the reserve at the arc's sink);
 * ``maxOutputSum_online_<kind>``: ``Σ_k v_flow + Σ_k Σ_r v_reserve_up ≤ v_online · availability`` for an
   indirect (multi-output) unit.
@@ -13,13 +13,14 @@ Connections hold their reserve in their own rows (``connection_reserve_*_online_
 tests/engine/test_connection_reserve.py).
 
 Fixtures: ``tests.json`` + override alternatives (built from JSON).  Units: the helpers return MW
-(variable × unitsize); availability and ``capacity_max_coeff`` are 1 for the units used here.
+(variable × unitsize); availability and ``max_share_of_capacity`` are 1 for the units used here.
 """
 from __future__ import annotations
 
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import (
     CHP, CHP_CHAIN, COAL, PLANT, PLANT_CHAIN, b64, build, cstr_over, demand,
     flow, no_ratio_constraint, online, reserve, solve, uc, utf8,
@@ -47,21 +48,6 @@ def _up_reserve(providers: list, *, reservation: float, penalty: float) -> tuple
 def _vq(step) -> pl.Series:
     return (utf8(step.solution.value("vq_reserve"))
             .filter(pl.col("r") == "ru").sort("d", "t")["value"])
-
-
-def _row_terms(pb, family: str) -> dict[str, dict[str, float]]:
-    """``{row: {column: coefficient}}`` of the canonical rows of ``family``."""
-    import collections
-
-    m = pb.canonicalise()
-    out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    rows = {i: nm for i, nm in enumerate(m.row_names) if nm.startswith(family + "[")}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            ri = m.row_idx[k]
-            if ri in rows:
-                out[rows[ri]][m.col_names[c]] = m.val[k]
-    return out
 
 
 def _reserve_coefs(terms: dict[str, float], process: str, node: str) -> list[float]:
@@ -106,7 +92,7 @@ def test_offline_unit_holds_no_up_reserve(tmp_path_factory, method, kind) -> Non
     assert (on.filter(up > TOL) > 0.0).all()
     assert up.filter(met).min() == pytest.approx(50.0, abs=1e-4)
 
-    terms = _row_terms(build(step.flex_data), f"maxFlow_online_{kind}")
+    terms = row_terms(build(step.flex_data), f"maxFlow_online_{kind}")
     plant_rows = {r: t for r, t in terms.items() if r.startswith(f"maxFlow_online_{kind}[{PLANT},{COAL},west,")}
     assert plant_rows
     for row, t in plant_rows.items():
@@ -138,14 +124,14 @@ def test_indirect_online_unit_up_reserve_sum(tmp_path_factory) -> None:
         assert series.to_list() == pytest.approx([want] * series.len(), abs=1e-4)
 
     pb = build(step.flex_data)
-    for row, t in _row_terms(pb, "maxOutputSum_online_linear").items():
+    for row, t in row_terms(pb, "maxOutputSum_online_linear").items():
         assert _reserve_coefs(t, CHP, "west") == [pytest.approx(1.0)], row
-    west_rows = {r: t for r, t in _row_terms(pb, "maxFlow_online_linear").items()
+    west_rows = {r: t for r, t in row_terms(pb, "maxFlow_online_linear").items()
                  if r.startswith(f"maxFlow_online_linear[{CHP},{CHP},west,")}
     assert west_rows
     for row, t in west_rows.items():
         assert _reserve_coefs(t, CHP, "west") == [pytest.approx(1.0)], row
-    heat_rows = {r: t for r, t in _row_terms(pb, "maxFlow_online_linear").items()
+    heat_rows = {r: t for r, t in row_terms(pb, "maxFlow_online_linear").items()
                  if r.startswith(f"maxFlow_online_linear[{CHP},{CHP},heat,")}
     assert heat_rows
     for row, t in heat_rows.items():

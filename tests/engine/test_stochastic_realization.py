@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +25,8 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
+from tests.db_utils import b64, new_db
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine._unit_db import is_realization, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -45,10 +46,6 @@ STEPS = ("t0001", "t0002", "t0003")
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-
-def _enc(value) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "str"]
-
 
 def _variant(src: Path, tmp: Path, name: str, mutate) -> Path:
     data = json.loads(src.read_text(encoding="utf-8"))
@@ -75,25 +72,19 @@ def _set_profile(data: dict, values: dict) -> None:
                 for ts in branch[1]["data"]:
                     for cell in ts[1]["data"]:
                         cell[1] = values[branch[0]]
-            r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+            r[3] = b64(m, r[3][1])
 
 
 def _hard_node(data: dict) -> None:
-    data["parameter_values"].append(["node", "elec", "penalty_method", _enc("off"), "base"])
+    data["parameter_values"].append(["node", "elec", "penalty_method", b64("off"), "base"])
 
 
 def _run(fixture_json: Path, tmp: Path, *, scenario: str = "stoch_t0_commit", capture_mps: bool = False):
     """Run the chain (FLEXTOOL_AUTOSCALE_STRICT=1, warm=False); return ``(steps, {solve: mps bytes})``."""
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
     from flextool.engine import run_chain_from_db
     from flextool.engine.model import core as model_core
-    from flextool.update_flextool.db_migration import migrate_database
 
-    url = json_to_db(fixture_json, tmp / f"{fixture_json.stem}.sqlite")
-    migrate_database(url)
+    url = new_db(tmp / f"{fixture_json.stem}.sqlite", fixture_json)
     work = tmp / "work"
     work.mkdir()
     mps: dict[str, bytes] = {}
@@ -110,18 +101,12 @@ def _run(fixture_json: Path, tmp: Path, *, scenario: str = "stoch_t0_commit", ca
         mps[name] = path.read_bytes()
         return result
 
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
     if capture_mps:
         model_core.build_flextool = capturing
     try:
         steps = run_chain_from_db(url, scenario, work_folder=work, warm=False, keep_solutions=True)
     finally:
         model_core.build_flextool = original
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
     return steps, mps
 
 
@@ -149,7 +134,7 @@ def designated(tmp_path_factory):
 def _binary_peaker(data: dict) -> None:
     for r in data["parameter_values"]:
         if r[1] == "peaker" and r[2] == "startup_method":
-            r[3] = [base64.b64encode(json.dumps("integer").encode()).decode(), "str"]
+            r[3] = b64("integer", "str")
 
 
 @pytest.fixture(scope="module")
@@ -192,13 +177,12 @@ def test_auto_spawned_realization_solve_equals_the_market_design(designated, sep
     units online of the empty group fix_in_uc), so the linear peaker loses its non_anticipativity_online_linear
     rows, one per tied step: the forecast pair (high, low) x the 3 committed steps = 3 rows.  Every other row,
     column and bound is the same."""
-    from tests.engine import _solve_copy_models as scm
 
     _, mps_auto = designated
     _, mps_sep = separate
     assert set(mps_auto) == {PARENT, SIBLING} and set(mps_sep) == {"stoch_rd_uc", "stoch_rd_dispatch"}
     assert mps_auto[SIBLING] == mps_sep["stoch_rd_dispatch"]
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     parsed = {}
     for name, raw in (("auto", mps_auto[PARENT]), ("sep", mps_sep["stoch_rd_uc"])):
         (tmp_path / f"{name}.mps").write_bytes(raw)
@@ -261,26 +245,20 @@ RESERVE_MW = 30.0
 UNIT_MW = 100.0
 
 
-def _packed(value) -> list:
-    """Spine import-format value: a float, a string, or a map (a dict)."""
-    kind = "float" if isinstance(value, float) else "map" if isinstance(value, dict) else "str"
-    return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
-
 def _unit(data: dict, name: str, cost: float, extra: dict, reserve: bool) -> None:
     """Unit *name* (one unit of 100 MW, output to elec at *cost* €/MWh), with up-reserve r1 (max_share 1,
     reliability 1) when *reserve*."""
     data["entities"] += [["unit", name, None], ["unit__outputNode", [name, "elec"], None]]
     data["entity_alternatives"].append(["unit", [name], "init", True])
     pv = data["parameter_values"]
-    pv += [["unit", name, k, _packed(v), "base"] for k, v in
+    pv += [["unit", name, k, b64(v), "base"] for k, v in
            {"efficiency": 1.0, "existing": 1.0, "virtual_unitsize": UNIT_MW, **extra}.items()]
-    pv.append(["unit__outputNode", [name, "elec"], "other_operational_cost", _packed(cost), "base"])
+    pv.append(["unit__outputNode", [name, "elec"], "other_operational_cost", b64(cost), "base"])
     if reserve:
         rel = ["r1", "up", name, "elec"]
         data["entities"].append(["reserve__upDown__unit__node", rel, None])
-        pv += [["reserve__upDown__unit__node", rel, "max_share", _packed(1.0), "base"],
-               ["reserve__upDown__unit__node", rel, "reliability", _packed(1.0), "base"]]
+        pv += [["reserve__upDown__unit__node", rel, "max_share", b64(1.0), "base"],
+               ["reserve__upDown__unit__node", rel, "reliability", b64(1.0), "base"]]
 
 
 def _reserve_variant(demand: float, cf: dict, units) -> "callable":
@@ -293,7 +271,7 @@ def _reserve_variant(demand: float, cf: dict, units) -> "callable":
     def mutate(data: dict) -> None:
         data["parameter_values"] = [r for r in data["parameter_values"] if not (
             r[0] == "solve" and r[2] in ("invest_periods", "realized_invest_periods", "dispatch_realization_method"))]
-        data["parameter_values"].append(["solve", PARENT, "dispatch_realization_method", _enc("within_solve"), "init"])
+        data["parameter_values"].append(["solve", PARENT, "dispatch_realization_method", b64("within_solve"), "init"])
         t0 = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
         wprof = next(r for r in t0["parameter_values"] if r[1] == "wprof" and r[2] == "profile")
         data["entities"] = [e for e in data["entities"] if "peaker" not in json.dumps(e[1])]
@@ -307,9 +285,9 @@ def _reserve_variant(demand: float, cf: dict, units) -> "callable":
             if r[1] == "wprof" and r[2] == "profile":
                 r = wprof
             elif r[1] == "elec" and r[2] == "inflow":
-                r = [r[0], r[1], r[2], [_packed(inflow)[0], r[3][1]], r[4]]
+                r = [r[0], r[1], r[2], [b64(inflow)[0], r[3][1]], r[4]]
             elif r[2] == "reservation":
-                r = [r[0], r[1], r[2], [_packed(reservation)[0], r[3][1]], r[4]]
+                r = [r[0], r[1], r[2], [b64(reservation)[0], r[3][1]], r[4]]
             kept.append(r)
         data["parameter_values"] = kept
         for name, cost, extra, reserve in units:
@@ -416,7 +394,7 @@ def test_hard_node_realized_shortfall_raises_before_solve(tmp_path_factory) -> N
         mutate(data)
         for r in data["parameter_values"]:
             if r[1] == "peaker" and r[2] == "existing":
-                r[3] = [base64.b64encode(json.dumps(1.0).encode()).decode(), "float"]
+                r[3] = b64(1.0, "float")
     jf = _variant(T0_FIXTURE, tmp, "hard_short", one_unit)
     with pytest.raises(FlexToolConfigError, match=r"cannot balance node 'elec'.*'p2035', step 't0001'"):
         _run(jf, tmp)
@@ -518,6 +496,25 @@ def test_rolling_realization_solve_rolls_follow_the_rolls_they_realize() -> None
     assert active["r_roll_0"] is not windows["r_roll_0"]
     # A single realization solve (no rolls) changes nothing.
     assert interleave_realization_rolls(["p", "q", "x"], {"q": "p"}, {}) == (["p", "q", "x"], {}, {})
+
+
+def test_the_plans_that_a_sub_solve_realizes() -> None:
+    """A realization (roll) realizes the plan of its stochastic solve (roll).  A roll of a market stage follows the last
+    roll before it of each other planning stage: ``id_1`` the first day-ahead roll, ``rt_1`` ``da_0`` and ``id_1``; a design
+    knows no stage of another one."""
+    from types import SimpleNamespace
+
+    from flextool.engine.solve._realization import plans_realized
+
+    def roll(stage: str, design: str = "m") -> SimpleNamespace:
+        return SimpleNamespace(design=design, stage=stage, realization=stage == "rt")
+
+    rolls = {"da_0": roll("da"), "id_0": roll("id"), "rt_0": roll("rt"), "id_1": roll("id"), "rt_1": roll("rt"),
+             "rt_2": roll("rt", "other")}
+    order = ["s", "s_real", "s_roll_0", "r_roll_0", *rolls]
+    assert plans_realized(order, {"s_real": "s", "r_roll_0": "s_roll_0", "r": "s"}, rolls) == {
+        "s_real": ("s",), "r_roll_0": ("s_roll_0",), "id_0": ("da_0",), "rt_0": ("da_0", "id_0"), "id_1": ("da_0",),
+        "rt_1": ("da_0", "id_1")}
 
 
 def test_configured_solve_with_a_lookahead_period_warns(capsys) -> None:
@@ -670,7 +667,7 @@ def _branch_map_without(data: dict, solve: str, drop: str) -> None:
             m = json.loads(base64.b64decode(r[3][0]).decode())
             for _period, period_map in m["data"]:
                 period_map["data"] = [b for b in period_map["data"] if b[0] != drop]
-            r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+            r[3] = b64(m, r[3][1])
 
 
 def _all_forecasts(data: dict, solve: str) -> None:
@@ -682,7 +679,7 @@ def _all_forecasts(data: dict, solve: str) -> None:
                 for _branch, branch_map in period_map["data"]:
                     for _step, leaf in branch_map["data"]:
                         leaf["data"] = [["no", leaf["data"][0][1]]]
-            r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+            r[3] = b64(m, r[3][1])
 
 
 def _objective(steps, solve: str, tmp: Path) -> float:
@@ -774,29 +771,26 @@ def _rolling_hedge(data: dict) -> None:
     data["parameter_values"] = [r for r in data["parameter_values"]
                                 if not (r[0] == "solve" and r[2] == "invest_solve_branching_method")]
 
-    def enc(value, kind):
-        return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
     def nested(pairs):
         return {"type": "map", "index_type": "str", "data": [[k, v] for k, v in pairs]}
     forecasts = {"index_type": "str", "data": [["p2040", nested([
         ("high", nested([("t0004", nested([("no", 1.0)]))])), ("low", nested([("t0004", nested([("no", 3.0)]))]))])]]}
     profile = {"index_type": "str", "data": [[f"t{i:04d}", 0.8 if i <= 3 else 0.0] for i in range(1, 7)]}
     data["parameter_values"] += [
-        ["solve", "stoch_2p_hedge", "stochastic_branches", enc(forecasts, "map"), "roll"],
+        ["solve", "stoch_2p_hedge", "stochastic_branches", b64(forecasts, "map"), "roll"],
         # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
-        ["solve", "stoch_2p_hedge", "dispatch_realization_method", enc("within_solve", "str"), "roll"],
-        ["profile", "wprof", "profile", enc(profile, "map"), "roll"],
-        ["solve", "stoch_2p_hedge", "solve_mode", enc("rolling_window", "str"), "roll"],
-        ["solve", "stoch_2p_hedge", "rolling_solve_horizon", enc(4.0, "float"), "roll"],
-        ["solve", "stoch_2p_hedge", "rolling_solve_jump", enc(3.0, "float"), "roll"]]
+        ["solve", "stoch_2p_hedge", "dispatch_realization_method", b64("within_solve", "str"), "roll"],
+        ["profile", "wprof", "profile", b64(profile, "map"), "roll"],
+        ["solve", "stoch_2p_hedge", "solve_mode", b64("rolling_window", "str"), "roll"],
+        ["solve", "stoch_2p_hedge", "rolling_solve_horizon", b64(4.0, "float"), "roll"],
+        ["solve", "stoch_2p_hedge", "rolling_solve_jump", b64(3.0, "float"), "roll"]]
 
 
 def _rolling_hedge_online(data: dict) -> None:
     """:func:`_rolling_hedge` with unit commitment on ``base`` (startup_method linear, min_load 0.3)."""
     _rolling_hedge(data)
-    data["parameter_values"] += [["unit", "base", "startup_method", _enc("linear"), "roll"],
-                                 ["unit", "base", "min_load", [base64.b64encode(b"0.3").decode(), "float"], "roll"]]
+    data["parameter_values"] += [["unit", "base", "startup_method", b64("linear"), "roll"],
+                                 ["unit", "base", "min_load", b64(0.3, "float"), "roll"]]
 
 
 def _stochastics_variant(tmp: Path, name: str, mutate) -> Path:
@@ -820,26 +814,25 @@ def _append_alternative(data: dict, scenario: str, alt: str, entities: list, val
 
 def _period_map(values: dict) -> list:
     value = {"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "map"]
+    return b64(value, "map")
 
 
 def _annual_tiers(quantity: float) -> list:
     """``price_ladder_annual``: tier 1 at 5 up to *quantity* per year, tier 2 at 30 unlimited."""
     def tier(price, q):
         return {"type": "map", "index_type": "str", "rank": 1, "data": [["price", price], ["quantity", q]]}
-    return [base64.b64encode(json.dumps(
-        {"index_type": "str", "rank": 2, "index_name": "tier",
-         "data": [["1", tier(5.0, quantity)], ["2", tier(30.0, float("inf"))]]}).encode()).decode(), "map"]
+    return b64({"index_type": "str", "rank": 2, "index_name": "tier",
+                "data": [["1", tier(5.0, quantity)], ["2", tier(30.0, float("inf"))]]}, "map")
 
 
 # ``1_week_rolling_wind`` (stochastics.json) with every branch a forecast and ``hydro_reservoir`` made a commodity
 # node (the ``no_storage_override`` alternative), so no storage state is carried; each roll commits its 24 h jump
 # inside the fan.
-_CO2_PERIOD_CAP = ([["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]],
-                   [["commodity", "gas", "co2_content", [base64.b64encode(b"0.2").decode(), "float"]],
-                    ["group", "co2_limit", "co2_method", _enc("period")],
-                    ["group", "co2_limit", "co2_max_period", _period_map({"period1": 2.0e6})]])
-_ANNUAL_LADDER = ([], [["commodity", "coal", "price_method", _enc("price_ladder_annual")],
+_CO2_ANNUAL_CAP = ([["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]],
+                   [["commodity", "gas", "co2_content", b64(0.2, "float")],
+                    ["group", "co2_limit", "co2_method", b64("annual")],
+                    ["group", "co2_limit", "co2_max_annual", _period_map({"period1": 2.0e6})]])
+_ANNUAL_LADDER = ([], [["commodity", "coal", "price_method", b64("price_ladder_annual")],
                        ["commodity", "coal", "price_ladder_annual", _annual_tiers(1.0e6)]])
 
 
@@ -853,12 +846,12 @@ def _forecasts_only_without_storage(extra: tuple):
 
 def _period_carry_flex_data(cap_period: str) -> SimpleNamespace:
     """A FlexData stand-in with one fan (label ``p1``, forecasts ``p1_a`` / ``p1_b``), a finite annual ladder
-    tier and a CO2 period cap, both on *cap_period*; every other family absent."""
+    tier and an annual CO2 cap, both on *cap_period*; every other family absent."""
     from polar_high import Param
 
     return SimpleNamespace(
         nodeState=None, dt_non_anticipativity=None, process_online=None, process_reserve_upDown_node_active=None,
-        ci_ladder_cumulative=None, p_ladder_cum_quantity=None, group_co2_max_total=None, recourse_invest=False,
+        ci_ladder_cumulative=None, p_ladder_cum_quantity=None, group_co2_max_cumulative=None, recourse_invest=False,
         period_branch_full=pl.DataFrame({"d": ["p1", "p1", "p2"], "b": ["p1_a", "p1_b", "p2"]}),
         cndi_ladder_ann=pl.DataFrame({"c": ["coal"], "n": ["coal_node"], "d": [cap_period], "i": ["1"]}),
         p_ladder_ann_quantity=Param(("c", "i", "d"), pl.DataFrame(
@@ -867,12 +860,12 @@ def _period_carry_flex_data(cap_period: str) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(("cap_period", "families"), [
-    ("p1", ["annual commodity ladder", "CO2 period cap"]),
-    ("p1_a", ["annual commodity ladder", "CO2 period cap"]),
+    ("p1", ["annual commodity ladder", "annual CO2 cap"]),
+    ("p1_a", ["annual commodity ladder", "annual CO2 cap"]),
     ("p2", []),
 ])
 def test_committed_window_period_carries_only_on_the_fan_period(cap_period: str, families: list) -> None:
-    """An annual ladder tier or a CO2 period cap continues from its own period's realized carry, so a committed
+    """An annual ladder tier or an annual CO2 cap continues from its own period's realized carry, so a committed
     window inside the fan of p1 leaves it undecided only when the cap is on p1 (its label or a forecast of it); a
     cap on another period p2 of the chain continues from a carry the window does not touch."""
     from flextool.engine.solve._realization import _untied_families
@@ -883,19 +876,19 @@ def test_committed_window_period_carries_only_on_the_fan_period(cap_period: str,
 def _rolling_hedge_with_period_carry(data: dict) -> None:
     """:func:`_rolling_hedge` with 100 MW of ``base`` existing (a rolling solve has no investment) fed from a
     commodity node ``fuel`` (commodity ``fuel`` on a finite annual ladder, co2_content 0.5) inside a CO2
-    period-capped group ``co2g``."""
+    annually capped group ``co2g``."""
     _rolling_hedge(data)
     _append_alternative(
         data, "hedge_storage", "period_carry",
         [["node", "fuel", None], ["commodity", "fuel", None], ["commodity__node", ["fuel", "fuel"], None],
          ["unit__inputNode", ["base", "fuel"], None], ["group", "co2g", None], ["group__node", ["co2g", "fuel"], None]],
-        [["unit", "base", "existing", [base64.b64encode(b"100.0").decode(), "float"]],
-         ["node", "fuel", "node_type", _enc("commodity")],
-         ["commodity", "fuel", "co2_content", [base64.b64encode(b"0.5").decode(), "float"]],
-         ["commodity", "fuel", "price_method", _enc("price_ladder_annual")],
+        [["unit", "base", "existing", b64(100.0, "float")],
+         ["node", "fuel", "node_type", b64("commodity")],
+         ["commodity", "fuel", "co2_content", b64(0.5, "float")],
+         ["commodity", "fuel", "price_method", b64("price_ladder_annual")],
          ["commodity", "fuel", "price_ladder_annual", _annual_tiers(1.0e6)],
-         ["group", "co2g", "co2_method", _enc("period")],
-         ["group", "co2g", "co2_max_period", _period_map({"p2035": 1.0e6, "p2040": 1.0e6})]])
+         ["group", "co2g", "co2_method", b64("annual")],
+         ["group", "co2g", "co2_max_annual", _period_map({"p2035": 1.0e6, "p2040": 1.0e6})]])
 
 
 def _rolling_online_only(data: dict) -> None:
@@ -908,24 +901,21 @@ def _rolling_online_only(data: dict) -> None:
     _single_within_solve(data)
     steps = ("t0001", "t0002", "t0003")
 
-    def enc(value, kind):
-        return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
     def leaf(m):
         return {"type": "map", "index_type": "str", "data": m}
     cf = {"high": 0.8, "low": 0.0}
     for r in data["parameter_values"]:
         if r[2] == "solve_mode":
-            r[3] = enc("rolling_window", "str")
+            r[3] = b64("rolling_window", "str")
         elif r[2] == "stochastic_branches":
-            r[3] = enc({"index_type": "str", "data": [["p2035", leaf(
+            r[3] = b64({"index_type": "str", "data": [["p2035", leaf(
                 [[b, leaf([[ts, leaf([["no", 0.5]])] for ts in steps])] for b in cf])]]}, "map")
         elif r[1] == "wprof" and r[2] == "profile":
-            r[3] = enc({"index_type": "str", "data": [
+            r[3] = b64({"index_type": "str", "data": [
                 [b, leaf([[ts, leaf([[t, v] for t in steps if t >= ts])] for ts in steps])] for b, v in cf.items()]},
                 "map")
-    data["parameter_values"] += [["solve", "stoch_rd", "rolling_solve_horizon", enc(2.0, "float"), "init"],
-                                 ["solve", "stoch_rd", "rolling_solve_jump", enc(1.0, "float"), "init"]]
+    data["parameter_values"] += [["solve", "stoch_rd", "rolling_solve_horizon", b64(2.0, "float"), "init"],
+                                 ["solve", "stoch_rd", "rolling_solve_jump", b64(1.0, "float"), "init"]]
 
 
 def _rolling_online_only_min_uptime(data: dict) -> None:
@@ -934,20 +924,14 @@ def _rolling_online_only_min_uptime(data: dict) -> None:
     _rolling_online_only(data)
     for r in data["parameter_values"]:
         if r[1] == "peaker" and r[2] in ("min_uptime", "min_downtime"):
-            r[3] = [base64.b64encode(json.dumps(2.0).encode()).decode(), "float"]
+            r[3] = b64(2.0, "float")
         if r[1] == "elec" and r[2] == "inflow":
             demand = {"index_type": "str", "data": [["t0001", -50.0], ["t0002", -100.0], ["t0003", -100.0]]}
-            r[3] = [base64.b64encode(json.dumps(demand).encode()).decode(), "map"]
+            r[3] = b64(demand, "map")
 
 
 def _flowgroup_path(invest_method: str):
-    import importlib.util
-    name = "_lp_snapshot_for_realization"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, FLEXTOOL_ROOT / "tools" / "lp_snapshot.py")
-        sys.modules[name] = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sys.modules[name])
-    lps = sys.modules[name]
+    lps = lp_snapshot()
     base = ["init", "base", "stoch", "ws", "na_window", "divest"] + (
         ["invest_none"] if invest_method == "none" else [])
     data = lps._overlay(json.loads(HEDGE.read_text(encoding="utf-8")), name="flowgroup_path", base=base,
@@ -955,7 +939,6 @@ def _flowgroup_path(invest_method: str):
                                   ["flowGroup__unit__node", ["base_flow", "base", "elec"]]],
                         values=[["flowGroup", "base_flow", "min_cumulative_flow", 1.0]])
     return data
-
 
 
 def _w3(solve: str) -> str:
@@ -972,21 +955,21 @@ def _w3(solve: str) -> str:
     ("hedge", "rolling_hedge_period_carry", _rolling_hedge_with_period_carry, "hedge_storage", "stoch_2p_hedge"),
     ("stochastics", "forecasts_only_rolling", lambda d: _all_forecasts(d, "1week_rolling"), "1_week_rolling_wind",
      "1week_rolling"),
-    ("stochastics", "forecasts_only_co2", _forecasts_only_without_storage(_CO2_PERIOD_CAP), "1_week_rolling_wind",
+    ("stochastics", "forecasts_only_co2", _forecasts_only_without_storage(_CO2_ANNUAL_CAP), "1_week_rolling_wind",
      "1week_rolling"),
     ("stochastics", "forecasts_only_ladder", _forecasts_only_without_storage(_ANNUAL_LADDER),
      "1_week_rolling_wind", "1week_rolling"),
     ("t0", "rolling_online_only", _rolling_online_only, "stoch_t0_commit", "stoch_rd"),
     ("t0", "rolling_online_only_min_uptime", _rolling_online_only_min_uptime, "stoch_t0_commit", "stoch_rd"),
 ], ids=["lookahead_fan_storage", "lookahead_fan_online", "lookahead_fan_period_carry", "committed_storage",
-        "committed_co2_period_cap", "committed_annual_ladder", "committed_online", "committed_min_uptime"])
+        "committed_co2_annual_cap", "committed_annual_ladder", "committed_online", "committed_min_uptime"])
 def test_rolling_forecasts_only_within_solve_stops(tmp_path_factory, fixture, name, mutate, scenario,
                                                    solve) -> None:
     """W3 (design rev 7.1 §2.6, §8.2 T-w4): since 4.7.0 a rolling stochastic ``within_solve`` solve realizes each
     jump on its ``realized: yes`` branch, so a forecasts-only fan stops the run before any roll, whether the fan is
     only in a roll's look-ahead (``hedge_storage`` rolling, fan at t0004) or each roll commits its jump inside it
     (``1_week_rolling_wind`` with every branch a forecast; ``stoch_t0_commit`` rolling, horizon 2 / jump 1) and
-    whatever the committed families (storage, CO2 period cap, annual ladder, units online).  Before,
+    whatever the committed families (storage, annual CO2 cap, annual ladder, units online).  Before,
     these ran a roll-start fan (and the committed-window checks stopped the ones that left a carry undecided)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
     tmp = tmp_path_factory.mktemp(f"w3_{name}")

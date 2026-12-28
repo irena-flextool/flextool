@@ -9,40 +9,25 @@ discharge into ``elec``.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 from tests.model.test_round_trip_storage import _capacity, _flows, _obj
 
 REPO = Path(__file__).resolve().parents[2]
 
 
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture patches), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _build(tmp_path_factory, fixture: str) -> Path:
     """The fixture's DB as the corpus builds it (tests.json + its patch, migrated)."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = lps.PATCHES[fixture](json.loads((REPO / lps._T).read_text(encoding="utf-8")))
     work = tmp_path_factory.mktemp(fixture)
-    (work / "fixture.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "fixture.json", work / "fixture.sqlite")
-    migrate_database(url)
+    new_db(work / "fixture.sqlite", data)
     return work / "fixture.sqlite"
 
 
@@ -62,7 +47,7 @@ def _run(tmp_path_factory, fixture: str):
 
 
 def test_the_storage_fixtures_are_in_the_corpus() -> None:
-    names = {f.name for f in _lp_snapshot().FIXTURES}
+    names = {f.name for f in lp_snapshot().FIXTURES}
     assert {"st_round_trip_invest", "st_round_trip_exclusive_tv", "st_round_trip_kg_avail",
             "st_flatten_battery"} <= names
 

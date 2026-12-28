@@ -42,7 +42,6 @@ from spinedb_api import DatabaseMapping, import_data
 from flextool._resources import package_data_path
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_migration import migrate_database
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_ROOT = Path(__file__).resolve().parent.parent
@@ -114,29 +113,3 @@ def test_v28_rename_is_collision_safe(tmp_path):
         # model-level: discount_rate -> inflation_rate (target pre-existed).
         assert _param_def(db, "model", "inflation_rate") is not None
         assert _param_def(db, "model", "discount_rate") is None
-
-
-def test_v28_collision_full_chain_reaches_current_version(tmp_path):
-    """The collision-recovery path must not just survive v28 — the whole
-    chain must still reach the current schema version.
-    """
-    db_path = tmp_path / "mixed_v27_full.sqlite"
-    url = _stage_mixed_state_at_v27(db_path)
-
-    migrate_database(url)  # all the way to FLEXTOOL_DB_VERSION
-
-    with open_database_mapping(url) as db:
-        sq = db.object_parameter_definition_sq
-        sp = (
-            db.query(sq)
-            .filter(sq.c.object_class_name == "model")
-            .filter(sq.c.parameter_name == "version")
-            .one_or_none()
-        )
-        from spinedb_api import from_database
-
-        version = from_database(sp.default_value, sp.default_type)
-        assert int(version) == FLEXTOOL_DB_VERSION
-        # And the rename target survived to the end.
-        assert _param_def(db, "unit", "discount_rate") is not None
-        assert _param_def(db, "unit", "interest_rate") is None

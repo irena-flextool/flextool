@@ -41,11 +41,6 @@ OBJECTIVE = {
 _STEPS: dict[str, object] = {}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 @pytest.fixture(scope="module", autouse=True)
 def _free_steps():
     yield

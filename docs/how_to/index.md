@@ -1,7 +1,10 @@
 # How-to recipes
 
 How-to section contains examples on how to include common energy system components in your model. The examples assume that you have sufficient understanding of FlexTool basics (e.g. by doing the tutorial).
-Each example will either include an example database file that is located in the `how to example databases` folder (in the FlexTool folder) or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database in Spine Toolbox by selecting the *Input data* data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the *Data Store Properties* dock. Navigate to the `how to example databases` folder and choose the appropriate database.
+Each example will either include an example database file that is located in the `how to example databases` folder (in the FlexTool folder) or the example is included in the examples.sqlite as a scenario. FlexTool makes both at its first start in a folder.
+
+- **In the FlexTool GUI**, add the database to a project with **Add…**: `examples.sqlite` and `time_settings_only.sqlite` are under **Copy from FlexTool template**; for a database of `how to example databases`, use **Copy existing FlexTool input file to the project** and open that folder in the file chooser. Double-click the new input source to open it in the database editor, and run its scenarios from **Available scenarios**. See [FlexTool GUI](../flextool_gui_interface.md#copy-an-input-file-into-the-project).
+- **In Spine Toolbox**, select the *Input data* data store in the workflow and change the database by clicking the folder icon next to the current database file path in the *Data Store Properties* dock. Navigate to the `how to example databases` folder and choose the appropriate database.
 
 ## [Basics: time, VRE, network and demand](basics.md)
 

@@ -14,7 +14,8 @@ from flextool.update_flextool.shipped_schema import shipped_schema
 
 #: Table entries whose description has no shape sentence: the ladder ("a map tier → {price, quantity}, or period →
 #: tier → {price, quantity}") and the part-load curve ("load → efficiency, or period → load → efficiency").
-WITHOUT_SHAPE_SENTENCE = {("commodity", "price_ladder_annual"), ("unit", "piecewise_linear_efficiency")}
+WITHOUT_SHAPE_SENTENCE = {("commodity", "price_ladder_annual"), ("commodity", "price_ladder_cumulative"),
+                          ("unit", "piecewise_linear_efficiency")}
 
 
 def _from_descriptions() -> dict[tuple[str, str], bool]:

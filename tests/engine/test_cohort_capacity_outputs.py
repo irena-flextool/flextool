@@ -24,19 +24,13 @@ import pandas as pd
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, b64
 from tests.engine.test_chain_costs import (
-    ENTITIES,
-    PERIODS,
-    STOCH_RD_CHAIN,
-    STOCH_RD_JSON,
-    STOCH_RD_VALUES,
-    _no_battery_invest,
-    _period_map,
-    _solve,
-    _solves,
+    PERIODS, STOCH_RD_CHAIN, STOCH_RD_JSON, STOCH_RD_VALUES, _no_battery_invest, _solve, _solves,
     _write_csv,
 )
+from tests.engine.test_construction_lead_time_limits import ENTITIES
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
 YEARS = {"p2020": 0.0, "p2025": 5.0, "p2030": 10.0, "p2035": 15.0}
@@ -132,7 +126,7 @@ CASES = {
     "extension_chain": (_plant("reinvest_choice", invest_method="not_allowed",
                                life_extension_cost=b64(100.0, "float"), life_extension_years=b64(10.0, "float")),
                         _no_battery_invest(CHAIN), None, None, PLANT, {}),
-    "existing_map": (_plant("reinvest_choice", existing=_period_map(EXISTING_MAP)), _no_battery_invest(SINGLE),
+    "existing_map": (_plant("reinvest_choice", existing=b64_map(EXISTING_MAP)), _no_battery_invest(SINGLE),
                      None, None, PLANT, {"p2025": 100.0}),
     # A stochastic solve and its realization solve (the cohort tables report the realized periods, as the
     # capacity tables).

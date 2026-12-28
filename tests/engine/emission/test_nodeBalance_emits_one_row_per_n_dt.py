@@ -29,7 +29,6 @@ SCENARIO = "coal"
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_nodeBalance_emits_one_row_per_n_dt(scenario_run) -> None:
     pb, data = build(scenario_run(SCENARIO))
 

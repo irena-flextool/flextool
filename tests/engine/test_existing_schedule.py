@@ -47,7 +47,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, b64_auto, unitsize, utf8
+from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, unitsize, utf8
 from tests.engine.test_end_of_life_method import CHAIN, PERIODS, SOLVE, _map, capacity, model_solves, solve_values
 
 pytestmark = pytest.mark.solver
@@ -56,12 +56,6 @@ SCHEDULE = {"p2020": 500.0, "p2025": 300.0, "p2030": 200.0}
 SCHEMA_JSON = Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "spinedb_schema.json"
 
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
 
 
 def _life(method: str | None = "reinvest_choice", *, entity: str = PLANT, cls: str = "unit",
@@ -121,7 +115,8 @@ def test_schedule_under_reinvest_automatic_has_no_replacement(tmp_path_factory) 
     step = _step(tmp_path_factory, "sched_b", _existing(SCHEDULE) + _life("reinvest_automatic")
                  + [["unit", PLANT, "invest_cost", b64(400.0, "float")]])
     assert capacity(step) == SCHEDULE
-    assert _plant_rows(step.flex_data.ed_existing_replacement) == {}
+    lines = step.flex_data.edl_existing_replacement_lines
+    assert lines is None or lines.filter(pl.col("e").cast(pl.Utf8) == PLANT).height == 0
     run_cohorts = step.flex_data_provider.get(RUN_EXISTING_COHORT_KEY)
     generations = run_cohorts.filter((pl.col("kind") == KIND_GENERATION) & (pl.col("e").cast(pl.Utf8) == PLANT))
     assert generations.height == 0
@@ -197,7 +192,7 @@ def test_storage_schedule_follows_the_count(tmp_path_factory, coded_log) -> None
     entities = [["storage", "S", None], ["storage__node", ["S", "west"], None]]
     raw = {"storage_method": "round_trip_combined_limit", "efficiency": 0.81, "unit_size_energy": 10.0,
            "unit_size_flow": 5.0, "number_of_existing_storages": _map({"p2020": 2.0, "p2025": 1.0, "p2030": 1.0})}
-    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+    values = [["storage", "S", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items()]
     step = _step(tmp_path_factory, "sched_k", values + _life(entity="S", cls="storage"), entities=entities)
     printed = coded_log()
     assert capacity(step, "S|state") == {"p2020": 20.0, "p2025": 10.0, "p2030": 10.0}
@@ -234,7 +229,7 @@ def test_life_extension_of_a_storage_schedule_names_the_storage(tmp_path_factory
     raw = {"storage_method": "round_trip_combined_limit", "efficiency": 0.81, "unit_size_energy": 10.0,
            "unit_size_flow": 5.0, "number_of_existing_storages": _map({"p2020": 2.0, "p2025": 1.0, "p2030": 1.0}),
            **EXTENSION}
-    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+    values = [["storage", "S", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items()]
     step = _step(tmp_path_factory, "sched_l_storage", values + _life(entity="S", cls="storage"), entities=entities,
                  invest=PERIODS)
     printed = coded_log()

@@ -22,8 +22,9 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._timeline import TimelineConfig, get_active_time, make_step_jump
-from tests.engine._lp_rows import coef, row_terms
-from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
+from tests.db_utils import b64_map
+from tests.engine._lp_rows import assert_same_lp, coef, row_terms
+from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -32,27 +33,26 @@ STEP_2H_5W = [["solve", "y2020_5week", "new_stepduration", b64(2.0, "float")]]
 MIDHORIZON = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json"
 
 
-def _pmap(values: dict, index_name: str = "period") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 TWO_PERIODS_ENTS = [["timeset", "ta", None], ["timeset", "tb", None]]
 TWO_PERIODS_2H = [
     ["timeset", "ta", "timeline", b64("y2020", "str")],
     ["timeset", "tb", "timeline", b64("y2020", "str")],
-    ["timeset", "ta", "timeset_duration", _pmap({"t0001": 24.0}, "time")],
-    ["timeset", "tb", "timeset_duration", _pmap({"t0025": 24.0}, "time")],
-    ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "ta", "p2025": "tb"})],
+    ["timeset", "ta", "timeset_duration", b64_map({"t0001": 24.0}, "time")],
+    ["timeset", "tb", "timeset_duration", b64_map({"t0025": 24.0}, "time")],
+    ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "ta", "p2025": "tb"})],
     ["solve", "y2020_2day_dispatch", "realized_periods",
      b64({"value_type": "str", "data": ["p2020", "p2025"]}, "array")],
     ["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")],
 ]
 
 
+_RUNS = RunCache()
+
+
 def _run(tmp_path_factory, alt, values, chain, entities=None, fixture_json=None) -> dict:
+    """The steps of the model, solved once for the tests that ask for the same one."""
     kw = {} if fixture_json is None else {"fixture_json": fixture_json}
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=list(chain), entities=entities, **kw)
-    return run(tmp_path_factory, url, scen)
+    return _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=list(chain), entities=entities, **kw)[0]
 
 
 def _last(steps: dict):
@@ -279,7 +279,7 @@ def test_rolling_over_sampled_blocks_is_an_error(tmp_path_factory) -> None:
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     vals = [
-        ["solve", "dispatch_fullYear_roll", "period_timeset", _pmap({"p2020": "5weeks"})],
+        ["solve", "dispatch_fullYear_roll", "period_timeset", b64_map({"p2020": "5weeks"})],
         ["solve", "dispatch_fullYear_roll", "realized_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(8.0, "float")],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(4.0, "float")],
@@ -333,7 +333,7 @@ def test_scale_in_proportion_equals_unaggregated(tmp_path_factory) -> None:
     (both normalise over the whole timeline).  Before: the aggregated solve summed the inflow over the block
     hours only, against the aggregated timeline's (block-only) duration."""
     vals = [["node", "west", "inflow_method", b64("scale_in_proportion", "str")],
-            ["node", "west", "annual_flow", _pmap({"p2020": 5.0e6, "p2025": 5.0e6})]]
+            ["node", "west", "annual_flow", b64_map({"p2020": 5.0e6, "p2025": 5.0e6})]]
     mult = {}
     for alt, extra in (("sip_1h", []), ("sip_2h", STEP_2H_5W)):
         step = _last(_run(tmp_path_factory, alt, vals + extra, BATTERY + ["5weeks"]))
@@ -356,9 +356,9 @@ def test_rp_blocks_with_step(tmp_path_factory) -> None:
     rpw = {"type": "map", "index_type": "str", "index_name": "base_period", "rank": 1,
            "data": [["t0001", rep(1.0)], ["t0025", rep(0.5)], ["t0049", rep(0.0)]]}
     vals = [["timeset", "rpg", "timeline", b64("y2020", "str")],
-            ["timeset", "rpg", "timeset_duration", _pmap({"t0001": 24.0, "t0049": 24.0}, "time")],
+            ["timeset", "rpg", "timeset_duration", b64_map({"t0001": 24.0, "t0049": 24.0}, "time")],
             ["timeset", "rpg", "representative_period_weights", b64(rpw, "map")],
-            ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "rpg"})],
+            ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "rpg"})],
             ["storage", "battery", "storage_binding_method", b64("bind_within_period_blended_weights", "str")],
             ["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")]]
     step = _last(_run(tmp_path_factory, "agg_rp", vals, BATTERY + ["coal"], entities=[["timeset", "rpg", None]]))
@@ -624,23 +624,16 @@ def _timeline(base: float) -> list:
 
 
 def _assert_same_lp(steps_a: list, steps_b: list) -> None:
-    """Every sub-solve's LP is the same: rows, columns, coefficients, bounds and costs (the same floats)."""
+    """Every sub-solve has the same LP (the same floats)."""
     assert len(steps_a) == len(steps_b) > 0
     for a, b in zip(steps_a, steps_b):
-        ma, mb = build(a.flex_data).canonicalise(), build(b.flex_data).canonicalise()
-        assert list(ma.row_names) == list(mb.row_names), a.solve_name
-        assert list(ma.col_names) == list(mb.col_names), a.solve_name
-        assert list(ma.col_ptr) == list(mb.col_ptr) and list(ma.row_idx) == list(mb.row_idx), a.solve_name
-        assert list(ma.val) == list(mb.val), a.solve_name
-        assert list(ma.row_lb) == list(mb.row_lb) and list(ma.row_ub) == list(mb.row_ub), a.solve_name
-        assert list(ma.col_lb) == list(mb.col_lb) and list(ma.col_ub) == list(mb.col_ub), a.solve_name
-        assert list(ma.col_obj) == list(mb.col_obj), a.solve_name
+        assert_same_lp(a, b)
 
 
-def _inflow_dt(step) -> list[tuple[str, float]]:
+def _inflow_dt(step, node: str = "west") -> list[tuple[str, float]]:
     fd = step.flex_data
     dt = set(_dt(fd))
-    rows = utf8(fd.p_inflow.frame).filter(pl.col("n") == "west").select("d", "t", "value").rows()
+    rows = utf8(fd.p_inflow.frame).filter(pl.col("n") == node).select("d", "t", "value").rows()
     return sorted((t, v) for d, t, v in rows if (d, t) in dt)
 
 
@@ -672,52 +665,50 @@ def test_coarse_solve_equals_native_twin(tmp_path_factory, base) -> None:
     assert sum(infl[:48]) == -29103.0
 
 
-def test_constant_inflow_counts_per_base_step(tmp_path_factory) -> None:
-    """Constant west inflow −500 (MWh per step) on 2 h steps with new_stepduration 4: every new step gets −1000 and
-    the 2day total equals the total without new_stepduration (−500 × 48).  Before: −2000 per step (×4 h)."""
-    const = [_timeline(2.0), ["node", "west", "inflow", b64(-500.0, "float")]]
-    coarse = _inflow_dt(_last(_run(tmp_path_factory, "bsl_const_4", const + [
-        ["solve", "y2020_2day_dispatch", "new_stepduration", b64(4.0, "float")]], BATTERY)))
-    fine = _inflow_dt(_last(_run(tmp_path_factory, "bsl_const_2", const, BATTERY)))
+@pytest.fixture(scope="module")
+def constant_inflow(tmp_path_factory) -> dict:
+    """The 2day solve (48 steps) on a timeline of 72 steps of 2 h, as it is (*fine*) and with new_stepduration 4 (*coarse*),
+    with three nodes of a constant inflow −500 (MWh per step): west without scaling, ``annual`` scaled to annual_flow 1e6,
+    ``share`` scaled in proportion to annual_flow 5e6."""
+    entities, values = [], [_timeline(2.0), ["node", "west", "inflow", b64(-500.0, "float")]]
+    for node, method, flow in (("annual", "scale_to_annual_flow", 1.0e6), ("share", "scale_in_proportion", 5.0e6)):
+        entities.append(["node", node, None])
+        values += [["node", node, "node_type", b64("balance", "str")], ["node", node, "penalty_up", b64(900.0, "float")],
+                   ["node", node, "inflow", b64(-500.0, "float")], ["node", node, "inflow_method", b64(method, "str")],
+                   ["node", node, "annual_flow", b64(flow, "float")]]
+    coarse = [["solve", "y2020_2day_dispatch", "new_stepduration", b64(4.0, "float")]]
+    return {kind: _last(_run(tmp_path_factory, f"bsl_const_{kind}", values + extra, BATTERY, entities=entities))
+            for kind, extra in (("fine", []), ("coarse", coarse))}
+
+
+def test_constant_inflow_counts_per_base_step(constant_inflow) -> None:
+    """With new_stepduration every new step gets −1000 and the 2day total equals the total without it (−500 × 48).
+    Before: −2000 per step (×4 h)."""
+    coarse, fine = (_inflow_dt(constant_inflow[kind]) for kind in ("coarse", "fine"))
     assert len(coarse) == 24 and {v for _t, v in coarse} == {-1000.0}
     assert len(fine) == 48
     assert sum(v for _t, v in coarse) == sum(v for _t, v in fine) == -500.0 * 48
 
 
-def test_scale_to_annual_flow_constant_on_coarse_steps(tmp_path_factory) -> None:
-    """fullYear (72 steps of 2 h = 144 h) with a constant west inflow −500 scaled to annual_flow 1e6: the scaled
-    inflow sums to −1e6 × 144/8760 with and without new_stepduration 4 (the full-timeline denominator counts the
-    constant once per base step, like the coarse inflow)."""
-    vals = [_timeline(2.0), ["node", "west", "inflow", b64(-500.0, "float")],
-            ["node", "west", "inflow_method", b64("scale_to_annual_flow", "str")],
-            ["node", "west", "annual_flow", b64(1.0e6, "float")]]
-    chain = ["init", "west", "wind", "fullYear"]
-    coarse = _inflow_dt(_last(_run(tmp_path_factory, "bsl_ftf_4", vals + [
-        ["solve", "y2020_fullYear_dispatch", "new_stepduration", b64(4.0, "float")]], chain)))
-    fine = _inflow_dt(_last(_run(tmp_path_factory, "bsl_ftf_2", vals, chain)))
-    assert len(coarse) == 36 and len(fine) == 72
-    expected = -1.0e6 * 144.0 / 8760.0
-    assert sum(v for _t, v in coarse) == pytest.approx(expected, rel=1e-9)
-    assert sum(v for _t, v in fine) == pytest.approx(expected, rel=1e-9)
+@pytest.mark.parametrize("kind, steps", [("fine", 48), ("coarse", 24)])
+def test_scale_to_annual_flow_constant_on_coarse_steps(constant_inflow, kind, steps) -> None:
+    """The 48 steps are 96 h, so the inflow scaled to annual_flow 1e6 sums to −1e6 × 96/8760 with and without
+    new_stepduration 4 (the full-timeline denominator counts the constant once per base step, like the coarse inflow)."""
+    rows = _inflow_dt(constant_inflow[kind], "annual")
+    assert len(rows) == steps
+    assert sum(v for _t, v in rows) == pytest.approx(-1.0e6 * 96.0 / 8760.0, rel=1e-9)
 
 
-def test_constant_inflow_in_proportion_on_coarse_steps(tmp_path_factory) -> None:
-    """Constant west inflow −500 scaled with scale_in_proportion to annual_flow 5e6 on the 2day solve: the
-    multiplier divides by the inflow of the whole 72-step timeline, −500 × 72 = −36 000 over 72/8760 years, so it
-    is 5e6 × (72/8760) / 36 000 = 1.141552511 with and without new_stepduration 2, and the 48 steps sum to
-    −1.141552511 × 500 × 48 = −27 397.26 in both.  Before: with new_stepduration the original steps combined into
-    a new step counted the constant again (Σ −54 000, multiplier 0.7610)."""
-    vals = [["node", "west", "inflow", b64(-500.0, "float")],
-            ["node", "west", "inflow_method", b64("scale_in_proportion", "str")],
-            ["node", "west", "annual_flow", b64(5.0e6, "float")]]
-    expected_mult = 5.0e6 * (72.0 / 8760.0) / 36000.0
-    for alt, extra, n_steps in (("cip_1h", [], 48),
-                                ("cip_2h", [["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")]],
-                                 24)):
-        step = _last(_run(tmp_path_factory, alt, vals + extra, BATTERY))
-        df = utf8(step.flex_data_provider.get("solve_data/period_flow_proportional_multiplier"))
-        mult = {r[0]: float(r[-1]) for r in df.rows()}
-        assert mult["west"] == pytest.approx(expected_mult, rel=1e-12), alt
-        rows = _inflow_dt(step)
-        assert len(rows) == n_steps
-        assert sum(v for _t, v in rows) == pytest.approx(-expected_mult * 500.0 * 48, rel=1e-9), alt
+@pytest.mark.parametrize("kind, steps", [("fine", 48), ("coarse", 24)])
+def test_constant_inflow_in_proportion_on_coarse_steps(constant_inflow, kind, steps) -> None:
+    """Scaled with scale_in_proportion to annual_flow 5e6: the multiplier divides by the inflow of the whole 72-step
+    timeline, −500 × 72 = −36 000 over 144/8760 years, so it is 5e6 × (144/8760) / 36 000 = 2.283105023 with and without
+    new_stepduration 4, and the 48 steps sum to −2.283105023 × 500 × 48 = −54 794.52 in both.  Before: with
+    new_stepduration the original steps combined into a new step counted the constant again."""
+    mult = {r[0]: float(r[-1]) for r in utf8(constant_inflow[kind].flex_data_provider.get(
+        "solve_data/period_flow_proportional_multiplier")).rows()}
+    expected = 5.0e6 * (144.0 / 8760.0) / 36000.0
+    assert mult["share"] == pytest.approx(expected, rel=1e-12)
+    rows = _inflow_dt(constant_inflow[kind], "share")
+    assert len(rows) == steps
+    assert sum(v for _t, v in rows) == pytest.approx(-expected * 500.0 * 48, rel=1e-9)

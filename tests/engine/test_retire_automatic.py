@@ -27,6 +27,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
@@ -35,12 +36,6 @@ R = 0.05
 V = 1.0 / 1.05
 C, S = 400_000.0, 200_000.0
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
 
 
 def ann(r: float, n: float) -> float:
@@ -114,9 +109,8 @@ def test_carried_chain_is_retired_against_the_later_solves_horizon(tmp_path_fact
     the replacement's [10, 15), as one solve ending at 15 would::
 
         coefficient = A·S[0, 5) + v^5·(B(5) − S) − a_b·S[0, 15)"""
-    from tests.engine.test_chain_costs import _period_map
     from tests.engine.test_user_constraint_capacity_terms import CHAIN
-    only_p2020 = _period_map({"p2020": 100.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
+    only_p2020 = b64_map({"p2020": 100.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
     values = [v for v in VALUES if v[2] != "invest_method"] + [
         ["unit", PLANT, "invest_method", b64("invest_retire_period", "str")],
         ["unit", PLANT, "invest_max_period", only_p2020], ["unit", PLANT, "invest_min_period", only_p2020],
@@ -146,20 +140,19 @@ def test_shared_chain_retired_in_every_branch_pays_its_first_plant_once(tmp_path
     the probability-weighted retirements and the investment add up to the first plant alone, C − S·D(1) = 1000 −
     500 / 1.05 = 523.81, the same as the reinvest_choice twin whose plant simply ends there (it has no retirement
     option in p2040: its cohort is out of service)."""
-    from tests.engine.test_chain_costs import _period_map
     from tests.engine.test_retire_built_cohorts import HEDGE_JSON
-    invest = _period_map({"p2035": 50.0, "p2040": 0.0})
+    invest = b64_map({"p2035": 50.0, "p2040": 0.0})
     values = [["model", "flextool", "social_discount_rate", b64(0.05, "float")],
               ["model", "flextool", "discount_offset_investment", b64(1.0, "float")],
               ["unit", "base", "invest_method", b64("invest_retire_period", "str")],
               ["unit", "base", "lifetime_method", b64(method, "str")],
               ["unit", "base", "lifetime_technical", b64(1.0, "float")],
-              ["unit", "base", "invest_cost", _period_map({"p2035": 1.0, "p2040": 3.0})],
+              ["unit", "base", "invest_cost", b64_map({"p2035": 1.0, "p2040": 3.0})],
               ["unit", "base", "discount_rate", b64(0.05, "float")],
               ["unit", "base", "net_salvage_value", b64(0.5, "float")],
               ["unit", "base", "invest_min_period", invest], ["unit", "base", "invest_max_period", invest],
-              ["unit", "base", "retire_min_period", _period_map({"p2035": 0.0, "p2040": 0.0})],
-              ["unit", "base", "retire_max_period", _period_map({"p2035": 50.0, "p2040": 50.0})]]
+              ["unit", "base", "retire_min_period", b64_map({"p2035": 0.0, "p2040": 0.0})],
+              ["unit", "base", "retire_max_period", b64_map({"p2035": 50.0, "p2040": 50.0})]]
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"ra_fan_{method}", values=values,
                             base_chain=["init", "base", "stoch", "rp"], fixture_json=HEDGE_JSON)
     fd = [s for name, s in steps.items() if "realized" not in name][-1].flex_data

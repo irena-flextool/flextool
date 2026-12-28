@@ -200,25 +200,6 @@ _SCRIPTS = {
 # writes next to the MPS as the record of what was passed (nothing reads it back).
 
 
-def _parse_native_opt_file(path: Path) -> dict[str, str]:
-    """Parse a native solver ``.opt`` file into a name → value dict.
-
-    Format (shared across all four commercial baselines):
-
-    * ``#`` introduces a comment line; blank lines are ignored.
-    * Every other line is split on the *first* whitespace run into a
-      ``(name, value)`` pair.  The name may contain a single internal
-      space when needed (CPLEX uses dotted-or-spaced names like
-      ``mip tolerances mipgap``) — the parser uses :func:`str.rsplit`
-      with ``maxsplit=1`` so the **last** whitespace-separated token is
-      the value and everything before is the name.
-
-    Returns an empty dict when the file is missing or unreadable.
-    """
-    text = _read_native_opt_text(path)
-    return {} if text is None else _parse_native_opt_text(text)
-
-
 def _read_native_opt_text(path: Path) -> str | None:
     """The text of a native ``.opt`` file, read as UTF-8 without a leading BOM (as the run's solver_config
     folders are read); ``None`` when it is missing, unreadable or not UTF-8 text (with a warning)."""
@@ -234,7 +215,10 @@ def _read_native_opt_text(path: Path) -> str | None:
 
 
 def _parse_native_opt_text(text: str) -> dict[str, str]:
-    """The ``name value`` lines of a native ``.opt`` text (rules of :func:`_parse_native_opt_file`)."""
+    """The options of a native solver ``.opt`` *text*, name -> value (the format is the same for all four solvers).
+
+    ``#`` starts a comment line and blank lines are ignored.  In every other line the last word is the value and
+    what stands before it the name, which may have spaces (CPLEX: ``mip tolerances mipgap``)."""
     return {name: value for _, name, value in _native_opt_lines(text)}
 
 

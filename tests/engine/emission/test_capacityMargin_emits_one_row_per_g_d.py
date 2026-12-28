@@ -22,7 +22,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_capacityMargin_emits_one_row_per_g_d(scenario_run)-> None:
     pb, data = build(scenario_run("capacity_margin"))
 

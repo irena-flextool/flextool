@@ -77,6 +77,16 @@ SOLVE_DATA_ROLL_PERIOD_WHOLE = "solve_data/roll_period_whole"
 # length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Header-only for a
 # sub-solve without such a period (written for every sub-solve, the level Provider is shared).
 SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
+# (solve, period) the periods that each complete solve of the run holds, in the order of the solve, look-ahead included
+# (_realized_overlap.run_solve_periods; read by _total_periods).  Written for every sub-solve.
+SOLVE_DATA_RUN_SOLVE_PERIODS = "solve_data/run_solve_periods"
+# (period, run, before, window, length, left, planned, realizes, again) the hours of every period of the run in this sub-solve
+# (_period_reach.PeriodHours, from _realized_overlap.period_hours).  Written for every sub-solve; header-only in a run
+# without a limit that reads it (a commodity bought on a cumulative price ladder).
+SOLVE_DATA_PERIOD_HOURS = "solve_data/period_hours"
+# (period, step) the steps of this sub-solve that neither it nor another roll of its solve realizes
+# (_realized_overlap.look_ahead_steps); written as period_hours is.
+SOLVE_DATA_LOOK_AHEAD_STEPS = "solve_data/look_ahead_steps"
 # (period, step, hour, duration, calendar, piece_start, piece_end) where each step of the sub-solve lies in time, the
 # base of the time windows (solve._run_model._step_clock; read by model/_windows.py).  Written for every sub-solve.
 SOLVE_DATA_STEP_CLOCK = "solve_data/step_clock"
@@ -106,9 +116,11 @@ SOLVE_DATA_STORAGE_ROLL_END = "solve_data/storage_roll_end"
 # the fix_quantity / fix_usage rows (FlexData dtt_timeline_matching) and by the fix_price reference-price derive.
 SOLVE_DATA_TIMELINE_MATCHING_MAP = "solve_data/timeline_matching_map"
 SOLVE_DATA_CO2_CUM_REALIZED_TONNES = "solve_data/co2_cum_realized_tonnes"
-# (group, period, value) the CO2 limit (tonnes) of each roll from the upper solve's plan (co2_max_nested_method
-# cap_from_upper_level; _run_model._nested_co2): a period row per capped (group, period), a null period for the
-# co2_max_total row (represented tonnes).  Header-only when none.
+# (group, period, value, total, realized, above, rounding) the CO2 limit (tonnes) of each roll from the upper solve's plan
+# (co2_max_nested_method cap_from_upper_level; _run_model._nested_co2): a row per capped (group, period) of co2_max_annual, and
+# with total true a row per co2_max_cumulative (represented tonnes), period the one at whose end the total stands, realized the
+# limit of what the solve realizes itself (at least what is left of the cap); above: the part of the plan above the cap, in
+# the unit of the cap's fee ladder; rounding: what the solver's tolerance leaves open in the plan.  Header-only when none.
 SOLVE_DATA_CO2_PLAN_QUOTA = "solve_data/co2_plan_quota"
 SOLVE_DATA_LADDER_CUM_SIM_HOURS = "solve_data/ladder_cum_sim_hours"
 SOLVE_DATA_LADDER_CUM_REALIZED_MWH = "solve_data/ladder_cum_realized_mwh"
@@ -185,6 +197,10 @@ HANDOFF_ROLL_END_FLOW = "handoff/roll_end_flow"
 HANDOFF_ROLL_END_STEP = "handoff/roll_end_step"
 HANDOFF_ONLINE_HISTORY = "handoff/online_history"
 HANDOFF_CUMULATIVE_CO2 = "handoff/cumulative_co2"
+# The part of its represented tonnes that the earlier rolls of the reading solve instance realized (co2_max_cumulative).
+HANDOFF_OWN_CO2 = "handoff/own_co2"
+# What the solvers' tolerance leaves open in the realized tonnes (the rows of the CO2 caps count it as nothing).
+HANDOFF_CO2_ROUNDING = "handoff/co2_rounding"
 HANDOFF_CUMULATIVE_COMMODITY = "handoff/cumulative_commodity"
 HANDOFF_CUM_SIM_HOURS = "handoff/cum_sim_hours"
 # The realized net flow and hours of each flow group with a cumulative flow limit (max/min_cumulative_flow carry).

@@ -29,6 +29,8 @@ from flextool.run_record import read_status_file, write_status_atomic
 
 from tests.assistant.conftest import fail_with, make_project, record_run, succeed, fixture_count, write_parquet
 
+pytestmark = pytest.mark.usefixtures("nothing_loaded")      # each test checks what a first read does
+
 
 def _call(ctx, tool: str, **args) -> dict:
     out = call_tool(ctx, tool, args)
@@ -467,7 +469,7 @@ def _build_comparison(project: Path) -> None:
     config = project.parent / "plots.yaml"
     config.write_text("plots: {}\n", encoding="utf-8")
     parquet = str(project / "output_parquet")
-    with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes"):
+    with patch("flextool.scenario_comparison.orchestrator.write_plot_files"):
         run(db_url=None, parquet_subdir="", plot_dir=str(project.parent / "plots"), output_config_path=str(config),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
             dispatch_plots=False, scenario_folders={"base_1": parquet, "high_1": parquet},
@@ -551,7 +553,7 @@ def test_the_comparison_orchestrator_records_its_runs(tmp_path: Path, tests_db: 
     config = tmp_path / "plots.yaml"
     config.write_text("plots: {}\n", encoding="utf-8")
     comparison = project / "output_parquet_comparison"
-    with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes"):
+    with patch("flextool.scenario_comparison.orchestrator.write_plot_files"):
         run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(config),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
             dispatch_plots=False,
@@ -660,7 +662,7 @@ def test_the_db_mode_comparison_takes_a_before_snapshot(tmp_path: Path, tests_db
     # The database is never opened: both names of the reader give the folders.
     monkeypatch.setattr(db_reader, "read_scenario_folders", lambda url: dict(folders))
     monkeypatch.setattr(orchestrator, "read_scenario_folders", lambda url: dict(folders), raising=False)
-    with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes"):
+    with patch("flextool.scenario_comparison.orchestrator.write_plot_files"):
         orchestrator.run(
             db_url="sqlite:///unused", parquet_subdir="output_parquet", plot_dir=str(tmp_path / "plots"),
             output_config_path=str(config), active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False,

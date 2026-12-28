@@ -18,10 +18,15 @@ from spinedb_api import to_database
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import runner
 from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
+from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
 
 from tests.update_flextool.test_v83_schema_batch import (
     _assert_second_open_commits_nothing, _copy, _definition, _migrate, _path, _raw, _shipped_texts, _values)
 from flextool.update_flextool.db_handle import open_database_mapping
+
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
 
 NEW_CO2_METHOD = ("[choice] Choice of the CO2 method: none, price, period, total, price_period, price_total, "
                   "period_total, price_period_total")
@@ -35,9 +40,11 @@ OLD_UNIT_SIZE = NEW_UNIT_SIZE.replace("Integer startups (startup_method integer 
 
 def _at_current(key: tuple[str, str], text: str) -> str:
     """The text a database holds at the current version when step 83 wrote ``text``: step 87's layout of it, where
-    its table lays out exactly that text, else ``text``."""
-    old, new = V87_DESCRIPTION_LAYOUT.get(key, (None, None))
-    return new if old == text else text
+    its table lays out exactly that text, else ``text``; with the names of step 90 (``V90_NAME_TEXTS``)."""
+    for texts in (V87_DESCRIPTION_LAYOUT, V90_NAME_TEXTS):
+        old, new = texts.get(key, (None, None))
+        text = new if old == text else text
+    return text
 
 
 OLD_NODE_AVAILABILITY = "[-] e.g. 0.9 means 90%. Fraction of capacity available for storage. Constant or time."
@@ -85,7 +92,7 @@ def test_v25_to_83_descriptions_are_the_shipped_ones(v82_schema_db_url: str, tmp
 @pytest.mark.parametrize("default", ["null", "price"])
 def test_co2_method_text_whatever_the_default(v82_schema_db_url: str, tmp_path: Path, default: str) -> None:
     """``group.co2_method`` with a ``NULL`` default and with a user-set default both get the new text (CR-1 B2);
-    the default stays."""
+    the user's default stays, and version 90 puts FlexTool's in place of ``NULL``."""
     url = _copy(v82_schema_db_url, tmp_path)
     if default == "null":
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
@@ -102,7 +109,7 @@ def test_co2_method_text_whatever_the_default(v82_schema_db_url: str, tmp_path: 
     with open_database_mapping(url) as db:
         pdef = _definition(db, "group", "co2_method")
         assert pdef["description"] == _at_current(("group", "co2_method"), NEW_CO2_METHOD)
-        assert pdef["parsed_value"] == (None if default == "null" else default)
+        assert pdef["parsed_value"] == ("none" if default == "null" else default)
 
 
 #: The descriptions that databases made from a release's shipped database or template (FlexTool 3.22.0-3.43.0) hold

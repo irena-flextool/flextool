@@ -74,12 +74,12 @@ def test_g1_unclassified_period_family_on_the_label():
 
 
 def test_g1_path_family_on_a_branch_period_needs_the_path_helper():
-    with pytest.raises(RuntimeError, match="co2_max_period on period 'p1_A'"):
-        pr.check_period_rows(_build({"co2_max_period": _gd("p1_A", "p1_B")}))
-    pr.check_period_rows(_build({"co2_max_period": _gd("p1_A", "p1_B")}, converted={"co2_max_period"}))
+    with pytest.raises(RuntimeError, match="co2_max_annual on period 'p1_A'"):
+        pr.check_period_rows(_build({"co2_max_annual": _gd("p1_A", "p1_B")}))
+    pr.check_period_rows(_build({"co2_max_annual": _gd("p1_A", "p1_B")}, converted={"co2_max_annual"}))
     # Converted rows sit on the branch periods; a row left on the label still raises.
-    with pytest.raises(RuntimeError, match="co2_max_period on period 'p1'"):
-        pr.check_period_rows(_build({"co2_max_period": _gd("p1", "p1_A")}, converted={"co2_max_period"}))
+    with pytest.raises(RuntimeError, match="co2_max_annual on period 'p1'"):
+        pr.check_period_rows(_build({"co2_max_annual": _gd("p1", "p1_A")}, converted={"co2_max_annual"}))
 
 
 def test_g1_kinds_on_the_label():
@@ -95,13 +95,13 @@ def test_g1_kinds_on_the_label():
 
 def test_g1_no_op_without_a_label_with_steps():
     # Today's fan: the label p1 has no dt rows, so even an unclassified label row passes (no-op).
-    pr.check_period_rows(_build({"test_family": _gd("p1"), "co2_max_period": _gd("p1_A")}, label_steps=False))
+    pr.check_period_rows(_build({"test_family": _gd("p1"), "co2_max_annual": _gd("p1_A")}, label_steps=False))
     assert sr.labels_with_steps(_data(label_steps=False)) == {}
     assert sr.labels_with_steps(_data()) == {"p1": ["p1_A", "p1_B"]}
 
 
 def test_unclassified_period_families_pin():
-    m = _build({"test_family": _gd("p1"), "co2_max_period": _gd("p1"), "maxFlow_like": _gd("p1").with_columns(
+    m = _build({"test_family": _gd("p1"), "co2_max_annual": _gd("p1"), "maxFlow_like": _gd("p1").with_columns(
         t=pl.lit("t1")), "coarse_like": _gd("p1").with_columns(b_first=pl.lit("t1"))}).m
     assert pr.unclassified_period_families(m) == ["test_family"]
 

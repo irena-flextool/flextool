@@ -19,6 +19,7 @@ import pytest
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v01_v25
 from flextool.update_flextool import value_list_history as vlh
+from flextool.update_flextool import database_copy
 from flextool.update_flextool import value_list_repair as vr
 from tests.update_flextool._value_list_cases import (
     LEGACY, VERSION_PREFIX, add_commit, make_hit, member_id, sql)
@@ -224,7 +225,7 @@ def test_snapshot_of_a_locked_file_says_close_the_gui(tmp_path, schema_db_url, m
     import sqlite3
 
     case = make_hit(tmp_path, schema_db_url)
-    monkeypatch.setattr(vr, "_BUSY_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(database_copy, "_BUSY_TIMEOUT_S", 0.1)
     with contextlib.closing(sqlite3.connect(case.path, isolation_level=None)) as lock:
         lock.execute("BEGIN EXCLUSIVE")
         with pytest.raises(vr.RepairError, match="close Spine Toolbox"):

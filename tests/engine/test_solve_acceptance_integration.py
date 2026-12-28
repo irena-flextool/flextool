@@ -25,7 +25,10 @@ from flextool.engine.solve._acceptance import (
 from flextool.engine.input._solve_state import FlexToolSolveError
 from flextool.update_flextool.db_handle import open_database_mapping
 
-pytestmark = pytest.mark.solver
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
+
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
 
 def _first_scenario(sqlite) -> str:
@@ -180,30 +183,16 @@ _IPM_UNKNOWN_ARGUMENTS = [["solver", "ipm"], ["run_crossover", "off"], ["presolv
 def _lh2_ipm_unknown_db(tmp_path, values: list) -> str:
     """The three-region LH2 investment fixture as scenario ``custom`` with :data:`_IPM_UNKNOWN_ARGUMENTS` and the
     overlay *values*; returns the migrated database's URL."""
-    import importlib.util
     import json
-    import sys
     from pathlib import Path
 
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     repo = Path(__file__).resolve().parents[2]
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, repo / "tools" / "lp_snapshot.py")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
     data = json.loads((repo / "tests" / "fixtures" / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
-    data = sys.modules[name]._overlay(data, name="custom", base="lh2_three_region_trade_invest", values=[
+    data = lp_snapshot()._overlay(data, name="custom", base="lh2_three_region_trade_invest", values=[
         *values,
         ["solve", "lh2_trade_invest", "solver_arguments",
          {"index_type": "str", "index_name": "x", "data": _IPM_UNKNOWN_ARGUMENTS}]])
-    (tmp_path / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "f.json", tmp_path / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "f.sqlite", data)
 
 
 def test_interior_point_solve_left_unknown_is_accepted_in_process_and_in_the_child(tmp_path, monkeypatch) -> None:
@@ -242,9 +231,10 @@ def test_benders_master_left_unknown_is_accepted_near_optimal(tmp_path, monkeypa
     bound valid: it comes from a master solve HiGHS did not certify, and says by how much it can be off.
 
     Expected objective: the fixture's crossover-on Benders optimum is 1.22178811e10 minus the annuity shift of the
-    recovered pipe (33 786.88 x 0.0157, ``test_benders_trajectory_pin``) = 1.2217880e10.  The near-optimal run
-    stops at the solve's ``benders_tol`` 1e-3; the final solve's and the master's primal-dual errors (accepted up to
-    1 %, here about 3e-5) only move it inside that: within 1e-3 of 1.2217880e10."""
+    recovered pipe, 33 786.88 x 0.0157 units, = 1.2217880e10 (that optimum is from before the annuity was paid at the
+    start of the year: per 1000 MW unit 1000 x 10 CUR/kW x 0.05 / (1 - 1.05^-25) x 1000 x (1 - 1/1.05) = 33 786.88).
+    The near-optimal run stops at the solve's ``benders_tol`` 1e-3; the final solve's and the master's primal-dual
+    errors (accepted up to 1 %, here about 3e-5) only move it inside that: within 1e-3 of 1.2217880e10."""
     from flextool.engine.solve._benders import _master
 
     url = _lh2_ipm_unknown_db(tmp_path, [])

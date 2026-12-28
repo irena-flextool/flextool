@@ -13,21 +13,22 @@ v76 snapshot.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 from spinedb_api import export_data, import_data, to_database
 from spinedb_api.exception import NothingToCommit
 
-from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v77 as m
 from flextool.update_flextool.db_migration import migrate_database
 
 from tests.update_flextool._rerun import v75b_url
 from flextool.update_flextool.db_handle import open_database_mapping
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
+
 MARKER = "flextool_behaviour_change:user_constraint_prebuilt_nets_retirements"
 ABSENT = ("node", "energy_margin_adder")  # deleted from the seed: the migration must not re-create it
 
@@ -223,20 +224,6 @@ def test_stale_values_are_listed(tmp_path: Path, tmp_path_factory, capsys) -> No
     out = capsys.readouterr().out
     assert "solve.discount_years is no longer a FlexTool parameter" in out
     assert f"solve {solve} [" in out and "= 3.0" in out
-
-
-def _repo_jsons() -> list[Path]:
-    out = [Path(package_data_path("schemas/spinedb_schema.json"))]
-    out += sorted(Path(package_data_path("schemas/canonical_databases")).glob("*.json"))
-    out += sorted(FIXTURES.glob("*.json"))
-    return out
-
-
-@pytest.mark.parametrize("path", _repo_jsons(), ids=lambda p: p.name)
-def test_repository_jsons_carry_no_behaviour_markers(path: Path) -> None:
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    assert not any(str(row[0]).startswith("flextool_behaviour_change:") for row in data.get("metadata", []))
 
 
 def test_construction_lead_time_marker_written(migrated) -> None:

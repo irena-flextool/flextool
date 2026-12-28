@@ -20,6 +20,8 @@ import flextool.engine
 from flextool import run_record
 from flextool.cli import cmd_run_flextool
 
+pytestmark = pytest.mark.platform
+
 
 @pytest.fixture
 def restore_env():

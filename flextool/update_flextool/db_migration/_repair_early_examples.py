@@ -17,7 +17,11 @@ from __future__ import annotations
 
 from spinedb_api import from_database, to_database
 
-from flextool.update_flextool.db_migration.common import _append_list_members, _pdef_or_none
+from flextool.update_flextool.db_migration.common import (
+    _append_list_members,
+    _pdef_or_none,
+    write_former_default,
+)
 
 #: ``{value list: members}`` appended to an existing list that lacks them.
 MEMBERS: dict[str, tuple[str, ...]] = {
@@ -41,6 +45,9 @@ DEFAULTS: dict[tuple[str, str], str] = {
     ("group", "transfer_method"): "use_connection_transfer_methods",
     ("unit__outputNode", "is_non_synchronous"): "no",
 }
+#: ``{(class, definition): value}``: what a run read without a default, where that is not the value of :data:`DEFAULTS`:
+#: a profile link of a unit had no limit (FlexTool 4.0 to 4.7).  Written where a scenario relied on it.
+UNSET: dict[tuple[str, str], str] = {("unit__node__profile", "profile_method"): "none"}
 
 
 def _members(db, list_name: str) -> set:
@@ -48,13 +55,15 @@ def _members(db, list_name: str) -> set:
 
 
 def _attach_list(db, pdef, list_name: str) -> None:
-    """Attach *list_name* to *pdef* when every value of it (and its default) is a member.  spinedb_api refuses a list
-    change on a definition with values, so they are removed and written back unchanged around it (one commit)."""
+    """Attach *list_name* to *pdef* when every value of it (and its default) is a member or null.  spinedb_api refuses
+    a list change on a definition with values, so they are removed and written back unchanged around it (one
+    commit)."""
     members = _members(db, list_name)
     values = list(db.find_parameter_values(entity_class_name=pdef["entity_class_name"],
                                            parameter_definition_name=pdef["name"]))
     default = from_database(pdef["default_value"], pdef["default_type"])
-    if any(pv["parsed_value"] not in members for pv in values) or (default is not None and default not in members):
+    held = [default, *(pv["parsed_value"] for pv in values)]
+    if any(value is not None and value not in members for value in held):
         return
     saved = [(pv["entity_byname"], pv["alternative_name"], pv["value"], pv["type"]) for pv in values]
     for pv in values:
@@ -77,12 +86,17 @@ def repair_early_examples(db) -> None:
         if pdef is not None and pdef["parameter_value_list_name"] is None \
                 and db.get_item("parameter_value_list", name=list_name):
             _attach_list(db, pdef, list_name)
-    for (cls, name), default in DEFAULTS.items():
+    for (cls, name), default in DEFAULTS.items():  # an empty one read as this value, but for UNSET
         pdef = _pdef_or_none(db, cls, name)
         if pdef is None or from_database(pdef["default_value"], pdef["default_type"]) is not None:
             continue
         list_name = pdef["parameter_value_list_name"]
         if list_name is not None and default not in _members(db, list_name):
             continue
+        if (cls, name) in UNSET:
+            where = write_former_default(db, cls, name, UNSET[(cls, name)], 87)
+            if where:
+                print(f"v87: the empty default {name} of {cls} is now {default}; {UNSET[(cls, name)]} written where a "
+                      f"scenario relied on the empty one (results unchanged): {where}")
         val, typ = to_database(default)
         db.update_parameter_definition(id=pdef["id"], default_value=val, default_type=typ)

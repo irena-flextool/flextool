@@ -24,9 +24,8 @@ if TYPE_CHECKING:
 
 
 # Creation-order manifest written incrementally by the per-roll output
-# hook (one line per sub-solve, in execution order).  This is the
-# authoritative order source on the default ``keep_solutions=False`` flow,
-# where ``solve_data/solve__p_entity_pre_existing.csv`` is absent.
+# hook (one line per sub-solve, in execution order): the authoritative
+# order source.
 _MANIFEST_NAME = "_solve_order.txt"
 
 

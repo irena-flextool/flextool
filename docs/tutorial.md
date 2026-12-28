@@ -9,7 +9,7 @@ This tutorial walks you through building a small Coal + Wind power system from s
     The model data shown in the screenshots below is edited in the **Spine database editor**, which the FlexTool GUI launches when you double-click an input source. If you would rather edit in a spreadsheet, export an Excel template, edit it, and re-import. See [Excel as input/output](excel_interface.md). The modelling concepts in this tutorial are identical regardless of the editor.
 
 !!! note "Just want to see the finished version?"
-    `templates/examples.sqlite` has scenarios built the same way: *coal* (*init*, *west*, *coal*), *wind* (*init*, *west*, *wind*), *network_coal_wind* (*init*, *west*, *coal*, *wind*, *network*) and *wind_battery_invest*. Their data are close to, but not the same as, the values used below. Add that file as an input source in a fresh project to run them without building anything by hand. Building the model step by step is the recommended way to learn the concepts.
+    `templates/examples.sqlite` has scenarios built the same way: *coal* (*init*, *west*, *coal*), *wind* (*init*, *west*, *wind*), *network_coal_wind* (*init*, *west*, *coal*, *wind*, *network*) and *wind_battery_invest*. Their data are close to, but not the same as, the values used below. Add that file as an input source in a fresh project (FlexTool copies it into the project, so the original stays as it is) to run them without building anything by hand. Building the model step by step is the recommended way to learn the concepts.
 
 ## What you're building
 
@@ -21,21 +21,21 @@ The model grows one **alternative** at a time. Each alternative is a self-contai
 
 ## Setting up the project
 
-1. **Launch the FlexTool GUI** from the FlexTool installation directory, with its virtual environment active:
+1. **Launch the FlexTool GUI.** Start it from the FlexTool installation directory, with its virtual environment active:
 
     ```
     flextool-gui
     ```
 
-    (`python -m flextool.gui` does the same.)
+    (`python -m flextool.gui` does the same.) At the first start in a folder, FlexTool makes its templates and example databases there; a line at the bottom of the window says so while it works. With no project yet, the project dialog opens by itself.
 
-2. **Create a new project.** Click **Projects…** at the top of the window. Under **Create an empty project**, type `tutorial` as the **Name** and click **Create**. The GUI creates `projects/tutorial/` in the folder you started FlexTool from, with an empty `input_sources/` folder and the folders for results.
+2. **Create a new project.** In the project dialog (or **Projects…** at the top of the window), under **Create an empty project**, type `tutorial` as the **Name:** and click **Create**. The GUI creates `projects/tutorial/` in the folder you started FlexTool from, with an empty `input_sources/` folder and the folders for results, and opens it.
 
-3. **Copy the seed input source into the project.** Click **Add…** in the **Input sources** panel. In the dialog, under **Copy from FlexTool template** (the last section), type `tutorial` in the **New name** field and click **Choose and copy templates...**. The file chooser opens in FlexTool's template folder: pick `time_settings_only.sqlite`. The GUI copies it into the project's `input_sources/` as `tutorial.sqlite` (with the New name field empty, the copy keeps the name `time_settings_only.sqlite`). Close the dialog.
+3. **Copy the seed input source into the project.** Click **Add…** next to the **Input sources** panel. In the dialog, under **Copy from FlexTool template** (the last section), type `tutorial` in the **New name:** field and click **Choose and copy templates...**. The file chooser opens in FlexTool's template folder: pick `time_settings_only.sqlite`. The GUI copies it into the project's `input_sources/` as `tutorial.sqlite` (with the New name field empty, the copy keeps the name `time_settings_only.sqlite`), and the line at the bottom of the dialog says "'tutorial.sqlite' is copied into the project's input sources." Click **Close**.
 
     ![Add input sources dialog](./img/tutorial/add_input_source.png)
 
-    This seed database already contains the basic time settings that every FlexTool model needs: the alternatives *init* (a full year) and *init_2day-test* (48 hours, t0001–t0048), *init_5week-invest* (five weeks for investment runs), an empty *base*, and a scenario *Test-scenario* that you will fill in Step 1. See [How to create basic temporal structures](how_to/basics.md#how-to-create-basic-temporal-structures-for-your-model) if you want to know how those were built.
+    This seed database already contains the basic time settings that every FlexTool model needs: the alternatives *init* (a full year) and *init_2day-test* (48 hours, t0001–t0048), *init_5week-invest* (five weeks for investment runs), an empty *base*, and a scenario *Test-scenario* that you will fill in Step 1. It has no nodes yet, so a run of it as it is stops with "This scenario has no nodes; add a node with an inflow (see the tutorial, Step 1)." See [How to create basic temporal structures](how_to/basics.md#how-to-create-basic-temporal-structures-for-your-model) if you want to know how those were built.
 
 4. **Open the input source in the Spine database editor.** Double-click the `tutorial.sqlite` row in **Input sources** (or select it and press **Edit**). The Spine database editor opens in its own window — that is where the rest of the modelling steps happen. It comes with the recommended install (`flextool[toolbox]`); the lighter install without Spine Toolbox does not have it.
 
@@ -77,7 +77,7 @@ Set the following parameters on the *west* node, all under the *west* alternativ
 !!! tip "Copying a time series map from examples.sqlite"
     1. Open `examples.sqlite` next to `tutorial.sqlite`: add it with **Add…** → **Copy from FlexTool template** (New name empty) and double-click it in **Input sources**. It opens in a database editor window of its own. (In the database editor, *File → Open in new tab…* does the same in a new tab.)
     2. In the `examples.sqlite` editor, select the alternative *west* in the **Alternative** dock. The **Parameter value** table then shows only the values of *west*. Double-click **Map** in the *west*, `inflow` row. The **Edit value** window shows the map as a table: click a cell of the table, press **Ctrl-A** and **Ctrl-C**, and close the window with **Cancel**.
-    3. In the `tutorial.sqlite` editor, with *west* selected in the Alternative dock, fill the empty last row of the **Parameter value** table: class *node*, entity *west*, parameter *inflow* (the alternative is already *west*). Double-click its **value** cell, choose **Map** as the **Parameter type**, click the first cell of the table and press **Ctrl-V**: the table grows to the 72 rows. Click **OK**.
+    3. In the `tutorial.sqlite` editor, with *west* selected in the Alternative dock, fill the empty last row of the **Parameter value** table: class *node*, entity *west*, parameter *inflow* (the alternative is already *west*). Right-click its **value** cell and choose **Edit…** (on a new row a double-click starts typing in the cell instead), choose **Map** as the **Parameter type**, click the first cell of the table and press **Ctrl-V**: the table grows to the 72 rows. Click **OK**.
 
     The `profile` of Step 3 is copied the same way (alternative *wind*, *wind_profile*, `profile`).
 
@@ -96,10 +96,14 @@ Back in the FlexTool GUI:
     ![Add scenario](./img/toolbox/add_scenario.png)
 
 2. Press **Refresh** in the **Input sources** panel. The FlexTool GUI reads the scenarios of an input source when the project opens, when the source is added and when you press Refresh, so a scenario committed later appears only after a Refresh.
-3. In **Available scenarios**, check *Test-scenario* and click **Add checked scenarios to the execution list** (or press **F9**). While `tutorial.sqlite` is open in the database editor, FlexTool asks *Run with uncommitted changes?*: if you have committed, click **Run anyway**. The run starts by itself; **Execution jobs…** in the side menu shows its progress and log. When it finishes, *Test-scenario* appears in **Executed scenarios** and its results are in `output_parquet/Test-scenario_1/` (the scenario name and the input source number).
-4. Click **Results viewer…** in the side menu to inspect dispatch and slack. With no generators present, you should see the upward slack variable taking the full demand at penalty cost.
+3. In **Available scenarios**, check *Test-scenario* and click **Add 1 checked scenario to the execution list [F9]** (or press **F9**); the button counts the checked scenarios. While `tutorial.sqlite` is open in the database editor (its row in **Input sources** shows ▶), FlexTool asks *Run with uncommitted changes?*: if you have committed, click **Run anyway**. FlexTool knows of the editors it started and of those it finds open when the project opens; it does not ask about an editor you start yourself after that. The run starts by itself; beside the button its progress shows ("1 running", then "1 done"), and a click on it, or **Execution jobs…** in the side menu, opens the window with the run's log. When it finishes, *Test-scenario* appears in **Executed scenarios** and its results are in `output_parquet/Test-scenario_1/` (the scenario name and the input source number).
+4. Click **Results viewer…** in the side menu. In the **Single** view, open **Infeasibilities** in the Plots list and choose *Loss of load (upward slack)*: with no generators present, the upward slack takes the full demand at penalty cost. The **Dispatch** view has nothing to show in this model: it draws node groups that have `print_dispatch`, and the tutorial's model has none, so it says so; the flows of each node are in the Single view.
 
     The viewer shows the scenarios that are checked in **Executed scenarios** when you press the button; a run that finishes is checked there automatically. While the viewer is open, the side-menu button reads **Update view scenarios**: press it after each new run to bring the new scenario into the viewer.
+
+### Check the warnings
+
+Before you read the results of a run, look at its scenario name in **Executed scenarios**. An orange name means that FlexTool changed or ignored part of your input to run the model; hover the name to see what. Change the input until the name is no longer orange: otherwise the results are not those of the model you meant. Also skim the run's log (click the progress beside the run button, or **Execution jobs…**): it has further warnings that do not make the name orange but can still matter. Neither check catches every mistake in the input, so read the results with care too.
 
 !!! info "Alternative order matters"
     Lower alternatives override higher ones if they touch the same parameter. *Test-scenario* uses *init_2day-test* below *init*, so the 2-day solve wins over *init*'s full-year solve — only 48 hours are solved.
@@ -142,7 +146,7 @@ Commit with **Ctrl-Enter**.
 
 In the Spine database editor's **Scenario tree**, click *Type new scenario name here...*, type *coal* and give it the alternatives *init*, *init_2day-test*, *west*, *coal* (in that order). Commit. In the FlexTool GUI:
 
-1. Press **Refresh** in **Input sources**, check *coal* in **Available scenarios** and click **Add checked scenarios to the execution list**.
+1. Press **Refresh** in **Input sources**, check *coal* in **Available scenarios** and click **Add 1 checked scenario to the execution list [F9]**. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)).
 2. When the run has finished, press **Update view scenarios** in the side menu (**Results viewer…** if you closed the viewer), choose **Comparison** and select *Test-scenario* and *coal* to compare them side by side. The coal scenario should show the coal plant doing most of the work and the upward slack falling sharply.
 
 ## Step 3 — Add a wind plant
@@ -182,7 +186,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI press **Refresh**, check *wind* and add it to the execution list. With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. Press **Update view scenarios** and, in the Results viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
+Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI press **Refresh**, check *wind* and add it to the execution list. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)). With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. Press **Update view scenarios** and, in the Results viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
 
 ## Step 4 — Connect a three-node network
 
@@ -222,10 +226,10 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, refresh and add it to the execution list. Press **Update view scenarios**, and in the Results viewer:
+Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, refresh and add it to the execution list. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)). Press **Update view scenarios**, and in the Results viewer:
 
 - Choose **Comparison** and select all four executed scenarios — *Test-scenario*, *coal*, *wind*, *network*.
-- Watch the dispatch shift: with a wider network and the *north* node providing the cheapest slack, you should see the model trade off transmission limits against slack penalty at *north*.
+- Watch the flows shift (*Flows: unit to node*, *Flows connection* and the slack plots): with a wider network and the *north* node providing the cheapest slack, you should see the model trade off transmission limits against slack penalty at *north*.
 - Use **PgUp / PgDn** to page through the files of a plot (for example one file per node).
 
 !!! tip "Enable Auto-gen for repeated runs"
@@ -258,11 +262,11 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *wind_invest* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*, *wind_invest*. Commit, refresh and add it to the execution list. In the results:
+Create a scenario *wind_invest* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*, *wind_invest*. Commit, refresh and add it to the execution list. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)). In the results:
 
 - **Capacity.** The unit capacity table (`unit_capacity__d`) shows the *existing* capacity of *wind_plant*, the capacity *invested* and the *total*. The model builds wind until one more MW would save less in fuel and penalties than its annuity.
 - **Costs.** The annualized costs (`annualized_costs__d`) now have an *investment* category: in this one-year period, the annuity of the new capacity for its one year in the model, in M CUR.
-- **Dispatch.** Compare *network* and *wind_invest* in the comparison view: more wind output and less coal.
+- **Flows.** Compare *network* and *wind_invest* in the comparison view (*Flows: unit to node*): more wind output and less coal.
 
 !!! note "One period, two days"
     The model weighs one year of the annuity against the costs of the two days scaled to a full year. Two days are far too short a sample for a real investment decision: the [investment how-tos](how_to/investment.md) use longer samples and several periods, and [How to make investments (storage/unit)](how_to/investment.md#how-to-make-investments-storageunit) adds a battery (the scenario *wind_battery_invest* in `templates/examples.sqlite`).
@@ -289,8 +293,8 @@ If you want PNGs trimmed to a specific window of the timeline, click **Png setti
 
 After many iterations the database accumulates committed alternatives and scenarios you no longer need. Two cleanup paths:
 
-- **Inside the Spine database editor**: right-click an alternative in the **Alternative** dock, or a scenario in the **Scenario tree**, and choose **Remove**. Removing an alternative also removes the parameter values and entity alternatives it holds and takes it out of the scenarios (the entities themselves stay); removing a scenario leaves its alternatives. Commit afterwards. Do not use **Purge** for this: it deletes *every* item of each type you tick, and *Select scenario items* ticks all alternatives, scenarios and entity alternatives, which leaves every node, unit and connection inactive. Purge is only for emptying a database completely. *Edit → Vacuum* shrinks the file after large removals.
-- **From the FlexTool GUI**: select an executed scenario and click **Delete selected results irrevocably** to drop its parquet plus any derived plots / Excel / CSV from disk. Input data is untouched.
+- *Inside the Spine database editor*: right-click an alternative in the **Alternative** dock, or a scenario in the **Scenario tree**, and choose **Remove**. Removing an alternative also removes the parameter values and entity alternatives it holds and takes it out of the scenarios (the entities themselves stay); removing a scenario leaves its alternatives. Commit afterwards. Do not use **Purge** for this: it deletes *every* item of each type you tick, and *Select scenario items* ticks all alternatives, scenarios and entity alternatives, which leaves every node, unit and connection inactive. Purge is only for emptying a database completely. *Edit → Vacuum* shrinks the file after large removals.
+- *From the FlexTool GUI*: select an executed scenario and click **Delete selected results irrevocably** to drop its parquet plus any derived plots / Excel / CSV from disk. Input data is untouched.
 
 ## More functionality
 

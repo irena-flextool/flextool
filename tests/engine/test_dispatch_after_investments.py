@@ -31,7 +31,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,6 +39,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.solve._realized_overlap import check_dispatch_after_investments
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import b64, new_db
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
@@ -48,16 +48,6 @@ INVEST = "stoch_2p_inv"
 DISP = "disp"
 TESTS_JSON = ROOT / "tests" / "fixtures" / "tests.json"
 W0641 = "Warning: solve '{solve}' dispatches {periods} on investments it does not realize [W-0641]"
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _enc(value) -> list:
-    kind = "str" if isinstance(value, str) else "array" if "value_type" in value else "map"
-    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), kind]
 
 
 def _arr(periods: list[str]) -> dict:
@@ -77,10 +67,10 @@ def _with_dispatch_solve(tmp_path: Path, disp_realized: list[str]) -> Path:
     rows += [["solve", DISP, r[2], r[3], "init"] for r in list(rows)
              if r[0] == "solve" and r[1] == INVEST and r[4] == "init"
              and r[2] in ("period_timeset", "solve_mode", "years_represented")]
-    rows.append(["solve", DISP, "realized_periods", _enc(_arr(disp_realized)), "init"])
+    rows.append(["solve", DISP, "realized_periods", b64(_arr(disp_realized)), "init"])
     for r in rows:
         if r[0] == "model" and r[2] == "solves":
-            r[3] = _enc(_arr([INVEST, DISP]))
+            r[3] = b64(_arr([INVEST, DISP]))
     data["entities"].append(["solve", DISP, None])
     # A realized branch ``real`` with the data of ``high``: the investment solve realizes what it commits in its fan,
     # and ``disp`` dispatches it (deterministic: the realized branch only).  So without the check both runs go on.
@@ -92,15 +82,15 @@ def _with_dispatch_solve(tmp_path: Path, disp_realized: list[str]) -> Path:
                 value["data"].append(["real", high[1]])
             else:
                 value["data"][0][1]["data"].append(["real", _fan_row("yes", 0.0)])
-            r[3] = _enc(value)
+            r[3] = b64(value)
     rows.append(["solve", DISP, "stochastic_branches",
-                 _enc({"index_type": "str", "data": [["p2035", {"type": "map", "index_type": "str", "data": [
+                 b64({"index_type": "str", "data": [["p2035", {"type": "map", "index_type": "str", "data": [
                      ["real", _fan_row("yes", 1.0)]]}]]}), "stoch"])
     # det: no stochastic_branches; the investment solve realizes p2035 only.
     data["alternatives"].append(["det", "realize p2035"])
     data["scenarios"].append(["det", False, "deterministic invest + dispatch"])
     data["scenario_alternatives"] += [["det", "init", "base"], ["det", "base", "det"], ["det", "det", None]]
-    rows += [["solve", INVEST, par, _enc(_arr(["p2035"])), "det"]
+    rows += [["solve", INVEST, par, b64(_arr(["p2035"])), "det"]
              for par in ("realized_periods", "realized_invest_periods")]
     out = tmp_path / "with_disp.json"
     out.write_text(json.dumps(data), encoding="utf-8")
@@ -108,15 +98,9 @@ def _with_dispatch_solve(tmp_path: Path, disp_realized: list[str]) -> Path:
 
 
 def _run(fixture_json: Path, scenario: str, tmp_path: Path):
-    tests_dir = ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
 
-    url = json_to_db(fixture_json, tmp_path / f"{fixture_json.stem}.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / f"{fixture_json.stem}.sqlite", fixture_json)
     work = tmp_path / "work"
     work.mkdir()
     assert os.environ.get("FLEXTOOL_AUTOSCALE_STRICT") == "1"

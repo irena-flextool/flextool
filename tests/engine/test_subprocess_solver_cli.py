@@ -11,6 +11,8 @@ import pytest
 
 from flextool.engine.solve._subprocess_solve import _gurobi_script, _looks_like_license_error
 
+pytestmark = pytest.mark.platform
+
 
 def test_gurobi_parameters_are_name_value_arguments(tmp_path: Path) -> None:
     """``gurobi_cl`` takes parameters only as ``Name=value`` arguments before the model file; it rejects

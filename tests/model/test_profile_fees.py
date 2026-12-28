@@ -37,18 +37,15 @@ below are derived by hand from these numbers:
    cycling to charge costs about 2 CUR per 20 MW-step of wind, the fee 1 CUR, so no charging: deviation 20 MW in
    every step, ΔOBJ = 0.05·20·W.
 
-A fee given as a period map, a time map or a one-tier ladder builds the same LP as the constant, in a single, a
-rolling and a stochastic solve.
+The shapes of a fee, in a single, a rolling and a stochastic solve: ``test_fee_shapes.py``.
 """
 from __future__ import annotations
-
-import json
-from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import TIMESTEPS, RunCache, b64, build, flow, reserve, time_map, unitsize, utf8
 
 pytestmark = pytest.mark.solver
@@ -63,31 +60,13 @@ WIND = [0.38, 0.4, 0.43, 0.46, 0.45, 0.49, 0.49, 0.58, 0.68, 0.68, 0.66, 0.63, 0
         0.8, 0.8, 0.82, 0.83, 0.84, 0.82, 0.8, 0.77, 0.73, 0.69, 0.66, 0.61]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def ladder(tiers: list[tuple[str, float, float | None]], period: str | None = None) -> list:
-    """A fee ladder ``tier -> {price, quantity}`` (quantity None: left out, unlimited), optionally under a period."""
+def ladder(tiers: list[tuple[str, float, float | None]]) -> list:
+    """A fee ladder ``tier -> {price, quantity}`` (quantity None: left out, unlimited)."""
     data = []
     for name, price, qty in tiers:
         leaf = [["price", price]] + ([["quantity", qty]] if qty is not None else [])
         data.append([name, {"type": "map", "index_type": "str", "data": leaf}])
-    value = {"index_type": "str", "index_name": "tier", "data": data}
-    if period is not None:
-        value = {"index_type": "str", "index_name": "period", "data": [[period, {"type": "map", **value}]]}
-    return b64(value, "map")
+    return b64({"index_type": "str", "index_name": "tier", "data": data}, "map")
 
 
 def _run(tmp_path_factory, alt: str, values: list, chain: list[str] = BASE, **kw) -> dict:
@@ -117,26 +96,22 @@ def _fee(cls: str, entity, side: str, value: list) -> list:
     return [cls, entity, f"fee_{side}", value]
 
 
-def _lp(fd) -> dict:
-    m = build(fd).canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
 def _families(fd) -> set[str]:
     return {nm.split("[", 1)[0] for nm in build(fd).canonicalise().row_names}
+
+
+CURTAILMENT_5 = [_fee("unit__node__profile", WIND_LINK, "below", b64(5.0))]
+
+
+def _free(tmp_path_factory) -> dict:
+    """The run without a fee; like ``CURTAILMENT_5``'s with its results, which :func:`test_fee_results_and_cost_line` reads."""
+    return _run(tmp_path_factory, "pf_free", [], results=True)
 
 
 @pytest.fixture(scope="module")
 def weight(tmp_path_factory) -> float:
     """W = Σ_t w_op[t]: the run without a fee costs 300 MW of wind at 1 CUR/MWh in every step."""
-    steps = _run(tmp_path_factory, "pf_free", [])
+    steps = _free(tmp_path_factory)
     assert _wind(_last(steps)) == [300.0] * 48
     return _obj(steps) / 300.0
 
@@ -146,21 +121,23 @@ def weight(tmp_path_factory) -> float:
 
 
 def test_curtailment_fee_is_charged_without_a_variable(tmp_path_factory, weight) -> None:
-    free = _run(tmp_path_factory, "pf_free", [])
-    steps = _run(tmp_path_factory, "pf_curt5", [_fee("unit__node__profile", WIND_LINK, "below", scalar(5.0))])
+    free = _free(tmp_path_factory)
+    steps = _run(tmp_path_factory, "pf_curt5", CURTAILMENT_5, results=True)
     step = _last(steps)
     assert _wind(step) == [300.0] * 48
     assert sum(1000.0 * p - 300.0 for p in WIND) == pytest.approx(15430.0)
     assert _obj(steps) - _obj(free) == pytest.approx(5.0 * weight / 48.0 * 15430.0, rel=1e-7)
     # No variable, no row: the LP differs only in the objective coefficients.
-    lp, ref = _lp(step.flex_data), _lp(_last(free).flex_data)
-    assert lp["rows"] == ref["rows"]
-    assert {k: v[1:] for k, v in lp["cols"].items()} == {k: v[1:] for k, v in ref["cols"].items()}
-    assert {k: v[0] for k, v in lp["cols"].items()} != {k: v[0] for k, v in ref["cols"].items()}
+    (rows, cols), (ref_rows, ref_cols) = lp_by_name(step.flex_data), lp_by_name(_last(free).flex_data)
+    assert rows == ref_rows
+    assert {k: (lower, upper) for k, (lower, upper, _cost) in cols.items()} == {
+        k: (lower, upper) for k, (lower, upper, _cost) in ref_cols.items()}
+    assert {k: cost for k, (_lower, _upper, cost) in cols.items()} != {
+        k: cost for k, (_lower, _upper, cost) in ref_cols.items()}
 
 
 def test_curtailment_ladder_with_a_dead_band(tmp_path_factory, weight) -> None:
-    free = _run(tmp_path_factory, "pf_free", [])
+    free = _free(tmp_path_factory)
     steps = _run(tmp_path_factory, "pf_ladder",
                  [_fee("unit__node__profile", WIND_LINK, "below",
                        ladder([("free", 0.0, 100.0), ("paid", 5.0, None)]))])
@@ -180,8 +157,8 @@ def test_curtailment_ladder_with_a_dead_band(tmp_path_factory, weight) -> None:
 def _invest_values(fee: "list | None") -> list:
     alternating = time_map({t: (0.2 if i % 2 == 0 else 0.6) for i, t in enumerate(TIMESTEPS)}, 0.2)
     periods = {"value_type": "str", "data": ["p2020"], "index_name": "period"}
-    values = [["unit", "wind_plant", "existing", scalar(0.0)],
-              ["unit", "wind_plant", "invest_cost", scalar(460.0)],
+    values = [["unit", "wind_plant", "existing", b64(0.0)],
+              ["unit", "wind_plant", "invest_cost", b64(460.0)],
               ["profile", "wind_profile", "profile", alternating],
               ["solve", "y2020_2day_dispatch", "invest_periods", b64(periods, "array")],
               ["solve", "y2020_2day_dispatch", "realized_invest_periods", b64(periods, "array")]]
@@ -197,7 +174,7 @@ def test_curtailment_fee_scales_with_the_invested_capacity(tmp_path_factory) -> 
     chain = BASE + ["wind_invest"]
     plain = _last(_run(tmp_path_factory, "pf_inv_free", _invest_values(None), chain=chain))
     assert _invested_mw(plain) == pytest.approx(1500.0, abs=1e-3)
-    fee = _last(_run(tmp_path_factory, "pf_inv_fee", _invest_values(scalar(10.0)), chain=chain))
+    fee = _last(_run(tmp_path_factory, "pf_inv_fee", _invest_values(b64(10.0)), chain=chain))
     assert _invested_mw(fee) == pytest.approx(500.0, abs=1e-3)
 
 
@@ -206,7 +183,7 @@ def test_reserve_headroom_counts_as_curtailment(tmp_path_factory, weight) -> Non
 
     chain = BASE + ["reserve"]
     plain = _run(tmp_path_factory, "pf_res_free", [], chain=chain)
-    steps = _run(tmp_path_factory, "pf_res_fee", [_fee("unit__node__profile", WIND_LINK, "below", scalar(5.0))],
+    steps = _run(tmp_path_factory, "pf_res_fee", [_fee("unit__node__profile", WIND_LINK, "below", b64(5.0))],
                  chain=chain)
     step = _last(steps)
     assert _wind(step) == [300.0] * 48
@@ -261,12 +238,12 @@ def _baseload(step) -> list[float]:
                                                         (40.0, 100.0, 300.0)])
 def test_fixed_profile_with_asymmetric_fees(tmp_path_factory, above, wind_cost, expected) -> None:
     values = [["unit__node__profile", _BASELOAD, "profile_method", b64("fixed", "str")],
-              _fee("unit__node__profile", _BASELOAD, "above", scalar(above)),
-              _fee("unit__node__profile", _BASELOAD, "below", scalar(10.0)),
-              ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", scalar(wind_cost)]]
+              _fee("unit__node__profile", _BASELOAD, "above", b64(above)),
+              _fee("unit__node__profile", _BASELOAD, "below", b64(10.0)),
+              ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", b64(wind_cost)]]
     if wind_cost > 50.0:
         # Without coal_plant (50 CUR/MWh) the expensive wind is the only other supply.
-        values.append(["unit", "coal_plant", "existing", scalar(0.0)])
+        values.append(["unit", "coal_plant", "existing", b64(0.0)])
     step = _last(_run(tmp_path_factory, f"pf_fixed_{int(above)}_{int(wind_cost)}", values,
                       chain=BASE + ["must_run_profile"]))
     assert _baseload(step) == [expected] * 48
@@ -274,12 +251,12 @@ def test_fixed_profile_with_asymmetric_fees(tmp_path_factory, above, wind_cost, 
 
 
 def test_fixed_profile_shortfall_pays_the_fee(tmp_path_factory, weight) -> None:
-    free = _run(tmp_path_factory, "pf_free", [])
+    free = _free(tmp_path_factory)
     values = [["unit__node__profile", _BASELOAD, "profile_method", b64("fixed", "str")],
-              _fee("unit__node__profile", _BASELOAD, "above", scalar(60.0)),
-              _fee("unit__node__profile", _BASELOAD, "below", scalar(10.0))]
+              _fee("unit__node__profile", _BASELOAD, "above", b64(60.0)),
+              _fee("unit__node__profile", _BASELOAD, "below", b64(10.0))]
     steps = _run(tmp_path_factory, "pf_fixed_60_1", values + [
-        ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", scalar(1.0)]],
+        ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", b64(1.0)]],
                  chain=BASE + ["must_run_profile"])
     assert _obj(steps) - _obj(free) == pytest.approx(10.0 * 200.0 * weight, rel=1e-7)
 
@@ -292,12 +269,12 @@ def test_coarse_process_shortfall_is_one_column_per_coarse_step(tmp_path_factory
     group of 2-h steps: baseload_plant's flow is decided once per 2-h step, and so is its deviation — 48 hourly steps
     / 2 = 24 columns of vq_profile_flow_below, each 200 MW (the plant stays off: the fee 10 is below the 49 CUR/MWh it
     would save over wind).  Each 2-h step weighs its two hours, so the fee is 10·200·W, as in the hourly model."""
-    free = _run(tmp_path_factory, "pf_free", [])
-    values = [["group", "west_2h", "new_stepduration", scalar(2.0)],
+    free = _free(tmp_path_factory)
+    values = [["group", "west_2h", "new_stepduration", b64(2.0)],
               ["unit__node__profile", _BASELOAD, "profile_method", b64("fixed", "str")],
-              _fee("unit__node__profile", _BASELOAD, "above", scalar(60.0)),
-              _fee("unit__node__profile", _BASELOAD, "below", scalar(10.0)),
-              ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", scalar(1.0)]]
+              _fee("unit__node__profile", _BASELOAD, "above", b64(60.0)),
+              _fee("unit__node__profile", _BASELOAD, "below", b64(10.0)),
+              ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", b64(1.0)]]
     steps = _run(tmp_path_factory, "pf_fixed_coarse", values, chain=BASE + ["must_run_profile"],
                  entities=_COARSE_WEST)
     step = _last(steps)
@@ -315,17 +292,17 @@ def test_rule_curve_on_a_storage_state(tmp_path_factory, weight) -> None:
     common = [["storage", "battery", "storage_binding_method", b64("bind_forward_only", "str")],
               ["storage", "battery", "storage_solve_horizon_method", b64("free", "str")],
               ["storage", "battery", "storage_start_end_method", b64("fix_start", "str")],
-              ["storage", "battery", "storage_state_start", scalar(0.0)],
-              ["storage", "battery", "self_discharge_loss", scalar(0.0)],
-              ["connection", "battery_inverter", "existing", scalar(0.0)],
-              ["node", "battery", "inflow", scalar(1.0)],
-              ["profile", "rule_curve", "profile", scalar(0.5)],
+              ["storage", "battery", "storage_state_start", b64(0.0)],
+              ["storage", "battery", "self_discharge_loss", b64(0.0)],
+              ["connection", "battery_inverter", "existing", b64(0.0)],
+              ["node", "battery", "inflow", b64(1.0)],
+              ["profile", "rule_curve", "profile", b64(0.5)],
               ["storage__profile", ["battery", "rule_curve"], "profile_method", b64("none", "str")]]
     chain = BASE + ["battery"]
     plain = _run(tmp_path_factory, "pf_rule_free", common, chain=chain, entities=_RULE)
     steps = _run(tmp_path_factory, "pf_rule", common + [
-        _fee("storage__profile", ["battery", "rule_curve"], "below", scalar(2.0)),
-        _fee("storage__profile", ["battery", "rule_curve"], "above", scalar(1.0))], chain=chain, entities=_RULE)
+        _fee("storage__profile", ["battery", "rule_curve"], "below", b64(2.0)),
+        _fee("storage__profile", ["battery", "rule_curve"], "above", b64(1.0))], chain=chain, entities=_RULE)
     step = _last(steps)
     state = utf8(step.solution.value("v_state")).filter(pl.col("n") == "battery").sort("t")
     us = float(utf8(step.flex_data.p_state_unitsize.frame).filter(pl.col("n") == "battery")["value"][0])
@@ -342,80 +319,15 @@ def test_charge_target_fee(tmp_path_factory, weight) -> None:
     plain = _run(tmp_path_factory, "pf_charge_free", [], chain=chain)
     link = ["battery_built_in", "charge_floor"]
     steps = _run(tmp_path_factory, "pf_charge", [
-        ["profile", "charge_floor", "profile", scalar(0.2)],
+        ["profile", "charge_floor", "profile", b64(0.2)],
         ["storage__profile", link, "profile_target", b64("charge", "str")],
         ["storage__profile", link, "profile_method", b64("lower_limit", "str")],
-        _fee("storage__profile", link, "below", scalar(0.05))], chain=chain, entities=_CHARGE)
+        _fee("storage__profile", link, "below", b64(0.05))], chain=chain, entities=_CHARGE)
     step = _last(steps)
     assert _obj(steps) - _obj(plain) == pytest.approx(0.05 * 20.0 * weight, rel=1e-7)
     dev = utf8(step.solution.value("vq_profile_flow_below"))
     us = unitsize(step, dev["p"][0])
     assert [round(v * us, 6) for v in dev.sort("t")["value"].to_list()] == [20.0] * 48
-
-
-# ---------------------------------------------------------------------------
-# Several shapes, one LP
-
-_ROLLING = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-            ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", scalar(24.0)],
-            ["solve", "y2020_2day_dispatch", "rolling_solve_jump", scalar(12.0)]]
-_SHAPES = {
-    "period": b64({"index_type": "str", "index_name": "period", "data": [["p2020", 5.0]]}, "map"),
-    "time": b64({"index_type": "str", "index_name": "time", "data": [[t, 5.0] for t in T48]}, "map"),
-    "one_tier_ladder": ladder([("1", 5.0, None)]),
-}
-
-
-@pytest.mark.parametrize("side", ["below", "above"], ids=["curtailment", "soft_cap"])
-@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
-@pytest.mark.parametrize("shape", list(_SHAPES))
-def test_map_and_ladder_equal_the_constant(tmp_path_factory, shape, rolling, side) -> None:
-    extra = _ROLLING if rolling else []
-    ref = _run(tmp_path_factory, f"pf_c_{side}_{rolling}",
-               extra + [_fee("unit__node__profile", WIND_LINK, side, scalar(5.0))])
-    steps = _run(tmp_path_factory, f"pf_{shape}_{side}_{rolling}",
-                 extra + [_fee("unit__node__profile", WIND_LINK, side, _SHAPES[shape])])
-    assert list(steps) == list(ref)
-    if rolling:
-        assert len([k for k in ref if "_roll_" in k]) >= 3
-    for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
-
-
-_STOCH_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "stochastics.json"
-
-
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"]
-            if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
-@pytest.mark.parametrize("shape", ["period", "time", "one_tier_ladder", "period_ladder"])
-def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -> None:
-    """The branch periods take the anchor period's fee (a period map, a ladder under a period)."""
-    chain = _chain(_STOCH_JSON, "2_day_stochastic_dispatch")
-    link = ["wind_plant", "demand_node", "wind"]
-    shapes = {"period": b64({"index_type": "str", "index_name": "period", "data": [["period1", 5.0]]}, "map"),
-              "time": _SHAPES["time"], "one_tier_ladder": _SHAPES["one_tier_ladder"],
-              "period_ladder": ladder([("1", 5.0, None)], period="period1")}
-    ref = _run(tmp_path_factory, "pf_stoch_c", [_fee("unit__node__profile", link, "below", scalar(5.0))],
-               chain=chain, fixture_json=_STOCH_JSON)
-    steps = _run(tmp_path_factory, f"pf_stoch_{shape}", [_fee("unit__node__profile", link, "below", shapes[shape])],
-                 chain=chain, fixture_json=_STOCH_JSON)
-    assert list(steps) == list(ref)
-    fd = [s for k, s in ref.items() if "__realized_dispatch" not in k][-1].flex_data
-    assert utf8(fd.dt)["d"].n_unique() > 1, "expected the branch periods in the stochastic solve"
-    fee_periods = utf8(fd.p_process_profile_fee_below.frame)["d"].unique().to_list()
-    assert sorted(fee_periods) == sorted(utf8(fd.dt)["d"].unique().to_list()), "every branch period has the fee"
-    for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
 
 
 # ---------------------------------------------------------------------------
@@ -425,7 +337,7 @@ def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -
 def test_negative_fee_is_an_error(tmp_path_factory) -> None:
     with pytest.raises(FlexToolConfigError, match="must be 0 or more"):
         _RUNS.get(tmp_path_factory, alt="pf_bad", values=[_fee("unit__node__profile", WIND_LINK, "below",
-                                                              scalar(-1.0))], base_chain=BASE)
+                                                              b64(-1.0))], base_chain=BASE)
 
 
 def test_fee_results_and_cost_line(tmp_path_factory) -> None:
@@ -435,8 +347,7 @@ def test_fee_results_and_cost_line(tmp_path_factory) -> None:
     from tests.engine._unit_db import write_run_outputs
 
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt="pf_curt5",
-                                values=[_fee("unit__node__profile", WIND_LINK, "below", scalar(5.0))],
-                                base_chain=BASE)
+                                values=CURTAILMENT_5, base_chain=BASE, results=True)
     pq = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp("pf_curt5_out"))
     dt = pl.read_parquet(pq / "profile_fee_dt_eefstp.parquet")
     dev = [c for c in dt.columns if "'deviation'" in c]
@@ -450,7 +361,8 @@ def test_fee_results_and_cost_line(tmp_path_factory) -> None:
     assert costs[line].to_list() == pytest.approx([5.0 * c for c in curtailed], rel=1e-7)
     assert (pq / "profile_fee_d_eefstp.parquet").exists()
 
-    plain_steps, plain_wf, plain_scen = _RUNS.get(tmp_path_factory, alt="pf_free", values=[], base_chain=BASE)
+    plain_steps, plain_wf, plain_scen = _RUNS.get(tmp_path_factory, alt="pf_free", values=[], base_chain=BASE,
+                                                  results=True)
     plain = write_run_outputs(plain_steps, plain_wf, plain_scen, tmp_path_factory.mktemp("pf_free_out"))
     assert not (plain / "profile_fee_dt_eefstp.parquet").exists()
     assert not [c for c in pl.read_parquet(plain / "costs_dt_p.parquet").columns if "profile fee" in c]

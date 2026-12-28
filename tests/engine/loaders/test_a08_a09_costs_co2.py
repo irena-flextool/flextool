@@ -8,9 +8,7 @@ returns ``None`` independently, so a single source-only / sink-only /
 process-only fixture suffices to verify the disjoint-routing contract.  The
 four ``pssdt_varCost_*`` index sets and ``p_pssdt_varCost`` are not seeded by
 the loader: the DB overlay builds them (``_direct.apply_varcost_params``,
-``tests/engine/test_varcost_index_sets.py``), and a reader-less CSV reload
-seeds them in ``flextool.engine._csv_reload._field_seeds``; the A8 checks of
-those reads are with the reload hook (``tests/csv_reload/test_dump_seeds.py``).
+``tests/engine/test_varcost_index_sets.py``).
 
 A.9 covers ``flextool.engine.preprocess.flex_data._load_co2._load_co2_cap`` — the loader
 behind the per-period CO2-cap constraint family.  Tests focus on the
@@ -142,8 +140,8 @@ def test_co2_cap_blank_shortcuts(tmp_path: Path):
     ``flow_to_co2_capped`` included).
 
     1. ``pss_eff=None`` AND ``pss_noEff=None`` -> early gate (no disk).
-    2. ``pss_eff`` populated but ``group_co2_max_period.csv`` absent.
-    3. ``group_co2_max_period.csv`` exists but height=0.
+    2. ``pss_eff`` populated but ``group_co2_max_annual.csv`` absent.
+    3. ``group_co2_max_annual.csv`` exists but height=0.
     """
     inp, sd = _make_dirs(tmp_path)
     dt = pl.DataFrame({"d": ["d1"], "t": ["t1"]})
@@ -155,13 +153,13 @@ def test_co2_cap_blank_shortcuts(tmp_path: Path):
     # Hand-calc: pss_eff is None and pss_noEff is None -> 5 Nones.
     assert out1 == (None, None, None, None, None)
 
-    # (2) pss_eff populated but no group_co2_max_period.csv on disk.
+    # (2) pss_eff populated but no group_co2_max_annual.csv on disk.
     out2 = _load_co2_cap(inp, sd, pss_eff, dt, provider=provider_from_csv_dirs(inp, sd))
     # Hand-calc: file absent -> 5 Nones.
     assert out2 == (None, None, None, None, None)
 
-    # (3) header-only group_co2_max_period.csv -> g_max.height==0 gate.
-    _write(sd / "group_co2_max_period.csv", "group\n")
+    # (3) header-only group_co2_max_annual.csv -> g_max.height==0 gate.
+    _write(sd / "group_co2_max_annual.csv", "group\n")
     out3 = _load_co2_cap(inp, sd, pss_eff, dt, provider=provider_from_csv_dirs(inp, sd))
     # Hand-calc: g_max.height==0 -> 5 Nones (distinct code path from (2)).
     assert out3 == (None, None, None, None, None)
@@ -170,7 +168,7 @@ def test_co2_cap_blank_shortcuts(tmp_path: Path):
 def test_co2_cap_no_priced_node_intersection_returns_none(tmp_path: Path):
     """Covers A9-co2_cap_no_priced_node_intersection_returns_none.
 
-    ``group_co2_max_period.csv`` names group g1; ``group__node.csv``
+    ``group_co2_max_annual.csv`` names group g1; ``group__node.csv``
     maps g1 -> n2; ``commodity_node_co2.csv`` covers n1 only.  The
     3-way join produces ``gcn`` height=0 -> the helper must return
     the 5-tuple of Nones (``flow_to_co2_capped`` included)
@@ -179,7 +177,7 @@ def test_co2_cap_no_priced_node_intersection_returns_none(tmp_path: Path):
     inp, sd = _make_dirs(tmp_path)
     dt = pl.DataFrame({"d": ["d1"], "t": ["t1"]})
     pss_eff = pl.DataFrame({"p": ["p1"], "source": ["n1"], "sink": ["n2"]})
-    _write(sd / "group_co2_max_period.csv", "group\ng1\n")
+    _write(sd / "group_co2_max_annual.csv", "group\ng1\n")
     _write(inp / "group__node.csv", "group,node\ng1,n2\n")
     _write(sd / "commodity_node_co2.csv", "commodity,node\nc1,n1\n")
 

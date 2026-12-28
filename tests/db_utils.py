@@ -1,4 +1,7 @@
-"""Utilities for managing the FlexTool test database fixture.
+"""The databases of the tests: built from a fixture, the shipped schema or rows (:func:`new_db`), and the fixtures.
+
+A test of a small model starts from ``tests.engine._unit_db.make_db`` (a fixture and one override alternative) or, for
+a model of its own, from :func:`new_db`.  Neither loads the engine.
 
 Developer workflow
 ------------------
@@ -11,23 +14,28 @@ To (re-)create the SQLite DB from the JSON fixture (e.g. after pulling changes):
     python test/db_utils.py import test/fixtures/tests.json test/tests.sqlite
 
 The SQLite DB is NOT committed to git. The JSON fixture is.
-The test suite calls json_to_db() automatically at session start via conftest.py.
+The fixture ``fixture_db`` of ``tests/conftest.py`` builds the databases that several tests share.
 """
 from __future__ import annotations
 
 import base64
+import functools
 import json
+import tempfile
 from pathlib import Path
 
 import pandas as pd
-from spinedb_api import export_data, import_data
+from spinedb_api import Array, Map, export_data, from_database, import_data, to_database
 
 # The fixtures' [base64, type] value packing lives with the schema-section
 # generator so that tools in the package need not import from ``tests``.
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.fixture_schema import pack_value as _pack_value
 from flextool.update_flextool.fixture_schema import unpack_value as _unpack_value
 from flextool.update_flextool.fixture_schema import dump_fixture_json
 from flextool.update_flextool.db_handle import open_database_mapping
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def db_to_json(db_path: Path, json_path: Path) -> None:
@@ -61,6 +69,151 @@ def json_to_db(json_path: Path, db_path: Path) -> str:
     return url
 
 
+def b64(value, kind: str | None = None) -> list:
+    """*value* as the fixtures pack it, ``[base64, type]``.  Without *kind* the type is read from the value: a text, a
+    yes / no, a number (stored as a float), a list of texts (an array), a dict (an array with ``value_type``, else a
+    map); a null has none."""
+    if kind is None and value is not None:
+        if isinstance(value, list | tuple):
+            value = {"value_type": "str", "data": list(value)}
+        if isinstance(value, dict):
+            kind = "array" if "value_type" in value else "map"
+        elif isinstance(value, bool | str):
+            kind = "bool" if isinstance(value, bool) else "str"
+        else:
+            value, kind = float(value), "float"
+    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), kind]
+
+
+def b64_map(values: dict, index_name: str | None = "period") -> list:
+    """The packed one-level map *values* (``index_name=None``: no name is written, Spine's silent ``x``)."""
+    named = {} if index_name is None else {"index_name": index_name}
+    return b64({"index_type": "str", **named, "data": [[k, v] for k, v in values.items()]}, "map")
+
+
+def named_apart(suffix: str, entities: list, values: list, *, names: tuple[str, ...] = ()) -> tuple[list, list]:
+    """The rows ``[class, entity, …]`` and ``[class, entity, parameter, packed value]`` with *suffix* on every name that
+    *entities* add, or on *names*, wherever it stands: several cases of one small system fit into one model this way.  Each
+    of *names* must stand in a row: a name written wrongly would leave its entity shared by the cases."""
+    own = set(names) or {row[1] for row in entities if isinstance(row[1], str)}
+    in_rows = {n for row in (*entities, *values) for n in ([row[1]] if isinstance(row[1], str) else row[1])}
+    if own - in_rows:
+        raise ValueError(f"no row has the name(s) {', '.join(sorted(own - in_rows))}")
+
+    def name(x):
+        return [name(y) for y in x] if isinstance(x, list | tuple) else f"{x}{suffix}" if x in own else x
+
+    def value(param: str, packed):
+        if not (param.startswith("constraint_") and param.endswith("_coeff")):
+            return packed
+        table = json.loads(base64.b64decode(packed[0]))         # a map keyed by constraint names
+        return b64({**table, "data": [[name(k), v] for k, v in table["data"]]}, "map")
+
+    return [[cls, name(e), *rest] for cls, e, *rest in entities], [
+        [cls, name(e), param, v if isinstance(v, bool) else value(param, v), *rest] for cls, e, param, v, *rest in values]
+
+
+def scenario_chain(fixture: Path, scenario: str) -> list[str]:
+    """The alternatives of *scenario* in the fixture JSON, in their order (the lowest rank first)."""
+    after = {alternative: following for name, alternative, following
+             in json.loads(fixture.read_text(encoding="utf-8"))["scenario_alternatives"] if name == scenario}
+    chain = [next(alternative for alternative in after if alternative not in after.values())]
+    while after[chain[-1]] is not None:
+        chain.append(after[chain[-1]])
+    return chain
+
+
+def new_db(path: Path | str, source: Path | dict | None = None, **rows) -> str:
+    """A new database *path* at the current version; returns its URL.  It holds the shipped schema or, with *source*, a
+    fixture (its JSON file, or its data), and on top the *rows*: the sections of ``spinedb_api.import_data``, their
+    values packed (:func:`b64`) or plain.
+
+    The schema and the committed fixtures are built once per process and copied from then on."""
+    path = Path(path)
+    if isinstance(source, Path) and source.resolve().parent != FIXTURES:
+        source = json.loads(source.read_text(encoding="utf-8"))
+    if isinstance(source, dict):
+        _write_db(path, source)
+    else:
+        path.write_bytes(_built(None if source is None else source.resolve()))
+    url = _url(path)
+    if rows:
+        with open_database_mapping(url) as db:
+            _import(db, rows)
+    return url
+
+
+def _url(path: Path) -> str:
+    return f"sqlite:///{path.resolve().as_posix()}"
+
+
+@functools.lru_cache(maxsize=None)
+def _built(fixture: Path | None) -> bytes:
+    """The database file of the shipped schema, or of the committed *fixture*."""
+    from flextool._resources import package_data_path
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "base.sqlite"
+        if fixture is None:
+            initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(path), verbose=False)
+        else:
+            _write_db(path, json.loads(fixture.read_text(encoding="utf-8")))
+        return path.read_bytes()
+
+
+def _write_db(path: Path, data: dict) -> None:
+    from flextool.update_flextool.db_migration import migrate_database
+
+    with open_database_mapping(_url(path), create=True) as db:
+        _import(db, data)
+    migrate_database(_url(path))
+
+
+def _import(db, rows: dict) -> None:
+    def stored(value):
+        return _unpack_value(value) if isinstance(value, list) else to_database(value)
+
+    _count, errors = import_data(db, unparse_value=stored, **rows)
+    if errors:
+        raise RuntimeError(f"Import errors: {errors[:5]}")
+    db.commit_session("Import test data")
+
+
+def stored_values(url: str) -> dict:
+    """``{(class, byname, parameter, alternative): value}`` of the database, as Spine reads them."""
+    with open_database_mapping(url) as db:
+        return {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"],
+                 v["alternative_name"]): from_database(v["value"], v["type"]) for v in db.get_items("parameter_value")}
+
+
+def plain(value):
+    """A value to compare, with its index names (a ladder and a map with the same numbers differ only there): a map as
+    ``(index name, ((index, value), ...))``, an array as ``("array", (value, ...))``."""
+    if isinstance(value, Map):
+        return value.index_name, tuple((str(i), plain(v)) for i, v in zip(value.indexes, value.values))
+    return ("array", tuple(plain(v) for v in value.values)) if isinstance(value, Array) else value
+
+
+def round_trip(url: str, folder: Path, *, include_advanced: bool = True) -> str:
+    """The database written to the workbook ``folder/book.xlsx`` and read into a new one; returns the new one's URL."""
+    from flextool.export_to_tabular.export_to_excel import export_to_excel
+
+    export_to_excel(url, str(folder / "book.xlsx"), include_advanced=include_advanced, verbose=False)
+    return db_of_workbook(folder / "book.xlsx", folder / "back.sqlite")
+
+
+def db_of_workbook(xlsx: Path, path: Path) -> str:
+    """A new database *path* with the content of the workbook, as the window imports it; returns its URL."""
+    from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
+    from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
+
+    url = new_db(path)
+    write_sheet_data_to_db(read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"}), url,
+                           purge_first=True, keep_entities=True)
+    return url
+
+
 def names_before_v85() -> dict[tuple[str, str], tuple[str, str]]:
     """``{(class, name) at data version 85: (class, name) before it}`` of the definitions the v85 step moved from
     ``node`` / ``node__profile`` to ``storage`` / ``storage__profile`` (renamed or not)."""
@@ -76,16 +229,23 @@ def name_at_v85(key: tuple[str, str]) -> tuple[str, str]:
     return {old: new for new, old in names_before_v85().items()}.get(key, key)
 
 
-def name_now(key: tuple[str, str], since: int = 85) -> tuple[str, str]:
-    """The ``(class, name)`` at the current data version of the definition *key*, as the steps from *since* on rename
-    it (``common._DEFINITION_RENAMES`` in order: v85 moves it to ``storage``, v86 renames
-    ``storage_nested_fix_method`` and ``fix_storage_periods``)."""
+def name_now(key: tuple[str, str], since: int = 85, up_to: int = FLEXTOOL_DB_VERSION) -> tuple[str, str]:
+    """The ``(class, name)`` at data version *up_to* (the current one) of the definition *key*, as the steps from *since*
+    on rename it (``common._DEFINITION_RENAMES`` in order: v85 moves it to ``storage``, v86 renames
+    ``storage_nested_fix_method`` and ``fix_storage_periods``, v90 the CO2 limits)."""
     from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
 
     for version, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
-        if version >= since and (old_cls, old) == key:
+        if since <= version <= up_to and (old_cls, old) == key:
             key = (new_cls, new)
     return key
+
+
+def name_before_v90(key: tuple[str, str]) -> tuple[str, str]:
+    """The ``(class, name)`` at data version 89 of the definition *key* (its name now)."""
+    from flextool.update_flextool.db_migration.v90_names import V90_RENAMES
+
+    return {(cls, new): (cls, old) for cls, old, new in V90_RENAMES}.get(key, key)
 
 
 def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
@@ -104,26 +264,30 @@ def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
 
 def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its name before v85) as the steps from 85 on write it: :func:`as_v85_writes`,
-    then the v86 and v87 text edits of its current name (:func:`name_now`; ``common.edited_text``, which keeps the rest
+    then the v86 and v87 text edits of its name there (:func:`name_now`; ``common.edited_text``, which keeps the rest
     of an edited text), then the v87 layout (``v87_layout.V87_DESCRIPTION_LAYOUT``: the laid-out text in place of
     exactly its old one), then the v88 texts (``v88_separate_dispatch.TEXTS``, the members it removes left out: in
-    place of exactly the old text, in a database with every extension)."""
+    place of exactly the old text, in a database with every extension), then the v90 texts of its new name
+    (``v90_names.V90_NAME_TEXTS``)."""
     from flextool.update_flextool.db_migration import v86, v87
     from flextool.update_flextool.db_migration.v88_separate_dispatch import TEXTS
     from flextool.update_flextool.extensions import resolve_description
     from flextool.update_flextool.db_migration.common import edited_text
     from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
+    from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
 
-    text = as_v85_writes(key, text)
+    text, then = as_v85_writes(key, text), name_now(key, up_to=89)
     if text is None:
         return None
     edits = {**v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}
-    text = edited_text(edits.get(name_now(key), ()), text)
-    text = edited_text(v87._V87_COMMODITY_PRICE_TEXT_EDITS.get(name_now(key), ()), text)
-    old, laid_out = V87_DESCRIPTION_LAYOUT.get(name_now(key), (None, None))
+    text = edited_text(edits.get(then, ()), text)
+    text = edited_text(v87._V87_COMMODITY_PRICE_TEXT_EDITS.get(then, ()), text)
+    old, laid_out = V87_DESCRIPTION_LAYOUT.get(then, (None, None))
     text = laid_out if text == old else text
-    old, new = TEXTS.get(name_now(key), (None, None))
-    return resolve_description(new) if old is not None and text == resolve_description(old) else text
+    old, new = TEXTS.get(then, (None, None))
+    text = resolve_description(new) if old is not None and text == resolve_description(old) else text
+    old, new = V90_NAME_TEXTS.get(name_now(key), (None, None))
+    return new if text == old else text
 
 
 def without_built_in_storages(data: dict) -> dict:
@@ -133,7 +297,7 @@ def without_built_in_storages(data: dict) -> dict:
     import copy
 
     data = copy.deepcopy(data)
-    nits = base64.b64encode(json.dumps("node_is_the_storage").encode()).decode("ascii")
+    nits = b64("node_is_the_storage")[0]
     node_storages = {pv[1] for pv in data["parameter_values"]
                      if pv[0] == "storage" and pv[2] == "storage_method" and pv[3][0] == nits}
     built_in = {e[1] for e in data["entities"] if e[0] == "storage"} - node_storages
@@ -147,28 +311,37 @@ def without_built_in_storages(data: dict) -> dict:
 
 
 def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
-    """*text* of the definition *key* (its class and name at data version 86) with the v86 text edits undone: the
+    """*text* of the definition *key* (its class and name now or at data version 86) with the v86 text edits undone: the
     description a database at 85 holds (the 4.8.0 shipped text, where the shipped schema has the one of data version 86)."""
     from flextool.update_flextool.db_migration import v86
 
     if text is None:
         return None
     edits = {**v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}
-    for old, new in reversed(edits.get(key, ())):
+    for old, new in reversed(edits.get(name_before_v90(key), ())):
         text = text.replace(new, old)  # an insertion's new part holds its old part: no guard on the old one
     return text
 
 
 def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
-    """*text* of the definition *key* (its class and name now) with the v87 changes undone: the layout
+    """*text* of the definition *key* (its class and name now) with the changes of v87 and later undone: the texts
+    data versions 90 and 89 rewrote (``V90_TEXTS``, ``V90_NAME_TEXTS``, ``V89_TEXTS``), then the v87 layout
     (``v87_layout.V87_DESCRIPTION_LAYOUT``, which also names the window user constraints and the max-holding
     baseline), then the commodity price text edits: the description a database at 86 holds, where the shipped schema
     has the one of data version 87."""
     from flextool.update_flextool.db_migration import v87
     from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
+    from flextool.update_flextool.db_migration.v89 import V89_TEXTS
+    from flextool.update_flextool.db_migration.v90 import V90_TEXTS
+    from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
 
     if text is None:
         return None
+    for texts in (V90_TEXTS, V90_NAME_TEXTS, V89_TEXTS):
+        before, after = texts.get(key, (None, None))
+        if text == after:
+            text = before
+    key = name_before_v90(key)
     old_text, laid_out = V87_DESCRIPTION_LAYOUT.get(key, (None, None))
     if text == laid_out:
         text = old_text
@@ -177,23 +350,43 @@ def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
     return text
 
 
+def with_names_before_v90(data: dict) -> dict:
+    """The fixture data *data* (the JSON import form) with the parameter names and ``co2_method`` choices of data version
+    89 (``v90_names``); the descriptions stay.  A new dict."""
+    import copy
+
+    from flextool.update_flextool.db_migration.v90_names import V90_CO2_CHOICES
+
+    choices = {b64(new)[0]: b64(old)[0] for old, new in V90_CO2_CHOICES.items()}
+
+    def old_choice(value):
+        return [choices.get(value[0], value[0]), *value[1:]]
+
+    data = copy.deepcopy(data)
+    data["parameter_value_lists"] = [[r[0], old_choice(r[1])] if r[0] == "co2_methods" else r
+                                     for r in data["parameter_value_lists"]]
+    for section in ("parameter_definitions", "parameter_types"):
+        data[section] = [[*name_before_v90((r[0], r[1])), *r[2:]] for r in data[section]]
+    data["parameter_values"] = [
+        [pv[0], pv[1], name_before_v90((pv[0], pv[2]))[1],
+         old_choice(pv[3]) if (pv[0], pv[2]) == ("group", "co2_method") else pv[3], *pv[4:]]
+        for pv in data["parameter_values"]]
+    return data
+
+
 def as_v85_data(data: dict) -> dict:
-    """The fixture data *data* (data version 86, the JSON import form) in the vocabulary of data version 85: the v86
+    """The fixture data *data* (the current data version, the JSON import form) in the vocabulary of data version 85: the
+    v90 renames undone (:func:`with_names_before_v90`), the v86
     renames undone (``storage_nested_method`` / ``plans_to_lower_solve_periods`` and the value list), the
     ``lifetime_method`` defaults reinvest_automatic, the definitions, list and member v86 adds gone, and the v86
     descriptions edited back (``v86`` text edits reversed).  The ``lifetime_method`` values the v86 upgrade wrote stay:
     under the old default they change nothing, and the v86 step writes nothing where they are.  A new dict."""
-    import copy
-
     from flextool.update_flextool.db_migration import v86
 
-    def packed(value) -> list:
-        return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), "str"]
-
-    data = copy.deepcopy(data)
+    data = with_names_before_v90(data)
     renamed = {(cls, new): old for cls, old, new in v86.V86_RENAMES}
     added = {("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")}
-    follow = packed("follow_quantity")[0]
+    follow = b64("follow_quantity")[0]
     data["parameter_value_lists"] = [
         [v86.V86_OLD_NESTED_LIST if r[0] == v86.V86_NESTED_LIST else r[0], *r[1:]]
         for r in data["parameter_value_lists"]
@@ -210,7 +403,7 @@ def as_v85_data(data: dict) -> dict:
         if row[3] == v86.V86_NESTED_LIST:
             row[3] = v86.V86_OLD_NESTED_LIST
         if row[1] == "lifetime_method" and row[0] in v86.V86_LIFETIME_CLASSES:
-            row[2] = packed(v86.V86_OLD_LIFETIME_DEFAULT)
+            row[2] = b64(v86.V86_OLD_LIFETIME_DEFAULT)
         definitions.append(row)
     data["parameter_definitions"] = definitions
     data["parameter_types"] = [[r[0], renamed.get((r[0], r[1]), r[1]), *r[2:]] for r in data["parameter_types"]
@@ -243,8 +436,8 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
 
     data = as_v85_data(data)
     old_name = names_before_v85()
-    renamed = {base64.b64encode(json.dumps(new).encode()).decode("ascii"):
-               base64.b64encode(json.dumps(old).encode()).decode("ascii") for old, new in V85_TRANSFER_RENAME.items()}
+    renamed = {b64(new)[0]:
+               b64(old)[0] for old, new in V85_TRANSFER_RENAME.items()}
     transfer_params = set(V85_TRANSFER_LISTS.values())
 
     def before_v85(value):
@@ -266,7 +459,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
         ["node__profile", ["node", "profile"], *profile_class[2:]]]
     lists = [[r[0], before_v85(r[1])] if r[0] in V85_TRANSFER_LISTS else r
              for r in data["parameter_value_lists"] if r[0] not in V85_LISTS]
-    lists.append(["node_type", [base64.b64encode(json.dumps("storage").encode()).decode("ascii"), "str"]])
+    lists.append(["node_type", b64("storage")])
     data["parameter_value_lists"] = lists
     for key in ("parameter_definitions", "parameter_types"):
         rows = []
@@ -298,7 +491,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
         cls, name = entity(ea[0], ea[1])
         alternatives.append([cls, name, *ea[2:]])
     data["entity_alternatives"] = alternatives
-    storage_type = [base64.b64encode(json.dumps("storage").encode()).decode("ascii"), "str"]
+    storage_type = b64("storage")
     values = []
     for pv in data["parameter_values"]:
         if pv[0] == "storage":
@@ -321,7 +514,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     if version is not None:
         for row in data["parameter_definitions"]:
             if row[:2] == ["model", "version"]:
-                row[2] = [base64.b64encode(json.dumps(float(version)).encode()).decode("ascii"), "float"]
+                row[2] = b64(version)
     return data
 
 
@@ -414,8 +607,6 @@ def add_storage(db, node: str, alternative: str, *, unit_size_energy: float, num
     """Add to the open ``DatabaseMapping`` *db* a ``node_is_the_storage`` storage on *node* (named as the node),
     active in *alternative*, with the values of :func:`storage_rows` in *alternative* (Spine value objects, such as
     ``Map``, are written as they are).  Commits nothing."""
-    from spinedb_api import to_database
-
     entities, values = storage_rows(node, unit_size_energy=unit_size_energy,
                                     number_of_existing_storages=number_of_existing_storages, **parameters)
     for cls, name in entities:

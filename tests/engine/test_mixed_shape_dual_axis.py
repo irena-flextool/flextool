@@ -452,28 +452,28 @@ def test_case11_inactive_token_not_broadcast(tmp_path, mode):
 @pytest.mark.parametrize("mode", MODES)
 def test_case12_period_only_explicit_time_map_rejected(tmp_path, mode):
     url = _build_db(
-        tmp_path / "db.sqlite", "group", "co2_max_period",
+        tmp_path / "db.sqlite", "group", "co2_max_annual",
         [("g_time", _m(TIMESTEPS, [10.0, 20.0], "time"))],
     )
     reader, enums = _reader(url, mode)
     dt = _dt(enums)
     with _maybe_global(enums):
         with pytest.raises(FlexToolConfigError):
-            resolve_param_shape(reader, "group", "co2_max_period",
+            resolve_param_shape(reader, "group", "co2_max_annual",
                                 period_filter=dt)
 
 
 def test_case12_period_only_silent_time_keys_rejected(tmp_path):
     # Silent index_name but keys are timesteps → classified t → rejected.
     url = _build_db(
-        tmp_path / "db.sqlite", "group", "co2_max_period",
+        tmp_path / "db.sqlite", "group", "co2_max_annual",
         [("g_silent_time", _m(TIMESTEPS, [10.0, 20.0]))],
     )
     reader, enums = _reader(url, "with_enums")
     dt = _dt(enums)
     with _maybe_global(enums):
         with pytest.raises(FlexToolConfigError):
-            resolve_param_shape(reader, "group", "co2_max_period",
+            resolve_param_shape(reader, "group", "co2_max_annual",
                                 period_filter=dt)
 
 

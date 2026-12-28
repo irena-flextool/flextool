@@ -43,14 +43,14 @@ def _json_inflow(alt: str = "west", node: str = "west") -> dict[str, float]:
 WEST = _json_inflow()
 
 
-def _dz(ratio: float = 0.1, method: str = "dynamic_only", max_share: float = 0.1,
+def _dz(ratio: float = 0.1, method: str | None = "dynamic_only", max_share: float = 0.1,
         penalty: float = 1000.0) -> tuple[list, list]:
     """``dz`` (up) on electricity with the group ratio ``ratio`` and coal as the only provider (no process
     ratio, no reservation)."""
     rel = ["dz", "up", PLANT, "west"]
     ents = [["reserve", "dz", None], ["reserve__upDown__group", GRP, None], [REL, rel, None]]
-    vals = [["reserve__upDown__group", GRP, "reserve_method", b64(method, "str")],
-            ["reserve__upDown__group", GRP, "penalty_reserve", b64(penalty, "float")],
+    vals = [["reserve__upDown__group", GRP, "reserve_method", b64(method, "str")]] if method is not None else []
+    vals += [["reserve__upDown__group", GRP, "penalty_reserve", b64(penalty, "float")],
             [REL, rel, "max_share", b64(max_share, "float")],
             [REL, rel, "reliability", b64(1.0, "float")]]
     if ratio:
@@ -274,11 +274,16 @@ def test_energy_margin_not_in_group_demand(tmp_path_factory, method: str) -> Non
             assert float(m.row_lb[i]) == pytest.approx(-inflow[(node, d, t)], rel=1e-9), nm
 
 
-def test_ratio_without_dynamic_method_warns(tmp_path_factory) -> None:
-    """A group ratio on a timeseries_only group is ignored, with one warning naming the group."""
+def test_ratio_without_dynamic_method(tmp_path_factory) -> None:
+    """A group ratio on a group whose reserve_method is explicitly timeseries_only is ignored without a warning (a
+    choice); on a group without a reserve_method (a forgotten switch) one warning names the group."""
     ents, vals = _dz(method="timeseries_only")
     vals.append(["reserve__upDown__group", GRP, "reservation", b64(10.0, "float")])
     with capture_coded() as got:
         step = solve(tmp_path_factory, alt="gd_warn", base_chain=PLANT_CHAIN, entities=ents, values=vals)
-    assert [n for call in got.calls if call.code == "W-0109" for n in call.names] == ["dz, up, electricity"]
+    assert "W-0109" not in got.codes()
     assert not _rows(build(step.flex_data))
+    ents, vals = _dz(method=None)
+    with capture_coded() as got:
+        solve(tmp_path_factory, alt="gd_warn_unset", base_chain=PLANT_CHAIN, entities=ents, values=vals)
+    assert [n for call in got.calls if call.code == "W-0109" for n in call.names] == ["dz, up, electricity"]

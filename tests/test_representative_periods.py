@@ -4,6 +4,7 @@ Unit tests for the clustering and weight algorithms, plus functional tests
 that verify the full pipeline: build model → cluster → solve with RP weights.
 """
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -305,9 +306,10 @@ def _setup_rp_scenario(db_url: str, n_rp: int, period_length: int, storage_nodes
         db.commit_session("RP scenario setup")
 
 
-@pytest.fixture
-def small_yaml(tmp_path):
-    """Create a small YAML spec for testing."""
+@pytest.fixture(scope="module")
+def full_model(tmp_path_factory):
+    """``(database, total cost)`` of the model below over all its 168 h (7 days), built and run once."""
+    folder = tmp_path_factory.mktemp("rp_full")
     yaml_content = """\
 profile_lengths: 168
 
@@ -388,36 +390,28 @@ technologies:
         efficiency: 1.0
         invest_cost: 800
 """
-    yaml_file = tmp_path / "test_model.yaml"
+    yaml_file = folder / "test_model.yaml"
     yaml_file.write_text(yaml_content)
-    return str(yaml_file)
+    db = folder / "full.sqlite"
+    _build_test_db(str(db), str(yaml_file), seed=42)
+    return db, _run_flextool(str(db), str(folder / "out_full.sqlite"), "generated_scenario")
 
 
-@pytest.mark.slow
+def _cost_with_representatives(full_model, tmp_path, n_rp: int) -> tuple[float, float]:
+    """The total cost of the full model and of the same database with *n_rp* representative days of 24 h."""
+    full, cost_full = full_model
+    db = shutil.copyfile(full, tmp_path / "rp.sqlite")
+    _setup_rp_scenario(f"sqlite:///{db}", n_rp=n_rp, period_length=24,
+                       storage_nodes=["battery_Mercury_elec", "battery_Venus_elec", "battery_Earth_elec"])
+    return cost_full, _run_flextool(str(db), str(tmp_path / "out_rp.sqlite"), "rp_scenario")
+
+
 class TestRPAllRepresented:
     """When ALL periods are selected as representatives, the result should
     match the full model very closely."""
 
-    def test_all_represented_matches_full(self, small_yaml, tmp_path):
-        db_full = str(tmp_path / "full.sqlite")
-        db_rp = str(tmp_path / "rp.sqlite")
-        out_full = str(tmp_path / "out_full.sqlite")
-        out_rp = str(tmp_path / "out_rp.sqlite")
-
-        # Build two identical models
-        _build_test_db(db_full, small_yaml, seed=42)
-        _build_test_db(db_rp, small_yaml, seed=42)
-
-        # Full model: 168h = 7 days of 24h
-        cost_full = _run_flextool(db_full, out_full, "generated_scenario")
-
-        # RP model: ALL 7 days selected
-        storage_nodes = [
-            "battery_Mercury_elec", "battery_Venus_elec", "battery_Earth_elec"
-        ]
-        _setup_rp_scenario(f"sqlite:///{db_rp}", n_rp=7, period_length=24,
-                          storage_nodes=storage_nodes)
-        cost_rp = _run_flextool(db_rp, out_rp, "rp_scenario")
+    def test_all_represented_matches_full(self, full_model, tmp_path):
+        cost_full, cost_rp = _cost_with_representatives(full_model, tmp_path, n_rp=7)
 
         # Should be very close (within 1%)
         rel_diff = abs(cost_rp - cost_full) / abs(cost_full)
@@ -427,29 +421,13 @@ class TestRPAllRepresented:
         )
 
 
-@pytest.mark.slow
 class TestRPHalfRepresented:
     """With about half the periods represented, results should be reasonably
     close to the full model."""
 
-    def test_half_represented_close(self, small_yaml, tmp_path):
-        db_full = str(tmp_path / "full.sqlite")
-        db_rp = str(tmp_path / "rp.sqlite")
-        out_full = str(tmp_path / "out_full.sqlite")
-        out_rp = str(tmp_path / "out_rp.sqlite")
-
-        _build_test_db(db_full, small_yaml, seed=42)
-        _build_test_db(db_rp, small_yaml, seed=42)
-
-        cost_full = _run_flextool(db_full, out_full, "generated_scenario")
-
-        # RP model: 4 of 7 days
-        storage_nodes = [
-            "battery_Mercury_elec", "battery_Venus_elec", "battery_Earth_elec"
-        ]
-        _setup_rp_scenario(f"sqlite:///{db_rp}", n_rp=4, period_length=24,
-                          storage_nodes=storage_nodes)
-        cost_rp = _run_flextool(db_rp, out_rp, "rp_scenario")
+    def test_half_represented_close(self, full_model, tmp_path):
+        """4 of the 7 days."""
+        cost_full, cost_rp = _cost_with_representatives(full_model, tmp_path, n_rp=4)
 
         # Should be within 20%
         rel_diff = abs(cost_rp - cost_full) / abs(cost_full)

@@ -17,24 +17,30 @@ dispatch-parent solve that has an auto-spawned realized-dispatch sibling (OC1 se
 add none of its own degenerate contribution either — the sibling re-solves the same hours for real and
 carries that forward instead.
 
-Vehicle: ``2_day_stochastic_dispatch`` of ``tests/fixtures/stochastics.json`` (one real period
-``period1`` = the period label, which has no dispatch, and four forecast branch periods; a forecasts-only fan), coal moved to a ladder.  A
-ladder whose cheap tier is the flat price (16) and unlimited must cost exactly what the flat price
-costs.  The rolling smoke test uses ``1_week_rolling_wind``.  Databases are built from the JSON
-fixture (never a checked-in ``.sqlite``); the stochastic branch weights are rewritten in the
-``stochastic_branches`` map for the skewed cases.
+Vehicle: ``2_day_stochastic_dispatch`` of ``tests/fixtures/stochastics.json`` (one real period ``period1`` = the
+period label, which has no dispatch, and four forecast branch periods; a forecasts-only fan).  Each case is a system of
+its own beside the others (:func:`_system`): a town of 100 MW, a wind plant of 100 MW and a plant of efficiency 0.8
+that burns a commodity of its own, priced flat or by a ladder.  Hand values: a branch buys what its wind (the fixture's
+series, with sum W over the 48 h) leaves of the demand, 100 · (48 − W) / 0.8 MWh (:data:`BOUGHT`), so every branch
+buys another amount; the two days stand for a year (``years_represented`` 1), a factor of 365 / 2 on each cost, and a
+branch has its share of the weights.  The rolling tests use ``1_week_rolling_wind``.  Databases are built from the JSON
+fixture (never a checked-in ``.sqlite``); the stochastic branch weights are rewritten in the ``stochastic_branches`` map
+for the skewed model.
 """
 from __future__ import annotations
 
 import base64
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import b64, build, cstr_over, make_db, run, utf8
+from tests.db_utils import named_apart
+from tests.engine._lp_rows import lp_by_name, row_bounds
+from tests.engine._unit_db import b64, build, make_db, run, utf8
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STOCHASTICS_JSON = REPO_ROOT / "tests" / "fixtures" / "stochastics.json"
@@ -47,12 +53,14 @@ FLAT_PRICE = 16.0
 # Input weights 1/2/3/4: the four forecasts renormalise to 0.1/0.2/0.3/0.4 (the period label has no dispatch).
 SKEWED = {"realized": 1.0, "upper": 2.0, "lower": 3.0, "mid": 4.0}
 SKEWED_BW = {"period1_realized": 0.1, "period1_upper": 0.2, "period1_lower": 0.3, "period1_mid": 0.4}
-WEIGHTS = {"uniform": None, "skewed": SKEWED}
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+#: Two days for a year.
+ANNUAL = 365.0 / 2.0
+#: The sum of the 48 wind values of each branch in the fixture, and the MWh that a system buys in it.
+WIND = {"period1_realized": 21.804278, "period1_upper": 43.267821, "period1_lower": 9.275548, "period1_mid": 23.70334}
+BOUGHT = {d: 100.0 * (48.0 - w) / 0.8 for d, w in WIND.items()}
+#: Tier 1 of the systems with a cap, MWh in the two days: less than three of the branches need (4 840.6, 3 274.5 and
+#: 3 037.1), more than ``upper`` does (591.5).  Authored per calendar year: 3 000 · 365 / 2.
+CAP = 3000.0
 
 
 # ---------------------------------------------------------------------------
@@ -72,7 +80,7 @@ def _fixture_json(tmp_path_factory, weights: dict[str, float] | None) -> Path:
                 for branch, branch_map in period_map["data"]:
                     for _step, leaf in branch_map["data"]:
                         leaf["data"] = [[leaf["data"][0][0], weights[branch]]]
-            row[3][0] = base64.b64encode(json.dumps(spine_map).encode()).decode("ascii")
+            row[3] = b64(spine_map, "map")
             rewritten = True
     assert rewritten, "2day_dispatch stochastic_branches not found; the fixture layout changed"
     path = tmp_path_factory.mktemp("stoch_weights") / "stochastics.json"
@@ -108,8 +116,8 @@ def _cumulative(tiers: dict) -> list:
             ["commodity", "coal", "price_ladder_cumulative", b64(value, "map")]]
 
 
-def _steps(tmp_path_factory, alt: str, values: list, weights=None, chain=CHAIN_2DAY) -> dict:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain,
+def _steps(tmp_path_factory, alt: str, values: list, weights=None, chain=CHAIN_2DAY, entities=None) -> dict:
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities,
                         fixture_json=_fixture_json(tmp_path_factory, weights))
     return run(tmp_path_factory, url, scen)
 
@@ -118,222 +126,176 @@ def _last(steps: dict):
     return list(steps.values())[-1]
 
 
-def _obj(steps: dict) -> float:
-    return _last(steps).solution.obj
-
-
 def _v_trade(step) -> pl.DataFrame:
     return utf8(step.solution.value("v_trade"))
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
+def _system(case: str, pricing: list) -> tuple[list, list]:
+    """The system of *case*: commodity ``coal``, node ``market``, unit ``plant``, node ``town``, unit ``wind_farm``, each
+    with ``_<case>`` after its name.  *pricing* has the values of the commodity ``coal``."""
+    names = ("coal", "market", "plant", "town", "wind_farm")
+    entities = [["commodity", "coal", None], ["node", "market", None], ["node", "town", None], ["unit", "plant", None],
+                ["unit", "wind_farm", None], ["commodity__node", ["coal", "market"], None],
+                ["unit__inputNode", ["plant", "market"], None], ["unit__outputNode", ["plant", "town"], None],
+                ["unit__outputNode", ["wind_farm", "town"], None],
+                ["unit__node__profile", ["wind_farm", "town", "wind"], None]]
+    values = [["node", "market", "node_type", b64("commodity", "str")], ["node", "town", "node_type", b64("balance", "str")],
+              ["node", "town", "inflow", b64(-100.0, "float")], ["node", "town", "penalty_up", b64(5000.0, "float")],
+              ["node", "town", "penalty_down", b64(5000.0, "float")],
+              ["unit", "plant", "efficiency", b64(0.8, "float")], ["unit", "plant", "existing", b64(200.0, "float")],
+              ["unit", "wind_farm", "existing", b64(100.0, "float")],
+              ["unit__node__profile", ["wind_farm", "town", "wind"], "profile_method", b64("upper_limit", "str")],
+              *pricing]
+    return named_apart(f"_{case}", entities, values, names=names)
 
 
-@pytest.fixture(scope="module")
-def flat(tmp_path_factory):
-    """Coal at its flat price 16 (no ladder), per weight case."""
-    return {name: _steps(tmp_path_factory, f"c5_flat_{name}", [], weights=w) for name, w in WEIGHTS.items()}
+def _systems(cases: dict) -> dict:
+    """The entities and values of the systems of *cases* (name: values of its commodity), as arguments of :func:`_steps`."""
+    out = {"entities": [], "values": []}
+    for case, pricing in cases.items():
+        entities, values = _system(case, pricing)
+        out["entities"] += entities
+        out["values"] += values
+    return out
 
 
-@pytest.fixture(scope="module")
-def binding_q(flat):
-    """A tier-1 quantity that binds: half of the largest branch coal purchase (coal runs in one branch only)."""
-    step = _last(flat["uniform"])
-    flows = utf8(step.solution.value("v_flow")).filter(
-        (pl.col("p") == "coal_plant") & (pl.col("source") == "coal_market"))
-    fd = step.flex_data
-    w = utf8(fd.p_step_duration.frame).join(utf8(fd.p_timestep_weight.frame), on=["d", "t"], suffix="_w")
-    size = float(utf8(fd.p_unitsize.frame).filter(pl.col("p") == "coal_plant")["value"][0])
-    slope = utf8(fd.p_slope.frame).filter(pl.col("p") == "coal_plant").select("d", "t", slope="value")
-    mwh = (flows.join(w, on=["d", "t"]).join(slope, on=["d", "t"])
-           .group_by("d").agg((pl.col("value") * size * pl.col("slope") * pl.col("value_right")
-                               * pl.col("value_w")).sum().alias("mwh")))
-    branch_mwh = mwh.filter(pl.col("d").is_in(list(BRANCH_PERIODS)))["mwh"]
-    assert branch_mwh.len() == len(BRANCH_PERIODS) and branch_mwh.max() > 0
-    return 0.5 * float(branch_mwh.max())
-
-
-@pytest.fixture(scope="module")
-def period_share(flat) -> float:
-    """``p_period_share[d]`` of this fixture — the same for every period (the period label and every forecast
-    branch cover the same 2-day calendar window): 2/365 = 0.0054794520...
-
-    ``_eq_tier_cap_annual`` treats the authored ladder quantity as a per-calendar-YEAR amount and
-    scales it down to this period's own share of the year (#89) — so a quantity authored directly as
-    ``binding_q`` no longer makes the tier's *realized* MWh cap equal ``binding_q``; it makes the
-    *per-year* allowance equal ``binding_q``, and the period only gets ``binding_q · period_share`` of
-    it.  ``binding_q / period_share`` is the per-year quantity that gets this fixture's 2-day period
-    exactly ``binding_q`` MWh of headroom — see ``_tier_quantity`` below.
-    """
-    fd = _last(flat["uniform"]).flex_data
-    values = utf8(fd.p_period_share.frame)["value"].unique().to_list()
-    assert len(values) == 1, f"expected one p_period_share value for this fixture, got {values}"
-    return float(values[0])
-
-
-def _tier_quantity(binding_q: float, period_share: float) -> float:
-    """The per-year tier-1 quantity to author so the period's realized cap equals ``binding_q`` MWh."""
-    return binding_q / period_share
+def _cost(step, case: str) -> dict[str, float]:
+    """The cost of the system of *case* in the solution, per period: the objective coefficient of each purchase (its
+    ladder's, or that of the plant's flow at a flat price) times its value.  Nothing of the demand is unserved."""
+    _rows, columns = lp_by_name(step)
+    out: dict[str, float] = {}
+    for var, d in (("v_trade", 2), ("v_flow", 3), ("vq_state_up", 1)):
+        frame = utf8(step.solution.value(var))
+        for *names, value in frame.iter_rows():
+            if names[0].endswith(f"_{case}"):
+                assert var != "vq_state_up" or value == pytest.approx(0.0, abs=1e-9)
+                out[names[d]] = out.get(names[d], 0.0) + value * columns[f"{var}[{','.join(map(str, names))}]"][2]
+    return out
 
 
 # ---------------------------------------------------------------------------
-# #32 (+ #41 for the 2d form): a ladder at the flat price costs the flat price
+# The two models
+
+PRICE = [["commodity", "coal", "price", b64(FLAT_PRICE, "float")]]
+UNLIMITED = _tiers(FLAT_PRICE, math.inf)
+CAPPED = _tiers(10.0, CAP * ANNUAL)
+#: The ladders whose cheap tier is the flat price and unlimited, and those whose tier 1 binds.
+AT_FLAT_PRICE = {"every": _annual("3d_all", UNLIMITED), "any": _annual("2d", UNLIMITED), "label": _annual("3d_label", UNLIMITED),
+                 "whole": _cumulative(UNLIMITED)}
+WITH_CAP = {"every_cap": _annual("3d_all", CAPPED), "any_cap": _annual("2d", CAPPED), "label_cap": _annual("3d_label", CAPPED)}
 
 
-@pytest.mark.parametrize("weights", list(WEIGHTS))
-@pytest.mark.parametrize("form", ["3d_all", "2d"])
-def test_ladder_at_flat_price_equals_flat_price_cost(tmp_path_factory, flat, form, weights) -> None:
-    steps = _steps(tmp_path_factory, f"c5_flat_ladder_{form}_{weights}",
-                   _annual(form, _tiers(FLAT_PRICE, math.inf)), weights=WEIGHTS[weights])
-    assert _obj(steps) == pytest.approx(_obj(flat[weights]), rel=1e-9)
+@pytest.fixture(scope="module")
+def skewed(tmp_path_factory):
+    """Branch weights 1/2/3/4; every form of ladder beside a flat price; no commodity has a unitsize."""
+    return _last(_steps(tmp_path_factory, "ladder_skewed", weights=SKEWED,
+                        **_systems({"flat": PRICE, **AT_FLAT_PRICE, **WITH_CAP})))
 
 
-def test_cumulative_ladder_at_flat_price_equals_flat_price_cost(tmp_path_factory, flat) -> None:
-    steps = _steps(tmp_path_factory, "c5_flat_cum", _cumulative(_tiers(FLAT_PRICE, math.inf)), weights=SKEWED)
-    assert _obj(steps) == pytest.approx(_obj(flat["skewed"]), rel=1e-9)
+@pytest.fixture(scope="module")
+def uniform(tmp_path_factory):
+    """Equal branch weights; ladders keyed by the anchor period only; the fixture's gas has a unitsize of 1000."""
+    model = _systems({"label": AT_FLAT_PRICE["label"], "label_cap": WITH_CAP["label_cap"]})
+    model["values"].append(["commodity", "gas", "unitsize", b64(1000.0, "float")])
+    return _last(_steps(tmp_path_factory, "ladder_uniform", **model))
 
 
-@pytest.mark.parametrize("gas_unitsize", [1.0, 1000.0])
-def test_ladder_commodity_without_unitsize_counts_as_one_when_another_has_one(
-        tmp_path_factory, flat, gas_unitsize) -> None:
-    """coal (ladder, no ``unitsize``) next to gas (flat price, ``unitsize`` set): coal's missing unitsize is 1
-    ("no value means 1"), so the unlimited flat-price ladder still costs exactly the flat price, and each
-    period's Σ_i v_trade equals the coal MWh bought — gas's own unitsize has no bearing on coal."""
-    steps = _steps(tmp_path_factory, f"c5_flat_ladder_gas_us_{int(gas_unitsize)}",
-                   _annual("2d", _tiers(FLAT_PRICE, math.inf))
-                   + [["commodity", "gas", "unitsize", b64(gas_unitsize, "float")]])
-    assert _obj(steps) == pytest.approx(_obj(flat["uniform"]), rel=1e-9)
-    trade = _v_trade(_last(steps)).filter(pl.col("c") == "coal")
-    assert trade.height > 0 and float(trade["value"].sum()) > 0.0
+# ---------------------------------------------------------------------------
+# #32 (+ #41 for the forms without the branch periods): a ladder at the flat price costs the flat price
 
 
-def test_ladder_objective_coefficient_carries_branch_weight(tmp_path_factory) -> None:
-    """The objective coefficient of v_trade[c,n,d,i] is cu · price_i · inflation_op / period_share · bw[d]."""
-    prices = {"1": 10.0, "2": 30.0}
-    step = _last(_steps(tmp_path_factory, "c5_coef", _annual("3d_all", _tiers(prices["1"], 1e6)),
-                        weights=SKEWED))
-    fd = step.flex_data
-    annual = (utf8(fd.p_inflation_op.frame).join(utf8(fd.p_period_share.frame), on="d")
-              .select("d", f=pl.col("value") / pl.col("value_right")))
-    factor = dict(zip(annual["d"], annual["f"]))
-    m = build(fd).canonicalise()
-    coef = {nm: float(c) for nm, c in zip(m.col_names, m.col_obj) if nm.startswith("v_trade[")}
+@pytest.mark.parametrize("case", ["flat", *AT_FLAT_PRICE])
+def test_ladder_at_flat_price_equals_flat_price_cost(skewed, case) -> None:
+    """Each branch costs 16 CUR/MWh · its MWh · 365 / 2 · its weight, whether the price is flat or a ladder's (annual with
+    every period, without periods, with the anchor period only; cumulative)."""
+    want = {d: FLAT_PRICE * mwh * ANNUAL * SKEWED_BW[d] for d, mwh in BOUGHT.items()}
+    assert {d: c for d, c in _cost(skewed, case).items() if c} == pytest.approx(want, rel=1e-6)
+
+
+def test_ladder_commodity_without_unitsize_counts_as_one_when_another_has_one(uniform) -> None:
+    """The ladder's commodity has no ``unitsize`` and gas has 1000: the missing one is 1 ("no value means 1"), so the
+    unlimited ladder still costs the flat price, and ``v_trade`` is the MWh bought.  The ladder names the anchor period
+    only, and the branches have equal weights."""
+    want = {d: FLAT_PRICE * mwh * ANNUAL / 4 for d, mwh in BOUGHT.items()}
+    assert {d: c for d, c in _cost(uniform, "label").items() if c} == pytest.approx(want, rel=1e-6)
+    trade = _v_trade(uniform).filter((pl.col("c") == "coal_label") & (pl.col("value") > 0.0))
+    assert dict(trade.select("d", "value").iter_rows()) == pytest.approx(BOUGHT, rel=1e-6)
+
+
+def test_ladder_objective_coefficient_carries_branch_weight(skewed) -> None:
+    """The objective coefficient of v_trade[c,n,d,i] is price_i · 365 / 2 · the branch's weight, in every form."""
     seen = set()
-    for nm, c in coef.items():
-        _c, _n, d, i = nm[nm.index("[") + 1:-1].split(",")
-        assert c == pytest.approx(prices[i] * factor[d] * SKEWED_BW[d], rel=1e-12, abs=0.0), nm
-        seen.add(d)
-    assert seen == set(BRANCH_PERIODS)
+    for name, (_lb, _ub, cost) in lp_by_name(skewed)[1].items():
+        if name.startswith("v_trade["):
+            c, _n, d, i = name[name.index("[") + 1:-1].split(",")
+            price = {"1": 10.0 if c.endswith("_cap") else FLAT_PRICE, "2": 30.0}[i]
+            assert cost == pytest.approx(price * ANNUAL * SKEWED_BW[d], rel=1e-12, abs=0.0), name
+            seen.add((c, d, i))
+    assert seen == {(f"coal_{case}", d, i) for case in (*AT_FLAT_PRICE, *WITH_CAP) for d in BRANCH_PERIODS for i in "12"}
 
 
 # ---------------------------------------------------------------------------
 # #41: branch periods inherit the anchor period's annual ladder
 
 
-def test_branch_periods_inherit_annual_ladder_price(tmp_path_factory, flat) -> None:
-    steps = _steps(tmp_path_factory, "c5_label_price", _annual("3d_label", _tiers(FLAT_PRICE, math.inf)))
-    assert _obj(steps) == pytest.approx(_obj(flat["uniform"]), rel=1e-9)
-
-
-@pytest.fixture(scope="module")
-def cap_reference(tmp_path_factory, binding_q, period_share):
-    """The binding-cap ladder keyed by every period name (the authored-everywhere reference).
-
-    The authored quantity is ``_tier_quantity(binding_q, period_share)`` (the per-year amount whose
-    period_share-scaled realization is exactly ``binding_q`` — see the ``period_share`` fixture), so the
-    branch that actually needs tier 1 binds there.
-    """
-    quantity = _tier_quantity(binding_q, period_share)
-    return {name: _steps(tmp_path_factory, f"c5_cap_all_{name}", _annual("3d_all", _tiers(10.0, quantity)),
-                         weights=w)
-            for name, w in WEIGHTS.items()}
-
-
-@pytest.mark.parametrize("weights", list(WEIGHTS))
-@pytest.mark.parametrize("form", ["3d_label", "2d"])
-def test_branch_periods_inherit_annual_tier_cap(tmp_path_factory, binding_q, period_share, cap_reference,
-                                                form, weights) -> None:
-    quantity = _tier_quantity(binding_q, period_share)
-    steps = _steps(tmp_path_factory, f"c5_cap_{form}_{weights}", _annual(form, _tiers(10.0, quantity)),
-                   weights=WEIGHTS[weights])
-    ref = cap_reference[weights]
-    assert _obj(steps) == pytest.approx(_obj(ref), rel=1e-9)
-    for s in (steps, ref):
-        step = _last(s)
-        rows = cstr_over(build(step.flex_data), "ladder_tier_cap_annual_roll")
-        assert rows is not None
-        assert set(rows.filter(pl.col("i") == "1")["d"]) == set(BRANCH_PERIODS)
-        tier1 = _v_trade(step).filter((pl.col("i") == "1") & pl.col("d").is_in(list(BRANCH_PERIODS)))
-        assert (tier1["value"] - binding_q).abs().min() <= 1e-7 * binding_q, "the tier-1 cap does not bind"
-
-
-# ---------------------------------------------------------------------------
-# Rolling: per-roll branch read and weights, warm-start cascade with the ladder Params
-
-
-def test_rolling_ladder_at_flat_price_equals_flat_price_cost(tmp_path_factory) -> None:
-    ladder = _steps(tmp_path_factory, "c5_roll_ladder", _annual("2d", _tiers(FLAT_PRICE, math.inf)),
-                    chain=CHAIN_ROLL)
-    flat_roll = _steps(tmp_path_factory, "c5_roll_flat", [], chain=CHAIN_ROLL)
-    assert len(ladder) == len(flat_roll) > 1
-    assert sum(s.solution.obj for s in ladder.values()) == pytest.approx(
-        sum(s.solution.obj for s in flat_roll.values()), rel=1e-9)
+@pytest.mark.parametrize("model, case", [*(("skewed", case) for case in WITH_CAP), ("uniform", "label_cap")])
+def test_branch_periods_inherit_annual_tier_cap(request, model, case) -> None:
+    """Tier 1 is limited to 3 000 MWh in each branch (the year's quantity · 2 / 365), whichever periods the ladder names:
+    each branch buys the smaller of that and its need at 10, the rest at 30."""
+    step = request.getfixturevalue(model)
+    rows = row_bounds(build(step.flex_data), "ladder_tier_cap_annual_roll", f"coal_{case},1,")
+    assert {name[name.rindex(",") + 1:-1]: ub for name, (_lb, ub) in rows.items()} == pytest.approx(
+        dict.fromkeys(BRANCH_PERIODS, CAP), rel=1e-9)
+    trade = _v_trade(step).filter((pl.col("c") == f"coal_{case}") & pl.col("d").is_in(list(BRANCH_PERIODS)))
+    assert {(d, i): v for d, i, v in trade.select("d", "i", "value").iter_rows() if v} == pytest.approx(
+        {(d, i): v for d, mwh in BOUGHT.items() for i, v in (("1", min(mwh, CAP)), ("2", mwh - CAP)) if v > 0.0}, rel=1e-6)
 
 
 # ---------------------------------------------------------------------------
 # #59: a branch period inherits the anchor's carried realized MWh in the next roll
 
 
-def test_branch_periods_inherit_realized_mwh_carry(tmp_path_factory, binding_q, period_share) -> None:
+def test_branch_periods_inherit_realized_mwh_carry(uniform) -> None:
     """``_eq_tier_cap_annual`` must give a branch period the anchor's carried ``p_ladder_cum_realized_mwh``
     (the running cross-roll "already bought" total), the same way it already gives it the anchor's
     ``p_period_share`` / ``p_f_d_k`` (#89) -- #59.
 
     The carried total comes from the run, not from the database, so a "next roll" is simulated by
     authoring it directly on an already-solved single solve's FlexData: ``build()`` builds the LP
-    straight from the FlexData it is given, with no re-derivation (the same technique
-    ``test_ladder_objective_coefficient_carries_branch_weight`` uses to inspect objective coefficients).
+    straight from the FlexData it is given, with no re-derivation.
 
-    TEST authors the carry at the anchor (``period1``) only -- the shape
-    ``commodity_realized_increment`` actually produces, since the realized branch keeps the real
-    period name (#59).  REF authors the SAME carry directly at every period, branches included -- the
-    shape a branch would need to see its remaining budget reduced the same way the anchor's is.  Before
-    the fix, a branch's carry falls through to 0 (full, un-reduced cap) in TEST while REF's branch has
-    its own authored (reduced) cap, so the two solves differ for the branch whose natural demand exceeds
-    both cap levels (the max-demand branch the ``binding_q`` fixture is built around); after the fix
-    they match.
+    The carry is authored at the anchor (``period1``) only -- the shape ``commodity_realized_increment``
+    actually produces, since the realized branch keeps the real period name (#59) -- and then at every
+    period, branches included.  Both leave 3 000 − 900 = 2 100 MWh of tier 1 in each branch; a branch whose
+    carry falls through to 0 would have the full 3 000.
     """
     from polar_high import Param
 
-    quantity = _tier_quantity(binding_q, period_share)
-    steps = _steps(tmp_path_factory, "c59_rlz_carry", _annual("3d_label", _tiers(10.0, quantity)))
-    fd = _last(steps).flex_data
-    realized = 0.3 * binding_q  # leaves 0.7 * binding_q of headroom -- still less than the max branch's
-                                # natural (uncapped) demand, so the cap keeps binding.
+    fd, before = uniform.flex_data, uniform.flex_data.p_ladder_cum_realized_mwh
+    try:
+        for carried in (("period1",), ALL_PERIODS):
+            fd.p_ladder_cum_realized_mwh = Param(("c", "i", "d"), pl.DataFrame({
+                "c": ["coal_label_cap"] * len(carried), "i": ["1"] * len(carried), "d": list(carried),
+                "value": [0.3 * CAP] * len(carried)}))
+            trade = utf8(build(fd).solve().value("v_trade")).filter(
+                (pl.col("c") == "coal_label_cap") & (pl.col("i") == "1") & pl.col("d").is_in(list(BRANCH_PERIODS)))
+            assert dict(trade.select("d", "value").iter_rows()) == pytest.approx(
+                {d: min(mwh, 0.7 * CAP) for d, mwh in BOUGHT.items()}, rel=1e-6), carried
+    finally:
+        fd.p_ladder_cum_realized_mwh = before
 
-    def _tier1_with_carry(carried_periods: tuple[str, ...]) -> dict[str, float]:
-        frame = pl.DataFrame({
-            "c": ["coal"] * len(carried_periods), "i": ["1"] * len(carried_periods),
-            "d": list(carried_periods), "value": [realized] * len(carried_periods),
-        })
-        fd.p_ladder_cum_realized_mwh = Param(("c", "i", "d"), frame)
-        sol = build(fd).solve()
-        tier1 = utf8(sol.value("v_trade")).filter(
-            (pl.col("i") == "1") & pl.col("d").is_in(list(BRANCH_PERIODS)))
-        return dict(zip(tier1["d"].to_list(), tier1["value"].to_list()))
 
-    test_mwh = _tier1_with_carry(("period1",))
-    ref_mwh = _tier1_with_carry(ALL_PERIODS)
+def test_ladders_without_a_limit_have_no_cap_row(uniform) -> None:
+    """The same data with every quantity unlimited, as in a model whose only ladder has no limit: no tier is capped, and
+    each branch buys all of its need in tier 1."""
+    from polar_high import Param
 
-    assert set(test_mwh) == set(ref_mwh) == set(BRANCH_PERIODS)
-    for b in BRANCH_PERIODS:
-        assert test_mwh[b] == pytest.approx(ref_mwh[b], rel=1e-7), (
-            f"{b}: anchor-only carry gave {test_mwh[b]} MWh, expected the anchor's carry inherited "
-            f"(= {ref_mwh[b]} MWh, authored directly on every period)")
-    # At least one branch (the fixture's max-demand branch) is actually capped by the carry-adjusted
-    # budget -- otherwise the comparison above would hold trivially (both uncapped) regardless of the fix.
-    assert max(test_mwh.values()) == pytest.approx(binding_q - realized, rel=1e-7)
+    fd = replace(uniform.flex_data, p_ladder_ann_quantity=Param(
+        ("c", "i", "d"), uniform.flex_data.p_ladder_ann_quantity.frame.with_columns(value=pl.lit(math.inf))))
+    assert row_bounds(build(uniform.flex_data), "ladder_tier_cap_annual_roll", "") and not row_bounds(build(fd), "ladder_tier_cap_annual_roll", "")
+    trade = utf8(build(fd).solve().value("v_trade")).filter((pl.col("c") == "coal_label_cap") & (pl.col("value") > 0.0))
+    assert {(d, i): v for d, i, v in trade.select("d", "i", "value").iter_rows()} == pytest.approx(
+        {(d, "1"): mwh for d, mwh in BOUGHT.items()}, rel=1e-6)
 
 
 def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
@@ -345,7 +307,8 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
     Hand-computed oracle (not copied from the function under test): step_duration 10 h at each of two steps, only
     the first realized; ``u`` draws 0.4 MW from ``coal_n`` in t1 and 0.1 MW in t2 (4 + 1 = 5 MWh, the purchase
     ``v_trade`` 5.0).  The realized part is what the realized step draws: ``this_roll = 5.0 · 4 / 5 = 4.0``; on top
-    of 7.0 MWh realized earlier that is ``7.0 + 4.0 = 11.0``, and the hours ``3 + 10 = 13``.
+    of 7.0 MWh realized earlier that is ``7.0 + 4.0 = 11.0``, and the hours ``3 + 10 = 13``.  The period is 20 h long
+    and stands for 5 years, so a MWh stands for 5 · 8760 / 20 = 2190 MWh (the ``represented`` amount): 11 · 2190.
     """
     from flextool.engine.preprocess.flex_data._realized_totals import write_realized_totals
     from flextool.engine.solve._realized_timeline import Cell, RealizedTimeline
@@ -379,15 +342,17 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
         commodity__tier_ann=pl.DataFrame(schema={"c": pl.Utf8, "i": pl.Int64}),
         p_step_duration=Param(("d", "t"), pl.DataFrame(
             {"d": ["period1", "period1"], "t": ["t1", "t2"], "value": [10.0, 10.0]})),
+        p_period_share=Param(("d",), pl.DataFrame({"d": ["period1"], "value": [20.0 / 8760.0]})),
+        p_years_represented_d=Param(("d",), pl.DataFrame({"d": ["period1"], "value": [5.0]})),
         realized_dispatch=pl.DataFrame({"period": ["period1"], "step": ["t1"]}),
     )
     earlier = {
         "commodity": pl.DataFrame({"commodity": ["coal"], "tier": ["1"], "period": ["period1"],
-                                   "p_ladder_cum_realized_mwh": [7.0]}),
+                                   "p_ladder_cum_realized_mwh": [7.0], "represented": [7.0 * 2190.0]}),
         "sim_hours": pl.DataFrame({"period": ["period1"], "p_ladder_cum_sim_hours": [3.0]}),
     }
 
-    def _totals(sibling_parent: bool) -> tuple[float, float]:
+    def _totals(sibling_parent: bool) -> tuple[float, float, float]:
         timeline = RealizedTimeline(lambda d, t, dur: Cell(d, 0, 10.0 * (int(t[1:]) - 1), dur))
         timeline.start("earlier")
         for quantity, frame in earlier.items():
@@ -395,13 +360,16 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
         timeline.start("roll")
         write_realized_totals(timeline, sol=_FakeSol(v_trade, v_flow), flex_data=flex_data, provider=_NoProvider(),
                               work_folder=Path("/nonexistent"), sibling_parent=sibling_parent)
-        mwh = timeline.total("commodity").filter(pl.col("period") == "period1")["p_ladder_cum_realized_mwh"][0]
+        ((mwh, represented),) = timeline.total("commodity").filter(pl.col("period") == "period1").select(
+            "p_ladder_cum_realized_mwh", "represented").iter_rows()
         hours = timeline.total("sim_hours").filter(pl.col("period") == "period1")["p_ladder_cum_sim_hours"][0]
-        return float(mwh), float(hours)
+        return float(mwh), float(represented), float(hours)
 
-    assert _totals(False) == (pytest.approx(11.0, abs=0.0), pytest.approx(13.0, abs=0.0))
+    assert _totals(False) == (pytest.approx(11.0, abs=0.0), pytest.approx(11.0 * 2190.0, rel=1e-12),
+                              pytest.approx(13.0, abs=0.0))
     # The realization sibling's parent adds nothing of its own: the totals stay exactly the earlier ones.
-    assert _totals(True) == (pytest.approx(7.0, abs=0.0), pytest.approx(3.0, abs=0.0))
+    assert _totals(True) == (pytest.approx(7.0, abs=0.0), pytest.approx(7.0 * 2190.0, rel=1e-12),
+                             pytest.approx(3.0, abs=0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -526,17 +494,31 @@ def _bought(step, tier: str = "1") -> float:
     return float(rows.filter(pl.col("d") == "period1")["value"].sum())
 
 
-def test_rolling_forecast_annual_cap_counts_realized_hours(tmp_path_factory) -> None:
+@pytest.fixture(scope="module")
+def annual_week(tmp_path_factory) -> list:
+    """The rolls of the week with annual ladders only: gas with a tier 1 of 1e6 MWh a year, and a system that buys at a flat
+    price beside one with a ladder at that price."""
+    model = _systems({"flat": PRICE, "any": AT_FLAT_PRICE["any"]})
+    model["values"] += _gas_ladder("price_ladder_annual", 1.0e6)
+    return _stochastic_rolls(_steps(tmp_path_factory, "ladder_week_annual", chain=CHAIN_ROLL, **model))
+
+
+def test_rolling_ladder_at_flat_price_equals_flat_price_cost(annual_week) -> None:
+    """Per roll and period (the jump's and each forecast's) the ladder costs what the flat price costs: 16 CUR/MWh for the
+    MWh that the plant burns, more than none in each."""
+    for k, step in enumerate(annual_week):
+        flat, ladder = _cost(step, "flat"), {d: c for d, c in _cost(step, "any").items() if c}
+        assert ladder.keys() == {"period1", *(ROLL_FORECASTS if k < 6 else ())} and min(ladder.values()) > 0.0, k
+        assert ladder == pytest.approx(flat, rel=1e-9), k
+
+
+def test_rolling_forecast_annual_cap_counts_realized_hours(annual_week) -> None:
     """Each forecast's annual tier cap is Q·share·f_d_k − realized[period1], with f_d_k counting the realized hours
     (the earlier jumps and this roll's, which the row's path sums with the forecast's purchases): the cap never goes
     negative, and the chain solves to the end of the week.  The last roll (its jump only) has the row on period1,
     f_d_k = 168/168."""
-    from tests.engine._lp_rows import row_bounds
-
     quantity = 1.0e6  # 2740 MWh per realized day, below the gas a realization roll burns: tier 1 binds
-    steps = _steps(tmp_path_factory, "c59_roll_ann_cap", _gas_ladder("price_ladder_annual", quantity),
-                   chain=CHAIN_ROLL)
-    realization = _stochastic_rolls(steps)
+    realization = annual_week
     for k, step in enumerate(realization):
         fd = step.flex_data
         fdk = dict(utf8(fd.p_f_d_k.frame).select("d", "value").iter_rows())
@@ -555,42 +537,6 @@ def test_rolling_forecast_annual_cap_counts_realized_hours(tmp_path_factory) -> 
             ub = rows[f"ladder_tier_cap_annual_roll[gas,1,{b}]"][1]
             assert ub == pytest.approx(quantity * ROLL_SHARE * _forecast_f(k) - realized, rel=1e-9), (k, b)
             assert ub >= 0.0, (k, b)
-
-
-def test_cumulative_ladder_fallback_counts_realized_hours_once(tmp_path_factory) -> None:
-    """Without ``p_ladder_cum_weight`` (the derived-param pass skipped) a scenario path's weight is Σ f_d_k over its
-    periods with the fan label left out: f_d_k[forecast] alone, which already holds the realized hours.  Adding the
-    label's f_d_k (24k/168) as well would count the realized hours twice.
-
-    Hand values, roll k: with p_ladder_cum_weight (years_represented 1) a path weighs the label's realized hours
-    plus the forecast's own, (24k + min(96, 168 - 24k)) / 8760; the f_d_k fallback weighs the same hours over the
-    period's 168 h, min(24k + 96, 168) / 168 — i.e. 8760/168 times the first."""
-    import dataclasses
-
-    from tests.engine._lp_rows import row_bounds
-
-    quantity = 5.0e7
-    steps = _steps(tmp_path_factory, "c59_roll_cum_fallback", _gas_ladder("price_ladder_cumulative", quantity),
-                   chain=CHAIN_ROLL)
-    for k, step in list(enumerate(_stochastic_rolls(steps)))[1:6]:  # roll 6 has no forecast paths
-        fd = step.flex_data
-        assert fd.p_ladder_cum_weight is not None
-        realized = float(fd.p_ladder_cum_realized_mwh.frame.filter(
-            (pl.col("c").cast(pl.Utf8) == "gas") & (pl.col("i").cast(pl.Utf8) == "1"))["value"].sum())
-        assert realized > 0.0, k
-
-        def weights(flex_data) -> dict[str, float]:
-            rows = row_bounds(build(flex_data), "ladder_tier_cap_cumulative_roll_path", "gas,1,")
-            assert len(rows) == len(ROLL_FORECASTS), (k, rows)
-            return {nm[nm.rindex(",") + 1:-1]: (ub + realized) / quantity for nm, (_lb, ub) in rows.items()}
-
-        with_weight = weights(fd)
-        fallback = weights(dataclasses.replace(fd, p_ladder_cum_weight=None))
-        assert set(with_weight) == set(fallback) == {b.removeprefix("period1_") for b in ROLL_FORECASTS}, k
-        for b in (f.removeprefix("period1_") for f in ROLL_FORECASTS):
-            assert with_weight[b] == pytest.approx((24 * k + min(96, 168 - 24 * k)) / 8760, rel=1e-12), (k, b)
-            assert fallback[b] == pytest.approx(_forecast_f(k), rel=1e-12), (k, b)
-            assert fallback[b] == pytest.approx(with_weight[b] * 8760 / 168, rel=1e-12), (k, b)
 
 
 # ---------------------------------------------------------------------------
@@ -671,40 +617,29 @@ def test_rolling_path_tier_cap_counts_finished_periods(tmp_path_factory) -> None
     """A scenario path's cumulative tier cap counts the periods earlier rolls finished: one realized past, shared by
     every path, the same past whose purchases ``realized`` subtracts.
 
-    Hand values (q = 1e5; every period is 3 one-hour steps; years_represented 1, the fixture sets none).  The thermal
-    unit burns at least 100 − 60 = 40 MW (demand 100, wind 100 MW × profile ≤ 0.6) for 3 h = 120 MWh of fuel per
-    period, above any tier-1 cap below, so tier 1 binds.  Realization roll 0 (p2035 realized) has the cap
-    q·3/8760 = 34.247 MWh and buys it all: R_0 = q·3/8760.  Roll 1 is the p2040 fan, with p2035 finished (outside its
-    period_in_use).  A path weighs the finished p2035 (3 realized hours: 3/8760), the label p2040 (no hours yet: 0)
-    and its forecast's own 3 hours (3/8760): RHS = q·6/8760 − R_0 = q·3/8760.  Without the history the RHS would be
-    q·3/8760 − R_0 = 0.  The f_d_k fallback weighs the same periods by the share of their hours realized:
-    f_d_k[p2035] = 3/3 = 1 and f_d_k[p2040_<f>] = 3/3 = 1, the label left out: RHS = q·2 − R_0."""
-    import dataclasses
-
-    from tests.engine._lp_rows import row_bounds
-
+    Hand values (q = 1e5 over the two periods of the run; every period is 3 one-hour steps; years_represented 1, the
+    fixture sets none, so a MWh stands for 8760/3 = 2920).  The thermal unit burns at least 100 − 60 = 40 MW (demand
+    100, wind 100 MW × profile ≤ 0.6) for 3 h = 120 MWh of fuel per period, above any tier-1 cap below, so tier 1
+    binds.  Realization roll 0 (p2035 realized) reaches one of the two years, q/2, and buys it all: R_0 = q/2/2920 =
+    17.123 MWh.  Roll 1 is the p2040 fan, with p2035 finished (outside its period_in_use).  On each path both years are
+    reached: RHS = (q − q/2)/2920 = R_0 again.  Without the finished p2035 in the years reached it would be
+    (q/2 − q/2)/2920 = 0."""
     quantity = 1.0e5
     steps = _two_period_rolling_ladder(tmp_path_factory, "ladder_two_period_roll", quantity)
     bought0 = _v_trade(steps["stoch_2p_dispatch_roll_0"]).filter(
         (pl.col("c") == "fuel") & (pl.col("i") == "1"))
     assert set(bought0["d"]) == {"p2035"}
     r0 = float(bought0["value"].sum())
-    assert r0 == pytest.approx(quantity * 3 / 8760, rel=1e-9)
+    assert r0 == pytest.approx(quantity / 2 * 3 / 8760, rel=1e-9)
 
     fd = steps["stoch_2p_uc_roll_1"].flex_data
     assert "p2035" not in set(utf8(fd.period_in_use_set)["d"])
     assert set(utf8(fd.d_leaf).iter_rows()) == set(utf8(_hand_d_leaf(fd, "p2040")).iter_rows())
 
-    def rhs(flex_data) -> dict[str, float]:
-        rows = row_bounds(build(flex_data), "ladder_tier_cap_cumulative_roll_path", "fuel,1,")
-        return {nm[nm.rindex(",") + 1:-1]: ub for nm, (_lb, ub) in rows.items()}
-
-    with_weight = rhs(fd)
-    fallback = rhs(dataclasses.replace(fd, p_ladder_cum_weight=None))
-    assert set(with_weight) == set(fallback) == set(TWO_PERIOD_FORECASTS)
-    for f in TWO_PERIOD_FORECASTS:
-        assert with_weight[f] == pytest.approx(quantity * 6 / 8760 - r0, rel=1e-9), f
-        assert fallback[f] == pytest.approx(quantity * 2 - r0, rel=1e-9), f
+    rows = row_bounds(build(fd), "ladder_tier_cap_cumulative_roll_path", "fuel,1,")
+    assert set(rows) == {f"ladder_tier_cap_cumulative_roll_path[fuel,1,p2040,{f}]" for f in TWO_PERIOD_FORECASTS}
+    for name, (_lb, ub) in rows.items():
+        assert ub == pytest.approx(quantity / 2 * 3 / 8760, rel=1e-9), name
 
 
 # ---------------------------------------------------------------------------
@@ -721,7 +656,7 @@ def test_rolling_fan_cumulative_tier_cap_per_forecast_path(tmp_path_factory) -> 
     path's RHS is q·(24k + min(96, 168 − 24k))/8760 − R_k, R_k = the tier-1 MWh the jumps of rolls 0..k−1 bought
     (read from their solutions).  Roll 0: q·96/8760 = 10 958.904 MWh.  A day buys more gas than its
     q·24/8760 = 2 739.726 MWh share, so the rows bind.  The last roll is its jump only: one row, no path."""
-    from tests.engine._lp_rows import row_bounds, row_terms
+    from tests.engine._lp_rows import row_terms
 
     quantity = 1.0e6
     steps = _steps(tmp_path_factory, "ladder_roll_cum_paths", _gas_ladder("price_ladder_cumulative", quantity),
@@ -734,7 +669,7 @@ def test_rolling_fan_cumulative_tier_cap_per_forecast_path(tmp_path_factory) -> 
         pb = build(step.flex_data)
         assert row_bounds(pb, family, "") == {}, k
         rows = row_bounds(pb, f"{family}_path", "gas,1,")
-        assert set(rows) == {f"{family}_path[gas,1,{f.removeprefix('period1_')}]" for f in ROLL_FORECASTS}, k
+        assert set(rows) == {f"{family}_path[gas,1,period1,{f.removeprefix('period1_')}]" for f in ROLL_FORECASTS}, k
         want = quantity * (24 * k + min(96, 168 - 24 * k)) / 8760 - bought
         for nm, (_lb, ub) in rows.items():
             assert ub == pytest.approx(want, rel=1e-9), (k, nm)
@@ -747,7 +682,7 @@ def test_rolling_fan_cumulative_tier_cap_per_forecast_path(tmp_path_factory) -> 
     assert binding > 0
     pb = build(realization[6].flex_data)
     assert row_bounds(pb, f"{family}_path", "") == {}
-    assert set(row_bounds(pb, family, "")) == {f"{family}[gas,1]"}
+    assert set(row_bounds(pb, family, "")) == {f"{family}[gas,1,period1]"}
 
 
 def _single_reveal_branches() -> list:
@@ -782,17 +717,16 @@ def _weekly_wind() -> list:
 def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     """The market design of a rolling ``separate_dispatch`` solve (data version 88) with stages of one roll (horizon =
     jump = 168 h): its stochastic stage's roll is that of the design with single-solve stages over the same week: the
-    same scenario paths, and the same per-path cumulative tier cap and CO2 total cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
+    same scenario paths, and the same per-path cumulative tier cap and cumulative CO2 cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
     forecasts.)  The wind of every branch is given as one series made at t0001 over the whole week (the fixture's
     series, joined), the only analysis time of the fan, which the realization rolls read too."""
-    from tests.engine._lp_rows import row_bounds
     from tests.engine._unit_db import as_market_design
 
     entities = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]]
     values = (_gas_ladder("price_ladder_cumulative", 1.0e6) + [_single_reveal_branches(), _weekly_wind()]
               + [["commodity", "gas", "co2_content", b64(0.2, "float")],
-                 ["group", "co2_limit", "co2_method", b64("total", "str")],
-                 ["group", "co2_limit", "co2_max_total", b64(1.0e7, "float")]])
+                 ["group", "co2_limit", "co2_method", b64("cumulative", "str")],
+                 ["group", "co2_limit", "co2_max_cumulative", b64(1.0e7, "float")]])
     one_roll = [["solve", ROLL_SOLVE, "rolling_solve_horizon", b64(168.0, "float")],
                 ["solve", ROLL_SOLVE, "rolling_solve_jump", b64(168.0, "float")]]
     single = [["solve", ROLL_SOLVE, "solve_mode", b64("single_solve", "str")]]
@@ -812,7 +746,7 @@ def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     assert leaves(fds["fan_one_roll"]) == leaves(fds["fan_single"])
     assert {leaf for _d, leaf in leaves(fds["fan_single"])} == {"lower", "mid", "upper"}
     pbs = {alt: build(fd) for alt, fd in fds.items()}
-    for family in ("ladder_tier_cap_cumulative_roll_path", "co2_max_total_path"):
+    for family in ("ladder_tier_cap_cumulative_roll_path", "co2_max_cumulative_path"):
         rows = {alt: row_bounds(pb, family, "") for alt, pb in pbs.items()}
         assert len(rows["fan_single"]) == 3, family
         assert set(rows["fan_one_roll"]) == set(rows["fan_single"]), family

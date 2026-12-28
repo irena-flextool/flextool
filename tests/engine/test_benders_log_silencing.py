@@ -27,10 +27,11 @@ prototype the invest-handoff chain test uses) and asserts:
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests.db_utils import new_db
 
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -50,26 +51,17 @@ HIGHS_NEEDLES = (
 )
 # Clean orchestrator per-iteration progress lines (emitted via ``print``,
 # independent of HiGHS' output_flag).
-CLEAN_NEEDLES = ("[benders", "LB=", "UB=", "lower bound (valid)")
+#: The banner counts the fixture's three ``benders_regional`` groups; then each iteration, then the summary.
+CLEAN_NEEDLES = ("[benders", "start: 3 regions", "LB=", "UB=", "lower bound (valid)")
 
 
 def _build_trade_invest_db(tmp_path: Path) -> str:
     """Materialise the committed trade-invest JSON fixture into a fresh
     SQLite and migrate to the current schema (build-from-JSON per CLAUDE.md
     invariant 3)."""
-    if not TI_FIXTURE_JSON.exists():
-        pytest.skip(f"trade-invest JSON fixture not present: {TI_FIXTURE_JSON}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
 
     tmp_path.mkdir(parents=True, exist_ok=True)
-    db_path = tmp_path / "lh2_trade_invest.sqlite"
-    url = json_to_db(TI_FIXTURE_JSON, db_path)
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "lh2_trade_invest.sqlite", TI_FIXTURE_JSON)
 
 
 def _run_chain(url: str, work_folder: Path):

@@ -4,8 +4,8 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_priced_limits_report` reads the deviation variables of every priced-limit family and writes
 ``output_raw/priced_limits__<solve>.parquet``, one row per limit row, side and tier with a deviation:
 
-    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile", "CO2 period cap",
-               "CO2 total cap")
+    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile", "annual CO2 cap",
+               "cumulative CO2 cap")
     entity     the limit's entity (the constraint, the flow group, the CO2 group; a profile row's entity, node and
                profile joined by ENTITY_SEPARATOR)
     side       above / below
@@ -20,6 +20,8 @@ live, :func:`write_priced_limits_report` reads the deviation variables of every 
                other per-step costs), deviation · fee on a period row (a year's cost; a period_total row of a part
                of the period × f, the share of the period reached) and on a settled row (the cost over the realized
                part of the period, as a sum of step costs)
+    reserve    the part of the deviation that is reserve held beyond the profile (a profile row whose fee is on a side the
+               profile_method makes hard, of a flow whose unit, connection or storage holds reserve; else empty)
 
 Step rows are filtered to the steps the solve realizes, period rows and settled rows to the periods whose dispatch it
 realizes.  A row of capacity terms only (built in every roll) reports the share of the period the solve realizes:
@@ -42,6 +44,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 from flextool.engine.input._axis_enums import non_value_utf8
+from flextool.engine.output._coarse_flows import coarse_steps
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -50,7 +53,7 @@ _logger = logging.getLogger(__name__)
 
 REPORT_PREFIX = "priced_limits"
 #: The columns of the report, in order.
-COLUMNS = ("family", "entity", "side", "tier", "level", "period", "time", "deviation", "fee", "cost")
+COLUMNS = ("family", "entity", "side", "tier", "level", "period", "time", "deviation", "fee", "cost", "reserve")
 #: The row key of the report below the solve.
 KEYS = ("family", "entity", "side", "tier", "level", "period", "time")
 #: The family of the user constraints' fees.
@@ -343,27 +346,63 @@ def _profile_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
             on = [c for c in (*keys, "d", "t", "tier") if c in fee.columns]
             frame = (frame.join(fee, on=on, how="left").join(weight, on=["d", "t"], how="left")
                      .with_columns(cost=pl.col("deviation") * pl.col("fee") * pl.col("__sd") * pl.col("__tw")))
+            relaxed = groups.get(("relax", side)) if kind == "flow" else None
+            frame = _with_reserve_part(sol, flex_data, frame, relaxed, side, size)
             frame = _display(frame, flex_data, kind)
             out.append(frame.select(
                 pl.lit(PROFILE).alias("family"), "entity", pl.lit(side).alias("side"), "tier",
                 pl.lit("step").alias("level"), pl.col("d").alias("period"), pl.col("t").alias("time"),
                 pl.col("deviation").cast(pl.Float64), pl.col("fee").cast(pl.Float64), pl.col("cost").cast(pl.Float64),
-                pl.lit("step").alias("__kind")))
+                "reserve", pl.lit("step").alias("__kind")))
     return out
+
+
+def _with_reserve_part(sol, flex_data, frame: pl.DataFrame, relaxed: "pl.DataFrame | None", side: str,
+                       size: pl.DataFrame) -> pl.DataFrame:
+    """*frame* (``p, source, sink, f, tier, d, t, deviation, fee, …``: the flow deviations of a side) with ``reserve``: of the
+    *relaxed* rows (a fee on a hard side: one deviation for the flow and its reserve) whose process holds reserve, the part of
+    the deviation that the flow alone does not explain.  The flow's own deviation takes the cheapest tiers.  Null elsewhere."""
+    active = getattr(flex_data, "process_reserve_upDown_node_active", None)
+    if relaxed is None or relaxed.height == 0 or active is None or active.height == 0:
+        return frame.with_columns(reserve=pl.lit(None, dtype=pl.Float64))
+    arc = ["p", "source", "sink", "f"]
+    holders = non_value_utf8(active.select("p")).unique()
+    cells = non_value_utf8(relaxed.select(*arc, "d")).unique().join(holders, on="p", how="semi")
+    gap = _flow_gap(sol, flex_data, cells, side, size)
+    steps = coarse_steps(flex_data)
+    if steps is not None:
+        # The row of a coarse process is averaged over its coarse step, and so is its deviation.
+        hours = _frame(flex_data.p_step_duration).rename({"value": "__h"})
+        mean = (pl.col("gap") * pl.col("__h")).sum() / pl.col("__h").sum()
+        gap = (gap.join(non_value_utf8(steps), on=["p", "d", "t"], how="left").join(hours, on=["d", "t"], how="left")
+               .with_columns(gap=pl.when(pl.col("b_first").is_null()).then("gap").otherwise(mean.over(*arc, "d", "b_first"))))
+    step = [*arc, "d", "t"]
+    cheaper = pl.col("deviation").cum_sum().over(step, order_by=["fee", "tier"]) - pl.col("deviation")
+    flow_part = (pl.col("gap") - cheaper).clip(0.0, pl.col("deviation"))
+    return (frame.join(gap.select(*step, "gap"), on=step, how="left", maintain_order="left")
+            .with_columns(reserve=pl.when(pl.col("gap").is_not_null()).then(pl.col("deviation") - flow_part)).drop("gap"))
 
 
 def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFrame, quantity) -> pl.DataFrame:
     """``[p, source, sink, f, tier, d, t, deviation]`` (MW) of the determined deviation of the flow rows ``cells``
-    (``(p, source, sink, f, d)``): (PK − flow)·unitsize below, (flow − PK)·unitsize above, PK = profile·av·(exist +
-    inv − div); the tier is the fee's one tier (its label from ``quantity``: a one-tier ladder keeps its own)."""
+    (``(p, source, sink, f, d)``, :func:`_flow_gap`); the tier is the fee's one tier (its label from ``quantity``: a
+    one-tier ladder keeps its own)."""
+    tiers = non_value_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
+    return (_flow_gap(sol, flex_data, cells, side, size)
+            .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner", maintain_order="left")
+            .select("p", "source", "sink", "f", "tier", "d", "t", pl.col("gap").alias("deviation")))
+
+
+def _flow_gap(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFrame) -> pl.DataFrame:
+    """``[p, source, sink, f, d, t, gap]`` (MW) of the flow rows ``cells`` ``(p, source, sink, f, d)``: how far the flow alone,
+    without its reserve, is beyond its profile on *side*, (PK − flow)·unitsize below, (flow − PK)·unitsize above (negative on
+    the other side), PK = profile·av·(exist + inv − div)."""
     from flextool.engine.input._param_shapes import promote_param_to_dt
     from flextool.engine.output._capacity_margin import with_units_in_service
-    from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._coarse_flows import net_flow_values
     dt = non_value_utf8(flex_data.dt.select("d", "t"))
-    tiers = non_value_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
-    rows = (non_value_utf8(cells.select("p", "source", "sink", "f", "d"))
-            .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner").join(dt, on="d", how="inner"))
-    flows = var_values(sol, flex_data, "v_flow")
+    rows = non_value_utf8(cells.select("p", "source", "sink", "f", "d")).join(dt, on="d", how="inner")
+    flows = net_flow_values(sol, flex_data)
     flows = flows.with_columns(pl.col(c).cast(pl.Utf8) for c in flows.columns if c != "value")
     rows = rows.join(flows.rename({"value": "__flow"}), on=["p", "source", "sink", "d", "t"], how="left")
     profile = non_value_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())
@@ -378,8 +417,7 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     limit = pl.col("__profile").fill_null(0.0) * pl.col("__av").fill_null(1.0) * count
     gap = (limit - pl.col("__flow").fill_null(0.0)) if side == "below" else (pl.col("__flow").fill_null(0.0) - limit)
     return (rows.join(size, on="p", how="inner")
-            .select("p", "source", "sink", "f", "tier", "d", "t",
-                    (gap * pl.col("__us")).alias("deviation")))
+            .select("p", "source", "sink", "f", "d", "t", (gap * pl.col("__us")).alias("gap")))
 
 
 def priced_limits_report(sol: "Solution", flex_data, *, provider=None, work_folder: "Path | None" = None
@@ -395,7 +433,8 @@ def priced_limits_report(sol: "Solution", flex_data, *, provider=None, work_fold
              *co2_cap_rows(sol, flex_data, provider=provider, work_folder=work_folder)]
     if not parts:
         return None
-    return pl.concat(parts, how="vertical_relaxed")
+    parts = [p if "reserve" in p.columns else p.with_columns(reserve=pl.lit(None, dtype=pl.Float64)) for p in parts]
+    return pl.concat([p.select(*COLUMNS, "__kind") for p in parts], how="vertical_relaxed")
 
 
 def _realized_share(rows: pl.DataFrame, steps: pl.DataFrame, flex_data) -> pl.DataFrame:
@@ -443,7 +482,7 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
             # Settled from the realized periods only; a forecast fan's realized-dispatch sibling re-solves the same
             # window right after it and its rows win (the last solve that has a row).
             report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),
-            # A limit over the whole run (the CO2 total cap): every realized period's rows, from a solve that
+            # A limit over the whole run (the cumulative CO2 cap): every realized period's rows, from a solve that
             # realizes steps (the last one wins them all).
             report.filter(kind == SETTLED_RUN) if dispatch.height > 0 else report.clear(),
         ], how="vertical_relaxed")

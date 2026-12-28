@@ -5,6 +5,7 @@ import polars as pl
 from flextool.engine.model import _extend
 from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.model._common import _has_rows
+from flextool.engine.model._run_totals import branch_anchors
 from flextool.engine.model.core._context import _Build
 
 
@@ -42,7 +43,8 @@ def _start_decision_periods(b: _Build) -> dict[str, set[str]]:
     """``{node: {periods}}``: the periods in which this solve decides storage capacity of the node: an investment
     (nd_invest_set) or a life extension (``_extend.options``: the extended cohort starts to operate there).  A start
     in such a period is on capacity the solve decides, so it is not an endowment (fix_start_energy and
-    node_in_service count the extended capacity too)."""
+    node_in_service count the extended capacity too).  With each period its forecast branch periods: a decision for
+    all forecasts stands on the period, while the first steps of a fan in the start period are on its branch periods."""
     d = b.d
     out: dict[str, set[str]] = {}
     frames = [d.nd_invest_set] if b.has_invest_n and _has_rows(d.nd_invest_set) else []
@@ -52,7 +54,8 @@ def _start_decision_periods(b: _Build) -> dict[str, set[str]]:
     for frame in frames:
         for n, p in frame.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8)).unique().iter_rows():
             out.setdefault(n, set()).add(p)
-    return out
+    anchors = branch_anchors(d)
+    return {n: ps | {branch for branch, p in anchors.items() if p in ps} for n, ps in out.items()}
 
 
 def _invest_at_start_nodes(b: _Build, nodes: "pl.DataFrame | None", periods: list[str]) -> set[str]:

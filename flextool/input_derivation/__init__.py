@@ -45,6 +45,7 @@ import spinedb_api as api
 from flextool import run_warnings
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 if TYPE_CHECKING:
@@ -210,11 +211,10 @@ def run(
         validate_connection_delay,
         validate_connection_startup,
         validate_group_increase_reserve_ratio,
-        validate_reserve_links_without_max_share,
         warn_existing_not_whole_units,
         validate_unit_input_shares,
         validate_startup_inputs,
-        validate_output_min_coeff,
+        validate_min_share_of_min_load,
         validate_profile_links,
         validate_zero_conversion_coeff,
         validate_basic_sanity,
@@ -339,12 +339,11 @@ def run(
             lambda: validate_startup_inputs(db, provider, logger),
             lambda: validate_min_load_efficiency_inputs(db, logger),
             lambda: validate_piecewise_linear_inputs(db, logger),
-            lambda: validate_output_min_coeff(db, provider, logger),
+            lambda: validate_min_share_of_min_load(db, provider, logger),
             lambda: validate_ladder_methods(db, logger),
             lambda: validate_connection_delay(db, logger),
             lambda: validate_connection_startup(db, provider),
             lambda: validate_group_increase_reserve_ratio(db, logger),
-            lambda: validate_reserve_links_without_max_share(db),
             lambda: validate_capacity_margin_groups(db, logger),
             lambda: validate_group_limit_flags(db, logger),
             lambda: validate_non_sync_one_variable_connections(db, provider, logger),
@@ -384,6 +383,7 @@ def run(
         if scenario_name else None
     )
     with open_database_mapping(db_url) as db:
+        _db_reader.check_defaults(db)
         read_time_series_as_maps(db)   # Spine time series are read as time maps
         # Hot-load the DB: fetching upfront is faster than repeated
         # parameter_value lookups.

@@ -13,6 +13,9 @@ from flextool.gui.settings_io import load_global_settings, save_global_settings
 from flextool.gui.dialogs import message_box
 from flextool.gui.main_window._helpers import _DOCS_TROUBLESHOOTING, _DOCS_UPDATING, logger
 
+#: How long the status line keeps "… (first start): done." before it goes.
+FIRST_START_DONE_MS = 10_000
+
 
 class StartupMixin:
     """The main window's start-up and update checks."""
@@ -83,16 +86,32 @@ class StartupMixin:
         self.after(500, self._show_runtime_files_progress, state, True)
 
     def _show_runtime_files_progress(self, state: dict, reveal: bool = False) -> None:
-        """Show (*reveal*: from half a second on), update or remove the start-up line of ``_start_runtime_files``."""
+        """Show (*reveal*: from half a second on) or update the start-up line of ``_start_runtime_files`` in the
+        status line; when the files are made, a line that was shown says "done" for a while
+        (:data:`FIRST_START_DONE_MS`)."""
         if not self.winfo_exists():
             return
+        prefix = "Setting up FlexTool's files in this folder (first start):"
         if self._runtime_files_done.is_set():
-            self._runtime_files_label.grid_remove()
+            if self._status_line.winfo_manager() and self._status_line.cget("text").startswith(prefix):
+                self._show_status(f"{prefix} done.", hold_ms=FIRST_START_DONE_MS)
             return
-        self._runtime_files_label.configure(
-            text=f"Setting up FlexTool's files in this folder (first start): {state['text']}…")
-        if reveal:
-            self._runtime_files_label.grid()
+        if reveal or self._status_line.winfo_manager():
+            self._show_status(f"{prefix} {state['text']}…")
+
+    def _show_status(self, text: str, *, hold_ms: int | None = None) -> None:
+        """Show *text* in the status line at the bottom of the window, until the next one (with *hold_ms*: for that
+        long, then the line goes)."""
+        self._status_serial = getattr(self, "_status_serial", 0) + 1
+        self._status_line.configure(text=text)
+        self._status_line.grid()
+        if hold_ms is not None:
+            serial = self._status_serial
+            self.after(hold_ms, lambda: self._clear_status(serial))
+
+    def _clear_status(self, serial: int) -> None:
+        if self.winfo_exists() and serial == self._status_serial:
+            self._status_line.grid_remove()
 
     def _check_update_async(self) -> None:
         """Probe for a newer version off the UI thread, then update the button.

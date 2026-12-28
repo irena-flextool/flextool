@@ -22,11 +22,6 @@ from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
 T72 = [f"t{i:04d}" for i in range(1, 73)]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _map(data: list, index_name: str | None) -> list:
     m = {"type": "map", "index_type": "str", "data": data}
     if index_name is not None:

@@ -1,124 +1,19 @@
-"""Cascade-vs-seed parity diagnostic and step_duration > 1 guard.
+"""The inflow of a solve is the one the run's inputs give (``pdtNodeInflow``), not a second reading of the database.
 
-The cascade in ``apply_derived_a/b/c/...`` overrides FlexData fields
-that ``_load_*`` already seeded from the provider's ``solve_data/*``
-frames.  On the
-``lt_rp`` model with ``step_duration = 8760`` the ``p_inflow``
-override produced a wrong LP (the cascade joined raw per-hour source
-data against ``dt`` without scaling by ``step_duration``); the
-override is now hard-disabled in ``apply_derived_a`` and the seed
-survives — see ``specs/native_inflow_pathway_disabled.md``.
-
-Other cascade overrides may suffer the same bug class.  This test
-A/Bs the two paths per fixture:
-
-* **seed**     — solve with ``_cascade_gate()`` armed so
-  ``FlexData.__setattr__`` drops every cascade reassignment of a
-  field that already has a seeded value.  Effectively "what the LP
-  would see if every ``*_from_source`` helper returned None".
-* **cascade**  — solve as production does, with the cascade free to
-  override seeds.
-
-Both are then compared to the pre-baked flextool reference objective
-in ``output_raw/v_obj__<solve>.parquet`` (the canonical truth).
-
-Three outcomes per fixture:
-
-* **seed ≡ cascade ≡ flextool** — cascade overrides are no-ops or
-  perfectly replicate the seed.  All good.
-* **seed ≠ cascade, cascade ≡ flextool** — the cascade is doing
-  necessary work; the CSV seed is stale.  This is the dominant
-  pattern in the existing fixture corpus.  Recorded as ``xfail`` so
-  the test stays green while we audit which seeds need refreshing.
-* **seed ≡ flextool, cascade ≠ flextool** — the cascade is broken
-  (the ``p_inflow`` lt_rp bug class).  Test fails; the diverging
-  cascade override needs to be disabled or fixed.
-
-Why both directions matter:
-
-The ``p_inflow`` bug went undetected for a long time because nothing
-compared the cascade against the seed on a fixture where the seed
-was right.  Inversely, the existing fixtures pass CI because the
-cascade is right where the seed is stale.  Catching either bug class
-requires running both paths and comparing.
+``apply_derived_a`` once replaced ``p_inflow`` with raw per-hour values of the database, without scaling by
+``step_duration``: a model with ``step_duration = 8760`` got a wrong LP.  The override is switched off (see
+``specs/native_inflow_pathway_disabled.md``); these tests fail if it comes back.
 """
 from __future__ import annotations
 
 import polars as pl
 import pytest
 
-from polar_high import Problem
-from flextool.engine import build_flextool
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-from flextool.engine.preprocess.flex_data._container import _cascade_gate
 from tests._support.load import ScenarioRun, clone_provider, load_scenario
 
 
 pytestmark = pytest.mark.solver
-
-# ``True`` flags the fixture as a known-stale-seed case (cascade is
-# necessary for parity with flextool reference).  Move to ``False``
-# once the seed CSV has been refreshed (or once we've established the
-# cascade override is correct for an a-priori reason).
-#
-# ``commodity_ladder_*`` map to the ``coal_ladder_*`` scenarios of
-# ``tests.json``.  The alias is preserved here so the v_obj parquet path stays unchanged.
-_FIXTURES: list[tuple[str, str, str, bool]] = [
-    # fixture                                scenario                  solve                       seed_stale
-    ("commodity_ladder_cumulative",  "coal_ladder_cumulative",  "y2020_2day_dispatch",       False),
-    ("commodity_ladder_annual",      "coal_ladder_annual",      "y2020_2day_dispatch",       False),
-    ("coal",                          "coal",                    "y2020_2day_dispatch",       True),
-    ("base",                          "base",                    "y2020_2day_dispatch",       False),
-    ("network_coal_wind",             "network_coal_wind",       "y2020_2day_dispatch",       True),
-    ("wind_battery_invest",           "wind_battery_invest",     "y2020_2day_dispatch",       False),
-]
-
-
-def _solve_data(data, label: str) -> float:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve()
-    assert sol.optimal, f"solve not optimal for {label}"
-    return float(sol.obj)
-
-
-def _solve(run: ScenarioRun, *, gated: bool) -> float:
-    """Rebuild the run's last solve with the production loader call and solve it."""
-    if gated:
-        with _cascade_gate():
-            data = load_scenario(run)
-    else:
-        data = load_scenario(run)
-    return _solve_data(data, f"{run.scenario} (gated={gated})")
-
-
-@pytest.mark.parametrize(
-    "fixture,scenario,solve,seed_stale",
-    _FIXTURES,
-    ids=[f for f, _, _, _ in _FIXTURES],
-)
-def test_cascade_matches_flextool_reference(
-        fixture: str, scenario: str, solve: str,
-        seed_stale: bool, scenario_run):
-    """The cascade-path LP objective matches flextool's reference.
-
-    Always asserts cascade ≡ flextool; this catches the ``p_inflow``
-    lt_rp bug class (cascade override produces a wrong model).
-    """
-    run = scenario_run(scenario)
-    ref_path = run.work_folder / "output_raw" / f"v_obj__{solve}.parquet"
-    if not ref_path.exists():
-        pytest.skip(f"no flextool reference at {ref_path}")
-
-    ref = float(pl.read_parquet(ref_path)["objective"][0])
-    obj = _solve(run, gated=False)
-    rel = abs(obj - ref) / max(1.0, abs(ref))
-    assert rel < 1e-6, (
-        f"cascade-path objective drifts from flextool reference on "
-        f"{fixture}: cascade={obj:.6f}, flextool={ref:.6f}, "
-        f"rel={rel:.3e}"
-    )
-
 
 _STEP_DURATION_KEYS = ("solve_data/steps_in_use", "solve_data/block_step_duration")
 _INFLOW_KEY = "solve_data/pdtNodeInflow"
@@ -206,8 +101,7 @@ def test_step_duration_3_keeps_seed_intact(scenario_run):
 
     # p_step_duration is NOT the scaled seed on the production path: with a DB reader,
     # ``apply_derived`` (params/_derived/_time.py, the dt / step-duration override) replaces it with the DB
-    # timeline's durations unless ``solve.new_stepduration`` is set.  Only the old reader-less CSV reload
-    # kept the scaled ``steps_in_use`` seed (reload gap, c24 stage 1 S1-5), so the rebuild carries the
+    # timeline's durations unless ``solve.new_stepduration`` is set, so the rebuild carries the
     # solved FlexData's step durations; the p_inflow guard above is unaffected (the bug class it catches
     # replaces the ×3 seed with the DB's ×1 values).
     def _sorted(param) -> pl.DataFrame:

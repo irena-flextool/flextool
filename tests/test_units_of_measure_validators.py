@@ -19,8 +19,6 @@ from tests.db_utils import storage_rows
 from flextool.update_flextool.db_handle import open_database_mapping
 
 
-
-
 def _db(tmp_path: Path, schema_db_url: str, entities: list[tuple[str, tuple[str, ...]]],
         values: list[tuple[str, tuple[str, ...], str, object]]) -> str:
     path = tmp_path / "uom.sqlite"
@@ -177,14 +175,13 @@ def test_database_without_the_definition(tmp_path, caplog) -> None:
 # ─── end to end: the label reaches the provider and changes nothing in the LP ───
 
 
-def test_solve_carries_the_node_units_and_keeps_the_lp(tmp_path_factory, monkeypatch, caplog) -> None:
+def test_solve_carries_the_node_units_and_keeps_the_lp(tmp_path_factory, caplog) -> None:
     """``tests.json`` chain ``init, west``: setting ``west`` to ``m3`` puts ``{west: m3}`` on the provider frame
     read by :func:`flextool.units_of_measure.read_node_units`, leaves the objective as it is (a label only), and
     solves under ``FLEXTOOL_AUTOSCALE_STRICT=1`` (the parameter is registered)."""
     from flextool.units_of_measure import read_node_units
     from tests.engine._unit_db import b64, make_db, run
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     chain = ["init", "west"]
     objectives = {}
     for alt, values in (("uom_default", []), ("uom_m3", [["node", "west", "unit_of_measure", b64("m3", "str")]])):

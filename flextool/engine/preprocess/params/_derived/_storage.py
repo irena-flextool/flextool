@@ -1,6 +1,5 @@
-"""Storage: ``nodeStateBlock``, the state capacity and upper bound, the storage use
-reference value, the rolling-handoff storage state, timeline matching, ``period_branch`` and
-:func:`apply_derived_e`."""
+"""Storage: the state capacity and upper bound, the storage use reference value, the rolling-handoff
+storage state, timeline matching, ``period_branch`` and :func:`apply_derived_e`."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -43,7 +42,7 @@ from flextool.engine.preprocess.params._derived._dtttdt import (
 
 
 # ---------------------------------------------------------------------------
-# §3.9.2 — nodeStateBlock (bind_intraperiod_blocks nodes)
+# §3.9.2 — the storage_binding_method of the database
 # ---------------------------------------------------------------------------
 
 
@@ -81,22 +80,6 @@ def _node_storage_binding_method_with_fallback(source: "InputSource"
                     "method": pl.Utf8})
     out = pl.concat([explicit_rows, fb]).unique().sort("n", "method")
     return out
-
-
-def nodeStateBlock_from_source(source: "InputSource") -> pl.DataFrame | None:
-    """The ``nodeStateBlock`` set: nodes with ``storage_binding_method == 'bind_intraperiod_blocks'``, balanced
-    once per timeset block (``nodeBalanceBlock_eq``).  ``None`` when there are none.  (Nodes of a coarse
-    new_stepduration group are ``nodeCoarse``, see ``params._coarse``.)"""
-    sbm = _try_param(source, "node", "storage_binding_method")
-    if sbm is None:
-        return None
-    intraperiod = (sbm.lazy()
-                   .filter(pl.col("value") == "bind_intraperiod_blocks")
-                   .select(alias_to_axis("name", "n"))
-                   .collect())
-    if intraperiod.height == 0:
-        return None
-    return pl.DataFrame({"n": sorted(set(intraperiod["n"].to_list()))})
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +261,7 @@ def storage_use_reference_value_from_source(source: "InputSource",
         (the end state is tied to the start); the caller also drops the
         nodes of the solve's own plain cyclic sets, which hold the
         blended-weights nodes a non-RP solve downgrades to those methods
-      * ``nodeStateBlock`` (synthesised + explicit).
+      * ``nodeStateBlock`` (the solve's own set).
 
     With *rolling* (a rolling_window sub-solve) the bind_intraperiod_blocks nodes keep the pin: it applies where the
     roll's last period chains forward (``model.core._storage_state._eq_storage_reference_value``).
@@ -462,12 +445,15 @@ def apply_derived_e(
     Order — dependency-driven:
       1. dtttdt + auxiliary lag frames.
       2. period_block / _succ / _time: the timeset blocks of bind_intraperiod_blocks nodes.
-      3. nodeStateBlock: the bind_intraperiod_blocks nodes.
-      4. nodeState_last_dt.
-      5. p_state_existing_capacity / p_state_upper.
-      6. storage_use_reference_value.
-      7. p_roll_continue_state / p_fix_storage_quantity.
-      8. dtt_timeline_matching / period_branch.
+      3. nodeState_last_dt.
+      4. p_state_existing_capacity / p_state_upper.
+      5. storage_use_reference_value.
+      6. p_roll_continue_state / p_fix_storage_quantity.
+      7. dtt_timeline_matching / period_branch.
+
+    ``nodeStateBlock`` stays as loaded, like the ``storage_bind_*`` sets: a solve may run a bind_intraperiod_blocks
+    node with another method (``_run_model._rp_methods._fix_start_end_chains_forward``), which the database does not
+    show: block rows in place of that method's balance would cut the node's flows off from its storage level.
 
     The coarse new_stepduration groups are not handled here: ``load_flextool`` derives their frames for every
     solve (``params._coarse.coarse_node_frames``).
@@ -565,20 +551,14 @@ def apply_derived_e(
             getattr(flex_data, "dtttdt", None), flex_data.dt, period_block_time_for_arc,
             getattr(flex_data, "period_block_chain", None), getattr(flex_data, "period_branch_full", None))
 
-    # 3. nodeStateBlock = the bind_intraperiod_blocks nodes (storage-only) -
-    nsb_db = None
-    if has_state:
-        nsb_db = nodeStateBlock_from_source(source)
-        flex_data.nodeStateBlock = nsb_db
-
-    # 4. nodeState_last_dt: the default block's last step of each period (every node lives on the solve's
+    # 3. nodeState_last_dt: the default block's last step of each period (every node lives on the solve's
     # steps; a coarse node's state is constant within its last coarse step).
     if has_state and block_bundle is not None:
         nsld = nodeState_last_dt_lf(nodeState_df, block_bundle).collect()
         if nsld.height > 0:
             flex_data.nodeState_last_dt = nsld
 
-    # 5. p_state_existing_capacity / p_state_upper --------------------
+    # 4. p_state_existing_capacity / p_state_upper --------------------
     if has_state:
         # Pass ``provider`` so the helper can
         # read the workdir ``period__branch.csv`` / ``period_in_use_set.csv``
@@ -605,10 +585,10 @@ def apply_derived_e(
         flex_data.p_state_unitsize = p_state_unitsize_from_source(
             source, nodeState_df)
 
-    # 6. storage_use_reference_value (storage-only) -------------------
+    # 5. storage_use_reference_value (storage-only) -------------------
     if has_state:
         use_ref = storage_use_reference_value_from_source(
-            source, nsb_db, rolling=bool(getattr(flex_data, "solve_is_rolling", False)))
+            source, flex_data.nodeStateBlock, rolling=bool(getattr(flex_data, "solve_is_rolling", False)))
         # The solve's plain cyclic sets come from the per-solve frame, so they include the blended-weights
         # nodes this solve downgraded (no representative periods): those cycle too and get no end pin.
         # A bind_within_solve node of a rolling roll that continues from a carried state chains forward in the roll
@@ -622,7 +602,7 @@ def apply_derived_e(
                 use_ref = use_ref.filter(~pl.col("n").cast(pl.Utf8).is_in(names))
         flex_data.storage_use_reference_value = use_ref if use_ref is not None and use_ref.height > 0 else None
 
-    # 7. rolling-handoff (storage-only — read-from-disk handoff) ------
+    # 6. rolling-handoff (storage-only — read-from-disk handoff) ------
     # ``_load_storage`` (``flex_data/_load_storage.py``)
     # already reads ``p_roll_continue_state.csv`` and
     # ``fix_storage_quantity.csv`` and assigns the resulting Params to

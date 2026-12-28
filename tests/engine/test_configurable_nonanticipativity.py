@@ -31,7 +31,6 @@ stochastic solve; the tests here read the stochastic solve.
 """
 from __future__ import annotations
 
-import os
 
 import polars as pl
 import pytest
@@ -68,15 +67,7 @@ FREE_OPS_COST = 60.3 * OPS_SCALE
 
 
 def _strict_run(scenario_run, name):
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        return scenario_run(name, db_fixture="stoch_two_period_free_ops")
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    return scenario_run(name, db_fixture="stoch_two_period_free_ops", results=True)
 
 
 @pytest.fixture(scope="module")

@@ -1,10 +1,11 @@
 """W4b — engine-automatic realized-dispatch sibling for a single
 top-level stochastic investment solve.
 
-W8.1 (``test_w8_realized_dispatch.py``) proved that realized operations
-can come from a SEPARATE deterministic dispatch solve whose investments
-are fixed from a stochastic solve — using an AUTHOR-DECLARED second solve.
-W4b removes the author-declared solve: a single top-level investment solve
+Realized operations can come from a SEPARATE deterministic dispatch solve
+whose investments are fixed from a stochastic solve, declared by the author
+(``stoch_realized_dispatch.json``;
+``test_chain_costs.py::test_stochastic_realization_reports_the_deterministic_twin``).
+Here the author declares no such solve: a single top-level investment solve
 with a ``realized: yes`` branch reaching its realized period (and no
 ``dispatch_realization_method``: an investment solve does not read it) causes the
 engine to AUTOMATICALLY register a deterministic realized-dispatch SIBLING
@@ -12,13 +13,14 @@ engine to AUTOMATICALLY register a deterministic realized-dispatch SIBLING
 (invest→dispatch handoff fixes committed capacity; realized last-wins
 empties the parent's realized window; the sibling owns the reported
 realized operations).  The auto-spawned sibling must be INDISTINGUISHABLE
-from W8.1's hand-declared dispatch solve.
+from a dispatch solve declared by hand.
 
 This module pins:
 
-  * the four W8.1 oracles, now against the AUTO-spawned
-    ``stoch_rd__realized_dispatch`` step
-    (``w4b_auto_dispatch`` fixture — W8.1 collapsed to one solve);
+  * four results of the AUTO-spawned ``stoch_rd__realized_dispatch`` step
+    (``w4b_auto_dispatch`` fixture: ``stoch_realized_dispatch`` with one
+    solve): both solves optimal, the capacity fixed at the investment, the
+    realized window, the objective by hand;
   * a RESERVE full-path proof — the solve carrying an
     up-reserve requirement; the sibling's LP must contain a reserve
     variable (the synthetic ``<base>_<anchor>`` fallback would silently
@@ -32,14 +34,13 @@ This module pins:
 """
 from __future__ import annotations
 
-import base64
 import json
-import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 AUTO_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "w4b_auto_dispatch.json"
@@ -52,7 +53,7 @@ PARENT = "stoch_rd"
 SIBLING = "stoch_rd__realized_dispatch"
 REALIZED_STEPS = {"t0001", "t0002", "t0003"}
 
-# Hand-calc constants (identical to W8.1 — the sibling reproduces them).
+# Hand-calc constants (``build_stoch_realized_dispatch.py``).
 COMMITTED_PEAKER_MW = 60.0
 HOURS_PER_YEAR = 8760.0
 PEAKER_VAR_COST = 10.0
@@ -60,47 +61,12 @@ DISPATCH_OBJECTIVE = COMMITTED_PEAKER_MW * PEAKER_VAR_COST * HOURS_PER_YEAR
 RESERVE_MW = 10.0
 
 
-def _build_db(fixture_json: Path, tmp_path: Path) -> str:
-    """Build-from-JSON + migrate (CLAUDE.md invariant 3; never read a
-    checked-in .sqlite)."""
-    if not fixture_json.exists():
-        pytest.skip(f"fixture JSON not present: {fixture_json}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path / f"{fixture_json.stem}.sqlite"
-    url = json_to_db(fixture_json, db_path)
-    migrate_database(url)
-    return url
-
-
-def _run_chain(fixture_json: Path, tmp_path: Path):
-    """Run the single-solve chain once under ``FLEXTOOL_AUTOSCALE_STRICT=1``
-    with ``warm=False`` + ``keep_solutions=True`` and return
-    ``(steps, work_folder)``."""
+def _run_chain(fixture_json: Path, folder: Path):
+    """``(steps, work folder)`` of the scenario, each LP built on its own (``warm=False``)."""
     from flextool.engine import run_chain_from_db
 
-    url = _build_db(fixture_json, tmp_path)
-    work_folder = tmp_path / "work"
-    work_folder.mkdir()
-
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        steps = run_chain_from_db(
-            url, SCENARIO, work_folder=work_folder,
-            warm=False, keep_solutions=True,
-        )
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
-    assert steps, "run_chain_from_db produced no orchestration steps"
-    return steps, work_folder
+    url = new_db(folder / "db.sqlite", fixture_json)
+    return run_chain_from_db(url, SCENARIO, work_folder=folder / "work", warm=False, keep_solutions=True), folder / "work"
 
 
 @pytest.fixture(scope="module")
@@ -315,7 +281,7 @@ def test_register_derived_solve_makes_sibling_a_real_spine_solve(tmp_path):
     from flextool.engine.preprocess.params._derived._scope import _solve_in_spine
     from flextool.engine.preprocess.params._derived._periods import _solve_periods
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
 
     assert not _solve_in_spine(reader, SIBLING)
@@ -347,7 +313,7 @@ def test_register_derived_solve_missing_parent_raises(tmp_path):
     from flextool.engine.input._spinedb_reader import SpineDbReader
     from flextool.engine.input._solve_state import FlexToolConfigError
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
     with pytest.raises(FlexToolConfigError):
         reader.register_derived_solve("no_such_solve", "no_such__realized_dispatch")
@@ -360,7 +326,7 @@ def test_spawn_realized_dispatch_sibling_copies_sets_and_drops(tmp_path):
     stochastic / decomposition keys."""
     from flextool.engine.input._solve_config import SolveConfig
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     sc = SolveConfig.load_from_db_url(url, SCENARIO)
 
     # Pre-populate a few per-solve dicts on the parent so COPY is observable.
@@ -405,7 +371,7 @@ def test_spawn_helper_registers_in_both_reader_and_config(tmp_path):
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.solve._orchestration._guards import _spawn_realized_dispatch_siblings
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
     sc = SolveConfig.load_from_db_url(url, SCENARIO)
     model = next(iter(sc.model_solve))
@@ -426,7 +392,7 @@ def test_spawn_helper_collision_raises(tmp_path):
     from flextool.engine.solve._orchestration._guards import _spawn_realized_dispatch_siblings
     from flextool.engine.input._solve_state import FlexToolConfigError
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
     # Inject a colliding 'solve' entity into the reader.
     solve_cls = reader._class_name_to_id["solve"]
@@ -513,11 +479,6 @@ def test_spawn_helper_fix_storage_guard_raises():
 # ===========================================================================
 
 
-def _enc(value) -> list:
-    kind = "str" if isinstance(value, str) else "array" if "value_type" in value else "map"
-    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), kind]
-
-
 def _variant(tmp_path: Path, name: str, mutate) -> Path:
     data = json.loads(AUTO_FIXTURE.read_text(encoding="utf-8"))
     mutate(data)
@@ -536,7 +497,7 @@ def test_investment_solve_then_dispatch_solve(tmp_path) -> None:
     realization of its own); ``stoch_rd_dispatch`` follows it: no invest periods, ``realized_periods`` [p2035], the
     same ``stochastic_branches`` (realized ``rlz`` weight 0, forecasts ``high`` / ``low``) and ``within_solve``.
 
-    By hand (W8.1's numbers, ``build_stoch_realized_dispatch.py``): every branch reads the same data, residual
+    By hand (``build_stoch_realized_dispatch.py``): every branch reads the same data, residual
     100 − 40 = 60 MW per step, so ``stoch_rd`` invests 60 MW of peaker; ``stoch_rd_dispatch`` starts from that
     capacity, and its engine realization ``stoch_rd_dispatch__realized_dispatch`` dispatches the realized branch:
     peaker 60 MW per step, objective 60 · 10 · 8760 = 5 256 000 (no annuity: the capacity is existing there)."""
@@ -547,10 +508,10 @@ def test_investment_solve_then_dispatch_solve(tmp_path) -> None:
         data["parameter_values"] = [r for r in rows if not (
             r[0] == "solve" and r[1] == PARENT and r[2] == "realized_periods")]
         data["parameter_values"] += copied + [
-            ["solve", DISPATCH, "dispatch_realization_method", _enc("within_solve"), "init"]]
+            ["solve", DISPATCH, "dispatch_realization_method", b64("within_solve"), "init"]]
         for r in data["parameter_values"]:
             if r[0] == "model" and r[2] == "solves":
-                r[3] = _enc({"value_type": "str", "data": [PARENT, DISPATCH]})
+                r[3] = b64({"value_type": "str", "data": [PARENT, DISPATCH]})
         data["entities"].append(["solve", DISPATCH, None])
 
     steps, wf = _run_chain(_variant(tmp_path, "w4b_two_solves", mutate), tmp_path)

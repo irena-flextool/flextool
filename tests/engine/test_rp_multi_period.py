@@ -16,6 +16,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import new_db
 from tests.engine import _rp_hourly_ref as H
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build
@@ -31,14 +32,10 @@ L = H.L
 
 def _run(tmp_path_factory, patch, json_path: Path = RP_JSON, scenario: str = "custom") -> dict:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = patch(json.loads(json_path.read_text(encoding="utf-8")))
     work = tmp_path_factory.mktemp("rp_multi_period")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "w", keep_solutions=True)
     assert steps
     for step in steps.values():
@@ -265,8 +262,10 @@ def test_rolling_solve_on_representative_periods_is_an_error(tmp_path_factory):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("exp", ["e1", "e2"])
-@pytest.mark.parametrize("variant", ["ws", "fo", "wp"])
+@pytest.mark.parametrize(("variant", "exp"), [
+    ("ws", "e2"), ("fo", "e1"),
+    *(pytest.param(*case, marks=pytest.mark.nightly_heavy)
+      for case in (("ws", "e1"), ("fo", "e2"), ("wp", "e1"), ("wp", "e2")))])
 def test_rp_matches_hourly_reference(tmp_path_factory, exp, variant):
     """Within 1 % of the hourly model of the same days (before: 3–100 % off in ws / fo).  within_period's
     hourly twin cycles each period with one 168 h bind_within_timeblock block.

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from flextool._yaml_file import load_yaml_file
-from flextool.export_to_tabular.db_reader import DatabaseContents
+from flextool.export_to_tabular.db_reader import DatabaseContents, map_depth
 
 
 @dataclass
@@ -58,6 +58,26 @@ def load_settings() -> dict:
     return load_yaml_file(settings_path)
 
 
+class UnexportableValueError(ValueError):
+    """The database holds a value that the workbook has no place for; the message names it."""
+
+
+def sheet_types(db_contents: DatabaseContents, entity_classes: list[str], param_name: str) -> tuple[str, ...]:
+    """The types the sheets and data type labels of a parameter are made for: the type list of its definition in
+    *entity_classes*, with the map types of its values that the list lacks, so that such a value has a sheet too.
+
+    A definition without a type list takes any type (Spine's rule; upgraded databases had some): the types of its
+    values, else text when it has a value list, else a number."""
+    pdefs = [pdef for cls in entity_classes for pdef in db_contents.parameter_definitions.get(cls, [])
+             if pdef["name"] == param_name]
+    declared = {t for pdef in pdefs for t in pdef.get("parameter_type_list") or ()}
+    held = {t for cls in entity_classes for t in db_contents.held_types.get((cls, param_name), ())}
+    if declared:
+        return tuple(sorted(declared | {t for t in held if t.endswith("d_map")}))
+    listed = any(pdef.get("parameter_value_list_name") for pdef in pdefs)
+    return tuple(sorted(held)) or (("str",) if listed else ("float",))
+
+
 def _ladder_kind(entity_class: str, param_name: str) -> str | None:
     """How ``(entity_class, param_name)`` takes tier ladders (``LeafKind.FACET_PRICE_QUANTITY`` shapes in
     :data:`PARAM_ALLOWED_SHAPES`): ``"only"`` (``commodity.price_ladder_*``), ``"mixed"`` (a number or a ladder,
@@ -98,6 +118,18 @@ def numeric_type_list(entity_class: str, param_name: str) -> tuple[str, ...]:
     if (entity_class, param_name) in STOCHASTIC_TIME_PARAMS:
         types.add("3d_map")
     return tuple(sorted(types))
+
+
+def number_types(db_contents: DatabaseContents, entity_classes: list[str], param_name: str) -> tuple[str, ...]:
+    """The type list of a parameter's values that are no tier ladder: :func:`numeric_type_list` of one that takes a
+    number or a ladder, else the list of its definitions in *entity_classes*."""
+    from flextool.engine.input._param_shapes import LADDER_PARAMS
+
+    for cls in entity_classes:
+        if (cls, param_name) in LADDER_PARAMS:
+            return numeric_type_list(cls, param_name)
+    return tuple(t for cls in entity_classes for pdef in db_contents.parameter_definitions.get(cls, [])
+                 if pdef["name"] == param_name for t in pdef.get("parameter_type_list") or ())
 
 
 def is_ladder_value(entity_class: str, param_name: str, value: Any) -> bool:
@@ -194,17 +226,6 @@ def _has_time_indexed_values(
             if _is_time_indexed_map(value) and not is_ladder_value(cls, pname, value):
                 return True
     return False
-
-
-def map_depth(value: Any) -> int:
-    """The number of index levels of a (nested) Map, following its first values: 2 for period → time."""
-    from spinedb_api import Map
-
-    depth = 0
-    while isinstance(value, Map):
-        depth += 1
-        value = value.values[0] if value.values else None
-    return depth
 
 
 def _has_period_time_values(
@@ -422,9 +443,9 @@ def build_sheet_specs(
             "stochastic": [],
             "period_time": [],
         }
-        for pname, pdef in remaining_params.items():
+        for pname in remaining_params:
             types = classify_param_types(
-                pdef.get("parameter_type_list"),
+                sheet_types(db_contents, class_names, pname),
                 entity_class=class_names[0],
                 param_name=pname,
             )
@@ -662,7 +683,7 @@ def build_sheet_specs(
         for pdef in remaining_pdefs:
             pname = pdef["name"]
             types = classify_param_types(
-                pdef.get("parameter_type_list"),
+                sheet_types(db_contents, [cls_name], pname),
                 entity_class=cls_name,
                 param_name=pname,
             )
@@ -906,8 +927,8 @@ def assign_marker_homes(specs: list[SheetSpec], db_contents: DatabaseContents) -
     order) of a :data:`MARKER_LAYOUTS` layout that lists the parameter for that class.  Such a value has no cells
     of its own, so it is written once, as a marker, on that sheet (``SheetSpec.marker_params``).
 
-    Raises ValueError for a null or empty value of a parameter that is on the workbook's sheets but on none of
-    those layouts (a tier ladder), which the workbook could not carry.
+    Raises :class:`UnexportableValueError` for a null or empty value of a parameter that is on the workbook's sheets
+    but on none of those layouts (a tier ladder), which the workbook could not carry.
     """
     from flextool.export_to_tabular.excel_writer._common import value_marker
 
@@ -925,7 +946,7 @@ def assign_marker_homes(specs: list[SheetSpec], db_contents: DatabaseContents) -
         spec.marker_params.add(pair)
     for (cls, byname, pname, alt), value in db_contents.parameter_values.items():
         if (cls, pname) in on_sheets and (cls, pname) not in homes and value_marker(value) is not None:
-            raise ValueError(
+            raise UnexportableValueError(
                 f"The workbook cannot hold the {'null' if value is None else 'empty'} value of {cls} "
                 f"{', '.join(map(str, byname))} {pname} in alternative {alt}: its sheet has no place for one.  "
                 "Remove the value (or give it content) in the database and export again.")

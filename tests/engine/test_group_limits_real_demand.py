@@ -8,8 +8,8 @@ device: it adds demand to the node balance only.  The group rows measure the gro
     capacityMargin        … ≥ capacity_margin − Σ_n inflow_real[n,d,t] / Δt[d,t] − …
 
 so a model with a margin has the same group rows as the model without it, and a different node balance.
-Checked in a single invest solve, a nested invest + dispatch chain, a stochastic invest solve and after a
-``--csv-dump`` dump (the reload is in ``tests/csv_reload/``).  Every database is a JSON fixture plus an override
+Checked in a single invest solve, a nested invest + dispatch chain, a stochastic invest solve and in a
+``--csv-dump`` dump.  Every database is a JSON fixture plus an override
 alternative.
 """
 from __future__ import annotations
@@ -19,11 +19,12 @@ from pathlib import Path
 import pytest
 
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import b64, build, make_db, run, utf8
+from tests.engine._unit_db import FULLYEAR_DAY_ROLLS, RunCache, b64, build, fullyear_first_periods, utf8
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 INVEST_CHAIN = ["init", "west", "wind", "battery", "battery_invest", "5weeks", "coal"]
 GROUP_FAMILIES = ("non_sync_constraint", "capacityMargin")
+_RUNS = RunCache()
 
 
 def _group(g: str, nodes: list[str], *, flagged: list[tuple[str, str]], capacity_margin: bool = True,
@@ -54,8 +55,17 @@ def _adder(node: str, mw: float) -> list:
 def _steps(tmp_path_factory, alt: str, ents: list, vals: list, chain: list[str],
            fixture_json: Path | None = None) -> dict:
     kw = {"fixture_json": fixture_json} if fixture_json is not None else {}
-    url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=chain, entities=ents, **kw)
-    return run(tmp_path_factory, url, scen)
+    return _RUNS.get(tmp_path_factory, alt=alt, values=vals, base_chain=chain, entities=ents, **kw)[0]
+
+
+def _single(tmp_path_factory, margin: list):
+    """The single invest solve with the group gm on west and the group ga on west and two nodes more, spare without inflow
+    and spare2 with the inflow +30; *margin*: the values of the energy margin (none: the model without it)."""
+    ents, vals = _group("gm", ["west"], flagged=[("wind_plant", "west")])
+    more, of_ga = _group("ga", ["west", "spare", "spare2"], flagged=[], extra_nodes=("spare", "spare2"))
+    vals = vals + of_ga + [["node", "spare2", "inflow", b64(30.0, "float")],
+                           *(["node", n, "penalty_up", b64(10000.0, "float")] for n in ("spare", "spare2"))]
+    return list(_steps(tmp_path_factory, "rd_single", ents + more, vals + margin, INVEST_CHAIN).values())[-1]
 
 
 def _rows(fd) -> dict[str, dict]:
@@ -93,10 +103,7 @@ def test_multiplier_not_in_group_rows(tmp_path_factory) -> None:
     """energy_margin_multiplier 1.1 on west: the non-sync and capacity-margin rows of {west} equal those of the
     model without the margin (t0001: non-sync ub 0.5 · 589 = 294.5, capacity-margin lb −291.0), the node
     balance of west is margined."""
-    ents, vals = _group("gm", ["west"], flagged=[("wind_plant", "west")])
-    base = list(_steps(tmp_path_factory, "rd_mult0", ents, vals, INVEST_CHAIN).values())[-1]
-    marg = list(_steps(tmp_path_factory, "rd_mult", ents, vals + _multiplier("west", 1.1),
-                       INVEST_CHAIN).values())[-1]
+    base, marg = (_single(tmp_path_factory, margin) for margin in ([], _multiplier("west", 1.1)))
     assert marg.flex_data.p_inflow_unmargined is not None
     a, b = _rows(marg.flex_data), _rows(base.flex_data)
     _assert_group_rows_equal(a, b, marg.solve_name)
@@ -106,26 +113,20 @@ def test_multiplier_not_in_group_rows(tmp_path_factory) -> None:
 
 
 def test_adder_not_in_group_rows(tmp_path_factory) -> None:
-    """energy_margin_adder 50 on spare (no inflow) and on spare2 (inflow +30, margined −20), both in the group:
+    """energy_margin_adder 50 on spare (no inflow) and on spare2 (inflow +30, margined −20), both in the group ga:
     the group rows equal those without the adders (spare2's +30 counts as non-synchronous infeed, its added
     demand nowhere), the node balances of spare and spare2 are margined."""
-    ents, vals = _group("gm", ["west", "spare", "spare2"], flagged=[("wind_plant", "west")],
-                        extra_nodes=("spare", "spare2"))
-    vals = vals + [["node", "spare2", "inflow", b64(30.0, "float")],
-                   ["node", "spare", "penalty_up", b64(10000.0, "float")],
-                   ["node", "spare2", "penalty_up", b64(10000.0, "float")]]
-    base = list(_steps(tmp_path_factory, "rd_add0", ents, vals, INVEST_CHAIN).values())[-1]
-    marg = list(_steps(tmp_path_factory, "rd_add", ents, vals + _adder("spare", 50.0) + _adder("spare2", 50.0),
-                       INVEST_CHAIN).values())[-1]
+    base, marg = (_single(tmp_path_factory, margin) for margin in ([], _adder("spare", 50.0) + _adder("spare2", 50.0)))
     a, b = _rows(marg.flex_data), _rows(base.flex_data)
     _assert_group_rows_equal(a, b, marg.solve_name)
     assert _balance_differs(a, b, "spare") and _balance_differs(a, b, "spare2")
     # spare2's real inflow +30 MWh per step is infeed (LHS constant 30 → ub lowered by it)
     real = {(n, d, t): v for n, d, t, v in utf8(marg.flex_data.p_inflow_unmargined.frame)
             .select("n", "d", "t", "value").iter_rows()}
-    ub = a["non_sync_constraint"]["bounds"]["non_sync_constraint[gm,p2020,t0001]"][1]
+    ub = a["non_sync_constraint"]["bounds"]["non_sync_constraint[ga,p2020,t0001]"][1]
     expected = 0.5 * -min(real[("west", "p2020", "t0001")], 0.0) - 30.0
     assert ub == pytest.approx(expected, rel=1e-9)
+    assert expected == pytest.approx(264.5)          # 0.5 · 589 − 30
 
 
 def test_no_margin_frames_from_p_inflow(tmp_path_factory) -> None:
@@ -133,8 +134,7 @@ def test_no_margin_frames_from_p_inflow(tmp_path_factory) -> None:
     to p_inflow (the default is unchanged)."""
     from flextool.engine.preprocess.params import _derived as drv
 
-    ents, vals = _group("gm", ["west"], flagged=[("wind_plant", "west")])
-    fd = list(_steps(tmp_path_factory, "rd_none", ents, vals, INVEST_CHAIN).values())[-1].flex_data
+    fd = _single(tmp_path_factory, []).flex_data
     assert fd.p_inflow_unmargined is None
     assert fd.p_positive_inflow.frame.equals(drv.p_positive_inflow_from_inflow(fd.p_inflow).frame)
     assert fd.p_negative_inflow.frame.equals(drv.p_negative_inflow_from_inflow(fd.p_inflow).frame)
@@ -146,18 +146,21 @@ def test_no_margin_frames_from_p_inflow(tmp_path_factory) -> None:
 # nested invest + storage + dispatch rolls; stochastic invest
 
 
-@pytest.mark.slow
 def test_nested_chain_group_rows(tmp_path_factory) -> None:
     """``multi_fullYear_battery_nested_24h_invest_one_solve`` with multiplier 1.5 on west and a non-sync group
     {west}: every sub-solve (invest, storage, dispatch rolls — the latter on the synthetic-solve path) has the
-    non-sync rows of the chain without the margin; the invest sub-solve's node balance is margined."""
+    non-sync rows of the chain without the margin; the invest sub-solve's node balance is margined.  The first two of the
+    four periods, dispatched in rolls of 36 h every 24 h."""
     data_chain = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "battery", "battery_invest",
                   "invest_solveSequence_5weeks", "invest_allYears_5weeks", "fullYear", "dispatch_fullYear_roll",
                   "storage_fullYear_6h", "invest_24h", "bind_battery_forward", "unlimited_investment"]
     ents, vals = _group("gw", ["west"], flagged=[("wind_plant", "west")], capacity_margin=False)
+    vals += fullyear_first_periods(2) + FULLYEAR_DAY_ROLLS
     base = _steps(tmp_path_factory, "rd_nest0", ents, vals, data_chain)
     marg = _steps(tmp_path_factory, "rd_nest", ents, vals + _multiplier("west", 1.5), data_chain)
-    assert list(base) == list(marg) and len(marg) >= 3, list(marg)
+    assert list(base) == list(marg)
+    # The invest solve, the storage solve over both periods, and the three rolls of 24 h in each period's 72 h.
+    assert [sum(name.startswith(level) for name in marg) for level in ("invest", "storage", "dispatch")] == [1, 1, 6], list(marg)
     margined = 0
     for name, step in marg.items():
         a, b = _rows(step.flex_data), _rows(base[name].flex_data)
@@ -189,22 +192,15 @@ def test_stochastic_invest_group_rows(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# --csv-dump reload
+# --csv-dump
 
 
 def test_csv_dump_writes_real_demand(tmp_path_factory) -> None:
     """With a margin, ``dump_csvs`` of the solved FlexData writes ``pdtNodeInflow_unmargined.csv``, holding the
-    real inflow.  The reload half is ``tests/csv_reload/test_group_limits_real_demand.py`` (c24 S1-8)."""
+    real inflow."""
     import polars as pl
 
-    from flextool.engine import run_chain_from_db
-
-    ents, vals = _group("gm", ["west"], flagged=[("wind_plant", "west")])
-    url, scen = make_db(tmp_path_factory, alt="rd_dump", values=vals + _multiplier("west", 1.1),
-                        base_chain=INVEST_CHAIN, entities=ents)
-    wf = tmp_path_factory.mktemp("rd_dump_w")
-    steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True)
-    original = list(steps.values())[-1].flex_data
+    original = _single(tmp_path_factory, _multiplier("west", 1.1)).flex_data
     assert original.p_inflow_unmargined is not None
     out = tmp_path_factory.mktemp("rd_dumped")
     original.dump_csvs(out, include_heavy=True)      # the FlexData fields only

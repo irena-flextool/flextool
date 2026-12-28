@@ -10,17 +10,19 @@ duplicate), and an identical re-write is a no-op that does not crash.
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.calibrate._db_alt import (  # noqa: E402
     calib_alt_name,
@@ -35,10 +37,20 @@ SCENARIO = "multi_fullYear_battery_nested_24h_invest_one_solve"
 NODE = "west"  # a real node active in the target scenario
 
 
+@pytest.fixture(scope="module")
+def built_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The database of the JSON fixture, built once; no test opens it."""
+    path = tmp_path_factory.mktemp("built") / "calib.sqlite"
+    new_db(path, FIXTURE_JSON)
+    return path
+
+
 @pytest.fixture
-def db_url(tmp_path: Path) -> str:
-    """A tmp DB built from the JSON fixture; returns the sqlite URL."""
-    return json_to_db(FIXTURE_JSON, tmp_path / "calib.sqlite")
+def db_url(built_db: Path, tmp_path: Path) -> str:
+    """The test's own copy of that database; returns the sqlite URL."""
+    path = tmp_path / "calib.sqlite"
+    shutil.copy(built_db, path)
+    return f"sqlite:///{path.as_posix()}"
 
 
 # --- read-back helpers ------------------------------------------------------

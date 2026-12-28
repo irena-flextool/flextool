@@ -49,23 +49,17 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The capacity margin, inertia and non-synchronous constraints are built only for the groups that switch "
        "them on: `capacity_margin_absolute` needs `capacity_margin_method: absolute`, `capacity_margin_relative` "
        "needs `capacity_margin_method: relative_of_peak_demand`, `inertia_limit` needs `has_inertia: yes` and "
-       "`non_synchronous_limit` needs `has_non_synchronous: yes`. The group has a non-zero limit without it, so "
-       "the limit is ignored.\n\n"
+       "`non_synchronous_limit` needs `has_non_synchronous: yes`. The group has a limit but no value for the method or "
+       "flag, so the limit is ignored. A limit of 0 counts too, except an `inertia_limit` of 0, which asks for "
+       "nothing.\n\n"
        "**How to fix:** set the method or flag, or remove the limit."),
-    _w("W-0102", "group has no {limit} for its method or flag (read as 0)",
-       "Group method or flag without its limit", _GROUPS,
-       "The group switches on a capacity margin, inertia or non-synchronous constraint (see W-0101 for the pairs) "
-       "but has no value for its limit, so the model reads the limit as 0: a capacity margin of 0 (the capacity "
-       "must cover the demand), no inertia requirement, or no non-synchronous infeed allowed (violations are "
-       "penalised). An explicit 0 is a deliberate input and is not reported.\n\n"
-       "**How to fix:** give the limit a value, or switch the method or flag off."),
     _w("W-0103", "group has {limit} but its co2_method has no such cap; ignored",
        "CO2 cap without a capping co2_method", _GROUPS,
-       "The group has `co2_max_period` or `co2_max_total` (any value, 0 included), but its `co2_method` "
-       "(explicit, or the default) has no period or total cap, so the limit is ignored. The debug log gives the "
+       "The group has `co2_max_annual` or `co2_max_cumulative` (any value, 0 included), but its `co2_method` "
+       "(explicit, or the default) has no annual or cumulative cap, so the limit is ignored. The debug log gives the "
        "alternative and the method.\n\n"
-       "**How to fix:** use a `co2_method` with `period` (for `co2_max_period`) or `total` (for `co2_max_total`) "
-       "in it, or remove the limit."),
+       "**How to fix:** use a `co2_method` with `annual` (for `co2_max_annual`) or `cumulative` (for "
+       "`co2_max_cumulative`) in it, or remove the limit."),
     _w("W-0104", "one-variable connection crosses a non-synchronous group boundary",
        "One-variable connection at the edge of a non-synchronous group", _GROUPS,
        "The non-synchronous limit counts the flows of a connection with one node in the group both ways: the "
@@ -104,32 +98,27 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "is ignored.\n\n"
        "**How to fix:** use a dynamic `reserve_method` (`dynamic_only`, `timeseries_and_dynamic`, "
        "`dynamic_and_large_failure` or `all`), or remove the ratio."),
-    _w("W-0110", "reserve link has no max_share; it provides no reserve",
-       "Reserve link without max_share", _GROUPS,
-       "A `reserve__upDown__unit__node`, `reserve__upDown__connection__node` or `reserve__upDown__storage` "
-       "link has no `max_share`, the largest share of the capacity that may be held as that reserve. Without it the "
-       "unit, connection or storage holds none of that reserve. Before FlexTool 4.8 such a link held reserve up to "
-       "its whole capacity when no link of the model had a `max_share`.\n\n"
-       "**How to fix:** give the link a `max_share` (1 for its whole capacity), or remove the link (or make it "
-       "inactive in the alternative) if it should not provide the reserve."),
+    _w("W-0112", "group's {limit} is 0 although its method or flag is on",
+       "Switched-on group limit of 0", _GROUPS,
+       "The group switches on a capacity margin, inertia or non-synchronous limit (see W-0101 for the pairs), and the "
+       "limit is 0 in every period and time step. The 0 is used as it is: a capacity margin of 0 still asks for "
+       "capacity to cover the demand, an `inertia_limit` of 0 asks for nothing, and a `non_synchronous_limit` of 0 "
+       "allows no non-synchronous supply without the penalty. The debug log says which.\n\n"
+       "**How to fix:** nothing, if the 0 is meant. For no limit, switch the method or flag off, or give `inf` "
+       "(`non_synchronous_limit`) or `-inf` (a capacity margin)."),
+    _w("W-0113", "reserve link of a flow with a fixed profile; it provides no reserve",
+       "Reserve link of a flow with a fixed profile", _GROUPS,
+       "The link may hold reserve (its `max_share` is above 0; without a value it is 1), but the flow that would provide the "
+       "reserve has a profile with `profile_method` *fixed* and no compliance fee, or all the flows at the other end of the unit have (all its "
+       "fuels, or all its outputs). Such a flow has no headroom, so the link provides no reserve, upward or "
+       "downward: other providers hold it, or it is left short at `penalty_reserve`. A storage is named only when none "
+       "of its flows is free, and a link at a unit's input only when no other input could give way. The requirement of the reserve still counts the flow (`increase_reserve_ratio`, "
+       "`large_failure_ratio`).\n\n"
+       "**How to fix:** make the link inactive in the alternative, or give it a `max_share` of 0 if it should only raise "
+       "the requirement. If the flow should provide reserve, use `profile_method` *upper_limit* or *lower_limit*, or give the profile a `fee_above` or "
+       "`fee_below`: the reserve then pays the fee."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
-    _w("W-0200", "min_load_efficiency unit has no efficiency_at_min_load; flat curve",
-       "min_load_efficiency without efficiency_at_min_load", _UNITS,
-       "The unit has `conversion_method: min_load_efficiency` and a `min_load` above 0, but no "
-       "`efficiency_at_min_load`. Its `efficiency` is used at minimum load too: a flat curve (fuel use is output "
-       "/ efficiency, as with `constant_efficiency`), while the minimum load still applies.\n\n"
-       "**How to fix:** give `efficiency_at_min_load`, or use `constant_efficiency`."),
-    _w("W-0201", "unit has piecewise_linear_efficiency but another conversion_method",
-       "piecewise_linear_efficiency not used", _UNITS,
-       "The unit has a `piecewise_linear_efficiency` curve, but its `conversion_method` is not "
-       "`piecewise_linear`, so the curve is not used. The debug log gives the method.\n\n"
-       "**How to fix:** set `conversion_method: piecewise_linear`, or remove the curve."),
-    _w("W-0202", "efficiency not used by a piecewise_linear unit (its curve gives it)",
-       "Efficiency on a piecewise_linear unit", _UNITS,
-       "A `piecewise_linear` unit gets its efficiency from `piecewise_linear_efficiency`; its `efficiency` / "
-       "`efficiency_at_min_load` are not used. The debug log names the parameters.\n\n"
-       "**How to fix:** remove them (or keep them for another alternative that uses another method)."),
     _w("W-0203", "min_load is below the first point of the piecewise_linear curve",
        "min_load below the first point of a rising piecewise curve", _UNITS,
        "The unit's curve rises from its first point to the second (it burns fuel at zero output, so it gets "
@@ -157,10 +146,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The `unit__inputNode` arc has a `startup_input_method` that draws start-up energy, but no "
        "`startup_energy` (or only 0), so the start-ups take nothing from the node.\n\n"
        "**How to fix:** give `startup_energy`, or set `startup_input_method: just_input`."),
-    _w("W-0207", "parameter has no effect on a startup_only arc (no flow)",
-       "Flow parameter on a startup_only arc", _STARTUP,
-       "A `startup_only` arc has no flow, so flow parameters on it have no effect. The debug log names them.\n\n"
-       "**How to fix:** remove them, or use `startup_input_method: startup_and_input`."),
     _w("W-0208", "start-up node has no balance and no commodity; the draw is free",
        "Start-up node without balance or commodity", _STARTUP,
        "The start-up input's node is of type `commodity` but is not a node of a commodity, so the start-up "
@@ -191,18 +176,20 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`input_share_min` has no effect on an input with `conversion_flow_coeff` 0, nor on a unit with a single "
        "input (with a non-zero coefficient). The debug log says which. The case is named as (unit, input node).\n\n"
        "**How to fix:** remove the value, or give the unit the inputs the share is meant for."),
-    _w("W-0214", "capacity_min_coeff no longer lowers the minimum load",
-       "capacity_min_coeff below 1 on an online unit", _UNITS,
-       "The minimum load is once per unit on the sum of its outputs (min_load × online capacity) and carries no "
-       "coefficient; `capacity_min_coeff` is an extra floor on one output. The unit's output coefficients are all "
-       "below 1 (0 included), the old way to lower or switch off the minimum load.\n\n"
-       "**How to fix:** set `min_load` lower instead (`min_load: 0` switches it off), or remove the coefficient."),
+    _w("W-0214", "min_share_of_min_load below 1 does not lower the minimum load",
+       "min_share_of_min_load below 1 on an online unit", _UNITS,
+       "The minimum load is once per unit on the sum of its outputs: `min_load` × online capacity. "
+       "`min_share_of_min_load` restricts how a unit splits its output between two or more outputs: it is "
+       "an extra floor on one of them, and has no effect on a unit with one output. The unit has one output with a "
+       "share below 1, or several outputs that all have the share 0. Neither lowers or switches off the minimum load.\n\n"
+       "**How to fix:** to lower the minimum load, set `min_load` lower (`min_load: 0` switches it off), and remove the "
+       "share."),
     _w("W-0215", "per-output floors may stop the online unit from running",
        "Per-output floors above the capacity", _UNITS,
-       "The per-output floors of the multi-output unit (`capacity_min_coeff` × `min_load`) sum above 1, or exceed "
-       "an output's `capacity_max_coeff`, so the unit may be unable to run while online. Only static values are "
+       "The per-output floors of the multi-output unit (`min_share_of_min_load` × `min_load`) sum above 1, or exceed "
+       "an output's `max_share_of_capacity`, so the unit may be unable to run while online. Only static values are "
        "checked. The debug log gives the details.\n\n"
-       "**How to fix:** lower the `capacity_min_coeff` values or `min_load`."),
+       "**How to fix:** lower the `min_share_of_min_load` values or `min_load`."),
     _w("W-0216", "unit uses no input: all its outputs have conversion_flow_coeff 0",
        "Unit whose outputs all have conversion_flow_coeff 0", _UNITS,
        "Every output of the unit has `conversion_flow_coeff` 0, so the unit uses no input and the untied outputs "
@@ -217,11 +204,11 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`min_instant_flow` / `min_cumulative_flow` bounds it only from below. The case is named as (unit, "
        "node).\n\n"
        "**How to fix:** tie the flow with a user constraint, or give it a non-zero `conversion_flow_coeff`."),
-    _w("W-0218", "capacity coefficient has no effect on a zero-coefficient output",
-       "Capacity coefficient on an output with conversion_flow_coeff 0", _UNITS,
-       "`capacity_max_coeff` / `capacity_min_coeff` on an output with `conversion_flow_coeff` 0 have no effect: "
+    _w("W-0218", "capacity share has no effect on a zero-coefficient output",
+       "Capacity share on an output with conversion_flow_coeff 0", _UNITS,
+       "`max_share_of_capacity` / `min_share_of_min_load` on an output with `conversion_flow_coeff` 0 have no effect: "
        "the flow is outside the capacity limits. The debug log names the parameter.\n\n"
-       "**How to fix:** remove the coefficient, or give the output a non-zero `conversion_flow_coeff`."),
+       "**How to fix:** remove the share, or give the output a non-zero `conversion_flow_coeff`."),
     _w("W-0219", "connection has no connection__node__node in the scenario; left out",
        "Connection without its nodes", _UNITS,
        "The connection has no `connection__node__node` in this scenario: it was never linked to its nodes, or "
@@ -331,30 +318,11 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`unit_of_measure` is the amount unit (m3, MWh), not the rate (m3/h, MW); with a rate the flows would be "
        "labelled wrong. The debug log suggests the amount unit.\n\n"
        "**How to fix:** set the amount unit (e.g. `m3` for `m3/h`)."),
-    _w("W-0306", "profile link ({cls}) has no profile_method; the profile is not applied",
-       "Profile link without profile_method", _PROFILES,
-       "A `storage__profile` / `connection__profile` link without an authored `profile_method` gets the default "
-       "`none`, so the profile is not applied. An explicit `none` is not reported.\n\n"
-       "**How to fix:** set `profile_method` `upper_limit`, `lower_limit` or `fixed`, or remove the link."),
     _w("W-0307", "profile above 1.5 limits a unit flow; it looks like a percentage",
        "Profile that looks like a percentage", _PROFILES,
        "The profile limits a unit flow (`upper_limit` or `fixed`) and has values above 1.5. A profile is a share "
        "of the capacity (0.35, not 35). The debug log gives the value, the alternative and the key.\n\n"
        "**How to fix:** give the profile as a share."),
-    _w("W-0308", "time series of {parameter} on a timeline the scenario does not use",
-       "Time series on another scenario's timeline", _KEYS,
-       "Every key of the value is a time step of a timeline that is not one of this scenario's (another "
-       "alternative's `timestep_duration`), so the value is not used: plain data of another scenario. The debug "
-       "log gives the alternative, the keys and the timeline.\n\n"
-       "**How to fix:** nothing if that is intended; otherwise include the timeline's alternative in the "
-       "scenario, or re-key the value."),
-    _w("W-0309", "time keys of {parameter} are not on any timeline; not used",
-       "Time-series keys that are not time steps", _KEYS,
-       "Some keys of the values are not time steps of any timeline of the scenario (hourly data on a 3 h "
-       "timeline, another year's stamps, another letter case). The readers join a time series with the solve's "
-       "time steps, so those values are dropped. The debug log gives the number of keys, the first of them and "
-       "the timelines.\n\n"
-       "**How to fix:** re-key the values to the timeline's time steps."),
     _w("W-0310", "profile has no value for some solve periods; 0 there",
        "Profile period map without some periods", _KEYS,
        "The profile is a period map without a value for some periods of the solves that run, so the profile is "
@@ -434,25 +402,12 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        severity=NOTE),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------
-    _w("W-0400", "price ladder of the commodity cannot be read; skipped",
-       "Unreadable price ladder", _COMMODITIES,
-       "The commodity's `price_ladder_cumulative` / `price_ladder_annual` is not a map of the expected shape "
-       "(tier → {price, quantity}, or period → tier → {price, quantity} for the annual ladder), or no model "
-       "periods were found to spread a 2-level annual ladder over. The ladder is skipped. The debug log gives the "
-       "reason.\n\n"
-       "**How to fix:** give the ladder in the documented shape."),
     _w("W-0401", "commodity is used by nodes with different units of measure",
        "Commodity of nodes in different units of measure", _UOM,
        "The `commodity__node` nodes of the commodity have different `unit_of_measure` values. Its price and "
        "`co2_content` are per the unit of each node, so one value cannot fit them all. The debug log lists the "
        "nodes by unit.\n\n"
        "**How to fix:** use one commodity per unit of measure."),
-    _w("W-0402", "reference_node is not a member of its DC power-flow group; ignored",
-       "DC power flow reference node outside the group", _DC,
-       "The group's `reference_node` is not a member node of the group, so it is ignored: the network gets the "
-       "`reference_node` of another group in it, or the node with the largest existing capacity. The case is "
-       "named as (group, node).\n\n"
-       "**How to fix:** name a member node of the group, or remove `reference_node`."),
     _w("W-0403", "reference node of a DC power-flow network chosen automatically",
        "DC power flow reference node chosen automatically", _DC,
        "No DC power-flow group of the network names a `reference_node`, so the connected network (the lines of "
@@ -467,12 +422,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "group's `candidate_precapacity_to_avoid_big_m`.\n\n"
        "**How to fix:** give the line a small existing capacity (e.g. the "
        "`candidate_precapacity_to_avoid_big_m` value)."),
-    _w("W-0406", "plot settings name results this run did not write; not plotted",
-       "Plot of results that were not written", _PLOTS,
-       "The plot settings ask for result tables that the run did not write (an output that is switched off, or "
-       "a feature the model does not have), so those plots are skipped.\n\n"
-       "**How to fix:** nothing, or remove the plots from the plot settings.",
-       severity=NOTE),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "
@@ -482,6 +431,25 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(results written by an earlier FlexTool are not plotted at all: re-run the scenario). The plot settings "
        "file is not changed.\n\n"
        "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
+    _w("W-0408", "limit {what} shared by solves, each at most: {shares}",
+       "Total over the whole run divided over several solves", _COMMODITIES,
+       "A `quantity` of a commodity's `price_ladder_cumulative` and a group's `co2_max_cumulative` are totals over all the "
+       "periods that the scenario solves or, given per period, up to the end of that period. At least one "
+       "solve does not reach all the periods "
+       "of the total, so FlexTool divides it between them by the years they represent (`years_represented`). The line "
+       "says which part of the total each solve may use at most: the periods that it and the solves before it reach, in "
+       "the roll that reaches the most. Of a total that follows another one it says the part of what is added (\"of what "
+       "the total of p3 adds to that of p1\"). "
+       "What the solves before it bought or emitted is taken off, so a part that one solve leaves unused moves on to the "
+       "next. "
+       "The debug log names every solve, and a period that two solves give different years.\n\n"
+       "A solve whose need is larger than its part buys the dearer tiers, or emits less at a higher cost. **Without an "
+       "unlimited tier, or where it must emit more, it has no "
+       "solution**, although the total may be enough for the whole scenario.\n\n"
+       "**How to fix:** nothing, if these parts are right. Otherwise give the total per period (the total up to the end of "
+       "each period; a ladder: period → tier → `price`, `quantity`), or give the solves all the periods of the "
+       "scenario, so that the model chooses when to use it. Give the ladder an expensive last tier with quantity `inf`, "
+       "and the cap a `fee_above_co2_max_cumulative`, so that a solve always has a way out."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).
     _w("W-0490", "a spinedb_api bug may have changed the value list on {date}",
@@ -497,8 +465,9 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "repair tool records one.\n\n"
        "For `invest_methods` (migration from data version 21 to 22): the list should contain `not_allowed`. If "
        "it is missing, the method parameter default of `invest_method` (unit, connection, node) and any value that was "
-       "`not_allowed` before that date now read `cumulative_limits`, which since FlexTool 4.4 lets those "
-       "entities invest and retire without limit.\n\n"
+       "`not_allowed` before that date now read `cumulative_limits`. A run stops until the "
+       "defaults are FlexTool's, and for each such value without a `cumulative_max_capacity`; in FlexTool 4.4 to "
+       "4.8.1 it could invest and retire without limit, so check the results of those versions.\n\n"
        "**How to fix:** run the repair tool on the database, in a terminal:\n\n"
        "`flextool-repair-value-list \"<database>\"`\n\n"
        "or, with the Python of FlexTool's environment, "
@@ -526,20 +495,4 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "that you have checked every item above, and the tool records the repair in a copy without changing any "
        "value.\n\n"
        "If you copied data from this database into another one, check that one too."),
-    # TODO(v5.0.0): remove W-0491 with the repair tool (flextool/update_flextool/list_default_restore.py).
-    _w("W-0491", "defaults emptied by an old upgrade", "Method parameter defaults lost in an old upgrade", _DATABASE,
-       "An upgrade of this database before FlexTool 4.6.3 left some method parameter defaults empty: an old Spine "
-       "library had stored them in a form the upgrade could not read. The line names them (up to three; the run "
-       "log lists all of them with FlexTool's defaults). An empty default works like FlexTool's default, because "
-       "FlexTool uses its default when none is stored. Only `storage_start_end_method` can change results; "
-       "when the line names it, an unaffected database keeps the start of storages with their own start "
-       "value fixed (`fix_start`), and this one leaves it free. The GUI lists a \"Method parameter defaults lost "
-       "in an old upgrade\" message for it when it opens the project, with a button that copies the repair "
-       "command.\n\n"
-       "**How to fix:** run the repair tool on the database: `flextool-repair-value-list \"<database>\"` (or "
-       "`python -P -m flextool.cli.cmd_repair_value_list \"<database>\"`). It writes a repaired copy next to the "
-       "original, puts FlexTool's defaults back and lists each such storage to check. Then use the copy in "
-       "place of the original. The note stops once the database holds the tool's repair record. The steps are "
-       "in [Repairing a value list](../terminal_workflow.md#repairing-a-value-list-w-0490).",
-       severity=NOTE, examples=3),
 )

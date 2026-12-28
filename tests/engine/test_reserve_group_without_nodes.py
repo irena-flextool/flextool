@@ -22,17 +22,9 @@ SPIN = ["primary", "up", "spin"]
 MAIN = ["primary", "up", "main"]
 
 
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
 def _reserve(grp: list) -> list:
-    return [["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
-            ["reserve__upDown__group", grp, "reservation", _f(50.0)]]
+    return [["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", grp, "reservation", b64(50.0)]]
 
 
 def _model(*, spin: bool, main: bool) -> tuple[list, list]:
@@ -41,9 +33,9 @@ def _model(*, spin: bool, main: bool) -> tuple[list, list]:
                 ["unit", "g1", None], ["unit__inputNode", ["g1", "fuel"], None],
                 ["unit__outputNode", ["g1", "elec"], None]]
     values = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
-              ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-100.0)],
-              ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-              ["unit", "g1", "efficiency", _f(0.5)], ["unit", "g1", "existing", _f(200.0)]]
+              ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-100.0)],
+              ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+              ["unit", "g1", "efficiency", b64(0.5)], ["unit", "g1", "existing", b64(200.0)]]
     if spin or main:
         entities.append(["reserve", "primary", None])
     if spin:
@@ -53,8 +45,8 @@ def _model(*, spin: bool, main: bool) -> tuple[list, list]:
         rel = ["primary", "up", "g1", "elec"]
         entities += [["group", "main", None], ["group__node", ["main", "elec"], None],
                      ["reserve__upDown__group", MAIN, None], ["reserve__upDown__unit__node", rel, None]]
-        values += _reserve(MAIN) + [["reserve__upDown__unit__node", rel, "max_share", _f(1.0)],
-                                    ["reserve__upDown__unit__node", rel, "reliability", _f(1.0)]]
+        values += _reserve(MAIN) + [["reserve__upDown__unit__node", rel, "max_share", b64(1.0)],
+                                    ["reserve__upDown__unit__node", rel, "reliability", b64(1.0)]]
     return entities, values
 
 

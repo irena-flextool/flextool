@@ -19,10 +19,11 @@ import polars as pl
 import pytest
 
 from tests.db_utils import storage_rows
-from tests.engine._unit_db import b64_auto, build, cstr_over, utf8
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import b64, build, cstr_over, utf8
 from tests.model._piecewise_oracle_db import (
-    array, balance_node, commodity_node, curve, curve_per_period, make_oracle_db, merge, scalar, str_map, text,
-    time_settings, unit,
+    array, balance_node, commodity_node, curve, curve_per_period, make_oracle_db, merge, str_map, time_settings,
+    unit,
 )
 
 pytestmark = pytest.mark.solver
@@ -36,12 +37,6 @@ _RUNS: dict = {}
 def _free_runs():
     yield
     _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _solve(tmp_path_factory, name: str, parts: tuple):
@@ -94,7 +89,7 @@ def _obj(step, want) -> None:
 
 
 def _pw(curve_value, **params) -> dict:
-    out = {"conversion_method": text("piecewise_linear"), "piecewise_linear_efficiency": curve_value}
+    out = {"conversion_method": b64("piecewise_linear"), "piecewise_linear_efficiency": curve_value}
     out.update(params)
     return out
 
@@ -109,17 +104,17 @@ E_CURVE = curve([(0.2, 0.70), (0.6, 0.66), (1.0, 0.60)])
 def _o1(startup: str, inflow: dict, *, startup_cost: float = 0.0, extra_solve: list | None = None) -> tuple:
     ents_c, vals_c = commodity_node("fuel", "fuel_node", 10.0, co2=0.2)
     co2 = ([["group", "co2grp", None], ["group__node", ["co2grp", "fuel_node"], None]],
-           [["group", "co2grp", "co2_method", text("price")], ["group", "co2grp", "co2_price", scalar(50.0)]])
+           [["group", "co2grp", "co2_method", b64("price")], ["group", "co2grp", "co2_price", b64(50.0)]])
     return merge(time_settings(3, ["p2030"], extra_solve=extra_solve), (ents_c, vals_c), co2,
                  balance_node("elec", inflow),
                  unit("G", ["fuel_node"], ["elec"], _pw(
-                     O1_CURVE, virtual_unitsize=scalar(100.0), existing=scalar(2.0), startup_method=text(startup),
-                     startup_cost=scalar(startup_cost), min_load=scalar(0.4))))
+                     O1_CURVE, virtual_unitsize=b64(100.0), existing=b64(2.0), startup_method=b64(startup),
+                     startup_cost=b64(startup_cost), min_load=b64(0.4))))
 
 
 def _o2(e_params: dict, *, inflow=-30.0, extra_solve: list | None = None, power_node: str = "power_node",
         power: tuple | None = None, h2: tuple | None = None) -> tuple:
-    params = {"existing": scalar(100.0)}
+    params = {"existing": b64(100.0)}
     params.update(e_params)
     return merge(time_settings(3, ["p2030"], extra_solve=extra_solve),
                  power if power is not None else commodity_node("power", power_node, 50.0),
@@ -131,18 +126,18 @@ CASES = {
     "O1": lambda: _o1("integer", {"t01": -60.0, "t02": -130.0, "t03": -200.0}),
     "O1-L": lambda: _o1("linear", {"t01": -200.0, "t02": -60.0, "t03": -200.0}, startup_cost=10.0),
     "O1-R": lambda: _o1("linear", {"t01": -200.0, "t02": -60.0, "t03": -200.0}, startup_cost=10.0,
-                        extra_solve=[["solve", "s1", "reduce_unit_detail_method", text("online")]]),
+                        extra_solve=[["solve", "s1", "reduce_unit_detail_method", b64("online")]]),
     "O2a": lambda: _o2({}),
-    "O2b": lambda: _o2({"existing": scalar(0.0), "invest_method": text("invest_no_limit"),
-                        "lifetime_technical": scalar(1.0), "discount_rate": scalar(0.0),
-                        "lifetime_method": text("reinvest_automatic"),  # the default before data version 86
-                        "invest_cost": scalar(33.652506)},
+    "O2b": lambda: _o2({"existing": b64(0.0), "invest_method": b64("invest_no_limit"),
+                        "lifetime_technical": b64(1.0), "discount_rate": b64(0.0),
+                        "lifetime_method": b64("reinvest_automatic"),  # the default before data version 86
+                        "invest_cost": b64(33.652506)},
                        extra_solve=[["solve", "s1", "invest_periods", str_list(["p2030"])],
                                     ["solve", "s1", "realized_invest_periods", str_list(["p2030"])]]),
-    "O2c": lambda: _o2({"virtual_unitsize": scalar(50.0), "existing": scalar(2.0), "startup_method": text("integer"),
-                        "startup_cost": scalar(0.0)}, inflow={"t01": -30.0, "t02": -5.0, "t03": -50.0}),
-    "O2d": lambda: _o2({"startup_method": text("linear")},
-                       extra_solve=[["solve", "s1", "reduce_unit_detail_method", text("integers")]]),
+    "O2c": lambda: _o2({"virtual_unitsize": b64(50.0), "existing": b64(2.0), "startup_method": b64("integer"),
+                        "startup_cost": b64(0.0)}, inflow={"t01": -30.0, "t02": -5.0, "t03": -50.0}),
+    "O2d": lambda: _o2({"startup_method": b64("linear")},
+                       extra_solve=[["solve", "s1", "reduce_unit_detail_method", b64("integers")]]),
     "O3": lambda: _o2({}, power_node="power_bal",
                       power=balance_node("power_bal", 60.0, penalty_down=1000.0, penalty_up=10000.0),
                       h2=balance_node("h2", -30.0, penalty_down=1000.0, penalty_up=10000.0)),
@@ -161,7 +156,7 @@ def _o4() -> tuple:
                  balance_node("elec", -40.0),
                  unit("G2", ["fuel_node"], ["elec"], _pw(
                      curve_per_period({"p2030": [(0.5, 0.40), (1.0, 0.50)], "p2035": [(0.5, 0.55), (1.0, 0.50)]}),
-                     existing=scalar(100.0), startup_cost=scalar(0.0))))
+                     existing=b64(100.0), startup_cost=b64(0.0))))
 
 
 def _o5() -> tuple:
@@ -169,14 +164,14 @@ def _o5() -> tuple:
                        balance_node("elec", {"t01": -50.0, "t02": -70.0}),
                        balance_node("heat", {"t01": -30.0, "t02": -25.0}),
                        unit("CHP", ["gas_node"], ["elec", "heat"], _pw(
-                           curve([(0.3, 0.25), (0.6, 0.35), (1.0, 0.40)]), virtual_unitsize=scalar(100.0),
-                           existing=scalar(1.0), startup_method=text("integer"), startup_cost=scalar(0.0),
-                           min_load=scalar(0.3))))
-    vals += [["unit__inputNode", ["CHP", "gas_node"], "conversion_flow_coeff", scalar(1.0)],
-             ["unit__outputNode", ["CHP", "elec"], "conversion_flow_coeff", scalar(1.0)],
-             ["unit__outputNode", ["CHP", "elec"], "capacity_max_coeff", scalar(1.0)],
-             ["unit__outputNode", ["CHP", "heat"], "conversion_flow_coeff", scalar(0.2)],
-             ["unit__outputNode", ["CHP", "heat"], "capacity_max_coeff", scalar(1.0)]]
+                           curve([(0.3, 0.25), (0.6, 0.35), (1.0, 0.40)]), virtual_unitsize=b64(100.0),
+                           existing=b64(1.0), startup_method=b64("integer"), startup_cost=b64(0.0),
+                           min_load=b64(0.3))))
+    vals += [["unit__inputNode", ["CHP", "gas_node"], "conversion_flow_coeff", b64(1.0)],
+             ["unit__outputNode", ["CHP", "elec"], "conversion_flow_coeff", b64(1.0)],
+             ["unit__outputNode", ["CHP", "elec"], "max_share_of_capacity", b64(1.0)],
+             ["unit__outputNode", ["CHP", "heat"], "conversion_flow_coeff", b64(0.2)],
+             ["unit__outputNode", ["CHP", "heat"], "max_share_of_capacity", b64(1.0)]]
     return ents, vals
 
 
@@ -344,17 +339,17 @@ def _t6(side: str, rolling: bool) -> tuple:
 
     * ``side = "input"``: on unit__inputNode (G, fuel_node) — ramp speeds 0.01 / 0.01, ramp cost 2, profile, coefficient
       1, input_share_max 0.9 — plus on the output a ramp limit up 0.02 (no down limit), ramp cost 1, coefficient 0.5
-      and capacity_max_coeff 0.95;
+      and max_share_of_capacity 0.95;
     * ``side = "output"``: all of it as authored on unit__outputNode (G, elec): speeds min(0.01, 0.02) = 0.01 up and
-      0.01 down, ramp cost 2 + 1 = 3, the profile, coefficient 1 + 0.5 = 1.5, capacity_max_coeff min(0.95, 0.9) =
+      0.01 down, ramp cost 2 + 1 = 3, the profile, coefficient 1 + 0.5 = 1.5, max_share_of_capacity min(0.95, 0.9) =
       0.9."""
     ents_t, vals_t = time_settings(6, ["p2030"], rolling=(4.0, 2.0) if rolling else None)
     cap = ([["constraint", "cap_c", None], ["profile", "prof", None]],
-           [["constraint", "cap_c", "sense", text("less_than")], ["constraint", "cap_c", "constant", scalar(150.0)],
+           [["constraint", "cap_c", "sense", b64("less_than")], ["constraint", "cap_c", "constant", b64(150.0)],
             ["profile", "prof", "profile", str_map(T6_PROFILE, "time")]])
-    g = unit("G", ["fuel_node"], ["elec"], _pw(O1_CURVE, virtual_unitsize=scalar(100.0), existing=scalar(2.0),
-                                               startup_method=text("linear"), startup_cost=scalar(1.0),
-                                               min_load=scalar(0.4)))
+    g = unit("G", ["fuel_node"], ["elec"], _pw(O1_CURVE, virtual_unitsize=b64(100.0), existing=b64(2.0),
+                                               startup_method=b64("linear"), startup_cost=b64(1.0),
+                                               min_load=b64(0.4)))
     inp, out = ["unit__inputNode", ["G", "fuel_node"]], ["unit__outputNode", ["G", "elec"]]
 
     def coeff(v: float) -> list:
@@ -362,34 +357,21 @@ def _t6(side: str, rolling: bool) -> tuple:
 
     if side == "input":
         node = "fuel_node"
-        vals = [[*inp, "ramp_method", text("both")], [*inp, "ramp_speed_up", scalar(0.01)],
-                [*inp, "ramp_speed_down", scalar(0.01)], [*inp, "ramp_cost", scalar(2.0)],
-                [*inp, "constraint_flow_coeff", coeff(1.0)], [*inp, "input_share_max", scalar(0.9)],
-                [*out, "ramp_method", text("both")], [*out, "ramp_speed_up", scalar(0.02)],
-                [*out, "ramp_cost", scalar(1.0)], [*out, "constraint_flow_coeff", coeff(0.5)],
-                [*out, "capacity_max_coeff", scalar(0.95)]]
+        vals = [[*inp, "ramp_method", b64("both")], [*inp, "ramp_speed_up", b64(0.01)],
+                [*inp, "ramp_speed_down", b64(0.01)], [*inp, "ramp_cost", b64(2.0)],
+                [*inp, "constraint_flow_coeff", coeff(1.0)], [*inp, "input_share_max", b64(0.9)],
+                [*out, "ramp_method", b64("both")], [*out, "ramp_speed_up", b64(0.02)],
+                [*out, "ramp_cost", b64(1.0)], [*out, "constraint_flow_coeff", coeff(0.5)],
+                [*out, "max_share_of_capacity", b64(0.95)]]
     else:
         node = "elec"
-        vals = [[*out, "ramp_method", text("both")], [*out, "ramp_speed_up", scalar(0.01)],
-                [*out, "ramp_speed_down", scalar(0.01)], [*out, "ramp_cost", scalar(3.0)],
-                [*out, "constraint_flow_coeff", coeff(1.5)], [*out, "capacity_max_coeff", scalar(0.9)]]
+        vals = [[*out, "ramp_method", b64("both")], [*out, "ramp_speed_up", b64(0.01)],
+                [*out, "ramp_speed_down", b64(0.01)], [*out, "ramp_cost", b64(3.0)],
+                [*out, "constraint_flow_coeff", coeff(1.5)], [*out, "max_share_of_capacity", b64(0.9)]]
     prof = ([["unit__node__profile", ["G", node, "prof"], None]],
-            [["unit__node__profile", ["G", node, "prof"], "profile_method", text("upper_limit")]])
+            [["unit__node__profile", ["G", node, "prof"], "profile_method", b64("upper_limit")]])
     return merge((ents_t, vals_t), commodity_node("fuel", "fuel_node", 10.0), balance_node("elec", T6_INFLOW),
                  cap, g, prof, ([], vals))
-
-
-def _lp(pb) -> dict:
-    """The built LP keyed by names: rows (bounds and coefficients) and columns (objective and bounds)."""
-    m = pb.canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
 
 
 def _t6_steps(tmp_path_factory, side: str, rolling: bool) -> dict:
@@ -418,13 +400,13 @@ def test_T6_input_side_items_act_on_the_output(tmp_path_factory, tmp_path, rolli
         fd, fd_ref = steps[name].flex_data, ref[name].flex_data
         assert utf8(fd.process_piecewise_remap)["p"].to_list() == ["G"]
         pb, pb_ref = build(fd), build(fd_ref)
-        lp, lp_ref = _lp(pb), _lp(pb_ref)
-        assert lp["rows"].keys() == lp_ref["rows"].keys(), \
-            sorted(set(lp["rows"]) ^ set(lp_ref["rows"]))[:10]
-        diff = [k for k in lp_ref["rows"] if lp["rows"][k] != lp_ref["rows"][k]]
-        assert not diff, f"{name}: rows differ, e.g. {diff[:3]}: {[lp['rows'][k] for k in diff[:1]]} vs " \
-                         f"{[lp_ref['rows'][k] for k in diff[:1]]}"
-        assert lp["cols"] == lp_ref["cols"], name
+        (rows, cols), (ref_rows, ref_cols) = lp_by_name(pb), lp_by_name(pb_ref)
+        assert rows.keys() == ref_rows.keys(), \
+            sorted(set(rows) ^ set(ref_rows))[:10]
+        diff = [k for k in ref_rows if rows[k] != ref_rows[k]]
+        assert not diff, f"{name}: rows differ, e.g. {diff[:3]}: {[rows[k] for k in diff[:1]]} vs " \
+                         f"{[ref_rows[k] for k in diff[:1]]}"
+        assert cols == ref_cols, name
         safe = name.replace("/", "_")
         pb.write_mps(tmp_path / f"{safe}_a.mps")
         pb_ref.write_mps(tmp_path / f"{safe}_b.mps")
@@ -466,19 +448,19 @@ def _storage_reserve_case(e_params: dict, extra_solve: list | None = None) -> tu
     """E (the O2a curve, 100 MW) draws from the storage node ``st`` (500 MWh) and holds upward reserve ``rs`` at elec
     with reserve_duration 2 h."""
     grp, key = ["rs", "up", "elecg"], ["rs", "up", "E", "elec"]
-    storage = storage_rows("st", unit_size_energy=500.0, number_of_existing_storages=1.0, pack=b64_auto,
+    storage = storage_rows("st", unit_size_energy=500.0, number_of_existing_storages=1.0, pack=b64,
                            described=True, storage_state_start=0.5, storage_start_end_method="fix_start")
     st = ([["node", "st", None], *storage[0]], storage[1])
     res = ([["group", "elecg", None], ["group__node", ["elecg", "elec"], None], ["reserve", "rs", None],
             ["upDown", "up", None], ["reserve__upDown__group", grp, None], ["reserve__upDown__unit__node", key, None]],
-           [["reserve__upDown__group", grp, "reserve_method", text("timeseries_only")],
-            ["reserve__upDown__group", grp, "reservation", scalar(20.0)],
-            ["reserve__upDown__group", grp, "penalty_reserve", scalar(1000.0)],
-            ["reserve__upDown__group", grp, "reserve_duration", scalar(2.0)],
-            ["reserve__upDown__unit__node", key, "max_share", scalar(1.0)],
-            ["reserve__upDown__unit__node", key, "reliability", scalar(1.0)]])
+           [["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", grp, "reservation", b64(20.0)],
+            ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0)],
+            ["reserve__upDown__group", grp, "reserve_duration", b64(2.0)],
+            ["reserve__upDown__unit__node", key, "max_share", b64(1.0)],
+            ["reserve__upDown__unit__node", key, "reliability", b64(1.0)]])
     return merge(time_settings(3, ["p2030"], extra_solve=extra_solve), st, balance_node("elec", -30.0), res,
-                 unit("E", ["st"], ["elec"], _pw(E_CURVE, existing=scalar(100.0), **e_params)))
+                 unit("E", ["st"], ["elec"], _pw(E_CURVE, existing=b64(100.0), **e_params)))
 
 
 def _reserve_energy_coefs(fd) -> list[float]:
@@ -507,8 +489,8 @@ def test_T6_storage_backed_reserve_of_a_reduced_remapped_unit(tmp_path_factory) 
     leaves its curve lines, but stays paired as a storage-backed provider: the energy drawn per MW of reserve is its
     p_slope 1/η(1) = 5/3, coefficient = −100 · 2 · 5/3 = −1000/3."""
     s = _solve(tmp_path_factory, "t6_storage_reserve_reduced", _storage_reserve_case(
-        {"startup_method": text("linear"), "startup_cost": scalar(0.0)},
-        extra_solve=[["solve", "s1", "reduce_unit_detail_method", text("online")]]))
+        {"startup_method": b64("linear"), "startup_cost": b64(0.0)},
+        extra_solve=[["solve", "s1", "reduce_unit_detail_method", b64("online")]]))
     fd = s.flex_data
     assert fd.process_piecewise is None and fd.p_piecewise_slope is None
     assert fd.process_online is None

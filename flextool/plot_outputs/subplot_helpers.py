@@ -1,21 +1,15 @@
-"""
-Shared utilities for subplot grid layout and data extraction.
+"""The grid of the subplots of a figure, the layout measurements of the figures, and the split of bar subplots into
+files."""
 
-Functions
----------
-_calculate_grid_layout  Grid dimensions (n_rows, n_cols) from n_subs and subplots_per_row.
-_get_unique_levels      Unique subplot values from DataFrame column index (integer indices).
-_extract_subplot_data   Unified .xs() extraction returning always a DataFrame, never a Series.
-split_bar_subplot       A bar subplot split into chunks of at most ``max_items_per_plot`` bars.
-bar_visual_items        The bars of a bar subplot (labels × grouped bars).
-batch_bar_subplots      Bar subplots batched into files (``max_subplots_per_file``, ``max_items_per_subplot_column``).
+from __future__ import annotations
 
-The bar planning helpers serve both the viewer's plan (``plan/_bar_plan.py``) and the PNG writer
-(``plot_bars.build_bar_figures``), so both split and batch alike.
-"""
-
-import pandas as pd
+from collections.abc import Sequence
 from dataclasses import dataclass
+
+from matplotlib.figure import Figure
+from matplotlib.legend import Legend
+
+from flextool.plot_outputs.legend_helpers import text_width
 
 
 @dataclass
@@ -49,11 +43,82 @@ class LineLayoutParams:
         legend_width:      Width reserved for the legend column (0 if not needed).
         base_width:        The drawing-area width.
         subplot_height:    The drawing-area height.
+        legend_height:     Height of the tallest legend (0 if there is none).
+        shared_legend:     The legend is one for the figure, not one beside a subplot.
     """
     value_label_width: float
     legend_width: float
     base_width: float
     subplot_height: float
+    legend_height: float = 0.0
+    shared_legend: bool = False
+
+
+#: The height in inches of the line under the title that names the scenarios left out (:func:`add_left_out_note`).
+NOTE_HEIGHT = 0.2
+_NOTE_FONT_SIZE = 8
+
+
+def left_out_text(left_out: Sequence[Sequence], width: float) -> str:
+    """What the plot says of the compared scenarios that are not in it, *left_out* as ``(why, scenarios)``, in at most *width*
+    inches: as many of them by name as fit, and the number of the others."""
+    def text(shown: int) -> str:
+        parts = []
+        for why, names in left_out:
+            more = len(names) - shown
+            who = ", ".join(names[:shown]) + (f" and {more} more" if more > 0 else "") if shown else f"{len(names)} scenarios"
+            parts.append(f"without {who} ({why})")
+        return "; ".join(parts)
+
+    longest = max(len(names) for _, names in left_out)
+    return next((text(n) for n in range(longest, 0, -1) if text_width(text(n), _NOTE_FONT_SIZE) <= width), text(0))
+
+
+def _resize(fig: Figure, wider: float = 0.0, higher: float = 0.0) -> None:
+    """Make *fig* larger by so many inches at the right and at the top; what it shows keeps its size and its distance from the
+    left and the bottom (the title: from the top)."""
+    width, height = fig.get_size_inches()
+    new_width, new_height = width + wider, height + higher
+    fig.set_size_inches(new_width, new_height)
+    for ax in fig.axes:
+        x0, y0, w, h = ax.get_position(original=True).bounds
+        ax.set_position([x0 * width / new_width, y0 * height / new_height, w * width / new_width, h * height / new_height])
+    if fig._suptitle is not None:
+        fig._suptitle.set_y(1 - (1 - fig._suptitle.get_position()[1]) * height / new_height)
+
+
+def clear_tick_labels(fig: Figure, legend: Legend, height: float) -> None:
+    """Move *legend*, about *height* inches high, to the right when it covers the end of a value or time label: that of the
+    last tick of a horizontal axis stands half beyond it, beside a legend that reaches below the subplot.  The figure
+    becomes wider when it has no room."""
+    ax, dpi = legend.axes, fig.dpi
+    if height <= ax.get_window_extent().height / dpi:
+        return
+    box, gap = legend.get_window_extent(), 0.05 * dpi
+    shift = 0.0
+    for other in fig.axes:
+        frame = other.get_window_extent()
+        if other.get_visible() and frame.x1 <= box.x0 + 1 and box.y0 < frame.y0 < box.y1:
+            lo, hi = other.get_xlim()           # there can be ticks beyond the ends of the axis, which are not drawn
+            drawn = [label for at, label in zip(other.get_xticks(), other.get_xticklabels()) if lo <= at <= hi]
+            ends = [label.get_window_extent() for label in drawn[-2:] if label.get_text()]
+            shift = max([shift, *(end.x1 + gap - box.x0 for end in ends if end.y1 > box.y0)])
+    if shift <= 0:
+        return
+    width = ax.get_window_extent().width
+    x = legend.get_bbox_to_anchor().transformed(ax.transAxes.inverted()).x0
+    legend.set_bbox_to_anchor((x + shift / width, 1), transform=ax.transAxes)
+    beyond = box.x1 + shift + gap - fig.bbox.width
+    if beyond > 0:
+        _resize(fig, wider=beyond / dpi)
+
+
+def add_left_out_note(fig: Figure, left_out: Sequence[Sequence]) -> None:
+    """Make *fig* higher by :data:`NOTE_HEIGHT` for a line under its title that names the scenarios *left_out*."""
+    _resize(fig, higher=NOTE_HEIGHT)
+    width, height = fig.get_size_inches()
+    fig.text(0.5, fig._suptitle.get_position()[1] - 0.2 / height, left_out_text(left_out, width - 0.2), ha="center", va="top",
+             fontsize=_NOTE_FONT_SIZE)
 
 
 def _calculate_grid_layout(n_subs: int, subplots_per_row: int) -> tuple[int, int]:
@@ -69,161 +134,6 @@ def _calculate_grid_layout(n_subs: int, subplots_per_row: int) -> tuple[int, int
     n_cols = min(subplots_per_row, n_subs)
     n_rows = (n_subs + n_cols - 1) // n_cols  # Ceiling division
     return n_rows, n_cols
-
-
-def _sort_subs(subs: list, order: list | None = None) -> list:
-    """Return subplot identifiers in display order: the values listed in *order* (a plot's ``subplot_order``) first,
-    in that order, then the others alphabetically (case-insensitive).
-
-    Handles the three shapes :func:`_get_unique_levels` may return:
-
-    * ``[None]`` — a single un-split subplot; returned as-is.
-    * list of scalars — ordered by the value.
-    * list of tuples — ordered level by level, so multi-level subplot titles order like "a | x", "a | y", "b | x"
-      (*order* applies to the values of every level).
-
-    Used wherever subplot identifiers drive the final display order (both
-    the viewer's PlotPlan and the PNG builders) so the two render paths
-    agree.
-    """
-    rank = {str(v): i for i, v in enumerate(order or [])}
-
-    def value_key(v):
-        text = str(v)
-        return (0, rank[text], '') if text in rank else (1, 0, text.lower())
-
-    def key(sub):
-        if sub is None:
-            return ((1, 0, ''),)
-        if isinstance(sub, tuple):
-            return tuple(value_key(v) for v in sub)
-        return (value_key(sub),)
-    return sorted(subs, key=key)
-
-
-def _get_unique_levels(df_columns: pd.Index, level_indices: list) -> list:
-    """Return unique subplot values from DataFrame column index.
-
-    Args:
-        df_columns: The .columns attribute of a DataFrame.
-        level_indices: Integer position(s) of the level(s) to extract.
-            Empty list → returns [None] (single plot, no subplotting).
-            Single element → returns list of scalars.
-            Multiple elements → returns list of tuples.
-
-    Returns:
-        List of subplot values (scalars, tuples, or [None]).
-    """
-    if not level_indices:
-        return [None]
-    if len(level_indices) == 1:
-        return df_columns.get_level_values(level_indices[0]).unique().tolist()
-    sub_df = df_columns.to_frame().iloc[:, level_indices].drop_duplicates()
-    return [tuple(row) for row in sub_df.values]
-
-
-def _extract_subplot_data(df: pd.DataFrame, sub, sub_levels: list) -> pd.DataFrame:
-    """Extract data for one subplot value, always returning a DataFrame.
-
-    Handles MultiIndex and single-level columns uniformly. Converts any
-    Series result of .xs() back to a single-column DataFrame.
-
-    Args:
-        df: Source DataFrame with MultiIndex or single-level columns.
-        sub: Subplot value (scalar or tuple) to select, or None for the
-            whole frame (when sub_levels is empty / subs == [None]).
-        sub_levels: Integer level indices that identify this subplot level.
-
-    Returns:
-        DataFrame slice for the requested subplot value.
-    """
-    if sub is None:
-        return df
-    if len(sub_levels) == 1 and not isinstance(df.columns, pd.MultiIndex):
-        result = df[sub]
-    elif len(sub_levels) == 1:
-        result = df.xs(sub, level=sub_levels[0], axis=1)
-    else:
-        result = df.xs(sub, level=sub_levels, axis=1)
-    if isinstance(result, pd.Series):
-        result = result.to_frame()
-    return result
-
-
-def _count_grouped_bars(df_check: pd.DataFrame, grouped_bar_levels, grouped_bar_level_names) -> int:
-    """Count grouped bar members in a DataFrame (the bars drawn at each label of a grouped-bar subplot)."""
-    if not grouped_bar_levels:
-        return 1
-    if isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_level_names:
-        if len(grouped_bar_level_names) == 1:
-            return len(df_check.columns.get_level_values(
-                grouped_bar_level_names[0]).unique())
-        gf = df_check.columns.to_frame()[grouped_bar_level_names].drop_duplicates()
-        return len(gf)
-    elif not isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_levels:
-        return len(df_check.columns.unique())
-    return 1
-
-
-def split_bar_subplot(
-    df_sub: pd.DataFrame, title: str | None, max_items: int, n_expand_groups: int, expand_level_name,
-    has_expand: bool, n_grouped: int,
-) -> list[tuple[str | None, pd.DataFrame]]:
-    """``(title, frame)`` chunks of bar subplot *df_sub* holding at most *max_items* bars each (``max_items_per_plot``;
-    falsy: no split).  A subplot draws its rows × *n_expand_groups* labels, *n_grouped* bars at each label (grouped
-    bars; 1 otherwise).  A subplot over the limit is split by expand groups first (titles ``<title>_<i>``), then by
-    rows (``<title>_<i>`` without expand groups, ``<title>_<i>.<j>`` within one); a label's grouped bars stay together.
-    """
-    n_rows = len(df_sub)
-    n_grouped = max(n_grouped, 1)
-    if not max_items or n_rows * max(n_expand_groups, 1) * n_grouped <= max_items:
-        return [(title, df_sub)]
-    rows_per_chunk = max(1, max_items // n_grouped)
-    chunks: list[tuple[str | None, pd.DataFrame]] = []
-    if has_expand and n_expand_groups > 1:
-        max_groups = max(1, max_items // max(n_rows * n_grouped, 1))
-        multi = isinstance(df_sub.columns, pd.MultiIndex)
-        all_groups = (df_sub.columns.get_level_values(expand_level_name) if multi else df_sub.columns).unique().tolist()
-        for gi, grp_start in enumerate(range(0, len(all_groups), max_groups)):
-            grp_chunk = all_groups[grp_start:grp_start + max_groups]
-            mask = (df_sub.columns.get_level_values(expand_level_name) if multi else df_sub.columns).isin(grp_chunk)
-            chunk = df_sub.loc[:, mask]
-            if n_rows > rows_per_chunk:
-                for ri in range(0, n_rows, rows_per_chunk):
-                    part = f"{gi + 1}.{ri // rows_per_chunk + 1}"
-                    chunks.append((f"{title}_{part}" if title else part, chunk.iloc[ri:ri + rows_per_chunk]))
-            else:
-                chunks.append((f"{title}_{gi + 1}" if title else None, chunk))
-    elif n_rows > rows_per_chunk:
-        for i in range(0, n_rows, rows_per_chunk):
-            chunks.append((f"{title}_{i // rows_per_chunk + 1}" if title else None, df_sub.iloc[i:i + rows_per_chunk]))
-    else:
-        chunks.append((title, df_sub))
-    return chunks
-
-
-def bar_visual_items(df_sub: pd.DataFrame, expand_axis_level_names: list, n_grouped: int) -> int:
-    """The bars of bar subplot *df_sub*: its labels (rows, per expand group) × *n_grouped* bars at each label."""
-    n_grouped = max(n_grouped, 1)
-    if not expand_axis_level_names:
-        return max(len(df_sub), 1) * n_grouped
-    if not isinstance(df_sub.columns, pd.MultiIndex):
-        # Single-level columns: each unique value is its own expand group, each contributing one row-set of labels.
-        return max(len(df_sub) * len(df_sub.columns.unique()), 1) * n_grouped
-    count = 0
-    if len(expand_axis_level_names) == 1:
-        groups = df_sub.columns.get_level_values(expand_axis_level_names[0]).unique()
-    else:
-        gf = df_sub.columns.to_frame()[expand_axis_level_names].drop_duplicates()
-        groups = [tuple(r) for r in gf.values]
-    level = expand_axis_level_names[0] if len(expand_axis_level_names) == 1 else expand_axis_level_names
-    for grp in groups:
-        try:
-            df_g = df_sub.xs(grp, level=level, axis=1)
-        except KeyError:
-            continue
-        count += len(df_g)
-    return max(count, 1) * n_grouped
 
 
 def batch_bar_subplots(

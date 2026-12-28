@@ -1,4 +1,4 @@
-"""The commodity price ladder (``p_f_d_k``, ``p_ladder_cum_realized_mwh``) and
+"""The commodity price ladder (``p_f_d_k``, the realized purchases) and
 :func:`apply_derived_g`."""
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from flextool.engine.preprocess.params._derived._time import _read_period_branch
 #
 # Final batch:
 #
-#   * commodity ladder (`p_f_d_k`, `p_ladder_cum_realized_mwh`)
+#   * commodity ladder (`p_f_d_k`, `p_ladder_cum_realized_mwh`, `p_ladder_cum_realized_represented`)
 #   * reserves remainder (`prundt`)
 #   * delay (`p_process_delay_weight`, `process_delayed__duration`)
 #   * multi-branch normalisation (full cascade for both
@@ -76,10 +76,7 @@ def p_f_d_k_from_source(
 
     Domain: ``period_in_use``, plus one row per period that the chain has already finished and
     dropped from ``period_in_use`` (value 1.0 — a period only leaves ``period_in_use`` once it is
-    fully realised, so its f_d_k is exactly 1.0 from then on).  Carrying those rows forward instead
-    of letting the period vanish from the domain is what lets ``_eq_tier_cap_cumulative``'s
-    ``Σ_d f_d_k`` accumulate monotonically across period boundaries, rather than resetting to the
-    new period's own local progress each time the chain advances (#143).  Inputs:
+    fully realised, so its f_d_k is exactly 1.0 from then on).  Inputs:
 
     * ``solve_data/steps_in_use.csv`` — per-(d, t) step duration sum.
     * ``handoff/cum_sim_hours`` — the realized hours total of the run's realized timeline; default
@@ -228,11 +225,7 @@ def p_f_d_k_from_source(
         # A period leaves `period_in_use` only once the rolling chain has moved past it, which
         # (periods are visited in order, never revisited) only happens once it is fully realised —
         # at that point its frozen `cum_sim_hours` already equals its own complete hours, i.e. its
-        # true f_d_k is exactly 1.0.  Folding those periods back in (instead of letting them drop
-        # out of the domain) is what keeps Σ_d f_d_k monotone across period boundaries for
-        # ladder_tier_cap_cumulative_roll, whose Σ_d f_d_k must accumulate over every period the
-        # chain has ever touched, not reset to the current period's own local progress each time
-        # the chain advances to a new one (#143's root cause).
+        # true f_d_k is exactly 1.0 (as in the emitted twin, `_period_calc`).
         completed_lf = (cum_lf.select("d").unique()
                          .join(piu_lf.select("d"), on="d", how="anti")
                          .with_columns(value=pl.lit(1.0, dtype=pl.Float64)))
@@ -243,43 +236,24 @@ def p_f_d_k_from_source(
     return Param(("d",), out)
 
 
-def p_ladder_cum_realized_mwh_from_workdir(
-    workdir: Path | None,
-    *,
-    provider: "object | None" = None,
-) -> "Param | None":
-    """Per-(c, i, d) cumulative realized MWh handoff carrier.
-
-    This is a pure rolling-handoff state — written by the chain runner
-    after each solve summing ``v_trade`` per tier into the next solve's
-    starting accumulator.  Single-solve fixtures emit a header-only CSV
-    (returns None).
-    """
-    if workdir is None:
-        return None
-    # The prior-roll accumulator rides on
-    # ``handoff/cumulative_commodity`` (canonical schema
-    # ``[commodity, tier, period, p_ladder_cum_realized_mwh]``); the
-    # translator pipeline is the only source.
+def ladder_realized_from_provider(provider: "object | None") -> "tuple[Param | None, Param | None]":
+    """``(p_ladder_cum_realized_mwh, p_ladder_cum_realized_represented)``, both ``(c, i, d)``: what the earlier solves
+    of the run bought per finite tier and period (``handoff/cumulative_commodity``, the running total of the run's
+    realized timeline), in MWh of the sampled hours and in the MWh they represent (null values where the carrier has
+    none).  ``(None, None)`` while nothing is realized."""
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
+
     raw = read_handoff_frame(provider, K.HANDOFF_CUMULATIVE_COMMODITY)
-    if raw is None:
-        return None
-    if raw.height == 0:
-        return None
-    value_col = ("p_ladder_cum_realized_mwh"
-                 if "p_ladder_cum_realized_mwh" in raw.columns else "value")
-    if value_col not in raw.columns:
-        return None
-    out = (raw.pipe(rename_to_axis, {"commodity": "c", "tier": "i", "period": "d",
-                         value_col: "value"})
-              .with_columns(pl.col("i").cast(pl.Utf8))
-              .with_columns(pl.col("value").cast(pl.Float64, strict=False))
-              .select("c", "i", "d", "value"))
-    if out.height == 0:
-        return None
-    return Param(("c", "i", "d"), out)
+    if raw is None or raw.height == 0:
+        return None, None
+    if "represented" not in raw.columns:
+        raw = raw.with_columns(represented=pl.lit(None, dtype=pl.Float64))
+    frame = (raw.pipe(rename_to_axis, {"commodity": "c", "tier": "i", "period": "d"})
+             .with_columns(pl.col("i").cast(pl.Utf8),
+                           pl.col("p_ladder_cum_realized_mwh", "represented").cast(pl.Float64, strict=False)))
+    return (Param(("c", "i", "d"), frame.select("c", "i", "d", value="p_ladder_cum_realized_mwh")),
+            Param(("c", "i", "d"), frame.select("c", "i", "d", value="represented")))
 
 
 def apply_derived_g(
@@ -294,8 +268,8 @@ def apply_derived_g(
     in place.
 
     Scope:
-      * commodity ladder — ``p_f_d_k``,
-        ``p_ladder_cum_realized_mwh``.
+      * commodity ladder — ``p_f_d_k``, ``p_ladder_cum_realized_mwh``,
+        ``p_ladder_cum_realized_represented``.
       * reserves — ``prundt``.
       * delay — ``p_process_delay_weight``,
         ``process_delayed__duration``.
@@ -314,9 +288,9 @@ def apply_derived_g(
     flex_data.p_f_d_k = p_f_d_k_from_source(source, active_solve, workdir,
                                                   ctx=ctx, provider=provider)
 
-    # ─── p_ladder_cum_realized_mwh ───────────────────────────────
-    flex_data.p_ladder_cum_realized_mwh = (
-        p_ladder_cum_realized_mwh_from_workdir(workdir, provider=provider))
+    # ─── the ladder purchases realized before this solve ─────────
+    flex_data.p_ladder_cum_realized_mwh, flex_data.p_ladder_cum_realized_represented = (
+        ladder_realized_from_provider(provider))
 
     # ─── prundt ──────────────────────────────────────────────────
     flex_data.prundt = prundt_from_source(source, active_solve, dt)

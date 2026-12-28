@@ -126,3 +126,17 @@ def test_export_dialog_names_a_left_out_option_file(root: tk.Tk, workspace: dict
         assert expected in dlg.status_label.cget("text")
     finally:
         dlg.destroy()
+
+
+def test_export_dialog_names_the_files_left_out(root: tk.Tk, workspace: dict) -> None:  # noqa: F811
+    """The kept copy of an Excel update (old.v25.bak.xlsx) is not an input source: the export list names it as left
+    out, and the input-source line names model.sqlite only."""
+    (workspace["project"] / "input_sources" / "old.v25.bak.xlsx").write_bytes(b"x")
+    dlg = ExportDialog(root, workspace["project"], solver_config_dir=workspace["config"],
+                       target_dir=workspace["root"] / "out")
+    try:
+        texts = _label_texts(dlg)
+        assert "Left out (not input sources): old.v25.bak.xlsx" in texts
+        assert any(text.startswith("Input sources (") and text.endswith("): model.sqlite") for text in texts)
+    finally:
+        dlg.destroy()

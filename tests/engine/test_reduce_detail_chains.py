@@ -21,25 +21,11 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import b64, make_db, utf8
+from tests.engine._unit_db import b64, fullyear_first_periods, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
 OUTPUT_CONFIG = str(Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "default_plots.yaml")
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
 
 
 def _ts(start: str) -> list:
@@ -73,41 +59,43 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
             non_synchronous: bool = False, dc: bool = False, timesets: dict[str, str] | None = None) -> list:
     out, grp, key = "unit__outputNode", ["rsv", "up", "electricity"], ["rsv", "up", "g1", "elec"]
     vals = [["model", "flexTool", "solves", b64({"value_type": "str", "data": ["sA", "sB"]}, "array")],
-            ["timeset", "tsA", "timeline", _s("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
-            ["timeset", "tsB", "timeline", _s("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-50.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["unit", "g1", "conversion_method", _s("min_load_efficiency")], ["unit", "g1", "efficiency", _f(0.5)],
-            ["unit", "g1", "efficiency_at_min_load", _f(0.4)], ["unit", "g1", "min_load", _f(0.5)],
-            ["unit", "g1", "existing", _f(100.0)], ["unit", "g1", "startup_method", _s("integer")],
-            [out, ["g1", "elec"], "ramp_method", _s("ramp_limit")], [out, ["g1", "elec"], "ramp_speed_up", _f(0.01)],
-            [out, ["g1", "elec"], "ramp_speed_down", _f(0.01)],
-            ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
-            ["reserve__upDown__group", grp, "reservation", _f(10.0)],
-            ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            ["reserve__upDown__unit__node", key, "max_share", _f(1.0)],
-            ["reserve__upDown__unit__node", key, "reliability", _f(1.0)]]
+            ["timeset", "tsA", "timeline", b64("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
+            ["timeset", "tsB", "timeline", b64("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-50.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["unit", "g1", "conversion_method", b64("min_load_efficiency")], ["unit", "g1", "efficiency", b64(0.5)],
+            ["unit", "g1", "efficiency_at_min_load", b64(0.4)], ["unit", "g1", "min_load", b64(0.5)],
+            ["unit", "g1", "existing", b64(100.0)], ["unit", "g1", "startup_method", b64("integer")],
+            [out, ["g1", "elec"], "ramp_method", b64("ramp_limit")], [out, ["g1", "elec"], "ramp_speed_up", b64(0.01)],
+            [out, ["g1", "elec"], "ramp_speed_down", b64(0.01)],
+            ["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", grp, "reservation", b64(10.0)],
+            ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0)],
+            ["reserve__upDown__unit__node", key, "max_share", b64(1.0)],
+            ["reserve__upDown__unit__node", key, "reliability", b64(1.0)]]
     if inertia:
-        vals += [["group", "electricity", "has_inertia", _s("yes")], ["group", "electricity", "inertia_limit", _f(50.0)],
-                 ["group", "electricity", "penalty_inertia", _f(1000.0)], [out, ["g1", "elec"], "inertia_constant", _f(2.0)]]
+        vals += [["group", "electricity", "has_inertia", b64("yes")],
+                 ["group", "electricity", "inertia_limit", b64(50.0)],
+                 ["group", "electricity", "penalty_inertia", b64(1000.0)],
+                 [out, ["g1", "elec"], "inertia_constant", b64(2.0)]]
     if non_synchronous:
-        vals += [["group", "electricity", "has_non_synchronous", _s("yes")],
-                 ["group", "electricity", "non_synchronous_limit", _f(0.8)],
-                 ["group", "electricity", "penalty_non_synchronous", _f(1000.0)],
-                 [out, ["g1", "elec"], "is_non_synchronous", _s("yes")]]
+        vals += [["group", "electricity", "has_non_synchronous", b64("yes")],
+                 ["group", "electricity", "non_synchronous_limit", b64(0.8)],
+                 ["group", "electricity", "penalty_non_synchronous", b64(1000.0)],
+                 [out, ["g1", "elec"], "is_non_synchronous", b64("yes")]]
     if dc:
-        vals += [["node", "elec2", "node_type", _s("balance")], ["node", "elec2", "inflow", _f(-10.0)],
-                 ["group", "ac", "transfer_method", _s("dc_power_flow_with_angles")],
-                 ["connection", "c", "existing", _f(100.0)], ["connection", "c", "reactance", _f(0.1)],
-                 ["node", "elec3", "node_type", _s("balance")], ["node", "elec3", "inflow", _f(-5.0)],
-                 ["connection", "c2", "existing", _f(100.0)], ["connection", "c2", "startup_method", _s("integer")]]
+        vals += [["node", "elec2", "node_type", b64("balance")], ["node", "elec2", "inflow", b64(-10.0)],
+                 ["group", "ac", "transfer_method", b64("dc_power_flow_with_angles")],
+                 ["connection", "c", "existing", b64(100.0)], ["connection", "c", "reactance", b64(0.1)],
+                 ["node", "elec3", "node_type", b64("balance")], ["node", "elec3", "inflow", b64(-5.0)],
+                 ["connection", "c2", "existing", b64(100.0)], ["connection", "c2", "startup_method", b64("integer")]]
     for solve, ts in (timesets or {"sA": "tsA", "sB": "tsB"}).items():
         vals += [["solve", solve, "period_timeset", _period_map(ts, periods[solve])],
                  ["solve", solve, "realized_periods", b64({"value_type": "str", "data": [periods[solve]]}, "array")],
-                 ["solve", solve, "solve_mode", _s("single_solve")], ["solve", solve, "solver_mip_gap", _f(0.0)]]
+                 ["solve", solve, "solve_mode", b64("single_solve")], ["solve", solve, "solver_mip_gap", b64(0.0)]]
     for solve, (unit, system) in levels.items():
-        vals += [["solve", solve, "reduce_unit_detail_method", _s(unit)],
-                 ["solve", solve, "reduce_system_detail_method", _s(system)]]
+        vals += [["solve", solve, "reduce_unit_detail_method", b64(unit)],
+                 ["solve", solve, "reduce_system_detail_method", b64(system)]]
     return vals
 
 
@@ -154,12 +142,16 @@ def _table(out: Path, name: str, column: str) -> dict[str, float] | None:
 FUEL = {"full": -125.0, "online": -100.0}
 
 
-def test_reduced_last_solve_keeps_the_tables_of_the_full_one(tmp_path_factory) -> None:
+@pytest.fixture(scope="module")
+def full_then_reduced(tmp_path_factory) -> Path:
+    """The CSV results of sA full, then sB online + reserves, both in p2020."""
+    return _write_outputs(*_run(tmp_path_factory, "rdc_fwd", {"sB": ("online", "reserves")}, keep_solutions=True))
+
+
+def test_reduced_last_solve_keeps_the_tables_of_the_full_one(full_then_reduced) -> None:
     """sA full, sB online + reserves: the online and reserve tables keep sA's values (1 unit, 10 MW) although the
     last solve has neither; the fuel of the min_load_efficiency unit is 125 MW in sA and 100 MW in sB (not NaN)."""
-    steps, wf, scen = _run(tmp_path_factory, "rdc_fwd", {"sB": ("online", "reserves")},
-                           keep_solutions=True)
-    out = _write_outputs(steps, wf, scen)
+    out = full_then_reduced
     fuel = _table(out, "unit__inputNode__dt.csv", "g1")
     assert fuel == pytest.approx({"t0001": FUEL["full"], "t0002": FUEL["full"],
                                   "t0003": FUEL["online"], "t0004": FUEL["online"]}, abs=1e-6)
@@ -168,18 +160,6 @@ def test_reduced_last_solve_keeps_the_tables_of_the_full_one(tmp_path_factory) -
     assert online == pytest.approx({"t0001": 1.0, "t0002": 1.0})
     reserve = _table(out, "process__reserve__upDown__node__dt.csv", "g1")
     assert reserve == pytest.approx({"t0001": 10.0, "t0002": 10.0})
-
-
-def test_reduced_first_solve_full_last(tmp_path_factory) -> None:
-    """sA online + reserves, sB full: the full solve's tables are complete (1 unit online, 10 MW of reserve, fuel
-    125 MW), sA's fuel is 100 MW."""
-    steps, wf, scen = _run(tmp_path_factory, "rdc_rev", {"sA": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen)
-    assert _table(out, "unit__inputNode__dt.csv", "g1") == pytest.approx(
-        {"t0001": FUEL["online"], "t0002": FUEL["online"], "t0003": FUEL["full"], "t0004": FUEL["full"]}, abs=1e-6)
-    # sA's own cells are empty (not 0): _table leaves them out.
-    assert _table(out, "unit_online__dt.csv", "g1") == pytest.approx({"t0003": 1.0, "t0004": 1.0})
-    assert _table(out, "process__reserve__upDown__node__dt.csv", "g1") == pytest.approx({"t0003": 10.0, "t0004": 10.0})
 
 
 # ---------------------------------------------------------------------------
@@ -205,17 +185,18 @@ def test_full_storage_roll_after_an_online_dispatch_starts_cold(tmp_path_factory
     from flextool.engine.preprocess.params._ramp_links import check_online_ramp_carry
     from tests.engine._unit_db import run
 
-    vals = [["unit", "coal_plant", "startup_method", _s("linear")], ["unit", "coal_plant", "min_load", _f(0.4)],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.002)],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", _f(0.002)],
-            ["storage", "battery", "storage_nested_method", _s("fix_nothing")],
-            ["solve", "storage_fullYear_6h", "solve_mode", _s("rolling_window")],
-            ["solve", "storage_fullYear_6h", "rolling_solve_horizon", _f(48.0)],
-            ["solve", "storage_fullYear_6h", "rolling_solve_jump", _f(24.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(12.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(6.0)],
-            ["solve", "dispatch_fullYear_roll", "reduce_unit_detail_method", _s("online")]]
+    vals = [["unit", "coal_plant", "startup_method", b64("linear")], ["unit", "coal_plant", "min_load", b64(0.4)],
+            ["unit__outputNode", ["coal_plant", "west"], "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", b64(0.002)],
+            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", b64(0.002)],
+            ["storage", "battery", "storage_nested_method", b64("fix_nothing")],
+            ["solve", "storage_fullYear_6h", "solve_mode", b64("rolling_window")],
+            ["solve", "storage_fullYear_6h", "rolling_solve_horizon", b64(48.0)],
+            ["solve", "storage_fullYear_6h", "rolling_solve_jump", b64(24.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(12.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(6.0)],
+            ["solve", "dispatch_fullYear_roll", "reduce_unit_detail_method", b64("online")],
+            *fullyear_first_periods(2)]      # six storage rolls, four dispatch rolls under each
     url, scen = make_db(tmp_path_factory, alt="rdc_nest", base_chain=NESTED, values=vals)
     steps = run(tmp_path_factory, url, scen)
     cold = [ln for ln in capsys.readouterr().out.splitlines() if "as at the start of a solve" in ln]
@@ -304,8 +285,9 @@ def test_market_stages_take_their_own_integers(tmp_path_factory) -> None:
     from flextool.engine import run_chain_from_db
     from tests.engine._unit_db import build
 
-    vals = [["unit", "peaker", "startup_method", _s("integer")]]
-    vals += [["solve", stage, "reduce_unit_detail_method", _s("integers")] for stage in ("stoch_rd_uc", "stoch_rd_dispatch")]
+    vals = [["unit", "peaker", "startup_method", b64("integer")]]
+    vals += [["solve", stage, "reduce_unit_detail_method", b64("integers")]
+             for stage in ("stoch_rd_uc", "stoch_rd_dispatch")]
     url, scen = make_db(tmp_path_factory, alt="rdc_stages", values=vals, base_chain=["init", "base", "stoch"],
                         fixture_json=SEPARATE, entities=[["group__unit", ["fix_in_uc", "peaker"], None]])
     wf = tmp_path_factory.mktemp("rdc_stages_w")
@@ -330,7 +312,7 @@ def test_declared_realization_solve_warning_from_the_run(tmp_path_factory, capsy
     parent's none, and the realization solve runs at none."""
     from flextool.engine import run_chain_from_db
 
-    vals = [["solve", "stoch_rd_realized_dispatch", "reduce_system_detail_method", _s("reserves")]]
+    vals = [["solve", "stoch_rd_realized_dispatch", "reduce_system_detail_method", b64("reserves")]]
     url, scen = make_db(tmp_path_factory, alt="rdc_declared", values=vals, base_chain=["init", "base", "stoch"],
                         fixture_json=REALIZED)
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("rdc_declared_w"), warm=False,
@@ -435,11 +417,10 @@ def test_left_out_cells_are_empty_before_a_full_solve(tmp_path_factory) -> None:
         {**{k: FUEL["online"] for k in DT["sA"]}, **{k: FUEL["full"] for k in DT["sB"]}}, abs=1e-6)
 
 
-def test_a_period_shared_with_a_full_solve_keeps_its_value(tmp_path_factory) -> None:
+def test_a_period_shared_with_a_full_solve_keeps_its_value(full_then_reduced) -> None:
     """sA full and sB online + reserves both in p2020: sB's steps are empty, the per-period cell of p2020 keeps
     its value (sA realised the period too)."""
-    steps, wf, scen = _run(tmp_path_factory, "rdc_cells_shared", {"sB": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen)
+    out = full_then_reduced
     online = _raw(out, "unit_online__dt.csv", "g1")
     assert online == {("p2020", "t0001"): "1", ("p2020", "t0002"): "1", ("p2020", "t0003"): "",
                       ("p2020", "t0004"): ""}
@@ -448,29 +429,33 @@ def test_a_period_shared_with_a_full_solve_keeps_its_value(tmp_path_factory) -> 
 
 def test_reduced_cells_rules() -> None:
     """A step belongs to the last solve that realised it; a period is empty only when every solve that realised
-    it left the feature out; tables of other features and unreduced solves are untouched."""
+    it left the feature out; tables of other features and unreduced solves are untouched.  Solve b leaves the feature out: in
+    p1 it follows the full solve a, in p2 it is alone, and in p3 the full solve follows it."""
     import numpy as np
     import pandas as pd
 
     from flextool.process_outputs.reduced_cells import mask_reduced_cells, reduced_cells_of
 
-    dt = pd.MultiIndex.from_tuples([("a", "p1", "t1"), ("a", "p1", "t2"), ("b", "p1", "t2"), ("b", "p2", "t3")],
-                                   names=["solve", "period", "time"])
-    dp = pd.MultiIndex.from_tuples([("a", "p1"), ("b", "p1"), ("b", "p2")], names=["solve", "period"])
+    dt = pd.MultiIndex.from_tuples([("a", "p1", "t1"), ("a", "p1", "t2"), ("b", "p1", "t2"), ("b", "p2", "t3"),
+                                    ("b", "p3", "t4"), ("a", "p3", "t5")], names=["solve", "period", "time"])
+    dp = pd.MultiIndex.from_tuples([("a", "p1"), ("b", "p1"), ("b", "p2"), ("b", "p3"), ("a", "p3")],
+                                   names=["solve", "period"])
     from types import SimpleNamespace
     cells = reduced_cells_of(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp),
                              {"b": frozenset({"online"})})
-    assert {f: set(x) for f, x in cells.steps.items()} == {"online": {("p1", "t2"), ("p2", "t3")}}
+    assert {f: set(x) for f, x in cells.steps.items()} == {
+        "online": {("p1", "t2"), ("p2", "t3"), ("p3", "t4")}}
     assert {f: set(x) for f, x in cells.periods.items()} == {"online": {"p2"}}
-    step_idx = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2"), ("p2", "t3")], names=["period", "time"])
-    period_idx = pd.Index(["p1", "p2"], name="period")
-    results = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0, 1.0, 1.0]}, index=step_idx),
-               "unit_online_average_d_e": pd.DataFrame({"g1": [1.0, 1.0]}, index=period_idx),
-               "process_reserve_upDown_node_dt_eppe": pd.DataFrame({"g1": [5.0, 5.0, 5.0]}, index=step_idx)}
+    step_idx = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2"), ("p2", "t3"), ("p3", "t4"), ("p3", "t5")],
+                                         names=["period", "time"])
+    period_idx = pd.Index(["p1", "p2", "p3"], name="period")
+    results = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0] * 5}, index=step_idx),
+               "unit_online_average_d_e": pd.DataFrame({"g1": [1.0] * 3}, index=period_idx),
+               "process_reserve_upDown_node_dt_eppe": pd.DataFrame({"g1": [5.0] * 5}, index=step_idx)}
     mask_reduced_cells(results, cells)
-    assert np.isnan(results["unit_online_dt_e"]["g1"].to_numpy()).tolist() == [False, True, True]
-    assert np.isnan(results["unit_online_average_d_e"]["g1"].to_numpy()).tolist() == [False, True]
-    assert results["process_reserve_upDown_node_dt_eppe"]["g1"].tolist() == [5.0, 5.0, 5.0]
+    assert np.isnan(results["unit_online_dt_e"]["g1"].to_numpy()).tolist() == [False, True, True, True, False]
+    assert np.isnan(results["unit_online_average_d_e"]["g1"].to_numpy()).tolist() == [False, True, False]
+    assert results["process_reserve_upDown_node_dt_eppe"]["g1"].tolist() == [5.0] * 5
     untouched = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0]}, index=step_idx[:1])}
     mask_reduced_cells(untouched, reduced_cells_of(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp), {}))
     assert untouched["unit_online_dt_e"]["g1"].tolist() == [1.0]

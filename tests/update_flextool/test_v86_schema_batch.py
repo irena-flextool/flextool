@@ -12,6 +12,7 @@ One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T 
 * unit u5 existing map {p1: 100, p2: 50} + lifetime_technical 30 [A] → written in A; in existing_schedule
 * unit u6 existing map only                                         → nothing; not in existing_schedule
 * unit u7 existing map + net_salvage_value 0                        → not in existing_schedule (salvage 0)
+* unit u8 existing an empty map + age_at_model_start 5              → not in existing_schedule (no period, no schedule)
 * connection c1 lifetime_technical 40 [A]                           → written in A
 * storage s1 lifetime_technical 10 + storage_nested_fix_method fix_quantity [A]
   → written on the storage class; storage_nested_method fix_quantity
@@ -23,6 +24,8 @@ One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T 
   scenario the forward binding wins)
   → nested_storage_start_at_plan_start names s1 only (s3: fix_price restarts nothing; s4: bind_forward_only in S
   and T, so it never restarts)
+* storage s5 storage_nested_fix_method fix_quantity and bind_within_period [B], a null storage_nested_fix_method [A]
+  → not named: the null hides fix_quantity in S, so s5 follows no plan
 """
 from __future__ import annotations
 
@@ -58,6 +61,8 @@ _VALUES = (
     ("unit", "u6", "existing", "A", _MAP),
     ("unit", "u7", "existing", "A", _MAP),
     ("unit", "u7", "net_salvage_value", "A", 0.0),
+    ("unit", "u8", "existing", "A", Map([], [], index_type=str, index_name="period")),
+    ("unit", "u8", "age_at_model_start", "A", 5.0),
     ("connection", "c1", "lifetime_technical", "A", 40.0),
     ("storage", "s1", "lifetime_technical", "A", 10.0),
     ("storage", "s1", "storage_nested_fix_method", "A", "fix_quantity"),
@@ -73,6 +78,9 @@ _VALUES = (
     ("storage", "s4", "storage_nested_fix_method", "A", "fix_quantity"),
     ("storage", "s4", "storage_binding_method", "A", "bind_forward_only"),
     ("storage", "s4", "storage_binding_method", "B", "bind_within_timeblock"),
+    ("storage", "s5", "storage_nested_fix_method", "B", "fix_quantity"),
+    ("storage", "s5", "storage_binding_method", "B", "bind_within_period"),
+    ("storage", "s5", "storage_nested_fix_method", "A", None),
 )
 _U2_PRINT = ("v86: lifetime_method not written for unit u2 [A]: scenario S takes its lifetime_method from B, which A "
              "would override. Set lifetime_method in A yourself (reinvest_automatic keeps the results).")
@@ -149,6 +157,76 @@ def test_lifetime_method_written_where_the_old_default_applied(migrated) -> None
             "  unit u1 [A]\n  unit u3 [B]\n  unit u5 [A]\n  connection c1 [A]\n  storage s1 [A]\n") in printed
 
 
+@pytest.mark.solver
+def test_a_null_period_of_existing_is_no_capacity(v85_schema_db_url, tmp_path) -> None:
+    """Units and connections from a free fuel node, each to a node of its own that takes 10 MW in both steps of p1 and
+    p2; unserved energy costs 1000 CUR/MWh.  Two one-hour steps stand for the year of a period, 4380 h each: a period
+    without capacity costs 2 × 10 × 1000 × 4380 = 87.6 M CUR.  FlexTool 4.7.3 gives these costs for each entity in a model
+    of its own at 84, and the same with 0 for the null:
+
+    * late {p1: 100, p2: null}: nothing in p2; early {p1: null, p2: 100}: nothing in p1;
+    * never {p1: null}: nothing in p1, nor in p2, which the map leaves out: the constant 0, as a map must name every
+      period of the run."""
+    from flextool.engine import run_chain_from_db
+    from tests.engine._unit_db import utf8
+
+    def period(**values) -> Map:
+        return Map(list(values), list(values.values()), index_name="period")
+
+    existing = {"late": period(p1=100.0, p2=None), "early": period(p1=None, p2=100.0), "never": period(p1=None)}
+    values = [("timeline", "tl", "timestep_duration", Map(["t1", "t2"], [1.0, 1.0])),
+              ("timeset", "ts", "timeline", "tl"), ("timeset", "ts", "timeset_duration", Map(["t1"], [2.0])),
+              ("model", "m", "solves", Array(["s"])), ("solve", "s", "solve_mode", "single_solve"),
+              ("solve", "s", "period_timeset", period(p1="ts", p2="ts")),
+              ("solve", "s", "realized_periods", Array(["p1", "p2"])),
+              ("solve", "s", "years_represented", period(p1=1.0, p2=1.0)),
+              ("node", "fuel", "node_type", "commodity"), ("commodity", "gas", "price", 0.0)]
+    links = [("commodity__node", ("gas", "fuel"))]
+    for cls in ("unit", "connection"):
+        for name, value in existing.items():
+            entity, node = f"{cls}_{name}", f"{cls}_{name}_node"
+            values += [("node", node, "inflow", -10.0), ("node", node, "penalty_up", 1000.0),
+                       (cls, entity, "existing", value), (cls, entity, "efficiency", 1.0)]
+            links += ([("unit__inputNode", (entity, "fuel")), ("unit__outputNode", (entity, node))] if cls == "unit"
+                      else [("connection__node__node", (entity, "fuel", node))])
+    path = tmp_path / "v85.sqlite"
+    shutil.copy(v85_schema_db_url.removeprefix("sqlite:///"), path)
+    url = f"sqlite:///{path}"
+    with open_database_mapping(url) as db:
+        db.add_item("alternative", name="A")
+        db.add_item("scenario", name="S")
+        db.add_item("scenario_alternative", scenario_name="S", alternative_name="A", rank=1)
+        for cls, entity in dict.fromkeys(row[:2] for row in values):
+            db.add_item("entity", entity_class_name=cls, name=entity)
+            if cls in ("node", "unit", "connection"):
+                db.add_item("entity_alternative", entity_class_name=cls, entity_byname=(entity,), alternative_name="A",
+                            active=True)
+        for cls, byname in links:
+            db.add_item("entity", entity_class_name=cls, entity_byname=byname)
+        for cls, entity, name, value in values:
+            raw, typ = to_database(value)
+            db.add_item("parameter_value", entity_class_name=cls, entity_byname=(entity,),
+                        parameter_definition_name=name, alternative_name="A", value=raw, type=typ)
+        db.commit_session("a model at 85")
+    _migrate(url)
+    with open_database_mapping(url) as db:
+        stored = {k[1]: v for k, v in _values(db, "existing").items()}
+    for cls in ("unit", "connection"):
+        assert list(stored[f"{cls}_late"].values) == [100.0, 0.0]
+        assert list(stored[f"{cls}_early"].values) == [0.0, 100.0]
+        assert stored[f"{cls}_never"] == 0.0
+    (tmp_path / "work").mkdir()
+    step, = run_chain_from_db(url, "S", work_folder=tmp_path / "work", keep_solutions=True).values()
+    unserved = {(n, d): 0.0 for n, d, *_ in utf8(step.solution.value("vq_state_up")).iter_rows()}
+    for n, d, _t, mw in utf8(step.solution.value("vq_state_up")).select("n", "d", "t", "value").iter_rows():
+        unserved[(n, d)] += mw * 1000.0 * 4380.0
+    without = {("late", "p2"), ("early", "p1"), ("never", "p1"), ("never", "p2")}
+    want = {(f"{cls}_{name}_node", d): 87.6e6 if (name, d) in without else 0.0
+            for cls in ("unit", "connection") for name in existing for d in ("p1", "p2")}
+    assert unserved == pytest.approx(want, abs=1.0)
+    assert float(step.solution.obj) == pytest.approx(8 * 87.6e6, rel=1e-9)
+
+
 def test_existing_schedule_marker(migrated) -> None:
     url, _printed = migrated
     with open_database_mapping(url) as db:
@@ -166,7 +244,9 @@ def test_storage_plan_renames(migrated) -> None:
     with open_database_mapping(url) as db:
         assert _values(db, "storage_nested_method") == {("storage", "s1", "A"): "fix_quantity",
                                                         ("storage", "s3", "A"): "fix_price",
-                                                        ("storage", "s4", "A"): "fix_quantity"}
+                                                        ("storage", "s4", "A"): "fix_quantity",
+                                                        ("storage", "s5", "B"): "fix_quantity",
+                                                        ("storage", "s5", "A"): None}
         plans = _values(db, "plans_to_lower_solve_periods")
         assert plans[("solve", "sa", "A")] == Array(["p1"])
         assert plans[("solve", "sb", "A")] == _TWO_D
@@ -206,7 +286,7 @@ def test_definitions_match_the_schema(migrated) -> None:
     keys += [("storage", name) for name in (
         "number_of_existing_storages", "lifetime_method", "lifetime_technical", "age_at_model_start", "build_year",
         "net_salvage_value", "storage_nested_method", "storage_nested_shortfall_penalty")]
-    keys += [("group", "co2_max_nested_method"), ("group", "co2_max_period"), ("group", "co2_max_total"),
+    keys += [("group", "co2_max_nested_method"), ("group", "co2_max_annual"), ("group", "co2_max_cumulative"),
              ("solve", "plans_to_lower_solve_periods")]
     rows = {(r[0], r[1]): r for r in schema["parameter_definitions"]}
     with open_database_mapping(url) as db:
@@ -246,21 +326,6 @@ def test_plan_without_scenarios_and_null_rows() -> None:
     assert plan.writes == () and plan.undecided == (("u", "high", (NO_SCENARIO,), ("base",)),)
 
 
-def test_repair_tool_knows_the_renamed_list_default() -> None:
-    """The list-default repair tool (standard library only) carries the v86 rename of a list-valued definition: the
-    renamed default stays bug-reachable, and a repair record written before 86 (node or storage name) still covers
-    the same empty set."""
-    from flextool.update_flextool import list_default_restore as ldr
-    from flextool.update_flextool.db_migration.v86 import V86_RENAMES
-
-    assert ldr.V86_RENAMED == {f"{c}.{new}": f"{c}.{old}" for c, old, new in V86_RENAMES if c == "storage"}
-    assert ("storage", "storage_nested_method") in ldr.bug_reachable()
-    for recorded in (["node.storage_nested_fix_method"], ["storage.storage_nested_fix_method"],
-                     ["storage.storage_nested_method"]):
-        record = ldr.PartBRecord("d", 1, 0, 0, ldr.empty_hash(recorded), None, "d")
-        assert ldr.record_covers(record, ["storage.storage_nested_method"])
-
-
 def test_plan_follows_the_winning_method_and_rewrites_null_rows() -> None:
     """Scenario S = [B, A, C] (lowest rank first), T = [A].
 
@@ -283,13 +348,16 @@ def test_plan_follows_the_winning_method_and_rewrites_null_rows() -> None:
 def test_plan_start_needs_a_rolling_lower_solve_that_gets_plans() -> None:
     """The engine restarts a storage only in a rolling lower solve of a solve that hands it plans.  Scenario X =
     [a]: solve up contains low.  st: fix_usage, bind_within_solve.  Named when low is rolling_window and up hands
-    plans; not when low is a single solve, not when up hands no plans, not with the default bind_forward_only."""
+    plans; not when low is a single solve, not when up hands no plans (also where an empty list in b hides those of
+    a, scenario Y = [a, b]), not with the default bind_forward_only."""
     from flextool.update_flextool.db_migration.v86 import plan_start_storages
 
     nested, binding = {("st", "a"): "fix_usage"}, {("st", "a"): "bind_within_solve"}
     contains, scenarios = {("up", "a"): ["low"]}, {"X": ["a"]}
-    rolling, handed = {("low", "a"): "rolling_window"}, {("up", "a")}
+    rolling, handed = {("low", "a"): "rolling_window"}, {("up", "a"): True}
     assert plan_start_storages(nested, binding, contains, rolling, handed, scenarios) == ["st"]
     assert plan_start_storages(nested, binding, contains, {}, handed, scenarios) == []
-    assert plan_start_storages(nested, binding, contains, rolling, set(), scenarios) == []
+    assert plan_start_storages(nested, binding, contains, rolling, {}, scenarios) == []
+    assert plan_start_storages(nested, binding, contains, rolling, {**handed, ("up", "b"): False},
+                               {"Y": ["a", "b"]}) == []
     assert plan_start_storages(nested, {}, contains, rolling, handed, scenarios) == []

@@ -27,7 +27,6 @@ def _canned_result(stop_reason: str = "converged", unserved: float = 0.0) -> Cal
         penalty_by_node={"west": 0.0},
     )
     return CalibResult(
-        converged=stop_reason == "converged",
         iterations_run=1,
         final_adders={},
         trajectory=[rec],
@@ -350,16 +349,55 @@ def test_main_final_output_failure_fails_the_run(tmp_path, monkeypatch, capsys):
     assert "are intact" in err
 
 
-@pytest.mark.parametrize("stop_reason", ["stalled", "budget_exhausted"])
+@pytest.mark.parametrize("stop_reason", ["no_step_to_size", "budget_exhausted"])
 def test_main_not_converged_exits_4(tmp_path, monkeypatch, capsys, stop_reason):
-    """A calibration that ends above the threshold (stalled, or out of iterations) exits 4 and says so; its
-    report and outputs are still written."""
+    """A calibration that ends above the threshold with a margin left to try (out of iterations, or no place for one in
+    ``timed`` sizing) exits 4 and says so; its report and outputs are still written."""
     monkeypatch.setattr(_cli, "run_calibration", lambda url, sc, cfg: _canned_result(stop_reason, 12.5))
     monkeypatch.setattr(_cli, "write_final_outputs", lambda *a, **k: ["csv"])
     rc = _cli.main(["db.sqlite", "scenA", "--iterations", "1", "--output-location", str(tmp_path / "out")])
     assert rc == _cli.EXIT_NOT_CONVERGED == 4
     assert f"calibration not converged ({stop_reason}): 12.5 MWh still unserved" in capsys.readouterr().err
     assert (tmp_path / "out" / "calibration_reports" / "scenA").is_dir()
+
+
+def _stalled_result() -> CalibResult:
+    """12.5 MWh short on a capped node, 3 MWh on one with a margin of its own."""
+    result = _canned_result("stalled", 12.5)
+    result.trajectory[0].residual["east"] = 3.0
+    result.guard_flagged_nodes = ["west"]
+    result.own_margin_nodes = {"east": "inflow_multiplier 1.1"}
+    return result
+
+
+def test_main_stalled_exits_0_and_the_last_line_says_what_stays_unserved(tmp_path, monkeypatch, capsys):
+    """No margin can remove the shortage of a stalled calibration, so it has done its work: exit 0 (before: 4, a failed
+    job).  The last line gives the shortage, 12.5 + 3 = 15.5 MWh, and where it is, after the line of the final
+    outputs; nothing is on stderr."""
+    monkeypatch.setattr(_cli, "run_calibration", lambda url, sc, cfg: _stalled_result())
+    monkeypatch.setattr(_cli, "write_final_outputs", lambda *a, **k: ["csv"])
+    rc = _cli.main(["db.sqlite", "scenA", "--iterations", "1", "--output-location", str(tmp_path / "out")])
+    assert rc == _cli.EXIT_OK == 0
+    out, err = capsys.readouterr()
+    assert err == ""
+    assert out.splitlines()[-1] == (
+        "calibration converged, but 15.5 MWh is still unserved and the calibration cannot remove it: 12.5 MWh on 1 "
+        "resource-capped node(s), where a larger margin did not help: they need firm capacity, imports or storage; "
+        "3.0 MWh on 1 node(s) with an energy margin of their own, which the calibration leaves as set.")
+
+
+def test_main_stalled_with_failed_final_outputs_exits_3_and_says_both(tmp_path, monkeypatch, capsys):
+    """The failed files decide the exit code; the shortage is still the last line of the output."""
+    def _boom(*a, **k):
+        raise FileNotFoundError("no parquet to replay")
+
+    monkeypatch.setattr(_cli, "run_calibration", lambda url, sc, cfg: _stalled_result())
+    monkeypatch.setattr(_cli, "write_final_outputs", _boom)
+    rc = _cli.main(["db.sqlite", "scenA", "--iterations", "1", "--output-location", str(tmp_path / "out")])
+    assert rc == _cli.EXIT_OUTPUT_FAILED == 3
+    out, err = capsys.readouterr()
+    assert "could not regenerate csv" in err
+    assert "15.5 MWh is still unserved" in out.splitlines()[-1]
 
 
 def test_main_calib_error_returns_nonzero(tmp_path, monkeypatch, capsys):

@@ -33,21 +33,6 @@ GROUP = [["group", "firm", None], ["group__unit", ["firm", "coal_plant"], None]]
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def S(v: float) -> list:
-    return b64(float(v), "float")
-
-
 def method(cls: str, ent: str, m: str) -> list:
     return [cls, ent, "invest_method", b64(m, "str")]
 
@@ -81,8 +66,8 @@ def _single(steps: dict):
 # retire_max_period of a retire-only group
 
 
-RETIRE_PERIOD = [method("group", "firm", "retire_period"), ["group", "firm", "retire_max_period", S(500)],
-                 ["unit", "coal_plant", "retire_max_period", S(1000)]]
+RETIRE_PERIOD = [method("group", "firm", "retire_period"), ["group", "firm", "retire_max_period", b64(500)],
+                 ["unit", "coal_plant", "retire_max_period", b64(1000)]]
 
 
 @pytest.mark.parametrize("member", ["retire_period", "invest_retire_period"])
@@ -93,7 +78,7 @@ def test_retire_period_group_limits_a_retire_only_group(tmp_path_factory, member
     (``invest_max_period`` 5000), and the row is still the group's."""
     values = RETIRE_PERIOD + [method("unit", "coal_plant", member)]
     if member == "invest_retire_period":
-        values.append(["unit", "coal_plant", "invest_max_period", S(5000)])
+        values.append(["unit", "coal_plant", "invest_max_period", b64(5000)])
     step = _single(_run(tmp_path_factory, f"grp_ret_{member}", values, RETIRE_CHAIN))
     assert _rows(step, "maxDivestGroup_entity_period_p") == {("firm", "p2020")}
     assert _divest(step)["p2020"] * 2000.0 == pytest.approx(500.0, abs=1e-6)
@@ -111,10 +96,12 @@ def test_retire_period_control_without_group(tmp_path_factory) -> None:
 
 
 def test_cumulative_min_capacity_limits_a_retire_only_group(tmp_path_factory) -> None:
-    """2000 MW existing, floor 1500 MW: 2000 − 2000·v_divest_p ≥ 1500 ⇒ retired ≤ 500 MW (was 1000 MW: the fixture's
+    """2000 MW existing, floor 1500 MW (maximum inf, no limit): 2000 − 2000·v_divest_p ≥ 1500 ⇒ retired ≤ 500 MW (was 1000 MW: the fixture's
     retire_max_total)."""
-    values = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", S(1500)]]
+    values = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", b64(1500)],
+              ["group", "firm", "cumulative_max_capacity", b64(float("inf"))]]
     step = _single(_run(tmp_path_factory, "grp_cum_min", values, RETIRE_CHAIN))
+    assert not _rows(step, "maxInvestGroup_entity_cumulative")
     assert _rows(step, "minInvestGroup_entity_cumulative") == {("firm", "p2020")}
     assert _divest(step)["p2020"] * 2000.0 == pytest.approx(500.0, abs=1e-6)
 
@@ -123,8 +110,8 @@ def test_cumulative_max_capacity_limits_a_retire_only_group(tmp_path_factory) ->
     """Retiring made unprofitable (no salvage value, no fixed cost): without a limit nothing retires.  A cap of
     1200 MW on 2000 MW existing: 2000 − 2000·v_divest_p ≤ 1200 ⇒ retired ≥ 800 MW, and no more (each retired MW
     loses the dispatch value of the plant)."""
-    values = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_max_capacity", S(1200)],
-              ["unit", "coal_plant", "net_salvage_value", S(0)], ["unit", "coal_plant", "fixed_cost", S(0)]]
+    values = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_max_capacity", b64(1200)],
+              ["unit", "coal_plant", "net_salvage_value", b64(0)], ["unit", "coal_plant", "fixed_cost", b64(0)]]
     step = _single(_run(tmp_path_factory, "grp_cum_max", values, RETIRE_CHAIN))
     assert _rows(step, "maxInvestGroup_entity_cumulative") == {("firm", "p2020")}
     assert _divest(step)["p2020"] * 2000.0 == pytest.approx(800.0, abs=1e-6)
@@ -136,9 +123,9 @@ def test_cumulative_max_capacity_limits_a_retire_only_group(tmp_path_factory) ->
 NESTED_COMMON = [
     ["solve", "invest_5weeks", "contains_solves", b64({"type": "array", "value_type": "str", "data": []}, "array")],
     method("unit", "coal_plant", "retire_period"),
-    ["unit", "coal_plant", "retire_max_period", S(500)],
-    ["unit", "coal_plant", "fixed_cost", S(1000)],
-    ["unit", "coal_plant", "net_salvage_value", S(500)],
+    ["unit", "coal_plant", "retire_max_period", b64(500)],
+    ["unit", "coal_plant", "fixed_cost", b64(1000)],
+    ["unit", "coal_plant", "net_salvage_value", b64(500)],
 ]
 NESTED_CAP = 50.0
 
@@ -147,7 +134,7 @@ def test_retire_period_group_on_nested_sub_solves(tmp_path_factory) -> None:
     """Every sub-solve ``invest_5weeks_<p>`` with a retirement option of coal_plant has the group row in each of its
     retirement periods, and Σ v_divest_p·unitsize ≤ 50 MW there.  The control without the group retires more than
     50 MW in some period, so the rows bind."""
-    group = [method("group", "firm", "retire_period"), ["group", "firm", "retire_max_period", S(NESTED_CAP)]]
+    group = [method("group", "firm", "retire_period"), ["group", "firm", "retire_max_period", b64(NESTED_CAP)]]
     steps = _run(tmp_path_factory, "grp_ret_nested", NESTED_COMMON + group, NESTED_CHAIN)
     control = _run(tmp_path_factory, "grp_ret_nested_ctl", NESTED_COMMON, NESTED_CHAIN, entities=[])
     assert list(steps) == [f"invest_5weeks_{p}" for p in NESTED_PERIODS]
@@ -167,7 +154,8 @@ def test_cumulative_min_capacity_on_nested_sub_solves(tmp_path_factory) -> None:
     """Floor 450 MW on 500 MW existing: in every sub-solve the group row holds in every period where a retirement
     counts, 500 − Σ_{d′ ≤ d} v_divest_p[d′]·500 − (earlier sub-solves' retirements) ≥ 450; at the end of the chain
     at most 50 MW is retired in all.  The control retires more than 50 MW."""
-    group = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", S(450)]]
+    group = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", b64(450)],
+             ["group", "firm", "cumulative_max_capacity", b64(float("inf"))]]
     steps = _run(tmp_path_factory, "grp_cum_nested", NESTED_COMMON + group, NESTED_CHAIN)
     control = _run(tmp_path_factory, "grp_ret_nested_ctl", NESTED_COMMON, NESTED_CHAIN, entities=[])
     unitsize = 500.0

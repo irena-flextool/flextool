@@ -26,8 +26,8 @@ def _patch_coarse_two_sink(data: dict) -> dict:
     row holds only its own arcs (#8)."""
     return _overlay(data, name="coarse_two_sink", base="lh2_three_region",
                     entities=[["unit__outputNode", ["liquefier_A", "lh2_B"]]],
-                    values=[["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", 0.5],
-                            ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", 0.5]])
+                    values=[["unit__outputNode", ["liquefier_A", "lh2_B"], "max_share_of_capacity", 0.5],
+                            ["unit__outputNode", ["liquefier_A", "lh2_A"], "max_share_of_capacity", 0.5]])
 
 
 def _coarse_dc_values(storage: bool) -> tuple[list, list]:
@@ -306,6 +306,17 @@ def _patch_storage_fix_start_end_blocks(data: dict) -> dict:
     return _overlay(data, name="storage_fix_start_end_blocks", base="5weeks_battery_intraperiod_blocks",
                     values=[["storage", "battery", "storage_start_end_method", "fix_start_end"],
                             ["storage", "battery", "storage_state_end", 0.3]])
+
+
+def _patch_storage_fix_start_end_blocks_invest(data: dict) -> dict:
+    """wind_battery_invest with the battery bind_intraperiod_blocks + fix_start_end, its end share (0.25) below its start
+    share (0.5): the capacity built in the start period must return its start energy (storage_state_end_match_share, as for
+    bind_forward_only)."""
+    return _overlay(data, name="storage_fix_start_end_blocks_invest", base="wind_battery_invest",
+                    values=[["storage", "battery", "storage_binding_method", "bind_intraperiod_blocks"],
+                            ["storage", "battery", "storage_start_end_method", "fix_start_end"],
+                            ["storage", "battery", "storage_state_start", 0.5],
+                            ["storage", "battery", "storage_state_end", 0.25]])
 
 
 def _patch_storage_fix_start_end_within_solve(data: dict) -> dict:

@@ -57,7 +57,7 @@ def _walk_ladder_map(
             facets: dict[str, Any] = {}
             for fk, fv in zip(leaf.indexes, leaf.values):
                 fk_s = str(_to_native(fk))
-                if fk_s in facet_keys_set:
+                if fk_s in facet_keys_set and not _is_map(fv):  # a map there has no cell: the check names the value
                     facets[fk_s] = _to_native(fv)
             if facets:
                 results.append((
@@ -90,7 +90,7 @@ def write_ladder_sheet_v2(
         Row 5+: base | coal | 1 |  | 20.0 | 1.0
 
     The ``ladder`` row names the parameter (the importer reads it from there, not from the sheet name).  For
-    ``price_ladder_annual`` with mixed depth-2/depth-3 data, the period column is added when ANY value has the
+    a commodity price ladder with mixed depth-2/depth-3 data, the period column is added when ANY value has the
     depth-3 shape; depth-2 rows simply leave the period cell empty.  Of a parameter that takes a number or a
     ladder (the compliance fees) only the ladder values are written here (:func:`is_ladder_value`).
     """

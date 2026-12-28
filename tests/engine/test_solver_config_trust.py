@@ -40,6 +40,8 @@ from flextool.engine.solve._solver_dispatch import (
 )
 from flextool.run_options import Resolved, RunOptions
 
+pytestmark = pytest.mark.platform
+
 posix_only = pytest.mark.skipif(os.name == "nt", reason="inodes and file modes as on Linux and macOS")
 #: platformdirs reads XDG_CONFIG_HOME, and Path.home() follows HOME, on Linux only: on macOS and Windows the
 #: platform's fallback folder these tests check is another one (on Windows the real AppData folder, which the
@@ -61,6 +63,18 @@ def user_home(tmp_path_factory, monkeypatch) -> Path:
     monkeypatch.delenv("FLEXTOOL_ALLOW_UNLISTED_SOLVER_PARAMETERS", raising=False)
     reset_run_warnings()
     return home
+
+
+@pytest.fixture(autouse=True)
+def _no_databases_in_the_workspace(monkeypatch) -> None:
+    """``ensure_runtime_files`` without the databases and workbooks it builds after the option files and the list of
+    trusted workspaces, which are all these tests read (the whole of it: ``tests/update_flextool/test_ensure_runtime_files.py``)."""
+    from flextool.update_flextool import canonical_databases, self_update
+
+    for module, builder in ((self_update, "initialize_database"), (self_update, "_copy_built_database"),
+                            (self_update, "initialize_result_database"), (canonical_databases, "materialize"),
+                            (canonical_databases, "rebuild_if_stale")):
+        monkeypatch.setattr(module, builder, lambda *args, **kwargs: None)
 
 
 def _options(**flags: str) -> RunOptions:

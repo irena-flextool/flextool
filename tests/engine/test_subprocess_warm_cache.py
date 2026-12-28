@@ -19,9 +19,12 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
+import pytest
 
 import polar_high as fp
 from flextool.engine.solve._subprocess_solve import solve_via_subprocess
+
+pytestmark = pytest.mark.platform
 
 # A single-roll storage-dispatch LP large enough to take a non-trivial
 # number of simplex iterations cold, so an injected basis measurably cuts

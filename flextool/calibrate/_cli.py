@@ -28,8 +28,9 @@ from flextool.calibrate._final_outputs import (
     FINAL_WRITE_METHOD_CHOICES,
     write_final_outputs,
 )
-from flextool.calibrate._report import format_summary, write_report
+from flextool.calibrate._report import format_summary, remaining_by_cause, write_report
 from flextool.calibrate._sizing import DEFAULT_SIZING, SIZING_MODES
+from flextool.engine.input._solve_state import FlexToolConfigError
 
 DEFAULT_WORK_DIR = Path("calib_work")
 DEFAULT_OUT_ROOT = Path("calib_out")
@@ -37,14 +38,16 @@ DEFAULT_OUT_ROOT = Path("calib_out")
 # at/below this many MWh (a single-MWh floor absorbs solver noise).
 DEFAULT_SLACK_THRESHOLD_MWH = 1.0
 
-#: Exit codes of ``python -m flextool.calibrate``.
+#: Exit codes of ``python -m flextool.calibrate``.  0: the calibration converged; energy that no margin of the
+#: calibration can remove may stay unserved (the last line and the report say how much).
 EXIT_OK = 0
 #: An iteration's solve failed (or was not trusted), the calibration was stopped, or a name was refused; the
 #: database keeps the latest calibration that finished.
 EXIT_FAILED = 1
 #: The requested final outputs (csv, excel, plots, ...) could not be regenerated; the parquet results are intact.
 EXIT_OUTPUT_FAILED = 3
-#: The calibration did not converge (stalled, or ran out of iterations); its margins are kept in the database.
+#: The calibration ran out of iterations (or ``timed`` sizing found no time step to place a margin at); its margins
+#: are kept in the database.
 EXIT_NOT_CONVERGED = 4
 
 
@@ -56,6 +59,11 @@ def build_parser() -> argparse.ArgumentParser:
             "Calibrate per-node energy-margin adders until every node's "
             "residual unserved energy falls to/under the slack threshold, "
             "freezing resource-capped nodes rather than over-building demand."
+        ),
+        epilog=(
+            "Exit codes: 0 converged, also when unserved energy stays that no margin can remove (the last line "
+            "and the report say how much and where); 1 a solve failed or the calibration was stopped; 3 the final "
+            "outputs could not be made; 4 not converged: out of iterations, or no time step to place a margin at."
         ),
     )
     parser.add_argument(
@@ -317,11 +325,12 @@ def main(argv: list[str] | None = None) -> int:
     requested non-parquet output formats from the final surviving parquet
     without re-solving.
 
-    Returns :data:`EXIT_OK` for a converged calibration; :data:`EXIT_FAILED` on a
+    Returns :data:`EXIT_OK` for a converged calibration (a stalled one ends with a
+    line that gives the energy that stays unserved); :data:`EXIT_FAILED` on a
     fail-closed solve or a stop (:class:`CalibError`, the reason on stderr);
     :data:`EXIT_OUTPUT_FAILED` when the final outputs could not be regenerated;
-    :data:`EXIT_NOT_CONVERGED` when it stalled or ran out of iterations.  Each
-    non-zero exit says why on stderr.
+    :data:`EXIT_NOT_CONVERGED` when it ran out of iterations or could place no
+    margin.  Each non-zero exit says why on stderr.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -339,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result: CalibResult = run_calibration(args.db, args.scenario, config)
-    except CalibError as exc:
+    except (CalibError, FlexToolConfigError) as exc:    # the second: a database that cannot be run
         print(f"calibration failed: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
@@ -377,15 +386,21 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             exit_code = EXIT_OUTPUT_FAILED
-    if result.stop_reason != "converged":
+    if not result.converged:
         print(
             f"calibration not converged ({result.stop_reason}): "
-            f"{result.trajectory[-1].total_unserved:,.1f} MWh still unserved; the margins of the last solve are "
+            f"{result.remaining_unserved:,.1f} MWh still unserved; the margins of the last solve are "
             f"kept in the database (see the summary above).",
             file=sys.stderr,
         )
         if exit_code == EXIT_OK:
             exit_code = EXIT_NOT_CONVERGED
+    elif result.stop_reason == "stalled":
+        # The last line, on stdout as the summary: a buffered stdout must not put the summary after it.
+        print(
+            f"calibration converged, but {result.remaining_unserved:,.1f} MWh is still unserved and the "
+            f"calibration cannot remove it: {remaining_by_cause(result)}."
+        )
     return exit_code
 
 

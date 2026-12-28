@@ -31,11 +31,6 @@ VALUES = [["unit", "liquefier_A", "conversion_method", b64("piecewise_linear", "
 INVEST = "lh2_invest"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory) -> dict:
     """``{"benders": steps, "monolithic": steps}``."""

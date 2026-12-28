@@ -6,6 +6,10 @@ pooled connection keeps the SQLite file open until ``close()`` disposes it
 deleted or replaced, so a temporary folder holding the database cannot be
 removed.  :func:`open_database_mapping` closes the engine on exit.
 
+``DatabaseMapping(url)`` of a file that is no readable Spine database raises after it has connected, without
+closing its engine: :func:`database_mapping` closes it before it hands the error on, so an unreadable file is not
+left open either.
+
 Every FlexTool site opens a database through :func:`database_mapping` (or
 :func:`open_database_mapping`): a ``sqlite:///<path>`` string is turned into a
 SQLAlchemy URL object first (:func:`flextool.sqlite_url.to_sqlalchemy_url`),
@@ -21,7 +25,7 @@ from urllib.parse import urlencode
 
 from spinedb_api import DatabaseMapping, SpineDBAPIError
 from spinedb_api.filters.tools import FILTER_IDENTIFIER, apply_filter_stack, load_filters, pop_filter_configs
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import URL, Engine
 
 from flextool.sqlite_url import SQLITE_PREFIX, to_sqlalchemy_url
 
@@ -42,8 +46,12 @@ def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMap
         configs, _ = pop_filter_configs(SQLITE_PREFIX + "x?" + urlencode([(FILTER_IDENTIFIER, value) for value in values]))
         target = target.difference_update_query([FILTER_IDENTIFIER])
     apply_filters = kwargs.get("apply_filters", True)
-    _refuse_missing_sqlite_file(target, create=bool(kwargs.get("create", False)))
-    db = DatabaseMapping(target, **kwargs)
+    _refuse_missing_or_empty_sqlite_file(target, create=bool(kwargs.get("create", False)))
+    try:
+        db = DatabaseMapping(target, **kwargs)
+    except BaseException as exc:
+        _close_engines_of_failed_open(exc)
+        raise
     if configs and apply_filters:
         try:
             apply_filter_stack(db, load_filters(configs))
@@ -53,12 +61,11 @@ def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMap
     return db
 
 
-def _refuse_missing_sqlite_file(target: str | URL, *, create: bool) -> None:
-    """Raise :class:`SpineDBAPIError` for a SQLite file that does not exist when *create* is false.
+def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> None:
+    """Raise :class:`SpineDBAPIError` for a SQLite file that does not exist or is empty when *create* is false.
 
-    ``DatabaseMapping`` would connect first: SQLite then creates an empty file at the path, and the
-    error raised on the empty file leaves the engine's connection open (spinedb-api does not dispose
-    the engine of a failed open), to be closed only by the garbage collector."""
+    ``DatabaseMapping`` would write to it before it finds no Spine database there: connecting creates an empty file
+    at the path, and the transaction of its revision check turns an empty file into an empty SQLite database."""
     if create or not isinstance(target, URL) or target.drivername != "sqlite":
         return
     database = target.database
@@ -66,6 +73,24 @@ def _refuse_missing_sqlite_file(target: str | URL, *, create: bool) -> None:
         return
     if not os.path.exists(database):
         raise SpineDBAPIError(f"Could not open '{database}': the database file does not exist.")
+    if os.path.getsize(database) == 0:
+        raise SpineDBAPIError(f"Could not open '{database}': the database file is empty.")
+
+
+def _close_engines_of_failed_open(exc: BaseException) -> None:
+    """Close the engine that a failed ``DatabaseMapping(...)`` leaves connected.
+
+    The constructor raises, so nobody is handed the engine: it is only a local variable of the spinedb-api functions
+    *exc* came through.  A garbage collection would close it too, but only once *exc* is forgotten, and in the
+    window's worker threads it could finalise objects of the window from the wrong thread."""
+    tb = exc.__traceback__
+    while tb is not None:
+        for value in list(tb.tb_frame.f_locals.values()):
+            if isinstance(value, DatabaseMapping):          # a filter that failed after the engine was made
+                value = vars(value).get("_original_engine")
+            if isinstance(value, Engine):
+                value.dispose()
+        tb = tb.tb_next
 
 
 @contextmanager

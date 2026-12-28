@@ -30,11 +30,6 @@ from tests.engine._unit_db import PLANT_CHAIN, b64, build, make_db, run
 from tests.model.test_time_series_off_timeline import HOURLY
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _stamp(hour: int) -> str:
     return f"2050-01-{1 + hour // 24:02d}T{hour % 24:02d}:00:00"
 

@@ -1,26 +1,13 @@
-"""Multi-roll cascade parity with v3.32.0 golden — in-memory path.
+"""A rolling solve in memory: the last of the 72 rolls of ``fullYear_roll`` against a hand value, and two runs
+of 6 rolls that must not differ.
 
-The cascade has exactly
-one data pathway: Source → Provider → LP/writers/post-processing.  The
-72-roll ``fullYear_roll`` cascade must reproduce the v3.32.0 golden
-final-roll objective end-to-end without writing CSVs from the writers.
-
-These tests assert:
-
-1. The 72-roll cascade reproduces the v3.32.0-golden final-roll
-   objective.
-2. Every per-roll objective matches between the default (in-memory)
-   path and the ``--csv-dump`` path within ``rel_tol=1e-6`` — both
-   feed identical data into identical LPs; the dump is a one-way
-   debug snapshot, not a re-entry point.
-3. In-loop solution nulling (``keep_solutions=False``) leaves every
-   per-roll objective and output cell unchanged.
-
-The default 72-roll cascade (``keep_solutions=True``) is run once per
-module (``keep_run``) and is the reference of 1 and 2.
+The cascade has one data pathway: Source → Provider → LP / writers / post-processing.  A debug dump (``--csv-dump``)
+writes a copy of the inputs that nothing reads back, and dropping the solutions of earlier rolls
+(``keep_solutions=False``) only frees memory: neither changes an objective or an output cell.
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import tempfile
 
@@ -32,83 +19,28 @@ from flextool.lean_parquet import read_lean_parquet
 from tests.engine._unit_db import FULLYEAR_ROLL_CHAIN, fullyear_roll_first_hours, make_db
 
 
-_SCEN = "fullYear_roll"
+# The last roll of fullYear_roll holds t0069..t0072 of p2035: wind 1000 MW x 0.59, 0.57, 0.54, 0.49 at 1 CUR/MWh and no
+# other unit, so the rest of the demand is loss of load at 900 CUR/MWh:
+#   (812 - 590) + (723 - 570) + (647 - 540) + (635 - 490) = 627 MWh.
+# The battery holds 20.947979 MWh at the end of t0068 and must end at 29.776676 MWh, the level p2035 started from (both
+# from the rolls before).  Each stored MWh keeps q = 1 / 1.005 of itself per hour (self_discharge_loss 0.005), so it is
+# charged as late as possible, all in t0072 (10 MW line, efficiency 0.95); energy that comes in evenly over the hour keeps
+# (1 - q) / ln 1.005 of itself (docs/reference/storages.md):
+#   (29.776676 - 20.947979 q^4) / ((1 - q) / ln 1.005) / 0.95 = 9.753 MWh more loss of load.
+# Objective: (900 x 636.753 + 1 x 2190) x 8760 / 72 x 5 years = 3.499546e8 CUR.
+_KEPT = 1 / 1.005
+_CHARGE = (29.776676 - 20.947979 * _KEPT**4) / ((1 - _KEPT) / math.log(1.005))
+_LAST_ROLL_OBJ = (900 * (627 + _CHARGE / 0.95) + 1 * 2190) * 8760 / 72 * 5
 
 
-# v3.32.0 golden — see ``output_raw/v_obj__dispatch_fullYear_roll_roll_71.parquet``
-# in the work_fullYear_roll fixture — was 3.432825e8.  Re-pinned for the rolling storage carry: the battery
-# (bind_within_timeblock, used as bind_within_period in a rolling solve) now continues each roll from the realised
-# level and closes each period at its start level; before, each roll cycled on itself from a free level, so the
-# rolls could use energy never produced.  The last roll closes p2035 and costs more (3.484427e8, +1.5 %).
-_V3320_ROLL_71_OBJ = 3.484427393e8
-
-
-@pytest.fixture(scope="module")
-def keep_run(test_db_url, tmp_path_factory) -> dict:
-    """The default in-memory ``fullYear_roll`` cascade (warm, ``keep_solutions=True``) of the tests DB, once per
-    module.  Shared by the tests below: read only."""
-    wf = tmp_path_factory.mktemp("fullYear_roll_keep") / "default"
-    return run_chain_from_db(test_db_url, scenario_name=_SCEN, work_folder=wf, keep_solutions=True)
-
-
-def test_fullYear_roll_matches_v3320_golden(keep_run) -> None:
-    """The 72-roll in-memory cascade reproduces the v3.32.0 golden
-    final-roll objective.
-    """
-    sols = keep_run
+def test_fullYear_roll_matches_v3320_golden(test_db_url, tmp_path) -> None:
+    """The objective of the last of the 72 rolls is the hand value: every roll before it has handed on the realised
+    storage level."""
+    sols = run_chain_from_db(test_db_url, scenario_name="fullYear_roll", work_folder=tmp_path, keep_solutions=True)
     last = next(reversed(sols.values()))
     obj = float(last.obj if last.obj is not None else last.solution.obj)
-    assert obj == pytest.approx(_V3320_ROLL_71_OBJ, rel=1e-6), (
-        f"roll_71 objective {obj:.6e} does not match "
-        f"v3.32.0 golden {_V3320_ROLL_71_OBJ:.6e}"
-    )
-
-
-def test_fullYear_roll_csv_dump_per_roll_parity(test_db_url, keep_run) -> None:
-    """Every per-roll objective matches between default (in-memory)
-    and ``--csv-dump`` paths within ``rel_tol=1e-6``.
-
-    ``--csv-dump`` is a one-way Provider snapshot to disk — it must not
-    influence the cascade's numeric output.
-    """
-    db = test_db_url
-    sols_default = keep_run
-    with tempfile.TemporaryDirectory() as t:
-        dump_wf = Path(t) / "dump"
-
-        sols_dump = run_chain_from_db(
-            db, scenario_name=_SCEN, work_folder=dump_wf,
-            keep_solutions=True, csv_dump=True,
-        )
-
-    assert list(sols_default.keys()) == list(sols_dump.keys()), (
-        "default / csv-dump cascades produced different solve-name sets"
-    )
-
-    mismatches: list[tuple[str, float, float, float]] = []
-    for name in sols_default:
-        on_step = sols_default[name]
-        off_step = sols_dump[name]
-        obj_on = float(
-            on_step.obj if on_step.obj is not None else on_step.solution.obj
-        )
-        obj_off = float(
-            off_step.obj if off_step.obj is not None else off_step.solution.obj
-        )
-        if obj_on == 0.0:
-            if abs(obj_off) > 1e-6:
-                mismatches.append((name, obj_on, obj_off, float("inf")))
-            continue
-        rel = abs(obj_off - obj_on) / abs(obj_on)
-        if rel > 1e-6:
-            mismatches.append((name, obj_on, obj_off, rel))
-
-    assert not mismatches, (
-        "Per-roll objective parity failed between default and csv_dump:\n"
-        + "\n".join(
-            f"  {n}: default={o:.6e} dump={f:.6e} rel={r:.2e}"
-            for n, o, f, r in mismatches
-        )
+    assert obj == pytest.approx(_LAST_ROLL_OBJ, rel=1e-6), (
+        f"roll_71 objective {obj:.6e}, by hand {_LAST_ROLL_OBJ:.6e}"
     )
 
 
@@ -193,6 +125,9 @@ def test_inloop_solution_null_preserves_results(tmp_path_factory) -> None:
     end-state-only tests do NOT cover.  ``keep_solutions=True`` retains
     every solution (slim gated off) and is the ground truth.
 
+    The ground truth also runs with ``csv_dump=True`` (all outputs equal: the dump
+    changes nothing that a later roll reads, the battery's level included).
+
     Asserts both halves of the parity contract:
       (i)  per-roll objective parity, and
       (ii) full decision-variable output parity (every
@@ -205,10 +140,10 @@ def test_inloop_solution_null_preserves_results(tmp_path_factory) -> None:
         wf_slim = Path(t) / "slim"
 
         # Reference: keep_solutions=True — slim gated off, every parked
-        # step retains its full Solution.
+        # step retains its full Solution.  With the debug dump.
         ref = run_chain_from_db(
             db, scenario_name=scen, work_folder=wf_keep,
-            warm=True, keep_solutions=True,
+            warm=True, keep_solutions=True, csv_dump=True,
         )
         # Subject: keep_solutions=False — in-loop whole-solution nulling
         # active (the fix under test).
@@ -216,6 +151,9 @@ def test_inloop_solution_null_preserves_results(tmp_path_factory) -> None:
             db, scenario_name=scen, work_folder=wf_slim,
             warm=True, keep_solutions=False,
         )
+
+        # Only the dump writes the battery's level at the end of a roll to this file.
+        assert [(wf / "solve_data" / "p_roll_continue_state.csv").is_file() for wf in (wf_keep, wf_slim)] == [True, False]
 
         # Compare the on-disk outputs WHILE the temp dirs still exist.
         out_problems = _compare_output_raw(wf_keep, wf_slim)
@@ -243,13 +181,13 @@ def test_inloop_solution_null_preserves_results(tmp_path_factory) -> None:
                 f"{name}: {o_ref:.9e} vs {o_sub:.9e}"
             )
     assert not obj_mismatches, (
-        "in-loop solution nulling changed per-roll objectives "
+        "in-loop solution nulling, or the dump of the other run, changed per-roll objectives "
         "(release must be memory-only):\n  " + "\n  ".join(obj_mismatches)
     )
 
     # (ii) full decision-variable output parity (computed in-block above,
     # while the temp work folders still existed).
     assert not out_problems, (
-        "in-loop solution nulling changed decision-variable output "
+        "in-loop solution nulling, or the dump of the other run, changed decision-variable output "
         "(release must be memory-only):\n  " + "\n  ".join(out_problems)
     )

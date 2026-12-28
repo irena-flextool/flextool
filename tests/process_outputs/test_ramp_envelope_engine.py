@@ -26,11 +26,6 @@ UP = ("units_up", "storage_up", "vre_up", "connections_up")
 DOWN = ("units_down", "storage_down", "vre_down", "connections_down")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _steps(n: int) -> list[str]:
     return [f"t{i:04d}" for i in range(1, n + 1)]
 
@@ -40,23 +35,15 @@ def _series(values: list[float]) -> list:
                                                                                          values)]}, "map")
 
 
-def _float(x: float) -> list:
-    return b64(x, "float")
-
-
-def _str(x: str) -> list:
-    return b64(x, "str")
-
-
 def _n_steps(n: int) -> list:
     """The ``2day`` timeset cut to its first ``n`` one-hour steps."""
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", float(n)]]}, "map")]]
 
 
 def _rolling(horizon: float, jump: float) -> list:
-    return [["solve", SOLVE, "solve_mode", _str("rolling_window")],
-            ["solve", SOLVE, "rolling_solve_horizon", _float(horizon)],
-            ["solve", SOLVE, "rolling_solve_jump", _float(jump)]]
+    return [["solve", SOLVE, "solve_mode", b64("rolling_window")],
+            ["solve", SOLVE, "rolling_solve_horizon", b64(horizon, "float")],
+            ["solve", SOLVE, "rolling_solve_jump", b64(jump, "float")]]
 
 
 #: Solved cases of this module: ``alt -> (steps, work folder, scenario)``; freed at module teardown.
@@ -167,22 +154,22 @@ def _case9() -> tuple[list, list]:
             ["reserve__upDown__connection__node", ["res_up", "up", "c", "n"], None],
             ["reserve__upDown__connection__node", ["res_dn", "down", "c", "n"], None]]
     rel = "reserve__upDown__connection__node"
-    vals = [["node", "n", "node_type", _str("balance")], ["node", "n", "inflow", _series([-30, -40, -70, -50])],
-            ["node", "m", "node_type", _str("balance")], ["node", "m", "inflow", _series([-60, -30, -40, -80])],
-            ["unit", "A", "existing", _float(100.0)], ["unit", "A", "conversion_method", _str("none")],
-            ["unit__outputNode", ["A", "n"], "other_operational_cost", _float(10.0)],
-            ["unit", "Bm", "existing", _float(200.0)], ["unit", "Bm", "conversion_method", _str("none")],
-            ["unit__outputNode", ["Bm", "m"], "other_operational_cost", _float(50.0)],
-            ["connection", "c", "existing", _float(50.0)],
-            ["connection", "c", "transfer_method", _str("no_losses_no_variable_cost")],
-            ["reserve__upDown__group", ["res_up", "up", "g_n"], "reserve_method", _str("timeseries_only")],
-            ["reserve__upDown__group", ["res_up", "up", "g_n"], "reservation", _float(20.0)],
-            ["reserve__upDown__group", ["res_dn", "down", "g_n"], "reserve_method", _str("timeseries_only")],
+    vals = [["node", "n", "node_type", b64("balance")], ["node", "n", "inflow", _series([-30, -40, -70, -50])],
+            ["node", "m", "node_type", b64("balance")], ["node", "m", "inflow", _series([-60, -30, -40, -80])],
+            ["unit", "A", "existing", b64(100.0)], ["unit", "A", "conversion_method", b64("none")],
+            ["unit__outputNode", ["A", "n"], "other_operational_cost", b64(10.0)],
+            ["unit", "Bm", "existing", b64(200.0)], ["unit", "Bm", "conversion_method", b64("none")],
+            ["unit__outputNode", ["Bm", "m"], "other_operational_cost", b64(50.0)],
+            ["connection", "c", "existing", b64(50.0)],
+            ["connection", "c", "transfer_method", b64("no_losses_no_variable_cost")],
+            ["reserve__upDown__group", ["res_up", "up", "g_n"], "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", ["res_up", "up", "g_n"], "reservation", b64(20.0)],
+            ["reserve__upDown__group", ["res_dn", "down", "g_n"], "reserve_method", b64("timeseries_only")],
             ["reserve__upDown__group", ["res_dn", "down", "g_n"], "reservation", _series([0, 20, 20, 0])],
-            [rel, ["res_up", "up", "c", "n"], "max_share", _float(0.4)],
-            [rel, ["res_up", "up", "c", "n"], "reliability", _float(1.0)],
-            [rel, ["res_dn", "down", "c", "n"], "max_share", _float(1.0)],
-            [rel, ["res_dn", "down", "c", "n"], "reliability", _float(1.0)]]
+            [rel, ["res_up", "up", "c", "n"], "max_share", b64(0.4)],
+            [rel, ["res_up", "up", "c", "n"], "reliability", b64(1.0)],
+            [rel, ["res_dn", "down", "c", "n"], "max_share", b64(1.0)],
+            [rel, ["res_dn", "down", "c", "n"], "reliability", b64(1.0)]]
     return ents, vals
 
 
@@ -219,23 +206,23 @@ def _case7() -> tuple[list, list]:
             ["reserve__upDown__group", ["res_up", "up", "g_n"], None],
             ["reserve__upDown__unit__node", ["res_up", "up", "HP", "n"], None]]
     rel = "reserve__upDown__unit__node"
-    vals = [["node", "n", "node_type", _str("balance")], ["node", "n", "inflow", _series([-33, -70, -70, -40])],
-            ["node", "h", "node_type", _str("balance")], ["node", "h", "inflow", _series([-20, -40, -30, -20])],
-            ["unit", "G", "virtual_unitsize", _float(50.0)], ["unit", "G", "existing", _float(150.0)],
-            ["unit", "G", "conversion_method", _str("none")], ["unit", "G", "startup_method", _str("integer")],
-            ["unit", "G", "min_load", _float(0.8)], ["unit", "G", "startup_cost", _float(1.0)],
-            ["unit__outputNode", ["G", "n"], "other_operational_cost", _float(20.0)],
-            ["unit__outputNode", ["G", "n"], "ramp_method", _str("ramp_limit")],
-            ["unit__outputNode", ["G", "n"], "ramp_speed_up", _float(0.002)],
-            ["unit__outputNode", ["G", "n"], "ramp_speed_down", _float(0.002)],
-            ["unit", "B", "existing", _float(100.0)], ["unit", "B", "conversion_method", _str("none")],
+    vals = [["node", "n", "node_type", b64("balance")], ["node", "n", "inflow", _series([-33, -70, -70, -40])],
+            ["node", "h", "node_type", b64("balance")], ["node", "h", "inflow", _series([-20, -40, -30, -20])],
+            ["unit", "G", "virtual_unitsize", b64(50.0)], ["unit", "G", "existing", b64(150.0)],
+            ["unit", "G", "conversion_method", b64("none")], ["unit", "G", "startup_method", b64("integer")],
+            ["unit", "G", "min_load", b64(0.8)], ["unit", "G", "startup_cost", b64(1.0)],
+            ["unit__outputNode", ["G", "n"], "other_operational_cost", b64(20.0)],
+            ["unit__outputNode", ["G", "n"], "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", ["G", "n"], "ramp_speed_up", b64(0.002)],
+            ["unit__outputNode", ["G", "n"], "ramp_speed_down", b64(0.002)],
+            ["unit", "B", "existing", b64(100.0)], ["unit", "B", "conversion_method", b64("none")],
             ["unit", "B", "availability", _series([1.0, 1.0, 0.5, 0.5])],
-            ["unit__outputNode", ["B", "n"], "other_operational_cost", _float(60.0)],
-            ["unit", "HP", "existing", _float(100.0)], ["unit", "HP", "efficiency", _float(2.0)],
-            ["reserve__upDown__group", ["res_up", "up", "g_n"], "reserve_method", _str("timeseries_only")],
+            ["unit__outputNode", ["B", "n"], "other_operational_cost", b64(60.0)],
+            ["unit", "HP", "existing", b64(100.0)], ["unit", "HP", "efficiency", b64(2.0)],
+            ["reserve__upDown__group", ["res_up", "up", "g_n"], "reserve_method", b64("timeseries_only")],
             ["reserve__upDown__group", ["res_up", "up", "g_n"], "reservation", _series([10, 20, 15, 10])],
-            [rel, ["res_up", "up", "HP", "n"], "max_share", _float(1.0)],
-            [rel, ["res_up", "up", "HP", "n"], "reliability", _float(1.0)]]
+            [rel, ["res_up", "up", "HP", "n"], "max_share", b64(1.0)],
+            [rel, ["res_up", "up", "HP", "n"], "reliability", b64(1.0)]]
     return ents, vals
 
 
@@ -265,19 +252,19 @@ def _case10() -> tuple[list, list]:
             ["reserve__upDown__group", ["res_up", "up", "g_e"], None],
             ["reserve__upDown__unit__node", ["res_up", "up", "HP", "e"], None]]
     rel = "reserve__upDown__unit__node"
-    vals = [["node", "e", "node_type", _str("balance")], ["node", "e", "inflow", _float(-20.0)],
-            ["node", "h", "node_type", _str("balance")], ["node", "h", "inflow", _series([-40, -60, -50, -30])],
-            ["unit", "HP", "existing", _float(100.0)], ["unit", "HP", "efficiency", _series([2.0, 4.0, 2.5, 2.0])],
-            ["unit__outputNode", ["HP", "h"], "ramp_method", _str("ramp_limit")],
-            ["unit__outputNode", ["HP", "h"], "ramp_speed_up", _float(0.005)],
-            ["unit__outputNode", ["HP", "h"], "ramp_speed_down", _float(0.005)],
-            ["unit", "G", "existing", _float(100.0)], ["unit", "G", "conversion_method", _str("none")],
-            ["unit__outputNode", ["G", "e"], "other_operational_cost", _float(10.0)],
-            ["reserve__upDown__group", ["res_up", "up", "g_e"], "reserve_method", _str("timeseries_only")],
-            ["reserve__upDown__group", ["res_up", "up", "g_e"], "reservation", _float(10.0)],
-            ["reserve__upDown__group", ["res_up", "up", "g_e"], "penalty_reserve", _float(1000.0)],
-            [rel, ["res_up", "up", "HP", "e"], "max_share", _float(0.2)],
-            [rel, ["res_up", "up", "HP", "e"], "reliability", _float(1.0)]]
+    vals = [["node", "e", "node_type", b64("balance")], ["node", "e", "inflow", b64(-20.0)],
+            ["node", "h", "node_type", b64("balance")], ["node", "h", "inflow", _series([-40, -60, -50, -30])],
+            ["unit", "HP", "existing", b64(100.0)], ["unit", "HP", "efficiency", _series([2.0, 4.0, 2.5, 2.0])],
+            ["unit__outputNode", ["HP", "h"], "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", ["HP", "h"], "ramp_speed_up", b64(0.005)],
+            ["unit__outputNode", ["HP", "h"], "ramp_speed_down", b64(0.005)],
+            ["unit", "G", "existing", b64(100.0)], ["unit", "G", "conversion_method", b64("none")],
+            ["unit__outputNode", ["G", "e"], "other_operational_cost", b64(10.0)],
+            ["reserve__upDown__group", ["res_up", "up", "g_e"], "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", ["res_up", "up", "g_e"], "reservation", b64(10.0)],
+            ["reserve__upDown__group", ["res_up", "up", "g_e"], "penalty_reserve", b64(1000.0)],
+            [rel, ["res_up", "up", "HP", "e"], "max_share", b64(0.2)],
+            [rel, ["res_up", "up", "HP", "e"], "reliability", b64(1.0)]]
     return ents, vals
 
 
@@ -301,16 +288,16 @@ def _case8a() -> tuple[list, list]:
             ["unit__outputNode", ["A", "n"], None], ["unit__outputNode", ["E", "n"], None],
             ["unit__outputNode", ["Bm", "m"], None],
             ["connection", "c", None], ["connection__node__node", ["c", "n", "m"], None]]
-    vals = [["node", "n", "node_type", _str("balance")], ["node", "n", "inflow", _series([-30, -80, -95, -60])],
-            ["node", "m", "node_type", _str("balance")], ["node", "m", "inflow", _series([-60, -30, -10, -20])],
-            ["unit", "A", "existing", _float(100.0)], ["unit", "A", "conversion_method", _str("none")],
+    vals = [["node", "n", "node_type", b64("balance")], ["node", "n", "inflow", _series([-30, -80, -95, -60])],
+            ["node", "m", "node_type", b64("balance")], ["node", "m", "inflow", _series([-60, -30, -10, -20])],
+            ["unit", "A", "existing", b64(100.0)], ["unit", "A", "conversion_method", b64("none")],
             ["unit", "A", "availability", _series([1.0, 1.0, 0.5, 1.0])],
-            ["unit__outputNode", ["A", "n"], "other_operational_cost", _float(10.0)],
-            ["unit", "E", "existing", _float(100.0)], ["unit", "E", "conversion_method", _str("none")],
-            ["unit__outputNode", ["E", "n"], "other_operational_cost", _float(100.0)],
-            ["unit", "Bm", "existing", _float(200.0)], ["unit", "Bm", "conversion_method", _str("none")],
-            ["unit__outputNode", ["Bm", "m"], "other_operational_cost", _float(50.0)],
-            ["connection", "c", "existing", _float(40.0)], ["connection", "c", "efficiency", _float(0.8)]]
+            ["unit__outputNode", ["A", "n"], "other_operational_cost", b64(10.0)],
+            ["unit", "E", "existing", b64(100.0)], ["unit", "E", "conversion_method", b64("none")],
+            ["unit__outputNode", ["E", "n"], "other_operational_cost", b64(100.0)],
+            ["unit", "Bm", "existing", b64(200.0)], ["unit", "Bm", "conversion_method", b64("none")],
+            ["unit__outputNode", ["Bm", "m"], "other_operational_cost", b64(50.0)],
+            ["connection", "c", "existing", b64(40.0)], ["connection", "c", "efficiency", b64(0.8)]]
     return ents, vals
 
 
@@ -355,17 +342,17 @@ def _case8b(reduce: "str | None" = None) -> tuple[list, list]:
     ents = [["node", "n", None], ["unit", "W", None], ["unit", "G", None],
             ["unit__outputNode", ["W", "n"], None], ["unit__outputNode", ["G", "n"], None],
             ["profile", "wp", None], ["unit__node__profile", ["W", "n", "wp"], None]]
-    vals = [["node", "n", "node_type", _str("balance")], ["node", "n", "inflow", _float(-50.0)],
-            ["unit", "W", "existing", _float(100.0)], ["unit", "W", "conversion_method", _str("none")],
+    vals = [["node", "n", "node_type", b64("balance")], ["node", "n", "inflow", b64(-50.0)],
+            ["unit", "W", "existing", b64(100.0)], ["unit", "W", "conversion_method", b64("none")],
             ["profile", "wp", "profile", _series([0.0, 0.6, 0.9, 0.2, 0.2])],
-            ["unit__node__profile", ["W", "n", "wp"], "profile_method", _str("upper_limit")],
-            ["unit__outputNode", ["W", "n"], "ramp_method", _str("ramp_limit")],
-            ["unit__outputNode", ["W", "n"], "ramp_speed_up", _float(0.005)],
-            ["unit__outputNode", ["W", "n"], "ramp_speed_down", _float(0.005)],
-            ["unit", "G", "existing", _float(100.0)], ["unit", "G", "conversion_method", _str("none")],
-            ["unit__outputNode", ["G", "n"], "other_operational_cost", _float(50.0)]]
+            ["unit__node__profile", ["W", "n", "wp"], "profile_method", b64("upper_limit")],
+            ["unit__outputNode", ["W", "n"], "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", ["W", "n"], "ramp_speed_up", b64(0.005)],
+            ["unit__outputNode", ["W", "n"], "ramp_speed_down", b64(0.005)],
+            ["unit", "G", "existing", b64(100.0)], ["unit", "G", "conversion_method", b64("none")],
+            ["unit__outputNode", ["G", "n"], "other_operational_cost", b64(50.0)]]
     if reduce is not None:
-        vals.append(["solve", SOLVE, "reduce_unit_detail_method", _str(reduce)])
+        vals.append(["solve", SOLVE, "reduce_unit_detail_method", b64(reduce)])
     return ents, vals
 
 
@@ -406,8 +393,8 @@ def _case10_stochastic() -> tuple[list, list]:
     vals = [v for v in vals if not (v[1] == "h" and v[2] == "inflow")] + [
         ["node", "h", "inflow", _stochastic({"real": {"t0001": [-40, -60, -50, -30], "t0003": [-50, -30]},
                                              "hi": {"t0003": [-50, -30]}, "lo": {"t0003": [-45, -25]}})],
-        ["group", "stoch", "include_stochastics", _str("yes")],
-        ["timeset", "trunk", "timeline", _str("y2020")], ["timeset", "fan", "timeline", _str("y2020")],
+        ["group", "stoch", "include_stochastics", b64("yes")],
+        ["timeset", "trunk", "timeline", b64("y2020")], ["timeset", "fan", "timeline", b64("y2020")],
         ["timeset", "trunk", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
         ["timeset", "fan", "timeset_duration", b64({"index_type": "str", "data": [["t0003", 2.0]]}, "map")],
         ["solve", SOLVE, "period_timeset",
@@ -416,11 +403,12 @@ def _case10_stochastic() -> tuple[list, list]:
          b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
         ["solve", SOLVE, "stochastic_branches", b64(branches, "map")],
         # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
-        ["solve", SOLVE, "dispatch_realization_method", _str("within_solve")]]
+        ["solve", SOLVE, "dispatch_realization_method", b64("within_solve")]]
     return ents, vals
 
 
-@pytest.mark.parametrize("solve", ["single", "rolling", "stochastic"])
+@pytest.mark.parametrize("solve", [
+    "single", *(pytest.param(s, marks=pytest.mark.nightly_heavy) for s in ("rolling", "stochastic"))])
 def test_constant_and_equivalent_map_efficiency_give_the_same_envelope(tmp_path_factory, solve: str) -> None:
     """Case 10 with HP's efficiency 2 given as a constant and as a time map of 2s: the same LP, so the same
     envelope tables (both nodes, every band and row), in a single solve, a rolling solve (3-step horizon, 2-step
@@ -431,7 +419,7 @@ def test_constant_and_equivalent_map_efficiency_give_the_same_envelope(tmp_path_
         ents, vals = _case10()
         if solve == "rolling":
             vals = vals + _rolling(3, 2)
-    const = [v for v in vals if v[2] != "efficiency"] + [["unit", "HP", "efficiency", _float(2.0)]]
+    const = [v for v in vals if v[2] != "efficiency"] + [["unit", "HP", "efficiency", b64(2.0)]]
     tmap = [v for v in vals if v[2] != "efficiency"] + [["unit", "HP", "efficiency", _series([2.0] * 4)]]
     suffix = "" if solve == "single" else f"_{solve}"
     steps, _, _ = _solve(tmp_path_factory, f"re_eff_const{suffix}", ents, const)
@@ -477,20 +465,20 @@ def _case4b() -> tuple[list, list]:
         [b, _map("analysis_time", [["t0003", _map("realized", [[yes_no, 1.0]])]])]
         for b, yes_no in (("real", "yes"), ("hi", "no"), ("lo", "no"))])]]}
     # PV capacity 50 MW: potential trunk 0, 10; hi (= real) 20, 10; lo 0, 0.  Demand trunk 50, 60; hi 80, 90; lo 40, 50.
-    vals = [["node", "n", "node_type", _str("balance")],
+    vals = [["node", "n", "node_type", b64("balance")],
             ["node", "n", "inflow", _stochastic({"real": {"t0001": [-50, -60, -80, -90], "t0003": [-80, -90]},
                                                  "hi": {"t0003": [-80, -90]}, "lo": {"t0003": [-40, -50]}})],
             ["profile", "pp", "profile", _stochastic({"real": {"t0001": [0.0, 0.2, 0.4, 0.2], "t0003": [0.4, 0.2]},
                                                       "hi": {"t0003": [0.4, 0.2]}, "lo": {"t0003": [0.0, 0.0]}})],
-            ["unit__node__profile", ["PV", "n", "pp"], "profile_method", _str("upper_limit")],
-            ["unit", "PV", "existing", _float(50.0)], ["unit", "PV", "conversion_method", _str("none")],
-            ["unit", "G1", "existing", _float(100.0)], ["unit", "G1", "conversion_method", _str("none")],
-            ["unit__outputNode", ["G1", "n"], "other_operational_cost", _float(50.0)],
-            ["unit__outputNode", ["G1", "n"], "ramp_method", _str("ramp_limit")],
-            ["unit__outputNode", ["G1", "n"], "ramp_speed_up", _float(0.005)],
-            ["unit__outputNode", ["G1", "n"], "ramp_speed_down", _float(0.005)],
-            ["group", "stoch", "include_stochastics", _str("yes")],
-            ["timeset", "trunk", "timeline", _str("y2020")], ["timeset", "fan", "timeline", _str("y2020")],
+            ["unit__node__profile", ["PV", "n", "pp"], "profile_method", b64("upper_limit")],
+            ["unit", "PV", "existing", b64(50.0)], ["unit", "PV", "conversion_method", b64("none")],
+            ["unit", "G1", "existing", b64(100.0)], ["unit", "G1", "conversion_method", b64("none")],
+            ["unit__outputNode", ["G1", "n"], "other_operational_cost", b64(50.0)],
+            ["unit__outputNode", ["G1", "n"], "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", ["G1", "n"], "ramp_speed_up", b64(0.005)],
+            ["unit__outputNode", ["G1", "n"], "ramp_speed_down", b64(0.005)],
+            ["group", "stoch", "include_stochastics", b64("yes")],
+            ["timeset", "trunk", "timeline", b64("y2020")], ["timeset", "fan", "timeline", b64("y2020")],
             ["timeset", "trunk", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
             ["timeset", "fan", "timeset_duration", b64({"index_type": "str", "data": [["t0003", 2.0]]}, "map")],
             ["solve", SOLVE, "period_timeset",
@@ -499,7 +487,7 @@ def _case4b() -> tuple[list, list]:
              b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
             ["solve", SOLVE, "stochastic_branches", b64(branches, "map")],
             # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
-            ["solve", SOLVE, "dispatch_realization_method", _str("within_solve")]]
+            ["solve", SOLVE, "dispatch_realization_method", b64("within_solve")]]
     return ents, vals
 
 
@@ -612,13 +600,13 @@ _SWEEP_CASES = {"re_case7": (_case7, 4), "re_case8a": (_case8a, 4), "re_case8b":
 #: ``scenario -> (alternative chain, override values)``; the battery's self-discharge is set to 0 (§2.10 leaves a
 #: storage node with self-discharge out); ``network_lossless`` is ``network_coal_wind_reserve`` with its three
 #: internal connections at efficiency 1, so its multi-node dispatch group is checked too.
-_LOSSLESS_NETWORK = [["connection", c, "efficiency", _float(1.0)] for c in ("east_north", "west_east", "west_north")]
+_LOSSLESS_NETWORK = [["connection", c, "efficiency", b64(1.0)] for c in ("east_north", "west_east", "west_north")]
 _SWEEP_SCENARIOS = {
     "coal_ramp_limit": (["init", "west", "coal", "coal_ramp"], []),
     "coal_min_load_wind": (["init", "west", "coal", "coal_min_load", "wind"], []),
     "network_coal_wind_reserve": (["init", "west", "coal", "wind", "network", "reserve"], []),
     "network_lossless": (["init", "west", "coal", "wind", "network", "reserve"], _LOSSLESS_NETWORK),
-    "wind_battery": (["init", "west", "wind", "battery"], [["storage", "battery", "self_discharge_loss", _float(0.0)]]),
+    "wind_battery": (["init", "west", "wind", "battery"], [["storage", "battery", "self_discharge_loss", b64(0.0)]]),
     "coal_chp": (["init", "west", "coal_chp", "heat"], []),
 }
 
@@ -635,7 +623,13 @@ def test_line_within_envelope_engine_cases(tmp_path_factory, alt: str) -> None:
     assert not bad, bad
 
 
-@pytest.mark.parametrize("scenario", sorted(_SWEEP_SCENARIOS))
+#: At night only.  The engine cases above and the other scenarios run on a pull request; ``wind_battery`` is the only
+#: test with a storage that limits its ramp.
+_NIGHTLY_SWEEP = {"coal_chp", "coal_min_load_wind"}
+
+
+@pytest.mark.parametrize("scenario", [
+    pytest.param(s, marks=pytest.mark.nightly_heavy) if s in _NIGHTLY_SWEEP else s for s in sorted(_SWEEP_SCENARIOS)])
 def test_line_within_envelope_existing_fixtures(tmp_path_factory, scenario: str) -> None:
     """Spec §2.10 on existing ``tests.json`` scenarios (ramp limits, online units with min load and wind, a network
     with reserves, a battery, a CHP), the 48-hour dispatch of each; the network's group is left out where its

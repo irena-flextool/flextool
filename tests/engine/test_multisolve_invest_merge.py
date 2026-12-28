@@ -32,6 +32,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
+
 SCENARIO = "two_solves_invest_ahead"
 S1 = "stoch_2p_mid"
 S2 = "s2_dispatch_p2040"
@@ -84,17 +86,12 @@ def _run_chain_and_write_outputs(tmp_path, monkeypatch, *, no_p2040_invest: bool
     from flextool.engine import run_chain_from_db
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
-    from flextool.update_flextool.db_migration import migrate_database
-    from db_utils import json_to_db
 
     repo = Path(__file__).resolve().parents[2]
-    db_url = json_to_db(repo / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json",
-                        tmp_path / "db.sqlite")
-    migrate_database(db_url)
+    db_url = new_db(tmp_path / "db.sqlite", repo / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json")
     _add_two_solve_scenario(db_url, no_p2040_invest=no_p2040_invest)
     scenario = SCENARIO_NO_P2040_INVEST if no_p2040_invest else SCENARIO
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     wf = tmp_path / "w"
     steps = run_chain_from_db(db_url, scenario, work_folder=wf, csv_dump=True, keep_solutions=True)

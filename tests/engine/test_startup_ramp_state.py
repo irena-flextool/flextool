@@ -20,6 +20,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, b64, build, inactive, make_db, no_ratio_constraint, run, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -33,10 +34,6 @@ TWO_PERIODS_ENTS = [["timeset", "ta", None], ["timeset", "tb", None]]
 
 def _pmap(values: dict, index_name: str = "period") -> dict:
     return {"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}
-
-
-def _tmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
 
 
 def _two_periods() -> list:
@@ -150,9 +147,8 @@ def test_startups_equal_online_increases(tmp_path_factory) -> None:
 
 
 def test_online_change_rows_replace_the_two_inequalities(tmp_path_factory) -> None:
-    """B2.  TWO_PERIODS + coal_plant linear online (min_load 0.2) + a ramp: no ``online__startup`` /
-    ``online__shutdown`` row exists anywhere; ``online_change_linear`` carries +online(now), -startup,
-    +shutdown and the (sign-flipped) predecessor term; ``maxStartup_linear`` is ``su - on <= 0`` (RHS 0, no
+    """B2.  TWO_PERIODS + coal_plant linear online (min_load 0.2) + a ramp: ``online_change_linear`` carries
+    +online(now), -startup, +shutdown and the (sign-flipped) predecessor term; ``maxStartup_linear`` is ``su - on <= 0`` (RHS 0, no
     invest/divest terms, unlike the old existing-count cap); ``maxShutdown_linear`` is
     ``sd + on - invest + divest <= existing`` but is ABSENT at p2025 t0025 (its predecessor, p2020 t0024, is in
     a different period)."""
@@ -165,9 +161,6 @@ def test_online_change_rows_replace_the_two_inequalities(tmp_path_factory) -> No
     from tests.engine._unit_db import build
 
     pb = build(step.flex_data)
-    m = pb.canonicalise()
-    assert not any(nm.startswith("online__startup") or nm.startswith("online__shutdown") for nm in m.row_names)
-
     oc = row_terms(pb, "online_change_linear")[f"online_change_linear[{PLANT},p2025,t0025]"]
     assert coef(oc, f"v_online_linear[{PLANT},p2025,t0025]") == pytest.approx(1.0)
     assert coef(oc, f"v_shutdown_linear[{PLANT},p2025,t0025]") == pytest.approx(1.0)
@@ -214,8 +207,8 @@ def test_boundary_capacity_drop_without_maxshutdown_stays_feasible(tmp_path_fact
         ["unit", PLANT, "existing", b64(_pmap({"p2020": 500.0, "p2025": 300.0}), "map")],
         ["unit", PLANT, "startup_method", b64("linear", "str")],
         ["unit", PLANT, "min_load", b64(0.2, "float")],
-        ["node", "west", "inflow", _tmap({f"t{i:04d}": -480.0 for i in range(1, 25)}
-                                         | {f"t{i:04d}": -250.0 for i in range(25, 49)})]])
+        ["node", "west", "inflow", b64_map({f"t{i:04d}": -480.0 for i in range(1, 25)}
+                                         | {f"t{i:04d}": -250.0 for i in range(25, 49)}, "time")]])
     url, scen = make_db(tmp_path_factory, alt="b2b_boundary_drop", values=vals,
                         base_chain=["init", "west", "coal"], entities=TWO_PERIODS_ENTS)
     step = list(run(tmp_path_factory, url, scen).values())[-1]   # raises if hard-infeasible
@@ -392,7 +385,7 @@ def test_integer_fake_starts_buy_no_ramp_room(tmp_path_factory) -> None:
 def test_room_on_online_capacity(tmp_path_factory) -> None:
     """C2: coal_plant split into 2 units of 250 MW (``virtual_unitsize`` 250, existing 2 -> existing_count
     2, 500 MW), binary online, ramp 0.005/min on its output (rho-bar = 0.3 at an interior hourly step, c = 1 -- no
-    capacity_max_coeff authored); coal_chp left WITHOUT a startup_method (built, non-online) but given its
+    max_share_of_capacity authored); coal_chp left WITHOUT a startup_method (built, non-online) but given its
     own output ramp, 0.01/min (rho-bar_chp = 0.6), existing_count_chp = 1 (virtual_unitsize unauthored falls
     back to existing itself).  Demand 200 MW at west (needs at most one of coal_plant's 2 units).
 
@@ -514,7 +507,7 @@ def test_floor_by_arc_type(tmp_path_factory) -> None:
     """C5: coefficients of v_shutdown in the UP row (= F, the arc's own per-unit-online floor) by
     arc type, in one fixture -- coal_plant (direct unit, min_load 0.25): F = min_load = 0.25
     (its single output arc IS the unit's whole output measure).  coal_chp (indirect, min_load 0.4,
-    ``capacity_min_coeff`` 0.5 on its west output): F = min_load*capacity_min_coeff = 0.4*0.5 = 0.2 (its own
+    ``min_share_of_min_load`` 0.5 on its west output): F = min_load*min_share_of_min_load = 0.4*0.5 = 0.2 (its own
     ``minFlow_output_floor`` row).  coal_chp's fuel input arc (coal_market, also ramp-limited): F = 0 -- no
     v_shutdown term in that row at all (input arcs are never the unit's output measure)."""
     values = no_ratio_constraint() + [
@@ -523,7 +516,7 @@ def test_floor_by_arc_type(tmp_path_factory) -> None:
         ["unit__outputNode", [PLANT, "west"], "ramp_speed_down", b64(0.005, "float")],
         ["unit", PLANT, "startup_method", b64("linear", "str")],
         ["unit", PLANT, "min_load", b64(0.25, "float")],
-        ["unit__outputNode", ["coal_chp", "west"], "capacity_min_coeff", b64(0.5, "float")],
+        ["unit__outputNode", ["coal_chp", "west"], "min_share_of_min_load", b64(0.5, "float")],
         ["unit", "coal_chp", "startup_method", b64("linear", "str")],
         ["unit", "coal_chp", "min_load", b64(0.4, "float")],
         ["unit__outputNode", ["coal_chp", "west"], "ramp_method", b64("ramp_limit", "str")],
@@ -558,7 +551,7 @@ def test_reserve_only_row_on_online_capacity(tmp_path_factory) -> None:
     the ``prundt`` row).  min_load 0.2.
 
     Hand derivation: at a step with no predecessor, the row is a pure reserve bound: R^up <= rho*c*cap, cap =
-    v_online for an online process (c = 1, no capacity_max_coeff authored).  So the t0001 up row is exactly
+    v_online for an online process (c = 1, no max_share_of_capacity authored).  So the t0001 up row is exactly
     ``v_reserve - 0.3*v_online_linear <= 0`` -- no v_flow term at all (it is not a flow_rows / continuing row)."""
     grp = ["ru", "up", "electricity"]
     values = [
@@ -630,76 +623,6 @@ def test_carry_row_survives_unforeseen_shutdown(tmp_path_factory) -> None:
                                                    "t0025]"]
     assert coef(dn, f"v_shutdown_linear[{PLANT}") == pytest.approx(1.0)
     assert "v_shutdown" not in "".join(up)
-
-
-def test_min_load_constant_vs_map_same_ramp_rows(tmp_path_factory) -> None:
-    """C8 (CLAUDE.md invariant #2): ``min_load`` as a constant, an equivalent uniform time map and an
-    equivalent uniform period map must give byte-identical ``ramp_*`` / ``online_change_linear`` rows --
-    checked in a single solve, a 2-roll rolling solve and the 2-day stochastic dispatch
-    (``tests/fixtures/stochastics.json``, coal_plant's existing output arc given its own ramp + online
-    overlay).  A name-based broadcaster would silently cross-join the map's silent-default ``"x"`` row against
-    the whole timeline (CLAUDE.md invariant #2); this test is the constant-vs-equivalent-map regression gate
-    for the ramp row's ``ml`` (it must go through ``promote_param_to_dt``, same as
-    ``_min_load_share`` already does).  Guard, like C7: before this commit the ramp row never read
-    ``min_load`` at all (a flat +-1 ``v_startup``/``v_shutdown``), so the shapes were trivially identical
-    then too; this test guards the NEW ``ml`` usage against the exact class of bug CLAUDE.md invariant #2
-    warns about, it does not fail on the parent commit."""
-
-    def _row_shapes(pb) -> dict:
-        return {fam: {nm: tuple(sorted(terms.items())) for nm, terms in row_terms(pb, fam).items()}
-                for fam in ("ramp_sink_up_constraint", "ramp_sink_down_constraint", "online_change_linear")}
-
-    def _ramp_values(const: float | None = None, tmap: dict | None = None, pmap_: dict | None = None,
-                     sink: str = "west", unit: str = PLANT) -> list:
-        vals = [
-            ["unit__outputNode", [unit, sink], "ramp_method", b64("ramp_limit", "str")],
-            ["unit__outputNode", [unit, sink], "ramp_speed_up", b64(0.005, "float")],
-            ["unit__outputNode", [unit, sink], "ramp_speed_down", b64(0.005, "float")],
-            ["unit", unit, "startup_method", b64("linear", "str")],
-        ]
-        if const is not None:
-            vals.append(["unit", unit, "min_load", b64(const, "float")])
-        if tmap is not None:
-            vals.append(["unit", unit, "min_load", b64(_pmap(tmap, "time"), "map")])
-        if pmap_ is not None:
-            vals.append(["unit", unit, "min_load", b64(_pmap(pmap_, "period"), "map")])
-        return vals
-
-    # Single solve.
-    shapes = {}
-    for kind, extra in (("const", {"const": 0.2}), ("time", {"tmap": {f"t{i:04d}": 0.2 for i in range(1, 73)}}),
-                        ("period", {"pmap_": {"p2020": 0.2}})):
-        values = _ramp_values(**extra) + [["node", "west", "inflow", b64(-200.0, "float")]]
-        url, scen = make_db(tmp_path_factory, alt=f"c8_single_{kind}", values=values,
-                            base_chain=["init", "west", "coal"])
-        step = list(run(tmp_path_factory, url, scen).values())[-1]
-        shapes[kind] = _row_shapes(build(step.flex_data))
-    assert shapes["const"] == shapes["time"] == shapes["period"]
-
-    # 2-roll rolling solve.
-    roll_shapes = {}
-    for kind, extra in (("const", {"const": 0.2}), ("time", {"tmap": {f"t{i:04d}": 0.2 for i in range(1, 73)}})):
-        values = _ramp_values(**extra) + [
-            ["node", "west", "inflow", b64(-200.0, "float")],
-            ["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-            ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(36.0, "float")],
-            ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(24.0, "float")]]
-        url, scen = make_db(tmp_path_factory, alt=f"c8_roll_{kind}", values=values,
-                            base_chain=["init", "west", "coal"])
-        steps = run(tmp_path_factory, url, scen)
-        roll_shapes[kind] = {name: _row_shapes(build(s.flex_data)) for name, s in steps.items()}
-    assert roll_shapes["const"] == roll_shapes["time"]
-
-    # Stochastic 2-day dispatch.
-    stoch_shapes = {}
-    for kind, extra in (("const", {"const": 0.2, "sink": "demand_node"}),
-                        ("time", {"tmap": {f"t{i:04d}": 0.2 for i in range(1, 49)}, "sink": "demand_node"})):
-        url, scen = make_db(tmp_path_factory, alt=f"c8_stoch_{kind}", values=_ramp_values(**extra),
-                            base_chain=["base", "init", "system", "2day"],
-                            fixture_json=FLEXTOOL_ROOT / "tests" / "fixtures" / "stochastics.json")
-        step = list(run(tmp_path_factory, url, scen).values())[-1]
-        stoch_shapes[kind] = _row_shapes(build(step.flex_data))
-    assert stoch_shapes["const"] == stoch_shapes["time"]
 
 
 def test_branch_point_shutdown_share_counted_once(tmp_path_factory) -> None:

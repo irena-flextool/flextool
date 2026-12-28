@@ -67,14 +67,13 @@ SECOND_SOLVE = "y2025_5week"
 OVERRIDE_SCALE = 1_000.0
 
 
-def _read_prev_inv(step) -> dict[tuple[str, str], float]:
+def _read_prev_inv(prov) -> dict[tuple[str, str], float]:
     """Read ``solve_data/p_entity_previously_invested_capacity`` from
-    the OrchestrationStep's Provider into a ``(entity, period) → value``
+    a step's Provider into a ``(entity, period) → value``
     dict for easy comparison.
     """
-    prov = step.flex_data_provider
     assert prov is not None, (
-        "step.flex_data_provider missing — keep_solutions=True is required "
+        "the step's provider is missing — keep_solutions=True is required "
         "for the assertion path; without it earlier steps are slimmed."
     )
     # No K constant for this key; use the literal.
@@ -93,36 +92,44 @@ def _read_prev_inv(step) -> dict[tuple[str, str], float]:
     return out
 
 
-def test_external_override_shadows_handoff_realized_cohort(
-    tmp_path, scenario_workdir
-) -> None:
-    work = scenario_workdir(SCENARIO_NAME)
-    db_path = work / "tests.sqlite"
+@pytest.fixture(scope="module")
+def baseline(scenario_run) -> dict:
+    """``{solve: its inputs}`` of the scenario without an override."""
+    steps = {step.solve_name: step for step in scenario_run(SCENARIO_NAME).steps}
+    assert list(steps) == ["y2020_5week", "y2025_5week", "y2030_5week", "y2035_5week"]
+    return steps
 
-    # ── Run 1: baseline (no override) ───────────────────────────────────
-    baseline_work = tmp_path / "baseline"
-    baseline_work.mkdir()
-    baseline = run_chain_from_db(
-        db_path,
-        scenario_name=SCENARIO_NAME,
-        work_folder=baseline_work,
-        keep_solutions=True,
-    )
-    chain_order = list(baseline)
-    assert chain_order == [
-        "y2020_5week", "y2025_5week", "y2030_5week", "y2035_5week",
-    ], f"chain order changed unexpectedly: {chain_order}"
 
-    # Solve 1's natural realized_cohort carrier — the override base.
-    solve1_natural = baseline["y2020_5week"].handoff.realized_cohort
-    assert solve1_natural is not None and solve1_natural.height > 0, (
+@pytest.fixture(scope="module")
+def overridden(baseline, scenario_workdir, tmp_path_factory) -> tuple:
+    """``(steps, calls of the override, work folder)`` of the scenario with ``FLEXTOOL_AUDIT_SOURCES=1`` and an override that
+    returns, from the second sub-solve on, the first solve's ``realized_cohort`` with its sizes times OVERRIDE_SCALE."""
+    # Solve 1's natural realized_cohort carrier, as solve 2 got it — the override base.
+    natural = baseline[SECOND_SOLVE].prior_handoff.realized_cohort
+    assert natural is not None and natural.height > 0, (
         "fixture invariant: y2020_5week handoff.realized_cohort should be "
         "populated; the override test depends on a non-empty prior carrier."
     )
+    scaled = natural.with_columns((pl.col("size") * OVERRIDE_SCALE).alias("size"))
+    invocations: list[int] = []
 
+    def _override() -> dict[str, pl.DataFrame]:
+        invocations.append(len(invocations))
+        # First sub-solve has no prior carrier; skip the override.
+        return {} if len(invocations) == 1 else {K.HANDOFF_REALIZED_COHORT: scaled}
+
+    work = tmp_path_factory.mktemp("override")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("FLEXTOOL_AUDIT_SOURCES", "1")
+        steps = run_chain_from_db(scenario_workdir(SCENARIO_NAME) / "tests.sqlite", scenario_name=SCENARIO_NAME,
+                                  work_folder=work, keep_solutions=True, override_provider=_override)
+    return steps, invocations, work
+
+
+def test_external_override_shadows_handoff_realized_cohort(baseline, overridden) -> None:
     # Baseline solve-2 ``p_entity_previously_invested_capacity`` — the
     # expected DENOMINATOR for the override-effect comparison.
-    baseline_prev_inv = _read_prev_inv(baseline[SECOND_SOLVE])
+    baseline_prev_inv = _read_prev_inv(baseline[SECOND_SOLVE].provider)
     # At least one (entity, p2025) row should be non-zero (battery /
     # wind_plant were realised in solve 1).  Without this the override
     # comparison is vacuous.
@@ -135,33 +142,7 @@ def test_external_override_shadows_handoff_realized_cohort(
         f"realised in solve 1); got all-zeros."
     )
 
-    # ── Override frame: scale realized_cohort sizes by OVERRIDE_SCALE ──
-    scaled = solve1_natural.with_columns(
-        (pl.col("size") * OVERRIDE_SCALE).alias("size")
-    )
-
-    # ── Override provider — captures invocations + returns the scaled
-    # frame on iterations after the first.
-    invocations: list[int] = []
-
-    def _override() -> dict[str, pl.DataFrame]:
-        call_idx = len(invocations)
-        invocations.append(call_idx)
-        if call_idx == 0:
-            # First sub-solve has no prior carrier; skip the override.
-            return {}
-        return {K.HANDOFF_REALIZED_COHORT: scaled}
-
-    # ── Run 2: with override ────────────────────────────────────────────
-    override_work = tmp_path / "override"
-    override_work.mkdir()
-    overridden = run_chain_from_db(
-        db_path,
-        scenario_name=SCENARIO_NAME,
-        work_folder=override_work,
-        keep_solutions=True,
-        override_provider=_override,
-    )
+    steps, invocations, _work = overridden
 
     # ── Assertion 1: override callable was invoked per sub-solve ───────
     assert len(invocations) == 4, (
@@ -171,7 +152,7 @@ def test_external_override_shadows_handoff_realized_cohort(
     )
 
     # ── Assertion 2: chain still completes optimally ───────────────────
-    for solve_name, step in overridden.items():
+    for solve_name, step in steps.items():
         assert step.optimal, (
             f"{solve_name}: solve did not return optimal status — the override "
             f"inflated prior-invested capacity but should not have broken "
@@ -185,7 +166,7 @@ def test_external_override_shadows_handoff_realized_cohort(
     # override-aware lookup.  Inflating the override by OVERRIDE_SCALE
     # should produce a proportionally inflated capacity row for the
     # entities the override touched.
-    overridden_prev_inv = _read_prev_inv(overridden[SECOND_SOLVE])
+    overridden_prev_inv = _read_prev_inv(steps[SECOND_SOLVE].flex_data_provider)
 
     for (entity, period), baseline_v in baseline_nonzero:
         override_v = overridden_prev_inv.get((entity, period), 0.0)
@@ -202,73 +183,21 @@ def test_external_override_shadows_handoff_realized_cohort(
         )
 
 
-def test_audit_sources_dump_records_external_override(
-    tmp_path, monkeypatch, scenario_workdir
-) -> None:
+def test_audit_sources_dump_records_external_override(overridden, scenario_workdir) -> None:
     """When ``FLEXTOOL_AUDIT_SOURCES=1`` is set, the
     orchestrator dumps every source-tagged Provider key to
-    ``<work_folder>/audit_sources.log``.
+    ``<work_folder>/audit_sources.log``:
 
-    Strategy
-    --------
-
-    Set the env var via monkeypatch, attach an override_provider that
-    returns one whitelisted handoff override after the first sub-solve,
-    and run the cascade.  Then read the audit log and assert:
-
-    * The log file exists in the work folder.
+    * The log file exists in the work folder (and not in that of the run without the variable).
     * It contains at least one row tagged ``external_override``.
     * The tagged key is the override slot for
       ``K.HANDOFF_REALIZED_COHORT`` (``K.OVERRIDE_REALIZED_COHORT``).
     * The ``solve_name`` column matches one of the post-first sub-solves
       (the first iteration has no prior carrier and the override
       provider returned ``{}``).
-
-    ``monkeypatch.setenv`` reverts the env var automatically after the
-    test so concurrent tests in the same session aren't affected.
     """
-    work = scenario_workdir(SCENARIO_NAME)
-    db_path = work / "tests.sqlite"
-
-    monkeypatch.setenv("FLEXTOOL_AUDIT_SOURCES", "1")
-
-    # Run 1 just to capture a real realized_cohort frame to override
-    # with (mirrors the strategy of the shadow test above).  Keep this
-    # small — we don't need to assert anything on the baseline cascade
-    # here.
-    baseline_work = tmp_path / "baseline"
-    baseline_work.mkdir()
-    baseline = run_chain_from_db(
-        db_path,
-        scenario_name=SCENARIO_NAME,
-        work_folder=baseline_work,
-        keep_solutions=True,
-    )
-    solve1_natural = baseline["y2020_5week"].handoff.realized_cohort
-    assert solve1_natural is not None and solve1_natural.height > 0
-
-    scaled = solve1_natural.with_columns(
-        (pl.col("size") * OVERRIDE_SCALE).alias("size")
-    )
-
-    invocations: list[int] = []
-
-    def _override() -> dict[str, pl.DataFrame]:
-        call_idx = len(invocations)
-        invocations.append(call_idx)
-        if call_idx == 0:
-            return {}
-        return {K.HANDOFF_REALIZED_COHORT: scaled}
-
-    audit_work = tmp_path / "audit"
-    audit_work.mkdir()
-    run_chain_from_db(
-        db_path,
-        scenario_name=SCENARIO_NAME,
-        work_folder=audit_work,
-        keep_solutions=True,
-        override_provider=_override,
-    )
+    audit_work = overridden[2]
+    assert not (scenario_workdir(SCENARIO_NAME) / "audit_sources.log").exists()
 
     # ── Audit log assertions ───────────────────────────────────────
     audit_log = audit_work / "audit_sources.log"

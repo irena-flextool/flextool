@@ -28,9 +28,10 @@ import logging
 import polars as pl
 import pytest
 
+from flextool.lean_parquet import read_lean_parquet_wide
 from tests.engine._unit_db import TIMESTEPS, assert_outputs_equal, b64, make_db, time_map, utf8
 
-pytestmark = pytest.mark.solver
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
 DISPATCH = "y2020_2day_dispatch"
 TWIN = "y2020_2day_twin"
@@ -56,7 +57,7 @@ def _single_p2020(solve: str) -> list:
 
 
 def _co2_cap(caps: dict[str, float]) -> list:
-    return [["group", "co2_limit", "co2_max_period",
+    return [["group", "co2_limit", "co2_max_annual",
              b64({"index_type": "str", "index_name": "period", "data": [[d, v] for d, v in caps.items()]}, "map")]]
 
 
@@ -109,94 +110,109 @@ def _layer2_active(plans: list) -> bool:
 
 
 def test_rolling_layer2_warm_equals_cold(tmp_path_factory, layer2_plans) -> None:
-    """Rolling 30 h / 6 h over p2020 + p2025 with a 1e12 / 0.5e12 CO2 cap: Layer 2 scales the energy
-    family.  Before: rolls 1-3 and 9-11 were reused and their demand RHS lost the row factor."""
+    """Rolls of 24 h, two in p2020 and the first of p2025 (rolling_duration 72 h), with a 1e12 / 0.5e12 CO2 cap: Layer 2
+    scales the energy family.  Before: a roll with the shape of the one before was reused and its demand RHS lost the row
+    factor; here roll 1 has the shape of roll 0, and roll 2 is the first of another period with another cap."""
     values = (_co2_cap({"p2020": 1e12, "p2025": 0.5e12})
               + [["solve", DISPATCH, "period_timeset",
                   b64({"index_type": "str", "index_name": "period",
                        "data": [["p2020", "2day"], ["p2025", "2day"]]}, "map")],
                  ["solve", DISPATCH, "realized_periods",
-                  b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")]]
-              + _rolling(30.0, 6.0))
+                  b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
+                 ["solve", DISPATCH, "rolling_duration", b64(72.0, "float")]]
+              + _rolling(24.0, 24.0))
     url, scen = make_db(tmp_path_factory, alt="reuse_l2roll", values=values,
                         base_chain=["init", "west", "coal", "co2_limit"])
     runs = _warm_and_cold(tmp_path_factory, url, scen, "reuse_l2roll")
     assert _layer2_active(layer2_plans), (
         "Layer 2 did not scale the LP: the fixture no longer tests the Layer-2 RHS scaling")
     hot = runs[True][0]
-    assert list(hot) == [_roll(i) for i in range(16)]
+    windows = [utf8(st.flex_data.dt) for st in hot.values()]
+    assert [(name, w["d"].unique().to_list(), w.height) for name, w in zip(hot, windows)] == [
+        (_roll(0), ["p2020"], 24), (_roll(1), ["p2020"], 24), (_roll(2), ["p2025"], 24)]
     _assert_rolls_equal(runs)
     assert not any(st.warm_used for st in hot.values()), "a roll reused an LP built for another window"
 
 
-def test_rolling_outputs_and_storage_carry_match_cold(tmp_path_factory) -> None:
-    """Battery, rolling 6 h / 6 h.  Before: rolls 3 and 6 were reused, their outputs were zeros and
-    the next roll started without the stored energy (roll 4 objective off by 8.7e4)."""
-    url, scen = make_db(tmp_path_factory, alt="reuse_battery", values=_rolling(6.0, 6.0),
-                        base_chain=["init", "west", "coal", "battery"])
+def _assert_carry_equal(hot: dict, cold: dict, field: str, tol: float) -> list[float]:
+    """The FlexData *field* that each roll takes from the one before is the same, warm and cold; its values."""
+    carried = []
+    for name in cold:
+        h, c = getattr(hot[name].flex_data, field), getattr(cold[name].flex_data, field)
+        assert (h is None) == (c is None), f"{name}: {field} warm {h} vs cold {c}"
+        if c is None:
+            continue
+        hf, cf = utf8(h.frame).sort(h.dims), utf8(c.frame).sort(c.dims)
+        assert hf.drop("value").equals(cf.drop("value")), name
+        assert hf["value"].to_list() == pytest.approx(cf["value"].to_list(), rel=1e-9, abs=tol), name
+        carried.append(cf["value"].to_list())
+    return carried
+
+
+def test_rolling_outputs_and_the_carry_of_storage_and_commitment_match_cold(tmp_path_factory) -> None:
+    """Battery and unit commitment, rolling 12 h / 6 h.  Before: rolls of the same shape were reused, their outputs were
+    zeros and the next roll started without the stored energy.
+
+    ``coal_plant`` (``startup_method`` linear, ``min_load`` 0.5) serves a demand that is 0 for 9 h and 400 MW for 9 h, so it
+    starts and stops across roll boundaries: the jumps end at the hours 6 (off), 12 (on), 18 (off), 24, 30 (on), 36, 42.
+    Each roll looks 6 h past its jump, where the demand is another one: the state at the end of the jump is carried, not
+    the one at the end of the roll.
+    The carried commitment (``p_roll_continue_online``, from the previous roll's ``v_online`` read by label) takes both an
+    off (0) and a partly-on value."""
+    demand = time_map({t: (0.0 if (i // 9) % 2 == 0 else -400.0) for i, t in enumerate(TIMESTEPS)}, -400.0)
+    url, scen = make_db(tmp_path_factory, alt="reuse_battery",
+                        values=_rolling(12.0, 6.0) + [["node", "west", "inflow", demand]],
+                        base_chain=["init", "west", "coal", "coal_min_load", "battery"])
     runs = _warm_and_cold(tmp_path_factory, url, scen, "reuse_battery")
     hot, cold = runs[True][0], runs[False][0]
     assert len(cold) == 8
-    carried = 0
-    for name in cold:
-        h, c = hot[name].flex_data.p_roll_continue_state, cold[name].flex_data.p_roll_continue_state
-        assert (h is None) == (c is None), f"{name}: carry-in warm {h} vs cold {c}"
-        if c is None:
-            continue
-        hf, cf = utf8(h.frame).sort(h.dims), utf8(c.frame).sort(c.dims)
-        assert hf.drop("value").equals(cf.drop("value")), name
-        assert hf["value"].to_list() == pytest.approx(cf["value"].to_list(), rel=1e-9, abs=1e-6), name
-        carried += 1
-    assert carried >= 6, "the fixture carries no storage state between rolls"
-    _assert_rolls_equal(runs)
-    assert not any(st.warm_used for st in hot.values())
-
-
-def test_rolling_online_carry_matches_cold(tmp_path_factory) -> None:
-    """Unit commitment, rolling 12 h / 6 h: ``coal_plant`` (``startup_method`` linear, ``min_load`` 0.5) serves a
-    demand that is 0 for 9 h and 400 MW for 9 h, so it starts and stops across roll boundaries.  The carried
-    commitment (``p_roll_continue_online``, from the previous roll's ``v_online`` read by label) and every roll's
-    objective and outputs equal cold; the carry takes both an off (0) and a partly-on value."""
-    demand = time_map({t: (0.0 if (i // 9) % 2 == 0 else -400.0) for i, t in enumerate(TIMESTEPS)}, -400.0)
-    url, scen = make_db(tmp_path_factory, alt="reuse_online",
-                        values=_rolling(12.0, 6.0) + [["node", "west", "inflow", demand]],
-                        base_chain=["init", "west", "coal", "coal_min_load"])
-    runs = _warm_and_cold(tmp_path_factory, url, scen, "reuse_online")
-    hot, cold = runs[True][0], runs[False][0]
-    assert len(cold) == 8
-    carried = []
-    for name in cold:
-        h, c = hot[name].flex_data.p_roll_continue_online, cold[name].flex_data.p_roll_continue_online
-        assert (h is None) == (c is None), f"{name}: online carry-in warm {h} vs cold {c}"
-        if c is None:
-            continue
-        hf, cf = utf8(h.frame).sort(h.dims), utf8(c.frame).sort(c.dims)
-        assert hf.drop("value").equals(cf.drop("value")), name
-        assert hf["value"].to_list() == pytest.approx(cf["value"].to_list(), rel=1e-9, abs=1e-9), name
-        carried.extend(cf["value"].to_list())
-    assert len(carried) >= 6, "the fixture carries no commitment between rolls"
-    assert min(carried) == pytest.approx(0.0, abs=1e-9) and max(carried) > 0.5, (
-        f"the carried commitment does not change between rolls: {carried}")
+    stored = _assert_carry_equal(hot, cold, "p_roll_continue_state", 1e-6)
+    assert len(stored) >= 6, "the fixture carries no storage state between rolls"
+    online = [value for values in _assert_carry_equal(hot, cold, "p_roll_continue_online", 1e-9) for value in values]
+    assert len(online) >= 6, "the fixture carries no commitment between rolls"
+    assert min(online) == pytest.approx(0.0, abs=1e-9) and max(online) > 0.5, (
+        f"the carried commitment does not change between rolls: {online}")
     _assert_rolls_equal(runs)
     assert not any(st.warm_used for st in hot.values())
 
 
 def test_rolling_variable_step_duration_warm_equals_cold(tmp_path_factory) -> None:
-    """Step durations alternate 1 h / 3 h, rolling 8 h / 1 h over the first 48 h (rolling_duration): equal-shape
+    """Step durations alternate 1 h / 3 h, rolling 8 h / 1 h over the first 12 h (rolling_duration): equal-shape
     rolls differ positionally in ``p_step_duration``.  Before: the warm run stopped (roll 1 infeasible)."""
     dur = [[f"t{i:04d}", (1.0, 3.0)[(i - 1) % 2]] for i in range(1, 8761)]
     values = [["timeline", "y2020", "timestep_duration", b64({"index_type": "str", "rank": 1, "data": dur}, "map")],
-              ["solve", DISPATCH, "rolling_duration", b64(48.0, "float")]]
+              ["solve", DISPATCH, "rolling_duration", b64(12.0, "float")]]
     url, scen = make_db(tmp_path_factory, alt="reuse_stepdur", values=values + _rolling(8.0, 1.0),
                         base_chain=["init", "west", "coal"])
     runs = _warm_and_cold(tmp_path_factory, url, scen, "reuse_stepdur")
     hot = runs[True][0]
-    assert len(hot) >= 20
+    # 12 h of steps that last 2 h on average: six rolls, one from each step; all but the last ones have four steps (8 h).
+    shapes = [st.flex_data.p_step_duration.frame.height for st in hot.values()]
+    assert len(shapes) == 6 and shapes[:3] == [4, 4, 4], shapes
     steps = {tuple(utf8(st.flex_data.p_step_duration.frame).sort("d", "t")["value"].to_list()[:2])
              for st in hot.values()}
     assert {(1.0, 3.0), (3.0, 1.0)} <= steps, f"step durations do not alternate between rolls: {steps}"
     _assert_rolls_equal(runs)
     assert not any(st.warm_used for st in hot.values())
+
+
+def test_rolls_that_differ_only_in_their_steps_report_their_own_hours(tmp_path_factory) -> None:
+    """A constant demand of 400 MW and nothing else that changes in time, 24 h in rolls of 6 h: every number of the
+    second and the third roll is the same, and only the names of the steps differ.  Each roll reports its own six hours,
+    the second t0007-t0012, the third t0013-t0018: 400 MW from the unit of 500 MW, 0.8 of its size."""
+    from flextool.engine import run_chain_from_db
+
+    url, scen = make_db(tmp_path_factory, alt="reuse_labels", base_chain=["init", "west", "coal"],
+                        values=_rolling(6.0, 6.0) + [["solve", DISPATCH, "rolling_duration", b64(24.0, "float")],
+                                                     ["node", "west", "inflow", b64(-400.0, "float")]])
+    folder = tmp_path_factory.mktemp("reuse_labels_w")
+    steps = run_chain_from_db(url, scen, warm=True, keep_solutions=True, work_folder=folder)
+    assert list(steps) == [_roll(i) for i in range(4)]
+    reported = {}
+    for i in range(4):
+        flows = read_lean_parquet_wide(folder / "output_raw" / f"v_flow__{_roll(i)}.parquet")
+        reported[i] = dict(zip(flows["time"], flows["('coal_plant', 'coal_market', 'west')"]))
+    assert reported == {i: pytest.approx({f"t{6 * i + k:04d}": 0.8 for k in range(1, 7)}) for i in range(4)}
 
 
 # ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ that the user-facing messages stay in FlexTool class vocabulary (node, group,
 connection, flow) and never leak model-instance-specific terms.
 
 The fail-safe recovery branches (LB monotonicity dip, LB-meets-UB sandwich) are
-exercised end-to-end by the convergence gates in ``test_benders_hand_master_loop`` /
+exercised end-to-end by the convergence gates in ``test_benders_flextool_master`` /
 ``test_benders_rp_loop`` (they must NOT trip on the well-conditioned
 fixtures); here we pin the contract the hard-failure paths expose to the user.
 """

@@ -34,12 +34,12 @@ were at the year-end annuity 1050, so each is 1000 / 1050 of it.
 """
 from __future__ import annotations
 
-import os
 
 import polars as pl
 import pytest
 
 from tests._support.load import load_scenario
+from tests.db_utils import new_db
 
 SOLVE = "stoch_2p_hedge"
 
@@ -54,25 +54,17 @@ EVPI = RP - WS    # = 15 000
 
 
 def _strict(scenario_run, name):
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        return scenario_run(name, db_fixture="stoch_two_period_hedge")
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    return scenario_run(name, db_fixture="stoch_two_period_hedge")
 
 
 @pytest.fixture(scope="module")
 def na_window_run(scenario_run):
-    return _strict(scenario_run, "hedge_na_window")
+    return scenario_run("hedge_na_window", db_fixture="stoch_two_period_hedge", results=True)
 
 
 @pytest.fixture(scope="module")
 def na_ws_run(scenario_run):
-    return scenario_run("hedge_ws", db_fixture="stoch_two_period_hedge")
+    return scenario_run("hedge_ws", db_fixture="stoch_two_period_hedge", results=True)
 
 
 @pytest.fixture(scope="module")
@@ -317,13 +309,9 @@ def _write_csv(tmp_path, monkeypatch, scenario: str):
     from flextool.engine import run_chain_from_db
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     repo = Path(__file__).resolve().parents[2]
-    db_url = json_to_db(repo / "tests" / "fixtures" / "stoch_two_period_hedge.json", tmp_path / "db.sqlite")
-    migrate_database(db_url)
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+    db_url = new_db(tmp_path / "db.sqlite", repo / "tests" / "fixtures" / "stoch_two_period_hedge.json")
     monkeypatch.chdir(tmp_path)
     wf = tmp_path / "w"
     steps = run_chain_from_db(db_url, scenario, work_folder=wf, csv_dump=True, keep_solutions=True)

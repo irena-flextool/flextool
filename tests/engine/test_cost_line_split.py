@@ -8,13 +8,12 @@ Per decision (row) of each solve, to 1e-12 relative:
 * Σ_lines ``edl_divest_lines`` [e, d] = −``ed_divest_salvage`` [e, d] (the cost of a MW of existing capacity
   retired in d);
 * Σ_lines ``cdl_divest_built_lines`` [e, c, d] = ``cd_divest_built_cost`` [e, c, d];
-* Σ_lines ``cdl_extend_lines`` [e, c, d] = ``cd_extend_cost`` [e, c, d];
-* Σ_lines ``edl_existing_credit_lines`` [e, d] = −``ed_existing_salvage_credit`` [e, d] and, in one solve,
-  Σ_lines ``edl_existing_replacement_lines`` [e, d] = ``ed_existing_replacement`` [e, d] (the objective constant's
-  term).
+* Σ_lines ``cdl_extend_lines`` [e, c, d] = ``cd_extend_cost`` [e, c, d].
 
-Cases: reinvest_choice with a salvage value (single solve and chain), reinvest_automatic (chains of plants, the
-existing capacity's replacements), retirement of existing and of built capacity, a life extension, and a
+The lines of the constants of existing capacity, which are in no objective, have hand values: the salvage credits in
+``test_net_salvage_value``, the replacements in ``test_existing_replacement``.
+
+Cases: reinvest_choice with a salvage value (single solve and chain), reinvest_automatic (chains of plants), retirement of existing and of built capacity, a life extension, and a
 stochastic fan.  The lines exist wherever their terms do.
 """
 from __future__ import annotations
@@ -27,12 +26,6 @@ from tests.engine.test_chain_costs import _no_battery_invest
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE, STOCH_CHAIN, STOCH_JSON
 
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
 
 
 def _plant(method: str, invest: str = "invest_retire_no_limit", **extra) -> list:
@@ -109,15 +102,6 @@ def test_the_lines_add_up_to_the_terms(tmp_path_factory, case) -> None:
             _assert_same(_summed(fd.cdl_extend_lines, ("e", "cohort", "d")),
                          _param(fd.cd_extend_cost, ("e", "cohort", "d")), f"{name} extend")
             seen.add("extend")
-        if fd.ed_existing_salvage_credit is not None:
-            _assert_same(_summed(fd.edl_existing_credit_lines, ("e", "d")),
-                         _param(fd.ed_existing_salvage_credit, ("e", "d"), -1.0), f"{name} credit")
-            seen.add("credit")
-        if fd.ed_existing_replacement is not None and len(_steps(tmp_path_factory, case)) == 1:
-            # One solve: the run is the solve, and the replacement lines are the objective constant's terms.
-            _assert_same(_summed(fd.edl_existing_replacement_lines, ("e", "d")),
-                         _param(fd.ed_existing_replacement, ("e", "d")), f"{name} replacement")
-            seen.add("replacement")
-    want = {"choice_single": {"invest", "divest", "built", "credit"}, "automatic_single": {"invest", "replacement", "divest", "built"},
+    want = {"choice_single": {"invest", "divest", "built"}, "automatic_single": {"invest", "divest", "built"},
             "extension": {"invest", "extend"}, "stochastic": {"invest", "built"}}
     assert want.get(case, {"invest"}) <= seen, (case, seen)

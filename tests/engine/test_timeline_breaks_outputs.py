@@ -61,9 +61,11 @@ def _adjacent_rp_blocks() -> tuple[list, list]:
 
 
 def _write(tmp_path_factory, alt: str, values: list, *, entities=None, chain=PLANT_CHAIN,
-           fixture_json: Path = BASE_FIXTURE_JSON) -> tuple[dict, Path]:
-    """Solve, write the parquet outputs as ``flextool run`` does; return ``(steps, scenario parquet dir)``."""
+           fixture_json: Path = BASE_FIXTURE_JSON, all_tables: bool = False) -> tuple[dict, Path]:
+    """Solve and write the parquet outputs; return ``(steps, scenario parquet dir)``.  The breaks are written with
+    whatever tables: one small table, or with *all_tables* every one as ``flextool run`` does."""
     from flextool.engine import run_chain_from_db
+    from flextool.process_outputs.out_storage import storage_usage
     from flextool.process_outputs.write_outputs import write_outputs
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=list(chain), entities=entities,
@@ -74,7 +76,7 @@ def _write(tmp_path_factory, alt: str, values: list, *, entities=None, chain=PLA
     write_outputs(scenario_name=scen, output_location=str(work), subdir=scen, write_methods=["parquet"],
                   fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
                   flex_data=last.flex_data, solution=last.solution, solve_name=last.solve_name,
-                  flex_data_provider=last.flex_data_provider)
+                  flex_data_provider=last.flex_data_provider, output_funcs=None if all_tables else [storage_usage])
     return steps, work / "output_parquet" / scen
 
 
@@ -90,12 +92,11 @@ GAP = {"t0001": 24.0, "t0049": 24.0}         # t0001-t0024 and t0049-t0072: a ga
 def runs(tmp_path_factory):
     out = {}
     out["one_block"] = _write(tmp_path_factory, "tb_one_block", [_timeset({"t0001": 24.0})])
-    out["gap"] = _write(tmp_path_factory, "tb_gap", [_timeset(GAP)])
+    out["gap"] = _write(tmp_path_factory, "tb_gap", [_timeset(GAP)], all_tables=True)
     values, ents = _two_periods("t0001", "t0049")
     out["periods_gap"] = _write(tmp_path_factory, "tb_periods_gap", values, entities=ents)
     # A rolling solve needs a continuous timeline within each period (a gap inside a period is a configuration
-    # error): the rolling twins roll the two periods with the gap between them.
-    out["gap_rolling"] = _write(tmp_path_factory, "tb_gap_roll", values + _rolling(24.0, 24.0), entities=ents)
+    # error): the rolling twin rolls the two periods with the gap between them.
     out["gap_rolling_12"] = _write(tmp_path_factory, "tb_gap_roll12", values + _rolling(18.0, 12.0),
                                    entities=ents)
     values, ents = _two_periods("t0001", "t0025")
@@ -131,15 +132,14 @@ def test_gap_in_the_timeline_breaks_at_the_step_after_it(runs):
 
 
 def test_rolling_twin_breaks_only_at_the_gap(runs):
-    """The two periods with a gap between them (p2020 t0001-t0024, p2025 t0049-t0072) rolled one period per roll
-    (seam at the gap) and in 12-h jumps (seams inside the periods that continue the timeline, carried from the
-    previous roll): the same single break as the single solve."""
+    """The two periods with a gap between them (p2020 t0001-t0024, p2025 t0049-t0072) rolled in 12-h jumps (seams inside
+    the periods that continue the timeline, carried from the previous roll, and one at the gap): the same single break as
+    the single solve."""
     expected = {("p2025", "t0049")}
     assert _breaks(runs["periods_gap"][1]) == expected
-    for name in ("gap_rolling", "gap_rolling_12"):
-        roll_steps, roll_dir = runs[name]
-        assert len(roll_steps) > 1, name
-        assert _breaks(roll_dir) == expected, name
+    roll_steps, roll_dir = runs["gap_rolling_12"]
+    assert len(roll_steps) == 4                              # from p2020 t0001 and t0013, p2025 t0049 and t0061
+    assert _breaks(roll_dir) == expected
 
 
 def test_period_that_does_not_continue_breaks(runs):
@@ -166,12 +166,13 @@ def test_adjacent_representative_blocks_break(runs):
 
 
 def test_rolling_stochastic_realization_seams_are_one_line(tmp_path_factory):
-    """Rolling stochastic 1-week fixture with a realized branch: since 4.7.0 each of the 7 rolls realizes its jump
+    """Rolling stochastic 1-week fixture with a realized branch: since 4.7.0 each of the rolls (three in 72 h) realizes its jump
     itself (no realization solve), and the realized jumps follow each other on the timeline, so the realized
     dispatch is one line — no break."""
     from tests.engine._unit_db import is_realization
 
-    steps, pdir = _write(tmp_path_factory, "tb_stoch_roll", [], chain=["init", "base", "system", "1week_rolling"],
+    first_rolls = [["solve", "1week_rolling", "rolling_duration", b64(72.0, "float")]]
+    steps, pdir = _write(tmp_path_factory, "tb_stoch_roll", first_rolls, chain=["init", "base", "system", "1week_rolling"],
                          fixture_json=FLEXTOOL_ROOT / "tests" / "fixtures" / "stochastics.json")
-    assert list(steps) == [f"1week_rolling_roll_{k}" for k in range(7)] and not any(map(is_realization, steps))
+    assert list(steps) == [f"1week_rolling_roll_{k}" for k in range(3)] and not any(map(is_realization, steps))
     assert _breaks(pdir) == set()

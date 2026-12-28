@@ -4,8 +4,8 @@ name: Dependency canary
 # install the NEWEST versions of everything with the upper caps lifted and run
 # the whole test suite (one job, ~2-3 h on the free runner).  Opens (or updates) one GitHub
 # issue titled "canary: dependency drift" when the tests fail or when a
-# capped package has a release past its cap (e.g. a new highspy minor or a new
-# polars major); closes that issue when a later run is clean.
+# capped package has a release past its cap (e.g. a new polar-high or highspy
+# minor, or a new polars major); closes that issue when a later run is clean.
 # Helper: .github/scripts/dependency_caps.py.  Policy: CONTRIBUTING.md
 # "Dependency caps and the canary".
 
@@ -28,6 +28,8 @@ concurrency:
 env:
   FLEXTOOL_THREADS: "1"
   POLARS_MAX_THREADS: "1"
+  # Every run of a model writes its result files, also where the test does not read them.
+  FLEXTOOL_TEST_RESULT_FILES: all
 
 jobs:
   canary:

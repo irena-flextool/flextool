@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._unit_db import RunCache, b64
 from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _obj, _round_trip
 from tests.model.test_round_trip_storage import _twin_parts as _rt_twin
@@ -19,12 +20,6 @@ from flextool.update_flextool.db_handle import open_database_mapping
 _RUNS = RunCache()
 # lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
 INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0, lifetime_method="reinvest_automatic")
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
 
 
 def _run(tmp_path_factory, base, part, name: str, extra: tuple[list, list] = ([], [])):
@@ -238,16 +233,17 @@ def test_w0319_names_why_the_reference_value_has_no_effect(params, why) -> None:
         assert got.detail("W-0319", "S") == why
 
 
-def test_w0319_takes_the_methods_from_the_defaults() -> None:
-    """A storage class default binding method that is cyclic drops the reference of a storage without its own."""
+def test_w0319_names_a_cyclic_binding_method() -> None:
+    """A binding method of the storage that is cyclic drops its reference."""
     from flextool.engine.input._storage_view import build_storage_view
     from tests._support.coded_warnings import capture_coded
 
-    values = {"unit_size_energy": {"S": 100.0}, **{k: {"S": v} for k, v in _USE.items()}}
+    values = {"unit_size_energy": {"S": 100.0}, **{k: {"S": v} for k, v in _USE.items()},
+              "storage_binding_method": {"S": "bind_within_timeblock"}}
     with capture_coded() as got:
         build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "node_is_the_storage"},
                            node_types={"elec": "balance"}, unit_sizes=values["unit_size_energy"], values=values,
-                           defaults={"storage_binding_method": "bind_within_timeblock"}, warn=True)
+                           defaults={}, warn=True)
     assert got.names("W-0319", method="bind_within_timeblock") == ["S"]
     assert got.detail("W-0319", "S") == _TIED_END.format("bind_within_timeblock")
 
@@ -264,20 +260,18 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     from flextool.input_derivation._validators import storages_with_values, warn_inactive_storages
     from flextool.update_flextool.db_migration import migrate_database
     from tests._support.coded_warnings import capture_coded
-    from tests.db_utils import json_to_db
-    from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64_auto
+    from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative
 
     data = json.loads(Path(BASE_FIXTURE_JSON).read_text(encoding="utf-8"))
     entities = [["node", "n_on", None], ["node", "n_off", None]]
-    scenario = add_override_alternative(data, "w318", [["storage", s, "unit_size_energy", b64_auto(10.0)]
+    scenario = add_override_alternative(data, "w318", [["storage", s, "unit_size_energy", b64(10.0)]
                                                        for s in ("S", "T")], ["init"], entities)
     data["entities"] += [["storage", s, None] for s in ("S", "T", "U")]
     data["entities"] += [["storage__node", [s, n], None] for s, n in (("S", "n_on"), ("T", "n_off"), ("U", "n_on"))]
     data["entity_alternatives"] = [row for row in data["entity_alternatives"] if row[1] != ["n_off"]]
     data["entity_alternatives"].append(["node", ["n_off"], "w318", False])
     work = tmp_path_factory.mktemp("w318")
-    (work / "w318.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "w318.json", work / "w318.sqlite")
+    url = new_db(work / "w318.sqlite", data)
     migrate_database(url, keep_copy=False)
     with open_database_mapping(url) as db:
         linked = storages_with_values(db, scenario)

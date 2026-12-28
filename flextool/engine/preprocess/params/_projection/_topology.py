@@ -17,7 +17,6 @@ from flextool.engine.input._axis_enums import (
     rename_to_axis,
     schema_dtype,
 )
-from flextool.engine.preprocess.emit._mid_sets import DEFAULT_NODE_TYPE
 from flextool.input_derivation._method_constants import (
     METHOD_1WAY_1VAR,
     METHOD_2WAY_1VAR,
@@ -41,17 +40,12 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 def node_type_effective(source: "InputSource") -> pl.DataFrame | None:
-    """Every node's ``node_type``: ``[name, value]``.  A node without a value takes the parameter's default, and
-    :data:`DEFAULT_NODE_TYPE` (``balance``) when the default is empty too, as the input checks and the emit path
-    take it.  ``None`` without nodes."""
+    """Every node's ``node_type``: ``[name, value]``.  A node without a value takes the parameter's default
+    (``balance``).  ``None`` without nodes."""
     nodes = _try_entities(source, "node")
     if nodes is None:
         return None
-    try:
-        default = source.parameter_default("node", "node_type")
-    except KeyError:
-        default = None
-    fill = str(default) if default is not None else DEFAULT_NODE_TYPE
+    fill = source.parameter_default("node", "node_type")
     df = _try_param(source, "node", "node_type")
     nodes = nodes.select("name")
     if df is None:
@@ -431,7 +425,7 @@ def single_input_curve_arc_remap(source: "InputSource") -> pl.DataFrame:
     direct unit keep acting on the output flow, as if authored on ``unit__outputNode (p, sink)``: the input's
     ramp limit, ramp cost, profile and ``constraint_flow_coeff`` (moved to the output arc at the load boundary,
     ``params/_piecewise.remap_input_items``) and its ``input_share_max`` (an output cap
-    ``min(capacity_max_coeff, input_share_max)``; the input's own share is 1 —
+    ``min(max_share_of_capacity, input_share_max)``; the input's own share is 1 —
     ``_derived._arc_capacity._arc_max_capacity_coef_lf`` and ``_direct._process._p_side_scalar`` read it so).  The rule for the arc
     counts is the input derivation's (``input_derivation._process_method.derive_process_method``, ``fork``)."""
     from flextool.engine.input._param_shapes import _run_memo
@@ -450,9 +444,7 @@ def _single_input_curve_arcs(source: "InputSource") -> pl.DataFrame:
                 .get_column("name").cast(pl.Utf8).to_list())
     multi = set(_piecewise_flags(source).filter(pl.col("multi_line")).get_column("p").cast(pl.Utf8).to_list())
     units &= multi
-    delay = _try_param(source, "unit", "delay")
-    if delay is not None:
-        units -= set(delay.get_column("name").cast(pl.Utf8).to_list())
+    units -= set(process_delayed(source).get_column("p").cast(pl.Utf8).to_list())
     uin, uout = _try_entities(source, "unit__inputNode"), _try_entities(source, "unit__outputNode")
     if not units or uin is None or uout is None:
         return empty
@@ -470,10 +462,10 @@ def _single_input_curve_arcs(source: "InputSource") -> pl.DataFrame:
 def remap_capacity_coef(source: "InputSource", frame: "pl.DataFrame | pl.LazyFrame", side: str,
                         node_col: str, value_col: str) -> "pl.DataFrame | pl.LazyFrame":
     """*frame* ``(p, <node_col>, <value_col>)`` — the per-arc ``unit__inputNode.input_share_max`` (*side*
-    ``source``) or ``unit__outputNode.capacity_max_coeff`` (*side* ``sink``) of the units — as the units of
+    ``source``) or ``unit__outputNode.max_share_of_capacity`` (*side* ``sink``) of the units — as the units of
     :func:`single_input_curve_arc_remap` see it: their authored ``input_share_max`` becomes an output cap,
 
-        capacity_max_coeff'[p, o] = min(capacity_max_coeff[p, o], input_share_max[p, s])   (1 where not authored)
+        max_share_of_capacity'[p, o] = min(max_share_of_capacity[p, o], input_share_max[p, s])   (1 where not authored)
         input_share_max'[p, s]    = absent (1)
 
     and the other rows are unchanged.  The same type (lazy or not) and dtypes as *frame*."""

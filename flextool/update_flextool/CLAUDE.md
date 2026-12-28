@@ -3,6 +3,7 @@
 - **Migration from any past version must work.** A step that crashes on a valid database is a bug and is fixed,
   even in a released step (hot-patch) — with a migration test.  A step is never loosened to tolerate a malformed
   source file (e.g. one hand-edited to carry both old and new names): fix that file instead.
+- **A null or an empty map is a value**; a step never filters it out (a null can cancel a value of a lower alternative).
 - **One data version per release.** The version under development has one step (`_migrate_v<N>_schema_batch`),
   edited and extended in place until the release ships; never add a second step or a later version for the same
   release, and no code that repairs development-stamped databases.  Branch code migrates only copies in tmp
@@ -14,7 +15,7 @@
   `TestSplitParamsSchemaSync` in `tests/test_export_to_tabular.py` catches drift).
 - Versions ≤ 24 use the `_pre_v26_template` JSON path, ≥ 25 the add_update_item path; the one canonical v25 template
   is `flextool/schemas/pre_v26/flextool_template_v25.json`.
-- `db_migration/` is a package: one module per data-version step (`v01_v25` .. `v83`, `v84_branching`, `v85`, `v86`, `v87`, `v88` with its part `v88_separate_dispatch`, `v89`; `v87_layout` combines the descriptions v87 lays out from its parts `v87_layout_units`, `v87_layout_connections`, `v87_layout_system`), shared
+- `db_migration/` is a package: one module per data-version step (`v01_v25` .. `v83`, `v84_branching`, `v85`, `v86`, `v87`, `v88` with its part `v88_separate_dispatch`, `v89`, `v90` with its part `v90_names`; `v87_layout` combines the descriptions v87 lays out from its parts `v87_layout_units`, `v87_layout_connections`, `v87_layout_system`), shared
   helpers in `common.py`, the walk over the steps in `runner.py` (one `elif next_version == N:` per version), the
   rerunnable step of the current version and its read-only checks in `head.py`; the public names in `__init__.py`.  A new version is a
   new `v<N>.py` and one elif in `runner.py`.  A module split is proved with `tools/split_check.py`.

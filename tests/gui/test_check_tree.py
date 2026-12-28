@@ -12,7 +12,7 @@ import tkinter as tk
 import pytest
 from tkinter import ttk
 
-from flextool.gui.check_tree import CheckTreeController
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON, CheckTreeController
 
 
 @pytest.fixture()
@@ -24,7 +24,7 @@ def tree():
         pytest.skip("No display available")
     root.withdraw()
     tv = ttk.Treeview(root, columns=("check", "name"), show="headings")
-    tv.insert("", "end", iid="live", values=("□", "real.sqlite"))
+    tv.insert("", "end", iid="live", values=(CHECK_OFF, "real.sqlite"))
     tv.insert("", "end", iid="ghost:1", values=("", "(source 1)"))
     yield tv
     root.destroy()
@@ -32,13 +32,13 @@ def tree():
 
 def test_space_toggle_skips_non_checkable_rows(tree) -> None:
     ctrl = CheckTreeController(
-        tree, checked_glyph="■", unchecked_glyph="□",
+        tree,
         can_check=lambda iid: not iid.startswith("ghost:"),
     )
     tree.selection_set(("live", "ghost:1"))
     ctrl.toggle_selected()
 
-    assert tree.set("live", "check") == "■"   # checkable row toggled on
+    assert tree.set("live", "check") == CHECK_ON   # checkable row toggled on
     assert tree.set("ghost:1", "check") == ""  # ghost row untouched
 
 
@@ -46,8 +46,8 @@ def test_set_checked_still_forced_for_host_use(tree) -> None:
     # The predicate guards user interaction, not programmatic set_checked —
     # the host stays in control of explicit state changes.
     ctrl = CheckTreeController(
-        tree, checked_glyph="■", unchecked_glyph="□",
+        tree,
         can_check=lambda iid: not iid.startswith("ghost:"),
     )
     ctrl.set_checked("live", True, notify=False)
-    assert tree.set("live", "check") == "■"
+    assert tree.set("live", "check") == CHECK_ON

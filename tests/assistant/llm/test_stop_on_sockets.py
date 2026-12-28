@@ -3,7 +3,8 @@ handshake that hangs (direct and through a CONNECT proxy), a request after a Sto
 left behind by a handshake, whichever way it ends.
 
 Each test waits until the worker thread is blocked where the test means it to be (its innermost Python frame in
-the socket read or the TLS handshake) before it presses Stop, so the result does not depend on timing."""
+the socket read or the TLS handshake) before it presses Stop, and the servers stay silent until the test lets them
+go: a request that has ended by then was ended by the Stop, however slow the computer is."""
 from __future__ import annotations
 
 import contextlib
@@ -21,12 +22,10 @@ from pathlib import Path
 import pytest
 
 from flextool.assistant import llm_errors as E
+from flextool.assistant import net
 from flextool.assistant.llm_adapter import Message, TextDelta, make_backend
 from flextool.assistant.providers import PRESETS
 from tests.assistant.llm.wire import KEY, anthropic_sse, connection, openai_sse, payload, request
-
-STOP_WITHIN = 1.5           # seconds; before the fixes the worker stays blocked until the server lets go (10 s)
-HOLD = 10.0                 # how long a server keeps a connection silent
 
 
 def ask() -> list[Message]:
@@ -136,7 +135,7 @@ class _Server:
 
 
 def _silent(conn: socket.socket, server: _Server) -> None:
-    server.stop.wait(HOLD)
+    server.stop.wait()
 
 
 def _chunk(data: bytes) -> bytes:
@@ -159,7 +158,7 @@ def _one_chunk_then_quiet(preset: str) -> Callable[[socket.socket, _Server], Non
         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
                      + _chunk(first))
         server.ready.set()
-        server.stop.wait(HOLD)
+        server.stop.wait()
 
     return handle
 
@@ -173,7 +172,7 @@ def _connect_proxy(answer: bool) -> Callable[[socket.socket, _Server], None]:
         if answer:
             conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
         server.ready.set()
-        server.stop.wait(HOLD)
+        server.stop.wait()
 
     return handle
 
@@ -246,13 +245,12 @@ def test_stop_wakes_a_stream_that_went_quiet_mid_answer(preset, how, no_proxy_va
     try:
         assert server.ready.wait(5) and first.wait(5)
         assert _blocked_in(thread, "read", "httpcore2"), "the worker should wait for the next part"
-        stopped = time.monotonic()
         if how == "abort":
             backend.abort()
         else:
             backend._inflight.abort()
         thread.join(5)
-        assert not thread.is_alive() and time.monotonic() - stopped < STOP_WITHIN
+        assert not thread.is_alive() and not server.stop.is_set()
         err = outcome[0]
         assert isinstance(err, E.Cancelled), err
         assert err.partial_text == "pa" and err.streamed is True
@@ -268,6 +266,7 @@ def test_stop_wakes_a_read_where_a_shutdown_does_not(preset, stage, monkeypatch,
     """Where shutting a socket down does not wake a read blocked on it (macOS while an answer is quiet, Windows
     before the first byte: CI of PR #362), the read still ends within a slice of ``net.READ_SLICE``.  Here no
     shutdown reaches the socket at all, so only the read's own check can end it."""
+    assert net.READ_SLICE <= 0.5                    # a Stop is felt at once
     monkeypatch.setattr(socket.socket, "shutdown", lambda self, how: None)
     server = _Server(_silent if stage == "first_byte" else _one_chunk_then_quiet(preset))
     url = f"http://127.0.0.1:{server.port}" + ("/v1" if preset == "ollama" else "")
@@ -280,10 +279,9 @@ def test_stop_wakes_a_read_where_a_shutdown_does_not(preset, stage, monkeypatch,
         if stage == "mid_answer":
             assert server.ready.wait(5) and first.wait(5)
         assert _blocked_in(thread, "read", "httpcore2"), "the worker should wait for the server"
-        stopped = time.monotonic()
         backend.abort()
         thread.join(5)
-        assert not thread.is_alive() and time.monotonic() - stopped < STOP_WITHIN
+        assert not thread.is_alive() and not server.stop.is_set()
         err = outcome[0]
         assert isinstance(err, E.Cancelled), err
         assert err.partial_text == ("pa" if stage == "mid_answer" else "")
@@ -318,10 +316,9 @@ def test_stop_during_the_tls_handshake(route, monkeypatch, no_proxy_variables):
             assert server.ready.wait(5) and _blocked_in(thread, "read", "httpcore2")
         else:
             assert _blocked_in(thread, "do_handshake", "ssl"), "the worker should be in the TLS handshake"
-        stopped = time.monotonic()
         backend.abort()
         thread.join(5)
-        assert not thread.is_alive() and time.monotonic() - stopped < STOP_WITHIN
+        assert not thread.is_alive() and not server.stop.is_set()
         assert isinstance(outcome[0], E.Cancelled), outcome[0]
         assert len(backend._http._registry._streams) == 0
         if route != "direct":

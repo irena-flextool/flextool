@@ -186,21 +186,12 @@ def test_shape_labels_facet_positions_are_none() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_commodity_price_ladder_cumulative_entry() -> None:
-    """Spine declares ``("commodity", "price_ladder_cumulative", "map", 2)``
-    in its parameter_value_types — the registry pins the depth-2 facet.
+@pytest.mark.parametrize("ladder", ["price_ladder_annual", "price_ladder_cumulative"])
+def test_commodity_price_ladder_entries(ladder: str) -> None:
+    """Spine declares ``("commodity", ladder, "map", 2)`` (tier → price, quantity) and ``("commodity", ladder, "map",
+    3)`` (the same under a period); the registry accepts both.
     """
-    allowed = PARAM_ALLOWED_SHAPES[("commodity", "price_ladder_cumulative")]
-    assert allowed == {Shape.MAP_TIER_FACET}
-
-
-def test_commodity_price_ladder_annual_entry() -> None:
-    """Spine declares BOTH ``("commodity", "price_ladder_annual", "map", 2)``
-    and ``("commodity", "price_ladder_annual", "map", 3)``; the registry
-    accepts the depth-2 (same per-year limit every period) and the
-    depth-3 (per-period override) variants.
-    """
-    allowed = PARAM_ALLOWED_SHAPES[("commodity", "price_ladder_annual")]
+    allowed = PARAM_ALLOWED_SHAPES[("commodity", ladder)]
     assert allowed == {
         Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     }
@@ -266,7 +257,7 @@ def test_recognise_facet_shape_no_match_outside_facet() -> None:
     shape, regardless of the depth match.
     """
     from flextool.engine.input._param_shapes import _recognise_facet_shape
-    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_period")]  # numeric
+    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_annual")]  # numeric
     assert _recognise_facet_shape([None], allowed) is None
     assert _recognise_facet_shape([None, None], allowed) is None
 
@@ -296,7 +287,7 @@ def test_shape_from_indices_legacy_shapes_unchanged() -> None:
 def examples_db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Materialise ``templates_examples.json`` into a temp sqlite.
 
-    Mirrors the session fixture in ``tests/test_xlsx_workflow.py`` —
+    As ``tests/test_xlsx_workflow.py`` does:
     user-facing ``templates/examples.sqlite`` is left untouched.  Scoped
     to this module so the canonical examples DB is built once for the
     three DB-driven tests below.

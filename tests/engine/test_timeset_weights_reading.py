@@ -18,11 +18,11 @@ Databases are built from the JSON fixtures under the pytest tmp dir (never a che
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
+from tests.db_utils import scenario_chain
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db
 
 pytestmark = pytest.mark.solver
@@ -31,18 +31,6 @@ FIX = FLEXTOOL_ROOT / "tests" / "fixtures"
 STOCH = FIX / "stochastics.json"
 STOCH_2P = FIX / "stoch_two_period.json"
 COAL = ["init", "west", "coal"]
-
-
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
 
 
 def _raw(n_steps: int) -> dict[str, float]:
@@ -59,7 +47,7 @@ def _weights_value(raw: dict[str, float], index_name: str | None) -> list:
 
 def _db(tmp_path_factory, alt: str, fixture: Path, scenario: str, weights: dict[str, list]):
     values = [["timeset", ts, "timeset_weights", v] for ts, v in weights.items()]
-    return make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(fixture, scenario),
+    return make_db(tmp_path_factory, alt=alt, values=values, base_chain=scenario_chain(fixture, scenario),
                    fixture_json=fixture)
 
 

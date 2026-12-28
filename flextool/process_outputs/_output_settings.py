@@ -27,7 +27,6 @@ def check_rename_names(rename_raw, config_path=None) -> None:
     """:class:`FlexToolConfigError` naming every display name of the ``rename`` section *rename_raw* (``{output:
     entry}``, :func:`_parse_rename_entry`) that cannot be a CSV file name and an Excel sheet name
     (:func:`flextool.safe_names.display_name_problem`); *config_path* names the settings file in the message."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
     bad = []
     for output, entry in (rename_raw or {}).items():
         name, _export = _parse_rename_entry(entry)
@@ -35,6 +34,7 @@ def check_rename_names(rename_raw, config_path=None) -> None:
         if reason is not None:
             bad.append(f"{output}: {describe_name(name)} {reason}")
     if bad:
+        from flextool.engine.input._solve_state import FlexToolConfigError
         where = f" of {config_path}" if config_path is not None else ""
         raise FlexToolConfigError(
             f"Display names in the 'rename' section of the output settings{where} that cannot be a file name and an "

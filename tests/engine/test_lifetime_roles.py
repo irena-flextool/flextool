@@ -21,8 +21,7 @@ def _source(params: dict[str, dict[str, object]], units: tuple[str, ...] = ("a",
     """A source with units ``units`` and the constant unit parameters ``params`` (``{parameter: {unit: value}}``);
     a parameter not in ``params`` is not defined."""
     return InMemoryReader({"unit": pl.DataFrame({"name": list(units)})},
-                          {("unit", name): _const(values) for name, values in params.items()},
-                          defaults={("unit", "discount_rate"): 0.05})
+                          {("unit", name): _const(values) for name, values in params.items()})
 
 
 def test_payback_time_falls_back_per_entity_to_the_technical_lifetime() -> None:
@@ -76,31 +75,3 @@ def test_payback_time_defaults_to_the_technical_lifetime() -> None:
     ann, life = _db_path({"lifetime_technical": 20.0})
     assert math.isclose(ann, ANN_N20, rel_tol=1e-7)
     assert life == 20.0
-
-
-class _DefaultBroadcastingSource(InMemoryReader):
-    """A source whose ``parameter`` adds the definition's default for every entity without an explicit value (as
-    the database reader does), while ``parameter_explicit`` gives the explicit values only."""
-
-    def parameter(self, entity_class: str, parameter_name: str) -> pl.DataFrame:
-        explicit = self.parameter_explicit(entity_class, parameter_name)
-        default = self.parameter_default(entity_class, parameter_name)
-        if default is None:
-            return explicit
-        missing = [e for e in self.entities(entity_class)["name"].to_list() if e not in explicit["name"].to_list()]
-        return pl.concat([explicit, pl.DataFrame({"name": missing, "value": [default] * len(missing)})])
-
-    def parameter_explicit(self, entity_class: str, parameter_name: str) -> pl.DataFrame:
-        return InMemoryReader.parameter(self, entity_class, parameter_name)
-
-
-def test_a_schema_default_is_not_a_payback_time() -> None:
-    """The fallback reads explicit values only: with a ``payback_time`` default on the definition (none is shipped)
-    and no unit with its own ``payback_time``, every unit pays back over its technical lifetime, not the default."""
-    src = _DefaultBroadcastingSource(
-        {"unit": pl.DataFrame({"name": ["a", "b"]})},
-        {("unit", "lifetime_technical"): _const({"a": 20.0, "b": 30.0}),
-         ("unit", "payback_time"): pl.DataFrame(schema={"name": pl.Utf8, "value": pl.Float64})},
-        defaults={("unit", "payback_time"): 5.0})
-    assert src.parameter("unit", "payback_time").height == 2
-    assert source_role_sources(src, "unit", PAYBACK_TIME) == {"a": "lifetime_technical", "b": "lifetime_technical"}

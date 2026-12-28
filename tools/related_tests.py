@@ -315,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     files = args.files or changed_files(args.base)
     tests = related(files)
-    durations = json.loads((REPO / "tests" / "ci_durations.json").read_text(encoding="utf-8"))
+    recorded = json.loads((REPO / "tests" / "ci_durations.json").read_text(encoding="utf-8"))["modules"]
+    durations = {module: sum(seconds.values()) for module, seconds in recorded.items()}
     tests.sort(key=lambda t: durations.get(t, 0.0))
     heavy = {t for t in tests if durations.get(t, 0.0) > HEAVY_SECONDS}
     for t in tests:
@@ -335,9 +336,6 @@ def main(argv: list[str] | None = None) -> int:
     code = 0
     if to_run:
         cmd = [sys.executable, "-m", "pytest", "-n", "8", "-q", "--tb=short"]
-        if any(t.startswith("tests/csv_reload/") for t in to_run):
-            # The opt-in csv_reload tests run only when -m names them (tests/csv_reload/conftest.py).
-            cmd += ["-m", "csv_reload or not (csv_reload or axis_enums or commercial_shim)"]
         sys.stdout.flush()  # the list before pytest's output
         code = subprocess.call([*cmd, *to_run], cwd=REPO)
     if skipped:

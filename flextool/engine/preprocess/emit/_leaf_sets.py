@@ -32,7 +32,7 @@ from flextool.engine.preprocess._provider_io import (
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._co2_methods import (
-    CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS, CO2_PRICE_METHODS)
+    CO2_MAX_ANNUAL_METHODS, CO2_MAX_CUMULATIVE_METHODS, CO2_PRICE_METHODS)
 from flextool.engine.preprocess.params._existing import (
     DIVEST_NOT_ALLOWED, GROUP_DIVEST_NOT_ACTIVE, GROUP_INVEST_NOT_ACTIVE,
     INVEST_NOT_ALLOWED)
@@ -50,8 +50,8 @@ _GROUP_INVEST_METHOD_NOT_ACTIVE = GROUP_INVEST_NOT_ACTIVE
 _GROUP_DIVEST_METHOD_NOT_ACTIVE = GROUP_DIVEST_NOT_ACTIVE
 
 _CO2_PRICE_METHOD = CO2_PRICE_METHODS
-_CO2_MAX_PERIOD_METHOD = CO2_MAX_PERIOD_METHODS
-_CO2_MAX_TOTAL_METHOD = CO2_MAX_TOTAL_METHODS
+_CO2_MAX_ANNUAL_METHOD = CO2_MAX_ANNUAL_METHODS
+_CO2_MAX_CUMULATIVE_METHOD = CO2_MAX_CUMULATIVE_METHODS
 
 
 # ---------------------------------------------------------------------------
@@ -199,12 +199,12 @@ def derive_group_co2(input_dir: Path, kind: str,
                       ) -> pl.DataFrame:
     """Project groups whose co2_method ∈ allowed set.
 
-    ``kind`` is one of ``"price"``, ``"max_period"``, ``"max_total"``.
+    ``kind`` is one of ``"price"``, ``"max_annual"``, ``"max_cumulative"``.
     """
     allowed = {
-        "price":      _CO2_PRICE_METHOD,
-        "max_period": _CO2_MAX_PERIOD_METHOD,
-        "max_total":  _CO2_MAX_TOTAL_METHOD,
+        "price": _CO2_PRICE_METHOD,
+        "max_annual": _CO2_MAX_ANNUAL_METHOD,
+        "max_cumulative": _CO2_MAX_CUMULATIVE_METHOD,
     }[kind]
     df = _read_csv(input_dir / "group__co2_method.csv",
                    ["group", "method"], provider=provider)
@@ -216,9 +216,9 @@ def emit_co2_method_sets(input_dir: Path, solve_data_dir: Path,
     """Emit ``co2_method_sets`` to the Provider."""
     del solve_data_dir
     for kind, target in (
-        ("price",      "group_co2_price.csv"),
-        ("max_period", "group_co2_max_period.csv"),
-        ("max_total",  "group_co2_max_total.csv"),
+        ("price", "group_co2_price.csv"),
+        ("max_annual", "group_co2_max_annual.csv"),
+        ("max_cumulative", "group_co2_max_cumulative.csv"),
     ):
         _emit(provider, f"solve_data/{target}",
               derive_group_co2(input_dir, kind, provider=provider))

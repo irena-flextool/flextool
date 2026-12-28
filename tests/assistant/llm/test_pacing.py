@@ -8,7 +8,6 @@ records the fake time of every request.  The expected waits are worked out by ha
 from __future__ import annotations
 
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -258,14 +257,26 @@ def test_the_request_limit_headers_are_read():
 
 
 # --- two chats, one interval ------------------------------------------------------------------------------------
-def test_two_chats_of_the_window_share_one_interval(monkeypatch, fake_backends):
-    """Two chat tabs, one provider and model, through one gate: after chat A's rate limit, chat B's next request
-    waits the learned interval from A's last start (shortened to 0.3 s for the test; real clock)."""
+class ClockedStop(threading.Event):
+    """The stop of a question on the fake clock: a wait for it moves the clock and is never stopped."""
+
+    def __init__(self, clock: FakeTime) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def wait(self, timeout: float | None = None) -> bool:
+        assert timeout is not None
+        return self.clock.sleep(timeout)
+
+
+def test_two_chats_of_the_window_share_one_interval(fake_backends):
+    """Two chat tabs, one provider and model, through one gate: A's rate limit teaches the first interval, 1.1 s, which
+    A's second request waits; the answer does not take it below that, so chat B's request starts 1.1 s after it."""
     from flextool.gui.assistant.gate import GatedBackend, ProviderGate
 
-    monkeypatch.setattr(pacing, "START", 0.3)
-    shared = Pacer()
-    gate = ProviderGate(parallel=2, pacer=shared)
+    clock = FakeTime()
+    shared = Pacer(clock=clock.now, wall=lambda: WALL)
+    gate = ProviderGate(parallel=2, clock=clock.now, pacer=shared)
     rate = E.make_error(E.RateLimited, "rpm", E.ErrorContext(provider="Mistral"))
     done = Reply(Message("assistant", "done"), "end", None, Usage(1, 0, 0, 1))
     origin = ("mistral", "https://api.mistral.ai/v1", "example-model")
@@ -277,7 +288,7 @@ def test_two_chats_of_the_window_share_one_interval(monkeypatch, fake_backends):
             self.name = name
 
         def stream(self, req, on_event, cancel):
-            starts.append((self.name, time.monotonic()))
+            starts.append((self.name, clock.now()))
             return super().stream(req, on_event, cancel)
 
     a, b = Timed("a", [rate, done]), Timed("b", [done])
@@ -285,15 +296,12 @@ def test_two_chats_of_the_window_share_one_interval(monkeypatch, fake_backends):
     chat_a, chat_b = GatedBackend(a, gate, "mistral", label="Mistral"), GatedBackend(b, gate, "mistral")
     key = pace_key(origin)
     req = request([Message("user", "hi")])
-    cancel = threading.Event()
-    call_with_retries(lambda: chat_a.stream(req, lambda e: None, cancel), NO_JITTER, lambda e: None, cancel,
-                      pacing=Pacing(key, chat_a.pacer, here=False))
-    call_with_retries(lambda: chat_b.stream(req, lambda e: None, cancel), NO_JITTER, lambda e: None, cancel,
-                      pacing=Pacing(key, chat_b.pacer, here=False))
-    (_, a1), (_, a2), (name, b1) = starts
-    assert name == "b"
-    assert a2 - a1 >= 0.3 - 0.02 and b1 - a2 >= 0.3 - 0.02
-    assert shared.interval(key) == pytest.approx(0.3)                # answered twice: never below the start
+    cancel = ClockedStop(clock)
+    for chat in (chat_a, chat_b):
+        call_with_retries(lambda chat=chat: chat.stream(req, lambda e: None, cancel), NO_JITTER, lambda e: None, cancel,
+                          clock=clock.now, pacing=Pacing(key, chat.pacer, here=False))
+    assert starts == [("a", 0.0), ("a", pytest.approx(1.1)), ("b", pytest.approx(2.2))]
+    assert shared.interval(key) == pytest.approx(1.1)                # answered twice: never below the start
 
 
 # --- a reported limit of 0 and the 429's own headers ------------------------------------------------------------

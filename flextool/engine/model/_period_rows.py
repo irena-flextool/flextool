@@ -60,7 +60,7 @@ _INVEST_NAMES = (
 )
 
 PERIOD_ROW_KINDS: dict[str, str] = {
-    "co2_max_period": PATH,
+    "co2_max_annual": PATH,
     "ladder_tier_cap_annual_roll": PATH,
     "maxCumulative_flow_period": PATH,
     "minCumulative_flow_period": PATH,
@@ -80,7 +80,8 @@ PERIOD_ROW_KINDS: dict[str, str] = {
 # name fails the pins (tests/engine/realization_roll/test_period_row_registry.py, registry_gaps) until it is added
 # here or to PERIOD_ROW_KINDS.
 REVIEWED_STEP_LEVEL = frozenset({
-    "capacityMargin", "capacityMargin_coarse", "co2_max_total", "combinedFlowLimit", "combinedFlowLimit_coarse", "co2_max_total_path", "connection_reserve_down",
+    "capacityMargin", "capacityMargin_coarse", "co2_max_cumulative", "combinedFlowLimit", "combinedFlowLimit_coarse", "co2_max_cumulative_path", "co2_max_cumulative_realized",
+    "co2_max_cumulative_realized_path", "connection_reserve_down",
     "connection_reserve_down_coarse", "connection_reserve_down_exact", "connection_reserve_down_exact_coarse",
     "connection_reserve_down_online_integer", "connection_reserve_down_online_integer_coarse",
     "connection_reserve_down_online_linear", "connection_reserve_down_online_linear_coarse", "connection_reserve_up",
@@ -149,6 +150,9 @@ REVIEWED_STEP_LEVEL = frozenset({
     "reserve_storage_down_headroom_coarse", "reserve_storage_up_floor", "reserve_storage_up_floor_coarse",
     "reserve_total_upper", "rp_block_max_state", "rp_block_state_max", "rp_block_state_min",
     "stateConstantCoarse_eq", "stateConstantWithinBlock_eq", "storage_split_path_end", "storage_follow_quantity_floor",
+    *(f"storage_profiles_reserve_{ud}{coarse}" for ud in ("up", "down") for coarse in ("", "_coarse")),
+    *(f"unit_profiles_reserve_{change}{coarse}" for change in ("more", "less") for coarse in ("", "_coarse")),
+    *(f"profile_flow_lower_limit_reserve_online_{kind}{coarse}" for kind in ("linear", "integer") for coarse in ("", "_coarse")),
     "storage_balance_window", "storage_balance_window_group",
     "maxWindow_flow", "minWindow_flow", "process_constraint_equal_window_total",
     "process_constraint_less_than_window_total", "process_constraint_greater_than_window_total",

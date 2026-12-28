@@ -4,7 +4,7 @@ Each case appends one alternative to scenario ``coal_co2_limit`` (one solve, ``y
 period p2020, 48 hourly steps; ``tests/highs.opt`` sets the primal tolerance to 1e-8, so the window is
 [1e-7, 1e10] and 17 decades fit):
 
-* ``co2_max_period`` of group ``co2_limit`` set to a finite placeholder (1e18 …).  The smallest
+* ``co2_max_annual`` of group ``co2_limit`` set to a finite placeholder (1e18 …).  The smallest
   meaningful limit is ``maxFlow`` of coal_plant (existing 1 × availability 1 = 1).
 * the rolling cases split the solve into two 24 h rolls and give coal_plant an availability of 1 in roll 1
   and ``a`` in roll 2, so roll 2's smallest limit is ``a``.
@@ -19,8 +19,6 @@ Hand-derived expectations (``--scaling basic``: no Layer 2, model values = what 
 """
 from __future__ import annotations
 
-import base64
-import json
 import os
 import shutil
 import subprocess
@@ -29,30 +27,16 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import b64, new_db, scenario_chain
+
 TEST_DIR = Path(__file__).resolve().parents[2]
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine import _behaviour_changes, run_chain_from_db  # noqa: E402
 from flextool.engine.autoscale import _guard  # noqa: E402
 from flextool.engine.input._solve_state import ScalingRangeError  # noqa: E402
 from flextool.engine.solve import _orchestration  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 BASE = "coal_co2_limit"
 SOLVE = "y2020_2day_dispatch"
-
-
-def _pack(value) -> list:
-    if isinstance(value, (int, float)):
-        payload, kind = float(value), "float"
-    elif isinstance(value, str):
-        payload, kind = value, "str"
-    else:
-        payload, kind = value, "map"
-    return [base64.b64encode(json.dumps(payload).encode()).decode(), kind]
 
 
 def _map(index_name: str, items: dict) -> dict:
@@ -66,30 +50,16 @@ def _hours(values: list[float]) -> dict:
 def _scenario_db(root: Path, name: str, values: list) -> str:
     """``tests.json`` plus alternative ``name`` (``values``: ``[class, entity, parameter, value]``) on
     top of ``coal_co2_limit``, as scenario ``name``; built from JSON and migrated."""
-    data = json.loads((TEST_DIR / "fixtures" / "tests.json").read_text())
-    rows = [r for r in data["scenario_alternatives"] if r[0] == BASE]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    chain.append(name)
-    data["alternatives"].append([name, ""])
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, _pack(val), name])
-    data["scenarios"].append([name, False, ""])
-    for a, b in zip(chain, chain[1:] + [None]):
-        data["scenario_alternatives"].append([name, a, b])
-    src = root / f"{name}.json"
-    src.write_text(json.dumps(data))
-    url = json_to_db(src, root / f"{name}.sqlite")
-    migrate_database(url)
-    return url
+    fixture = TEST_DIR / "fixtures" / "tests.json"
+    chain = [*scenario_chain(fixture, BASE), name]
+    return new_db(root / f"{name}.sqlite", fixture, alternatives=[(name, "")], scenarios=[(name, False, "")],
+                  scenario_alternatives=[(name, a, b) for a, b in zip(chain, [*chain[1:], None])],
+                  parameter_values=[[cls, entity, parameter, b64(value), name]
+                                    for cls, entity, parameter, value in values])
 
 
 def _co2(value: float) -> list:
-    return ["group", "co2_limit", "co2_max_period", _map("period", {"p2020": value})]
+    return ["group", "co2_limit", "co2_max_annual", _map("period", {"p2020": value})]
 
 
 def _rolling(roll2_availability: float) -> list:
@@ -183,7 +153,7 @@ def test_error_stops_before_any_solver_runs(dbs, tmp_path, monkeypatch):
     text = str(exc.value)
     for part in (f"Solve {SOLVE} cannot be scaled", "span 18.0 decades", "(1 … 1e+18)", "at most 17 fit",
                  "primal feasibility tolerance 1e-08, solver options",
-                 "Largest:  1e+18 (model units) in co2_max_period (constraint right-hand side) at "
+                 "Largest:  1e+18 (model units) in co2_max_annual (constraint right-hand side) at "
                  "g=co2_limit, d=p2020", 'a stand-in for "no limit"? Use inf',
                  "Smallest: 1 (model units) in maxFlow (constraint right-hand side)",
                  "p=coal_plant, source=coal_market, sink=west, d=p2020",
@@ -193,7 +163,7 @@ def test_error_stops_before_any_solver_runs(dbs, tmp_path, monkeypatch):
     # The pre-solve report is written before the stop.
     tree = _yaml(tmp_path)
     assert tree["guard"]["verdict"] == "error"
-    assert tree["guard"]["findings"]["bound_rhs"]["entries"]["max"][0]["family"] == "co2_max_period"
+    assert tree["guard"]["findings"]["bound_rhs"]["entries"]["max"][0]["family"] == "co2_max_annual"
 
 
 def test_guard_that_cannot_run_says_so_once(dbs, tmp_path, monkeypatch, coded_log):
@@ -381,14 +351,14 @@ def test_commercial_solver_only_warns(dbs, tmp_path, monkeypatch, coded_log):
 # --------------------------------------------------------------------- h2_trade_parity
 
 
-def test_h2_trade_parity_warns_that_layer2_widened_the_span(h2_trade_parity_db_url, tmp_path, coded_log):
+def test_h2_trade_parity_warns_that_layer2_widened_the_span(fixture_db, tmp_path, coded_log):
     """The one fixture of the decision snapshot that warns: Layer 2 widens its limits from 10.8 to 13.8
     decades (2.14e-5 … 1.36e9 after it).  Layer 3 (tol 1e-8, smallest-side tier) aims the small end at
     100·tol: N = ceil(log2(1e-6 / 2.14e-5)) = -4 (the clamp-large tier value
     floor(log2(1e6 / 1.36e9)) = -11 is raised to it); the large end fits (N_max = floor(log2(1e10 /
     1.36e9)) = 2).  The verdict reports the hard window: n_min = ceil(log2(1e-7 / 2.14e-5)) = -7."""
     work = tmp_path / "work"
-    run_chain_from_db(input_db_url=h2_trade_parity_db_url, scenario_name="scenario_test_6h_no_carrier_storage",
+    run_chain_from_db(input_db_url=fixture_db("h2_trade_parity"), scenario_name="scenario_test_6h_no_carrier_storage",
                       work_folder=work, solver_config_dir=_solver_cfg(tmp_path))
     printed = coded_log()
     assert "limits and bounds span 13.8 decades" in printed

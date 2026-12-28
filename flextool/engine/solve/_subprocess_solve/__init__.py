@@ -107,7 +107,6 @@ from flextool.engine.solve._subprocess_solve._commercial_scripts import (
     _gurobi_script as _gurobi_script,
     _join_script as _join_script,
     _native_opt_lines as _native_opt_lines,
-    _parse_native_opt_file as _parse_native_opt_file,
     _parse_native_opt_text as _parse_native_opt_text,
     _read_native_opt_text as _read_native_opt_text,
     _write_commercial_opt_file as _write_commercial_opt_file,

@@ -108,6 +108,7 @@ def _build_v56_yes_no(url: str) -> None:
             parameter_values=values)
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("last", [False, True])
 def test_v56_yes_no_rebind_rerun_keeps_every_value(tmp_path, monkeypatch, last: bool) -> None:
     """Every ``is_DC = yes`` survives the rebind to ``yes_no`` (default ``no``), also when the step stopped after
@@ -162,6 +163,7 @@ def _expected_is_enabled() -> dict:
     return out
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("last", [False, True])
 def test_v56_is_enabled_rerun_keeps_the_written_values(tmp_path, monkeypatch, last: bool) -> None:
     """A reserve provision active in Base is ``is_enabled = yes`` after the step, also when the step stopped after
@@ -177,6 +179,7 @@ def test_v56_is_enabled_rerun_keeps_the_written_values(tmp_path, monkeypatch, la
     assert rerun == clean
 
 
+@pytest.mark.nightly_heavy
 def test_v56_is_enabled_rerun_after_the_whole_step(tmp_path) -> None:
     """A second run of the whole committed step (the chain failed at a later step, before the version stamp)
     changes nothing: the provisions active in Base stay ``yes``."""
@@ -215,6 +218,7 @@ def _build_v69_coefficients(url: str) -> None:
             parameter_values=values)
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("last", [False, True])
 @pytest.mark.parametrize("trigger", ["unit__outputNode", "unit__inputNode"])
 def test_v70_rerun_removes_every_leftover(tmp_path, monkeypatch, trigger: str, last: bool) -> None:
@@ -260,6 +264,7 @@ def _build_v57_memberships(url: str) -> None:
         db.commit_session("scattered flow memberships")
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("last", [False, True])
 def test_v58_rerun_rehomes_every_membership(tmp_path, monkeypatch, last: bool) -> None:
     """Every flow membership is under flowGroup after the step, ``flow_only`` (with its value and entity_alternative)

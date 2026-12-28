@@ -16,21 +16,22 @@ import pytest
 
 from tests.db_utils import storage_rows
 from tests.engine import _solve_copy_models as scm
-from tests.engine._unit_db import b64_auto
+from tests.engine._lp_rows import lp_snapshot
+from tests.engine._unit_db import b64
 from tests.engine.realization_roll import test_trunk_sites as ts
 
-pack, pmap, nested = scm.pack, scm.pmap, scm.nested
+pmap, nested = scm.pmap, scm.nested
 
 
 def _fan(rows) -> list:
     """``stochastic_branches`` of p1: *rows* ``(branch, {analysis time: weight}, realized "yes" / "no")``."""
-    return pack(pmap([("p1", nested([(b, nested([(at, nested([(yes, w)])) for at, w in times.items()]))
+    return b64(pmap([("p1", nested([(b, nested([(at, nested([(yes, w)])) for at, w in times.items()]))
                                      for b, times, yes in rows]))]), "map")
 
 
 def _series(branches: dict) -> list:
     """A branch map ``{branch: {analysis time: {step: value}}}``."""
-    return pack(pmap([(b, nested([(at, nested(list(vals.items()))) for at, vals in made.items()]))
+    return b64(pmap([(b, nested([(at, nested(list(vals.items()))) for at, vals in made.items()]))
                       for b, made in branches.items()]), "map")
 
 
@@ -46,55 +47,54 @@ def _model(steps, *, jump: int, horizon: int, fan: list, entities: list, active:
     spec["entities"] = [["model", "flextool", None], ["timeline", "tl", None], ["timeset", "ts", None],
                         ["solve", "st", None], ["group", "sg", None], *entities]
     spec["entity_alternatives"] = [[c, [n], "init", True] for c, n in active]
-    solve = [("solve_mode", pack("rolling_window", "str")),
-             ("period_timeset", pack(pmap([("p1", "ts")], index_name="period"), "map")),
-             ("realized_periods", scm.array(["p1"])),
-             ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")),
-             ("rolling_solve_jump", pack(float(jump), "float")),
-             ("rolling_solve_horizon", pack(float(horizon), "float")),
-             ("dispatch_realization_method", pack("within_solve", "str")),
+    solve = [("solve_mode", b64("rolling_window", "str")),
+             ("period_timeset", b64(pmap([("p1", "ts")], index_name="period"), "map")),
+             ("realized_periods", b64(["p1"])),
+             ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")),
+             ("rolling_solve_jump", b64(float(jump), "float")),
+             ("rolling_solve_horizon", b64(float(horizon), "float")),
+             ("dispatch_realization_method", b64("within_solve", "str")),
              ("stochastic_branches", fan)]
     spec["parameter_values"] = [
-        ["model", "flextool", "solves", scm.array(["st"]), "init"],
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in steps], index_name="time"), "map"),
+        ["model", "flextool", "solves", b64(["st"]), "init"],
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in steps], index_name="time"), "map"),
          "init"],
-        ["timeset", "ts", "timeline", pack("tl", "str"), "init"],
+        ["timeset", "ts", "timeline", b64("tl", "str"), "init"],
         ["timeset", "ts", "timeset_duration",
-         pack(pmap([(steps[0], float(len(steps)))], index_name="time"), "map"), "init"],
-        ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
+         b64(pmap([(steps[0], float(len(steps)))], index_name="time"), "map"), "init"],
+        ["group", "sg", "include_stochastics", b64("yes", "str"), "init"],
         *(["solve", "st", name, value, "init"] for name, value in solve),
         *values]
     return spec
 
 
 def _unit(name: str, node: str, capacity: float, cost) -> list:
-    cost = pack(cost, "float") if isinstance(cost, float) else pack(pmap(list(cost.items()), index_name="time"),
+    cost = b64(cost, "float") if isinstance(cost, float) else b64(pmap(list(cost.items()), index_name="time"),
                                                                     "map")
-    return [["unit", name, "efficiency", pack(1.0, "float"), "init"],
-            ["unit", name, "existing", pack(capacity, "float"), "init"],
+    return [["unit", name, "efficiency", b64(1.0, "float"), "init"],
+            ["unit", name, "existing", b64(capacity, "float"), "init"],
             ["unit__outputNode", [name, node], "other_operational_cost", cost, "init"]]
 
 
 def _storage(name: str, capacity: float) -> tuple[list, list, list]:
     """``(entities, active, values)`` of a storage on node *name* holding *capacity* MWh (one storage of that
     size), in the ``init`` alternative; its other storage parameters are rows of the caller."""
-    entities, values = storage_rows(name, unit_size_energy=capacity, number_of_existing_storages=1.0, pack=b64_auto,
+    entities, values = storage_rows(name, unit_size_energy=capacity, number_of_existing_storages=1.0, pack=b64,
                                     alternative="init", described=True)
     return entities, [("storage", name)], values
 
 
 def _node(name: str, node_type: str, inflow) -> list:
-    return [["node", name, "node_type", pack(node_type, "str"), "init"],
+    return [["node", name, "node_type", b64(node_type, "str"), "init"],
             ["node", name, "inflow", inflow, "init"],
-            ["node", name, "penalty_up", pack(10000.0, "float"), "init"],
-            ["node", name, "penalty_down", pack(10000.0, "float"), "init"]]
+            ["node", name, "penalty_up", b64(10000.0, "float"), "init"],
+            ["node", name, "penalty_down", b64(10000.0, "float"), "init"]]
 
 
 def _run(spec: dict, folder, monkeypatch):
     """Run *spec* with the live plan: ``(builds, steps, flex data of each build)``."""
     from flextool.engine.model import core
 
-    ts._live_plan(monkeypatch)
     datas = []
     build = core.build_flextool
 
@@ -123,7 +123,7 @@ def _value(frame: pl.DataFrame, **keys) -> float:
 
 def _trunk_online() -> dict:
     spec = ts._spec(real_at=ts.OVERLAP, forecast_at=ts.OVERLAP)
-    spec["parameter_values"].append(["unit", "gen", "startup_method", pack("linear", "str"), "init"])
+    spec["parameter_values"].append(["unit", "gen", "startup_method", b64("linear", "str"), "init"])
     return spec
 
 
@@ -152,7 +152,7 @@ def test_split_roll_nulls_the_placeholders_and_solves(tmp_path, monkeypatch):
         ("p1_high", "t03", "None", "None", "p1", "t02"), ("p1_high", "t04", "t03", "t03", "p1_high", "t03"),
         ("p1_low", "t03", "None", "None", "p1", "t02"), ("p1_low", "t04", "t03", "t03", "p1_low", "t03")]
     assert ts._rows(d.dt_online_wrap, "d", "t", "d_previous", "t_previous") == [("p1", "t01", "None", "None")]
-    lp = scm.lp_snapshot().parse_mps(built[0][1])
+    lp = lp_snapshot().parse_mps(built[0][1])
     online_rows = sorted(r for r in lp.rows if r.startswith("online_change_linear["))
     assert online_rows == [f"online_change_linear[gen,{d},{t}]" for d, t in (
         ("p1", "t02"), ("p1_high", "t03"), ("p1_high", "t04"), ("p1_low", "t03"), ("p1_low", "t04"))]
@@ -190,12 +190,12 @@ def _tw1(w_b: float, *, storage: list | None = None, delay: bool = False) -> dic
     s_entities, s_active, s_values = _storage("elec", 1.0)
     entities += s_entities
     active = [("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak"), ("unit", "wind")]
-    values = [*_node("elec", "balance", pack(-1.0, "float")), *s_values,
-              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+    values = [*_node("elec", "balance", b64(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", b64("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", b64(0.0, "float"), "init"],
               *_unit("gas", "elec", 2.0, {"t01": 10.0, "t02": 30.0}), *_unit("peak", "elec", 10.0, 30.0),
               *_unit("wind", "elec", 1.0, 0.0),
-              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", _series({"A": {"t02": {"t02": 1.0}}, "B": {"t02": {"t02": 0.0}},
                                                     "R": {"t01": {"t01": 0.0, "t02": 0.0},
                                                           "t02": {"t02": 0.0}}}), "init"],
@@ -203,8 +203,8 @@ def _tw1(w_b: float, *, storage: list | None = None, delay: bool = False) -> dic
     if delay:
         entities += [["node", "fuel", None], ["unit__inputNode", ["peak", "fuel"], None]]
         active.append(("node", "fuel"))
-        values += [*_node("fuel", "balance", pack(10.0, "float")),
-                   ["unit", "peak", "delay", pack(1.0, "float"), "init"]]
+        values += [*_node("fuel", "balance", b64(10.0, "float")),
+                   ["unit", "peak", "delay", b64(1.0, "float"), "init"]]
     fan = _fan([("A", {"t02": 1.0 - w_b}, "no"), ("B", {"t02": w_b}, "no"), ("R", {"t01": 0.0, "t02": 0.0}, "yes")])
     return _model(steps, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values)
 
@@ -315,14 +315,14 @@ def test_label_cells_cost_at_weight_one(tmp_path, monkeypatch):
 # Cyclic storage and blocks close per path (test_seam_steps has the multi-roll cases); a delay gets no plan.
 # ---------------------------------------------------------------------------
 
-_WITHIN_PERIOD = [["storage", "elec", "storage_binding_method", pack("bind_within_period", "str"), "init"]]
-_BLOCKS = [["storage", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"]]
+_WITHIN_PERIOD = [["storage", "elec", "storage_binding_method", b64("bind_within_period", "str"), "init"]]
+_BLOCKS = [["storage", "elec", "storage_binding_method", b64("bind_intraperiod_blocks", "str"), "init"]]
 _PATH_END = {"storage_split_path_end[elec,p1_A,t02,p1_B,t02]": {"v_state[elec,p1_A,t02]": 1.0,
                                                                 "v_state[elec,p1_B,t02]": -1.0}}
 
 
 def _rows_named(path, prefix: str) -> dict:
-    lp = scm.lp_snapshot().parse_mps(path)
+    lp = lp_snapshot().parse_mps(path)
     out: dict = {}
     for (row, col), v in lp.coefs.items():
         if row.startswith(prefix):

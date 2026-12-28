@@ -34,6 +34,8 @@ from flextool._solver_config_source import (
 from flextool.cli.cmd_run_flextool import build_parser
 from flextool.run_options import RunOptions
 
+pytestmark = pytest.mark.platform
+
 _LOGGER = logging.getLogger("test_solver_config_source")
 
 

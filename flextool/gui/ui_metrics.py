@@ -460,6 +460,68 @@ def monitor_work_area(window: tk.Misc, *, probe: bool = True) -> tuple[int, int,
     return None
 
 
+#: The room kept for a window's frame (title bar and borders) inside the work area, in text lines: the work area
+#: bounds the frame, Tk's sizes are the window's inside.
+_FRAME_LINES = 2
+
+
+def work_area(window: tk.Misc) -> tuple[int, int, int, int]:
+    """The work area ``(x, y, w, h)`` of the monitor showing *window* (:func:`monitor_work_area`, without the
+    maximise probe), or the whole screen less four text lines for a taskbar when nothing is known."""
+    area = monitor_work_area(window, probe=False)
+    if area is not None:
+        return area
+    try:
+        lines = get_metrics(window).lh * 4
+    except tk.TclError:
+        lines = 80
+    return (0, 0, window.winfo_screenwidth(), max(1, window.winfo_screenheight() - lines))
+
+
+def fit_to_screen(window: tk.Toplevel, wanted_w: int | None = None, wanted_h: int | None = None, *,
+                  near: tk.Misc | None = None, beside: bool = False) -> str:
+    """Size and place *window* on its first show so that all of it is inside the work area (:func:`work_area`) of
+    the monitor of *near* (else of *window*); returns the geometry applied (``""`` when Tk refused).
+
+    The size is *wanted_w* x *wanted_h* (``None``: the window's requested size), never more than the work area less
+    the frame.  Only a size that was asked for or had to be cut is set: a dialog sized by its content keeps
+    following it.  The place: with *near* and *beside*, right of *near* when the window fits there, else below it,
+    else at the right edge of the work area (so the left part of *near*, its lists and run button, stays in
+    view); with *near* only, centred on it; without *near*, where the window is.  Then moved inside the work area.
+    Tk thread only.
+    """
+    try:
+        window.update_idletasks()
+        frame_h = get_metrics(window).lh * _FRAME_LINES
+        frame_w = max(2, frame_h // 4)
+        ax, ay, aw, ah = work_area(near if near is not None else window)
+        max_w, max_h = max(1, aw - frame_w), max(1, ah - frame_h)
+        req_w, req_h = window.winfo_reqwidth(), window.winfo_reqheight()
+        w = min(wanted_w if wanted_w is not None else req_w, max_w)
+        h = min(wanted_h if wanted_h is not None else req_h, max_h)
+        sized = wanted_w is not None or wanted_h is not None or req_w > max_w or req_h > max_h
+        if near is not None:
+            top = near.winfo_toplevel()
+            nx, ny, nw, nh = top.winfo_x(), top.winfo_y(), top.winfo_width(), top.winfo_height()
+            if not beside:
+                x, y = nx + (nw - w) // 2, ny + (nh - h) // 2
+            elif nx + nw + frame_w + w <= ax + aw:
+                x, y = nx + nw + frame_w, ny
+            elif ny + nh + frame_h + h <= ay + ah:
+                x, y = nx, ny + nh + frame_h
+            else:
+                x, y = ax + aw - w - frame_w, ay
+        else:
+            x, y = window.winfo_x(), window.winfo_y()
+        x = max(ax, min(x, ax + aw - w - frame_w))
+        y = max(ay, min(y, ay + ah - h - frame_h))
+        geometry = f"{w}x{h}+{x}+{y}" if sized else f"+{x}+{y}"
+        window.geometry(geometry)
+        return geometry
+    except tk.TclError:
+        return ""
+
+
 COMBOBOX_MIN_ROWS = 10
 """The fewest rows a fitted combobox dropdown asks for: Tk's default ``-height``, kept when the monitor is short."""
 
@@ -660,18 +722,43 @@ def setup_fonts(root: tk.Misc, *, body_pt: int, code_pt: int) -> None:
             font.configure(**options)
         except tk.TclError:
             pass
-    if not is_x11(root):
-        return
-    for name in _OTHER_TK_FONTS:
-        try:
-            font = tkfont.nametofont(name, root=root)
-            size = int(font.cget("size"))
-            if size > 0:
-                font.configure(size=font_size(root, size))
-        except tk.TclError:
-            pass
-    from flextool.gui.platform_utils import set_theme_text_scale
-    set_theme_text_scale(root, body_pt / THEME_FONT_BODY_PT)
+    if is_x11(root):
+        for name in _OTHER_TK_FONTS:
+            try:
+                font = tkfont.nametofont(name, root=root)
+                size = int(font.cget("size"))
+                if size > 0:
+                    font.configure(size=font_size(root, size))
+            except tk.TclError:
+                pass
+        from flextool.gui.platform_utils import set_theme_text_scale
+        set_theme_text_scale(root, body_pt / THEME_FONT_BODY_PT)
+    _sync_italic_fonts(root)
+
+
+#: The suffix of the italic twin of a named font (:func:`italic_font`).
+_ITALIC_SUFFIX = ".Italic"
+
+
+def italic_font(widget: tk.Misc, base: str) -> str:
+    """The name of the italic twin of the named font *base* (made on first use): *base*'s options, slanted.
+    :func:`setup_fonts` brings every twin to its base again, so a changed font size reaches it."""
+    name = base + _ITALIC_SUFFIX
+    options = tkfont.nametofont(base, root=widget).configure()
+    options["slant"] = "italic"
+    flat = [item for key, value in options.items() for item in (f"-{key}", value)]
+    # Made with Tk's own command: a tkinter Font object would delete the font when it is collected.
+    widget.tk.call("font", "configure" if name in tkfont.names(root=widget) else "create", name, *flat)
+    return name
+
+
+def _sync_italic_fonts(root: tk.Misc) -> None:
+    for name in tkfont.names(root=root):
+        if name.endswith(_ITALIC_SUFFIX):
+            try:
+                italic_font(root, name.removesuffix(_ITALIC_SUFFIX))
+            except tk.TclError:
+                pass
 
 
 def monitor_dpi(widget: tk.Misc) -> float:

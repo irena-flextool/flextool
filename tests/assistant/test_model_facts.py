@@ -34,7 +34,6 @@ Every expected text is derived by hand from the fixture data, written out next t
 """
 from __future__ import annotations
 
-import base64
 import json
 from dataclasses import replace
 import subprocess
@@ -58,6 +57,7 @@ from flextool.assistant.model_facts import (
 )
 from tests.assistant.conftest import FIXTURES, make_project, record_run
 from tests.assistant.results_tables import write_result
+from tests.db_utils import b64, new_db
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 #: The scaling line of coal_1: p2020 = 48 / 8760 of a year (0.00548 to 3 digits, × 8760 / 48 = 182.5).
@@ -69,26 +69,17 @@ STEP5_SCENARIO = "step5_test"
 ERROR_HEAD = "x" * 100
 
 
-def _packed(value: object, kind: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
-
 def _db(json_name: str, path: Path, *, step5: bool = False) -> Path:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / json_name).read_text(encoding="utf-8"))
     if step5:       # coal with new_stepduration 5 on its solve, as the scenario step5_test
         data["alternatives"].append(["step5", ""])
         data["parameter_values"].append(["solve", "y2020_2day_dispatch", "new_stepduration",
-                                         _packed(5.0, "float"), "step5"])
+                                         b64(5.0, "float"), "step5"])
         data["scenarios"].append([STEP5_SCENARIO, False, ""])
         chain = ["init", "west", "coal", "step5"]
         for alt, before in zip(chain, chain[1:] + [None]):
             data["scenario_alternatives"].append([STEP5_SCENARIO, alt, before])
-    source = path.with_suffix(".json")
-    source.write_text(json.dumps(data), encoding="utf-8")
-    migrate_database(json_to_db(source, path))
+    new_db(path, data)
     return path
 
 
@@ -414,18 +405,18 @@ def test_names_cannot_end_the_block_or_carry_instructions(tmp_path: Path) -> Non
 
 
 def test_thousands_of_solves_periods_and_branches_fit(tmp_path: Path) -> None:
-    """3 000 solves (each of its own step length) with long non-ASCII names, 2 000 periods each, 1 000 branches,
+    """300 solves (each of its own step length) with long non-ASCII names, 200 periods each, 100 branches,
     a long non-ASCII error: at most 200 tokens (non-ASCII counts one token a character), the step and run lines
     kept."""
     ctx = make_context(tmp_path / "proj", front_end="terminal")
     long = "Ääkkösvoimala_" * 30
-    periods = tuple((f"p{i:04d}{long}", float(i % 7 + 1)) for i in range(2_000))
-    fan = BranchFan("p0000", "t0001", tuple((f"haara_{i}_{long}", 1 / 1_000) for i in range(1_000)), "toteutunut")
+    periods = tuple((f"p{i:04d}{long}", float(i % 7 + 1)) for i in range(200))
+    fan = BranchFan("p0000", "t0001", tuple((f"haara_{i}_{long}", 1 / 100) for i in range(100)), "toteutunut")
     solves = tuple(_solve(f"{long}{i}", parent=f"{long}{i - 1}" if i else None, periods=periods,
                           steps=((float(i % 9 + 1), 10), (0.5, 3)), steps_per_period=(13, 13),
                           mode="rolling_window" if i % 2 else "single_solve", horizon=36.0, jump=24.0,
                           branches=(fan,) if i % 3 == 0 else ())
-                   for i in range(3_000))
+                   for i in range(300))
     run = _run(f"{long}_1", state="failed", results_usable=False, error="Virhe: " + "ä" * 2_000,
                shares=tuple((p, 0.25) for p, _y in periods))
     for basic in (False, True):

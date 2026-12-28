@@ -15,6 +15,8 @@ import flextool.gui.result_viewer as rv
 import flextool.gui.result_viewer._plot_tree as rv_plot_tree
 from flextool.gui.plot_config_reader import PlotConfigData, PlotEntry, PlotGroup
 
+pytestmark = pytest.mark.gui
+
 
 class _FakeViewer:
     """What ``_populate_plot_tree`` and ``_restore_or_select_first_entry`` touch."""

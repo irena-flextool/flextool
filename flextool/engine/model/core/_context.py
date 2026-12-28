@@ -48,11 +48,11 @@ INDIRECT: tuple[str, ...] = (
 PIECEWISE: tuple[str, ...] = ("process_piecewise", "p_piecewise_slope", "p_piecewise_intercept")
 
 
-CO2_CAP:   tuple[str, ...]   = ("p_co2_content", "p_co2_max_period", "group_d_co2_capped")
+CO2_CAP:   tuple[str, ...]   = ("p_co2_content", "p_co2_max_annual", "group_d_co2_capped")
 
 
-CO2_CAP_TOTAL: tuple[str, ...] = ("p_co2_content", "p_co2_max_total",
-                                   "group_co2_max_total", "p_years_represented_d")
+CO2_CAP_CUMULATIVE: tuple[str, ...] = ("p_co2_content", "p_co2_max_cumulative",
+                                   "group_co2_max_cumulative", "co2_period_order", "p_years_represented_d")
 
 
 USER_CSTR: tuple[str, ...]   = ("p_constraint_constant",)
@@ -134,7 +134,7 @@ def _check_covers_dt(d, field: str, feature: str, *, positive: bool = False, mes
     """Raise if the (d,)-keyed Param ``field`` lacks a period of ``dt`` (or, with ``positive``, has a
     value that is not finite and above 0).
 
-    co2_max_total multiplies each period's emissions by its years (``p_years_represented_d``); a period
+    co2_max_cumulative multiplies each period's emissions by its years (``p_years_represented_d``); a period
     without a row would silently drop out of the cap.  The loader builds these Params over the dt
     periods, so a gap is a loader bug.
 
@@ -176,30 +176,28 @@ def _check_covers_dt_steps(d, field: str, message: str) -> None:
         raise FlexToolConfigError(message.format(steps=shown))
 
 
-# Plain-English errors of the always-on coverage checks of ``_prepare`` (a partial ``solve_data`` CSV of a
-# reloaded run or a hand-built FlexData; the database path builds every Param over the solve's periods and steps).
+# Plain-English errors of the always-on coverage checks of ``_prepare`` (a FlexData built by hand; the database path
+# builds every Param over the solve's periods and steps).  The file is the Param's table in a ``--csv-dump``.
 _INFLATION_OP_GAP = (
     "The discount factor of operating costs (p_inflation_factor_operations_yearly) has no value for period(s) "
-    "{periods}; the operating costs of those periods would be left out. Add the period(s) to "
-    "solve_data/p_inflation_factor_operations_yearly.csv, or re-run from the database.")
+    "{periods}; the operating costs of those periods would be left out (see "
+    "solve_data/p_inflation_factor_operations_yearly.csv of a run with --csv-dump).")
 
 
 _STEP_DURATION_GAP = (
     "The time step duration (p_step_duration) has no value for (period, time step) {steps}; those time steps "
-    "would be left out of the costs and the balances. Add them to solve_data/steps_in_use.csv, or re-run from "
-    "the database.")
+    "would be left out of the costs and the balances (see solve_data/steps_in_use.csv of a run with --csv-dump).")
 
 
 _TIMESTEP_WEIGHT_GAP = (
     "The time step weight (p_timestep_weight) has no value for (period, time step) {steps}; the operating costs "
-    "of those time steps would be left out. Add them to solve_data/timestep_weight.csv, or re-run from the "
-    "database.")
+    "of those time steps would be left out (see solve_data/timestep_weight.csv of a run with --csv-dump).")
 
 
 _PERIOD_SHARE_GAP = (
     "The share of the year of a period (complete_period_share_of_year) has no value for period(s) {periods}; the "
-    "operating costs of those periods would be left out. Add the period(s) to "
-    "solve_data/complete_period_share_of_year_calc.csv, or re-run from the database.")
+    "operating costs of those periods would be left out (see "
+    "solve_data/complete_period_share_of_year_calc.csv of a run with --csv-dump).")
 
 
 def _check(d, fields: tuple[str, ...], feature: str) -> None:
@@ -236,7 +234,6 @@ class _Build:
 
     m: Any
     d: Any
-    include_existing_fixed_cost: bool = False
     scale_the_objective: float = 1.0
     solve_name: str | None = None
 
@@ -247,9 +244,9 @@ class _Build:
     has_co2_cap_eff: bool = False
     has_co2_cap_noEff: bool = False
     has_co2_cap: bool = False
-    has_co2_cap_total_eff: bool = False
-    has_co2_cap_total_noEff: bool = False
-    has_co2_cap_total: bool = False
+    has_co2_cap_cumulative_eff: bool = False
+    has_co2_cap_cumulative_noEff: bool = False
+    has_co2_cap_cumulative: bool = False
     has_user_cstr: bool = False
     has_profile: bool = False
     has_storage: bool = False

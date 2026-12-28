@@ -448,6 +448,8 @@ class ColorPickerDialog(tk.Toplevel):
         self.bind("<Return>", lambda _e: self._on_ok())
         self.bind("<Escape>", lambda _e: self._on_cancel())
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(self, near=parent)    # centred on the parent, inside the screen
         # The modal grab once the window is mapped, then the keyboard focus on OK (the Enter target).
         self._grab = ModalGrab(self, focus=lambda: self._ok_button)
         self._grab.start()

@@ -1,12 +1,12 @@
-"Diagnostic results from all solves. Output at (UTC): 2026-11-18 10:51:34.272081+00:00"
+"Diagnostic results from all solves. Output at (UTC): 2026-12-27 08:47:44.442511+00:00"
 
 
 "Solve","Objective","Total cost from solver, includes all penalty costs"
-y2020_5week,1843.37962223
-"Total cost (calculated) full horizon (M CUR)",956.429622232,"Discounted total of operational, penalty, fee, investment and fixed costs"
-"Total cost (calculated) realized periods (M CUR)",956.429622232
-"Total cost counted in the objective (M CUR)",956.429622232,"The solver objective for one deterministic solve that realizes every period it optimises; with look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective only); for several solves or a stochastic solve, the realized run total priced as the objectives price it"
-"Operational costs for realized periods (M CUR)",0
+y2020_5week,-389.812333925
+"Total cost (calculated) full horizon (M CUR)",-194.782650495,"Discounted total of operational, penalty, fee, investment and fixed costs"
+"Total cost (calculated) realized periods (M CUR)",-194.782650495
+"Total cost counted in the objective (M CUR)",-194.782650495,"The solver objective for one deterministic solve that realizes every period it optimises; with look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective only); for several solves or a stochastic solve, the realized run total priced as the objectives price it"
+"Operational costs for realized periods (M CUR)",-194.782650495
 "Investment (M CUR)",0
 "Replacement (M CUR)",0
 "Extension (M CUR)",0
@@ -18,7 +18,7 @@ y2020_5week,1843.37962223
 "Fixed costs for pre-existing entities (M CUR)",0
 "Fixed costs for invested entities (M CUR)",0
 "Fixed cost removal due to divested entities (M CUR)",0
-"Penalty (slack) costs for realized periods (M CUR)",956.429622232
+"Penalty (slack) costs for realized periods (M CUR)",0
 
 Period,p2020,p2025
 "Time in use in years",0.00228310502283,0.00228310502283
@@ -29,4 +29,3 @@ Emissions
 "CO2 [Mt]",0,"System-wide annualized CO2 emissions for realized periods"
 
 "Slack variables multiplied by timestep duration and timestep weight, summed over the solved time steps of each period (creating or removing energy/matter, creating inertia, adding synchronous generation, creating reserve); capacity margin per period"
-Created, west, p2020, 485.25

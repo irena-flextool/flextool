@@ -52,20 +52,15 @@ from __future__ import annotations
 
 import base64
 import json
-import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-TESTS_DIR = REPO_ROOT / "tests"
-STOCHASTICS_JSON = TESTS_DIR / "fixtures" / "stochastics.json"
+from tests.db_utils import b64, new_db
 
-# ``json_to_db`` lives in ``tests/db_utils.py``; make it importable.
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+STOCHASTICS_JSON = REPO_ROOT / "tests" / "fixtures" / "stochastics.json"
 
 
 # Normalised branch weights expected once the cascade folds the injected
@@ -100,9 +95,6 @@ def _rewrite_branch_weights(
     file, and imports it into a fresh SQLite DB.  Returns the
     ``sqlite:///`` URL.
     """
-    from db_utils import json_to_db
-
-    from flextool.update_flextool.db_migration import migrate_database
 
     data = json.loads(json_path.read_text(encoding="utf-8"))
     rewritten = False
@@ -126,20 +118,14 @@ def _rewrite_branch_weights(
                     for _tstep, leaf in branch_map["data"]:
                         yes_no = leaf["data"][0][0]
                         leaf["data"] = [[yes_no, weights[branch]]]
-            row[3][0] = base64.b64encode(
-                json.dumps(spine_map).encode()
-            ).decode("ascii")
+            row[3] = b64(spine_map, "map")
             rewritten = True
     assert rewritten, (
         "did not find the 2day_dispatch stochastic_branches parameter — "
         "the fixture layout changed"
     )
 
-    tmp_json = db_path.with_suffix(".rewritten.json")
-    tmp_json.write_text(json.dumps(data))
-    url = json_to_db(tmp_json, db_path)
-    migrate_database(url)
-    return url
+    return new_db(db_path, data)
 
 
 def _solve_branch_scenario(weights, tmp_path_factory, test_solver_config_dir):
@@ -152,8 +138,6 @@ def _solve_branch_scenario(weights, tmp_path_factory, test_solver_config_dir):
 
     workdir = root / "wf"
     workdir.mkdir()
-    # ``run_chain_from_db`` writes solve_data/ relative to CWD.
-    os.chdir(workdir)
     steps = run_chain_from_db(
         url,
         "2_day_stochastic_dispatch",

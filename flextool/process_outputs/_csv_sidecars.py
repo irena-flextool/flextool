@@ -22,6 +22,9 @@ from flextool.process_outputs._output_meta import Semantics, UNITLESS, display_u
 UNITS_CSV = "units.csv"
 DATAPACKAGE_JSON = "datapackage.json"
 SUMMARY_SOLVE_CSV = "summary_solve.csv"
+#: The files of a scenario's CSV folder that only a run writes, whatever the write methods: the solve summary and
+#: the run's timings (``cli._timing.TimingRecorder.finalize``).  A replay of the parquet results keeps them.
+RUN_ONLY_CSV_FILES = (SUMMARY_SOLVE_CSV, "timings.csv")
 #: File names of the CSV folder that no output may take (lower-case, the ``used`` keys of ``_csv_filename``).
 RESERVED_CSV_NAMES: dict[str, str] = {
     UNITS_CSV: "units.csv sidecar",

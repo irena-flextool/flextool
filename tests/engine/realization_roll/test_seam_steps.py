@@ -30,11 +30,12 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine.realization_roll import test_split_roll_lp as sr
 from tests.engine.realization_roll import test_trunk_sites as ts
 
-pack = scm.pack
 STEPS = ("t01", "t02", "t03", "t04", "t05", "t06")
 OBJECTIVES = [62_050.0, 116_800.0, 87_600.0]
 
@@ -54,13 +55,13 @@ def _seam(method: str, n_steps: int = 6) -> dict:
     wind = sr._series({"A": {at: {t: 1.0 for t in steps[i:i + 2]} for at, i in made},
                        "B": {at: {t: 0.0 for t in steps[i:i + 2]} for at, i in made},
                        "R": {at: {t: 0.0 for t in steps[i:]} for at, i in (("t01", 0), *made)}})
-    values = [*sr._node("elec", "balance", pack(-1.0, "float")), *s_values,
-              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
-              ["storage", "elec", "storage_binding_method", pack(method, "str"), "init"],
+    values = [*sr._node("elec", "balance", b64(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", b64("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", b64(0.0, "float"), "init"],
+              ["storage", "elec", "storage_binding_method", b64(method, "str"), "init"],
               *sr._unit("gas", "elec", 2.0, gas), *sr._unit("peak", "elec", 10.0, 100.0),
               *sr._unit("wind", "elec", 1.0, 0.0),
-              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", wind, "init"]]
     fan = sr._fan([("A", {at: 0.5 for at, _ in made}, "no"), ("B", {at: 0.5 for at, _ in made}, "no"),
                    ("R", {at: 0.0 for at, _ in (("t01", 0), *made)}, "yes")])
@@ -86,7 +87,7 @@ def _common(built, steps, datas):
     assert sr._objectives(steps) == pytest.approx(OBJECTIVES, rel=1e-9)
     assert _realized_state(steps, 0, "t02") == pytest.approx(1.0, abs=1e-9)
     assert _realized_state(steps, 1, "t04") == pytest.approx(1.0, abs=1e-9)
-    return [scm.lp_snapshot().parse_mps(b[1]) for b in built]
+    return [lp_snapshot().parse_mps(b[1]) for b in built]
 
 
 def test_bind_within_period_closes_each_path(tmp_path, monkeypatch):
@@ -173,7 +174,7 @@ def test_bind_intraperiod_blocks_loop_per_path(tmp_path, monkeypatch):
         ("p1", "t01", "p1_B", "t04"), ("p1", "t02", "p1", "t01"),
         ("p1_A", "t03", "p1", "t02"), ("p1_A", "t04", "p1_A", "t03"),
         ("p1_B", "t03", "p1", "t02"), ("p1_B", "t04", "p1_B", "t03")]
-    lp = scm.lp_snapshot().parse_mps(built[0][1])
+    lp = lp_snapshot().parse_mps(built[0][1])
     assert set(_rows_of(lp, "storage_state_start_binding_cyclic_period")) == {
         "storage_state_start_binding_cyclic_period[elec,p1_B,t04]"}
     assert _rows_of(lp, "storage_split_path_end") == {
@@ -224,8 +225,8 @@ def test_coarse_steps_are_cut_at_the_jump_end(tmp_path, monkeypatch):
     cost = ["unit__outputNode", ["gas", "elec"], "other_operational_cost"]
     spec["parameter_values"] = [r for r in spec["parameter_values"] if r[:3] != cost]
     spec["parameter_values"] += [
-        ["group", "coarse", "new_stepduration", pack(2.0, "float"), "init"],
-        [*cost, pack(scm.pmap([("t01", 10.0), ("t02", 30.0), ("t03", 10.0)], index_name="time"), "map"), "init"]]
+        ["group", "coarse", "new_stepduration", b64(2.0, "float"), "init"],
+        [*cost, b64(scm.pmap([("t01", 10.0), ("t02", 30.0), ("t03", 10.0)], index_name="time"), "map"), "init"]]
     built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
     assert len(built) == 3
     assert [ts._rows(d.node_coarse_step) for d in datas] == [

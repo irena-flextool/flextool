@@ -22,9 +22,8 @@ import pytest
 from flextool.assistant import prompt, registry
 from flextool.assistant.budget import LEVEL_BUDGETS, approx_tokens, schema_tokens
 from flextool.assistant.session import tool_specs
+from tests.assistant.conftest import BASIC_TOOLS
 
-BASIC_TOOLS = ("find_result_tables", "get_entity", "get_parameter", "list_runs", "list_sources", "query_result",
-               "read_doc", "search_docs")
 FRONT_ENDS = ("terminal", "gui", "agent")
 LEVELS = ("small", "medium", "large")
 

@@ -12,16 +12,26 @@ from flextool.gui.project_utils import get_projects_dir
 from flextool.gui._menus import popup_at_pointer
 from flextool.scenario_key import format_key
 from flextool.gui.data_models import ExecutedScenarioInfo
-from flextool.gui.scenario_lists import row_check_glyph, row_state_tag
+from flextool.gui.scenario_lists import executed_row_state, row_check_glyph
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.main_window._helpers import (
-    CHECK_OFF,
-    CHECK_ON,
+    EDITING_SOURCE_TAG,
+    NEWER_SOURCE_TAG,
     STATUS_EDITING,
     UNREADABLE_RESCANS,
     UNREADABLE_RESCAN_MS,
+    _is_ghost_iid,
 )
+from flextool.gui.main_window._source_tree import editing_tip, newer_database_tip
+
+
+def _available_tags(source_number: int, editing: set[int], newer: set[int]) -> tuple[str, ...]:
+    """The tags of an Available scenarios row of source *source_number*: newer than this FlexTool (grey, not
+    checkable) and / or open for editing (the editing colour)."""
+    return ((NEWER_SOURCE_TAG,) if source_number in newer else ()) + (
+        (EDITING_SOURCE_TAG,) if source_number in editing else ())
 
 
 class ScenarioListsMixin:
@@ -84,6 +94,14 @@ class ScenarioListsMixin:
             src_num = int(values[1])
         except (ValueError, IndexError):
             return
+        if info is not None and info.log_lines is not None:
+            # A run that failed before its result folder existed: the log its job showed.
+            window = OutputLogWindow(self, f"Run log: {values[2]}")
+            window.append_line(f"# {info.unusable_reason}")
+            window.append_line("")
+            for line in info.log_lines:
+                window.append_line(line)
+            return
         subdir = resolve_subdir_for_read(self.project_settings.bare_output_owners, src_num, values[2])
         log_path = get_projects_dir() / project_paths.parquet_dir(self.current_project) / subdir / RUN_LOG_FILE
         window = OutputLogWindow(self, f"Run log: {subdir}")
@@ -101,42 +119,18 @@ class ScenarioListsMixin:
                 window.append_line(line)
 
     def _on_executed_motion(self, event: tk.Event) -> None:  # type: ignore[type-arg]
-        """Over a row that cannot be checked, say why and that ▶ opens its log."""
+        """Over a row, its state (``executed_row_state``): why it cannot be checked and that ▶ opens its log, that
+        its input file changed after the run, or the warnings that change what the model did."""
         item = self.executed_tree.identify_row(event.y)
         info = self._executed_row_info.get(item) if item else None
-        if info is None or info.checkable:
+        tip_text = executed_row_state(info).tooltip if info is not None else None
+        if tip_text is None:
             self._hide_executed_state_tip()
             return
-        tip_text = (
-            f"{info.unusable_reason or 'latest run did not succeed'}.\n"
-            "Its results cannot be checked for plots or comparison; click \u25b6 to open its log."
-        )
-        tip = self._executed_state_tip
-        if tip is not None:
-            try:
-                tip.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
-                tip.children["!label"].configure(text=tip_text)
-                return
-            except (tk.TclError, KeyError):
-                self._executed_state_tip = None
-        tw = tk.Toplevel(self)
-        tw.wm_overrideredirect(True)
-        tw.wm_attributes("-topmost", True)
-        tw.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
-        tk.Label(
-            tw, text=tip_text, justify="left",
-            background="#333333", foreground="#ffffff",
-            relief="solid", borderwidth=1, padx=8, pady=4,
-        ).pack()
-        self._executed_state_tip = tw
+        self._show_row_tip("_executed_state_tip", event, tip_text, wraplength=self._char_width * 60)
 
     def _hide_executed_state_tip(self) -> None:
-        if self._executed_state_tip is not None:
-            try:
-                self._executed_state_tip.destroy()
-            except tk.TclError:
-                pass
-            self._executed_state_tip = None
+        self._hide_row_tip("_executed_state_tip")
 
     def _on_available_right_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         """Show context menu for available scenarios tree."""
@@ -222,46 +216,35 @@ class ScenarioListsMixin:
         for item in self.available_tree.get_children():
             self.available_tree.delete(item)
 
+        selected_sources = self._checked_source_keys() if self.input_source_mgr else []
+        has_sources = any(not _is_ghost_iid(item) for item in self.input_sources_tree.get_children())
+        if self.input_source_mgr and has_sources and not selected_sources:
+            self.available_hint.place(in_=self.available_tree, relx=0.5, rely=0.3, anchor="center")
+        else:
+            self.available_hint.place_forget()
         if not self.input_source_mgr:
             self._update_add_to_execution_style()
             return
 
-        selected_sources = self._checked_source_keys()
-        # If nothing is selected, show all scenarios
-        if not selected_sources:
-            scenarios = self.input_source_mgr.get_all_scenarios()
-        else:
-            scenarios = self.input_source_mgr.get_all_scenarios(selected_sources)
+        # No source ticked: no scenarios (get_all_scenarios of no keys would list every source's).
+        scenarios = self.input_source_mgr.get_all_scenarios(selected_sources) if selected_sources else []
 
         # Apply persistent ordering via AvailableScenarioManager
         if self.avail_scenario_mgr:
             scenarios = self.avail_scenario_mgr.update_scenarios(scenarios)
 
-        # Build a set of source numbers whose input source has editing status
-        editing_source_numbers: set[int] = set()
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[3] == STATUS_EDITING:
-                try:
-                    editing_source_numbers.add(int(values[2]))
-                except (ValueError, IndexError):
-                    pass
-
-        # Configure tag for editing-source scenarios (reddish background)
-        self.available_tree.tag_configure("editing_source", background="#662222")
-
+        editing = self._editing_source_numbers()
+        newer = self._newer_source_numbers()
         saved_checked_avail = set(self.project_settings.checked_available_scenarios)
         for scenario in scenarios:
             key = format_key(scenario.source_number, scenario.name)
-            check_char = CHECK_ON if key in saved_checked_avail else CHECK_OFF
-            tags: tuple[str, ...] = ()
-            if scenario.source_number in editing_source_numbers:
-                tags = ("editing_source",)
+            checkable = scenario.source_number not in newer
+            check_char = CHECK_ON if checkable and key in saved_checked_avail else CHECK_OFF
             self.available_tree.insert(
                 "",
                 "end",
                 values=(check_char, scenario.source_number, scenario.name),
-                tags=tags,
+                tags=_available_tags(scenario.source_number, editing, newer),
             )
 
         # Apply current sort mode
@@ -273,18 +256,9 @@ class ScenarioListsMixin:
         self._update_add_to_execution_style()
 
     def _update_available_scenario_tags(self) -> None:
-        """Update editing-source tags on existing available scenario rows without full repopulation."""
-        editing_source_numbers: set[int] = set()
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[3] == STATUS_EDITING:
-                try:
-                    editing_source_numbers.add(int(values[2]))
-                except (ValueError, IndexError):
-                    pass
-
-        self.available_tree.tag_configure("editing_source", background="#662222")
-
+        """Update the editing / newer-database tags of the available scenario rows without repopulating them."""
+        editing = self._editing_source_numbers()
+        newer = self._newer_source_numbers()
         for item in self.available_tree.get_children():
             values = self.available_tree.item(item, "values")
             if not values:
@@ -293,10 +267,67 @@ class ScenarioListsMixin:
                 source_num = int(values[1])
             except (ValueError, IndexError):
                 continue
-            if source_num in editing_source_numbers:
-                self.available_tree.item(item, tags=("editing_source",))
-            else:
-                self.available_tree.item(item, tags=())
+            self.available_tree.item(item, tags=_available_tags(source_num, editing, newer))
+
+    def _editing_source_numbers(self) -> set[int]:
+        """The numbers of the input sources whose row shows them open for editing (▶)."""
+        numbers: set[int] = set()
+        for item in self.input_sources_tree.get_children():
+            values = self.input_sources_tree.item(item, "values")
+            if values and values[3] == STATUS_EDITING:
+                try:
+                    numbers.add(int(values[2]))
+                except (ValueError, IndexError):
+                    pass
+        return numbers
+
+    def _newer_source_numbers(self) -> set[int]:
+        """The numbers of the input sources that are databases newer than this FlexTool (their scenarios are
+        listed but cannot be checked)."""
+        mgr = self.input_source_mgr
+        if mgr is None:
+            return set()
+        return {s.number for s in mgr._sources if s.newer_version is not None}
+
+    def _available_row_checkable(self, item: str) -> bool:
+        """Whether an Available scenarios row may be checked: not one of a database newer than this FlexTool."""
+        try:
+            return not self.available_tree.tag_has(NEWER_SOURCE_TAG, item)
+        except tk.TclError:
+            return False
+
+    def _available_row_source(self, item: str):
+        """The live input source of the Available scenarios row *item*, else ``None``."""
+        mgr = self.input_source_mgr
+        values = self.available_tree.item(item, "values") if item else ()
+        if mgr is None or not values:
+            return None
+        try:
+            number = int(values[1])
+        except (ValueError, IndexError):
+            return None
+        return next((s for s in mgr._sources if s.number == number), None)
+
+    def _on_available_motion(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Over a row of a source open for editing or of a database newer than this FlexTool, say so."""
+        item = self.available_tree.identify_row(event.y)
+        tags = self.available_tree.item(item, "tags") if item else ()
+        source = self._available_row_source(item) if tags else None
+        if source is None:
+            self._hide_available_row_tip()
+            return
+        lines: list[str] = []
+        if NEWER_SOURCE_TAG in tags and source.newer_version is not None:
+            lines.append(newer_database_tip(source))
+        if EDITING_SOURCE_TAG in tags:
+            lines.append(editing_tip(source.name))
+        if not lines:
+            self._hide_available_row_tip()
+            return
+        self._show_row_tip("_available_row_tip", event, "\n\n".join(lines), wraplength=self._char_width * 60)
+
+    def _hide_available_row_tip(self) -> None:
+        self._hide_row_tip("_available_row_tip")
 
     # ── Executed scenarios management ────────────────────────────
 
@@ -323,7 +354,7 @@ class ScenarioListsMixin:
         if not self.exec_scenario_mgr:
             return
 
-        executed = self.exec_scenario_mgr.scan_executed()
+        executed = self._with_window_outcomes(self.exec_scenario_mgr.scan_executed())
 
         # On first load (no items were in tree), restore from saved settings
         if not previously_checked:
@@ -344,9 +375,7 @@ class ScenarioListsMixin:
                 dropped_check = True
             view_text = "\u25b6"
             tags = ("orphan",) if info.source_number not in current_source_numbers else ()
-            state_tag = row_state_tag(info)
-            if state_tag is not None:
-                tags = (*tags, state_tag)
+            tags = (*tags, *executed_row_state(info).tags)
             iid = self.executed_tree.insert(
                 "",
                 "end",
@@ -369,6 +398,34 @@ class ScenarioListsMixin:
 
         self._update_output_status()
         self._rescan_unreadable_rows(executed)
+
+    def _with_window_outcomes(self, executed: list[ExecutedScenarioInfo]) -> list[ExecutedScenarioInfo]:
+        """*executed* with what this window knows of its own runs beyond their folders: a run whose final record
+        could not be written (its record still says ``running``) is failed with that reason, and a run that failed
+        before its result folder existed is a failed row of its own (``ExecutionManager.failed_runs``)."""
+        from flextool.gui.execution_manager._outcomes import shown_path
+
+        mgr = self.execution_mgr
+        if mgr is None:
+            return executed
+        for info in executed:
+            status = info.status
+            if info.folder is None or status is None or status.get("state") != "running":
+                continue
+            reason = mgr.unwritten_record(info.folder, status.get("run_id"))
+            if reason is not None:
+                info.run_state, info.unusable_reason, info.checkable = "failed", reason, False
+        listed = {(info.source_number, info.name) for info in executed}
+        for run in mgr.failed_runs():
+            if (run.source_number, run.scenario_name) in listed:
+                continue
+            executed.append(ExecutedScenarioInfo(
+                name=run.scenario_name, source_number=run.source_number, timestamp=run.finish_timestamp,
+                run_state="failed", checkable=False, log_lines=run.log_lines,
+                unusable_reason=(f"latest run failed: {run.reason}; it has no result folder "
+                                 f"{shown_path(run.folder, mgr.project_path)}"),
+            ))
+        return executed
 
     def _rescan_unreadable_rows(self, executed: list[ExecutedScenarioInfo]) -> None:
         """Scan the executed list again in 1.5 s when a row's run record could not be read (at most 3 times).
@@ -426,6 +483,9 @@ class ScenarioListsMixin:
             return
 
         self.exec_scenario_mgr.delete_results(selected_ids)
+        if self.execution_mgr is not None:
+            for source_number, name in selected_ids:  # a run that failed before its folder existed: its row goes
+                self.execution_mgr.forget_failed_run(source_number, name)
         # Ownership of bare names may have been released → persist.
         self._save_current_settings()
         # Sweep dangling scenario references from settings.yaml. The

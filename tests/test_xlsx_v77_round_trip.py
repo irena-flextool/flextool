@@ -9,22 +9,18 @@ round-trip, as the xlsx "update version" flow relies on it.
 from __future__ import annotations
 
 import pytest
-from spinedb_api import Array, Map, from_database, to_database
+from spinedb_api import Array, Map
 
-from flextool._resources import package_data_path
-from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import (
     read_behaviour_markers,
-    read_self_describing_excel,
 )
 from flextool.process_inputs.write_self_describing_to_db import (
     restore_behaviour_markers,
-    write_sheet_data_to_db,
 )
-from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import new_db, plain, round_trip, stored_values
+
 MARKER = ("flextool_behaviour_change:user_constraint_prebuilt_nets_retirements", "77")
 
 
@@ -87,53 +83,20 @@ LINKS = [("storage__node", ("bat", "n1")), ("group__storage", ("g_retire", "bat"
 
 @pytest.fixture(scope="module")
 def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list, str]:
-    out = tmp_path_factory.mktemp("v77_rt")
-    src = out / "src.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
-    src_url = f"sqlite:///{src}"
-    with open_database_mapping(src_url) as db:
-        for cls, byname, _, _ in VALUES:
-            if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
-                db.add_entity(entity_class_name=cls, entity_byname=byname)
-        for cls, byname in LINKS:
-            db.add_entity(entity_class_name=cls, entity_byname=byname)
-        db.add_entity_alternative(entity_class_name="storage", entity_byname=("bat",), alternative_name="base",
-                                  active=True)
-        for cls, byname, name, value in VALUES:
-            v, t = to_database(value)
-            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
-                                   alternative_name="base", value=v, type=t)
-        db.add_item("metadata", name=MARKER[0], value=MARKER[1])
-        db.commit_session("v77 shapes")
+    folder = tmp_path_factory.mktemp("v77_rt")
+    url = round_trip(new_db(folder / "src.sqlite", entities=[*dict.fromkeys(row[:2] for row in VALUES), *LINKS],
+                            entity_alternatives=[("storage", ("bat",), "base", True)],
+                            parameter_values=[(*row, "base") for row in VALUES], metadata=[MARKER]), folder)
+    xlsx = str(folder / "book.xlsx")
+    restore_behaviour_markers(url, read_behaviour_markers(xlsx))
 
-    xlsx = out / "rt.xlsx"
-    export_to_excel(src_url, str(xlsx), include_advanced=True)
-    rt = out / "rt.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
-    rt_url = f"sqlite:///{rt}"
-    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
-    write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
-    restore_behaviour_markers(rt_url, read_behaviour_markers(str(xlsx)))
-
-    result: dict = {}
-    with open_database_mapping(rt_url) as db:
-        for p in db.get_parameter_value_items():
-            result[(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"],
-                    p["alternative_name"])] = from_database(p["value"], p["type"])
+    result: dict = stored_values(url)
+    with open_database_mapping(url) as db:
         markers = [(m["name"], m["value"]) for m in db.get_items("metadata")]
         result["entities"] = {(e["entity_class_name"], tuple(e["entity_byname"])) for e in db.get_items("entity")}
         result["active"] = {(a["entity_class_name"], tuple(a["entity_byname"]), a["alternative_name"]): a["active"]
                             for a in db.get_items("entity_alternative")}
-    return result, markers, str(xlsx)
-
-
-def _flatten(value) -> object:
-    """Comparable form: nested (index, value) tuples for Maps, a list for Arrays."""
-    if isinstance(value, Map):
-        return tuple((str(i), _flatten(v)) for i, v in zip(value.indexes, value.values))
-    if isinstance(value, Array):
-        return ("array", tuple(value.values))
-    return value
+    return result, markers, xlsx
 
 
 @pytest.mark.parametrize("cls,byname,name,value", VALUES, ids=[f"{v[0]}.{v[2]}.{v[1][0]}" for v in VALUES])
@@ -141,7 +104,7 @@ def test_value_survives_workbook_round_trip(round_tripped, cls, byname, name, va
     result, _, _ = round_tripped
     key = (cls, byname, name, "base")
     assert key in result, f"{cls}.{name} of {byname[0]} was lost on the workbook round-trip"
-    assert _flatten(result[key]) == _flatten(value)
+    assert plain(result[key]) == plain(value)
 
 
 def test_behaviour_markers_survive_workbook_round_trip(round_tripped) -> None:
@@ -176,7 +139,7 @@ def test_restored_markers_keep_one_item_per_name(tmp_path) -> None:
     import json
 
     rt = tmp_path / "target.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    new_db(rt)
     url = f"sqlite:///{rt}"
     rewritten = "flextool_behaviour_change:storage_fix_method_rewritten"
     stored = {"since": 77, "rewrites": [["ev", "A", "fix_start", "fix_nothing"]], "undecided": []}

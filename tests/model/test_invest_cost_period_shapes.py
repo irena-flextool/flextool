@@ -23,13 +23,14 @@ Every DB is built from a JSON fixture plus an override alternative (never a chec
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -38,33 +39,17 @@ MULTI = "wind_battery_invest_lifetime_renew_4solve"
 PERIODS = ["p2020", "p2025", "p2030", "p2035"]
 
 
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _pmap(values: dict[str, float], index_name: str = "period") -> dict:
-    return _lp_snapshot()._pmap(values, index_name)
+    return lp_snapshot()._pmap(values, index_name)
 
 
 def _solve(tmp_path_factory, fixture: str, patch) -> dict:
     """Build the DB from ``fixture`` + ``patch(data) -> (data, scenario)`` and run it."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data, scenario = patch(json.loads((FIXTURES / fixture).read_text()))
     work = tmp_path_factory.mktemp("invest_cost_shapes")
-    json_path = work / "fixture.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / "fixture.sqlite")
-    migrate_database(url)
+    url = new_db(work / "fixture.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "work", keep_solutions=True)
     assert steps, "run_chain_from_db produced no orchestration steps"
     for step in steps.values():
@@ -74,7 +59,7 @@ def _solve(tmp_path_factory, fixture: str, patch) -> dict:
 
 def _overlay(values: list, base: str = BASE):
     def patch(data):
-        return _lp_snapshot()._overlay(data, name="custom", base=base, values=values), "custom"
+        return lp_snapshot()._overlay(data, name="custom", base=base, values=values), "custom"
     return patch
 
 
@@ -231,7 +216,7 @@ def test_period_map_restricted_to_solve_invest_periods(tmp_path_factory):
 
 def _stoch_store(cost_map: dict[str, float]):
     def patch(data):
-        lps = _lp_snapshot()
+        lps = lp_snapshot()
         data = lps._patch_stoch_invest_storage(data)
         for pv in data["parameter_values"]:
             if pv[0] == "storage" and pv[1] == "store" and pv[2] == "invest_cost_energy":

@@ -1,24 +1,24 @@
 """Tests for :func:`add_alternative_to_scenario`.
 
 Appending an alternative onto a scenario's ordered alternative stack at the
-TOP rank (highest = applied last, so it overrides the baseline). The fixture
-is built from the FlexTool JSON schema (CLAUDE.md invariant #3 — never read a
-checked-in ``.sqlite``).
+TOP rank (highest = applied last, so it overrides the baseline). The database
+is built once, on a copy of the session's schema database; each test gets a copy.
 """
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 import pytest
 from spinedb_api import import_data
 
-from flextool._resources import package_data_path
 from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
     create_scenario_with_alternative,
     dedup_alternative_name,
     existing_alternative_names,
 )
-from flextool.update_flextool import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
 SCENARIO = "stack_scen"
@@ -27,14 +27,13 @@ MID_ALT = "mid_alt"
 RP_ALT = "rp_alt"
 
 
-def _build_db(db_path: str) -> str:
+@pytest.fixture(scope="module")
+def stack_db(schema_db_url: str, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Schema-complete DB: one scenario with two ranked alternatives plus a
     separate RP-style alternative NOT yet in the stack."""
-    initialize_database(
-        str(package_data_path("schemas/spinedb_schema.json")), db_path
-    )
-    url = f"sqlite:///{db_path}"
-    with open_database_mapping(url) as db:
+    db_path = tmp_path_factory.mktemp("stack") / "stack.sqlite"
+    shutil.copy(schema_db_url.removeprefix("sqlite:///"), db_path)
+    with open_database_mapping(f"sqlite:///{db_path}") as db:
         _, errors = import_data(
             db,
             alternatives=[
@@ -52,7 +51,13 @@ def _build_db(db_path: str) -> str:
         if errors:
             raise RuntimeError(f"fixture import errors: {errors[:5]}")
         db.commit_session("scenario stack fixture")
-    return url
+    return db_path
+
+
+@pytest.fixture
+def url(stack_db: Path, tmp_path: Path) -> str:
+    """A copy of the database for one test."""
+    return f"sqlite:///{shutil.copy(stack_db, tmp_path / 'stack.sqlite')}"
 
 
 def _stack(url: str, scenario: str) -> list[str]:
@@ -68,8 +73,7 @@ def _ranks(url: str, scenario: str) -> list[int]:
         return sorted(sa["rank"] for sa in items)
 
 
-def test_appends_rp_alt_at_top(tmp_path):
-    url = _build_db(str(tmp_path / "append.sqlite"))
+def test_appends_rp_alt_at_top(url):
     assert _stack(url, SCENARIO) == [BASE_ALT, MID_ALT]
 
     add_alternative_to_scenario(url, SCENARIO, RP_ALT)
@@ -81,8 +85,7 @@ def test_appends_rp_alt_at_top(tmp_path):
     assert _ranks(url, SCENARIO) == [1, 2, 3]
 
 
-def test_idempotent(tmp_path):
-    url = _build_db(str(tmp_path / "idempotent.sqlite"))
+def test_idempotent(url):
     add_alternative_to_scenario(url, SCENARIO, RP_ALT)
     stack_after_first = _stack(url, SCENARIO)
     ranks_after_first = _ranks(url, SCENARIO)
@@ -98,10 +101,9 @@ def test_idempotent(tmp_path):
     assert _stack(url, SCENARIO) == stack_after_first
 
 
-def test_existing_alternative_names(tmp_path):
-    url = _build_db(str(tmp_path / "existing.sqlite"))
-    names = existing_alternative_names(url)
-    assert {BASE_ALT, MID_ALT, RP_ALT} <= names
+def test_existing_alternative_names(url):
+    # ``base`` comes with the schema.
+    assert existing_alternative_names(url) == {"base", BASE_ALT, MID_ALT, RP_ALT}
 
 
 def test_dedup_alternative_name():
@@ -120,8 +122,7 @@ def test_dedup_alternative_name():
     )
 
 
-def test_create_scenario_clones_stack_and_appends(tmp_path):
-    url = _build_db(str(tmp_path / "new_scen.sqlite"))
+def test_create_scenario_clones_stack_and_appends(url):
     new_scen = f"{SCENARIO}_{RP_ALT}"
 
     create_scenario_with_alternative(url, SCENARIO, new_scen, RP_ALT)
@@ -133,8 +134,7 @@ def test_create_scenario_clones_stack_and_appends(tmp_path):
     assert _ranks(url, new_scen) == [1, 2, 3]
 
 
-def test_create_scenario_idempotent(tmp_path):
-    url = _build_db(str(tmp_path / "new_scen_idem.sqlite"))
+def test_create_scenario_idempotent(url):
     new_scen = f"{SCENARIO}_{RP_ALT}"
     create_scenario_with_alternative(url, SCENARIO, new_scen, RP_ALT)
     stack_after_first = _stack(url, new_scen)
@@ -145,29 +145,25 @@ def test_create_scenario_idempotent(tmp_path):
     assert stack_after_first.count(RP_ALT) == 1
 
 
-def test_create_scenario_missing_base_raises(tmp_path):
-    url = _build_db(str(tmp_path / "new_scen_missing.sqlite"))
+def test_create_scenario_missing_base_raises(url):
     with pytest.raises(ValueError, match="no_such_scenario"):
         create_scenario_with_alternative(
             url, "no_such_scenario", "whatever", RP_ALT
         )
 
 
-def test_create_scenario_missing_alt_raises(tmp_path):
-    url = _build_db(str(tmp_path / "new_scen_missing_alt.sqlite"))
+def test_create_scenario_missing_alt_raises(url):
     with pytest.raises(ValueError, match="no_such_alt"):
         create_scenario_with_alternative(
             url, SCENARIO, f"{SCENARIO}_x", "no_such_alt"
         )
 
 
-def test_missing_scenario_raises(tmp_path):
-    url = _build_db(str(tmp_path / "missing_scen.sqlite"))
+def test_missing_scenario_raises(url):
     with pytest.raises(ValueError, match="no_such_scenario"):
         add_alternative_to_scenario(url, "no_such_scenario", RP_ALT)
 
 
-def test_missing_alternative_raises(tmp_path):
-    url = _build_db(str(tmp_path / "missing_alt.sqlite"))
+def test_missing_alternative_raises(url):
     with pytest.raises(ValueError, match="no_such_alt"):
         add_alternative_to_scenario(url, SCENARIO, "no_such_alt")

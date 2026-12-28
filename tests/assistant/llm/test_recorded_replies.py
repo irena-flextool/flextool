@@ -3,8 +3,11 @@
 For every recording under ``recorded/<preset>/``: the scrub check finds nothing (no key, no long run of letters and
 digits outside a signature, no absolute path, no e-mail address, no request header, no identification header of a
 provider library, only the fixture's project name, no private address or host), and the recording replays through the real session and
-backend to its recorded final answers.  The recordings are made by the owner with ``tools/record_llm_replies.py``
-(``docs/dev/testing.md``, "Recorded provider replies"); while there are none, these tests are skipped.
+backend to its recorded final answers, each question answered or not as recorded.  The first question of the Ollama
+recording is not answered: at the tool limit the model asked for another tool (``ok`` was corrected by hand; the
+recorder refuses such a chat now).  The answers come from the recording whatever is sent, so the test also checks what
+FlexTool did: the tools it called and refused, their results in the next request, and the tools it offered.  The recordings are made by the owner with ``tools/record_llm_replies.py``
+(``docs/dev/testing.md``, "Recorded provider replies").
 
 The recorder itself is tested here without any AI service: against a loopback server whose answers are written
 in this file, its recording must pass the same check and replay, and the scrub and the check are tested on texts
@@ -15,22 +18,58 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from tests.assistant.conftest import PROJECT_DIR_NAME
+from tests.assistant.conftest import BASIC_TOOLS, PROJECT_DIR_NAME
 from tests.assistant.llm import recordings
+from tests.assistant.llm.local_server import start_serving
 from tests.assistant.llm.wire import openai_sse
 
-NO_RECORDINGS = ("No recorded provider replies yet. Record them with tools/record_llm_replies.py "
-                 "(docs/dev/testing.md, \"Recorded provider replies\").")
-RECORDINGS = recordings.recordings()
-CASES = [pytest.param(p, id=f"{p.parent.name}/{p.stem}") for p in RECORDINGS] or \
-    [pytest.param(None, id="none", marks=pytest.mark.skip(reason=NO_RECORDINGS))]
+CASES = [pytest.param(p, id=f"{p.parent.name}/{p.stem}") for p in recordings.recordings()]
+
+
+#: Per question of a recording, the tools the model called in it and whether each call is answered, by hand from the
+#: recorded arguments and the project of the tests (tests.json, whose scenario coal has unit coal_plant with
+#: ``existing`` 500; three run folders; node_d_ee of coal_1 with 1 and 2 for west).  A new recording needs its own.
+ANSWERED, REFUSED = True, False
+CALLS = {
+    "anthropic/two_questions": [
+        [("get_entity", REFUSED),                   # no scenario named, and the source has many
+         ("get_parameter", REFUSED),                # unit has no parameter "existing_capacity"
+         ("search_docs", ANSWERED), ("get_parameter", ANSWERED)],
+        [("list_runs", ANSWERED), ("query_result", ANSWERED)]],
+    "ollama/two_questions": [
+        [("get_entity", ANSWERED),
+         ("get_parameter", REFUSED),                # unit has no parameter "capacity"
+         ("search_docs", ANSWERED)],
+        [("search_docs", ANSWERED), ("get_entity", ANSWERED), ("get_parameter", ANSWERED),
+         ("get_parameter", ANSWERED), ("list_runs", ANSWERED), ("query_result", ANSWERED), ("query_result", ANSWERED),
+         ("query_result", ANSWERED), ("find_result_tables", ANSWERED)]],
+}
+#: What the last request of a recording holds of the results: the existing capacity, from the database.
+CAPACITY = '"parameter":"existing","scenario":"coal","stored":true,"is_default":false,"value":500.0'
+
+
+def _results_sent(body: dict) -> str:
+    """The text of the tool results in a request (Anthropic's blocks or Chat Completions' messages)."""
+    texts = []
+    for message in body["messages"]:
+        if message["role"] == "tool":
+            texts.append(message["content"])
+        elif isinstance(message["content"], list):
+            texts += [json.dumps(b["content"], ensure_ascii=False) if isinstance(b["content"], list) else b["content"]
+                      for b in message["content"] if b.get("type") == "tool_result"]
+    return "\n".join(texts).replace('\\"', '"')
+
+
+def test_there_are_recordings() -> None:
+    """Without one, the two tests below have no case and pytest passes over them in silence."""
+    assert {case.values[0].parent.name for case in CASES} >= {"anthropic", "ollama"}
+    assert {case.id for case in CASES} == set(CALLS)
 
 
 @pytest.mark.parametrize("path", CASES)
@@ -43,9 +82,14 @@ def test_a_recording_passes_the_scrub_check(path: Path) -> None:
 @pytest.mark.parametrize("path", CASES)
 def test_a_recording_replays_to_its_answers(path: Path, assistant_project: Path, tmp_path: Path) -> None:
     record = recordings.load(path)
-    texts, transport = recordings.replay(record, assistant_project, tmp_path / "replay_config")
-    assert texts == [q["final_text"] for q in record["questions"]]
+    outcomes, transport = recordings.replay(record, assistant_project, tmp_path / "replay_config")
+    assert outcomes == recordings.recorded_outcomes(record)
     assert transport.served == len(transport.exchanges)
+    assert all(bool(text.strip()) == ok for text, ok in outcomes)        # an answer has text; no text is no answer
+    assert transport.calls == CALLS[f"{path.parent.name}/{path.stem}"]
+    assert record["tier"] == "small"
+    assert [recordings.sent_tools(body) for body in transport.sent] == [list(BASIC_TOOLS)] * transport.served
+    assert any(CAPACITY in _results_sent(body) for body in transport.sent)
 
 
 # --- the scrub and the check --------------------------------------------------------------------------------------
@@ -167,7 +211,7 @@ class ScriptedServer:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        start_serving(self.server)
 
     def close(self) -> None:
         self.server.shutdown()
@@ -188,6 +232,7 @@ def test_the_recorder_writes_a_recording_that_passes_the_check_and_replays(assis
     finally:
         server.close()
     assert [q["tools"] for q in raw["questions"]] == [["search_docs"], ["list_runs"]]
+    assert [len(recordings.sent_tools(body)) for body in server.bodies] == [19] * 4      # every tool above basic
     assert len(raw["exchanges"]) == 4 and all(e["phase"] == "chat" for e in raw["exchanges"])
     assert "x-request-id" not in raw["exchanges"][0]["headers"]
     clean = recorder.finish(raw, assistant_project, tmp_path)
@@ -197,9 +242,10 @@ def test_the_recorder_writes_a_recording_that_passes_the_check_and_replays(assis
     assert written["base_url"] == recordings.CUSTOM_BASE_URL
     assert recordings.problems(written, project_name=PROJECT_DIR_NAME) == []
     assert "<run id 1>" in json.dumps(written, ensure_ascii=False)       # list_runs returned run ids
-    texts, _transport = recordings.replay(written, assistant_project, tmp_path / "again")
-    assert texts == ["coal_plant has an existing capacity in MW (default convention).",
-                     "The runs are coal_1, coal_chp_1 and base_1."]
+    outcomes, transport = recordings.replay(written, assistant_project, tmp_path / "again")
+    assert transport.calls == [[("search_docs", ANSWERED)], [("list_runs", ANSWERED)]]
+    assert outcomes == [("coal_plant has an existing capacity in MW (default convention).", True),
+                        ("The runs are coal_1, coal_chp_1 and base_1.", True)]
 
 
 def test_the_recorder_refuses_fewer_than_two_tool_rounds(assistant_project, tmp_path):
@@ -211,6 +257,20 @@ def test_the_recorder_refuses_fewer_than_two_tool_rounds(assistant_project, tmp_
                             project=assistant_project, work=tmp_path, say=lambda _text: None)
     finally:
         server.close()
+
+
+def test_the_recorder_refuses_a_question_without_an_answer(assistant_project, tmp_path):
+    """The model asks for a tool in every reply, also when it is asked to answer without tools.  Medium: 8 steps, the
+    note request, then the answer without tools."""
+    recorder = _recorder()
+    server = ScriptedServer([_tool_call(n, "search_docs", json.dumps({"query": f"capacity {n}"})) for n in range(10)])
+    try:
+        with pytest.raises(SystemExit, match="Not written: the question failed: The model returned an empty answer."):
+            recorder.record("openai_compatible", "loopback-model", base_url=server.url, tier="medium",
+                            project=assistant_project, work=tmp_path, say=lambda _text: None)
+    finally:
+        server.close()
+    assert len(server.bodies) == 10 and server.bodies[-1]["tool_choice"] == "none"
 
 
 # --- Ollama's "error parsing tool call" (gpt-oss, 2026-11-11) ----------------------------------------------------
@@ -254,8 +314,8 @@ def test_an_unreadable_tool_call_is_asked_again_and_the_question_answered(assist
     asks again, runs list_runs and gives the final answer; the three recorded answers are all used."""
     record = _ollama_unreadable_planted()
     assert recordings.problems(record, project_name=PROJECT_DIR_NAME) == []
-    texts, transport = recordings.replay(record, assistant_project, tmp_path / "replay_config")
-    assert texts == ["The project has runs."]
+    outcomes, transport = recordings.replay(record, assistant_project, tmp_path / "replay_config")
+    assert outcomes == [("The project has runs.", True)]
     assert transport.served == 3
 
 

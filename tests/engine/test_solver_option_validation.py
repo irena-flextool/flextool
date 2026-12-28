@@ -16,7 +16,6 @@ here cover in-process and ``--save-memory``.
 """
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import os
@@ -42,6 +41,8 @@ from flextool.engine.solve._solver_dispatch import (
 )
 from flextool.engine.solve._subprocess_solve import _SCRIPTS, _join_script, commercial_params
 from flextool.run_options import RunOptions
+
+from tests.db_utils import b64, new_db
 
 _NO_FLAGS = RunOptions.from_env({})
 _COMMERCIAL = ["gurobi", "cplex", "xpress", "copt"]
@@ -815,20 +816,11 @@ def test_precommand_warns_once_per_solve_per_run(caplog, _fresh_run_warnings) ->
 _E2E_SOLVE = "y2020_2day_dispatch"
 
 
-def _b64(x, kind: str) -> list:
-    return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
-
-
 @pytest.fixture(scope="module")
 def paths_db(tmp_path_factory) -> tuple[str, Path]:
     """``tests.json`` with two scenarios on the ``coal`` LP, both with a ``solver_precommand`` that would create
     a marker file: ``item236_paths`` (HiGHS file options with full paths in ``solver_arguments``) and
     ``item236_names`` (the same options with plain file names): (url, folder)."""
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
-
-    from flextool.update_flextool.db_migration import migrate_database
 
     folder = tmp_path_factory.mktemp("item236_paths")
     data = json.loads((TESTS_DIR / "fixtures" / "tests.json").read_text(encoding="utf-8"))
@@ -842,17 +834,14 @@ def paths_db(tmp_path_factory) -> tuple[str, Path]:
         ]}
         data["alternatives"].append([alt, ""])
         data["parameter_values"] += [
-            ["solve", _E2E_SOLVE, "solver_arguments", _b64(args, "map"), alt],
-            ["solve", _E2E_SOLVE, "solver_precommand", _b64(precommand, "str"), alt],
+            ["solve", _E2E_SOLVE, "solver_arguments", b64(args, "map"), alt],
+            ["solve", _E2E_SOLVE, "solver_precommand", b64(precommand, "str"), alt],
         ]
         data["scenarios"].append([alt, False, ""])
         chain = ["init", "west", "coal", alt]
         for a, before in zip(chain, chain[1:] + [None]):
             data["scenario_alternatives"].append([alt, a, before])
-    json_path = folder / "paths.json"
-    json_path.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(json_path, folder / "paths.sqlite")
-    migrate_database(url)
+    url = new_db(folder / "paths.sqlite", data)
     return url, folder
 
 

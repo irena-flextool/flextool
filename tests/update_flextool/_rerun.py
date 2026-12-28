@@ -64,11 +64,42 @@ def copy_db(source: Path, target: Path) -> Path:
     return target
 
 
+def at_version(tmp_path_factory, version: int) -> Path:
+    """An empty database with the schema of data version *version*, to copy and never to change: the bundled v25 template
+    upgraded that far (about 14 s to 82).  Built once per process, from the nearest lower version that it has."""
+    folder = tmp_path_factory.getbasetemp() / "at_version"
+    folder.mkdir(exist_ok=True)
+    path = folder / f"v{version}.sqlite"
+    if not path.exists():
+        building = folder / "building.sqlite"
+        lower = [v for v in (int(p.stem[1:]) for p in folder.glob("v*.sqlite")) if v < version]
+        if lower:
+            copy_db(folder / f"v{max(lower)}.sqlite", building)
+        else:
+            quiet(initialize_database, str(TEMPLATES / "flextool_template_v25.json"), str(building))
+        migrate(building, up_to=version)
+        building.replace(path)
+    return path
+
+
 def restamp(db, version: int) -> None:
     """Set ``model.version`` of the open *db* to *version* in its session (the caller commits)."""
     pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
     val, typ = to_database(float(version))
     db.update_parameter_definition(id=pdef["id"], default_value=val, default_type=typ)
+
+
+def upgrade_from_89(url: str, former: dict) -> None:
+    """The current database at *url* as one of FlexTool 4.8.1 whose definitions *former* ``{(class, parameter): default}``
+    had those defaults, upgraded."""
+    with open_database_mapping(url) as db:
+        for (cls, parameter), default in former.items():
+            raw, kind = to_database(default) if default is not None else (None, None)
+            pdef = db.get_item("parameter_definition", entity_class_name=cls, name=parameter)
+            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        restamp(db, 89)
+        db.commit_session("a database of FlexTool 4.8.1")
+    migrate(Path(url.removeprefix("sqlite:///")))
 
 
 def restamp_file(path: Path, version: int) -> None:

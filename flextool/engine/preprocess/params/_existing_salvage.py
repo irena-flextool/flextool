@@ -1,5 +1,5 @@
 """The salvage and replacement prices of existing capacity: the settlement of a retirement of existing capacity and
-its level salvage credit (:func:`existing_salvage`, ``ed_divest_salvage`` / ``ed_existing_salvage_credit``,
+its level salvage credit (:func:`existing_salvage`, ``ed_divest_salvage`` / ``edl_existing_credit_lines``,
 :func:`apply_retirement_salvage`) and the prices of the replacements of an existing ``reinvest_automatic`` chain
 (:func:`existing_replacement_prices`, :func:`apply_existing_replacement`).
 """
@@ -44,7 +44,6 @@ class ExistingSalvage(NamedTuple):
     """The salvage terms of existing capacity (:func:`existing_salvage`)."""
 
     divest: pl.DataFrame
-    credit: pl.DataFrame
     prices: pl.DataFrame
     divest_lines: pl.DataFrame
     credit_lines: pl.DataFrame
@@ -67,10 +66,10 @@ def existing_salvage(source: "InputSource",
                      provider: "object | None",
                      run_factor: "Param | None" = None,
                      ) -> "ExistingSalvage":
-    """``(divest_salvage, credit, prices, divest_lines, credit_lines)`` (:class:`ExistingSalvage`) of the existing
+    """``(divest_salvage, prices, divest_lines, credit_lines)`` (:class:`ExistingSalvage`) of the existing
     capacity of the entities that may retire (entityDivest):
-    the salvage term of the retirement coefficient, the level salvage credit of the objective constant and the
-    existing cohort's prices (``divest_salvage_p`` / ``existing_salvage`` OBJ headers)::
+    the salvage term of the retirement coefficient (``divest_cost_p`` OBJ header), the existing cohort's prices and
+    the reported lines of both and of the level salvage credit, a constant that the objective leaves out::
 
         divest_salvage[e,d] = [y[d] < y_eol_x]·(D(d)·S_d − a_x·S̄_x[e,d]) − chain[e,d]
                                                                 (e ∈ entityDivest, d ∈ period_invest)
@@ -100,7 +99,7 @@ def existing_salvage(source: "InputSource",
     span: the credits sum to its salvage once, never more).  Retiring it in d receives S_d at the start of d and
     gives back every credit of the cohort (history included, along d's lineage of a stochastic fan, each calendar
     period once), so a retired MW earns exactly S_d·D(d).  Rows of ``divest_salvage`` only where S_d or a_x is not
-    0; ``credit`` only where a_x is not 0; ``prices`` ``[e, r_loan, a_salv, nsv_eol]`` (r_x, a_x, S_x) of every
+    0; ``prices`` ``[e, r_loan, a_salv, nsv_eol]`` (r_x, a_x, S_x) of every
     entity of entityDivest with an existing cohort.  All frames Utf8 keyed.
 
     The line frames (``[e, d, line, d_report, value]``, :mod:`._cost_lines`): ``divest_lines`` the events of
@@ -125,7 +124,7 @@ def existing_salvage(source: "InputSource",
     empty_ed = pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
     empty_prices = pl.DataFrame(schema={"e": pl.Utf8, **{c: pl.Float64 for c in _EXISTING_PRICE_COLUMNS}})
     no_lines = stack_lines(pl.DataFrame(), ("e", "d"), [])
-    nothing = ExistingSalvage(empty_ed, empty_ed, empty_prices, no_lines, no_lines)
+    nothing = ExistingSalvage(empty_ed, empty_prices, no_lines, no_lines)
     divesting = _utf8_ed(_entity_invest_set_lf(source, DIVEST_NOT_ALLOWED), ("e",)).select("e").unique()
     years = cohort_years(source, active_solve, workdir, provider=provider)
     start = run_start_period(years)
@@ -235,7 +234,7 @@ def existing_salvage(source: "InputSource",
     divest_lines = (pl.concat([own_lines, chain_lines.drop("root")], how="vertical_relaxed")
                       .group_by("e", "d", "line", "d_report", maintain_order=True).agg(pl.col("value").sum())
                       .sort("e", "d", "line", "d_report"))
-    return ExistingSalvage(divest, credit.sort("e", "d"), prices, divest_lines,
+    return ExistingSalvage(divest, prices, divest_lines,
                            credit_lines.sort("e", "d", "line", "d_report"))
 
 
@@ -317,12 +316,10 @@ def apply_existing_replacement(flex_data: object,
                                lineage: pl.DataFrame | None,
                                workdir: Path | None,
                                provider: "object | None" = None) -> None:
-    """Set ``ed_existing_replacement`` (``[e, d]``: the price per year of the replacement of existing
-    reinvest_automatic capacity in service in d times the solve's investment factor inflation_inv[d], CUR/MW; the
-    objective constant ``existing_replacement`` with include_existing_fixed_cost), its reported twin
-    ``edl_existing_replacement_lines`` (the cost lines per MW of existing capacity in the run's periods,
-    :func:`_existing_replacement_lines`) and the existing generations' prices in ``flex_data.cohort``.  ``None``
-    without a replacement in the periods."""
+    """Set the reported price of the replacement of existing reinvest_automatic capacity, a constant that the objective
+    leaves out: ``edl_existing_replacement_lines`` (the cost lines per MW of existing capacity in the run's periods,
+    :func:`_existing_replacement_lines`; ``None`` without a replacement in the periods), and the existing generations'
+    prices in ``flex_data.cohort``."""
     years = _chain_years(source, active_solve, provider)
     run = run_years(source, active_solve, list(period_in_use), workdir, provider=provider)
     run_periods = list(run[0]) if run is not None else [str(d) for d in period_in_use]
@@ -335,14 +332,6 @@ def apply_existing_replacement(flex_data: object,
     prices = existing_replacement_prices(source, active_solve, [str(d) for d in period_in_use], years,
                                          lineage=lineage, workdir=workdir, provider=provider)
     warn_free_replacement_salvage(prices, getattr(flex_data, "p_entity_pre_existing", None))
-    factor = getattr(flex_data, "p_inflation_inv_run", None)
-    if prices.height == 0 or factor is None:
-        flex_data.ed_existing_replacement = None
-    else:
-        f = factor.frame.select(pl.col("d").cast(pl.Utf8), factor=pl.col("value"))
-        flex_data.ed_existing_replacement = _ed_param(
-            prices.join(f, on="d", how="inner").select("e", "d", value=pl.col("value") * pl.col("factor"))
-                  .filter(pl.col("value") != 0.0))
     from flextool.engine.preprocess.params._cohorts import existing_generations
     gens = chain_generations(existing_generations(source, active_solve, workdir, provider=provider), "existing")
     _set_generation_prices(flex_data, source, active_solve, gens.filter(~pl.col("cohort").str.ends_with(":1")),
@@ -363,9 +352,8 @@ def apply_retirement_salvage(flex_data: object,
                              provider: "object | None" = None,
                              ) -> None:
     """Set the salvage terms of the retirement of existing capacity (:func:`existing_salvage`):
-    ``ed_divest_salvage`` (the salvage part of the ``v_divest`` coefficient), ``ed_existing_salvage_credit`` (the
-    level salvage credit of the objective constant), the existing cohort's prices (``r_loan``,
-    ``a_salv``, ``nsv_eol``) and the cost lines of the reported costs (``edl_divest_lines``: per MW retired,
+    ``ed_divest_salvage`` (the salvage part of the ``v_divest`` coefficient), the existing cohort's prices
+    (``r_loan``, ``a_salv``, ``nsv_eol``) and the cost lines of the reported costs (``edl_divest_lines``: per MW retired,
     ``edl_existing_credit_lines``: per MW of existing capacity; :func:`existing_salvage`).  The only derivation of these
     terms: a Spine solve (:func:`._lifetime_costs.apply_npv`) and a synthetic sub-solve
     (:func:`._lifetime_costs.apply_run_fields_of_synthetic_solve`) call it alike."""
@@ -373,13 +361,12 @@ def apply_retirement_salvage(flex_data: object,
         source, active_solve, period_invest, period_in_use, period_universe, period_with_history,
         lineage=lineage, year_rows=year_rows, workdir=workdir, provider=provider,
         run_factor=getattr(flex_data, "p_inflation_inv_run", None))
-    divest, credit, prices = salvage.divest, salvage.credit, salvage.prices
+    divest = salvage.divest
     flex_data.edl_divest_lines = salvage.divest_lines if salvage.divest_lines.height > 0 else None
     flex_data.edl_existing_credit_lines = salvage.credit_lines if salvage.credit_lines.height > 0 else None
     _notice_net_salvage_once(divest["e"].unique().to_list())
     flex_data.ed_divest_salvage = _ed_param(divest) if divest.height > 0 else None
-    flex_data.ed_existing_salvage_credit = _ed_param(credit) if credit.height > 0 else None
-    _set_existing_cohort_prices(flex_data, prices)
+    _set_existing_cohort_prices(flex_data, salvage.prices)
 
 
 def _set_existing_cohort_prices(flex_data: object, prices: pl.DataFrame) -> None:

@@ -371,10 +371,8 @@ def write_outputs_for_solve(
     # order manifest (``output_raw/_solve_order.txt``).  The per-roll
     # variable / param / set parquet readers concat in this order so the
     # ``drop_levels`` ``keep='last'`` dedup picks the same realizing roll
-    # the in-memory oracle does.  Authoritative on the default
-    # ``keep_solutions=False`` flow, where ``solve__p_entity_pre_existing
-    # .csv`` is absent (so ``load_solve_order`` would otherwise fall back
-    # to filesystem glob order and mis-pick the realizing solve label).
+    # the in-memory oracle does.  Without it ``load_solve_order`` would fall
+    # back to filesystem glob order and mis-pick the realizing solve label.
     from flextool.process_outputs.solve_order import append_solve_order
 
     append_solve_order(output_dir, roll_name)
@@ -450,6 +448,7 @@ def write_outputs_for_solve(
         noise_floors=getattr(sol, "flextool_noise_floors", None),
         # The part of each ladder purchase the solve realizes (the measure of the run's realized ladder total).
         realized_shares=ladder_realized_shares(sol, flex_data) if flex_data is not None else None,
+        solution=sol,
     )
 
     # The capacity margin of a solve with investment periods: its per-solve tables (kept under this solve's

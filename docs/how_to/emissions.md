@@ -9,11 +9,11 @@ Carbon dioxide emissions are added to FlexTool by associating relevant `commodit
 The other CO2 parameters are handled through a group of nodes (here the `groups` *co2_price* and *co2_limit*). Therefore one needs to create a group and add all the nodes that supply these commodities (e.g. *coal_market*) to the group with a `group__node` entity (here *co2_price* | *coal_market* and *co2_limit* | *coal_market*).
 To set a price, set the `co2_method` parameter to *price* and give the `co2_price` parameter the desired value (here 50 CUR/tCO2 in the alternative *co2_price*). This price is added to the price of the commodity. 
 
-Alternatively one can set a limit on the CO2 emitted by setting the `co2_method` parameter to *period* or *total* and setting the `co2_max_period` (constant or period map [tCO2/a], annual emissions in each period) parameter or the `co2_max_total` (constant [tCO2], emissions over the whole model horizon: annual emissions times `years_represented`, summed over the periods; in a rolling solve or a chain of solves the remaining budget is carried from one roll or solve to the next) parameter. The alternative *co2_limit* sets `co2_method` *period* and a `co2_max_period` map of 3.0, 2.4, 1.8 and 1.2 Mt/a for the periods p2020, p2025, p2030 and p2035. 
+Alternatively one can set a limit on the CO2 emitted by setting the `co2_method` parameter to *annual* or *cumulative* and setting the `co2_max_annual` (constant or period map [tCO2/a], annual emissions in each period) parameter or the `co2_max_cumulative` (constant or period map [tCO2], emissions over the whole model horizon, or up to the end of each period: annual emissions times `years_represented`, summed over the periods; in a rolling solve or a chain of solves each roll or solve gets what is left after the earlier ones, see [Groups](../reference/groups.md#co2-costs-and-limits)) parameter. The alternative *co2_limit* sets `co2_method` *annual* and a `co2_max_annual` map of 3.0, 2.4, 1.8 and 1.2 Mt/a for the periods p2020, p2025, p2030 and p2035. 
 
-A flow into a node of the same `group` (instead of out of it) is treated as CO2 removal: it earns `co2_content × co2_price` as a credit against the price, and it is subtracted from the group's `co2_max_period` / `co2_max_total` emissions. This is how a direct-air-capture or bio-energy-with-carbon-capture process should be modelled — as a process whose output flow delivers into the group's CO2-content commodity node.
+A flow into a node of the same `group` (instead of out of it) is treated as CO2 removal: it earns `co2_content × co2_price` as a credit against the price, and it is subtracted from the group's `co2_max_annual` / `co2_max_cumulative` emissions. This is how a direct-air-capture or bio-energy-with-carbon-capture process should be modelled — as a process whose output flow delivers into the group's CO2-content commodity node.
 
-These methods can be combined by setting the `co2_method` to *price_period*, *price_total*, *period_total* or *price_period_total*.
+These methods can be combined by setting the `co2_method` to *price_annual*, *price_cumulative*, *annual_cumulative* or *price_annual_cumulative*.
 
 
 ![Add CO2](../img/tutorial/coal_co2.png)
@@ -31,11 +31,11 @@ These methods can be combined by setting the `co2_method` to *price_period*, *pr
 - a constant demand of 300 MW at *west*;
 - *coal_plant* (from *coal*), 50 CUR/MWh, which emits 0.34 / 0.4 = 0.85 t of CO2 per MWh of electricity;
 - a carbon-free *clean_plant* (`existing` 500 MW, `conversion_method` *none*), turned on in this alternative, with a `unit__outputNode` (*clean_plant*, *west*) and no input; its `other_operational_cost` of 80 CUR/MWh is on that flow;
-- `co2_method` *period* on the group *co2_limit*, whose member is *coal_market*.
+- `co2_method` *annual* on the group *co2_limit*, whose member is *coal_market*.
 
 The objectives below assume no `social_discount_rate` (0).
 
-**The trajectories.** Each trajectory alternative sets `co2_max_period` on *co2_limit* as a period map [tCO2/a]:
+**The trajectories.** Each trajectory alternative sets `co2_max_annual` on *co2_limit* as a period map [tCO2/a]:
 
 | Alternative | p2020 | p2025 | p2030 | p2035 |
 |---|---|---|---|---|
@@ -43,7 +43,7 @@ The objectives below assume no `social_discount_rate` (0).
 | *co2_existing_measures* | 2.0 Mt | 1.8 Mt | 1.6 Mt | 1.4 Mt |
 | *co2_additional_measures* | 2.0 Mt | 1.5 Mt | 1.0 Mt | 0.5 Mt |
 
-**No limit is `inf`.** The system alternative sets `co2_method` *period*, and a group with that method must have a `co2_max_period`: no value is an error, and so is a period missing from a map. For no limit in a period, give `inf` there (a constant `inf` limits no period): that period then has no CO2 limit row. Do not use a very large number such as 1e18 instead: it is used as a limit, and a number that large makes the solve numerically unstable (FlexTool warns about values of 1e15 or more). The example's scenario without measures gives 3.0 Mt/a, a limit that does not bind: coal alone would emit 300 MW × 0.85 t/MWh × 8760 h = 2 233 800 t/a. Another way is to set `co2_method` in the trajectory alternatives only.
+**No limit is `inf`.** The system alternative sets `co2_method` *annual*, and a group with that method must have a `co2_max_annual`: no value is an error, and so is a period missing from a map. For no limit in a period, give `inf` there (a constant `inf` limits no period): that period then has no CO2 limit row. Do not use a very large number such as 1e18 instead: it is used as a limit, and a number that large makes the solve numerically unstable (FlexTool warns about values of 1e15 or more). The example's scenario without measures gives 3.0 Mt/a, a limit that does not bind: coal alone would emit 300 MW × 0.85 t/MWh × 8760 h = 2 233 800 t/a. Another way is to set `co2_method` in the trajectory alternatives only.
 
 **The scenarios.** Each scenario is *init*, *west*, *coal*, *co2_trajectory_system* and one trajectory, with the trajectory ranked last so that it overrides the others (see [the tutorial on alternative order](../tutorial.md#step-1-a-node-with-no-units)).
 
@@ -55,11 +55,11 @@ The objectives below assume no `social_discount_rate` (0).
 | *co2_existing_measures* | 2.0, 1.8, 1.6, 1.4 | 35.29 | 3004.8 |
 | *co2_additional_measures* | 2.0, 1.5, 1.0, 0.5 | 35.29 | 3322.45 |
 
-**Compare them.** Run the three scenarios and open them together in the [Results viewer](../flextool_gui_interface.md#result-viewer) with its **Comparison** button, or make comparison plots with [`scenario_results.py`](../terminal_workflow.md#scenario_resultspy-cross-scenario-comparison) `--alternatives co2_without_measures co2_existing_measures co2_additional_measures`. The plots *Emissions CO2 per nodeGroup* and *CO2 period limited shadow price* show the emissions and the CO2 price per period.
+**Compare them.** Run the three scenarios and open them together in the [Results viewer](../flextool_gui_interface.md#result-viewer) with its **Comparison** button, or make comparison plots with [`scenario_results.py`](../terminal_workflow.md#scenario_resultspy-cross-scenario-comparison) `--alternatives co2_without_measures co2_existing_measures co2_additional_measures`. The plots *Emissions CO2 per nodeGroup* and *CO2 annual limit shadow price* show the emissions and the CO2 price per period.
 
 **Things to know.**
 
-- The limit is annual (t/a): each period's emissions are scaled to a full year, whatever the length of its timeset. Use `co2_max_total` with `co2_method` *total* for a budget over the whole horizon (see [CO2 costs and limits](../reference/groups.md#co2-costs-and-limits)).
+- The limit is annual (t/a): each period's emissions are scaled to a full year, whatever the length of its timeset. Use `co2_max_cumulative` with `co2_method` *cumulative* for a budget over the whole horizon (see [CO2 costs and limits](../reference/groups.md#co2-costs-and-limits)).
 - In a rolling solve, each roll may use the part of the period's limit that its horizon reaches, minus what earlier rolls already emitted in that period.
 - CO2 is the only emission that FlexTool tracks, and `co2_content` is a constant per commodity.
 - The limit has no slack. If the system cannot meet a trajectory, the model meets it by leaving demand unserved (the node's upward slack at `penalty_up`; with `penalty_method` *off* on the node, the model is infeasible instead), so check the slack results of a tight trajectory.

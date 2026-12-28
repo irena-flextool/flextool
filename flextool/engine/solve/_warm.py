@@ -42,8 +42,6 @@ __all__ = [
     "_STRUCTURAL_FIELDS",
     "_IncompatibleUpdate",
     "_fingerprint",
-    "_param_frame_equal",
-    "_param_values_position_equal",
     "_reuse_blocker",
     "_values_equal",
     "_apply_warm_updates",
@@ -80,11 +78,11 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     # CO2.
     "flow_from_co2_priced", "flow_from_co2_priced_noEff",
     "flow_to_co2_priced",
-    "group_co2_max_period", "flow_from_co2_capped",
+    "group_co2_max_annual", "flow_from_co2_capped",
     "flow_from_co2_capped_noEff", "group_d_co2_capped",
     "flow_to_co2_capped",
-    "group_co2_max_total", "flow_from_co2_capped_total",
-    "flow_from_co2_capped_total_noEff", "flow_to_co2_capped_total",
+    "group_co2_max_cumulative", "flow_from_co2_capped_cumulative",
+    "flow_from_co2_capped_cumulative_noEff", "flow_to_co2_capped_cumulative",
     # Indirect (CHP).
     "process_indirect", "process_input_flows",
     "process_output_flows", "process_indirect_dt",
@@ -288,77 +286,6 @@ def _time_axis_signature(data: "FlexData") -> tuple:
         + offsets.to_numpy().astype("<i8").tobytes()).hexdigest()
     out.append(("dtttdt_link_offsets", (rows.height, digest)))
     return tuple(out)
-
-
-def _param_frame_equal(a, b) -> bool:
-    """Return True if two polar_high Params have identical frames.
-
-    Compares dim signature and value column row-by-row.  Robust to
-    polars row-order differences via a sort on the dim columns.
-    """
-    if a is None and b is None:
-        return True
-    if (a is None) != (b is None):
-        return False
-    if a.dims != b.dims:
-        return False
-    af = a.frame
-    bf = b.frame
-    if af.height != bf.height:
-        return False
-    if af.height == 0:
-        return True
-    if a.dims:
-        cols = list(a.dims)
-        af = af.sort(cols)
-        bf = bf.sort(cols)
-    return af.equals(bf)
-
-
-def _param_values_position_equal(a, b) -> bool:
-    """Return True if two Params have value columns that are equal at
-    matching positions (after sorting each by its full set of dim
-    columns).
-
-    Captures the rolling-horizon case where dim labels (e.g. ``t``)
-    shift between sub-solves but the per-position values (e.g. constant
-    ``3000.0`` slack penalties for every (n,d,t)) stay identical.
-
-    Returns ``False`` if dim signatures differ or row counts differ.
-    Returns ``True`` if both Params are ``None``.  Otherwise compares
-    the sorted-by-dims value column element-wise within float64
-    precision.
-    """
-    if a is None and b is None:
-        return True
-    if (a is None) != (b is None):
-        return False
-    if a.dims != b.dims:
-        return False
-    af = a.frame
-    bf = b.frame
-    if af.height != bf.height:
-        return False
-    if af.height == 0:
-        return True
-    if a.dims:
-        # Sort each frame by its dim columns positionally — the t-labels
-        # in `a` and `b` differ for rolling-horizon snapshots, so we
-        # can't just compare frames as-is.  Sorting brings the value
-        # columns into 1-to-1 positional correspondence assuming the
-        # sort orders agree (which they do when both sub-solves have
-        # the same number of dim-tuples).  This is a fast O(n log n)
-        # numeric check rather than a full frame equality.
-        cols = list(a.dims)
-        av = af.sort(cols)["value"].to_numpy()
-        bv = bf.sort(cols)["value"].to_numpy()
-    else:
-        av = af["value"].to_numpy()
-        bv = bf["value"].to_numpy()
-    import numpy as np
-    return bool(np.array_equal(av, bv))
-
-
 
 
 # ---------------------------------------------------------------------------

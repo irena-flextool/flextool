@@ -10,7 +10,7 @@ from flextool.engine.model import _group_slack
 from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
 from flextool.engine.model import _self_discharge
-from flextool.engine.input._axis_enums import join_aligned, schema_dtype
+from flextool.engine.input._axis_enums import schema_dtype
 from flextool.engine.model._common import _has_rows
 from flextool.engine.model._pdt_join import (
     compute_pss_dt,
@@ -24,7 +24,7 @@ from flextool.engine.model.core._context import (
     ALWAYS,
     CAPACITY_MARGIN,
     CO2_CAP,
-    CO2_CAP_TOTAL,
+    CO2_CAP_CUMULATIVE,
     DIVEST,
     DIVEST_BUILT,
     DIVEST_N,
@@ -95,7 +95,8 @@ def _prepare(b: _Build) -> None:
     # flow at all) — widen the flag so that case still activates the price
     # term; _obj_co2_price guards each side independently.
     # A start-up draw (process_startup_node) is a fuel draw that is not a flow: a group whose only emitter is a
-    # start-up draw still has its CO2 price term and caps.
+    # start-up draw still has its CO2 price term and caps.  So has one without any emitter whose flows only remove CO2: a
+    # cap below 0 asks for net removal (and the reverse flow of a one-variable connection emits).
     b.has_online_lin = _has_rows(d.process_online_linear)
     b.has_online_int = _has_rows(d.process_online_integer)
     b.has_online = b.has_online_lin or b.has_online_int
@@ -106,14 +107,15 @@ def _prepare(b: _Build) -> None:
                         or (b.has_startup_draw and _has_rows(getattr(d, "startup_from_co2_priced", None))))
     b.has_co2_cap_eff = _has_rows(d.flow_from_co2_capped)
     b.has_co2_cap_noEff = _has_rows(getattr(d, "flow_from_co2_capped_noEff", None))
-    b.has_co2_cap = (b.has_co2_cap_eff or b.has_co2_cap_noEff
+    b.has_co2_cap = (b.has_co2_cap_eff or b.has_co2_cap_noEff or _has_rows(getattr(d, "flow_to_co2_capped", None))
                      or (b.has_startup_draw and _has_rows(getattr(d, "startup_from_co2_capped", None))))
-    b.has_co2_cap_total_eff = _has_rows(getattr(d, "flow_from_co2_capped_total", None))
-    b.has_co2_cap_total_noEff = _has_rows(
-        getattr(d, "flow_from_co2_capped_total_noEff", None))
-    b.has_co2_cap_total = (b.has_co2_cap_total_eff or b.has_co2_cap_total_noEff
+    b.has_co2_cap_cumulative_eff = _has_rows(getattr(d, "flow_from_co2_capped_cumulative", None))
+    b.has_co2_cap_cumulative_noEff = _has_rows(
+        getattr(d, "flow_from_co2_capped_cumulative_noEff", None))
+    b.has_co2_cap_cumulative = (b.has_co2_cap_cumulative_eff or b.has_co2_cap_cumulative_noEff
+                           or _has_rows(getattr(d, "flow_to_co2_capped_cumulative", None))
                            or (b.has_startup_draw
-                               and _has_rows(getattr(d, "startup_from_co2_capped_total", None))))
+                               and _has_rows(getattr(d, "startup_from_co2_capped_cumulative", None))))
     b.has_user_cstr = any(_has_rows(x) for x in (d.cdt_eq, d.cdt_le, d.cdt_ge))
     b.has_profile = any(_has_rows(x) for x in (d.process_profile_upper,
                                                d.process_profile_lower,
@@ -165,10 +167,10 @@ def _prepare(b: _Build) -> None:
         )
         b.has_co2_price = False
     if b.has_co2_cap:
-        _check(d, CO2_CAP, "co2_max_period")
-    if b.has_co2_cap_total:
-        _check(d, CO2_CAP_TOTAL, "co2_max_total")
-        _check_covers_dt(d, "p_years_represented_d", "co2_max_total")
+        _check(d, CO2_CAP, "co2_max_annual")
+    if b.has_co2_cap_cumulative:
+        _check(d, CO2_CAP_CUMULATIVE, "co2_max_cumulative")
+        _check_covers_dt(d, "p_years_represented_d", "co2_max_cumulative")
     if b.has_user_cstr:
         _check(d, USER_CSTR, "user_constraints")
         _validate_online_constraint_coeff(d)
@@ -235,7 +237,6 @@ def _prepare(b: _Build) -> None:
         b.p_oint_rows = b.p_oint_idx
     if b.has_proc:
         b.twoway1var_arcs = _two_way_one_var_arcs(d)
-        _warn_one_variable_efficiency(b)
         procs = [s.select(pl.col("p").cast(pl.Utf8))
                  for s in (d.pd_invest_set if b.has_invest_p else None,
                            d.pd_divest_set if b.has_divest_p else None,
@@ -416,7 +417,7 @@ def _check_storage_accounting(b: _Build) -> None:
     _warn_reference_start_mismatch(b, share)
 
     forward = set()
-    for frame in (d.storage_bind_forward_only, d.storage_bind_forward_only_blended_weights):
+    for frame in (_self_discharge.forward_nodes(d), d.storage_bind_forward_only_blended_weights):
         if _has_rows(frame):
             forward |= set(str(n) for n in frame["n"].to_list())
     forward -= carried
@@ -580,39 +581,6 @@ def _validate_storage_start_end_values(d) -> None:
             message += (f" The database upgrade could not choose for {node} (alternative {alternative}) because "
                         f"scenarios {', '.join(scenarios)} used it differently.")
     raise FlexToolConfigError(message)
-
-
-def _warn_one_variable_efficiency(b: _Build) -> None:
-    """W-0589 (once per solve): the one-variable connections (twoway1var_arcs) with an efficiency ≠ 1 in the solve.
-
-    Their one signed flow takes f · slope at the source and gives f at the sink in both directions
-    (nodeBalance_back_flow_terms), so the efficiency is a conversion (e.g. MWh to t), not a loss.  Only the
-    connections between nodes in different units keep it: the load boundary sets the slope of the others to 1
-    (``_derived.apply_one_variable_efficiency``, W-0591).  Named: the connection, with its efficiency range over
-    the solve's (d, t) in the details.
-    """
-    d = b.d
-    if not _has_rows(b.twoway1var_arcs) or d.p_slope is None or not _has_rows(d.process_source_sink_eff):
-        return
-    arcs = join_aligned(b.twoway1var_arcs.select("p", "source", "sink"),
-                        d.process_source_sink_eff.select("p", "source", "sink"),
-                        on=["p", "source", "sink"], how="semi")
-    if arcs.height == 0:
-        return
-    slope = d.p_slope.frame
-    if _has_rows(getattr(d, "dt", None)):
-        slope = join_aligned(slope, d.dt.select("d", "t").unique(), on=["d", "t"], how="semi")
-    names = sorted({str(p) for p in arcs.get_column("p").to_list()})
-    hit = (slope.filter(pl.col("p").cast(pl.Utf8).is_in(names) & ((pl.col("value") - 1.0).abs() > 1e-9))
-           .group_by(pl.col("p").cast(pl.Utf8))
-           .agg((1.0 / pl.col("value")).min().alias("lo"), (1.0 / pl.col("value")).max().alias("hi"))
-           .sort("p"))
-    if hit.height == 0:
-        return
-    details = {p: (f"efficiency {lo:g}" if lo == hi else f"efficiency {lo:g} to {hi:g}")
-               for p, lo, hi in hit.iter_rows()}
-    from flextool import run_warnings
-    run_warnings.warn_grouped("W-0589", list(details), solve=b.solve_name, details=details)
 
 
 def _two_way_one_var_arcs(d) -> "pl.DataFrame | None":

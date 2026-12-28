@@ -30,11 +30,7 @@ def _recourse_invest_active(
     this module (``_build_recourse_anchor_pairs`` et al.) and the post-
     Step-2 cascade invariant (``test_meta_provider_invariants``): the
     flag CSV reaches the cascade exclusively through the Provider, never
-    from disk.  On the snapshot-reload path (``load_flextool`` off a
-    dumped workdir) the Provider is seeded from ``solve_data/`` before
-    the cascade runs (``_csv_reload.load_from_dump``), so it carries
-    this key by construction;
-    cascade entry points always thread an explicit Provider.  Tests that
+    from disk; cascade entry points always thread an explicit Provider.  Tests that
     exercise the flag seed the Provider from the workdir the same way.
     ``workdir`` is retained in the signature only to key the canonical
     Provider path (``_provider_key`` ignores the prefix, so the key is

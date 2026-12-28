@@ -16,6 +16,7 @@ from flextool.lean_parquet import write_lean_parquet
 
 if TYPE_CHECKING:
     import highspy
+    from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
 
@@ -24,6 +25,7 @@ from flextool.process_outputs.read_highs_solution._extract import (
     extract_variable,
 )
 from flextool.process_outputs.read_highs_solution._index import (
+    _load_canonical_d_order,
     _load_realized_invest_periods_list,
     _row_index_names,
 )
@@ -52,6 +54,48 @@ def _entity_class_members(provider: "object | None", set_name: str) -> set[str]:
     if frame is None or frame.is_empty() or frame.width == 0:
         return set()
     return set(frame.to_series(0).cast(pl.Utf8).to_list())
+
+
+def write_v_dual_co2_max_cumulative(
+    h: "highspy.Highs",
+    *,
+    solve_name: str,
+    output_dir: Path | str,
+    flex_data: "FlexData | None" = None,
+    scale_the_objective: float | None = None,
+    row_names_cache: "Sequence[str] | None" = None,
+    row_dual: "object | None" = None,
+) -> "Path | None":
+    """Write ``v_dual_co2_max_cumulative__{solve}.parquet``: per realized period (row) and group (column) the dual of one more
+    tonne of ``co2_max_cumulative`` for that period, in the unit of the objective per represented tonne.
+
+    The rows of the cap are ``co2_max_cumulative[g, D]`` and, in a stochastic solve with several scenario paths,
+    ``co2_max_cumulative_path[g, D, leaf]``: a total from the start of the run to the end of period D; and the same with
+    ``_realized`` over the hours that the solve realizes itself.  A tonne emitted (and realized) in period d
+    counts in the row of every total that ends at d or later, on every path (each path's dual carries its branch
+    weight), so its dual is the sum of those rows'.  0 for a group without such a row in this solve.  No file without a
+    group with a cumulative cap, or in a solve that realizes no period."""
+    capped = getattr(flex_data, "group_co2_max_cumulative", None)
+    periods = _load_canonical_d_order(solve_name, flex_data=flex_data)
+    if capped is None or capped.height == 0 or not periods:
+        return None
+    place = {(g, d): k for k, (g, d) in enumerate(flex_data.co2_period_order.select(pl.col("g", "d").cast(pl.Utf8)).iter_rows())}
+    price = {(d, g): 0.0 for d in periods for g in sorted(capped["g"].cast(pl.Utf8).unique())}
+    for name, columns in ((f"co2_max_cumulative{rows}{path}", ("group", "last", *leaf)) for rows in ("", "_realized")
+                          for path, leaf in (("", ()), ("_path", ("leaf",)))):
+        duals = extract_variable(h, name, columns, solve_name=solve_name, has_time=False, has_period=False, source="row_dual",
+                                 value_scale=_resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective),
+                                 row_names_cache=row_names_cache, row_dual=row_dual)
+        for (group, last, *_leaf), dual in duals.iloc[0].items():
+            for d in periods:
+                if (group, d) in place and place[group, d] <= place[group, last]:
+                    price[d, group] += float(dual)
+    frame = pd.Series(price).unstack().reindex(periods)
+    frame.index = pd.MultiIndex.from_product([[solve_name], periods], names=["solve", "period"])
+    frame.columns.name = "group"
+    path = Path(output_dir) / f"v_dual_co2_max_cumulative__{solve_name}.parquet"
+    write_lean_parquet(frame, path)
+    return path
 
 
 def write_v_obj(
@@ -324,6 +368,7 @@ def write_v_self_discharge(
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None",
+    solution: "Solution | None" = None,
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
@@ -340,9 +385,14 @@ def write_v_self_discharge(
     # of the same solve, the carry or the invested start state, which the realized union of the outputs cannot
     # rebuild).  Rows: the realized (d, t) of v_state; columns: the storage nodes with a self_discharge_loss.
 
+    ``solution``: the solve's Solution, for the storage capacity it built and retired, by the variables' LP names
+    (``v_invest_n``): the output adapter has put the investments of processes and storages under one name in ``h``
+    (``engine.output._writer._rename_invest_columns``).  A solve with such a decision stops with an error without it.
+
     None (no file) without FlexData or without such a node.
     """
     from flextool.engine.model import _self_discharge as sd
+    from flextool.engine.model.core._storage_windows_handoff import chosen as solved_decisions
 
     if flex_data is None or flex_data.p_state_self_discharge is None or flex_data.nodeState is None:
         return None
@@ -361,7 +411,8 @@ def write_v_self_discharge(
     rp_start = None
     if fd.nodeState_rp is not None and fd.nodeState_rp.height > 0:
         rp_start = _solution_frame(names, values, "v_state_rp_start", ("n", "d", "t"))
-    start = sd.fix_start_energy(fd, chosen := lambda var, dims: _solution_frame(names, values, var, dims))
+    chosen = solved_decisions(solution)
+    start = sd.fix_start_energy(fd, chosen)
     carry = None
     roll = at(sd.roll_first(fd))
     open_start = sd.open_start_nodes(fd)

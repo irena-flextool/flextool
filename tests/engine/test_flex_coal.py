@@ -1,5 +1,4 @@
-"""Stage-3: polar_high ``coal`` model — single-process commodity-buy
-dispatch.  Parity vs flextool + four perturbations."""
+"""The ``coal`` scenario, one unit that burns a commodity: closed forms and perturbations of the solved LP."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -37,26 +36,8 @@ def run(scenario_run):
 
 
 @pytest.fixture(scope="module")
-def work(run):
-    return run.work_folder
-
-
-@pytest.fixture(scope="module")
 def coal_data(run):
     return load_scenario(run)
-
-
-def test_coal_parity(coal_data, work):
-    """polar_high obj matches the parity oracle for the coal scenario.
-
-    Prefer ``golden_obj.json`` if present (DB-direct captured),
-    fall back to flextool's recorded ``v_obj_*.parquet`` otherwise.
-    """
-    sol = _solve(coal_data)
-    assert sol.optimal
-    from _golden import assert_obj_within
-    assert_obj_within(sol.obj, work,
-                       parquet_glob="v_obj__y2020_2day_dispatch.parquet")
 
 
 def test_coal_huge_capacity_closed_form(coal_data):

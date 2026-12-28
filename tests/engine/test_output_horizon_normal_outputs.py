@@ -23,6 +23,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db, scenario_chain
 from tests.engine.test_output_horizon_dump import _run, _write_outputs
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db
 
@@ -33,8 +34,6 @@ FIXTURES = FLEXTOOL_ROOT / "tests" / "fixtures"
 
 def _db_without_flag(tmp_path_factory, fixture: str) -> str:
     """``fixture`` with its ``model.output_horizon`` value removed."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads((FIXTURES / fixture).read_text())
     before = len(data["parameter_values"])
@@ -42,11 +41,7 @@ def _db_without_flag(tmp_path_factory, fixture: str) -> str:
                                 if not (pv[0] == "model" and pv[2] == "output_horizon")]
     assert len(data["parameter_values"]) == before - 1
     work = tmp_path_factory.mktemp("db_noflag")
-    path = work / fixture
-    path.write_text(json.dumps(data))
-    url = json_to_db(path, work / "db.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "db.sqlite", data)
 
 
 def _case(url: str, scenario: str, tmp_path_factory, tag: str) -> dict:
@@ -57,13 +52,13 @@ def _case(url: str, scenario: str, tmp_path_factory, tag: str) -> dict:
 
 
 @pytest.fixture(scope="module")
-def runs(stoch_two_period_db_url, stoch_two_period_invest_db_url, stochastic_db_url, tmp_path_factory) -> dict:
+def runs(fixture_db, tmp_path_factory) -> dict:
     out = {}
     for scen in ("stoch", "stoch_horizon"):
-        out[scen] = _case(stoch_two_period_db_url, scen, tmp_path_factory, f"no_{scen}")
+        out[scen] = _case(fixture_db("stoch_two_period"), scen, tmp_path_factory, f"no_{scen}")
     for scen in ("recourse", "recourse_horizon"):
-        out[scen] = _case(stoch_two_period_invest_db_url, scen, tmp_path_factory, f"no_{scen}")
-    out["rolling_horizon"] = _case(stochastic_db_url, "1_week_rolling_wind", tmp_path_factory, "no_roll_on")
+        out[scen] = _case(fixture_db("stoch_two_period_invest"), scen, tmp_path_factory, f"no_{scen}")
+    out["rolling_horizon"] = _case(fixture_db("stochastic"), "1_week_rolling_wind", tmp_path_factory, "no_roll_on")
     out["rolling"] = _case(_db_without_flag(tmp_path_factory, "stochastics.json"), "1_week_rolling_wind",
                            tmp_path_factory, "no_roll_off")
     return out
@@ -194,18 +189,6 @@ def test_normal_outputs_independent_of_flag(runs, off, on) -> None:
         assert _sorted(_normalised(fa[rel], a["scenario"])).equals(_sorted(_normalised(fb[rel], b["scenario"]))), rel
 
 
-def _scenario_chain(fixture: Path, scenario: str) -> list[str]:
-    """The alternatives of ``scenario`` in rank order."""
-    rows = [r for r in json.loads(fixture.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
-
-
 # Hand-derived from tests.json: of the nested chain invest_24h ⊃ storage_fullYear_6h ⊃ dispatch_fullYear_roll only
 # dispatch_fullYear_roll has ``realized_periods``; invest_24h has ``realized_invest_periods`` only and
 # storage_fullYear_6h neither, so these two parents realize no dispatch step.
@@ -217,7 +200,7 @@ def nested_run(tmp_path_factory) -> dict:
     values = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
               ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
               ["storage", "battery", "storage_nested_method", b64("fix_quantity", "str")]]
-    chain = _scenario_chain(FIXTURES / "tests.json", "multi_fullYear_battery_nested_24h_invest_one_solve")
+    chain = scenario_chain(FIXTURES / "tests.json", "multi_fullYear_battery_nested_24h_invest_one_solve")
     url, scenario = make_db(tmp_path_factory, alt="hz_nested", values=values, base_chain=chain)
     return _case(url, scenario, tmp_path_factory, "no_nested")
 

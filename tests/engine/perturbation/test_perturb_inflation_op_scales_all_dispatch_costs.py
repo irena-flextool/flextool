@@ -1,7 +1,7 @@
 """Tier-6 perturbation: ``p_inflation_op`` is a universal multiplier on
 **every** operational (dispatch) objective term — slack penalty,
 commodity buy/sell, CO2, varCost, startup, online-section terms.  See
-§1, §2, §4, §5, §6 of ``decomposition/_components.py``.
+the terms with ``op_factor`` in ``flextool/engine/model/core/_objective.py``.
 
 The work_coal fixture has only dispatch costs (no investments, no
 fixed-cost annuities, no constants) so doubling ``p_inflation_op``
@@ -37,7 +37,6 @@ def coal_data(run):
     return load_scenario(run)
 
 
-@pytest.mark.perturbation
 def test_perturb_p_inflation_op_scales_all_dispatch_costs(coal_data):
     factor = 2.0
 

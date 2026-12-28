@@ -715,6 +715,7 @@ def test_top_up_excludes_alternatives(tmp_path):
             entity_class_name="node", name="cost_annualized")
 
 
+@pytest.mark.platform  # the file lock is the platform's own
 def test_concurrent_top_up_on_stale_shared_db(tmp_path):
     """Many processes topping up the SAME stale shared DB must converge on ONE
     top-up: the missing def is restored exactly once (no duplicate, no

@@ -69,7 +69,6 @@ CLI
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import shutil
 import sys
@@ -78,6 +77,7 @@ from pathlib import Path
 from typing import Any
 
 from flextool._yaml_file import load_yaml_file
+from flextool.common_utils.did_you_mean import did_you_mean
 
 
 # Repo-root resolution mirrors generate_canonical.py / test_fixtures.py —
@@ -204,18 +204,6 @@ def _index_source(source_json: Path) -> dict[str, Any]:
 _SCALAR_TYPES: tuple[type, ...] = (int, float, str, bool, type(None))
 
 
-def _suggest(name: str, candidates: list[str], cutoff: float = 0.6) -> str:
-    """Format a ``did you mean`` clause for an unknown identifier.
-
-    Returns an empty string when no close match exists, otherwise
-    " (did you mean 'X'?)" with the single best suggestion.  Uses
-    :func:`difflib.get_close_matches` so the threshold matches what
-    Python's own ``KeyError`` style suggestions use.
-    """
-    hits = difflib.get_close_matches(name, candidates, n=1, cutoff=cutoff)
-    return f" (did you mean {hits[0]!r}?)" if hits else ""
-
-
 def _multi_dim_name(elements: list[str]) -> str:
     """Construct SpineDB's canonical multi-dim entity name.
 
@@ -282,7 +270,7 @@ def validate_delta(delta: dict, schema: dict, source_index: dict | None = None) 
         if cls not in entity_classes:
             errors.append(
                 f"{prefix}: entity_class {cls!r} not in schema"
-                + _suggest(cls, class_names)
+                + did_you_mean(cls, class_names)
             )
             continue
         dims = entity_classes[cls]
@@ -370,7 +358,7 @@ def validate_delta(delta: dict, schema: dict, source_index: dict | None = None) 
         if not cls or cls not in entity_classes:
             errors.append(
                 f"{prefix}: entity_class {cls!r} not in schema"
-                + _suggest(cls or "", class_names)
+                + did_you_mean(cls or "", class_names)
             )
             continue
         param = row.get("parameter")
@@ -381,7 +369,7 @@ def validate_delta(delta: dict, schema: dict, source_index: dict | None = None) 
             class_params = [p for c, p in parameters if c == cls]
             errors.append(
                 f"{prefix}: parameter {param!r} not in schema for class {cls!r}"
-                + _suggest(param, class_params)
+                + did_you_mean(param, class_params)
             )
             continue
         # 'entity' is always a list of element names — for 0-dim, a
@@ -420,7 +408,7 @@ def validate_delta(delta: dict, schema: dict, source_index: dict | None = None) 
             errors.append(
                 f"{prefix}: alternative {alt!r} not found in target "
                 "(and not declared earlier in this delta)"
-                + _suggest(alt, sorted(available_alternatives))
+                + did_you_mean(alt, sorted(available_alternatives))
             )
             continue
         value = row.get("value", ...)
@@ -484,7 +472,7 @@ def validate_delta(delta: dict, schema: dict, source_index: dict | None = None) 
                 errors.append(
                     f"{prefix}: alternative {a!r} not found in target "
                     "(and not declared earlier in this delta)"
-                    + _suggest(a, sorted(available_alternatives))
+                    + did_you_mean(a, sorted(available_alternatives))
                 )
                 break
         else:

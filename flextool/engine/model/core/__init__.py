@@ -77,7 +77,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       storage{Invest,Divest,DivestBuilt,Extend}Tie (built-in storages) [_storage_ties]
   Conversion          conversion_indirect (delayed inputs from [_delay]); conversion_piecewise (part-load curves of
                       piecewise_linear units); minInputShare
-  Emissions & user    co2_max_period, co2_max_total; process_constraint_{equal,less_than,greater_than}[_period]
+  Emissions & user    co2_max_annual, co2_max_cumulative[_realized]; process_constraint_{equal,less_than,greater_than}[_period]
   Storage state       maxState; profile_state_{upper_limit,lower_limit,fixed};
                       storage_state_start_binding_cyclic_period; storage_within_solve_path_end,
                       storage_state_fan_start (stochastic fans); storage_split_path_end (split realization
@@ -86,7 +86,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       period); storage_state_roll_match (rolling forward chains);
                       storage_state_end_match[_share] (forward chains whose start the solve decides);
                       storage_state_solve_horizon_reference_value
-  Profiles            profile_flow_{upper_limit,lower_limit,fixed}
+  Profiles            profile_flow_{upper_limit,lower_limit,fixed}, profile_flow_{upper,lower}_limit_reserve[_online_*],
+                      storage_profiles_reserve_{up,down}, unit_profiles_reserve_{more,less}
   Objective           balance slack penalty, flow-fix slack penalty, commodity cost and sales, CO2 price, variable cost, startup cost,
                       ramp cost, storage reference price, invest/divest annuities, existing fixed cost (optional
                       constant),
@@ -104,7 +105,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
 """
 
 from flextool.engine.model.core._context import (
-    ALWAYS, CAPACITY_MARGIN, CO2_CAP, CO2_CAP_TOTAL, DIVEST, DIVEST_BUILT, DIVEST_N, EXTEND, INDIRECT, INVEST,
+    ALWAYS, CAPACITY_MARGIN, CO2_CAP, CO2_CAP_CUMULATIVE, DIVEST, DIVEST_BUILT, DIVEST_N, EXTEND, INDIRECT, INVEST,
     MIN_LOAD, MINLOAD_EFF, OBJ_COEF_ZERO_REL_THRESHOLD, ONLINE, PIECEWISE, PROCESSES, PROFILES, RAMP, RAMP_COST,
     STARTUP_COST_INTEGER, STARTUP_COST_LINEAR, STORAGE, USER_CSTR,
 )
@@ -115,7 +116,7 @@ from flextool.engine.model.core._ramp import ramp_step_links
 __all__ = [
     "build_flextool", "OBJ_COEF_ZERO_REL_THRESHOLD", "DC_ONLINE_MESSAGE", "STORAGE_START_END_MESSAGE",
     "ramp_step_links",
-    "ALWAYS", "CAPACITY_MARGIN", "CO2_CAP", "CO2_CAP_TOTAL", "DIVEST", "DIVEST_BUILT", "DIVEST_N", "EXTEND",
+    "ALWAYS", "CAPACITY_MARGIN", "CO2_CAP", "CO2_CAP_CUMULATIVE", "DIVEST", "DIVEST_BUILT", "DIVEST_N", "EXTEND",
     "INDIRECT", "INVEST", "MIN_LOAD", "MINLOAD_EFF", "ONLINE", "PIECEWISE", "PROCESSES", "PROFILES", "RAMP",
     "RAMP_COST", "STARTUP_COST_INTEGER", "STARTUP_COST_LINEAR", "STORAGE", "USER_CSTR",
 ]

@@ -29,23 +29,14 @@ Focused constraint tests on the shared minimal fixtures:
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
 
 import polars as pl
 import pytest
 
-from polar_high import Param, Problem
-from flextool.engine import build_flextool
+from polar_high import Param
 from flextool.engine.model._pdt_join import compute_pss_dt, compute_nodeBalance_dt
 
-from .conftest import solver_options
-
-
-def _solve(data) -> tuple[Problem, Any]:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
+from .conftest import _solve
 
 
 # ---------------------------------------------------------------------------
@@ -354,16 +345,16 @@ def test_profile_upper_sparse_availability_default(toy_1n1p_1d2t):
 
 
 # ---------------------------------------------------------------------------
-# B3.6 — maxFlow direct-arc capacity_max_coeff (maxToSink sink-coef).
+# B3.6 — maxFlow direct-arc max_share_of_capacity (maxToSink sink-coef).
 
-def test_max_to_sink_direct_capacity_max_coeff(toy_1n1p_1d2t):
-    """Covers B3.6 — `maxFlow` per-arc ``capacity_max_coeff`` on a DIRECT
+def test_max_to_sink_direct_max_share_of_capacity(toy_1n1p_1d2t):
+    """Covers B3.6 — `maxFlow` per-arc ``max_share_of_capacity`` on a DIRECT
     1-in/1-out unit (the maxToSink sink-coef branch).
 
     A direct unit (constant efficiency, single source→sink) bounds its
     output via ``p_flow_upper_existing`` (= existing/unitsize), which the
     .mod's ``maxToSink`` then multiplies by
-    ``p_process_sink_max_capacity_coefficient[p, sink]``.  The engine drops
+    ``p_process_sink_max_share_of_capacity[p, sink]``.  The engine drops
     that coefficient unless it is folded onto the direct-arc RHS — this
     test injects ``p_arc_max_cap_coef = 0.5`` on the output arc.
 
@@ -382,7 +373,7 @@ def test_max_to_sink_direct_capacity_max_coeff(toy_1n1p_1d2t):
     p_flow_upper_existing = Param(("p", "source", "sink", "d"),
         pss_dt.select("p", "source", "sink", "d").unique()
               .with_columns(value=pl.lit(2.0)))
-    # Per-arc capacity_max_coeff = 0.5 on the output arc (sink ``n``).
+    # Per-arc max_share_of_capacity = 0.5 on the output arc (sink ``n``).
     p_arc_coef = Param(("p", "source", "sink"),
         pl.DataFrame({"p": ["p"], "source": ["source_n"], "sink": ["n"],
                       "value": [0.5]}))
@@ -401,10 +392,10 @@ def test_max_to_sink_direct_capacity_max_coeff(toy_1n1p_1d2t):
 
 
 # ---------------------------------------------------------------------------
-# B3.7 — maxFlow direct-arc capacity_max_coeff (maxFromSource source-coef).
+# B3.7 — maxFlow direct-arc max_share_of_capacity (maxFromSource source-coef).
 
-def test_max_from_source_direct_capacity_max_coeff(toy_1n1p_1d2t):
-    """Covers B3.7 — `maxFlow` per-arc ``capacity_max_coeff`` on a no-output
+def test_max_from_source_direct_max_share_of_capacity(toy_1n1p_1d2t):
+    """Covers B3.7 — `maxFlow` per-arc ``max_share_of_capacity`` on a no-output
     node-as-source DIRECT arc (the maxFromSource source-coef branch).
 
     A 1-way unit whose *source* is a node and that has no output node is
@@ -443,7 +434,7 @@ def test_max_from_source_direct_capacity_max_coeff(toy_1n1p_1d2t):
     p_flow_upper_existing = Param(("p", "source", "sink", "d"),
         pss_dt.select("p", "source", "sink", "d").unique()
               .with_columns(value=pl.lit(2.0)))
-    # Source-side capacity_max_coeff = 0.5 on arc (p, fuel_n, p).
+    # Source-side max_share_of_capacity = 0.5 on arc (p, fuel_n, p).
     p_arc_coef = Param(("p", "source", "sink"),
         pl.DataFrame({"p": ["p"], "source": ["fuel_n"], "sink": ["p"],
                       "value": [0.5]}))
@@ -512,7 +503,7 @@ def test_p_arc_max_cap_coef_producer_selection():
                      "node": ["n", "fuel"]}),
             }
             self._params = {
-                ("unit__outputNode", "capacity_max_coeff"): _pl.DataFrame(
+                ("unit__outputNode", "max_share_of_capacity"): _pl.DataFrame(
                     {"unit": ["u_sink", "u_one"],
                      "node": ["n", "n2"],
                      "value": [0.5, 1.0]}),

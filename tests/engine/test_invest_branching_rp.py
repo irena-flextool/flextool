@@ -44,17 +44,12 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
-REPO = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
+from tests.db_utils import new_db
+
 SOLVE = "sol"
 STEPS = [f"t{i:04d}" for i in range(1, 5)]
 DEMAND = {"high": {"A": 100.0, "B": 60.0}, "low": {"A": 80.0, "B": 40.0}}
 BLOCK_OF = {"t0001": "A", "t0002": "A", "t0003": "A", "t0004": "B"}
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _m(data: dict, name: str) -> api.Map:
@@ -64,13 +59,8 @@ def _m(data: dict, name: str) -> api.Map:
 @pytest.fixture(scope="module")
 def rp_db(tmp_path_factory) -> tuple[str, Path]:
     """Build the database; return its url and folder."""
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("rp_after_reveal")
-    db_path = work / "rp.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "rp"), ("node", "elec"),
                 ("unit", "base"), ("unit", "inv"), ("unit__outputNode", ("base", "elec")),
                 ("unit__outputNode", ("inv", "elec")), ("group", "g"), ("group__node", ("g", "elec")),
@@ -117,19 +107,14 @@ def rp_db(tmp_path_factory) -> tuple[str, Path]:
         ("solve", SOLVE, "realized_invest_periods", api.Array([], value_type=str)),
         ("solve", SOLVE, "realized_periods", api.Array([], value_type=str)),
     ]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[("rp", ""), ("at_reveal", "")],
-            scenarios=[("rp_s", False, ""), ("at_reveal_s", False, "")],
-            scenario_alternatives=[("rp_s", "rp", None), ("at_reveal_s", "rp", "at_reveal"),
-                                   ("at_reveal_s", "at_reveal", None)],
-            entities=entities,
-            entity_alternatives=[("node", ("elec",), "rp", True), ("unit", ("base",), "rp", True),
-                                 ("unit", ("inv",), "rp", True)],
-            parameter_values=([(c, e, p, v, "rp") for c, e, p, v in values]
-                              + [(c, e, p, v, "at_reveal") for c, e, p, v in at_reveal]))
-        assert not errors, errors[:5]
-        db.commit_session("representative periods, investments that branch")
+    url = new_db(work / "rp.sqlite", alternatives=[("rp", ""), ("at_reveal", "")],
+                 scenarios=[("rp_s", False, ""), ("at_reveal_s", False, "")],
+                 scenario_alternatives=[("rp_s", "rp", None), ("at_reveal_s", "rp", "at_reveal"),
+                                        ("at_reveal_s", "at_reveal", None)], entities=entities,
+                 entity_alternatives=[("node", ("elec",), "rp", True), ("unit", ("base",), "rp", True),
+                                      ("unit", ("inv",), "rp", True)],
+                 parameter_values=[(c, e, p, v, "rp") for c, e, p, v in values]
+                                  + [(c, e, p, v, "at_reveal") for c, e, p, v in at_reveal])
     return url, work
 
 

@@ -37,7 +37,6 @@ entry point.
 | `model/` | The LP: `core/` plus one module per optional feature; `_capacity.py` the capacity in service |
 | `solve/` | Orchestration, sub-solve expansion, solvers, warm start, Benders, handoff |
 | `output/` | Solution to output parquet files; CSV dumps |
-| `_csv_reload/` | Unsupported, opt-in: reload a model from a CSV dump; offline outputs from MPS + solution. Imports the engine; nothing imports it. |
 | `autoscale/` | LP scaling around the solve |
 
 ## Import direction
@@ -48,8 +47,6 @@ Imports point down the pipeline: solve → model → preprocess → input
 inside functions, `solve/_orchestration`, `solve/_handoff` and
 `output/_dump_csvs`; `input/_timeline.py` and `input/_active_time.py` import `preprocess/_provider_io`;
 several modules import `SolveHandoff` from `solve/_handoff` inside functions.
-`_csv_reload/` sits outside the pipeline: it may import any engine module, and no
-module outside it may import it.
 
 ## Finding things
 

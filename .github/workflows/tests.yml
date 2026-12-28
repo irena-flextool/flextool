@@ -1,28 +1,28 @@
 name: Tests
+
+# Pull request (and a manual run on a branch): the suite on the latest Linux, six shards; on Windows and macOS the
+# platform set (`--platform-set`, tests/conftest.py): every folder but tests/engine and tests/model, and of those the
+# tests marked `platform`.  Merge to main: the Linux run alone, since a branch is up to date with main before it merges.
+# The runs of a model write their result files only where the test reads them; the nightly run writes them all.
+# LP results on Windows, macOS and an older Python: tests-nightly.yml and tests-weekly.yml.
+
 on:
   push:
     # `main` is the default branch.
     branches: [main]
-    # Docs-only changes don't affect tests — skip the heavy cross-platform
-    # matrix. ci.yml's required Smoke check has NO paths filter, so it still
-    # runs and gates PRs (path-ignoring a required check would block it).
+    # Docs-only changes don't affect tests — skip the suite. ci.yml's
+    # required Smoke check has NO paths filter on pull requests, so it still
+    # runs and gates them (path-ignoring a required check would block it).
     paths-ignore: ['**.md']
   pull_request:
     branches: [main]
     paths-ignore: ['**.md']
-  schedule:
-    # 02:00 UTC nightly: only the `nightly-heavy` job runs on this trigger.
-    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
-      nightly_heavy:
-        description: "Also run the nightly-heavy job (~20 min, 2 Linux jobs)"
-        type: boolean
-        default: true
       only:
         description: >-
-          Probe: space-separated pytest node ids. When set, only the probe job runs (no matrix, no
-          nightly-heavy): each test `repeat` times alone, then their modules once under xdist
+          Probe: space-separated pytest node ids. When set, only the probe job runs (not the suite):
+          each test `repeat` times alone, then their modules once under xdist
         type: string
         default: ""
       os:
@@ -77,122 +77,43 @@ jobs:
       - name: Verify canonical_databases match current schema
         run: python -m flextool.update_flextool.canonical_databases verify
 
-  test:
-    # Full suite minus the `nightly_heavy` tests, on 4 OS/Python cells (Linux
-    # 3.13 + 3.14, Windows 3.14, macOS 3.14; 3.11 / 3.12 run in
-    # tests-old-python.yml), each cell split into 4 module-atomic, time-balanced
-    # shards (`--shard K/N`, tests/_ci_shard.py; weights in
-    # tests/ci_durations.json). One xdist worker per LOGICAL core (`-n logical`):
-    # the public runners have 4 vCPUs = 2 SMT cores on Linux / Windows (16 GB)
-    # and 3 cores on macOS-15 arm64 (7 GB), and the addopts `-n auto` counts
-    # physical cores only (2 workers). 4 shards x 4 cells = 16 jobs stay within
-    # the free plan's 20 concurrent jobs and 5 concurrent macOS jobs (5 shards
-    # would queue); predicted Linux shard ~27 min. `peak_mem.py` prints the
-    # runner's cores and the run's peak memory. Genuinely platform-specific
-    # tests are skipped in place (POSIX-only path/shebang forms, Windows file
-    # locks), and the one non-unique-optimum scenario (network_all_tech) is
-    # skipped pending reformulation (see its skip_reason in
-    # tests/scenarios.yaml). No `-x`: a failing shard still reports every
-    # failure and full timings. Not run on the nightly schedule, nor in a probe run (the `only` input).
-    if: github.event_name != 'schedule' && !inputs.only
-    name: test (${{ matrix.cell.os }}, ${{ matrix.cell.python }}, shard ${{ matrix.shard }}/4)
-    strategy:
-      fail-fast: false
-      matrix:
-        cell:
-          - {os: ubuntu-latest, python: "3.13"}
-          - {os: ubuntu-latest, python: "3.14"}
-          - {os: windows-latest, python: "3.14"}
-          - {os: macos-15, python: "3.14"}
-        shard: [1, 2, 3, 4]
-    runs-on: ${{ matrix.cell.os }}
-    # About 2x the slowest shard seen (92 min, Windows): a native hang ends here, not at GitHub's 6 h default.
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
+  # The `nightly_heavy` tests run at night only (tests-nightly.yml), the `dev_tools` tests (static guards, developer
+  # tools) on Linux 3.14 only.  11 jobs stay within the free plan's 20 concurrent jobs and 5 concurrent macOS jobs.
+  # None of them runs in a probe (the `only` input).
+  linux:
+    if: ${{ !inputs.only }}
+    name: Linux 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: ubuntu-latest
+      python: "3.14"
+      shards: "[1, 2, 3, 4, 5, 6]"
+      markers: "not nightly_heavy and not release_only and not axis_enums and not commercial_shim"
+      result_files: where_read
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.cell.python }}
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            .github/constraints.txt
+  windows:
+    if: github.event_name != 'push' && !inputs.only
+    name: Windows 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: windows-latest
+      python: "3.14"
+      shards: "[1, 2, 3]"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
+      options: --platform-set
+      result_files: where_read
 
-      - name: Install dependencies
-        run: |
-          pip install -e ".[dev]" -c .github/constraints.txt
-
-      - name: Run tests
-        env:
-          # Fail loudly on autoscale-registry gaps instead of silently
-          # degrading to an un-scaled LP. The full suite is verified
-          # gap-free (see docs/dev/architecture.md "Numerical scaling →
-          # Layer 2").
-          FLEXTOOL_AUTOSCALE_STRICT: "1"
-          # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
-          FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
-        # A command-line -m replaces the addopts one, so repeat its opt-outs;
-        # the command-line -n overrides the addopts `-n auto`.
-        run: >-
-          python .github/scripts/peak_mem.py
-          pytest tests/ -v --tb=short -n logical --shard ${{ matrix.shard }}/4
-          -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"
-
-      - name: Watchdog dumps
-        if: always()
-        uses: ./.github/actions/watchdog-dumps
-        with:
-          name: watchdog-test-${{ matrix.cell.os }}-${{ matrix.cell.python }}-shard${{ matrix.shard }}
-
-  nightly-heavy:
-    # The `nightly_heavy` tests (~20 min of worker time: energy-margin adder
-    # cascades, calibration loop, a rolling silent-label twin, the rename
-    # registry check) that the PR `test` job deselects. The `release_only`
-    # tests run in no CI job (locally at each minor release). A fast representative of
-    # each area stays in the PR run. Linux only: Linux is the authoritative
-    # platform (Windows / macOS are non-blocking). A manual dispatch runs it unless
-    # its `nightly_heavy` input is unticked or it is a probe run (the `only` input).
-    if: >-
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly_heavy))
-      && !inputs.only
-    name: nightly-heavy (ubuntu-latest, ${{ matrix.python }})
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.13", "3.14"]
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            .github/constraints.txt
-
-      - name: Install dependencies
-        run: |
-          pip install -e ".[dev]" -c .github/constraints.txt
-
-      - name: Run nightly-heavy tests
-        env:
-          FLEXTOOL_AUTOSCALE_STRICT: "1"
-          # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
-          FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
-        run: >-
-          python .github/scripts/peak_mem.py
-          pytest tests/ -v --tb=short -n logical
-          -m "nightly_heavy and not csv_reload and not axis_enums and not release_only"
-
-      - name: Watchdog dumps
-        if: always()
-        uses: ./.github/actions/watchdog-dumps
-        with:
-          name: watchdog-nightly-heavy-${{ matrix.python }}
+  macos:
+    if: github.event_name != 'push' && !inputs.only
+    name: macOS 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: macos-15
+      python: "3.14"
+      shards: "[1, 2]"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
+      options: --platform-set
+      result_files: where_read
 
   probe:
     # A manual run with the `only` input: the named tests on one runner (`os`, `python`), each `repeat` times alone

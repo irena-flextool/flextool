@@ -20,11 +20,8 @@ import subprocess
 import sys
 
 from flextool.timeline_pieces import aggregate_timeline_pieces, quiet_logger, solve_step_chunks
+from tests.db_utils import b64_map, new_db
 from tests.engine._unit_db import BASE_FIXTURE_JSON, FLEXTOOL_ROOT, b64, make_db
-
-
-def _pmap(values: dict, index_name: str) -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def _rp_values(step: float) -> tuple[list, list]:
@@ -34,21 +31,16 @@ def _rp_values(step: float) -> tuple[list, list]:
     rpw = {"type": "map", "index_type": "str", "index_name": "base_period", "rank": 1,
            "data": [["t0001", rep(1.0)], ["t0025", rep(0.5)], ["t0049", rep(0.0)]]}
     values = [["timeset", "rpg", "timeline", b64("y2020", "str")],
-              ["timeset", "rpg", "timeset_duration", _pmap({"t0001": 24.0, "t0049": 24.0}, "time")],
+              ["timeset", "rpg", "timeset_duration", b64_map({"t0001": 24.0, "t0049": 24.0}, "time")],
               ["timeset", "rpg", "representative_period_weights", b64(rpw, "map")],
-              ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "rpg"}, "period")],
+              ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "rpg"}, "period")],
               ["solve", "y2020_2day_dispatch", "new_stepduration", b64(step, "float")]]
     return values, [["timeset", "rpg", None]]
 
 
 def _tests_db(tmp_path_factory) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     work = tmp_path_factory.mktemp("tp_scen_db")
-    url = json_to_db(BASE_FIXTURE_JSON, work / "tests.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "tests.sqlite", BASE_FIXTURE_JSON)
 
 
 def _configs(url: str, scenario: str):

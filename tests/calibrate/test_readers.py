@@ -1,109 +1,54 @@
-"""Tests for the calibrator's pure post-solve readers.
+"""The calibration's readers of a finished run, on tables written by hand.
 
-These point the readers at REAL solve parquets.  The recon left a live
-solve at ``output_parquet/<SCENARIO>/`` in the repo; when present (the
-common case) the reader assertions run against it fast.  If it is absent, a
-tiny solve is generated once from the nested-invest fixture — in that case
-the whole module is marked ``solver``/``slow`` (the generation path drives
-HiGHS).
+The tables have the levels of the engine's own (``test_sizing``'s timed representative-period calibration reads the
+engine's).  Periods p1 and p2, scenario ``s``:
 
-The missing-``cost_node_discounted`` case is exercised directly with a
-directory that holds no cost parquet, asserting the zero-slack tolerance
-``(0.0, {})`` rather than an error.
+* ``node_slack_up_d_e``: A 1 and 2 MWh, B 0 and 4 → A 1 + 2 = 3, B 0 + 4 = 4;
+* ``unit_curtailment_outputNode_d_ee``: u1 → A 5 and 7, u2 → A 1 and 1 → A 5 + 7 + 1 + 1 = 14;
+* ``cost_node_discounted_d_ec``, upward slack penalty: A 0.5 and 0.25, B 0 and 1 → A 0.75, B 1, together 1.75; the
+  9 of every row in another category do not count.
 """
-
 from __future__ import annotations
 
-import sys
-import tempfile
 from pathlib import Path
 
-import pytest
+import pandas as pd
 
-_TESTS_DIR = Path(__file__).resolve().parent.parent
-_REPO_ROOT = _TESTS_DIR.parent
-if str(_TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_TESTS_DIR))
+from flextool.calibrate._readers import read_curtailment_by_sink, read_residual_unserved, read_slack_penalty
+from flextool.lean_parquet import write_lean_parquet
 
-from flextool.calibrate._readers import (  # noqa: E402
-    read_curtailment_by_sink,
-    read_residual_unserved,
-    read_slack_penalty,
-)
-
-SCENARIO = "multi_fullYear_battery_nested_24h_invest_one_solve"
-_REAL_DIR = _REPO_ROOT / "output_parquet" / SCENARIO
-
-# The checked-in real solve is the fast path.  Only when it is absent do we
-# generate one (which drives HiGHS) — mark the whole module slow then.
-pytestmark = (
-    [] if _REAL_DIR.is_dir() else [pytest.mark.solver, pytest.mark.slow]
-)
+PERIODS = pd.Index(["p1", "p2"], name="period")
 
 
-def _generate_solve(dest_root: Path) -> Path:
-    """Solve the nested-invest fixture once; return its assess dir."""
-    from db_utils import json_to_db  # noqa: PLC0415
-
-    from flextool.calibrate._solve import run_solve  # noqa: PLC0415
-
-    url = json_to_db(
-        _TESTS_DIR / "fixtures" / "tests.json", dest_root / "readers.sqlite"
-    )
-    run = run_solve(
-        url,
-        SCENARIO,
-        work_dir=dest_root / "work",
-        out_root=dest_root / "out",
-        cache_dir=dest_root / "cache",
-    )
-    assert run.assess_dir.is_dir(), f"exit code {run.returncode}"
-    return run.assess_dir
+def _write(folder: Path, name: str, rows: list[list[float]], index: pd.Index, columns: list[tuple[str, ...]],
+           levels: list[str]) -> None:
+    frame = pd.DataFrame(rows, index=index, columns=pd.MultiIndex.from_tuples(columns, names=levels))
+    write_lean_parquet(frame, folder / f"{name}.parquet")
 
 
-@pytest.fixture(scope="module")
-def assess_dir(tmp_path_factory) -> Path:
-    if _REAL_DIR.is_dir():
-        return _REAL_DIR
-    dest = tmp_path_factory.mktemp("readers_solve")
-    return _generate_solve(dest)
+def test_residual_is_the_unserved_energy_of_all_periods_per_node(tmp_path: Path):
+    _write(tmp_path, "node_slack_up_d_e", [[1.0, 0.0], [2.0, 4.0]], PERIODS, [("s", "A"), ("s", "B")],
+           ["scenario", "node"])
+    assert read_residual_unserved(tmp_path) == {"A": 3.0, "B": 4.0}
 
 
-def test_residual_is_per_node_nonneg_floats(assess_dir: Path):
-    residual = read_residual_unserved(assess_dir)
-    assert isinstance(residual, dict)
-    assert residual, "at least one node in the slack table"
-    for node, val in residual.items():
-        assert isinstance(node, str)
-        assert isinstance(val, float)
-        assert val >= 0.0, f"unserved energy must be non-negative ({node})"
+def test_curtailment_is_summed_over_units_and_periods_per_sink(tmp_path: Path):
+    _write(tmp_path, "unit_curtailment_outputNode_d_ee", [[5.0, 1.0], [7.0, 1.0]], PERIODS,
+           [("s", "u1", "A"), ("s", "u2", "A")], ["scenario", "unit", "sink"])
+    assert read_curtailment_by_sink(tmp_path) == {"A": 14.0}
 
 
-def test_curtailment_groups_by_sink(assess_dir: Path):
-    curt = read_curtailment_by_sink(assess_dir)
-    assert isinstance(curt, dict)
-    # Every key is a sink-node name; every value a non-negative float.
-    for sink, val in curt.items():
-        assert isinstance(sink, str)
-        assert isinstance(val, float)
-        assert val >= 0.0
+def test_penalty_is_the_upward_slack_category_in_total_and_per_node(tmp_path: Path):
+    rows = pd.MultiIndex.from_tuples([("p1", "A"), ("p1", "B"), ("p2", "A"), ("p2", "B")], names=["period", "node"])
+    _write(tmp_path, "cost_node_discounted_d_ec", [[0.5, 9.0], [0.0, 9.0], [0.25, 9.0], [1.0, 9.0]], rows,
+           [("s", "upward slack penalty"), ("s", "downward slack penalty")], ["scenario", "category"])
+    assert read_slack_penalty(tmp_path) == (1.75, {"A": 0.75, "B": 1.0})
 
 
-def test_penalty_reads_total_and_per_node(assess_dir: Path):
-    total, by_node = read_slack_penalty(assess_dir)
-    assert isinstance(total, float)
-    assert isinstance(by_node, dict)
-    # Total is the sum of the per-node penalties (within float tolerance).
-    assert total == pytest.approx(sum(by_node.values()), abs=1e-9)
+def test_a_missing_penalty_table_is_no_penalty(tmp_path: Path):
+    """A run without unserved energy writes no such table."""
+    assert read_slack_penalty(tmp_path) == (0.0, {})
 
 
-def test_penalty_tolerates_missing_cost_file():
-    """A dir without the cost parquet yields ``(0.0, {})``, not an error."""
-    empty = Path(tempfile.mkdtemp())
-    assert read_slack_penalty(empty) == (0.0, {})
-
-
-def test_curtailment_tolerates_missing_file():
-    """A dir without the curtailment parquet yields ``{}``."""
-    empty = Path(tempfile.mkdtemp())
-    assert read_curtailment_by_sink(empty) == {}
+def test_a_missing_curtailment_table_is_no_curtailment(tmp_path: Path):
+    assert read_curtailment_by_sink(tmp_path) == {}

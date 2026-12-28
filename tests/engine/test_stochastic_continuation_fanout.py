@@ -33,7 +33,6 @@ objective values all pin it.
 """
 from __future__ import annotations
 
-import os
 
 import polars as pl
 import pytest
@@ -120,15 +119,7 @@ def stoch_run(scenario_run):
     """The ``stoch`` scenario run, cascade run under
     ``FLEXTOOL_AUTOSCALE_STRICT=1`` (design §5.3: one scenario run
     executes strict so an autoscale-registry gap would be loud)."""
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        return scenario_run("stoch", db_fixture="stoch_two_period")
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    return scenario_run("stoch", db_fixture="stoch_two_period", results=True)
 
 
 @pytest.fixture(scope="module")
@@ -139,12 +130,12 @@ def stoch_wf(stoch_run):
 
 @pytest.fixture(scope="module")
 def horizon_wf(scenario_workdir):
-    return scenario_workdir("stoch_horizon", db_fixture="stoch_two_period")
+    return scenario_workdir("stoch_horizon", db_fixture="stoch_two_period", results=True)
 
 
 @pytest.fixture(scope="module")
 def det_wf(scenario_workdir):
-    return scenario_workdir("det", db_fixture="stoch_two_period")
+    return scenario_workdir("det", db_fixture="stoch_two_period", results=True)
 
 
 def _objective(wf) -> float:

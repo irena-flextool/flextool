@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from flextool.assistant import caps, registry
 from flextool.assistant.caps import CapArg
 from flextool.assistant.registry import Fit, call_tool, make_tool
@@ -153,6 +155,7 @@ def test_the_reproduced_backslash_injection_stays_inside_its_quotes(ctx) -> None
     assert rest.startswith(' in "tests.sqlite".')
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_a_note_in_a_payload_quotes_the_reason_once(ctx, monkeypatch) -> None:
     """The inactive-entity note of get_parameter is rendered with the context's redaction and not redacted again
     by fit_json: the hostile reason stays one quoted string."""

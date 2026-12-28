@@ -15,8 +15,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64_map
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, make_db, utf8
-from tests.engine.test_chain_costs import _period_map
 
 LH2_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "lh2_three_region.json"
 BASE_CHAIN = ["lh2_three_region", "lh2_three_region_invest"]
@@ -24,33 +24,6 @@ WIND = "wind_A"
 MONOLITH = [["solve", "lh2_invest", "decomposition", b64("none", "str")]]
 
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-def _invest_step(tmp_path_factory, alt: str, values: list):
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=BASE_CHAIN, fixture_json=LH2_JSON)
-    return next(s for name, s in steps.items() if "lh2_invest" in name)
-
-
-def _twin(tmp_path_factory, alt: str, values: list):
-    """``(benders, monolith)`` invest steps of the same data."""
-    benders = _invest_step(tmp_path_factory, alt, values)
-    monolith = _invest_step(tmp_path_factory, f"{alt}_mono", values + MONOLITH)
-    assert benders.is_benders and not monolith.is_benders
-    return benders, monolith
-
-
-def _assert_same_objective(benders, monolith) -> None:
-    """The Benders objective (its upper bound, a feasible plan) is not below the monolithic optimum and is within
-    the convergence tolerance of it."""
-    mono = monolith.obj
-    assert benders.obj >= mono * (1.0 - 1e-9)
-    assert (benders.obj - mono) <= benders.benders_tol * abs(mono)
 
 
 def _invested(step, entity: str) -> float:
@@ -72,42 +45,34 @@ def _existing(steps: dict, entity: str) -> dict[str, float]:
 INVEST_FLOOR = [["unit", WIND, "existing", b64(0.0, "float")],
                 ["unit", WIND, "invest_method", b64("invest_period", "str")],
                 ["unit", WIND, "invest_cost", b64(1.0e7, "float")],
-                ["unit", WIND, "invest_max_period", _period_map({"y2030": 1000.0})],
-                ["unit", WIND, "invest_min_period", _period_map({"y2030": 100.0})]]
+                ["unit", WIND, "invest_max_period", b64_map({"y2030": 1000.0})],
+                ["unit", WIND, "invest_min_period", b64_map({"y2030": 100.0})]]
+
+
+#: wind_B keeps its 800 MW of existing capacity and may retire up to all of it in y2030 (retire_period), at least
+#: 80 MW (retire_min_period).  A retirement saves nothing here (no fixed cost, no salvage) and loses energy worth up
+#: to the shortage penalty, so the solve retires exactly the 80 MW and the dispatch solve starts from 720 MW.
+RETIRE_FLOOR = [["unit", "wind_B", "invest_method", b64("retire_period", "str")],
+                ["unit", "wind_B", "retire_max_period", b64_map({"y2030": 800.0})],
+                ["unit", "wind_B", "retire_min_period", b64_map({"y2030": 80.0})]]
 
 
 @pytest.mark.solver
-def test_an_invest_minimum_of_one_region_leaves_the_other_regions_feasible(tmp_path_factory) -> None:
-    """region_B and region_C solve (no floor row of wind_A there); region_A builds the 100 MW floor of wind_A, and
-    the objective equals the solve without decomposition within the Benders tolerance."""
-    benders, monolith = _twin(tmp_path_factory, "r286_invest", INVEST_FLOOR)
-    assert _invested(monolith, WIND) == pytest.approx(100.0, rel=1e-6)
-    assert _invested(benders, WIND) == pytest.approx(100.0, rel=1e-6)
-    _assert_same_objective(benders, monolith)
-
-
-#: wind_A keeps its 800 MW of existing capacity and may retire up to all of it in y2030 (retire_period), at least
-#: 100 MW (retire_min_period).  A retirement saves nothing here (no fixed cost, no salvage) and loses energy worth up
-#: to the shortage penalty, so the solve retires exactly the 100 MW and the dispatch solve starts from 700 MW.
-RETIRE_FLOOR = [["unit", WIND, "invest_method", b64("retire_period", "str")],
-                ["unit", WIND, "retire_max_period", _period_map({"y2030": 800.0})],
-                ["unit", WIND, "retire_min_period", _period_map({"y2030": 100.0})]]
-
-
-@pytest.mark.solver
-def test_a_retire_minimum_of_one_region_leaves_the_other_regions_feasible(tmp_path_factory) -> None:
-    """As the investment floor: the Benders solve retires the 100 MW of wind_A (700 MW left for the dispatch solve,
-    as without decomposition) and its objective equals the monolithic one within the tolerance."""
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt="r286_retire", values=RETIRE_FLOOR, base_chain=BASE_CHAIN,
-                            fixture_json=LH2_JSON)
-    mono_steps, _, _ = _RUNS.get(tmp_path_factory, alt="r286_retire_mono", values=RETIRE_FLOOR + MONOLITH,
-                                 base_chain=BASE_CHAIN, fixture_json=LH2_JSON)
-    benders = next(s for name, s in steps.items() if "lh2_invest" in name)
-    monolith = next(s for name, s in mono_steps.items() if "lh2_invest" in name)
+def test_a_minimum_of_one_region_leaves_the_other_regions_feasible(tmp_path_factory) -> None:
+    """The floor row of wind_A's investment is in region_A only and that of wind_B's retirement in region_B only, so
+    region_C solves and each region builds or retires for its own floor: the Benders solve builds the 100 MW and retires the
+    80 MW (what the dispatch solve starts from), as the solve without decomposition, and its objective equals that one
+    within the Benders tolerance."""
+    runs = [_RUNS.get(tmp_path_factory, alt=alt, values=INVEST_FLOOR + RETIRE_FLOOR + more, base_chain=BASE_CHAIN,
+                      fixture_json=LH2_JSON)[0] for alt, more in (("r286_floors", []), ("r286_floors_mono", MONOLITH))]
+    benders, monolith = (next(s for name, s in steps.items() if "lh2_invest" in name) for steps in runs)
     assert benders.is_benders and not monolith.is_benders
-    assert _existing(mono_steps, WIND) == pytest.approx({"y2030": 700.0}, rel=1e-9)
-    assert _existing(steps, WIND) == pytest.approx({"y2030": 700.0}, rel=1e-9)
-    _assert_same_objective(benders, monolith)
+    for steps, step in zip(runs, (benders, monolith)):
+        assert _invested(step, WIND) == pytest.approx(100.0, rel=1e-6)
+        assert _existing(steps, WIND) == pytest.approx({"y2030": 100.0}, rel=1e-6)
+        assert _existing(steps, "wind_B") == pytest.approx({"y2030": 720.0}, rel=1e-9)
+    # The Benders objective is its upper bound, a feasible plan: not below the monolithic optimum.
+    assert monolith.obj * (1.0 - 1e-9) <= benders.obj <= monolith.obj + benders.benders_tol * abs(monolith.obj)
 
 
 @pytest.mark.solver
@@ -115,7 +80,7 @@ def test_a_group_invest_minimum_straddling_regions_is_refused(tmp_path_factory) 
     """A group invest_min_period over wind_A (region_A) and wind_B (region_B) cannot be split between the region
     subproblems (each would have to build the whole minimum from its own members): split refuses it."""
     values = [["group", "wind_AB", "invest_method", b64("invest_period", "str")],
-              ["group", "wind_AB", "invest_min_period", _period_map({"y2030": 100.0})],
+              ["group", "wind_AB", "invest_min_period", b64_map({"y2030": 100.0})],
               ["group", "wind_AB", "invest_max_period", b64(float("inf"), "float")],  # no limit
               ["unit", "wind_B", "invest_method", b64("invest_period", "str")],
               ["unit", WIND, "invest_method", b64("invest_period", "str")],
@@ -143,41 +108,33 @@ def _run_with(tmp_path_factory, alt: str, values: list, entities: list):
 
 _WIND_AB = [["group", "wind_AB", None], ["group__unit", ["wind_AB", WIND], None],
             ["group__unit", ["wind_AB", "wind_B"], None]]
+#: The units' own maxima: 0, as a missing one was.
+_NO_WIND = [["unit", u, param, value] for u in (WIND, "wind_B")
+            for param, value in (("invest_method", b64("invest_total", "str")), ("invest_max_total", b64(0.0, "float")))]
 
 
 @pytest.mark.solver
-def test_a_straddling_group_without_a_binding_limit_is_not_refused(tmp_path_factory) -> None:
-    """Review m1: a group over wind_A (region_A) and wind_B (region_B) with ``invest_method`` and no binding limit
-    (``invest_max_total`` inf, the value its method needs) makes no limit row, so split does not refuse it: the
-    Benders solve runs."""
-    values = [["group", "wind_AB", "invest_method", b64("invest_total", "str")],
+def test_a_straddling_group_without_a_limit_to_split_is_not_refused(tmp_path_factory) -> None:
+    """Two groups over wind_A (region_A) and wind_B (region_B): wind_AB with ``invest_method`` and no binding limit
+    (``invest_max_total`` inf, the value its method needs) makes no limit row, and a maximum of 0, that of wind_none, splits
+    exactly.  Split refuses neither: the Benders solve runs."""
+    values = [*(["group", g, "invest_method", b64("invest_total", "str")] for g in ("wind_AB", "wind_none")),
               ["group", "wind_AB", "invest_max_total", b64(float("inf"), "float")],
-              ["unit", "wind_B", "invest_method", b64("invest_total", "str")],
-              ["unit", WIND, "invest_method", b64("invest_total", "str")],
-              # the units' own maxima: 0, as a missing one was
-              ["unit", "wind_B", "invest_max_total", b64(0.0, "float")],
-              ["unit", WIND, "invest_max_total", b64(0.0, "float")]]
-    steps = _run_with(tmp_path_factory, "m1_method_only", values, _WIND_AB)
+              ["group", "wind_none", "invest_max_total", b64(0.0, "float")], *_NO_WIND]
+    steps = _run_with(tmp_path_factory, "straddling_split", values, _WIND_AB + [
+        ["group", "wind_none", None], *(["group__unit", ["wind_none", u], None] for u in (WIND, "wind_B"))])
     assert any(s.is_benders for s in steps.values())
 
 
 @pytest.mark.solver
 def test_a_group_invest_maximum_straddling_regions_is_refused_as_a_maximum(tmp_path_factory) -> None:
-    """Review m2: a straddling group with only a maximum is refused too (each region could use the whole maximum),
-    with a message that names it a maximum; a maximum of 0 splits exactly and is not refused."""
+    """A straddling group with only a maximum is refused too (each region could use the whole maximum), with a message that
+    names it a maximum."""
     values = [["group", "wind_AB", "invest_method", b64("invest_total", "str")],
-              ["unit", "wind_B", "invest_method", b64("invest_total", "str")],
-              ["unit", WIND, "invest_method", b64("invest_total", "str")],
-              # the units' own maxima: 0, as a missing one was
-              ["unit", "wind_B", "invest_max_total", b64(0.0, "float")],
-              ["unit", WIND, "invest_max_total", b64(0.0, "float")]]
+              ["group", "wind_AB", "invest_max_total", b64(50.0, "float")], *_NO_WIND]
     with pytest.raises(FlexToolConfigError, match=r"investment maximum group 'wind_AB' has entities in regions region_A, "
                                            r"region_B.*each region could use all of a group's maximum"):
-        _run_with(tmp_path_factory, "m2_max", values + [["group", "wind_AB", "invest_max_total",
-                                                          b64(50.0, "float")]], _WIND_AB)
-    steps = _run_with(tmp_path_factory, "m2_max0", values + [["group", "wind_AB", "invest_max_total",
-                                                               b64(0.0, "float")]], _WIND_AB)
-    assert any(s.is_benders for s in steps.values())
+        _run_with(tmp_path_factory, "m2_max", values, _WIND_AB)
 
 
 @pytest.mark.solver

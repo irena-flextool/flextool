@@ -448,12 +448,20 @@ def untrusted_note(folder: Path, reason: str, problem: str | None = None, *, cha
     )
 
 
+def held_option_files(project: Path) -> list[str]:
+    """The received solver option files of the GUI project *project* that wait for review (held
+    ``<solver>.opt.review`` in its ``solver_config/``), sorted; raises ``OSError`` when the folder cannot be read."""
+    own = project / SOLVER_CONFIG_FOLDER
+    if not own.is_dir():
+        return []
+    return sorted(entry.name for entry in own.iterdir() if entry.name.casefold().endswith(".opt" + HELD_SUFFIX))
+
+
 def awaits_review(project: Path) -> bool:
     """Whether the GUI project *project* holds received solver option files that are not in use yet: a held
-    ``<solver>.opt.review``."""
+    ``<solver>.opt.review`` (:func:`held_option_files`)."""
     try:
-        own = project / SOLVER_CONFIG_FOLDER
-        return own.is_dir() and any(entry.name.casefold().endswith(".opt" + HELD_SUFFIX) for entry in own.iterdir())
+        return bool(held_option_files(project))
     except OSError:
         return True
 

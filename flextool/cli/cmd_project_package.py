@@ -138,31 +138,12 @@ def _import(args: argparse.Namespace) -> int:
 
 def _verify(args: argparse.Namespace) -> int:
     report = pp.verify_package(args.file)
-    manifest = report.manifest
-    if manifest is not None:
-        print(f"Project {manifest.project}, created {manifest.created} with FlexTool {manifest.flextool} "
-              f"(polar-high {manifest.polar_high}, highspy {manifest.highspy}, polars {manifest.polars}, "
-              f"spinedb_api {manifest.spinedb_api}, Python {manifest.python}, {manifest.platform}).")
-        for path, version in sorted(manifest.db_versions.items()):
-            frozen = f", frozen ({manifest.frozen[path]})" if path in manifest.frozen else ""
-            print(f"  {path}: data version {version}{frozen}")
-        print("Result runs: " + (", ".join(manifest.results) if manifest.results else "none"))
-        if manifest.solver_config:
-            print("Solver options: " + ", ".join(manifest.solver_config)
-                  + f" (unpacked to {pp.SOLVER_CONFIG_DIR}/ of the project; its runs use them ahead of the "
-                    "workspace's, with the input database's rules until you trust the project's solver option "
-                    "files)")
-        line = pp.pip_line(manifest)
-        if line:
-            print(f"To run with the same FlexTool and solver libraries: {line}")
-    for warning in report.warnings:
-        print(f"Warning: {warning}")
-    for problem in report.problems:
-        print(f"Problem: {problem}", file=sys.stderr)
-    if report.ok:
-        print(f"OK: {report.checked_files} files match their checksums. {pp.CHECKSUM_NOTE}")
-        return EXIT_OK
-    return EXIT_PROBLEM
+    for kind, line in pp.describe_verify(report):
+        if kind == "problem":
+            print(f"Problem: {line}", file=sys.stderr)
+        else:
+            print(f"Warning: {line}" if kind == "warning" else line)
+    return EXIT_OK if report.ok else EXIT_PROBLEM
 
 
 def main(argv: list[str] | None = None) -> int:

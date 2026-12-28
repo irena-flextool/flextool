@@ -349,24 +349,28 @@ def test_a_required_key_must_be_there():
                                        "or store the key with flextool-assistant --set-key.")
 
 
-def test_abort_wakes_a_request_waiting_for_the_first_byte():
+def _silent_server():
+    """A loopback server that accepts and never answers; it holds the connection until *stop* is set, so a request
+    that ends before that was not ended by the server.  Returns (port, accepted, stop, server)."""
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen()
-    port = server.getsockname()[1]
     accepted = threading.Event()
     stop_server = threading.Event()
 
     def serve():
         conn, _ = server.accept()
         accepted.set()
-        stop_server.wait(10)
+        stop_server.wait()
         conn.close()
 
     threading.Thread(target=serve, daemon=True).start()
-    conn = connection("ollama", url=f"http://127.0.0.1:{port}/v1", key=None)
-    backend = make_backend(PRESETS["ollama"], conn)
-    backend.wait_interval = 0.1
+    return server.getsockname()[1], accepted, stop_server, server
+
+
+def _stopped_while_it_waits(backend, accepted, waits: int) -> tuple[threading.Thread, list, list]:
+    """A request on a thread, stopped when its waiting line has come *waits* times: the thread, what the request
+    ended with, and its events."""
     events, on_event = collect()
     outcome: list = []
 
@@ -377,16 +381,26 @@ def test_abort_wakes_a_request_waiting_for_the_first_byte():
             outcome.append(exc)
 
     thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    assert accepted.wait(5)
+    deadline = time.monotonic() + 5
+    while sum(isinstance(e, Waiting) for e in events) < waits:
+        assert time.monotonic() < deadline, events
+        time.sleep(0.01)
+    backend.abort()
+    thread.join(5)
+    return thread, outcome, events
+
+
+def test_abort_wakes_a_request_waiting_for_the_first_byte():
+    port, accepted, stop_server, server = _silent_server()
+    conn = connection("ollama", url=f"http://127.0.0.1:{port}/v1", key=None)
+    backend = make_backend(PRESETS["ollama"], conn)
+    backend.wait_interval = 0.1
     try:
-        thread.start()
-        assert accepted.wait(5)
-        time.sleep(0.4)
-        started = time.monotonic()
-        backend.abort()
-        thread.join(2)
-        assert not thread.is_alive() and time.monotonic() - started < 1.0
+        thread, outcome, _events = _stopped_while_it_waits(backend, accepted, waits=1)
+        assert not thread.is_alive(), "the request waits on for the server, which never answers"
         assert isinstance(outcome[0], E.Cancelled)
-        assert any(isinstance(e, Waiting) for e in events)
     finally:
         stop_server.set()
         server.close()
@@ -399,24 +413,6 @@ def test_the_read_timeouts():
     assert net.read_timeout_for("https://api.mistral.ai/v1") == 300.0
     assert net.read_timeout_for("http://localhost:11434/v1") == 900.0
     assert net.read_timeout_for("http://192.168.1.20:8000/v1") == 900.0
-
-
-def _silent_server():
-    """A loopback server that accepts and never answers; returns (port, accepted, stop, close)."""
-    server = socket.socket()
-    server.bind(("127.0.0.1", 0))
-    server.listen()
-    accepted = threading.Event()
-    stop_server = threading.Event()
-
-    def serve():
-        conn, _ = server.accept()
-        accepted.set()
-        stop_server.wait(10)
-        conn.close()
-
-    threading.Thread(target=serve, daemon=True).start()
-    return server.getsockname()[1], accepted, stop_server, server
 
 
 def test_a_slow_first_byte_shows_the_wait_then_times_out(monkeypatch):
@@ -433,7 +429,7 @@ def test_a_slow_first_byte_shows_the_wait_then_times_out(monkeypatch):
         started = time.monotonic()
         with pytest.raises(E.TimedOut) as info:
             backend.stream(request(ask()), on_event, threading.Event())
-        assert accepted.is_set() and 0.7 < time.monotonic() - started < 3.0
+        assert accepted.is_set() and time.monotonic() - started > 0.7        # the server itself never ends it
         assert info.value.user_message == "Ollama did not answer within 0.8 seconds."
         waits = [e.seconds for e in events if isinstance(e, Waiting)]
         assert len(waits) >= 2 and waits == sorted(waits)           # the waiting line kept counting
@@ -443,32 +439,18 @@ def test_a_slow_first_byte_shows_the_wait_then_times_out(monkeypatch):
         backend.close()
 
 
-def test_stop_still_works_late_in_a_long_wait(monkeypatch):
-    """Stop late in the wait for the first byte (here after 0.6 of 0.8 seconds) ends the request at once."""
-    from flextool.assistant import net
-
-    monkeypatch.setattr(net, "READ_TIMEOUT_LOCAL", 0.8)
+def test_stop_still_works_late_in_a_long_wait():
+    """Stop after the sixth waiting line ends the request as a Stop, long before the read timeout (900 s) and with the
+    server still silent."""
     port, accepted, stop_server, server = _silent_server()
     backend = make_backend(PRESETS["ollama"], connection("ollama", url=f"http://127.0.0.1:{port}/v1", key=None))
     backend.wait_interval = 0.1
-    outcome: list = []
-
-    def worker():
-        try:
-            outcome.append(backend.stream(request(ask()), lambda e: None, threading.Event()))
-        except Exception as exc:  # noqa: BLE001 — the outcome is the test's subject
-            outcome.append(exc)
-
-    thread = threading.Thread(target=worker, daemon=True)
     try:
-        thread.start()
-        assert accepted.wait(5)
-        time.sleep(0.6)
-        stopped = time.monotonic()
-        backend.abort()
-        thread.join(2)
-        assert not thread.is_alive() and time.monotonic() - stopped < 0.5
+        thread, outcome, events = _stopped_while_it_waits(backend, accepted, waits=6)
+        assert not thread.is_alive(), "the request waits on for the server, which never answers"
         assert isinstance(outcome[0], E.Cancelled)
+        waits = [e.seconds for e in events if isinstance(e, Waiting)]
+        assert len(waits) >= 6 and waits == sorted(waits)
     finally:
         stop_server.set()
         server.close()

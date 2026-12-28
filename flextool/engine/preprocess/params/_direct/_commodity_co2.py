@@ -19,7 +19,7 @@ from flextool.engine.input._param_shapes import (
 )
 from flextool.engine.input._limit_coverage import PeriodNeed, require_period_coverage
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_PERIOD_METHOD
+from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_ANNUAL_METHOD
 from flextool.engine.preprocess.params._direct._common import _gate_needed, _names_with_method, _entity_scalar_explicit
 
 if TYPE_CHECKING:
@@ -55,7 +55,7 @@ def p_commodity_unitsize_from_source(source: "InputSource") -> Param | None:
 
 
 # ---------------------------------------------------------------------------
-# §1.4 — CO2: group price + period cap
+# §1.4 — CO2: group price + annual cap
 
 def p_co2_price_from_source(source: "InputSource",
                              period_filter: pl.DataFrame | None = None,
@@ -74,12 +74,12 @@ def p_co2_price_from_source(source: "InputSource",
     return broadcast_to_period_time(resolved, "g", period_filter)
 
 
-def p_co2_max_period_from_source(source: "InputSource",
+def p_co2_max_annual_from_source(source: "InputSource",
                                   period_filter: pl.DataFrame | None = None,
                                   *,
                                   need_periods: "PeriodNeed | None" = None,
                                   ) -> Param | None:
-    """``group.co2_max_period`` → ``Param(("g", "d"))``.
+    """``group.co2_max_annual`` → ``Param(("g", "d"))``.
 
     Uses :func:`._param_shapes.resolve_param_shape`.  Allowed
     shapes: scalar / 1d_map[period].  CSV path keys this off
@@ -91,17 +91,17 @@ def p_co2_max_period_from_source(source: "InputSource",
     Param unconditionally — the consumer decides whether to wire it.
 
     A group whose ``co2_method`` caps the emissions per period must give
-    ``co2_max_period`` (:func:`require_co2_cap_values`), and its period map
+    ``co2_max_annual`` (:func:`require_co2_cap_values`), and its period map
     must cover ``need_periods`` (the solve's periods;
     :func:`require_period_coverage`): either gap would otherwise be a cap of 0.
     """
-    require_co2_cap_values(source, "co2_max_period", _CO2_MAX_PERIOD_METHOD)
+    require_co2_cap_values(source, "co2_max_annual", _CO2_MAX_ANNUAL_METHOD)
     resolved = resolve_param_shape(
-        source, "group", "co2_max_period", period_filter=period_filter)
-    active = (_names_with_method(source, "group", "co2_method", _CO2_MAX_PERIOD_METHOD)
+        source, "group", "co2_max_annual", period_filter=period_filter)
+    active = (_names_with_method(source, "group", "co2_method", _CO2_MAX_ANNUAL_METHOD)
               if _gate_needed(need_periods, resolved) else None)
     return require_period_coverage(
-        resolved, "g", period_filter, entity_class="group", parameter_name="co2_max_period",
+        resolved, "g", period_filter, entity_class="group", parameter_name="co2_max_annual",
         need_periods=need_periods, active=active, limit_side="upper")
 
 
@@ -109,7 +109,7 @@ def require_co2_cap_values(source: "InputSource", parameter_name: str, methods: 
     """Raise :class:`FlexToolConfigError` naming every group whose ``co2_method`` is one of ``methods``
     but which gives no ``parameter_name`` (neither a constant nor a map).
 
-    Without the check such a group gets a CO2 cap of 0 in every period (``co2_max_period``) or a
+    Without the check such a group gets a CO2 cap of 0 in every period (``co2_max_annual``) or a
     developer error when no group gives a value at all.
     """
     gated = _names_with_method(source, "group", "co2_method", methods)
@@ -153,10 +153,12 @@ def p_commodity_price_from_source(source: "InputSource",
 # ---------------------------------------------------------------------------
 # Commodity ladder split (price / quantity sub-frames):
 #
-# Spine schema: ``commodity.price_ladder_annual`` is EITHER a depth-2 Map
-# ``(tier → {"price","quantity"} → f64)`` -- the same ladder in every model
-# period -- OR a depth-3 Map ``(period → tier → {"price","quantity"} → f64)``.
-# ``commodity.price_ladder_cumulative`` is depth-2 only, period-agnostic.
+# Spine schema: ``commodity.price_ladder_annual`` and
+# ``commodity.price_ladder_cumulative`` are EITHER a depth-2 Map
+# ``(tier → {"price","quantity"} → f64)`` OR a depth-3 Map
+# ``(period → tier → {"price","quantity"} → f64)``.  Depth 2 is the same annual
+# ladder in every model period; the quantity of a cumulative one is one total
+# over the run (``model._commodity_ladder.over_run_periods``).
 # Column-name detection would misread a depth-2 ladder (no
 # ``period`` column at all) and any ``x``-labelled ladder (no ``tier`` column
 # either -- the reader names the tier level ``x``/``x_2`` too when its own
@@ -166,8 +168,7 @@ def p_commodity_price_from_source(source: "InputSource",
 # position).  :func:`._param_shapes.resolve_facet_groups` reads each entity's
 # raw label PATH (never its text) and groups by depth instead, so every depth
 # is read on its own, depth-pure view.  We split the resulting long frame into
-# two Params keyed ``(c, i, d)`` (annual) / ``(c, i)`` (cumulative) with
-# ``value`` being the price (resp. quantity) only.
+# the price and the quantity rows.
 
 def _check_ladder_tiers_have_prices(parameter_name: str, long: pl.LazyFrame, dims: tuple[str, ...]) -> None:
     """Raise when a tier of a price ladder has no price (a tier without a quantity is unlimited, but every tier
@@ -190,7 +191,7 @@ def _check_ladder_tiers_have_prices(parameter_name: str, long: pl.LazyFrame, dim
         return
     lines = []
     for row in missing.iter_rows(named=True):
-        where = f" (period {row['d']})" if "d" in row else ""
+        where = f" (period {row['d']})" if row.get("d") is not None else ""
         what = "a quantity but no price" if row["has_quantity"] else "no price"
         lines.append(f"tier '{row['i']}' of commodity '{row['c']}'{where} has {what}")
     raise FlexToolConfigError(
@@ -199,11 +200,11 @@ def _check_ladder_tiers_have_prices(parameter_name: str, long: pl.LazyFrame, dim
 
 
 def _ladder_split(source: "InputSource", parameter_name: str,
-                    *, period_filter: "pl.DataFrame | None") -> tuple[Param | None, Param | None]:
-    """Return ``(price_param, quantity_param)`` from the named ladder parameter, read by shape at every
-    depth it is authored.  ``period_filter`` is the active solve's ``dt`` for the annual ladder (a depth-2
-    group is cross-joined with it -- ``._param_shapes.facet_long_frame``'s "same ladder in every period"
-    rule) and ``None`` for the cumulative ladder (period-agnostic; a depth-2 group is never cross-joined).
+                    *, period_filter: "pl.DataFrame | None") -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
+    """Return the ``(price, quantity)`` rows ``[c, i, d, value]`` of the named ladder parameter, read by shape at every
+    depth it is authored; None without a row.  ``period_filter`` is the active solve's ``dt`` for the annual ladder (a
+    depth-2 group is cross-joined with it -- ``._param_shapes.facet_long_frame``'s "same ladder in every period"
+    rule) and ``None`` for the cumulative ladder, whose depth-2 rows have a null ``d``.
 
     A depth-2 annual group with ``period_filter`` ``None`` or empty (no active solve periods) gives no
     rows for that group -- the same "nothing to broadcast over" outcome the CSV seed gave in that
@@ -222,17 +223,15 @@ def _ladder_split(source: "InputSource", parameter_name: str,
     if not frames:
         return None, None
     long = pl.concat(frames, how="diagonal_relaxed")
+    if "d" not in long.columns:
+        long = long.with_columns(d=pl.lit(None, dtype=pl.Utf8))
     ent_col = groups[0].entity_dim_columns[0]
     base = (long.lazy()
               .rename({ent_col: "c"} if ent_col != "c" else {})
               .filter(pl.col("value").is_not_null())
               .with_columns(pl.col("i").cast(pl.Utf8)))
-    out_dims = ("c", "i", "d") if "d" in long.columns else ("c", "i")
-    price_lf = base.filter(pl.col("facet") == "price").select(*out_dims, "value")
-    qty_lf   = base.filter(pl.col("facet") == "quantity").select(*out_dims, "value")
-    price_df = price_lf.collect()
-    qty_df = qty_lf.collect()
-    _check_ladder_tiers_have_prices(parameter_name, base, out_dims)
-    p_price = Param(out_dims, price_df) if price_df.height > 0 else None
-    p_qty = Param(out_dims, qty_df) if qty_df.height > 0 else None
-    return p_price, p_qty
+    dims = ("c", "i", "d")
+    price = base.filter(pl.col("facet") == "price").select(*dims, "value").collect()
+    quantity = base.filter(pl.col("facet") == "quantity").select(*dims, "value").collect()
+    _check_ladder_tiers_have_prices(parameter_name, base, dims)
+    return price if price.height > 0 else None, quantity if quantity.height > 0 else None

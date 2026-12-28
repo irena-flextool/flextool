@@ -11,7 +11,7 @@ import re
 
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.preprocess._co2_methods import CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS
+from flextool.engine.preprocess._co2_methods import CO2_MAX_ANNUAL_METHODS, CO2_MAX_CUMULATIVE_METHODS
 from flextool import run_warnings
 from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR
@@ -30,6 +30,7 @@ from flextool.input_derivation._validators._common import (
     _str_values,
     _where,
 )
+from flextool.input_derivation._validators._limits import GROUP_LIMITS
 
 
 def _get_commodity_price_methods(db) -> dict[str, str]:
@@ -108,55 +109,47 @@ def _explicit_value_alternatives(db, entity_class: str, parameter: str) -> dict[
             if pv["type"] is not None}
 
 
-# (limit parameter, method/flag parameter, value that switches the limit on)
-_GROUP_LIMIT_FLAGS: tuple[tuple[str, str, str], ...] = (
-    ("capacity_margin_absolute", "capacity_margin_method", "absolute"),
-    ("capacity_margin_relative", "capacity_margin_method", "relative_of_peak_demand"),
-    ("inertia_limit", "has_inertia", "yes"),
-    ("non_synchronous_limit", "has_non_synchronous", "yes"),
-)
-
-# What a flagged group without the limit gets (the model reads the limit as 0).
-_GROUP_LIMIT_ABSENT: dict[str, str] = {
-    "capacity_margin_absolute": "its capacity must cover its demand (margin 0)",
-    "capacity_margin_relative": "its capacity must cover its demand (margin 0)",
-    "inertia_limit": "it has no inertia requirement",
-    "non_synchronous_limit": "it reads as 0, so no non-synchronous infeed is allowed (violations are penalised)",
-}
-
-
 def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     """Warn about group limits and their method / flag that do not go together.
 
-    The capacity margin, inertia and non-synchronous constraints are built for the groups whose
+    The capacity margin, inertia and non-synchronous constraints (:data:`GROUP_LIMITS`) are built for the groups whose
     ``capacity_margin_method`` is ``absolute`` (``capacity_margin_absolute``) or ``relative_of_peak_demand``
     (``capacity_margin_relative``) / ``has_inertia`` is ``yes`` / ``has_non_synchronous`` is ``yes``, and
     nowhere else.  Warnings (``db`` is scenario-filtered):
 
-    * a non-zero limit on a group without its method / flag: the limit is ignored;
-    * the method / flag on a group with no limit value at all: the model reads the limit as 0.  An
-      explicit 0 is a deliberate input and is not reported.
-    * ``co2_max_period`` / ``co2_max_total`` (any value, 0 included: a cap of 0 is a limit) on a group whose
-      ``co2_method`` has no period / total cap: the limit is ignored.  The reverse (a capping method without
+    * a limit on a group whose method / flag is not set at all (a forgotten switch, W-0101): the limit is
+      ignored.  A 0 counts where it would limit something (``zero_acts``: not an inertia limit).  A method /
+      flag set explicitly to another value is a choice and is not reported;
+    * a switched-on limit that is 0 throughout (W-0112, log only): the limit applies as given.  A 0 among other
+      values is a period or time step without a requirement and is not reported.  A switched-on limit without a value
+      is an error (``_limits.missing_limits``);
+    * ``co2_max_annual`` / ``co2_max_cumulative`` (any value, 0 included: a cap of 0 is a limit) on a group without a
+      ``co2_method`` value, whose default has no annual / cumulative cap: the limit is ignored.  An explicit
+      ``co2_method`` without that cap is a choice and is not reported.  The reverse (a capping method without
       the value) is an error of the parameter read (``params/_direct.require_co2_cap_values``).
     """
-    for limit, flag, on in _GROUP_LIMIT_FLAGS:
-        flagged = _entities_with_value(db, "group", flag, on)
-        values = _explicit_values(db, "group", limit)
+    for row in GROUP_LIMITS:
+        switches = _str_values(db, "group", row.switch)
+        # A value without a number (an empty map cancels the value of a lower alternative) is no limit.
+        values = {g: v for g, v in _explicit_values(db, "group", row.limit).items() if v}
         for g in sorted(values):
-            if g not in flagged and any(v != 0.0 for v in values[g]):
-                run_warnings.warn("W-0101", g, limit=limit, details={g: f"{flag} is not {on}"})
-        for g in sorted(flagged - set(values)):
-            run_warnings.warn("W-0102", g, limit=limit,
-                              details={g: f"{flag} = {on}: {_GROUP_LIMIT_ABSENT[limit]}"})
+            zero = all(v == 0.0 for v in values[g])
+            if switches.get((g,)) == row.on:
+                if zero:
+                    run_warnings.warn("W-0112", g, limit=row.limit,
+                                      details={g: f"{row.switch} {row.on}: 0 {row.zero}"})
+            elif (g,) not in switches and (row.zero_acts or not zero):
+                run_warnings.warn("W-0101", g, limit=row.limit, details={g: f"{row.switch} is not set"})
     default = parameter_definition_default(db, "group", "co2_method")
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name="co2_method")
                if pv["type"] is not None}
-    for limit, capping, kind in (("co2_max_period", CO2_MAX_PERIOD_METHODS, "period"),
-                                 ("co2_max_total", CO2_MAX_TOTAL_METHODS, "total")):
+    for limit, capping, kind in (("co2_max_annual", CO2_MAX_ANNUAL_METHODS, "annual"),
+                                 ("co2_max_cumulative", CO2_MAX_CUMULATIVE_METHODS, "cumulative")):
         for g, alt in sorted(_explicit_value_alternatives(db, "group", limit).items()):
-            method = methods.get(g, "none" if default is None else str(default))
+            if g in methods:
+                continue    # an explicit co2_method: a choice
+            method = "none" if default is None else str(default)
             if method not in capping:
                 run_warnings.warn("W-0103", g, limit=limit,
                                   details={g: f"{limit} {_where(alt, None)}, co2_method '{method}' (no {kind} cap)"})
@@ -205,55 +198,20 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
 
 
 def validate_ladder_methods(db, logger: logging.Logger) -> None:
-    """Raise FlexToolConfigError listing every commodity that declares a ladder
-    ``price_method`` but does not have the corresponding ladder parameter
-    set.  Runs before the ladder writers so errors name the offending
-    commodity and expected parameter.
+    """Raise FlexToolConfigError listing every commodity whose ``price_method`` is a price ladder but whose ladder,
+    the parameter of the same name, gives no tier: no value, or an empty map (which cancels the ladder of a lower
+    alternative).  Runs before the ladder writers so errors name the offending commodity and expected parameter.
     """
-    methods = _get_commodity_price_methods(db)
-    ladder_methods = {"price_ladder_annual", "price_ladder_cumulative"}
-    commodities_needing_ladder = {
-        c: m for c, m in methods.items() if m in ladder_methods
-    }
-    if not commodities_needing_ladder:
+    ladders = ("price_ladder_annual", "price_ladder_cumulative")
+    needed = {c: m for c, m in _get_commodity_price_methods(db).items() if m in ladders}
+    if not needed:
         return
-
-    # Collect commodities that HAVE each ladder param (non-None, non-empty).
-    have_cumulative: set[str] = set()
-    have_annual: set[str] = set()
-    for pv in db.find_parameter_values(
-        entity_class_name="commodity",
-        parameter_definition_name="price_ladder_cumulative",
-    ):
-        if pv["type"] is None:
-            continue
-        have_cumulative.add(pv["entity_byname"][0])
-    for pv in db.find_parameter_values(
-        entity_class_name="commodity",
-        parameter_definition_name="price_ladder_annual",
-    ):
-        if pv["type"] is None:
-            continue
-        have_annual.add(pv["entity_byname"][0])
-
-    errors: list[str] = []
-    for commodity, method in sorted(commodities_needing_ladder.items()):
-        expected_param = method  # parameter name matches method name
-        if method == "price_ladder_cumulative" and commodity not in have_cumulative:
-            errors.append(
-                f"commodity '{commodity}' has "
-                f"price_method='price_ladder_cumulative' but no "
-                f"'{expected_param}' value is set.  Add a "
-                f"Map(tier -> {{price, quantity}}) on that parameter."
-            )
-        if method == "price_ladder_annual" and commodity not in have_annual:
-            errors.append(
-                f"commodity '{commodity}' has "
-                f"price_method='price_ladder_annual' but no "
-                f"'{expected_param}' value is set.  Add either a 2d "
-                f"Map(tier -> {{price, quantity}}) or a 3d "
-                f"Map(period -> Map(tier -> {{price, quantity}}))."
-            )
+    given = {(ladder, pv["entity_byname"][0]) for ladder in ladders
+             for pv in db.find_parameter_values(entity_class_name="commodity", parameter_definition_name=ladder)
+             if pv["type"] is not None and (pv["type"] != "map" or _has_hit(pv, lambda v: v == v))}
+    errors = [f"commodity '{commodity}' has price_method='{method}' but no '{method}' value is set.  Add either a 2d "
+              "Map(tier -> {price, quantity}) or a 3d Map(period -> Map(tier -> {price, quantity}))."
+              for commodity, method in sorted(needed.items()) if (method, commodity) not in given]
     if errors:
         raise FlexToolConfigError("\n".join(errors))
 
@@ -464,7 +422,7 @@ def _node_flow_sides(db) -> tuple[set[str], set[str]]:
                 if byname[0] in anti_energy:
                     supplied.add(byname[1])
                     drained.add(byname[1])
-    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method") or "regular")
+    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method"))
     transfer = {k[0]: v for k, v in _str_values(db, "connection", "transfer_method").items()}
     group_methods = {k[0]: v for k, v in _str_values(db, "group", "transfer_method").items()
                      if v != "use_connection_transfer_methods"}
@@ -510,9 +468,9 @@ def warn_node_connections(db) -> None:
       storage state is the other side).  When in doubt the check stays silent: a missed warning is better than a
       wrong one.
     """
-    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type"))
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_method = str(parameter_definition_default(db, "node", "inflow_method") or "use_original")
+    default_method = str(parameter_definition_default(db, "node", "inflow_method"))
     methods = {k[0]: v for k, v in _str_values(db, "node", "inflow_method").items()}
     inflow_alt: dict[str, str] = {}
     inflow_in: set[str] = set()   # a positive inflow somewhere: the inflow supplies the node
@@ -670,7 +628,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
             member_capacity.setdefault(ent["entity_byname"][0], []).append((cls[7:], ent["entity_byname"][1]))
     connection_ends = {ent["entity_byname"][0]: list(ent["entity_byname"][1:])
                        for ent in db.find_entities(entity_class_name="connection__node__node")}
-    default_node_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_node_type = str(parameter_definition_default(db, "node", "node_type"))
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
     limited = {pv["entity_byname"][0] for limit in _GROUP_CAPACITY_LIMITS
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
@@ -771,19 +729,20 @@ def validate_connection_startup(db, provider) -> None:
 
 
 def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
-    """Warn once per reserve group with an ``increase_reserve_ratio`` but no dynamic ``reserve_method``.
+    """Warn once per reserve group with an ``increase_reserve_ratio`` but no ``reserve_method`` value.
 
     The group ratio adds the demand of the group's nodes to the dynamic requirement only
-    (``model._reserve.group_demand_requirement``); with any other method (or none) it is ignored.
+    (``model._reserve.group_demand_requirement``); with any other method it is ignored.  A ``reserve_method`` set
+    explicitly is a choice and is not reported; without one (the ratio's switch forgotten) the run warns.
     ``db`` is scenario-filtered; a ratio of 0 changes nothing and is not reported.
     """
-    from flextool.engine.preprocess._reserve_methods import RESERVE_DYNAMIC_METHODS
 
     methods = {
         tuple(pv["entity_byname"]): pv["parsed_value"]
         for pv in db.find_parameter_values(
             entity_class_name="reserve__upDown__group", parameter_definition_name="reserve_method",
         )
+        if pv["type"] is not None
     }
     for pv in db.find_parameter_values(
         entity_class_name="reserve__upDown__group", parameter_definition_name="increase_reserve_ratio",
@@ -793,22 +752,6 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
         if not any(v != 0.0 for v in _numeric_values(pv["parsed_value"])):
             continue
         key = tuple(pv["entity_byname"])
-        if methods.get(key) in RESERVE_DYNAMIC_METHODS:
-            continue
-        run_warnings.warn("W-0109", key, details={key: f"reserve_method {methods.get(key)}"})
-
-
-def validate_reserve_links_without_max_share(db) -> None:
-    """Warn once per active reserve link (unit, connection or storage) without a ``max_share``: it holds no reserve
-    (``model._reserve``: the ``reserve_process_*`` rows cap it at 0).  ``db`` is scenario-filtered; an explicit 0 is
-    a deliberate input and is not reported."""
-    missing: list[tuple] = []
-    for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node",
-                "reserve__upDown__storage"):
-        given = {tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
-            entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
-        for ent in db.find_entities(entity_class_name=cls):
-            key = tuple(ent["entity_byname"])
-            if key not in given:
-                missing.append(key)
-    run_warnings.warn_grouped("W-0110", sorted(missing))
+        if key in methods:
+            continue    # an explicit reserve_method: a choice
+        run_warnings.warn("W-0109", key, details={key: "reserve_method is not set"})

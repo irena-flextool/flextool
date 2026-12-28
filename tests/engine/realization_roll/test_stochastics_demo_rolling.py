@@ -4,11 +4,15 @@ a ``separate_dispatch`` scenario of the same rolling solve, and the same two met
 Fixture ``tests/fixtures/stochastics.json``, the ``rolling_*`` scenarios (``build_stochastics_demo.py``, the model in
 its docstring): three periods ``period1``-``period3`` of 72 one-hour steps (t0001-t0216); one rolling solve
 ``rolling_dispatch``, jump 24 h, horizon 48 h, so 9 rolls: roll k realizes the jump ``[s_k, s_k + 24)`` with s_k =
-24k (step index; step t{s_k + 1}), looks ahead to ``s_k + 48`` (cut at the last step: the horizon of roll 8 ends
-with its jump).  Rolls 2 and 5 look ahead into the next period.  Wind ``wind_cf``: the actual series ``actual``
-(``realized: yes``, given at each roll start for its jump) and the forecasts ``high`` / ``low`` (weight 0.5 / 0.5)
-made at each roll start for 48 h; in the ``perfect_forecast`` alternative one forecast ``exact`` (weight 1) equal to
-the actual series.
+24k (step index; step t{s_k + 1}), looks ahead to ``s_k + 48`` (cut at the last step: the horizon of the last roll
+ends with its jump).  Rolls 2 and 5 look ahead into the next period.  ``rolling_separate_dispatch`` runs as it is in
+the fixture: its only start-up that a minimum up time carries to the next roll (in the last 7 hours of a jump) is at
+t0187, before the last roll.  The other scenarios end after 120 h (:data:`SOLVED`, ``rolling_duration``): 5 rolls, which
+hold every kind of roll (the first, one that looks ahead into the next period, one that starts a period, the last).
+
+Wind ``wind_cf``: the actual series ``actual`` (``realized: yes``, given at each roll start for its jump) and the
+forecasts ``high`` / ``low`` (weight 0.5 / 0.5) made at each roll start for 48 h; in the ``perfect_forecast``
+alternative one forecast ``exact`` (weight 1) equal to the actual series.
 
 What each method does (the ``dispatch_realization_method`` docs, ``docs/how_to/stochastics.md``):
 
@@ -44,7 +48,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 pytestmark = pytest.mark.solver
 
@@ -89,8 +95,9 @@ def _param(cls: str, name, par: str, alternative: str = "rolling_demo"):
 WIND = _param("profile", "wind_cf", "profile")                       # {branch: {analysis time: {t: cf}}}
 EXACT = _param("profile", "wind_cf", "profile", "perfect_forecast")
 STEPS = list(_param("timeline", "hourly", "timestep_duration"))
-N = len(STEPS)
-N_ROLLS = -(-N // JUMP)
+#: The steps each scenario solves: all of the fixture, or its first five days (the module docstring).
+FIRST_DAYS = 5 * JUMP
+SOLVED = {s: len(STEPS) if s == "rolling_separate_dispatch" else FIRST_DAYS for s in SCENARIOS}
 
 
 def period_of(i: int) -> str:
@@ -106,16 +113,20 @@ def made_at(branch: str, a: int, i: int, data=WIND) -> float:
     return data[branch][STEPS[a]][STEPS[i]]
 
 
+def rolls(scenario: str) -> range:
+    return range(SOLVED[scenario] // JUMP)
+
+
 def jump(k: int) -> range:
-    return range(JUMP * k, min(JUMP * (k + 1), N))
+    return range(JUMP * k, JUMP * (k + 1))
 
 
-def tail(k: int) -> range:
-    return range(JUMP * (k + 1), min(JUMP * k + HORIZON, N))
+def horizon(scenario: str, k: int) -> range:
+    return range(JUMP * k, min(JUMP * k + HORIZON, SOLVED[scenario]))
 
 
-def horizon(k: int) -> range:
-    return range(JUMP * k, min(JUMP * k + HORIZON, N))
+def tail(scenario: str, k: int) -> range:
+    return horizon(scenario, k)[JUMP:]
 
 
 def cell(i: int, branch: str | None = None) -> tuple[str, str]:
@@ -126,32 +137,50 @@ def cell(i: int, branch: str | None = None) -> tuple[str, str]:
 # Runs
 # ---------------------------------------------------------------------------
 
+def _first_days_only(folder: Path) -> Path:
+    """The fixture in *folder*, each scenario of :data:`SOLVED` that is cut with an alternative ``first_days`` on top:
+    ``rolling_duration`` on the solve (a market design hands it to its stages)."""
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    data["alternatives"].append(["first_days", ""])
+    data["parameter_values"].append(
+        ["solve", SOLVE, "rolling_duration", b64(float(FIRST_DAYS), "float"), "first_days"])
+    for scenario in (s for s, n in SOLVED.items() if n < len(STEPS)):
+        (last,) = [r for r in data["scenario_alternatives"] if r[0] == scenario and r[2] is None]
+        last[2] = "first_days"
+        data["scenario_alternatives"].append([scenario, "first_days", None])
+    path = folder / FIXTURE.name
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
-    """``{scenario: (MPS of each build by solve name, steps, coded warning codes, output CSV folder)}``."""
+    """``{scenario: (MPS of each build by solve name, steps, coded warning codes, output CSV folder)}``; the output
+    files of the scenarios with a perfect forecast are not written (no test reads them)."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
     from tests._support.coded_warnings import capture_coded
 
     folder = tmp_path_factory.mktemp("stochastics_demo_rolling")
-    url = scm.build_db(FIXTURE, folder)
+    url = scm.build_db(_first_days_only(folder), folder)
     out = {}
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
         for scenario in SCENARIOS:
             work = folder / scenario
             work.mkdir()
             mp.chdir(work)
             with capture_coded() as got:
                 built, steps = scm.run_capturing(url, scenario, work, csv_dump=True)
-            last = next(reversed(steps.values()))
-            write_outputs(
-                scenario_name=scenario, output_location=str(work), subdir=scenario,
-                output_config_path=str(scm.REPO / "flextool" / "schemas" / "default_plots.yaml"),
-                write_methods=["csv"], fallback_output_location=str(work), raw_output_dir=str(work / "w" / "output_raw"),
-                solution=last.solution, solve_name=last.solve_name,
-                flex_data=last.flex_data,
-                flex_data_provider=FlexDataProvider())
+            if "perfect" not in scenario:
+                last = next(reversed(steps.values()))
+                write_outputs(
+                    scenario_name=scenario, output_location=str(work), subdir=scenario,
+                    output_config_path=str(scm.REPO / "flextool" / "schemas" / "default_plots.yaml"),
+                    write_methods=["csv"], fallback_output_location=str(work),
+                    raw_output_dir=str(work / "w" / "output_raw"),
+                    solution=last.solution, solve_name=last.solve_name,
+                    flex_data=last.flex_data,
+                    flex_data_provider=FlexDataProvider())
             assert len(built) == len(steps), scenario      # one build per solve, in run order
             mps = {name: path for name, (_s, path, _o) in zip(steps, built)}
             out[scenario] = (mps, steps, got, work / "output_csv" / scenario)
@@ -173,7 +202,7 @@ def _cells(step, var: str, **keys) -> dict[tuple[str, str], float]:
 
 
 def _families(mps: Path) -> dict[str, list[str]]:
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     out: dict[str, list[str]] = {}
     for row in lps.parse_mps(mps).rows:
         out.setdefault(lps.family_of(row), []).append(row)
@@ -182,8 +211,8 @@ def _families(mps: Path) -> dict[str, list[str]]:
 
 def _solve_names(scenario: str) -> list[str]:
     if scenario.endswith("separate_dispatch"):
-        return [name for k in range(N_ROLLS) for name in (SD_UC.format(k=k), SD_DISP.format(k=k))]
-    return [UC.format(k=k) for k in range(N_ROLLS)]
+        return [name for k in rolls(scenario) for name in (SD_UC.format(k=k), SD_DISP.format(k=k))]
+    return [UC.format(k=k) for k in rolls(scenario)]
 
 
 def _realized_name(scenario: str, k: int) -> str:
@@ -202,8 +231,11 @@ def _roll_names(scenario: str, k: int) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def test_solve_lists_and_status(runs):
-    """deterministic and within_solve: one solve per roll (9); separate_dispatch: the stochastic solve and the
-    realization solve of each roll, interleaved (18).  Every solve is optimal."""
+    """deterministic and within_solve: one solve per roll; separate_dispatch: the stochastic solve and the
+    realization solve of each roll, interleaved.  Rolls: 216 h / 24 h = 9 in ``rolling_separate_dispatch`` (18
+    solves), 120 h / 24 h = 5 in the others (10 solves with a perfect forecast in the market design).  Every solve
+    is optimal."""
+    assert [len(runs[s][1]) for s in SCENARIOS] == [5, 5, 18, 5, 10]
     for scenario in SCENARIOS:
         _mps, steps, _codes, _csv = runs[scenario]
         assert list(steps) == _solve_names(scenario), scenario
@@ -221,38 +253,41 @@ def _wind(step) -> dict[tuple[str, str], float]:
     return {(d, t): v for d, t, v in frame.select("d", "t", "value").rows() if (d, t) in cells}
 
 
-def _realization_roll_reads(k: int) -> dict[tuple[str, str], float]:
+def _realization_roll_reads(scenario: str, k: int) -> dict[tuple[str, str], float]:
     """A realization roll: the jump under the period's own name on R, the tail of each forecast made at s_{k+1}."""
     want = {cell(i): actual(i) for i in jump(k)}
     for f in FORECASTS:
-        want.update({cell(i, f): made_at(f, JUMP * (k + 1), i) for i in tail(k)})
+        want.update({cell(i, f): made_at(f, JUMP * (k + 1), i) for i in tail(scenario, k)})
     return want
 
 
 def test_deterministic_rolls_read_the_realized_series_as_one_timeline(runs):
     """Every cell of every roll, look-ahead included, is the period's own and reads R (the series given at the start
     of the jump that holds the step: made after the roll's start for the look-ahead)."""
-    _mps, steps, _codes, _csv = runs["rolling_deterministic"]
-    for k in range(N_ROLLS):
-        assert _wind(steps[UC.format(k=k)]) == {cell(i): actual(i) for i in horizon(k)}, k
+    scenario = "rolling_deterministic"
+    _mps, steps, _codes, _csv = runs[scenario]
+    for k in rolls(scenario):
+        assert _wind(steps[UC.format(k=k)]) == {cell(i): actual(i) for i in horizon(scenario, k)}, k
 
 
 def test_within_solve_realizes_the_jump_and_looks_ahead_with_the_forecasts_made_at_its_end(runs):
-    _mps, steps, _codes, _csv = runs["rolling_within_solve"]
-    for k in range(N_ROLLS):
-        assert _wind(steps[UC.format(k=k)]) == _realization_roll_reads(k), k
-    assert not tail(N_ROLLS - 1)          # the last roll is its jump only
+    scenario = "rolling_within_solve"
+    _mps, steps, _codes, _csv = runs[scenario]
+    for k in rolls(scenario):
+        assert _wind(steps[UC.format(k=k)]) == _realization_roll_reads(scenario, k), k
+    assert not tail(scenario, rolls(scenario)[-1])          # the last roll is its jump only
 
 
 def test_separate_dispatch_reads(runs):
     """Solve (1) of roll k: every cell of its horizon in each forecast's branch period, on the forecast made at s_k
     (also the look-ahead into the next period of rolls 2 and 5).  The realization solve reads as the within_solve
     roll."""
-    _mps, steps, _codes, _csv = runs["rolling_separate_dispatch"]
-    for k in range(N_ROLLS):
-        want = {cell(i, f): made_at(f, JUMP * k, i) for f in FORECASTS for i in horizon(k)}
+    scenario = "rolling_separate_dispatch"
+    _mps, steps, _codes, _csv = runs[scenario]
+    for k in rolls(scenario):
+        want = {cell(i, f): made_at(f, JUMP * k, i) for f in FORECASTS for i in horizon(scenario, k)}
         assert _wind(steps[SD_UC.format(k=k)]) == want, k
-        assert _wind(steps[SD_DISP.format(k=k)]) == _realization_roll_reads(k), k
+        assert _wind(steps[SD_DISP.format(k=k)]) == _realization_roll_reads(scenario, k), k
 
 
 # ---------------------------------------------------------------------------
@@ -263,10 +298,11 @@ def test_within_solve_jump_is_one_decision(runs):
     """Every variable of a within_solve roll has its jump cells only under the period's own name and its tail cells
     only under the forecasts' branch periods: one decision over the jump, the same for every forecast.  The LP has
     no non-anticipativity and no pin rows (nothing to tie)."""
-    mps, steps, _codes, _csv = runs["rolling_within_solve"]
-    for k in range(N_ROLLS):
+    scenario = "rolling_within_solve"
+    mps, steps, _codes, _csv = runs[scenario]
+    for k in rolls(scenario):
         step = steps[UC.format(k=k)]
-        allowed = {cell(i) for i in jump(k)} | {cell(i, f) for f in FORECASTS for i in tail(k)}
+        allowed = {cell(i) for i in jump(k)} | {cell(i, f) for f in FORECASTS for i in tail(scenario, k)}
         for var in ("v_flow", "v_online_integer", "v_online_linear", "v_startup_integer", "v_state"):
             got = set(_str(step.solution.value(var)).select("d", "t").unique().rows())
             assert got == allowed, (k, var, sorted(got ^ allowed)[:4])
@@ -285,7 +321,7 @@ def test_separate_dispatch_solve_one_ties_only_the_fix_in_uc_unit_and_the_realiz
     24 pins ``online_fix_eq_integer[coal_units, ...]`` (the jump), and coal_units's units online over the jump are
     solve (1)'s."""
     mps, steps, _codes, _csv = runs["rolling_separate_dispatch"]
-    for k in range(N_ROLLS):
+    for k in rolls("rolling_separate_dispatch"):
         uc, disp = steps[SD_UC.format(k=k)], steps[SD_DISP.format(k=k)]
         fams = _families(mps[SD_UC.format(k=k)])
         tied = fams.get("non_anticipativity_online_integer", [])
@@ -320,7 +356,7 @@ def test_storage_and_units_online_carry_from_the_realized_jump(runs, scenario):
     realization solve): the battery state and coal_units's units online at step s_{k+1} - 1 of the realized solve.
     The battery's state is per its 400 MWh size in ``v_state``."""
     _mps, steps, _codes, _csv = runs[scenario]
-    for k in range(N_ROLLS - 1):
+    for k in rolls(scenario)[:-1]:
         prev = steps[_realized_name(scenario, k)]
         last = cell(JUMP * (k + 1) - 1)
         state = _cells(prev, "v_state", n="battery")[last] * 400.0
@@ -341,7 +377,7 @@ def test_min_uptime_carry_from_the_realized_start_ups(runs, scenario):
     seam must carry a start-up, else the check is empty."""
     _mps, steps, _codes, _csv = runs[scenario]
     carried = 0
-    for k in range(N_ROLLS - 1):
+    for k in rolls(scenario)[:-1]:
         su = {t: v for (d, t), v in _cells(steps[_realized_name(scenario, k)], "v_startup_integer",
                                            p="coal_units").items() if d == period_of(STEPS.index(t))}
         first = JUMP * (k + 1)
@@ -361,6 +397,22 @@ def test_min_uptime_carry_from_the_realized_start_ups(runs, scenario):
             assert got == pytest.approx(want, abs=1e-9), (name, got, want)
             carried += bool(want)
     assert carried > 0
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS)
+def test_every_horizon_ends_at_the_reference_level(runs, scenario):
+    """The battery holds 0.5 x 400 = 200 MWh at the last step of the horizon of every solve, in each period that has
+    this step: the forecasts' branch periods in a solve that looks ahead on them, else the period itself."""
+    _mps, steps, _codes, _csv = runs[scenario]
+    forecasts = ("exact",) if "perfect" in scenario else FORECASTS
+    for k in rolls(scenario):
+        last = horizon(scenario, k)[-1]
+        for name in _roll_names(scenario, k):
+            on_forecasts = name == SD_UC.format(k=k) or (scenario != "rolling_deterministic" and tail(scenario, k))
+            state = _cells(steps[name], "v_state", n="battery")
+            at_end = {c: v * 400.0 for c, v in state.items() if c[1] == STEPS[last]}
+            want = {cell(last, f): 200.0 for f in (forecasts if on_forecasts else (None,))}
+            assert at_end == pytest.approx(want, abs=1e-5), name
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +479,7 @@ def test_reported_costs_are_the_realized_jumps(runs, scenario):
     separate_dispatch), and per period the annualized sum of those cells (x 8760 / 72 / 1e6, M EUR)."""
     _mps, steps, _codes, csv = runs[scenario]
     want = {}
-    for k in range(N_ROLLS):
+    for k in rolls(scenario):
         costs = _cost_by_cell(steps[_realized_name(scenario, k)])
         want.update({cell(i): costs[cell(i)] for i in jump(k)})
     dt = _read_csv(csv / "costs__dt.csv")
@@ -448,8 +500,8 @@ def test_reported_costs_are_the_realized_jumps(runs, scenario):
 
 def test_perfect_forecast_is_the_actual_series():
     """The fixture's sanity case: the one forecast ``exact`` made at each roll start equals R over its 48 h."""
-    for a in range(0, N, JUMP):
-        for i in horizon(a // JUMP):
+    for a in range(0, len(STEPS), JUMP):
+        for i in range(a, min(a + HORIZON, len(STEPS))):
             assert made_at("exact", a, i, EXACT) == actual(i)
 
 
@@ -460,7 +512,7 @@ def test_perfect_forecast_matches_the_deterministic_run(runs, scenario):
     realized battery state and coal units online over the jump."""
     _mps, det, _codes, _csv = runs["rolling_deterministic"]
     _mps, steps, _codes, _csv = runs[scenario]
-    for k in range(N_ROLLS):
+    for k in rolls(scenario):
         ref = det[UC.format(k=k)]
         for name in _roll_names(scenario, k):
             assert steps[name].solution.obj == pytest.approx(ref.solution.obj, rel=1e-7), name

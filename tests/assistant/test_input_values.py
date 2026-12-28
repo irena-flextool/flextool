@@ -14,9 +14,12 @@ Fixture facts used below (all from tests.json):
 from __future__ import annotations
 
 import json
+import shutil
+import sqlite3
 
 import pytest
 
+from flextool.assistant.context import make_context
 from flextool.assistant.inputs._values import RUN_TIME_NOTE
 from flextool.assistant.registry import call_tool
 
@@ -37,9 +40,9 @@ def test_winner_and_the_values_it_overrides(ctx) -> None:
     assert rec["value"] == 2000.0
     assert rec["provenance"]["from_alternative"] == "retire"
     assert rec["provenance"]["overridden"] == [{"alternative": "coal", "value": 500.0}]
-    # The other four alternatives that set it are not in scenario all.
-    assert rec["provenance"]["also_set_outside_the_scenario"] == ["1x10y", "2x5y", "coal_unit_size",
-                                                                   "dr_decrease_demand"]
+    # The other five alternatives that set it are not in scenario all.
+    assert rec["provenance"]["also_set_outside_the_scenario"] == ["1x10y", "2x5y", "coal_plant_300",
+                                                                   "coal_unit_size", "dr_decrease_demand"]
     # Highest rank first: retire (12 of all) before coal (3); init (1) last.
     assert rec["provenance"]["alternatives_highest_first"][-3:] == ["coal", "west", "init"]
     assert "rank_order" not in rec["provenance"]
@@ -91,6 +94,7 @@ def test_an_inactive_entity_shows_its_values_as_stored_not_used(ctx) -> None:
     assert unit["stored_not_used_total"] == 1
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_a_cut_names_the_stored_values_of_an_inactive_entity(ctx, monkeypatch) -> None:
     """coal_plant made inactive in scenario coal, where alternative coal sets its efficiency 0.4 and existing 500:
     cut to one row, stored_not_used keeps the first by name and the truncated text names that key."""
@@ -393,6 +397,7 @@ class _NoScan(dict):
     __iter__ = keys = items = values = _scan
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_entity_lookups_use_the_index_of_stored_parameters(ctx, monkeypatch) -> None:
     """get_entity and stored_parameters read an index built at load, never every stored value.  In
     scenario coal (init, west, coal) only alternative coal sets values of unit coal_plant: efficiency 0.4 and
@@ -444,6 +449,7 @@ def _scenarios_sharing_values(path):
         db.commit_session("test: two scenarios sharing values")
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_compare_inputs_parses_only_values_that_differ(tmp_path, tests_db, monkeypatch) -> None:
     """Shared values (the same item, or the same stored bytes) are never parsed: only c5 (1 vs 1.0,
     equal once parsed) and c6 (5 vs 6, the one difference) are, two parses each."""
@@ -620,3 +626,71 @@ def test_value_key_tells_values_apart_that_their_summary_does_not() -> None:
     ts = TimeSeriesVariableResolution(["2020-01-01T00:00", "2020-01-01T01:00"], [1.0, 2.0], False, False)
     later = TimeSeriesVariableResolution(["2020-01-01T01:00", "2020-01-01T02:00"], [1.0, 2.0], False, False)
     assert value_key(ts) != value_key(later)
+
+
+def test_a_default_that_stops_the_run_is_shown_as_such(tmp_path, tests_db) -> None:
+    """``unit.efficiency`` 0.9 and ``unit.payback_time`` 5 as defaults (FlexTool: 1, and none); coal_chp has no
+    ``payback_time``.  The source's problem says that a run stops, and why."""
+    from spinedb_api import to_database
+
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    project = tmp_path / "changed"
+    (project / "input_sources").mkdir(parents=True)
+    path = project / "input_sources" / "a.sqlite"
+    shutil.copy(tests_db, path)
+    ctx = make_context(project)
+    [row] = _call(ctx, "list_sources")["sources"]
+    assert "problem" not in row
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        for name, value in (("efficiency", 0.9), ("payback_time", 5.0)):
+            raw, kind = to_database(value)
+            pdef = db.get_item("parameter_definition", entity_class_name="unit", name=name)
+            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        db.commit_session("defaults changed")
+    ctx = make_context(project)
+    [row] = _call(ctx, "list_sources")["sources"]
+    assert row["problem"] == (
+        "A run of this database stops, because 2 of its defaults are not FlexTool's. Give the values to the entities "
+        "that should have them and set the defaults back: unit.efficiency: 0.9 (FlexTool: 1); unit.payback_time: 5 "
+        "(FlexTool: empty)")
+    note = ('The default of "unit"."payback_time" in this database is not FlexTool\'s (empty): FlexTool does not run the '
+            "database until it is.")
+    asked = {"entity_class": "unit", "entity": ["coal_chp"], "scenario": "coal_chp"}
+    one = _call(ctx, "get_parameter", **asked, parameter="payback_time")
+    assert (one["value"], one["is_default"]) == (5.0, True) and note in one["notes"]
+    several = _call(ctx, "get_parameter", **asked, parameters=["payback_time", "existing"])
+    assert json.dumps(note)[1:-1] in json.dumps(several)
+
+
+@pytest.mark.parametrize(("value", "kind", "shown"), [
+    (b'{"a": 1}', "map", "unreadable"), (b'[{"name": "a", "type": "float", "values": [1.0]}]', "table", "a table")])
+def test_a_source_with_an_unreadable_default_is_listed(tmp_path, tests_db, value, kind, shown) -> None:
+    project = tmp_path / "broken"
+    (project / "input_sources").mkdir(parents=True)
+    path = project / "input_sources" / "a.sqlite"
+    shutil.copy(tests_db, path)
+    con = sqlite3.connect(path)
+    try:
+        con.execute("UPDATE parameter_definition SET default_value = ?, default_type = ? WHERE name = 'efficiency' AND "
+                    "entity_class_id = (SELECT id FROM entity_class WHERE name = 'unit')", (value, kind))
+        con.commit()
+    finally:
+        con.close()
+    [row] = _call(make_context(project), "list_sources")["sources"]
+    assert row["problem"].endswith(f"set the defaults back: unit.efficiency: {shown} (FlexTool: 1)")
+
+
+def test_the_old_spine_fault_is_not_given_to_the_entities(tmp_path, schema_db_url) -> None:
+    """``make_hit``: three ``invest_method`` defaults that an old Spine library changed (W-0490)."""
+    from tests.update_flextool._value_list_cases import make_hit
+
+    project = tmp_path / "hit"
+    (project / "input_sources").mkdir(parents=True)
+    make_hit(project / "input_sources", schema_db_url)
+    [row] = _call(make_context(project), "list_sources")["sources"]
+    assert row["problem"].startswith(
+        "A run of this database stops, because 3 of its defaults are not FlexTool's. An old fault in a Spine library has "
+        "probably changed connection.invest_method, storage.invest_method and unit.invest_method: do not give their "
+        "values to the entities, but repair the database first with flextool-repair-value-list. ")
+    assert "unit.invest_method: cumulative_limits (FlexTool: not_allowed)" in row["problem"]

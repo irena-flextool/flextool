@@ -121,6 +121,7 @@ def _notice_lines(out: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("binding", ["bind_within_timeblock", "bind_forward_only"])
 def test_default_node_beside_a_start_value_starts_free_with_a_notice(tmp_path_factory, coded_log, binding):
     """ev_battery without its own method in an upgraded database, battery fix_start 0.1: before version 77 the
@@ -152,6 +153,7 @@ def test_default_node_beside_a_start_value_starts_free_with_a_notice(tmp_path_fa
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("binding", ["bind_within_timeblock", "bind_forward_only"])
 def test_default_nodes_without_any_start_value_are_unchanged_and_silent(tmp_path_factory, capsys, binding):
     """battery and ev_battery without a method and no storage_state_start anywhere: the old default fix_start
@@ -191,7 +193,8 @@ def test_new_database_with_default_nodes_prints_no_notice(tmp_path_factory, caps
             pd[2] = b64("fix_nothing", "str")
     scen = _scenario(data, "case", CHAIN)
     url = _db(tmp_path_factory, "fresh", data)
-    assert not _markers(url)
+    # The upgrade marks the fixture's cumulative price ladder, which this scenario does not use; nothing on storage.
+    assert set(_markers(url)) == {PREFIX + "cumulative_ladder_one_total"}
     capsys.readouterr()
     run(tmp_path_factory, url, scen)
     assert not _notice_lines(capsys.readouterr().out)
@@ -243,6 +246,7 @@ def test_error_names_every_node_at_once(tmp_path_factory):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nightly_heavy
 def test_upgrade_rewrites_a_fix_that_did_nothing(tmp_path_factory, capsys, coded_log):
     """ev_battery fix_start (no value) in two scenarios without any start value: the fix did nothing, the
     upgrade makes it fix_nothing; the LP equals the twin that says fix_nothing, and the run names the rewrite."""
@@ -268,6 +272,7 @@ def test_upgrade_rewrites_a_fix_that_did_nothing(tmp_path_factory, capsys, coded
     assert lp == _first_lp(tmp_path_factory, _db(tmp_path_factory, "rewrite_nothing_twin", twin), scen)
 
 
+@pytest.mark.nightly_heavy
 def test_upgrade_adds_a_zero_where_the_fix_pinned_at_zero(tmp_path_factory, coded_log):
     """battery fix_start without its own value beside ev_battery's start value 0.5 (ev_battery fix_nothing) in
     both scenarios: the fix pinned battery at 0; the upgrade adds storage_state_start 0 in battery's alternative;
@@ -317,6 +322,7 @@ def test_upgrade_leaves_a_fix_scenarios_used_differently(tmp_path_factory):
     assert "scenarios with_start, without_start used it differently" in text
 
 
+@pytest.mark.nightly_heavy
 def test_upgrade_writes_the_old_default_on_a_node_with_its_own_start(tmp_path_factory, capsys, coded_log):
     """battery without its own method but with its storage_state_start 0.1 (alternative battery), ev_battery
     fix_nothing: the old default fix_start pinned battery at 0.1.  The upgrade writes fix_start on battery in
@@ -343,14 +349,32 @@ def test_upgrade_writes_the_old_default_on_a_node_with_its_own_start(tmp_path_fa
     assert lp == _first_lp(tmp_path_factory, _db(tmp_path_factory, "default_explicit_twin", twin), scen)
 
 
-def test_storage_steps_rerun_change_nothing(tmp_path_factory):
-    """After the upgrade, re-running the storage sub-steps finds nothing to commit."""
+def _battery_values(db, param: str) -> dict[tuple[str, str], object]:
+    return {(pv["entity_name"], pv["alternative_name"]): pv["parsed_value"]
+            for pv in db.find_parameter_values(entity_class_name="node", parameter_definition_name=param)
+            if pv["entity_name"] in ("battery", "ev_battery")}
+
+
+def test_storage_steps_write_the_three_rewrites_once(tmp_path_factory):
+    """The three rewrites in one database, by hand.  ``free``: ev_battery fix_start in a scenario where no storage has
+    a start value, so the fix did nothing: fix_nothing.  ``pin``: battery has a start value 0.5 and no method, so the
+    old default fixed it there: fix_start beside the value; and ev_battery fix_start without a value of its own was
+    pinned at 0 by battery's value: a start of 0.  After the upgrade the storage sub-steps find nothing to commit."""
     upgraded = _data()
-    _put(upgraded, "ev_battery", "storage_start_end_method", "fix_start", "str", "ev")
-    _scenario(upgraded, "case", CHAIN)
+    _drop(upgraded, "battery", "storage_state_start")
+    _drop(upgraded, "battery", "storage_start_end_method")
+    for alt in ("free", "pin"):
+        _alt(upgraded, alt)
+        _put(upgraded, "ev_battery", "storage_start_end_method", "fix_start", "str", alt)
+        _scenario(upgraded, f"case_{alt}", CHAIN + [alt])
+    _put(upgraded, "battery", "storage_state_start", 0.5, "float", "pin")
     _as_v76(upgraded)
     url = _db(tmp_path_factory, "rerun", upgraded, up_to=77)  # the v77 step only: v78 changes the description
     with open_database_mapping(url) as db:
+        assert _battery_values(db, "storage_start_end_method") == {
+            ("ev_battery", "ev"): "fix_nothing", ("ev_battery", "free"): "fix_nothing",
+            ("ev_battery", "pin"): "fix_start", ("battery", "pin"): "fix_start"}
+        assert _battery_values(db, "storage_state_start") == {("battery", "pin"): 0.5, ("ev_battery", "pin"): 0.0}
         v77._v77_storage_fix_rewrite(db)
         v77._v77_storage_default_explicit(db)
         v77._v77_storage_default(db)

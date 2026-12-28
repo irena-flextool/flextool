@@ -6,6 +6,10 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.dev_tools
+
 _SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "split_check.py"
 _spec = importlib.util.spec_from_file_location("split_check", _SCRIPT)
 split_check = importlib.util.module_from_spec(_spec)
@@ -324,9 +328,11 @@ def test_a_name_callers_take_from_the_old_module_stays_there(tmp_path: Path) -> 
 
 
 def test_the_callers_of_the_old_module_are_found(tmp_path: Path) -> None:
-    found, patched = split_check._callers({"flextool.update_flextool.db_migration"}, [])
-    assert {"migrate_database", "MigrationCancelled"} <= found["flextool.update_flextool.db_migration"]
-    assert "migrate_database" in patched["flextool.update_flextool.db_migration"]   # a monkeypatch seam
+    module = "flextool.scenario_comparison.orchestrator"
+    found, patched = split_check._callers({module}, [])
+    assert {"run", "get_scenario_results"} <= found[module]
+    assert "get_scenario_results" in patched[module]    # by mock.patch("<module>.<name>") in test_comparison_excel
+    assert "run" not in patched[module]
 
 
 def test_a_lost_future_import_fails(tmp_path: Path) -> None:

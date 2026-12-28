@@ -27,11 +27,6 @@ NULL = ["bnVsbA==", None]  # explicit null: clears the base alternative's value
 PEAK = "scale_to_annual_and_peak_flow"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _west(**params) -> list:
     out = []
     for name, val in params.items():

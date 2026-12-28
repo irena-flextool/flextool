@@ -177,7 +177,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
     "capacity_margin_counts_by_flow": (
         "W-0616", "capacity margin counts derated capacity and flows",
         ("The capacity margin now counts firm and VRE units at their capacity derated by availability "
-         "(and capacity_max_coeff), units fed from a storage node, connections and the units consuming "
+         "(and max_share_of_capacity), units fed from a storage node, connections and the units consuming "
          "from the group by their actual flow; energy dumped through the downward balance slack does not "
          "count. Before, availability was ignored, storage-backed units counted at full capacity and "
          "connections not at all. Exports now add to the requirement; connections and lossy units inside "
@@ -477,6 +477,15 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "still fixed its end: the lower solve's period was open and produced or spilled the difference "
          "(results change)."),
         _delete_marker("nested_storage_start_at_plan_start"),
+    ),
+    "cumulative_ladder_one_total": (
+        "W-0657", "the quantity of a cumulative price ladder is one total",
+        ("A tier's quantity in price_ladder_cumulative is now one total over all the periods that the scenario "
+         "solves, and a purchase counts for the time it stands for: scaled up from the solved hours to a full year and "
+         "multiplied by years_represented, as co2_max_cumulative counts emissions. Before, the quantity was multiplied by "
+         "the modelled years and compared with the purchases of the solved hours, so one period of 5 years could buy "
+         "25 times the quantity (results change). A model of one period that represents one year keeps its results."),
+        _delete_marker("cumulative_ladder_one_total"),
     ),
 }
 

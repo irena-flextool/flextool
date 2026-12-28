@@ -30,10 +30,9 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
+from tests.db_utils import new_db
 from tests.engine.test_storage_level_plan import _m, _pv_availability, _rp_weights, _steps, _values
 
-REPO = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
 STATE = "S|state"
 TOL = 1e-5
 #: The p2 plan at the realised roll starts (module docstring).
@@ -50,12 +49,8 @@ def _build(tmp_path_factory, *, layout: str = "siblings", method: str = "fix_qua
     ``disp_p2``), *one_upper_one_lower* (one storage solve containing one dispatch over p1 and p2).  ``handed``:
     the one storage solve's plans_to_lower_solve_periods (default: both periods)."""
     from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("plan_start")
-    db_path = work / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeline", "tl2"), ("timeset", "ts_full"),
                 ("timeset", "ts_full2"), ("node", "e"), ("unit", "pv"), ("unit", "gas"),
                 ("unit__outputNode", ("pv", "e")), ("unit__outputNode", ("gas", "e")), ("profile", "pvp"),
@@ -128,18 +123,16 @@ def _build(tmp_path_factory, *, layout: str = "siblings", method: str = "fix_qua
     entities += [("solve", s) for s in solves]
     values.append(("model", "flextool", "solves", api.Array(top)))
     values += [("solve", s, k, v) for s, params in solves.items() for k, v in params.items()]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[("a", "")], scenarios=[("s", False, "")],
-            scenario_alternatives=[("s", "a", None)], entities=entities,
-            entity_alternatives=[(c, (n,) if isinstance(n, str) else n, "a", True)
-                                 for c, n in entities if c in ("node", "unit", "storage")],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not errors, errors[:5]
-        if marker:
+    url = new_db(work / "tiny.sqlite", alternatives=[("a", "")], scenarios=[("s", False, "")],
+                 scenario_alternatives=[("s", "a", None)], entities=entities,
+                 entity_alternatives=[(c, (n,) if isinstance(n, str) else n, "a", True)
+                                      for c, n in entities if c in ("node", "unit", "storage")],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
+    if marker:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name="flextool_behaviour_change:nested_storage_start_at_plan_start",
                         value='{"since": 86, "storages": ["S"]}')
-        db.commit_session("plan start toy")
+            db.commit_session("behaviour-change marker")
     return url, work
 
 

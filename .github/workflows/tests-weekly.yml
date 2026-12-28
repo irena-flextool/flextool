@@ -1,0 +1,84 @@
+name: Tests (weekly)
+
+# Once a week, on `main`: the suite on Windows and macOS with tests/engine and tests/model in full, which their pull
+# request and nightly runs leave out but for the platform list.  Without the `nightly_heavy` and `dev_tools` tests,
+# which run on the latest Linux only.  Skipped when `main` has no new commits since the last successful scheduled run.
+# A failed run opens or updates one GitHub issue, the next clean run closes it.
+
+on:
+  schedule:
+    # Saturdays 03:47 UTC, after the nightly run: together they pass the free plan's 5 concurrent macOS jobs.
+    - cron: "47 3 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tests-weekly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: New commits since the last successful run?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/new_commits.sh tests-weekly.yml
+
+  windows:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    name: Windows 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: windows-latest
+      python: "3.14"
+      shards: "[1, 2, 3, 4]"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
+
+  macos:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    name: macOS 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: macos-15
+      python: "3.14"
+      shards: "[1, 2, 3, 4]"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
+
+  issue:
+    # Opens or updates one GitHub issue when a job of the run failed, and closes it after a clean run.  Runs on `main`
+    # only; not when there was nothing new to test, nor when the run was cancelled.
+    name: Open, update or close the issue
+    needs: [gate, windows, macos]
+    if: ${{ !cancelled() && needs.gate.outputs.run != 'false' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          python .github/scripts/ci_issue.py
+          --run-name weekly
+          --results "${{ join(needs.*.result, ' ') }}"
+          --run-id "${{ github.run_id }}"
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

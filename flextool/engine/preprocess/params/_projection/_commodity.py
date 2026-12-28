@@ -100,5 +100,5 @@ def commodity__tier_ann(source: "InputSource") -> pl.DataFrame:
 
 
 def commodity__tier_cum(source: "InputSource") -> pl.DataFrame:
-    """Distinct ``(c, i)`` pairs from the cumulative price ladder (depth-2 only)."""
+    """Distinct ``(c, i)`` pairs from the cumulative price ladder, of every period that lists them."""
     return _commodity_tier_pairs(source, "price_ladder_cumulative")

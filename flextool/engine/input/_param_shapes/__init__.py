@@ -30,7 +30,7 @@ This module implements those three things:
   ``(d, t)`` axis according to the resolved shape.
 * :func:`broadcast_to_period` — produces ``[entity, d, value]`` for
   parameters whose allowed shapes are scalar / 1d_map[period] only
-  (e.g. ``co2_max_period``).
+  (e.g. ``co2_max_annual``).
 
 Why a centralized resolver and not per-helper column checks?
 Inferring the shape from the column names of the source frame is

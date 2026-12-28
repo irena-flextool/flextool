@@ -55,13 +55,15 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     } for side in ("above_max", "below_min")},
     # ─── group: period-only Params (no time variant) ─────────────────────
-    # GROUP_PERIOD_PARAM \ GROUP_TIME_PARAM ⊇ {co2_max_period}.
+    # GROUP_PERIOD_PARAM \ GROUP_TIME_PARAM ⊇ {co2_max_annual}.
     # Cascade: pd → p (entity_period_calc_params:write_pdGroup).
-    ("group", "co2_max_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "co2_max_annual"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # Not a value per period but a total up to the end of each (_co2_carry.co2_totals_over_run).
+    ("group", "co2_max_cumulative"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # Compliance fees of the CO2 caps (priced limits): a number or a fee ladder, no time shape (rows per period / one).
-    ("group", "fee_above_co2_max_period"): {
+    ("group", "fee_above_co2_max_annual"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET},
-    ("group", "fee_above_co2_max_total"): {Shape.SCALAR, Shape.MAP_TIER_FACET},
+    ("group", "fee_above_co2_max_cumulative"): {Shape.SCALAR, Shape.MAP_TIER_FACET},
     # Tier-1 silent-default migration (pdGroup_* / p_group_* 1d_map[period]).
     # Each parameter was previously routed through a per-period scalar
     # reader that cross-joined silent-default Maps
@@ -71,7 +73,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # via ``_infer_silent_default_labels`` (allow-list {SCALAR,
     # MAP_PERIOD} ⇒ depth-1 silent default unambiguously resolves to
     # ``period``).  Cascade: pd → p (entity_period_calc_params:write_pdGroup
-    # — same as ``co2_max_period``).
+    # — same as ``co2_max_annual``).
     ("group", "capacity_margin_absolute"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "capacity_margin_relative"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "penalty_capacity_margin"): {Shape.SCALAR, Shape.MAP_PERIOD},
@@ -286,28 +288,18 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
     },
     # ─── commodity price-ladder Maps (tier-keyed, facet leaf) ────────────
-    # ``commodity.price_ladder_cumulative`` — depth-2 Map keyed by ``tier``
-    # with a facet-dict leaf ``{price, quantity}``.  Per the schema
-    # description (spinedb_schema.json L874) and the input-derivation
-    # contract (_commodity_ladder.py:151-156), this is the only valid
-    # authoring shape — period-agnostic, one row per tier.  Spine's
-    # ``parameter_value_types`` block locks this at ``("commodity",
-    # "price_ladder_cumulative", "map", 2)``.
-    #
-    # ``commodity.price_ladder_annual`` — TWO valid variants per the
-    # schema description (L869): a depth-2 form identical to cumulative
-    # (the same ``Map(tier -> {price, quantity})`` is expanded across
-    # every model period), and a depth-3 form
-    # ``Map(period -> Map(tier -> {price, quantity}))`` that varies the
-    # cap per period.  Spine's ``parameter_value_types`` declares both:
-    # ``("commodity", "price_ladder_annual", "map", 2)`` and
-    # ``("commodity", "price_ladder_annual", "map", 3)`` — matching the
-    # auto-detect branch in :func:`derive_commodity_ladder_annual`
-    # (input_derivation/_commodity_ladder.py:237-243).
+    # Both ladders take a depth-2 Map ``tier -> {price, quantity}`` and a
+    # depth-3 Map ``period -> tier -> {price, quantity}`` (schema types map 2
+    # and 3).  Depth 2 is the same ladder in every period for
+    # ``price_ladder_annual``; for ``price_ladder_cumulative`` its price holds
+    # in every period and its quantity is one total over the run, which depth 3
+    # gives as the total up to the end of each period.
     #
     # These entries let :func:`resolve_param_shape` and
     # :func:`resolve_facet_groups` accept the ladder shapes.
-    ("commodity", "price_ladder_cumulative"): {Shape.MAP_TIER_FACET},
+    ("commodity", "price_ladder_cumulative"): {
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    },
     ("commodity", "price_ladder_annual"): {
         Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     },

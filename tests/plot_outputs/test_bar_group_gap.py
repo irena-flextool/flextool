@@ -15,7 +15,8 @@ import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
 from flextool.plot_outputs.config import PlotConfig  # noqa: E402
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan  # noqa: E402
+from flextool.plot_outputs.plan import build_figure_from_plan  # noqa: E402
+from tests._support.plot_figures import live_plan  # noqa: E402
 
 
 def _bar_edges(fig) -> list[tuple[float, float]]:
@@ -30,7 +31,7 @@ def test_the_gap_between_groups_is_twice_the_gap_within_one() -> None:
     df = pd.DataFrame({"existing": [100.0, 50.0], "total": [120.0, 60.0]}, index=index)
     df.columns.name = "parameter"
     cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_g"], value_label="dynamic")
-    fig = build_figure_from_plan(compute_live_plan(df, cfg, "Capacity"), 0)
+    fig = build_figure_from_plan(live_plan(df, cfg, "Capacity"), 0)
     edges = _bar_edges(fig)
     assert len(edges) == 4
     gaps = [edges[i + 1][0] - edges[i][1] for i in range(3)]

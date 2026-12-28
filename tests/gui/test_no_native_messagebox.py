@@ -106,6 +106,11 @@ def _findings(source: str, rel: str) -> list[str]:
     return found
 
 
+def _may_hold_one(source: str) -> bool:
+    """Whether *source* holds a name that :func:`_findings` looks for: only then is it worth parsing."""
+    return any(name in source for name in ("messagebox", "simpledialog", "message_box", *TCL_DIALOGS))
+
+
 def native_calls(source: str) -> int:
     """The number of ``messagebox.<function>(...)`` calls in *source*."""
     return sum(1 for node in ast.walk(ast.parse(source))
@@ -118,8 +123,9 @@ def test_no_native_message_box_in_flextool() -> None:
     assert len(files) > 100, "the scan found too few files: wrong root?"
     findings: list[str] = []
     for path in files:
-        rel = path.relative_to(ROOT).as_posix()
-        findings.extend(_findings(path.read_text(encoding="utf-8"), rel))
+        source = path.read_text(encoding="utf-8")
+        if _may_hold_one(source):
+            findings.extend(_findings(source, path.relative_to(ROOT).as_posix()))
     assert not findings, "native boxes left (use flextool.gui.dialogs.message_box):\n" + "\n".join(findings)
 
 
@@ -164,6 +170,7 @@ def test_the_kept_prompts_still_exist() -> None:
     "def f(w):\n    w.tk.eval('tk_dialog .d Title Text {} 0 OK')",
 ])
 def test_the_scan_catches_every_spelling(snippet: str) -> None:
+    assert _may_hold_one(snippet), snippet
     assert _findings(snippet, "flextool/gui/somewhere.py"), snippet
 
 

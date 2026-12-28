@@ -22,6 +22,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import (
     CHP, CHP_CHAIN, COAL, b64, demand, flow, make_db, no_ratio_constraint,
     run, time_map, utf8,
@@ -112,6 +113,27 @@ def test_weighted_map_delay(tmp_path_factory) -> None:
     expected = [EFF * (0.25 * a + 0.75 * b)
                 for a, b in zip(_shifted(coal, 1), _shifted(coal, 2))]
     assert out == pytest.approx(expected, rel=1e-6)
+
+
+def test_a_delay_of_zero_is_no_delay(tmp_path_factory) -> None:
+    """``delay`` 0 on ``coal_chp`` (two outputs), ``coal_plant`` (one input, one output, a constant efficiency) and
+    ``curve`` (the same with a piecewise_linear curve and an ``input_share_max``, which becomes a limit of its output only
+    without a delay): the LP is the one without the parameter.  Before, the run stopped with DelayDataError."""
+    curve = "curve"
+    entities = [["unit", curve, None], ["unit__inputNode", [curve, COAL], None], ["unit__outputNode", [curve, "west"], None]]
+    values = [*_values(b64(0.0, "float"))[:-1],
+              ["unit", curve, "existing", b64(100.0)], ["unit", curve, "conversion_method", b64("piecewise_linear")],
+              ["unit", curve, "piecewise_linear_efficiency",
+               b64({"index_type": "float", "data": [[0.25, 0.25], [0.5, 0.4], [1.0, 0.45]]}, "map")],
+              ["unit__inputNode", [curve, COAL], "input_share_max", b64(0.8)]]
+    zero = [["unit", u, "delay", b64(0.0, "float")] for u in (CHP, "coal_plant", curve)]
+    steps = []
+    for alt, more in (("dly_none", []), ("dly_zero", zero)):
+        url, scen = make_db(tmp_path_factory, alt=alt, values=values + more, entities=entities,
+                            base_chain=["init", "west", "coal", "coal_chp", "heat"])
+        steps.append(list(run(tmp_path_factory, url, scen).values())[-1])
+    assert_same_lp(*steps)
+    assert steps[1].flex_data.process_delayed is None
 
 
 @pytest.mark.parametrize("kind", ["constant", "map"])

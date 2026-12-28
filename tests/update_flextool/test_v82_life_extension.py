@@ -29,6 +29,10 @@ from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import import_sections
 
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
+
 NAMES = ("life_extension_cost", "life_extension_years")
 CLASSES = ("unit", "connection", "node")
 #: The six definitions and their capacity unit (the description's first bracket).

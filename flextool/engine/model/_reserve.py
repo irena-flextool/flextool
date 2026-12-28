@@ -645,10 +645,14 @@ def add_constraints(b: "_Build") -> None:
     #                   v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n]
     #   vq_term     = vq_reserve[r,ud,g,d,t] · scale[r,ud,g,d,t]
     pruna_g = _providers_by_group(d, gn)
-    lhs_reserve_core = None
-    if d.p_process_reserve_upDown_node_reliability is not None and pruna_g.height > 0:
-        lhs_reserve_core = Sum(Where(v_reserve * p_unitsize * d.p_process_reserve_upDown_node_reliability, pruna_g),
-                               over=("p", "n"))
+    has_providers = d.p_process_reserve_upDown_node_reliability is not None and pruna_g.height > 0
+
+    def _reserve_sum(rug: pl.DataFrame):
+        """reserve_sum of the groups *rug* (r, ud, g).  They are chosen before the sum: polar-high before 3.16.2
+        loses a ``Where`` on g after it where several steps share a column (the reserve of a coarse process)."""
+        providers = pruna_g.join(rug, on=["r", "ud", "g"], how="semi")
+        return Sum(Where(v_reserve * p_unitsize * d.p_process_reserve_upDown_node_reliability, providers), over=("p", "n"))
+
     scale = reserve_shortfall_scale(d)
     lhs_vq = vq_reserve * scale if scale is not None else None
 
@@ -665,16 +669,16 @@ def add_constraints(b: "_Build") -> None:
     def _reserve_terms(rug_sel: pl.DataFrame) -> dict:
         """The reserve term of the timeseries / dynamic rows of ``rug_sel``: v_reserve_total for the groups in
         rug_total, reserve_sum for the others."""
-        if lhs_reserve_core is None:
+        if not has_providers:
             return {}
         with_total = (rug_sel.join(rug_total, on=["r", "ud", "g"], how="semi")
                       if rug_total is not None else None)
         if with_total is None or with_total.height == 0:
-            return {"reserve_sum": Where(lhs_reserve_core, rug_sel)}
+            return {"reserve_sum": _reserve_sum(rug_sel)}
         terms = {"reserve_total": Where(b.v_reserve_total, with_total)}
         without = rug_sel.join(rug_total, on=["r", "ud", "g"], how="anti")
         if without.height > 0:
-            terms["reserve_sum"] = Where(lhs_reserve_core, without)
+            terms["reserve_sum"] = _reserve_sum(without)
         return terms
 
     # ─── EQ. ─── reserveBalance_timeseries_eq ────────────────────────────────
@@ -882,7 +886,7 @@ def add_constraints(b: "_Build") -> None:
     # convention: ≤ row against ≥ rows).
     if rug_total is not None:
         m.add_cstr("reserve_total_upper", over=rug_total.join(d.dt, how="cross"), sense="<=",
-                   lhs_terms={"total": b.v_reserve_total, "reserve_neg": -Where(lhs_reserve_core, rug_total)},
+                   lhs_terms={"total": b.v_reserve_total, "reserve_neg": -_reserve_sum(rug_total)},
                    rhs_terms={"zero": 0.0})
 
     # ─── EQ. ─── reserve_process_upward / reserve_process_downward ───────────
@@ -903,13 +907,13 @@ def add_constraints(b: "_Build") -> None:
     # A process holds at most max_share of the built capacity of its flow at
     # that node as reserve (units of unitsize; built = existing + invested −
     # retired, also for units with online variables).  At an input node the
-    # capacity is the input's (_input_capacity_factor).  max_share not
-    # authored → no reserve (RHS 0).
+    # capacity is the input's (_input_capacity_factor).  A link whose
+    # max_share is 0 holds no reserve (RHS 0).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     max_share = getattr(d, "p_process_reserve_upDown_node_max_share", None)
     if max_share is None and d.prundt.height > 0:
-        # No reserve link of the model has a max_share: none may hold reserve (all rows at 0).
+        # Data without any max_share (a link of a database has at least the default): no reserve, all rows at 0.
         max_share = Param(("p", "r", "ud", "n"),
                           d.prundt.select("p", "r", "ud", "n").unique().with_columns(pl.lit(0.0).alias("value")))
     existing = b.cap.existing_count_p
@@ -1080,48 +1084,74 @@ def _single_input_curve_pairs(d) -> "pl.DataFrame | None":
     return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in keys)
 
 
-def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
-    """``(p, source, sink, __conv)``, keys in the dtypes of ``process_source_sink``: each indirect unit's input node
-    × output node, from the inputs and outputs conversion_indirect sums (``process_input_flows`` /
-    ``process_output_flows``: an arc with a 0 conversion_flow_coeff moves no energy through the conversion and is
-    not among them), restricted to the arcs with a flow variable; the units of ``paired``
-    (:func:`_single_input_curve_pairs`) left out.  ``__conv = conv_out[p,sink] / conv_in[p,source]``
-    (conversion_flow_coeff, default 1): the weighted input a unit of output at sink needs, per unit of flow at
-    source, before the slope.  None without such pairs."""
+def _indirect_flows(d, paired: "pl.DataFrame | None") -> "tuple[pl.LazyFrame, pl.LazyFrame] | None":
+    """``(inputs, outputs)`` of each indirect unit, the units of ``paired`` (:func:`_single_input_curve_pairs`) left out:
+    ``(_p, _source, source, __in)`` and ``(_p, _sink, p, sink, __out)``, the inputs and outputs conversion_indirect sums
+    (``process_input_flows`` / ``process_output_flows``: an arc with a 0 conversion_flow_coeff moves no energy through the
+    conversion and is not among them), restricted to the arcs with a flow variable, with their conversion_flow_coeff
+    (default 1).  ``_p`` … are Utf8 keys, the others in the dtypes of ``process_source_sink``.  None without such units."""
     indirect = getattr(d, "process_indirect", None)
     in_flows = getattr(d, "process_input_flows", None)
     out_flows = getattr(d, "process_output_flows", None)
     if not (_has_rows(indirect) and _has_rows(getattr(d, "process_source_sink", None)) and _has_rows(in_flows)
             and _has_rows(out_flows)):
         return None
-    pss = d.process_source_sink
     keys = ["p", "source", "sink"]
-    arcs = _utf8_keys(pss.lazy().select(keys), keys).select("_p", "_source", "_sink", *keys)
+    arcs = _utf8_keys(d.process_source_sink.lazy().select(keys), keys).select("_p", "_source", "_sink", *keys)
 
-    def _of(flows: pl.DataFrame) -> pl.LazyFrame:
+    def _of(flows: pl.DataFrame, side: str, col: str) -> pl.LazyFrame:
         u = (_utf8_keys(flows.lazy().select(keys), keys).select("_p", "_source", "_sink")
              .join(arcs, on=["_p", "_source", "_sink"], how="inner")
              .join(_utf8_keys(indirect.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="semi"))
         if paired is not None:
             u = u.join(_utf8_keys(paired.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="anti")
-        return u
-
-    ins = _of(in_flows).select("_p", "_source", "source")
-    outs = _of(out_flows).select("_p", "_sink", "p", "sink")
-    out = outs.join(ins, on="_p", how="inner")
-    for side, col in (("source", "__in"), ("sink", "__out")):
         coeff = getattr(d, f"p_process_{side}_conversion_flow_coeff", None)
         if coeff is None:
-            out = out.with_columns(pl.lit(1.0).alias(col))
-            continue
+            return u.with_columns(pl.lit(1.0).alias(col))
         frame = _utf8_keys(coeff.frame.lazy().select("p", side, "value"), ["p", side]).select(
             "_p", f"_{side}", pl.col("value").cast(pl.Float64).alias(col))
-        out = out.join(frame, on=["_p", f"_{side}"], how="left").with_columns(pl.col(col).fill_null(1.0))
-    out = (out.sort("_p", "_source", "_sink")
-           .select(*keys, (pl.col("__out") / pl.col("__in")).alias("__conv")).collect())
+        return u.join(frame, on=["_p", f"_{side}"], how="left").with_columns(pl.col(col).fill_null(1.0))
+
+    return (_of(in_flows, "source", "__in").select("_p", "_source", "source", "__in"),
+            _of(out_flows, "sink", "__out").select("_p", "_sink", "p", "sink", "__out"))
+
+
+def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``(p, source, sink, __conv)``, keys in the dtypes of ``process_source_sink``: each indirect unit's input node
+    × output node (:func:`_indirect_flows`).  ``__conv = conv_out[p,sink] / conv_in[p,source]``
+    (conversion_flow_coeff, default 1): the weighted input a unit of output at sink needs, per unit of flow at
+    source, before the slope.  None without such pairs."""
+    flows = _indirect_flows(d, paired)
+    if flows is None:
+        return None
+    ins, outs = flows
+    out = (outs.join(ins, on="_p", how="inner").sort("_p", "_source", "_sink")
+           .select("p", "source", "sink", (pl.col("__out") / pl.col("__in")).alias("__conv")).collect())
     if out.height == 0:
         return None
-    return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in keys)
+    pss = d.process_source_sink
+    return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in ("p", "source", "sink"))
+
+
+def with_unit_slope(d, grid: pl.DataFrame, *, smallest: bool) -> pl.DataFrame:
+    """*grid* ``(p, …, d, t)`` with ``value``: the input per unit of output of each unit, ``p_slope`` (1 where it has none).  A
+    piecewise_linear unit takes the slope of one of its curve's lines, ``min_g`` (*smallest*) or ``max_g pw_slope[p,g,d]``: the
+    least or the most input that one more unit of output can need."""
+    if d.p_slope is not None:
+        grid = grid.join(d.p_slope.frame, on=["p", "d", "t"], how="left")
+        val = pl.col("value").fill_null(1.0)
+    else:
+        val = pl.lit(1.0)
+    if getattr(d, "p_piecewise_slope", None) is not None:
+        agg = pl.col("value").min() if smallest else pl.col("value").max()
+        pw = (d.p_piecewise_slope.frame.lazy()
+              .select(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"),
+                      pl.col("value").cast(pl.Float64))
+              .group_by("__pp", "__pd").agg(agg.alias("__pw")).collect())
+        grid = (grid.with_columns(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"))
+                .join(pw, on=["__pp", "__pd"], how="left", maintain_order="left"))
+        val = pl.when(pl.col("__pw").is_not_null()).then(pl.col("__pw")).otherwise(val)
+    return grid.with_columns(value=val)
 
 
 def _add_storage_energy_constraints(b: "_Build") -> None:
@@ -1200,21 +1230,8 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
         for the row:
         the largest (upward, energy drawn per MW of output) or the smallest (downward, ``reciprocal``: energy
         stored per MW of input), ``max_g`` / ``min_g pw_slope[p,g,d]``."""
-        grid = providers.join(dt, how="cross")
-        if d.p_slope is not None:
-            grid = grid.join(d.p_slope.frame, on=["p", "d", "t"], how="left")
-            val = pl.col("value").fill_null(1.0)
-        else:
-            val = pl.lit(1.0)
-        if getattr(d, "p_piecewise_slope", None) is not None:
-            agg = pl.col("value").min() if reciprocal else pl.col("value").max()
-            pw = (d.p_piecewise_slope.frame.lazy()
-                  .select(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"),
-                          pl.col("value").cast(pl.Float64))
-                  .group_by("__pp", "__pd").agg(agg.alias("__pw")).collect())
-            grid = (grid.with_columns(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"))
-                    .join(pw, on=["__pp", "__pd"], how="left", maintain_order="left"))
-            val = pl.when(pl.col("__pw").is_not_null()).then(pl.col("__pw")).otherwise(val)
+        grid = with_unit_slope(d, providers.join(dt, how="cross"), smallest=reciprocal)
+        val = pl.col("value")
         if back is not None and back.height > 0:
             grid = grid.with_columns(pl.col("p").is_in(back["p"].implode()).alias("__b"))
             val = pl.when(pl.col("__b")).then(pl.lit(1.0)).otherwise(val)

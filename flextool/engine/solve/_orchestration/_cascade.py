@@ -268,6 +268,14 @@ def _drive_cascade(
             "cascade_spinedb_reader_constructed", _drive_logger,
             user_label="Inputs prepared",
         )
+    # ``read_input`` timing row: both reads of the database (the input derivation and the reader above, each with the
+    # check of the defaults), the input preparation and the run set-up between them.
+    if runner.state.read_input_start is not None and runner.state.timing_recorder is not None:
+        runner.state.timing_recorder.record(
+            "read_input",
+            seconds=time.perf_counter() - runner.state.read_input_start,
+            t_start=runner.state.read_input_start,
+        )
     # The run's existing cohorts are built from this reader once the run calendar is known (``_run_model``).
     runner.state.input_source = cascade_db_reader
     # The solves of a 2-D period map are solves of the reader too (before any reader-side lookup).
@@ -2485,6 +2493,7 @@ def _drive_cascade(
                 self.state.logger.error(_acc.message)
                 if _acc.scaling_hint:
                     print(_acc.scaling_hint, flush=True)
+                self.state.rejected_acceptance = _acc
                 return 1
             # The two warnings below go to this module's logger: the runner's
             # own (``self.state.logger``) is held at ERROR during the cascade,

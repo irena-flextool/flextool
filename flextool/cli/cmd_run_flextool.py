@@ -27,6 +27,7 @@ from flextool._mem_sampler import start_mem_sampler
 from flextool.process_outputs._output_settings import resolve_output_settings
 from flextool.process_outputs._solve_summary import print_solve_summary
 from flextool.common_utils.viewer_failures import ViewerFilesFailed
+from flextool import env_check
 from flextool import project_paths
 from flextool import run_record
 from flextool.cli._console import run_tool
@@ -1043,7 +1044,6 @@ def main():
     except UnsafeNameError as exc:
         logging.error("%s", exc)
         sys.exit(1)
-    from flextool.engine.input._solve_state import FlexToolConfigError
     # The settings warnings are held until the run record has started, so they show once and are in _run.log too
     # (write_outputs below does not repeat them).
     settings_warnings: list[tuple] = []
@@ -1057,7 +1057,13 @@ def main():
             warn=lambda *msg: settings_warnings.append(msg),
             output_config_path=args.output_config,
         )
-    except FlexToolConfigError as exc:  # a results-database server URL or a bad rename name in the output settings
+    except Exception as exc:
+        # Imported only now: it loads the engine and so polar-high, and a polar-high that fails to load belongs in the
+        # run record (_run_scenario), after the warning about an untested version.
+        from flextool.engine.input._solve_state import FlexToolConfigError
+        if not isinstance(exc, FlexToolConfigError):
+            raise
+        # A results-database server URL or a bad rename name in the output settings.
         for msg in settings_warnings:
             logging.warning(*msg)
         logging.error("%s", exc)
@@ -1144,9 +1150,9 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
         ("Threads", header_text(run_options)),
         ("Solver config", solver_config_source.describe()),
     ]
-    _threads_warning = peek_mismatch(run_options)
-    if _threads_warning is not None:
-        logging.warning(_threads_warning)
+    for _warning in (peek_mismatch(run_options), env_check.untested_polar_high()):
+        if _warning is not None:
+            logging.warning(_warning)
     _header_keyw = max(len(k) for k, _ in _header_pairs) + 2
     print("")
     for _k, _v in _header_pairs:
@@ -1162,21 +1168,28 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
         )
     except Exception as e:
         # FlexToolUserError signals a user-visible configuration problem
-        # (unknown solver, missing license, model-level solver error), and
+        # (unknown solver, missing license, model-level solver error),
         # FlexToolConfigError one in the input data (no scenario, an empty
-        # scenario, an old database version).  The message is already
+        # scenario, an old database version), and ModelStatusError a model
+        # without a solution (infeasible, unbounded).  The message is already
         # human-readable; logging the traceback on top is just noise.
         # Other exceptions get the full traceback because they're
         # (probably) bugs in flextool.
         try:
-            from flextool.engine.input._solve_state import FlexToolConfigError
+            from flextool.engine.input._solve_state import FlexToolConfigError, ModelStatusError
             from flextool.engine.solve._solver_dispatch import (
                 FlexToolUserError,
             )
             user_errors: tuple[type[BaseException], ...] = (FlexToolConfigError, FlexToolUserError)
+            no_solution: tuple[type[BaseException], ...] = (ModelStatusError,)
         except Exception:  # noqa: BLE001
-            user_errors = ()
-        if isinstance(e, user_errors):
+            user_errors = no_solution = ()
+        if isinstance(e, no_solution):
+            # An infeasible or unbounded model: the solve loop logged its reason, which ends the log.  The
+            # traceback is for a developer (--debug).
+            if args.debug != 'off':
+                logging.error(f"Traceback:\n{traceback.format_exc()}")
+        elif isinstance(e, user_errors):
             logging.error(str(e))
         else:
             logging.error(

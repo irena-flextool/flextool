@@ -24,6 +24,8 @@ from flextool.engine import build_flextool
 
 from .conftest import solver_options
 
+from tests.engine._lp_rows import row_terms
+
 
 def _add_increase_reserve_ratio(d):
     """Turn the timeseries reserve into a *dynamic* reserve whose RHS is
@@ -45,26 +47,12 @@ def _add_increase_reserve_ratio(d):
     )
 
 
-def _row_terms(m, needle: str):
-    """Return {row_name: {col_name: coeff}} for canonical rows matching
-    ``needle`` (CSC walk of the canonical matrix)."""
-    import collections
-    out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    rows = {i: nm for i, nm in enumerate(m.row_names) if needle in nm}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            ri = m.row_idx[k]
-            if ri in rows:
-                out[rows[ri]][m.col_names[c]] = m.val[k]
-    return out
-
-
 def test_reserve_dynamic_canonicalises(toy_group_reserve):
     d = _add_increase_reserve_ratio(toy_group_reserve)
     pb = Problem()
     build_flextool(pb, d)
     # This is what crashed on a real model (MPS write / commercial subprocess).
-    m = pb.canonicalise()
+    pb.canonicalise()
     assert "reserveBalance_dynamic_eq" in set(pb.cstr_names())
 
     # The dynamic RHS must pull in exactly the producer flow whose *sink*
@@ -72,7 +60,7 @@ def test_reserve_dynamic_canonicalises(toy_group_reserve):
     # the LHS = -(100 · 0.1) = -10.  Regression guard: before the fix the
     # sink axis stayed open and the term crashed canonicalise(); a naive
     # "fix" that dropped the axis would instead drop / duplicate the term.
-    rows = _row_terms(m, "reserveBalance_dynamic_eq")
+    rows = row_terms(pb, "reserveBalance_dynamic_eq")
     assert rows, "no dynamic rows in canonical matrix"
     for rname, terms in rows.items():
         flow_terms = {c: v for c, v in terms.items() if c.startswith("v_flow[")}
@@ -138,7 +126,6 @@ def test_reserve_n_1_canonicalises(toy_group_reserve, ud, name):
     d = _add_large_failure_ratio(toy_group_reserve, ud)
     pb = Problem()
     build_flextool(pb, d)
-    m = pb.canonicalise()
     assert name in set(pb.cstr_names())
 
     # One row per failing process (p_fail = u) and step, with the failing
@@ -146,7 +133,7 @@ def test_reserve_n_1_canonicalises(toy_group_reserve, ud, name):
     # group total v_reserve_total (1) and minus u's own reserve
     # -(unitsize · reliability) = -100: u is the only provider and fails, so
     # it cannot cover its own loss.
-    rows = _row_terms(m, name)
+    rows = row_terms(pb, name)
     assert sorted(rows) == [f"{name}[r1,{ud},g,u,d1,t01]", f"{name}[r1,{ud},g,u,d1,t02]"]
     for rname, terms in rows.items():
         t = rname.split(",")[-1].rstrip("]")

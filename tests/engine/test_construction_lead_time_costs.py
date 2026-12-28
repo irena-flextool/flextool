@@ -16,6 +16,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import expand_divested_built
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
 from tests.engine.test_user_constraint_capacity_terms import (
@@ -32,10 +33,6 @@ from tests.engine.test_user_constraint_capacity_terms import (
 )
 
 LEAD = "construction_lead_time"
-
-
-def _period_map(data: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _single(tmp_path_factory, alt: str, values: list):
@@ -63,9 +60,9 @@ def test_invest_cost_of_the_build_period(tmp_path_factory) -> None:
     operating years, annuity proportional to invest_cost)."""
     no_fixed = [["unit", PLANT, "fixed_cost", b64(0.0, "float")]]
     lagged = _single(tmp_path_factory, "lt_cost_map", no_fixed + [
-        ["unit", PLANT, LEAD, b64(5.0, "float")], ["unit", PLANT, "invest_cost", _period_map(COST_MAP)]])
+        ["unit", PLANT, LEAD, b64(5.0, "float")], ["unit", PLANT, "invest_cost", b64_map(COST_MAP)]])
     unlagged = _single(tmp_path_factory, "lt_cost_map0", no_fixed + [
-        ["unit", PLANT, "invest_cost", _period_map(COST_MAP)]])
+        ["unit", PLANT, "invest_cost", b64_map(COST_MAP)]])
     constant = _single(tmp_path_factory, "lt_cost_const", no_fixed + [
         ["unit", PLANT, LEAD, b64(5.0, "float")], ["unit", PLANT, "invest_cost", b64(400.0, "float")]])
     col = f"v_invest_p[{PLANT},p2020]"
@@ -81,8 +78,8 @@ def test_fixed_cost_only_while_operating(tmp_path_factory) -> None:
     constant fixed_cost 100."""
     fixed = {"p2020": 100.0, "p2025": 200.0, "p2030": 200.0, "p2035": 200.0}
     lagged = _single(tmp_path_factory, "lt_fc_map", [
-        ["unit", PLANT, LEAD, b64(5.0, "float")], ["unit", PLANT, "fixed_cost", _period_map(fixed)]])
-    unlagged = _single(tmp_path_factory, "lt_fc_map0", [["unit", PLANT, "fixed_cost", _period_map(fixed)]])
+        ["unit", PLANT, LEAD, b64(5.0, "float")], ["unit", PLANT, "fixed_cost", b64_map(fixed)]])
+    unlagged = _single(tmp_path_factory, "lt_fc_map0", [["unit", PLANT, "fixed_cost", b64_map(fixed)]])
     constant = _single(tmp_path_factory, "lt_fc_const", [
         ["unit", PLANT, LEAD, b64(5.0, "float")], ["unit", PLANT, "fixed_cost", b64(100.0, "float")]])
     a = _param(lagged, "ed_lifetime_fixed_cost")
@@ -131,11 +128,11 @@ def _period_values(solve: str, decomposition: str) -> list:
     def arr(items: list[str]) -> list:
         return b64({"type": "array", "value_type": "str", "data": items, "index_name": "period"}, "array")
     both = ["y2030", "y2035"]
-    return [["solve", solve, "period_timeset", _period_map({"y2030": "week168", "y2035": "week168"})],
+    return [["solve", solve, "period_timeset", b64_map({"y2030": "week168", "y2035": "week168"})],
             ["solve", solve, "realized_periods", arr(both)],
             ["solve", solve, "invest_periods", arr(both)],
             ["solve", solve, "realized_invest_periods", arr(both)],
-            ["solve", solve, "years_represented", _period_map({"y2030": 5.0, "y2035": 5.0})],
+            ["solve", solve, "years_represented", b64_map({"y2030": 5.0, "y2035": 5.0})],
             ["solve", solve, "decomposition", b64(decomposition, "str")],
             ["model", "flexTool", "solves", b64({"type": "array", "value_type": "str", "data": [solve]}, "array")],
             ["unit", "wind_A", LEAD, b64(5.0, "float")]]

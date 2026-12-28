@@ -33,7 +33,7 @@ keeps the assertions on the published pandas frames (not on round-tripped
 CSV text).
 
 CLAUDE.md invariant #3: the DB is built from JSON/schema via the
-``test_db_url`` fixture (``json_to_db``); no checked-in ``.sqlite`` is read.
+``test_db_url`` fixture; no checked-in ``.sqlite`` is read.
 """
 from __future__ import annotations
 
@@ -288,10 +288,22 @@ TARGET_NONZERO_DRIVERS = {
 }
 
 
+@pytest.fixture(scope="module")
+def built(test_db_url, tmp_path_factory):
+    """``built(scenario)``: its namespaces, from one run; the tests only read them."""
+    done: dict = {}
+
+    def get(scenario: str):
+        if scenario not in done:
+            done[scenario] = _build_namespaces(scenario, test_db_url, tmp_path_factory.mktemp(f"cbe_{scenario.replace('-', '_')}"))
+        return done[scenario]
+
+    return get
+
+
 @pytest.fixture(scope="module", params=SCENARIOS)
-def namespaces(request, test_db_url, tmp_path_factory):
-    workdir = tmp_path_factory.mktemp(f"cbe_{request.param.replace('-', '_')}")
-    return request.param, _build_namespaces(request.param, test_db_url, workdir)
+def namespaces(request, built):
+    return request.param, built(request.param)
 
 
 # ---------------------------------------------------------------------------
@@ -403,24 +415,17 @@ def _cross_kind_total(out: dict, system: pd.DataFrame, flavour: str, cat: str):
     sorted(TARGET_NONZERO_DRIVERS.items()),
     ids=lambda x: x.replace(" ", "_") if isinstance(x, str) else x,
 )
-def test_target_categories_value_reconciled(
-    category, scenario, test_db_url, tmp_path_factory
-):
+def test_target_categories_value_reconciled(category, scenario, built):
     """The three categories that were value-zero in the original three
     fixtures ('starts', 'commodity_sales', 'fixed cost invested') must now
     each be VALUE-reconciled: in the fixture that authors the relevant data,
     the cross-kind entity-sum equals the system summary column AND that column
     carries a NON-ZERO magnitude (in both annualized and discounted flavours).
 
-    Self-contained (re-solves the driving scenario) so it is independent of
-    test ordering and xdist worker assignment — the per-fixture
-    ``test_reconciliation_*`` already prove generic equality; this one pins the
-    non-zero VALUE coverage for these specific categories.
+    The per-fixture ``test_reconciliation_*`` already prove generic equality;
+    this one pins the non-zero VALUE coverage for these specific categories.
     """
-    workdir = tmp_path_factory.mktemp(
-        f"cbe_val_{scenario}_{category}".replace(" ", "_")
-    )
-    par, s, v, r = _build_namespaces(scenario, test_db_url, workdir)
+    par, s, v, r = built(scenario)
     out = _outputs_dict(par, s, v, r)
 
     for flavour, sys_key in (

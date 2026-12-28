@@ -1,26 +1,33 @@
-import math
-import os
-import numpy as np
-import pandas as pd
+"""Line and stacked-area figures of the time charts: the layout and the drawing.
+
+A figure is drawn from its subplots as plain data (:class:`SubplotData`): the items (lines or stack parts) of each and a
+matrix of their values, one row per step.  The plans (``plan/_time_plan.py``) say what the subplots are."""
+from collections.abc import Collection, Sequence
+from typing import NamedTuple
+
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
-from flextool.safe_names import safe_file_component
-from flextool.plot_outputs.color_template import (
-    composite_display_label, is_composite_category, order_labels_by_template,
+
+from flextool.plot_outputs.axis_helpers import (
+    _apply_subplot_label,
+    _estimate_value_nbins,
+    _subplot_axis_bounds,
+    set_smart_xticks,
 )
+from flextool.plot_outputs.color_template import composite_display_label, is_composite_category
 from flextool.plot_outputs.format_helpers import _get_value_formatter
 from flextool.plot_outputs.legend_helpers import (
-    estimate_legend_width, _format_legend_labels, _should_show_legend,
-    build_shared_color_map,
+    _format_legend_labels,
+    LEGEND_BOTTOM_GAP,
+    estimate_legend_width,
+    legend_room,
+    legends_shown,
+    stack_legend_order,
 )
-from flextool.plot_outputs.axis_helpers import (
-    _subplot_axis_bounds, _apply_subplot_label, set_smart_xticks,
-    _estimate_value_nbins,
-)
-from flextool.plot_outputs.subplot_helpers import (
-    LineLayoutParams, _calculate_grid_layout, _get_unique_levels, _extract_subplot_data,
-)
+from flextool.plot_outputs.long_table import distinct
+from flextool.plot_outputs.subplot_helpers import LineLayoutParams, _calculate_grid_layout, clear_tick_labels
 
 
 # ── Layout constants (inches) ──
@@ -36,207 +43,52 @@ XLABEL_HEIGHT = 0.25         # Space reserved for x-axis label text
 LEGEND_GAP = 0.15            # Gap between drawing area and legend box
 TITLE_PAD = 0.3              # Top margin for figure title
 BOTTOM_PAD = 0.6             # Bottom margin (room for time + period tick labels)
+LEGEND_FONT_SIZE = 8.33      # Of the legend labels ('small'), in points
+LEGEND_ENTRY_HEIGHT = 0.19   # Height of a legend entry at that size
+LEGEND_PADDING = 0.04        # Height of a legend beyond its entries
 MIN_VALUE_LABEL_WIDTH = 0.35 # Minimum space for y-axis value tick labels
 
 
-def _get_column_items(df_sub, level_names):
-    """Get unique items from column levels."""
-    is_multi = isinstance(df_sub.columns, pd.MultiIndex)
-    if is_multi:
-        if len(level_names) == 1:
-            return df_sub.columns.get_level_values(level_names[0]).unique().tolist()
-        else:
-            df_lvl = df_sub.columns.to_frame()[level_names].drop_duplicates()
-            return [tuple(row) for row in df_lvl.values]
-    else:
-        return df_sub.columns.unique().tolist()
+class SubplotData(NamedTuple):
+    """One subplot of a time chart: its title, its items (a label tuple each: a line or a stack part; the empty tuple for
+    the one line of a plot without a line level) and their values, ``values[step, item]`` (NaN = empty)."""
+
+    title: str | None
+    items: list[tuple[str, ...]]
+    values: np.ndarray
+
+    def legend_entries(self) -> frozenset:
+        """What the legend of the subplot says (:func:`~flextool.plot_outputs.legend_helpers.legends_shown`)."""
+        return frozenset(filter(None, self.items))
 
 
-def _filter_columns_by_items(df_sub, items, level_names):
-    """Filter DataFrame columns to only include specified items."""
-    if df_sub.empty or len(df_sub.columns) == 0:
-        return df_sub
-    if len(level_names) == 1:
-        mask = df_sub.columns.get_level_values(level_names[0]).isin(items)
-    else:
-        col_frame = df_sub.columns.to_frame()[level_names]
-        if col_frame.empty:
-            return df_sub
-        mask = col_frame.apply(tuple, axis=1).isin(items).values
-    return df_sub.loc[:, mask]
-
-
-def _magnitude_label(mag: int) -> str:
-    """Return a human-readable label for a magnitude bucket.
-
-    mag is the floor(log10(max_abs)) value.  The special sentinel
-    ``mag = -999`` stands for the "< 1" catch-all bucket.
-    """
-    if mag == -999:
-        return '0\u20131'          # 0–1  (all values with max abs < 1)
-    lo = 10 ** mag
-    hi = 10 ** (mag + 1)
-    def _fmt(v):
-        if v >= 1:
-            return f'{v:,.0f}'     # e.g. 1,000
-        return f'{v:g}'            # e.g. 0.1
-    return f'{_fmt(lo)}\u2013{_fmt(hi)}'
-
-
-def _group_items_by_magnitude(
-    df_sub: pd.DataFrame,
-    item_level_names: list[str],
-) -> dict[int, list]:
-    """Group column items by order-of-magnitude of their max absolute value.
-
-    Returns ``{magnitude_key: [items]}`` sorted by magnitude ascending.
-    Items with max abs < 1 all share the key ``-999``.
-    """
-    items = _get_column_items(df_sub, item_level_names)
-    buckets: dict[int, list] = {}
-    for item in items:
-        col_data = _filter_columns_by_items(df_sub, [item], item_level_names)
-        max_abs = col_data.abs().max().max()
-        if not np.isfinite(max_abs) or max_abs < 1e-15:
-            mag = -999
-        elif max_abs < 1.0:
-            mag = -999              # lump everything < 1 together
-        else:
-            mag = math.floor(math.log10(max_abs))
-        buckets.setdefault(mag, []).append(item)
-    return dict(sorted(buckets.items()))
-
-
-def _build_effective_plots(df_plot, sub_levels, item_level_names,
-                           max_items_per_plot, subplots_by_magnitudes=False,
-                           subs_out: list | None = None, subplot_order: list | None = None):
-    """Pre-expand subplots into effective_plots with item splitting.
-
-    When *subplots_by_magnitudes* is True the columns are first grouped
-    by order-of-magnitude of their max absolute value (within each 'u'
-    subplot group) and each magnitude bucket becomes its own subplot.
-    When *subs_out* is a list, the subplot value each effective plot was
-    extracted from is appended to it (one entry per effective plot).  *subplot_order*: the plot's
-    ``subplot_order`` (:func:`~flextool.plot_outputs.subplot_helpers._sort_subs`).
-    """
-    from flextool.plot_outputs.subplot_helpers import _sort_subs
-    subs = _sort_subs(_get_unique_levels(df_plot.columns, sub_levels), subplot_order)
-    effective_plots = []
-    for sub in subs:
-        n_before = len(effective_plots)
-        df_sub = _extract_subplot_data(df_plot, sub, sub_levels)
-        base_title = (
-            ' | '.join(str(v) for v in sub) if isinstance(sub, tuple)
-            else str(sub) if sub is not None else None
-        )
-
-        if subplots_by_magnitudes:
-            mag_groups = _group_items_by_magnitude(df_sub, item_level_names)
-            for mag, mag_items in mag_groups.items():
-                mag_str = _magnitude_label(mag)
-                if base_title:
-                    mag_title = f'{base_title} ({mag_str})'
-                else:
-                    mag_title = f'({mag_str})'
-
-                if max_items_per_plot and len(mag_items) > max_items_per_plot:
-                    n_chunks = math.ceil(len(mag_items) / max_items_per_plot)
-                    for ci in range(n_chunks):
-                        start = ci * max_items_per_plot
-                        chunk_items = mag_items[start:start + max_items_per_plot]
-                        df_chunk = _filter_columns_by_items(
-                            df_sub, chunk_items, item_level_names
-                        )
-                        # mag_title ends with ')'; insert chunk index before it
-                        title = f'{mag_title[:-1]}, {ci + 1}/{n_chunks})'
-                        effective_plots.append((title, df_chunk))
-                else:
-                    df_mag = _filter_columns_by_items(
-                        df_sub, mag_items, item_level_names
-                    )
-                    effective_plots.append((mag_title, df_mag))
-        else:
-            items = _get_column_items(df_sub, item_level_names)
-            if max_items_per_plot and len(items) > max_items_per_plot:
-                for i in range(0, len(items), max_items_per_plot):
-                    chunk_items = items[i:i + max_items_per_plot]
-                    df_chunk = _filter_columns_by_items(df_sub, chunk_items, item_level_names)
-                    chunk_idx = i // max_items_per_plot + 1
-                    effective_plots.append((f"{base_title}_{chunk_idx}", df_chunk))
-            else:
-                effective_plots.append((base_title, df_sub))
-        if subs_out is not None:
-            subs_out.extend([sub] * (len(effective_plots) - n_before))
-    return effective_plots
-
-
-def _batch_axis_labels(axis_units, xlabel, ylabel, batch, effective_plots, plot_subs, df_plot, sub_levels):
-    """``(xlabel, ylabel)`` of one figure: as given without *axis_units*, else filled per subplot by the
-    :class:`~flextool.plot_outputs.unit_labels.AxisLabeler` from each subplot's data and subplot value."""
-    if axis_units is None:
-        return xlabel, ylabel
-    from flextool.plot_outputs.unit_labels import _sub_dict
-    names = [df_plot.columns.names[i] for i in sub_levels] if isinstance(df_plot.columns, pd.MultiIndex) else []
-    sub_of = {id(d): s for (_t, d), s in zip(effective_plots, plot_subs)}
-    plots = [(d, _sub_dict(sub_of.get(id(d)), names)) for _t, d in batch]
-    return axis_units.batch_label(xlabel, plots), axis_units.batch_label(ylabel, plots)
-
-
-def _make_file_batches(effective_plots, max_subplots_per_file, output_filepath, plot_dir, plot_name):
-    """Split effective_plots into file-sized batches with filepaths."""
-    _max = max_subplots_per_file if max_subplots_per_file else len(effective_plots)
-    if len(effective_plots) <= _max:
-        return [(effective_plots, output_filepath)]
-    batches = []
-    for i in range(0, len(effective_plots), _max):
-        batch = effective_plots[i:i + _max]
-        file_idx = i // _max + 1
-        if output_filepath:
-            base, ext = os.path.splitext(output_filepath)
-            fp = f'{base}_{file_idx:02d}{ext}'
-        else:
-            fp = f'{plot_dir}/{safe_file_component(plot_name)}_{file_idx:02d}.png'
-        batches.append((batch, fp))
-    return batches
+def item_label(item: Sequence[str]) -> str:
+    """The name of an item in the legend and in the colour map: its label, or the text of the label tuple."""
+    return item[0] if len(item) == 1 else str(tuple(item)) if item else ''
 
 
 # ---------------------------------------------------------------------------
 #  Layout computation
 # ---------------------------------------------------------------------------
 
-def _estimate_value_label_width(
-    effective_plots: list[tuple[str | None, pd.DataFrame]],
-    axis_tick_format,
-) -> float:
-    """Estimate width needed for y-axis value tick labels across all subplots."""
-    global_min = float('inf')
-    global_max = float('-inf')
-    for _, df_sub in effective_plots:
-        vals = df_sub.values
-        if len(vals) == 0:
-            continue
-        finite_mask = np.isfinite(vals)
-        if not finite_mask.any():
-            continue
-        sub_min = np.nanmin(vals[finite_mask])
-        sub_max = np.nanmax(vals[finite_mask])
-        global_min = min(global_min, sub_min)
-        global_max = max(global_max, sub_max)
-
-    if not np.isfinite(global_min) or not np.isfinite(global_max):
+def _estimate_value_label_width(subplots: list[SubplotData], axis_tick_format, axis_bounds=None) -> float:
+    """Estimate width needed for y-axis value tick labels across all subplots, whose configured value axes are
+    *axis_bounds*."""
+    finite = [part for sub in subplots if (part := sub.values[np.isfinite(sub.values)]).size]
+    finite += [np.asarray(bounds, dtype=float) for bounds in axis_bounds or () if bounds and None not in bounds]
+    if not finite:
         return MIN_VALUE_LABEL_WIDTH
+    lowest, highest = min(part.min() for part in finite), max(part.max() for part in finite)
 
     # Sample values at extremes and midpoint
-    sample_values = [global_min, global_max, 0]
-    mid = (global_min + global_max) / 2
-    if mid != global_min and mid != global_max:
+    sample_values = [lowest, highest, 0]
+    mid = (lowest + highest) / 2
+    if mid != lowest and mid != highest:
         sample_values.append(mid)
 
     # Check a representative set of formatters (first and last subplot)
     max_chars = 0
-    n_subs = len(effective_plots)
-    formatter_indices = set([0, n_subs - 1])
-    for idx in formatter_indices:
+    for idx in {0, len(subplots) - 1}:
         fmt = _get_value_formatter(axis_tick_format, idx)
         for v in sample_values:
             try:
@@ -250,79 +102,31 @@ def _estimate_value_label_width(
 
 
 def _compute_line_layout(
-    effective_plots: list[tuple[str | None, pd.DataFrame]],
-    item_level_names: list[str],
+    subplots: list[SubplotData],
     legend_position: str,
-    subplots_per_row: int,
     base_width: float,
     subplot_height: float,
     axis_tick_format,
+    axis_bounds=None,
 ) -> LineLayoutParams:
-    """Compute layout parameters consistent across file batches.
-
-    Examines ALL effective_plots so that every file uses identical margins.
-    """
-    n_subs = len(effective_plots)
-    n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
-
-    # ── value-label width (y-axis tick labels) ──
-    value_label_width = _estimate_value_label_width(effective_plots, axis_tick_format)
-
-    # ── legend width ──
-    legend_width = 0.0
-    if item_level_names:
-        if legend_position == 'shared':
-            # Use union of all labels across all subplots
-            all_items: list = []
-            for _, df_sub in effective_plots:
-                for item in _get_column_items(df_sub, item_level_names):
-                    if item not in all_items:
-                        all_items.append(item)
-            legend_labels = _format_legend_labels(all_items)
-            legend_width = estimate_legend_width(legend_labels, base_width=0.6)
-        else:
-            # Max across individual subplots
-            for _, df_sub in effective_plots:
-                legend_labels = _format_legend_labels(
-                    _get_column_items(df_sub, item_level_names)
-                )
-                w = estimate_legend_width(legend_labels, base_width=0.6)
-                legend_width = max(legend_width, w)
-
+    """Layout parameters shared by every file of a plot: they come from ALL its *subplots*, so that every file uses
+    identical margins."""
+    legend_width = legend_height = 0.0
+    if any(item for sub in subplots for item in sub.items):
+        # 'shared': the union of the labels of all subplots; otherwise the widest legend of a subplot
+        legends = ([distinct(item for sub in subplots for item in sub.items)] if legend_position == 'shared'
+                   else [sub.items for sub in subplots])
+        legend_width = max(estimate_legend_width(_format_legend_labels(items), base_width=0.6, font_size=LEGEND_FONT_SIZE)
+                           for items in legends)
+        legend_height = max(map(len, legends)) * LEGEND_ENTRY_HEIGHT + LEGEND_PADDING
     return LineLayoutParams(
-        value_label_width=value_label_width,
+        value_label_width=_estimate_value_label_width(subplots, axis_tick_format, axis_bounds),
         legend_width=legend_width,
         base_width=base_width,
         subplot_height=subplot_height,
+        legend_height=legend_height,
+        shared_legend=legend_position == 'shared',
     )
-
-
-# ---------------------------------------------------------------------------
-#  Lines
-# ---------------------------------------------------------------------------
-
-def _summed_lines_frame(df_sub: pd.DataFrame, drawn: list, level_names: list) -> pd.DataFrame:
-    """The lines (or stacks) drawn in one subplot as a frame, for the plot-data CSV when some of them are sums.
-
-    *drawn* is the ``(key, series)`` list the subplot drew.  A column level that no rule uses is summed over in the
-    drawing, so ``df_sub`` itself would show the unsummed columns; this frame has one column per drawn line,
-    named by its key (a tuple key becomes a column MultiIndex over *level_names*).
-    """
-    keys = [k for k, _ in drawn]
-    frame = pd.concat([pd.Series(y.to_numpy(), index=df_sub.index) for _, y in drawn], axis=1)
-    if keys and all(isinstance(k, tuple) for k in keys):
-        frame.columns = pd.MultiIndex.from_tuples(keys, names=level_names or None)
-    else:
-        frame.columns = keys
-    return frame
-
-
-def _batch_as_drawn(batch: list, fig) -> list:
-    """*batch* with each subplot whose lines were sums replaced by the summed lines (see :func:`_summed_lines_frame`)."""
-    summed = getattr(fig, '_flextool_summed_subplots', None)
-    if not summed:
-        return batch
-    return [(title, summed.get(i, frame)) for i, (title, frame) in enumerate(batch)]
 
 
 def _line_figure_widths(
@@ -343,331 +147,151 @@ def _line_figure_widths(
     return cell_width, left_edge, total_width
 
 
+def _line_row_pitch(layout: LineLayoutParams, has_titles: bool) -> float:
+    """The height in inches from the top of a subplot row to that of the next: the title and drawing area with the gap (time
+    and period tick labels), or a legend that is taller."""
+    title = SUBPLOT_VPAD if has_titles else 0
+    pitch = layout.subplot_height + title + INTER_ROW_GAP
+    return pitch if layout.shared_legend else max(pitch, title + layout.legend_height + LEGEND_BOTTOM_GAP)
+
+
 def _line_figure_height(layout: LineLayoutParams, n_rows: int, has_titles: bool, has_xlabel: bool) -> float:
     """Height in inches of a line or stack figure with *n_rows* subplot rows: the figure title, each row's subplot
     title (when the subplots have titles) and drawing area, the gaps between rows (time and period tick labels) and
-    the bottom pad (tick labels, the x-label)."""
-    cell_height = layout.subplot_height + (SUBPLOT_VPAD if has_titles else 0)
-    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
-    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
-    return TITLE_PAD + content_height + bottom_pad
+    the bottom pad (tick labels, the x-label); more when a legend would reach over the edge."""
+    title = SUBPLOT_VPAD if has_titles else 0
+    above = _line_row_pitch(layout, has_titles) * (n_rows - 1)      # the last row
+    last = layout.subplot_height + title + BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
+    legend = title + layout.legend_height + LEGEND_BOTTOM_GAP
+    return TITLE_PAD + (max(above + last, legend) if layout.shared_legend else above + max(last, legend))
 
 
-def _build_lines_figure(
-    effective_plots, plot_name, sub_levels, line_level_names, time_index,
-    subplots_per_row, legend_position,
-    xlabel, ylabel,
-    axis_bounds, axis_tick_format, always_include_zero_in_axis,
-    layout: LineLayoutParams,
-    shared_color_map: dict[str, tuple] | None = None,
-    period_labels: list[str] | None = None,
-) -> plt.Figure:
-    """Build a line-plot Figure and return it (without saving or closing).
+# ---------------------------------------------------------------------------
+#  What line and stack figures share
+# ---------------------------------------------------------------------------
 
-    The time axis spans the rows of ``time_index`` (the rows drawn), whatever window was asked for.
-    """
-    n_subs = len(effective_plots)
+def _figure_axes(subplots: list[SubplotData], layout: LineLayoutParams, subplots_per_row: int, legend_position: str,
+                 xlabel, ylabel) -> tuple[Figure, list, int, int]:
+    """``(figure, one axes per subplot, rows, columns)`` with the axes placed on the grid of the layout."""
+    n_subs = len(subplots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
 
     # Only reserve space for subplot titles when at least one exists
-    has_titles = any(title is not None for title, _ in effective_plots)
-
-    # ── Figure sizing ──
+    has_titles = any(sub.title is not None for sub in subplots)
     cell_width, left_edge, total_width = _line_figure_widths(layout, n_cols, legend_position, bool(ylabel))
     cell_height = layout.subplot_height + (SUBPLOT_VPAD if has_titles else 0)
     total_height = _line_figure_height(layout, n_rows, has_titles, bool(xlabel))
 
-    # ── Axes placement ──
     fig = Figure(figsize=(total_width, total_height))
-    axes = [None] * n_subs
-
+    axes = []
     y_cursor = total_height - TITLE_PAD
-    for r in range(n_rows):
-        row_top = y_cursor
-        for c in range(n_cols):
-            idx = r * n_cols + c
-            if idx >= n_subs:
-                break
-            x_left = (left_edge + c * (cell_width + INTER_COL_GAP) + layout.value_label_width) / total_width
-            ax_width = layout.base_width / total_width
-            y_bottom = (row_top - cell_height) / total_height
-            ax_height = layout.subplot_height / total_height
-            axes[idx] = fig.add_axes([x_left, y_bottom, ax_width, ax_height])
-        y_cursor -= cell_height + INTER_ROW_GAP
-
-    # Use integer x-positions so NaN gap rows occupy real horizontal space.
-    # set_smart_xticks handles tick labelling from time_index separately.
-    x_positions = np.arange(len(time_index))
-
-    summed_subplots: dict[int, pd.DataFrame] = {}
-
-    # ── Per-subplot rendering ──
-    for idx, (eff_title, df_sub) in enumerate(effective_plots):
-        ax = axes[idx]
-
-        # Get line combinations from line_levels
-        if isinstance(df_sub, pd.Series):
-            label = str(eff_title)
-            color = shared_color_map.get(label) if shared_color_map else None
-            plot_line(ax, x_positions, df_sub.values, label=label, color=color)
-        else:
-            is_multiindex = isinstance(df_sub.columns, pd.MultiIndex)
-
-            if is_multiindex:
-                if len(line_level_names) == 1:
-                    lines = df_sub.columns.get_level_values(line_level_names[0]).unique().tolist()
-                else:
-                    line_df = df_sub.columns.to_frame()[line_level_names].drop_duplicates()
-                    lines = [tuple(row) for row in line_df.values]
-            else:
-                lines = df_sub.columns.unique().tolist()
-
-            # Draw (and hence legend) order follows the shared color map's key
-            # order (file order from plot_settings.yaml; unlisted labels were
-            # appended alphabetically by the plan), matching the stack/bar
-            # charts.  Lines missing from the map keep their relative position
-            # after the mapped ones.
-            if shared_color_map:
-                key_pos = {k: i for i, k in enumerate(shared_color_map.keys())}
-                lines = sorted(
-                    lines,
-                    key=lambda ln: (
-                        key_pos.get(str(ln), len(key_pos)), lines.index(ln),
-                    ),
-                )
-
-            drawn: list = []
-            summed = False
-            for line in lines:
-                if is_multiindex:
-                    if len(line_level_names) == 1:
-                        y_data = df_sub.xs(line, level=line_level_names[0], axis=1)
-                    else:
-                        y_data = df_sub
-                        for lvl_name, lvl_val in zip(line_level_names, line):
-                            if isinstance(y_data, pd.Series):
-                                break
-                            if isinstance(y_data.columns, pd.MultiIndex):
-                                y_data = y_data.xs(lvl_val, level=lvl_name, axis=1)
-                            else:
-                                y_data = y_data[lvl_val]
-                else:
-                    y_data = df_sub[line]
-
-                if isinstance(y_data, pd.DataFrame):
-                    summed = summed or y_data.shape[1] > 1
-                    # min_count=1: a row whose cells are all empty (an empty result cell or a timeline-gap
-                    # row) stays NaN and is drawn as a gap, not as 0.
-                    y_data = y_data.sum(axis=1, min_count=1)
-                drawn.append((line, y_data))
-
-                label = str(line)
-                color = shared_color_map.get(label) if shared_color_map else None
-                plot_line(ax, x_positions, y_data.values, label=label, color=color)
-            if summed:
-                summed_subplots[idx] = _summed_lines_frame(df_sub, drawn, line_level_names)
-
-        # Subplot formatting
-        if eff_title is not None:
-            ax.set_title(str(eff_title), pad=2)
-
-        if line_level_names and _should_show_legend(legend_position, sub_levels, idx, n_cols, n_subs):
-            handles, labels_leg = ax.get_legend_handles_labels()
-            if handles:
-                legend_x = 1 + LEGEND_GAP / layout.base_width
-                ax.legend(handles, labels_leg, bbox_to_anchor=(legend_x, 1), loc='upper left', fontsize='small', borderaxespad=0)
-
-        ax.grid(True, alpha=0.3)
-
-        # Axis scale, formatter, and labels
-        row = idx // n_cols
+    for idx in range(n_subs):
         col = idx % n_cols
-        if always_include_zero_in_axis:
-            lo, hi = ax.get_ylim()
-            ax.set_ylim(min(lo, 0), max(hi, 0))
-        scale = _subplot_axis_bounds(axis_bounds, idx)
-        if scale and scale[0] != scale[1]:
-            ax.set_ylim(scale[0], scale[1])
-        _fmt = _get_value_formatter(axis_tick_format, idx)
+        if idx and col == 0:
+            y_cursor -= _line_row_pitch(layout, has_titles)
+        x_left = (left_edge + col * (cell_width + INTER_COL_GAP) + layout.value_label_width) / total_width
+        axes.append(fig.add_axes([x_left, (y_cursor - cell_height) / total_height, layout.base_width / total_width,
+                                  layout.subplot_height / total_height]))
+    return fig, axes, n_rows, n_cols
+
+
+def _in_legend_order(sub: SubplotData, shared_color_map: dict[str, tuple] | None) -> list[int]:
+    """The positions of the items of *sub* in drawing (and legend) order: the order of the shared colour map (the plot
+    settings' file order, then the others); an item missing from the map keeps its place after the mapped ones."""
+    place = {label: i for i, label in enumerate(shared_color_map or {})}
+    return sorted(range(len(sub.items)), key=lambda i: place.get(item_label(sub.items[i]), len(place)))
+
+
+def _legends(subplots: list[SubplotData], subplots_per_row: int, legend_position: str, room: str | None,
+             ) -> tuple[list[bool], str]:
+    """Which of the *subplots* of a figure have a legend beside them, and the legend position its layout makes room for
+    (*room*, that of all files of the plot, when known).  An item has the same colour in two subplots with the same
+    items."""
+    entries = [sub.legend_entries() for sub in subplots]
+    n_cols = _calculate_grid_layout(len(subplots), subplots_per_row)[1]
+    return legends_shown(entries, legend_position, n_cols), room or legend_room([entries], legend_position, n_cols)
+
+
+def _draw_legend(ax, handles: list, labels: list[str], layout: LineLayoutParams) -> None:
+    ax.legend(handles, labels, bbox_to_anchor=(1 + LEGEND_GAP / layout.base_width, 1), loc='upper left',
+              fontsize='small', borderaxespad=0)
+
+
+def _finish_axes(ax, idx: int, n_rows: int, n_cols: int, layout: LineLayoutParams, xlabel, ylabel, axis_bounds,
+                 axis_tick_format, always_include_zero_in_axis: bool, time_index: Sequence[str],
+                 period_labels: list[str] | None) -> None:
+    """The grid, the value axis (scale, ticks, labels) and the time axis of subplot *idx*."""
+    ax.grid(True, alpha=0.3)
+    if always_include_zero_in_axis:
         lo, hi = ax.get_ylim()
-        ax_height_inches = layout.subplot_height
-        nbins = _estimate_value_nbins(lo, hi, ax_height_inches, _fmt, is_horizontal_axis=False)
-        ax.yaxis.set_major_locator(MaxNLocator(nbins=nbins, prune='upper'))
-        ax.yaxis.set_major_formatter(_fmt)
-        _apply_subplot_label(ax, xlabel, ylabel, idx, row, col, n_rows)
-
-        ax_width_inches = layout.base_width
-        set_smart_xticks(ax, time_index, ax_width_inches, period_labels=period_labels)
-
-        set_time_xlim(ax, len(time_index))
-
-    # ── Shared legend (one per file, anchored to top-right subplot) ──
-    if legend_position == 'shared' and shared_color_map:
-        from matplotlib.lines import Line2D
-        legend_ax_idx = min(n_cols - 1, n_subs - 1)
-        ax_legend = axes[legend_ax_idx]
-        handles = [Line2D([0], [0], color=c) for c in shared_color_map.values()]
-        labels_all = list(shared_color_map.keys())
-        legend_x = 1 + LEGEND_GAP / layout.base_width
-        ax_legend.legend(handles, labels_all, bbox_to_anchor=(legend_x, 1),
-                         loc='upper left', fontsize='small', borderaxespad=0)
-
-    # ── Figure title ──
-    fig_h = fig.get_size_inches()[1]
-    fig.suptitle(plot_name, y=1 - 0.14 / fig_h, va='top')
-    if summed_subplots:
-        fig._flextool_summed_subplots = summed_subplots
-
-    return fig
+        ax.set_ylim(min(lo, 0), max(hi, 0))
+    scale = _subplot_axis_bounds(axis_bounds, idx)
+    if scale and scale[0] != scale[1]:
+        ax.set_ylim(scale[0], scale[1])
+    formatter = _get_value_formatter(axis_tick_format, idx)
+    lo, hi = ax.get_ylim()
+    nbins = _estimate_value_nbins(lo, hi, layout.subplot_height, formatter, is_horizontal_axis=False)
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=nbins, prune='upper'))
+    ax.yaxis.set_major_formatter(formatter)
+    _apply_subplot_label(ax, xlabel, ylabel, idx, idx // n_cols, idx % n_cols, n_rows)
+    set_smart_xticks(ax, time_index, layout.base_width, period_labels=period_labels)
+    set_time_xlim(ax, len(time_index))
 
 
-def _render_lines_figure(
-    effective_plots, plot_name, sub_levels, line_level_names, time_index,
-    subplots_per_row, legend_position,
-    xlabel, ylabel,
-    axis_bounds, axis_tick_format, always_include_zero_in_axis,
-    output_filepath,
-    layout: LineLayoutParams,
-    shared_color_map: dict[str, tuple] | None = None,
-    period_labels: list[str] | None = None,
-):
-    """Render one file's worth of line subplots and save to disk."""
-    fig = _build_lines_figure(
-        effective_plots, plot_name, sub_levels, line_level_names, time_index,
-        subplots_per_row, legend_position,
-        xlabel, ylabel,
-        axis_bounds, axis_tick_format, always_include_zero_in_axis,
-        layout, shared_color_map,
-        period_labels=period_labels,
-    )
-    fig.savefig(output_filepath)
-    plt.close(fig)
-
-
-def build_line_figures(
-    df_plot: pd.DataFrame,
-    plot_name: str,
-    plot_dir: str,
-    sub_levels: list[int],
-    line_levels: list[int],
-    subplots_per_row: int = 2,
-    legend_position: str = 'right',
-    xlabel: str | None = None,
-    ylabel: str | None = None,
-    base_width_per_col: float = 6,
-    subplot_height: float = 4,
-    axis_bounds=None,
-    axis_tick_format='1,.0f',
-    always_include_zero_in_axis: bool = True,
-    max_items_per_plot: int = 10,
-    max_subplots_per_file: int = 6,
-    only_first_file: bool = False,
-    subplots_by_magnitudes: bool = False,
-    only_file_index: int | None = None,
-    *,
-    color_template: dict | None = None,
-    category: str | None = None,
-    entity_class: str | None = None,
-    keep_plot_data: bool = False,
-    axis_units=None,
-    subplot_order: list | None = None,
-) -> tuple[list[tuple[str, 'plt.Figure']], int]:
-    """Build line-plot Figures and return them without saving or closing.
-
-    Returns (figures, total_file_count) where figures is a list of
-    (batch_title, Figure) pairs -- one per file batch.
-    When only_file_index is set, only that batch is built.
-    With *keep_plot_data*, each Figure carries the drawn ``(subplot_title, frame)``
-    list as ``flextool_plot_batch`` (a reference, no copy) for its CSV.
-    """
-    # Convert level indices to level names
-    if isinstance(df_plot.columns, pd.MultiIndex):
-        line_level_names = [df_plot.columns.names[i] for i in line_levels]
-    else:
-        line_level_names = line_levels
-
-    # Get x-axis index and period labels
-    period_labels: list[str] | None = None
-    if isinstance(df_plot.index, pd.MultiIndex):
-        time_index = df_plot.index.get_level_values(-1).astype(str)
-        # Extract period level if present
-        for lvl_i, name in enumerate(df_plot.index.names[:-1]):
-            if name and str(name).lower() in ('period', 'solve_period'):
-                period_labels = df_plot.index.get_level_values(lvl_i).astype(str).tolist()
-                break
-    else:
-        time_index = df_plot.index.astype(str)
-
-    # Build effective_plots with item splitting (and optional magnitude splitting)
-    plot_subs: list = []
-    effective_plots = _build_effective_plots(
-        df_plot, sub_levels, line_level_names, max_items_per_plot,
-        subplots_by_magnitudes=subplots_by_magnitudes, subs_out=plot_subs, subplot_order=subplot_order,
-    )
-    if not effective_plots:
-        return [], 0
-
-    # Build shared color map before splitting into file batches
-    shared_color_map = None
-    if (legend_position == 'shared' or category or entity_class) and line_level_names:
-        all_labels: list[str] = []
-        for _, df_sub in effective_plots:
-            for item in _get_column_items(df_sub, line_level_names):
-                label = str(item)
-                if label not in all_labels:
-                    all_labels.append(label)
-        # As the plot plans (the result viewer) order them: listed labels in plot-settings file order, the
-        # others after them alphabetically.
-        all_labels = order_labels_by_template(
-            all_labels, color_template or {}, category=category, entity_class=entity_class)
-        shared_color_map = build_shared_color_map(
-            all_labels,
-            color_template=color_template,
-            category=category,
-            entity_class=entity_class,
-        )
-
-    # Compute layout once across ALL effective_plots
-    layout = _compute_line_layout(
-        effective_plots, line_level_names,
-        legend_position, subplots_per_row,
-        base_width_per_col, subplot_height,
-        axis_tick_format,
-    )
-
-    # Split into file batches
-    file_batches = _make_file_batches(
-        effective_plots, max_subplots_per_file, None, plot_dir, plot_name
-    )
-    total_file_count = len(file_batches)
-    batches_to_build = file_batches[:1] if only_first_file else file_batches
-    n_total = len(file_batches)
-    result: list[tuple[str, plt.Figure]] = []
-    for batch_idx, (batch, _batch_filepath) in enumerate(batches_to_build, start=1):
-        if only_file_index is not None and (batch_idx - 1) != only_file_index:
-            continue
-        batch_title = f"{plot_name} ({batch_idx}/{n_total})" if n_total > 1 else plot_name
-        batch_x, batch_y = _batch_axis_labels(
-            axis_units, xlabel, ylabel, batch, effective_plots, plot_subs, df_plot, sub_levels)
-        fig = _build_lines_figure(
-            batch, batch_title, sub_levels, line_level_names, time_index,
-            subplots_per_row, legend_position,
-            batch_x, batch_y,
-            axis_bounds, axis_tick_format, always_include_zero_in_axis,
-            layout, shared_color_map,
-            period_labels=period_labels,
-        )
-        if keep_plot_data:
-            fig.flextool_plot_batch = _batch_as_drawn(batch, fig)
-        result.append((batch_title, fig))
-    return result, total_file_count
-
-
+def _figure_title(fig: Figure, title: str) -> None:
+    """The title of *fig*, whose subplots and legends are complete."""
+    for ax in fig.axes:
+        if (legend := ax.get_legend()) is not None:
+            clear_tick_labels(fig, legend, len(legend.get_texts()) * LEGEND_ENTRY_HEIGHT + LEGEND_PADDING)
+    fig.suptitle(title, y=1 - 0.14 / fig.get_size_inches()[1], va='top')
 
 
 # ---------------------------------------------------------------------------
 #  Lines
 # ---------------------------------------------------------------------------
+
+def _build_lines_figure(
+    subplots: list[SubplotData], plot_name: str, time_index: Sequence[str],
+    subplots_per_row: int, legend_position: str,
+    xlabel, ylabel,
+    axis_bounds, axis_tick_format, always_include_zero_in_axis: bool,
+    layout: LineLayoutParams,
+    shared_color_map: dict[str, tuple] | None = None,
+    period_labels: list[str] | None = None,
+    room: str | None = None,
+) -> Figure:
+    """Build a line-plot Figure and return it (without saving or closing).
+
+    The time axis spans the rows of *time_index* (the step of each row of the values), whatever window was asked for.
+    *room*: the legend position to make room for (:func:`~flextool.plot_outputs.legend_helpers.legend_room`), default: that of
+    these subplots.
+    """
+    has_legend, room = _legends(subplots, subplots_per_row, legend_position, room)
+    fig, axes, n_rows, n_cols = _figure_axes(subplots, layout, subplots_per_row, room, xlabel, ylabel)
+
+    # Integer x positions, so the empty rows at a timeline break take real horizontal space; set_smart_xticks labels them.
+    x_positions = np.arange(len(time_index))
+    for idx, (ax, sub) in enumerate(zip(axes, subplots, strict=True)):
+        for i in _in_legend_order(sub, shared_color_map):
+            label = item_label(sub.items[i])
+            plot_line(ax, x_positions, sub.values[:, i], label=label, color=(shared_color_map or {}).get(label))
+        if sub.title is not None:
+            ax.set_title(sub.title, pad=2)
+        if any(sub.items) and has_legend[idx]:
+            handles, labels = ax.get_legend_handles_labels()
+            if handles:
+                _draw_legend(ax, handles, labels, layout)
+        _finish_axes(ax, idx, n_rows, n_cols, layout, xlabel, ylabel, axis_bounds, axis_tick_format,
+                     always_include_zero_in_axis, time_index, period_labels)
+
+    # One legend per file, at the top-right subplot
+    if legend_position == 'shared' and shared_color_map:
+        from matplotlib.lines import Line2D
+        _draw_legend(axes[min(n_cols, len(axes)) - 1], [Line2D([0], [0], color=c) for c in shared_color_map.values()],
+                     list(shared_color_map), layout)
+    _figure_title(fig, plot_name)
+    return fig
+
 
 #: Size of the marker drawn on an isolated point of a line (points), comparable to the line width.
 ISOLATED_POINT_MARKERSIZE = 4
@@ -708,30 +332,27 @@ def set_time_xlim(ax, n_rows: int) -> None:
         ax.set_xlim(-0.5, n_rows - 0.5)
 
 
-def draw_stacked_area(ax, df: pd.DataFrame, colors, bars: bool = False) -> None:
-    """Draw *df*'s columns as stacked areas at x = 0, 1, ...: positive columns upward from zero, negative ones
-    downward, in column order (as pandas' stacked ``plot.area``).
+def draw_stacked_area(ax, labels: Sequence[str], values: np.ndarray, colors, bars: bool = False) -> None:
+    """Draw the columns of *values* (one per label) as stacked areas at x = 0, 1, ...: positive columns upward from zero,
+    negative ones downward, in column order.
 
     With *bars*, each row is a stacked bar one step wide and without edge lines instead, so the bars of
     consecutive rows touch and a gap row leaves a gap: the chunk-averaged (weekly) plots, whose blocks of one
     chunk would be areas of no width.
 
     A row whose cells are all empty (an empty result row or a timeline-gap row) is a gap: nothing is drawn there.
-    pandas' ``plot.area`` would draw it as 0.  An empty cell in a row that has other values adds nothing to the
-    stack there.  Each column must be all >= 0 or all <= 0 (the caller splits mixed columns); a column with both
-    signs raises ``ValueError``, as pandas did.  Each area is labelled ``str(column)``, so a caller that matches
-    legend labels against ``df.columns`` needs string column names.  Used by the stack plots and by the scenario
-    comparison's dispatch plots.
+    An empty cell in a row that has other values adds nothing to the stack there.  Each column must be all >= 0 or all
+    <= 0 (the caller splits mixed columns); a column with both signs raises ``ValueError``.  Used by the stack plots and
+    by the scenario comparison's dispatch plots.
     """
-    n = len(df)
+    n = len(values)
     x = np.arange(n)
-    drawn = ~df.isna().all(axis=1).to_numpy()
+    drawn = ~np.isnan(values).all(axis=1)
     pos = np.zeros(n)
     neg = np.zeros(n)
-    for col, color in zip(df.columns, colors):
-        y = df[col].fillna(0).to_numpy(dtype=float)
+    for label, y, color in zip(labels, np.where(np.isnan(values), 0.0, values).T, colors):
         if (y > 0).any() and (y < 0).any():
-            raise ValueError(f"stacked area column {col!r} has both positive and negative values; split it into "
+            raise ValueError(f"stacked area column {label!r} has both positive and negative values; split it into "
                              "a positive and a negative column")
         if (y >= 0).all():
             base, pos = pos, pos + y
@@ -741,384 +362,97 @@ def draw_stacked_area(ax, df: pd.DataFrame, colors, bars: bool = False) -> None:
             top = neg
         if bars:
             ax.bar(x[drawn], (top - base)[drawn], width=1.0, bottom=base[drawn], color=color, linewidth=0,
-                   label=str(col))
+                   label=str(label))
         else:
-            ax.fill_between(x, base, top, where=drawn, color=color, alpha=1.0, linewidth=0, label=str(col))
+            ax.fill_between(x, base, top, where=drawn, color=color, alpha=1.0, linewidth=0, label=str(label))
     if n:
         # Keep the whole time axis (and zero) in view also when the first or last rows are gaps.
         ax.update_datalim(np.column_stack([x, np.zeros(n)]))
         ax.autoscale_view()
 
 
+class _StackPart(NamedTuple):
+    """An area of a stack: the item's label, the area's own name (an item with both signs has two areas), values, side."""
+
+    label: str
+    name: str
+    values: np.ndarray
+    negative: bool
+
+
+def _stack_parts(sub: SubplotData, order: list[int]) -> list[_StackPart]:
+    """The areas of the items of *sub* in *order*: an item with both positive and negative values is split into two."""
+    parts = []
+    for i in order:
+        label, y = item_label(sub.items[i]), sub.values[:, i]
+        if (y > 0).any() and (y < 0).any():
+            parts.append(_StackPart(label, f'{label}_pos', np.clip(y, 0, None), False))
+            parts.append(_StackPart(label, f'{label}_neg', np.clip(y, None, 0), True))
+        else:
+            parts.append(_StackPart(label, label, y, not (y > 0).any()))
+    return parts
+
+
 def _build_stack_figure(
-    effective_plots, plot_name, sub_levels, stack_level_names, time_index,
-    subplots_per_row, legend_position,
+    subplots: list[SubplotData], plot_name: str, time_index: Sequence[str],
+    subplots_per_row: int, legend_position: str,
     xlabel, ylabel,
-    axis_bounds, axis_tick_format, always_include_zero_in_axis,
+    axis_bounds, axis_tick_format, always_include_zero_in_axis: bool,
     layout: LineLayoutParams,
     shared_color_map: dict[str, tuple] | None = None,
     period_labels: list[str] | None = None,
     bars: bool = False,
     category: str | None = None,
-) -> plt.Figure:
+    positive_items: Collection[str] = (),
+    room: str | None = None,
+) -> Figure:
     """Build a stacked-area Figure and return it (without saving or closing).
 
     With *bars*, each row is a stacked bar instead (see :func:`draw_stacked_area`).  The time axis spans the
-    rows of ``time_index``.  The legend of a composite color *category* (``nodegroup_flows``) shows readable
-    names (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
+    rows of *time_index*.  The legend of a composite color *category* (``nodegroup_flows``) shows readable
+    names (:func:`~flextool.plot_outputs.color_template.composite_display_label`).  *positive_items*: the labels of the
+    items that a shared legend lists on the positive side (those with a positive value somewhere in the plot).  *room* as in
+    :func:`_build_lines_figure`.
     """
-    composite = is_composite_category(category)
-    n_subs = len(effective_plots)
-    n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
+    def text(label: str, negative: bool) -> str:
+        return composite_display_label(label, negative=negative) if is_composite_category(category) else label
 
-    # Only reserve space for subplot titles when at least one exists
-    has_titles = any(title is not None for title, _ in effective_plots)
+    has_legend, room = _legends(subplots, subplots_per_row, legend_position, room)
+    fig, axes, n_rows, n_cols = _figure_axes(subplots, layout, subplots_per_row, room, xlabel, ylabel)
 
-    # ── Figure sizing ──
-    cell_width, left_edge, total_width = _line_figure_widths(layout, n_cols, legend_position, bool(ylabel))
-    cell_height = layout.subplot_height + (SUBPLOT_VPAD if has_titles else 0)
-    total_height = _line_figure_height(layout, n_rows, has_titles, bool(xlabel))
-
-    # ── Axes placement ──
-    fig = Figure(figsize=(total_width, total_height))
-    axes = [None] * n_subs
-
-    y_cursor = total_height - TITLE_PAD
-    for r in range(n_rows):
-        row_top = y_cursor
-        for c in range(n_cols):
-            idx = r * n_cols + c
-            if idx >= n_subs:
-                break
-            x_left = (left_edge + c * (cell_width + INTER_COL_GAP) + layout.value_label_width) / total_width
-            ax_width = layout.base_width / total_width
-            y_bottom = (row_top - cell_height) / total_height
-            ax_height = layout.subplot_height / total_height
-            axes[idx] = fig.add_axes([x_left, y_bottom, ax_width, ax_height])
-        y_cursor -= cell_height + INTER_ROW_GAP
-
-    summed_subplots: dict[int, pd.DataFrame] = {}
-
-    # ── Per-subplot rendering ──
-    for idx, (eff_title, df_sub) in enumerate(effective_plots):
-        ax = axes[idx]
-
-        # Get stack combinations from stack_levels
-        if isinstance(df_sub, pd.Series):
-            df_to_plot = df_sub.to_frame()
+    for idx, (ax, sub) in enumerate(zip(axes, subplots, strict=True)):
+        parts = _stack_parts(sub, _in_legend_order(sub, shared_color_map))
+        if shared_color_map:
+            # The first area drawn is the one nearest zero, on either side.  Drawing the legend order backwards puts the
+            # first listed item at the top of the positive stack and at the bottom of the negative one.
+            parts.reverse()
+            colors = [shared_color_map.get(part.label, (0.5, 0.5, 0.5)) for part in parts]
         else:
-            is_multiindex = isinstance(df_sub.columns, pd.MultiIndex)
+            # Both areas of an item with positive and negative values have the colour that the legend shows.
+            palette = plt.colormaps['tab10' if len(sub.items) <= 10 else 'tab20'].colors
+            place = {label: i for i, label in enumerate(distinct(part.label for part in parts))}
+            colors = [palette[place[part.label] % len(palette)] for part in parts]
+        if parts:
+            draw_stacked_area(ax, [part.name for part in parts], np.column_stack([part.values for part in parts]),
+                              colors, bars=bars)
+        if sub.title is not None:
+            ax.set_title(sub.title, pad=2)
+        if has_legend[idx]:
+            by_name = {part.name: part for part in parts}
+            handles = {}
+            for handle, name in zip(*ax.get_legend_handles_labels(), strict=True):
+                handles[by_name[name].label, by_name[name].negative] = handle
+            entries = stack_legend_order(handles)
+            if entries:
+                _draw_legend(ax, [handles[entry] for entry in entries], [text(*entry) for entry in entries], layout)
+        _finish_axes(ax, idx, n_rows, n_cols, layout, xlabel, ylabel, axis_bounds, axis_tick_format,
+                     always_include_zero_in_axis, time_index, period_labels)
 
-            if is_multiindex:
-                if len(stack_level_names) == 1:
-                    stacks = df_sub.columns.get_level_values(stack_level_names[0]).unique().tolist()
-                else:
-                    stack_df = df_sub.columns.to_frame()[stack_level_names].drop_duplicates()
-                    stacks = [tuple(row) for row in stack_df.values]
-            else:
-                stacks = df_sub.columns.unique().tolist()
-
-            data_dict = {}
-            drawn: list = []
-            summed = False
-            for stack in stacks:
-                if is_multiindex:
-                    if len(stack_level_names) == 1:
-                        y_data = df_sub.xs(stack, level=stack_level_names[0], axis=1)
-                    else:
-                        y_data = df_sub.xs(stack, level=stack_level_names, axis=1)
-                else:
-                    y_data = df_sub[stack]
-
-                if isinstance(y_data, pd.DataFrame):
-                    summed = summed or y_data.shape[1] > 1
-                    # min_count=1: a row whose cells are all empty (an empty result cell or a timeline-gap
-                    # row) stays NaN and is drawn as a gap, not as 0.
-                    y_data = y_data.sum(axis=1, min_count=1)
-                drawn.append((stack, y_data))
-
-                data_dict[str(stack)] = y_data
-
-            df_to_plot = pd.DataFrame(data_dict, index=df_sub.index)
-            if summed:
-                summed_subplots[idx] = _summed_lines_frame(df_sub, drawn, stack_level_names)
-
-        # Reset index to use time only (drop period)
-        df_to_plot.index = time_index
-
-        # Order columns by the shared color map's key order (file order from
-        # plot_settings.yaml; unlisted labels were appended alphabetically by
-        # the plan).  Any column missing from the map (defensive) keeps its
-        # current relative position after the mapped ones.
-        if shared_color_map:
-            key_pos = {k: i for i, k in enumerate(shared_color_map.keys())}
-            cur = list(df_to_plot.columns)
-            ordered_cols = sorted(
-                cur,
-                key=lambda c: (key_pos.get(str(c), len(key_pos)), cur.index(c)),
-            )
-            df_to_plot = df_to_plot[ordered_cols]
-
-        # Split columns with both positive and negative values (preserving order)
-        new_cols: dict[str, pd.Series] = {}
-        split_parts: dict[str, str] = {}   # the label of each part of a split column: the column's own name
-        for col_name in df_to_plot.columns.tolist():
-            has_pos = (df_to_plot[col_name] > 0).any()
-            has_neg = (df_to_plot[col_name] < 0).any()
-            if has_pos and has_neg:
-                new_cols[f'{col_name}_pos'] = df_to_plot[col_name].clip(lower=0)
-                new_cols[f'{col_name}_neg'] = df_to_plot[col_name].clip(upper=0)
-                split_parts[f'{col_name}_pos'] = split_parts[f'{col_name}_neg'] = str(col_name)
-            else:
-                new_cols[col_name] = df_to_plot[col_name]
-        # matplotlib's stacked area places column 0 at the bottom (nearest
-        # zero) and stacks upward; negatives stack downward from zero with the
-        # earliest-fed column nearest zero.  Feeding the columns in REVERSED
-        # file order therefore puts the first file-listed label at the TOP of
-        # the positive stack (file order top->bottom) and, automatically, at
-        # the BOTTOM of the negative stack (reversed) — the agreed sign model.
-        if shared_color_map:
-            new_cols = dict(reversed(list(new_cols.items())))
-        df_to_plot = pd.DataFrame(new_cols, index=df_to_plot.index)
-
-        # Create stacked area plot
-        n_columns = len(df_to_plot.columns)
-        if shared_color_map:
-            # Handle _pos/_neg suffixes from mixed-sign column splitting
-            def _lookup_color(col_name):
-                if col_name in shared_color_map:
-                    return shared_color_map[col_name]
-                for suffix in ('_pos', '_neg'):
-                    if col_name.endswith(suffix):
-                        base = col_name[:-len(suffix)]
-                        if base in shared_color_map:
-                            return shared_color_map[base]
-                return (0.5, 0.5, 0.5)
-            colors = [_lookup_color(col) for col in df_to_plot.columns]
-        else:
-            colors = plt.colormaps['tab10'].colors[:n_columns]
-            if n_columns > 10:
-                colors = plt.colormaps['tab20'].colors[:n_columns]
-        draw_stacked_area(ax, df_to_plot, colors, bars=bars)
-
-        # Subplot formatting
-        if eff_title is not None:
-            ax.set_title(str(eff_title), pad=2)
-
-        if _should_show_legend(legend_position, sub_levels, idx, n_cols, n_subs):
-            handles, labels = ax.get_legend_handles_labels()
-            if handles:
-                # Build legend so visual top-to-bottom matches legend top-to-bottom.
-                # Positive areas stack upward (col 0 = bottom → reverse for legend).
-                # Negative areas stack downward (col 0 = top → keep order for legend).
-                pos_pairs = []
-                neg_pairs = []
-                for h, label in zip(handles, labels):
-                    if label in df_to_plot.columns and (df_to_plot[label].dropna() <= 0).all():
-                        neg_pairs.append((h, label))
-                    else:
-                        pos_pairs.append((h, label))
-                pos_pairs.reverse()
-                # A column with both signs is drawn in two parts of one colour: one legend entry, its own name.
-                ordered, shown = [], set()
-                for side, pairs in ((False, pos_pairs), (True, neg_pairs)):
-                    for h, label in pairs:
-                        label = split_parts.get(label, label)
-                        if label not in shown:
-                            shown.add(label)
-                            ordered.append((h, composite_display_label(label, negative=side) if composite else label))
-                handles = [h for h, _ in ordered]
-                labels = [label for _, label in ordered]
-                legend_x = 1 + LEGEND_GAP / layout.base_width
-                ax.legend(handles, labels, bbox_to_anchor=(legend_x, 1), loc='upper left', fontsize='small', borderaxespad=0)
-
-        ax.grid(True, alpha=0.3)
-
-        # Axis scale, formatter, and labels
-        row = idx // n_cols
-        col = idx % n_cols
-        if always_include_zero_in_axis:
-            lo, hi = ax.get_ylim()
-            ax.set_ylim(min(lo, 0), max(hi, 0))
-        scale = _subplot_axis_bounds(axis_bounds, idx)
-        if scale and scale[0] != scale[1]:
-            ax.set_ylim(scale[0], scale[1])
-        _fmt = _get_value_formatter(axis_tick_format, idx)
-        lo, hi = ax.get_ylim()
-        ax_height_inches = layout.subplot_height
-        nbins = _estimate_value_nbins(lo, hi, ax_height_inches, _fmt, is_horizontal_axis=False)
-        ax.yaxis.set_major_locator(MaxNLocator(nbins=nbins, prune='upper'))
-        ax.yaxis.set_major_formatter(_fmt)
-        _apply_subplot_label(ax, xlabel, ylabel, idx, row, col, n_rows)
-
-        ax_width_inches = layout.base_width
-        set_smart_xticks(ax, time_index, ax_width_inches, period_labels=period_labels)
-
-        set_time_xlim(ax, len(time_index))
-
-    # ── Shared legend (one per file, anchored to top-right subplot) ──
-    # shared_color_map keys are in plot_settings file order; the positive
-    # stack is rendered file-order top->bottom (see the reversed feed above),
-    # so the legend lists keys in plain file order to match top-of-legend =
-    # top-of-stack.
+    # One legend per file, at the top-right subplot, in the order of a stack of all items.
     if legend_position == 'shared' and shared_color_map:
         from matplotlib.patches import Patch
-        legend_ax_idx = min(n_cols - 1, n_subs - 1)
-        ax_legend = axes[legend_ax_idx]
-        keys = list(shared_color_map.keys())
-        colors_list = list(shared_color_map.values())
-        handles = [Patch(facecolor=c) for c in colors_list]
-        labels_all = [composite_display_label(k) for k in keys] if composite else list(keys)
-        legend_x = 1 + LEGEND_GAP / layout.base_width
-        ax_legend.legend(handles, labels_all, bbox_to_anchor=(legend_x, 1),
-                         loc='upper left', fontsize='small', borderaxespad=0)
-
-    # ── Figure title ──
-    fig_h = fig.get_size_inches()[1]
-    fig.suptitle(plot_name, y=1 - 0.14 / fig_h, va='top')
-    if summed_subplots:
-        fig._flextool_summed_subplots = summed_subplots
-
+        entries = stack_legend_order((label, label not in positive_items) for label in reversed(shared_color_map))
+        _draw_legend(axes[min(n_cols, len(axes)) - 1], [Patch(facecolor=shared_color_map[label]) for label, _ in entries],
+                     [text(*entry) for entry in entries], layout)
+    _figure_title(fig, plot_name)
     return fig
-
-
-def _render_stack_figure(
-    effective_plots, plot_name, sub_levels, stack_level_names, time_index,
-    subplots_per_row, legend_position,
-    xlabel, ylabel,
-    axis_bounds, axis_tick_format, always_include_zero_in_axis,
-    output_filepath,
-    layout: LineLayoutParams,
-    shared_color_map: dict[str, tuple] | None = None,
-):
-    """Render one file's worth of stacked-area subplots and save to disk."""
-    fig = _build_stack_figure(
-        effective_plots, plot_name, sub_levels, stack_level_names, time_index,
-        subplots_per_row, legend_position,
-        xlabel, ylabel,
-        axis_bounds, axis_tick_format, always_include_zero_in_axis,
-        layout, shared_color_map,
-    )
-    fig.savefig(output_filepath)
-    plt.close(fig)
-
-
-def build_stack_figures(
-    df_plot: pd.DataFrame,
-    plot_name: str,
-    plot_dir: str,
-    stack_levels: list[int],
-    sub_levels: list[int],
-    subplots_per_row: int = 2,
-    legend_position: str = 'right',
-    xlabel: str | None = None,
-    ylabel: str | None = None,
-    base_width_per_col: float = 6,
-    subplot_height: float = 4,
-    axis_bounds=None,
-    axis_tick_format='1,.0f',
-    always_include_zero_in_axis: bool = True,
-    max_items_per_plot: int = 10,
-    max_subplots_per_file: int = 6,
-    only_first_file: bool = False,
-    only_file_index: int | None = None,
-    *,
-    color_template: dict | None = None,
-    category: str | None = None,
-    entity_class: str | None = None,
-    keep_plot_data: bool = False,
-    axis_units=None,
-    bars: bool = False,
-    subplot_order: list | None = None,
-) -> tuple[list[tuple[str, 'plt.Figure']], int]:
-    """Build stacked-area Figures and return them without saving or closing.
-
-    Returns (figures, total_file_count) where figures is a list of
-    (batch_title, Figure) pairs -- one per file batch.
-    When only_file_index is set, only that batch is built.
-    With *keep_plot_data*, each Figure carries the drawn ``(subplot_title, frame)``
-    list as ``flextool_plot_batch`` (a reference, no copy) for its CSV.  With *bars*, each row is a stacked bar
-    (:func:`draw_stacked_area`).
-    """
-    # Convert level indices to level names
-    if isinstance(df_plot.columns, pd.MultiIndex):
-        stack_level_names = [df_plot.columns.names[i] for i in stack_levels]
-    else:
-        stack_level_names = stack_levels
-
-    # Get x-axis index and period labels
-    period_labels: list[str] | None = None
-    if isinstance(df_plot.index, pd.MultiIndex):
-        time_index = df_plot.index.get_level_values(-1).astype(str)
-        for lvl_i, name in enumerate(df_plot.index.names[:-1]):
-            if name and str(name).lower() in ('period', 'solve_period'):
-                period_labels = df_plot.index.get_level_values(lvl_i).astype(str).tolist()
-                break
-    else:
-        time_index = df_plot.index.astype(str)
-
-    # Build effective_plots with item splitting
-    plot_subs: list = []
-    effective_plots = _build_effective_plots(
-        df_plot, sub_levels, stack_level_names, max_items_per_plot,
-        subs_out=plot_subs, subplot_order=subplot_order,
-    )
-    if not effective_plots:
-        return [], 0
-
-    # Build shared color map before splitting into file batches
-    shared_color_map = None
-    if (legend_position == 'shared' or category or entity_class) and stack_level_names:
-        all_labels: list[str] = []
-        for _, df_sub in effective_plots:
-            for item in _get_column_items(df_sub, stack_level_names):
-                label = str(item)
-                if label not in all_labels:
-                    all_labels.append(label)
-        # As the plot plans (the result viewer) order them: listed labels in plot-settings file order, the
-        # others after them alphabetically.
-        all_labels = order_labels_by_template(
-            all_labels, color_template or {}, category=category, entity_class=entity_class)
-        shared_color_map = build_shared_color_map(
-            all_labels,
-            color_template=color_template,
-            category=category,
-            entity_class=entity_class,
-        )
-
-    # Compute layout once across ALL effective_plots
-    layout = _compute_line_layout(
-        effective_plots, stack_level_names,
-        legend_position, subplots_per_row,
-        base_width_per_col, subplot_height,
-        axis_tick_format,
-    )
-
-    # Split into file batches
-    file_batches = _make_file_batches(
-        effective_plots, max_subplots_per_file, None, plot_dir, plot_name
-    )
-    total_file_count = len(file_batches)
-    batches_to_build = file_batches[:1] if only_first_file else file_batches
-    n_total = len(file_batches)
-    result: list[tuple[str, plt.Figure]] = []
-    for batch_idx, (batch, _batch_filepath) in enumerate(batches_to_build, start=1):
-        if only_file_index is not None and (batch_idx - 1) != only_file_index:
-            continue
-        batch_title = f"{plot_name} ({batch_idx}/{n_total})" if n_total > 1 else plot_name
-        batch_x, batch_y = _batch_axis_labels(
-            axis_units, xlabel, ylabel, batch, effective_plots, plot_subs, df_plot, sub_levels)
-        fig = _build_stack_figure(
-            batch, batch_title, sub_levels, stack_level_names, time_index,
-            subplots_per_row, legend_position,
-            batch_x, batch_y,
-            axis_bounds, axis_tick_format, always_include_zero_in_axis,
-            layout, shared_color_map,
-            period_labels=period_labels,
-            bars=bars,
-            category=category,
-        )
-        if keep_plot_data:
-            fig.flextool_plot_batch = _batch_as_drawn(batch, fig)
-        result.append((batch_title, fig))
-    return result, total_file_count

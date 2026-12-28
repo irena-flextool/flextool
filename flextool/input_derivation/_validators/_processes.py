@@ -1,5 +1,5 @@
 """Checks of unit (process) inputs: min-load efficiency, piecewise-linear efficiency, whole units of existing
-capacity, start-up inputs, input shares, output minimum coefficients and zero conversion coefficients.
+capacity, start-up inputs, input shares, output minimum shares and zero conversion coefficients.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -23,6 +23,7 @@ from flextool.input_derivation._validators._common import (
     _numeric_values,
     _process_methods,
     _str_values,
+    delayed_units,
 )
 from flextool.input_derivation._validators._time_facts import (
     _branch_periods,
@@ -41,11 +42,9 @@ def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:
     * ``efficiency_at_min_load`` not above 0 (the fuel use at minimum load would be infinite);
     * ``min_load`` not below 1 (the curve between minimum and full load would have no length).
 
-    Warning: a unit with a ``min_load`` value above 0 in any value (over the whole database, not one solve) and no
-    ``efficiency_at_min_load``.  Such a unit uses its ``efficiency`` at minimum load too (a flat curve: the fuel
-    use is output / efficiency, as with constant_efficiency, while the minimum load still applies).  Cells that an
-    ``efficiency_at_min_load`` map leaves out get the efficiency in the same way, without a warning.  ``db`` is
-    scenario-filtered.
+    A unit without ``efficiency_at_min_load`` uses its ``efficiency`` at minimum load too (a flat curve: the fuel
+    use is output / efficiency, as with constant_efficiency, while the minimum load still applies): a natural
+    default, so no warning.  ``db`` is scenario-filtered.
     """
     mle = _entities_with_value(db, "unit", "conversion_method", "min_load_efficiency")
     if not mle:
@@ -61,8 +60,6 @@ def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:
                           "min_load_efficiency unit (use constant_efficiency for a unit that only runs at full load)")
     if errors:
         raise FlexToolConfigError("min_load_efficiency inputs: " + "; ".join(errors) + ".")
-    with_min_load = {u for u, vals in min_load.items() if any(v > 0.0 for v in vals)}
-    run_warnings.warn_grouped("W-0200", sorted((mle & with_min_load) - set(eta_min)))
 
 
 def _has_time_level(parsed, timesteps: set[str]) -> bool:
@@ -116,7 +113,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
                     items.append((f"inertia for group '{g}'", n))
     if remapped:
         return items
-    default_pm = str(parameter_definition_default(db, "unit__node__profile", "profile_method") or "upper_limit")
+    default_pm = str(parameter_definition_default(db, "unit__node__profile", "profile_method"))
     pm = _str_values(db, "unit__node__profile", "profile_method")
     for ent in db.find_entities(entity_class_name="unit__node__profile"):
         byname = tuple(ent["entity_byname"])
@@ -124,7 +121,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
         method = pm.get(byname, default_pm)
         if u == unit and n in on and method in ("lower_limit", "fixed"):
             items.append((f"profile '{prof}' ({method})", n))
-    default_sense = str(parameter_definition_default(db, "constraint", "sense") or "equal")
+    default_sense = str(parameter_definition_default(db, "constraint", "sense"))
     senses = {k[0]: v for k, v in _str_values(db, "constraint", "sense").items()}
     for pv in db.find_parameter_values(entity_class_name="unit__inputNode",
                                        parameter_definition_name="constraint_flow_coeff"):
@@ -175,24 +172,21 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     engine reader's.
 
     Warnings: W1 a curve whose efficiency rises from the first point to the second (online variables) with a
-    ``min_load`` below its first point (none = 0); W2 ``efficiency`` / ``efficiency_at_min_load`` without a time
-    level on a piecewise_linear unit (not used); W6 ``piecewise_linear_efficiency`` on a unit of another
-    conversion_method (not used); W7 a multi-line unit with an input item the input can meet by burning above the
-    curve (:func:`_piecewise_w7_items`) or an input commodity with a negative price or co2_content
-    (:func:`_piecewise_w7_values`).  W3 (auto start-ups) is the classifier's
-    (``_process_method.derive_process_method``), W4 :func:`validate_startup_inputs`'.
+    ``min_load`` below its first point (none = 0); W7 a multi-line unit with an input item the input can meet by
+    burning above the curve (:func:`_piecewise_w7_items`) or an input commodity with a negative price or
+    co2_content (:func:`_piecewise_w7_values`).  W3 (auto start-ups) is the classifier's
+    (``_process_method.derive_process_method``), W4 :func:`validate_startup_inputs`'.  Values of another method
+    are not reported (they are kept for that method): ``efficiency`` / ``efficiency_at_min_load`` without a time
+    level on a piecewise_linear unit, and ``piecewise_linear_efficiency`` on a unit of another conversion_method.
     """
     from flextool.engine.input._piecewise_curve import curves_by_unit, piecewise_unit_flags, rises_first, segment
     from flextool.input_derivation._piecewise import parse_piecewise_curves
 
-    default_ct = str(parameter_definition_default(db, "unit", "conversion_method") or "constant_efficiency")
+    default_ct = str(parameter_definition_default(db, "unit", "conversion_method"))
     cts = {k[0]: v for k, v in _str_values(db, "unit", "conversion_method").items()}
     units = _entity_names(db, "unit")
     pw = sorted(u for u in units if cts.get(u, default_ct) == "piecewise_linear")
     curves = parse_piecewise_curves(db, _period_universe(db) | _branch_periods(db))
-    unused = sorted(curves.units - set(pw))
-    run_warnings.warn_grouped("W-0201", unused,
-                              details={u: f"conversion_method is {cts.get(u, default_ct)}" for u in unused})
     if not pw:
         return
     errors: list[str] = []
@@ -203,7 +197,6 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     for unit in pw:
         errors.extend(curves.errors.get(unit, []))
     _periods, timesteps = _period_and_timestep_names(db)
-    authored_eff: dict[str, list[str]] = {}
     for par in ("efficiency", "efficiency_at_min_load"):
         for pv in db.find_parameter_values(entity_class_name="unit", parameter_definition_name=par):
             unit = pv["entity_byname"][0]
@@ -212,8 +205,6 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
             if par == "efficiency" and _has_time_level(pv["parsed_value"], timesteps):
                 errors.append(f"unit '{unit}': a piecewise_linear unit cannot have a time-varying efficiency; its "
                               "curve is piecewise_linear_efficiency (efficiency is not used)")
-            else:
-                authored_eff.setdefault(unit, []).append(par)
     only = startup_only_arcs(db)
     inputs = {u: [n for n in nodes if (u, n) not in only] for u, nodes in _arcs(db, "unit__inputNode").items()}
     outputs = _arcs(db, "unit__outputNode")
@@ -223,22 +214,17 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     if errors:
         raise FlexToolConfigError("piecewise_linear inputs: " + "; ".join(errors) + ".")
 
-    for unit in pw:
-        params = authored_eff.get(unit, [])
-        if params:
-            run_warnings.warn("W-0202", unit, details={unit: " and ".join(params)})
     by_unit = curves_by_unit(curves.frame)
     all_periods = _period_universe(db) | _branch_periods(db)
     floors = {pv["entity_byname"][0]: _min_load_floors(pv["parsed_value"], all_periods)
               for pv in db.find_parameter_values(entity_class_name="unit", parameter_definition_name="min_load")
               if pv["type"] is not None}
     n_inputs = _arcs(db, "unit__inputNode")
-    delayed = {pv["entity_byname"][0] for pv in db.find_parameter_values(
-        entity_class_name="unit", parameter_definition_name="delay") if pv["type"] is not None}
+    delayed = delayed_units(db)
     # W7 inertia: a unit without online variables (or a solve that leaves them out) counts inertia from its flow.
     startup = {k[0]: v for k, v in _str_values(db, "unit", "startup_method").items()}
     min_time = {k[0]: v for k, v in _str_values(db, "unit", "minimum_time_method").items()}
-    default_startup = str(parameter_definition_default(db, "unit", "startup_method") or "no_startup")
+    default_startup = str(parameter_definition_default(db, "unit", "startup_method"))
     default_min_time = str(parameter_definition_default(db, "unit", "minimum_time_method") or "none")
     # Only the solves the scenario runs (a solve that no model runs leaves nothing out).
     from flextool.engine.input._timeline_rules import time_structure_from_backend
@@ -337,17 +323,12 @@ def _min_load_floors(parsed, periods: set[str]) -> dict[str | None, float]:
 
 #: unit__inputNode.startup_input_method values that give the arc a start-up role.
 STARTUP_ROLES: tuple[str, ...] = ("startup_and_input", "startup_only")
-#: unit__inputNode parameters that only act on an arc's flow: no effect on a startup_only arc (W2).
-_FLOW_ONLY_ARC_PARAMETERS: tuple[str, ...] = (
-    "conversion_flow_coeff", "input_share_min", "input_share_max", "ramp_method", "ramp_speed_up",
-    "ramp_speed_down", "ramp_cost", "other_operational_cost", "inertia_constant",
-)
 
 
 def startup_input_methods(db) -> dict[tuple[str, str], str]:
     """``{(unit, node): startup_input_method}`` of every ``unit__inputNode`` arc of the scenario (the explicit value,
     else the definition's default ``just_input``)."""
-    default = parameter_definition_default(db, "unit__inputNode", "startup_input_method") or "just_input"
+    default = parameter_definition_default(db, "unit__inputNode", "startup_input_method")
     explicit = {(k[0], k[1]): v for k, v in _str_values(db, "unit__inputNode", "startup_input_method").items()}
     return {(u, n): explicit.get((u, n), str(default))
             for u, nodes in _arcs(db, "unit__inputNode").items() for n in nodes}
@@ -375,13 +356,13 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
       on a ``startup_only`` arc (it names a flow the model does not have; an output arc to the same node is
       still an arc).
 
-    Warnings: W1 a start-up role without ``startup_energy`` (or with only zeros): no draw; W2 arc parameters
-    without effect on a ``startup_only`` arc (one line per arc); W3 a start-up node of type ``commodity`` that is
+    Warnings: W1 a start-up role without ``startup_energy`` (or with only zeros): no draw; W3 a start-up node of type ``commodity`` that is
     not a node of a commodity (the draw has no price and no balance: it goes nowhere); W4 a unit whose every
     input is ``startup_only`` and that has no profile (its output costs only the start-up energy); W5 a
     ``startup_and_input`` arc with a ``constraint_flow_coeff`` or in a flow group: the start-up input is not in
     them (v1); W6 a ``min_load_efficiency`` or ``piecewise_linear`` unit whose every input is ``startup_only``
-    (its part-load section / curve has no input to draw from).
+    (its part-load section / curve has no input to draw from).  Flow parameters on a ``startup_only`` arc are
+    values of the arc's other methods and are not reported.
     """
     methods = startup_input_methods(db)
     roles = {arc: m for arc, m in methods.items() if m in STARTUP_ROLES}
@@ -432,16 +413,8 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
     for arc in sorted(roles):
         if not any(v != 0.0 for v in energy_rows.get(arc, [])):
             run_warnings.warn("W-0206", arc, details={arc: f"startup_input_method {roles[arc]}"})
-    flow_params: dict[tuple[str, str], list[str]] = {}
-    for param in _FLOW_ONLY_ARC_PARAMETERS:
-        for pv in db.find_parameter_values(entity_class_name="unit__inputNode", parameter_definition_name=param):
-            arc = (pv["entity_byname"][0], pv["entity_byname"][1])
-            if pv["type"] is not None and arc in only:
-                flow_params.setdefault(arc, []).append(param)
-    for arc, params in sorted(flow_params.items()):
-        run_warnings.warn("W-0207", arc, details={arc: ", ".join(params)})
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type"))
     commodity_nodes = {ent["entity_byname"][1] for ent in db.find_entities(entity_class_name="commodity__node")}
     for u, n in sorted(roles):
         if node_types.get(n, default_type) == "commodity" and n not in commodity_nodes:
@@ -518,11 +491,7 @@ def validate_unit_input_shares(db, provider, logger: logging.Logger) -> None:
             if any(v < 0.0 or v > 1.0 for v in mins):
                 errors.append(
                     f"unit '{unit}' input '{n}': input_share_min "
-                    f"{_fmt(mins)} is outside [0, 1].  If this database was "
-                    "migrated during development, the value may predate the "
-                    "input_share_min meaning (it was carried over from the "
-                    "old input-side capacity_min_coeff); re-author or "
-                    "delete it")
+                    f"{_fmt(mins)} is outside [0, 1]; re-author or delete it")
             if any(v < 0.0 for v in maxs):
                 errors.append(
                     f"unit '{unit}' input '{n}': input_share_max "
@@ -563,22 +532,24 @@ def _fmt(values: list[float]) -> str:
             else "[" + ", ".join(f"{v:g}" for v in values) + "]")
 
 
-def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
-    """Check ``unit__outputNode.capacity_min_coeff`` against the per-unit
+def validate_min_share_of_min_load(db, provider, logger: logging.Logger) -> None:
+    """Check ``unit__outputNode.min_share_of_min_load`` against the per-unit
     minimum load.
 
     The minimum load is once per unit on the sum of its outputs
     (``Σ outputs ≥ min_load × online capacity``) and carries no
-    coefficient; ``capacity_min_coeff`` is an optional extra floor on one
+    coefficient; ``min_share_of_min_load`` is an optional extra floor on one
     output of a multi-output unit.  Runs once per scenario.
 
-    * Error: an explicit ``capacity_min_coeff`` outside [0, 1].
-    * Warning: a unit with online variables and ``min_load > 0`` whose
-      explicit output coefficients are all below 1 (0 included — the old
-      way to lower or switch off the minimum load).
+    * Error: an explicit ``min_share_of_min_load`` outside [0, 1].
+    * Warning: a unit with online variables and ``min_load > 0`` where a
+      value below 1 does nothing: on a unit with one output, or 0 on every
+      output of a unit with several (the old way to lower or switch off the
+      minimum load).  Any other share of a unit with several outputs is a
+      choice, the extra floor.
     * Warning: a multi-output online unit whose per-output floors
-      ``Σ_k capacity_min_coeff_k · min_load > 1`` or
-      ``capacity_min_coeff_k · min_load > capacity_max_coeff_k`` may be
+      ``Σ_k min_share_of_min_load_k · min_load > 1`` or
+      ``min_share_of_min_load_k · min_load > max_share_of_capacity_k`` may be
       unable to run while online (static values only; availability and
       time-varying values are not checked).
     (A unit whose outputs all have ``conversion_flow_coeff = 0`` is reported by
@@ -587,13 +558,13 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
     outputs = _arcs(db, "unit__outputNode")
     if not outputs:
         return
-    cmin = _arc_values(db, "unit__outputNode", "capacity_min_coeff")
+    cmin = _arc_values(db, "unit__outputNode", "min_share_of_min_load")
     bad = [f"unit '{u}' output '{n}': {_fmt(v)}"
            for (u, n), v in sorted(cmin.items())
            if any(x < 0.0 or x > 1.0 for x in v)]
     if bad:
         raise FlexToolConfigError(
-            "capacity_min_coeff must lie in [0, 1]:\n  " + "\n  ".join(bad))
+            "min_share_of_min_load must lie in [0, 1]:\n  " + "\n  ".join(bad))
     min_load: dict[str, float] = {}
     for pv in db.find_parameter_values(entity_class_name="unit",
                                        parameter_definition_name="min_load"):
@@ -607,21 +578,18 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
     )
     methods = _process_methods(provider)
     online = {p for p, mth in methods.items() if mth in METHOD_LP | METHOD_MIP}
-    cmax = _arc_values(db, "unit__outputNode", "capacity_max_coeff")
+    cmax = _arc_values(db, "unit__outputNode", "max_share_of_capacity")
     conv = _arc_values(db, "unit__outputNode", "conversion_flow_coeff")
     for unit in sorted(outputs):
         ml = min_load.get(unit, 0.0)
         if ml <= 0.0 or unit not in online:
             continue
-        nodes = outputs[unit]
-        explicit = [max(cmin[(unit, n)]) for n in nodes if (unit, n) in cmin]
-        if explicit and max(explicit) < 1.0:
-            run_warnings.warn("W-0214", unit)
-        live = [n for n in nodes
+        # Without an output whose conversion_flow_coeff is not 0: validate_zero_conversion_coeff reports it.
+        live = [n for n in outputs[unit]
                 if any(v != 0.0 for v in conv.get((unit, n), [1.0]))]
-        if not live:
-            # All outputs have conversion_flow_coeff = 0: validate_zero_conversion_coeff reports it.
-            continue
+        given = [max(cmin[(unit, n)]) for n in live if (unit, n) in cmin]
+        if given and (max(given) < 1.0 if len(live) < 2 else len(given) == len(live) and max(given) == 0.0):
+            run_warnings.warn("W-0214", unit)
         if len(live) < 2:
             continue
         floors = {n: max(cmin.get((unit, n), [0.0])) for n in live}
@@ -630,8 +598,8 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
                     if floors[n] * ml > min(cmax.get((unit, n), [1.0])) + 1e-12]
         if total > 1.0 + 1e-9 or over_cap:
             run_warnings.warn("W-0215", unit, details={unit: (
-                f"the floors (capacity_min_coeff x min_load) sum to {total:g} of the capacity"
-                if total > 1.0 + 1e-9 else "the floors exceed capacity_max_coeff on " + ", ".join(over_cap))})
+                f"the floors (min_share_of_min_load x min_load) sum to {total:g} of the capacity"
+                if total > 1.0 + 1e-9 else "the floors exceed max_share_of_capacity on " + ", ".join(over_cap))})
 
 
 def _max_flow_unconstrained(db) -> float:
@@ -659,7 +627,7 @@ def validate_zero_conversion_coeff(db) -> None:
     * W1: a unit with an input whose outputs all have coefficient 0, some of them untied: the unit uses no input
       and those outputs are free (reported once per unit, not again by W2);
     * W2: any other untied arc with coefficient 0;
-    * W3: ``capacity_max_coeff`` / ``capacity_min_coeff`` on an output with coefficient 0: no effect.
+    * W3: ``max_share_of_capacity`` / ``min_share_of_min_load`` on an output with coefficient 0: no effect.
 
     A ``startup_only`` input arc (``startup_input_method``) has no flow: it is skipped.
     """
@@ -709,6 +677,6 @@ def validate_zero_conversion_coeff(db) -> None:
             risk = "a dump load on the node" if side == "input" else "a free source on the node"
             run_warnings.warn("W-0217", (unit, node), side=side, details={
                 (unit, node): f"{risk}, up to max_flow_for_unconstrained_variables ({limit:.15g})"})
-    for param in ("capacity_max_coeff", "capacity_min_coeff"):
+    for param in ("max_share_of_capacity", "min_share_of_min_load"):
         for unit, node in sorted(set(_arc_values(db, "unit__outputNode", param)) & zero["unit__outputNode"]):
             run_warnings.warn("W-0218", (unit, node), details={(unit, node): param})

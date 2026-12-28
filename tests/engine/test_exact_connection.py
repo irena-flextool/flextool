@@ -14,8 +14,9 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
-from tests.engine._unit_db import b64, build, last_stochastic, make_db, run, utf8
+from tests.engine._unit_db import RunCache, b64, build, last_stochastic, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -24,13 +25,12 @@ NET = ["init", "west", "coal", "wind", "network"]
 TOL = 1e-6
 
 
+_RUNS = RunCache()
+
+
 def _solve(tpf, alt, values, chain=LL):
-    url, scen = make_db(tpf, alt=alt, values=values, base_chain=list(chain))
-    return list(run(tpf, url, scen).values())[-1]
-
-
-def _tmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
+    """The last step of the model, solved once for the tests that ask for the same one."""
+    return list(_RUNS.get(tpf, alt=alt, values=values, base_chain=list(chain))[0].values())[-1]
 
 
 def _flows(step, conn: str) -> dict[tuple[str, str], dict[str, float]]:
@@ -112,8 +112,8 @@ def test_exact_invested_capacity_both_directions(tmp_path_factory, existing, mw)
     unitsize = existing, 200 MW) plus 100 MW invested (1.5 units).  lw and le swap a surplus / demand of ``mw``
     between the two steps.  The GMPL integer unit count (y ∈ ℤ, y ≤ N, forward ≤ y, reverse ≤ N − y) allows no
     forward flow in the first case and caps it at 200 MW in the second (both fail under a prototype of that form)."""
-    extra = [["node", "lw", "inflow", _tmap({"t0001": mw, "t0002": -mw})],
-             ["node", "le", "inflow", _tmap({"t0001": -mw, "t0002": mw})]]
+    extra = [["node", "lw", "inflow", b64_map({"t0001": mw, "t0002": -mw}, "time")],
+             ["node", "le", "inflow", b64_map({"t0001": -mw, "t0002": mw}, "time")]]
     step = _solve(tmp_path_factory, f"ex_inv_{int(existing)}", _invest(existing, extra))
     f = _flows(step, "ll")
     assert f[("lw", "le")]["t0001"] == pytest.approx(mw, rel=1e-6)
@@ -136,15 +136,8 @@ def test_exact_with_online(tmp_path_factory) -> None:
 
 
 def test_process_exact_dump_writes_csv(tmp_path_factory) -> None:
-    """Critique 8f, writer half: the solved FlexData has process_exact = {ll}, and dump_csvs writes it to
-    solve_data/process_exact.csv.  The CSV reload half is ``tests/csv_reload/test_exact_connection.py``
-    (c24 S1-8)."""
-    from flextool.engine import run_chain_from_db
-
-    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exclusive_mip"), base_chain=LL)
-    wf = tmp_path_factory.mktemp("ex_dump_wf")
-    steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True)
-    original = list(steps.values())[-1].flex_data
+    """The solved FlexData has process_exact = {ll}, and dump_csvs writes it to solve_data/process_exact.csv."""
+    original = _solve(tmp_path_factory, "ex_exact", _dissipate("exclusive_mip")).flex_data
     assert set(utf8(original.process_exact)["p"].to_list()) == {"ll"}
     out = tmp_path_factory.mktemp("ex_dump_out")
     original.dump_csvs(out, include_heavy=True)

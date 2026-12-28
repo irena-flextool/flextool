@@ -302,7 +302,9 @@ def emit_per_solve_sets(
             ["commodity"], provider=provider
         )["commodity"].to_list() if v
     )
-    cum_df = _read_csv(input_dir / "commodity_ladder_cumulative.csv",
+    # Every tier of a ladder in every period; a tier that the period's ladder does not list leaves the sets once the
+    # prices are known (_commodity_ladder.drop_unlisted_tiers).
+    cum_df = _read_csv(solve_data_dir / "ci_ladder_cumulative.csv",
                        ["commodity", "tier"], provider=provider)
     ann_df = _read_csv(solve_data_dir / "commodity__tier_ann.csv",
                        ["commodity", "tier"], provider=provider)

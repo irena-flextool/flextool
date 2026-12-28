@@ -5,6 +5,8 @@ A mixin of :class:`flextool.gui.main_window.MainWindow`.
 from __future__ import annotations
 
 import sys
+import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,27 +16,28 @@ from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus, JobType
-from flextool.gui.execution_window import ExecutionWindow
+from flextool.gui.execution_window import PROGRESS_SEPARATOR, ExecutionWindow, progress_parts
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.sqlite_url import sqlite_url_string
-from flextool.gui.main_window._helpers import CHECK_ON, STATUS_EDITING, _DOCS_MIGRATION, logger
+from flextool.gui.check_tree import CHECK_ON
+from flextool.gui.main_window._helpers import STATUS_EDITING, _DOCS_MIGRATION, logger
+
+
+def run_button_text(checked: int) -> str:
+    """The label of the run button with *checked* scenarios checked."""
+    if checked == 0:
+        return "Add checked scenarios to\nthe execution list [F9]"
+    noun = "scenario" if checked == 1 else "scenarios"
+    return f"Add {checked} checked {noun} to\nthe execution list [F9]"
 
 
 class ExecutionMixin:
     """The main window's execution queue and jobs."""
 
     def _update_add_to_execution_style(self) -> None:
-        """Update the Add-to-execution button state + style.
-
-        Two states, driven by checked rows in ``available_tree``:
-
-        - 0 checked scenarios → button is disabled, plain style.
-        - ≥1 checked scenarios → button is enabled, Accent style.
-
-        The label is static ("Add checked scenarios to the execution
-        list [F9]") in both states.
-        """
+        """Update the Add-to-execution button: its label counts the checked rows of ``available_tree``
+        (:func:`run_button_text`); with none it is disabled and plain, else enabled and Accent."""
         # Collect checked rows: each row is (source_number, scenario_name).
         checked_pairs: list[tuple[int, str]] = []
         for item in self.available_tree.get_children():
@@ -48,20 +51,13 @@ class ExecutionMixin:
                 continue
             checked_pairs.append((src_num, values[2]))
 
+        text = run_button_text(len(checked_pairs))
         if not checked_pairs:
-            self.add_to_execution_btn.configure(
-                state="disabled",
-                style="TButton",
-                text="Add checked scenarios to\nthe execution list [F9]",
-            )
+            self.add_to_execution_btn.configure(state="disabled", style="TButton", text=text)
             self.calibrate_btn.configure(state="disabled")
             return
 
-        self.add_to_execution_btn.configure(
-            state="normal",
-            style="Accent.TButton",
-            text="Add checked scenarios to\nthe execution list [F9]",
-        )
+        self.add_to_execution_btn.configure(state="normal", style="Accent.TButton", text=text)
         self.calibrate_btn.configure(state="normal")
 
     def _update_execution_menu_style(self) -> None:
@@ -182,36 +178,7 @@ class ExecutionMixin:
             if not checked:
                 return
 
-        # Filter out scenarios already in the execution queue (pending or running)
-        self._ensure_execution_mgr()
-        assert self.execution_mgr is not None
-
-        # By (source number, scenario): same-named scenarios of two sources are two runs (two result folders).
-        already_queued: set[tuple[int, str]] = {
-            (job.source_number, job.scenario_name)
-            for job in self.execution_mgr.get_jobs()
-            if job.job_type == JobType.SCENARIO and job.status in (JobStatus.PENDING, JobStatus.RUNNING)
-        }
-
-        duplicates = [s for s in checked if (s.source_number, s.name) in already_queued]
-        new_scenarios = [s for s in checked if (s.source_number, s.name) not in already_queued]
-
-        if duplicates and not new_scenarios:
-            message_box.tell(
-                self, "These scenarios are already running",
-                "All selected scenarios are already waiting or running, so none were added:",
-                message_box.name_list([f"{s.name} ({s.source_name})" for s in duplicates]),
-            )
-            return
-
-        if duplicates:
-            message_box.tell(
-                self, "Some scenarios were skipped",
-                "These are already waiting or running:",
-                message_box.name_list([f"{s.name} ({s.source_name})" for s in duplicates]),
-                "The others were added.",
-            )
-
+        new_scenarios = self._scenarios_to_queue(checked)
         if not new_scenarios:
             return
 
@@ -225,16 +192,64 @@ class ExecutionMixin:
 
         # Dispatch sqlite scenarios immediately
         if sqlite_scenarios:
-            added = self.execution_mgr.add_jobs(sqlite_scenarios)
+            self.execution_mgr.add_jobs(sqlite_scenarios)
             self.execution_mgr.start()
             self._update_execution_menu_style()
-            self._open_or_raise_execution_window()
-            if added and self.execution_window is not None:
-                self.execution_window.select_job(added[-1].job_id)
+            self._show_job()
 
         # Handle xlsx scenarios through pre-conversion
         if xlsx_scenarios:
             self._start_xlsx_preconversion(xlsx_scenarios)
+
+    def _scenarios_to_queue(self, checked: list[ScenarioInfo]) -> list[ScenarioInfo]:
+        """The scenarios of *checked* to queue, by (source number, scenario): same-named scenarios of two sources
+        are two runs.
+
+        A scenario already waiting stays in its place (it reads its input when it starts).  One already running is
+        left alone, unless its input source was opened in the database editor since the earliest of those runs
+        started: then the user chooses to restart all of *checked* (the running ones are stopped and queued
+        again), to add only the others, or to cancel (nothing).
+        """
+        self._ensure_execution_mgr()
+        assert self.execution_mgr is not None
+        live = {
+            (job.source_number, job.scenario_name): job
+            for job in self.execution_mgr.get_jobs()
+            if job.job_type == JobType.SCENARIO and job.status in (JobStatus.PENDING, JobStatus.RUNNING)
+        }
+        new_scenarios = [s for s in checked if (s.source_number, s.name) not in live]
+        running = [job for s in checked
+                   if (job := live.get((s.source_number, s.name))) is not None and job.status is JobStatus.RUNNING]
+        skipped = [s.name for s in checked if (s.source_number, s.name) in live]
+        if skipped:
+            logger.info("Already waiting or running, not added again: %s", skipped)
+        if not running:
+            return new_scenarios
+        since = min(job.start_time or datetime.now() for job in running)
+        opened = set(self.db_editor_mgr.opened_since(since, [job.source_path for job in running if job.source_path]))
+        edited = [job for job in running if job.source_path in opened]
+        if not edited:
+            return new_scenarios
+        answer = message_box.ask(
+            self, "Restart the running scenarios?",
+            "These checked scenarios are running, and their input source was opened in the database editor from "
+            "FlexTool after they started:",
+            message_box.name_list([f"{job.scenario_name} ({job.source_name})" for job in edited]),
+            "A run reads its input when it starts, so these runs may not include what was changed there.  "
+            "FlexTool does not see changes made with other programs.",
+            buttons=(("Restart all checked scenarios", "restart"), ("Add only the ones not yet running", "add"),
+                     ("Cancel", None)),
+            default="add",
+        )
+        if answer is None:
+            return []
+        if answer == "add":
+            return new_scenarios
+        for job in running:
+            self.execution_mgr.kill_job(job.job_id)
+        restarted = {(job.source_number, job.scenario_name) for job in running}
+        logger.info("Restarting: %s", sorted(name for _number, name in restarted))
+        return [s for s in checked if (s.source_number, s.name) not in live or (s.source_number, s.name) in restarted]
 
     def _sqlite_sources_not_current(self, scenarios: list[ScenarioInfo]) -> dict[Path, str]:
         """The sqlite input sources (their files) of *scenarios* that are not current, each with the reason
@@ -399,21 +414,44 @@ class ExecutionMixin:
             save_settings=lambda: save_project_settings(
                 project_path, self.project_settings
             ),
-            show_execution_window=self._open_or_raise_execution_window,
+            show_execution_window=self._show_job,
         )
         # Keep a reference so the Toplevel is not garbage-collected while open,
         # and so a second click raises this instance instead of stacking.
         self._calibrate_dialog = dialog
 
+    def _show_job(self, job_id: int | None = None) -> None:
+        """A job was added (*job_id*; ``None``: scenario runs, shown by the first running one).  Its progress shows
+        beside the run button (``_update_progress``).  The Execution window opens for it only with the setting
+        "Open the execution window when a run starts" on; an open window shows the job without coming to the
+        front, unless the setting is on."""
+        self._update_progress()
+        window = self.execution_window
+        if window is None or not window.winfo_exists():
+            if not self.global_settings.open_execution_window_on_run:
+                return
+            self._open_or_raise_execution_window()
+            window = self.execution_window
+        elif self.global_settings.open_execution_window_on_run:
+            self._open_or_raise_execution_window()
+        if window is not None and window.winfo_exists():
+            window.show_job(job_id)
+
     def _open_or_raise_execution_window(self) -> None:
-        """Open a new ExecutionWindow or raise an existing one."""
+        """Open a new ExecutionWindow or raise an existing one.  An open modal dialog stays above it
+        (:func:`~flextool.gui.dialogs._modal_base.lift_open_dialogs`): a job that dialog started must not hide it."""
+        from flextool.gui.dialogs._modal_base import lift_open_dialogs, modal_dialog_open
+
         if (
             self.execution_window is not None
             and self.execution_window.winfo_exists()
         ):
             self.execution_window.deiconify()
             self.execution_window.lift()
-            self.execution_window.focus_force()
+            if modal_dialog_open():
+                lift_open_dialogs()
+            else:
+                self.execution_window.focus_force()
             self._update_execution_menu_style()
             return
 
@@ -423,11 +461,50 @@ class ExecutionMixin:
         self.execution_window = ExecutionWindow(
             self, self.execution_mgr, global_settings=self.global_settings,
         )
+        if modal_dialog_open():
+            # The new window maps above everything: put the dialog back on top now (xvfb maps at once) and when a
+            # window manager maps it later.
+            lift_open_dialogs()
+            self.execution_window.bind(
+                "<Map>", lambda e: lift_open_dialogs() if e.widget is self.execution_window else None, add="+",
+            )
         self._update_execution_menu_style()
         # When the window closes, revert button accent
-        self.execution_window.bind(
-            "<Destroy>", lambda e: self._update_execution_menu_style(),
-        )
+        self.execution_window.bind("<Destroy>", self._on_execution_window_destroyed)
+
+    def _on_execution_window_destroyed(self, event) -> None:
+        """The Execution window closed: the Execution jobs button is accented again while there are jobs (not when
+        the main window itself is closing and its button is gone)."""
+        if event.widget is not self.execution_window:
+            return
+        try:
+            self._update_execution_menu_style()
+        except tk.TclError:
+            pass
+
+    def _update_progress(self) -> None:
+        """Show the progress of the execution list beside the run button (:func:`progress_parts`): the text of
+        each part, the failed part red, nothing without jobs.  Called on each job status change and by a
+        half-second poll (jobs removed in the Execution window)."""
+        jobs = self.execution_mgr.get_jobs() if self.execution_mgr is not None else []
+        parts = progress_parts(jobs)
+        if parts == self._progress_shown:
+            return
+        self._progress_shown = parts
+        # Two lines, so the row stays as wide as its buttons: the queue, then the outcomes.
+        queue = [text for text, _failed in parts if text.endswith(("to run", "running"))]
+        ends = [(text, failed) for text, failed in parts if not text.endswith(("to run", "running"))]
+        self._progress_queue_label.configure(text=PROGRESS_SEPARATOR.join(queue))
+        plain = PROGRESS_SEPARATOR.join(text for text, failed in ends if not failed)
+        failed = [text for text, is_failed in ends if is_failed]
+        self._progress_ends_label.configure(text=plain + (PROGRESS_SEPARATOR if plain and failed else ""))
+        self._progress_failed_label.configure(text=failed[0] if failed else "")
+
+    def _poll_progress(self) -> None:
+        if not self.winfo_exists():
+            return
+        self._update_progress()
+        self.after(500, self._poll_progress)
 
     def _on_job_status_change(self, job: ExecutionJob) -> None:
         """Callback from ExecutionManager when a job's status changes.
@@ -462,6 +539,7 @@ class ExecutionMixin:
 
         # Update execution menu button highlight (Change 3)
         self._update_execution_menu_style()
+        self._update_progress()
 
         # Notify the execution window (if open)
         if (

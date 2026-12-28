@@ -12,7 +12,12 @@ from dataclasses import dataclass
 
 import spinedb_api as api
 
-from flextool.input_derivation._validators._common import _RowsView, _parsed_then_evict, _pv_rows
+from flextool.input_derivation._validators._common import (
+    _effective_values,
+    _parsed_then_evict,
+    _pv_rows,
+    _RowsView,
+)
 
 
 def _used_solves(structure) -> list[str]:
@@ -42,6 +47,56 @@ def _used_solve_periods(src) -> set[str]:
         periods.update(structure.realized_periods.get(solve, []))
         periods.update(structure.invest_periods.get(solve, []))
     return periods
+
+
+@dataclass(frozen=True)
+class SolveFacts:
+    """What the solves of the scenario that are solved do (:func:`solve_facts`)."""
+
+    #: Whether one of them decides investments and retirements.
+    invests: bool
+    #: The ``reduce_system_detail_method`` parts that every one of them leaves out.
+    left_out: frozenset[str]
+
+
+def solve_facts(src) -> SolveFacts:
+    """The facts of the solves that are solved: ``model.solves`` (else the choice of :func:`_used_solves`) and the
+    solves they contain at any depth, a market design by its stages.
+
+    A solve invests when it has ``invest_periods`` and does not roll: a rolling solve builds no investment and no
+    capacity margin (``_recursive_solve._warn_if_rolling_carries_invest``)."""
+    from flextool.engine.input._market_config import MARKET_DESIGN
+    from flextool.engine.input._timeline_rules import rule5_model_solves, time_structure_from_backend
+    from flextool.engine.preprocess._reduce_detail import system_parts
+
+    def listed(parameter: str) -> dict[str, list[str]]:
+        """``{solve: names or periods}`` of a parameter given as one text, an array or a map (its outer keys)."""
+        out: dict[str, list[str]] = {}
+        for pv in _pv_rows(src, "solve", parameter):
+            if pv["type"] is not None:
+                value = _parsed_then_evict(pv)
+                items = value.indexes if isinstance(value, api.Map) else getattr(value, "values", [value])
+                out[pv["entity_byname"][0]] = [str(item) for item in items]
+        return out
+
+    structure = time_structure_from_backend(_RowsView(src))
+    modes = {solve: mode for solve, (mode, _default) in _effective_values(src, "solve", "solve_mode").items()}
+    contained, stages, invest_periods = listed("contains_solves"), listed("market_stages"), listed("invest_periods")
+    todo = ([s for _model, solves in structure.model_solves for s in solves]
+            or rule5_model_solves(structure)[1] or list(structure.solves))
+    seen: list[str] = []
+    while todo:
+        solve = todo.pop(0)
+        if solve not in seen:
+            seen.append(solve)
+            todo += contained.get(solve, [])
+            if modes.get(solve) == MARKET_DESIGN:
+                todo += stages.get(solve, [])
+    solved = [s for s in seen if modes.get(s) != MARKET_DESIGN]
+    reduced = _effective_values(src, "solve", "reduce_system_detail_method")
+    parts = [system_parts(reduced[s][0]) if s in reduced else frozenset() for s in solved]
+    return SolveFacts(any(invest_periods.get(s) and modes.get(s) != "rolling_window" for s in solved),
+                      frozenset.intersection(*parts) if parts else frozenset())
 
 
 def _map_keys_all_levels(value, out: set[str]) -> None:

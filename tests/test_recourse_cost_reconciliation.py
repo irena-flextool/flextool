@@ -57,10 +57,9 @@ def _summary_row(csv_dir: Path, label: str) -> float:
     raise AssertionError(f"summary_solve.csv has no {label!r} row")
 
 
-@pytest.mark.slow
 @pytest.mark.solver
 def test_shared_reveal_investment_cost_reconciles_to_objective(
-    stoch_two_period_invest_db_url: str,
+    fixture_db,
     test_solver_config_dir: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
@@ -69,7 +68,7 @@ def test_shared_reveal_investment_cost_reconciles_to_objective(
     wf = tmp_path_factory.mktemp("recourse_cost")
     os.chdir(wf)
     steps = run_chain_from_db(
-        stoch_two_period_invest_db_url,
+        fixture_db("stoch_two_period_invest"),
         "after_reveal",
         work_folder=wf,
         solver_config_dir=test_solver_config_dir,

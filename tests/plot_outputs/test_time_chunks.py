@@ -16,8 +16,9 @@ import pandas as pd
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.orchestrator import prepare_plot_data
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan, load_plot_plan, save_plot_plan
+from tests._support.plot_figures import result_figures
+from flextool.plot_outputs.plan import build_figure_from_plan, load_plot_plan, save_plot_plan
+from tests._support.plot_figures import live_plan
 from flextool.plot_outputs.plot_lines import ISOLATED_POINT_MARKERSIZE, isolated_points
 
 #: Period p1: two time blocks of uneven length, t01-t05 and t06-t08 (a break at t06); period p2: t01-t03.
@@ -41,8 +42,8 @@ def _frame() -> pd.DataFrame:
     return pd.DataFrame({"n1": n1, "n2": 10 * n1}, index=index).rename_axis(columns="node")
 
 
-def _column(df: pd.DataFrame, node: str) -> np.ndarray:
-    return df.loc[:, df.columns.get_level_values("node") == node].to_numpy().ravel()
+def _column(plan, node: str) -> np.ndarray:
+    return plan.frame.get_column(f"s{plan.series.index([node])}").to_numpy()
 
 
 def _cfg() -> PlotConfig:
@@ -50,27 +51,25 @@ def _cfg() -> PlotConfig:
 
 
 def test_chunks_restart_at_breaks_and_periods_with_one_gap_row() -> None:
-    plan = compute_live_plan(_frame(), _cfg(), "chunks", _BREAKS)
-    df = plan.processed_df
-    assert list(df.index) == _EXPECTED_LABELS
-    np.testing.assert_allclose(_column(df, "n1"), _EXPECTED_N1)
-    np.testing.assert_allclose(_column(df, "n2"), 10 * np.array(_EXPECTED_N1))
+    plan = live_plan(_frame(), _cfg(), "chunks", _BREAKS)
+    assert plan.row_labels().rows() == _EXPECTED_LABELS
+    np.testing.assert_allclose(_column(plan, "n1"), _EXPECTED_N1)
+    np.testing.assert_allclose(_column(plan, "n2"), 10 * np.array(_EXPECTED_N1))
 
 
 def test_time_only_rows_chunk_per_block() -> None:
     """Rows with only a time level (one period): the break is matched on time."""
     df = _frame().loc["p1"]
     cfg = PlotConfig(map_dimensions_for_plots=["t_e", "il"], time_average_duration="2")
-    plan = compute_live_plan(df, cfg, "chunks", _BREAKS)
-    out = plan.processed_df
-    assert list(out.index.get_level_values("time")) == ["t01", "t03", "t05", "t05", "t06", "t08"]
-    np.testing.assert_allclose(_column(out, "n1"), _EXPECTED_N1[:6])
+    plan = live_plan(df, cfg, "chunks", _BREAKS)
+    assert plan.time_index_values == ["t01", "t03", "t05", "t05", "t06", "t08"]
+    np.testing.assert_allclose(_column(plan, "n1"), _EXPECTED_N1[:6])
 
 
 def test_chunk_plot_draws_every_chunk_on_its_own_time_axis() -> None:
     """The drawn lines hold one point per chunk and the time axis spans the chunks, not the plot_rows window
     of the hourly plots (which only cut the hourly rows)."""
-    figs, _ = prepare_plot_data(_frame(), _cfg(), "chunks", plot_rows=(0, 339), break_times=_BREAKS)
+    figs = result_figures(_frame(), _cfg(), "chunks", plot_rows=(0, 339), break_times=_BREAKS)
     ax = figs[0][1].axes[0]
     lines = {ln.get_label(): np.asarray(ln.get_ydata(), dtype=float) for ln in ax.get_lines()}
     np.testing.assert_allclose(lines["n1"], _EXPECTED_N1)
@@ -87,7 +86,7 @@ def _week_plot(n_steps: int, break_steps: list[int]):
     index = pd.MultiIndex.from_tuples([("p1", t) for t in times], names=["period", "time"])
     df = pd.DataFrame({"n1": np.arange(1.0, n_steps + 1)}, index=index).rename_axis(columns="node")
     breaks = pd.MultiIndex.from_tuples([("p1", f"t{i:02d}") for i in break_steps], names=["period", "time"])
-    figs, _ = prepare_plot_data(df, _cfg(), "weeks", plot_rows=(0, 339), break_times=breaks)
+    figs = result_figures(df, _cfg(), "weeks", plot_rows=(0, 339), break_times=breaks)
     (line,) = figs[0][1].axes[0].get_lines()
     return line
 
@@ -177,7 +176,7 @@ def _check_stack_bars(ax) -> None:
 
 
 def test_chunked_stack_is_drawn_as_touching_bars_with_gaps_between_blocks() -> None:
-    figs, _ = prepare_plot_data(_stack_frame(), _stack_cfg(), "stack", plot_rows=(0, 167),
+    figs = result_figures(_stack_frame(), _stack_cfg(), "stack", plot_rows=(0, 167),
                                 break_times=_STACK_BREAKS)
     _check_stack_bars(figs[0][1].axes[0])
 
@@ -185,7 +184,7 @@ def test_chunked_stack_is_drawn_as_touching_bars_with_gaps_between_blocks() -> N
 def test_chunked_stack_plan_draws_bars_after_a_save_and_load(tmp_path) -> None:
     """The viewer's path: a saved plan keeps the bars, and a window longer than the data does not widen the
     axis."""
-    plan = compute_live_plan(_stack_frame(), _stack_cfg(), "stack", _STACK_BREAKS)
+    plan = live_plan(_stack_frame(), _stack_cfg(), "stack", _STACK_BREAKS)
     assert plan.chart_type == "stack" and plan.time_bars
     save_plot_plan(plan, tmp_path, "stack_table", "chunks")
     loaded = load_plot_plan(tmp_path, "stack_table", "chunks")
@@ -196,7 +195,7 @@ def test_chunked_stack_plan_draws_bars_after_a_save_and_load(tmp_path) -> None:
 
 def test_hourly_stack_stays_an_area() -> None:
     cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tts"])
-    plan = compute_live_plan(_stack_frame(), cfg, "stack", _STACK_BREAKS)
+    plan = live_plan(_stack_frame(), cfg, "stack", _STACK_BREAKS)
     assert not plan.time_bars
     fig = build_figure_from_plan(plan, 0, plot_rows=(0, 167))
     assert fig.axes[0].collections and not fig.axes[0].containers
@@ -210,9 +209,8 @@ def test_chunk_mean_counts_only_the_steps_present() -> None:
     index = pd.MultiIndex.from_tuples([("p1", t) for t in times], names=["period", "time"])
     df = pd.DataFrame({"a": values}, index=index).rename_axis(columns="unit")
     breaks = pd.MultiIndex.from_tuples([("p1", "t2001")], names=["period", "time"])
-    plan = compute_live_plan(df, _stack_cfg("168"), "stack", breaks)
-    out = plan.processed_df
+    plan = live_plan(df, _stack_cfg("168"), "stack", breaks)
     # 3-day block: mean(1..72) = 36.5.  8-day block: mean(1001..1168) = 1084.5, then the 24 remaining steps
     # mean(1169..1192) = 1180.5.  One gap row before the second block.
-    assert list(out.index.get_level_values("time")) == ["t0001", "t0001", "t2001", "t2169"]
-    np.testing.assert_allclose(out.to_numpy().ravel(), [36.5, np.nan, 1084.5, 1180.5])
+    assert plan.time_index_values == ["t0001", "t0001", "t2001", "t2169"]
+    np.testing.assert_allclose(_column(plan, "a"), [36.5, np.nan, 1084.5, 1180.5])

@@ -152,7 +152,8 @@ class _SettingsOwner(tk.Frame):
 
     def __init__(self, master: tk.Misc) -> None:
         super().__init__(master)
-        self.global_settings = SimpleNamespace(font_size_pt=10, code_font_size_pt=0)
+        self.global_settings = SimpleNamespace(font_size_pt=10, code_font_size_pt=0,
+                                               open_execution_window_on_run=False)
         self._theme_var = tk.StringVar(master=self, value="os")
         self.ui_settings_btn = ttk.Button(self, text="UI")
         self.ui_settings_btn.pack(side="right")
@@ -166,6 +167,7 @@ class _SettingsOwner(tk.Frame):
     def _set_code_font_size(self, _size: int) -> None: ...
     def _on_code_font_size_custom(self) -> None: ...
     def _on_theme_change(self) -> None: ...
+    def _on_open_exec_on_run_toggled(self) -> None: ...
 
 
 def _settings_menu(owner: _SettingsOwner) -> tk.Menu:
@@ -199,7 +201,9 @@ def test_the_ui_settings_menu_works_from_the_keyboard(window):
     owner._on_ui_settings_btn()
     menu = _settings_menu(owner)
     posted(menu)
-    xdotool(window, "key", "Down", "Down", "Down", "Down", "Return")   # the fourth entry, "Reset window layout"
+    # The fifth entry, "Reset window layout" (after the fonts, the theme and "Open the execution window when a run
+    # starts").
+    xdotool(window, "key", "Down", "Down", "Down", "Down", "Down", "Return")
     pump(window, lambda: owner.reset == 1)
     assert closes(menu)
 

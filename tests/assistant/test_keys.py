@@ -129,7 +129,7 @@ def test_python_keyring_backend_choosing_a_plaintext_backend_is_refused(monkeypa
 
 
 def test_a_keyring_that_does_not_answer_is_given_up(fake_keyring, root):
-    fake_keyring.block = threading.Event()
+    fake_keyring.block = threading.Event()                  # no call of the keyring returns before the last line
     started = time.monotonic()
     key, source, note = resolve_key(GEMINI, config_root=root, timeout=0.2)
     assert time.monotonic() - started < 2.0
@@ -140,6 +140,7 @@ def test_a_keyring_that_does_not_answer_is_given_up(fake_keyring, root):
         store_key(GEMINI, None, SECRET, config_root=root, timeout=0.2)
     stuck = [t for t in threading.enumerate() if t.name == "flextool-assistant-keyring"]
     assert stuck and all(t.daemon for t in stuck)            # never keeps the process from exiting
+    assert all(t.is_alive() for t in stuck)
     fake_keyring.block.set()
     assert keys.KEYRING_TIMEOUT == 5.0
 

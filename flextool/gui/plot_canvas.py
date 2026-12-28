@@ -502,14 +502,16 @@ class PlotCanvas(ttk.Frame):
         self.display_figure(fig)
 
     def show_message(self, text: str) -> None:
-        """Display a text message (e.g., 'No data available')."""
-        fig = Figure()
-        ax = fig.add_subplot(111)
+        """Display a text message (e.g., 'No data available'), as wide as the plot area and wrapped to it, so a long
+        sentence is read whole."""
+        area = self.available_size_in()
+        fig = Figure(figsize=area) if area is not None else Figure()
+        ax = fig.add_axes((0, 0, 1, 1))
         ax.text(
             0.5, 0.5, text,
             transform=ax.transAxes,
-            ha="center", va="center",
-            fontsize=14, color="grey",
+            ha="center", va="center", multialignment="center",
+            fontsize=14, color="grey", wrap=True,
         )
         ax.set_axis_off()
         self.display_figure(fig)

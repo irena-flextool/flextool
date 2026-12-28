@@ -1,7 +1,11 @@
-"""OC1 Carrier 2 — cross-roll-boundary min_uptime / min_downtime continuity.
+"""min_uptime / min_downtime in a rolling solve: inside a roll and across the roll boundary.
 
-MINTIME-1 (the prerequisite slice) restored WITHIN-roll min-up/down
-enforcement on the rolling/synthetic path.  Carrier 2 carries an obligation
+Inside a roll the constraints read the look-backs ``uptime_lookback`` / ``downtime_lookback`` and their sets
+``pdt_uptime_set`` / ``pdt_downtime_set``.  A roll's name is not a solve of the database, so
+``flex_data._db_overrides`` builds them for it apart (``_derived.apply_mintime_lookbacks``); without them the
+constraints are left out and the units go below their own start-ups.
+
+Across the boundary the roll carry (Carrier 2) takes an obligation
 opened in roll N into roll N+1's early steps: the prior roll's realized
 committed ``v_startup`` / ``v_shutdown`` is handed off (``online_history``),
 rebuilt into ``uptime_carry`` / ``downtime_carry`` at the continuation roll
@@ -24,21 +28,17 @@ p2025 where it must cross the period boundary.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests._support.coded_warnings import capture_coded
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).parent
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine import run_chain_from_db  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 pytestmark = [pytest.mark.solver]
 
@@ -76,57 +76,52 @@ def _global_realized(workdir: Path):
     return rows
 
 
-def _cross_boundary_violations(rows, win_len, leg):
-    """Count cross-roll-boundary, same-period min-up/down violations.
+def _min_time_violations(rows, win_len, leg):
+    """The min-up/down violations over the same-period window of ``win_len`` steps that ends at each step k, inside
+    a roll or across a roll boundary (the rolls realize 4 steps: a window of 5 reaches into the previous roll except
+    in the first).
 
-    leg='up': v_online[k] < Σ v_startup over the same-period window ending at
-    k (window straddling a roll boundary).
-    leg='dn': v_online[k] + Σ v_shutdown over that window > existing.
+    leg='up': v_online[k] < Σ v_startup over the window.
+    leg='dn': v_online[k] + Σ v_shutdown over the window > existing.
     """
     viol = []
     for k in range(len(rows)):
         _, per_k, tm_k, o_k, _, _ = rows[k]
         lo = max(0, k - win_len + 1)
         win = [j for j in range(lo, k + 1) if rows[j][1] == per_k]
-        if not win:
-            continue
-        straddles = rows[win[0]][0] != rows[k][0]  # different roll source
-        if not straddles:
-            continue
         if leg == "up":
             ssum = sum(rows[j][4] for j in win)
-            if o_k < ssum - 1e-5:
+            if o_k < ssum - 1e-6:
                 viol.append((per_k, tm_k, round(o_k, 3), round(ssum, 3)))
         else:
             dsum = sum(rows[j][5] for j in win)
-            if o_k + dsum > EXISTING_COUNT + 1e-5:
+            if o_k + dsum > EXISTING_COUNT + 1e-6:
                 viol.append((per_k, tm_k, round(o_k, 3), round(dsum, 3)))
     return viol
 
 
 def _db(tmp_path_factory, name):
-    db_path = tmp_path_factory.mktemp(name) / "tests.sqlite"
-    url = json_to_db(TEST_DIR / "fixtures" / "tests.json", db_path)
-    migrate_database(url, up_to=40)
-    return url
+    return new_db(tmp_path_factory.mktemp(name) / "tests.sqlite", TEST_DIR / "fixtures" / "tests.json")
 
 
 #: Alternative (last in a witness's chain) that limits dispatch_fullYear_roll to some of its four periods.
 _PERIODS_ALT = "c2_periods"
 
 
-def _import_periods(dm, periods: list[str]) -> None:
-    """Add ``_PERIODS_ALT``: dispatch_fullYear_roll over ``periods`` only (fullYear timeset, all realized)."""
+def _import_periods(dm, periods: list[str], hours: float | None = None) -> None:
+    """Add ``_PERIODS_ALT``: dispatch_fullYear_roll over ``periods`` only (fullYear timeset, all realized), or over the
+    first *hours* of them."""
     from spinedb_api import import_data
     from spinedb_api.parameter_value import Array, Map
 
     import_data(dm, alternatives=[_PERIODS_ALT], object_parameter_values=[
         ("solve", "dispatch_fullYear_roll", "period_timeset",
          Map(list(periods), ["fullYear"] * len(periods), index_name="period"), _PERIODS_ALT),
-        ("solve", "dispatch_fullYear_roll", "realized_periods", Array(list(periods)), _PERIODS_ALT)])
+        ("solve", "dispatch_fullYear_roll", "realized_periods", Array(list(periods)), _PERIODS_ALT),
+        *([] if hours is None else [("solve", "dispatch_fullYear_roll", "rolling_duration", hours, _PERIODS_ALT)])])
 
 
-# ───────────────────── min_uptime witness (48 → 0) ──────────────────────
+# ───────────────────── min_uptime witness ──────────────────────
 @pytest.fixture(scope="module")
 def updown_run(tmp_path_factory):
     """``coal_min_updown_roll``: min_uptime = min_downtime = 5, method=both,
@@ -152,20 +147,57 @@ def updown_run(tmp_path_factory):
     return {"steps": steps, "workdir": workdir}
 
 
-def test_min_uptime_cross_boundary_zero(updown_run):
-    """Carrier 2: cross-boundary min_uptime obligations are honoured — 0
-    cross-roll-boundary up-violations (HEAD/MINTIME-1 left 48 over fullYear_roll's four periods)."""
+def test_every_roll_has_its_own_look_backs(updown_run):
+    """Every roll builds the look-backs of both minimum times and the sets of their rows.  p2020 is 72 h, a roll
+    realizes 4 h: 18 rolls."""
+    steps = updown_run["steps"]
+    assert len(steps) == 18
+    for name, step in steps.items():
+        for field in ("uptime_lookback", "pdt_uptime_set", "downtime_lookback", "pdt_downtime_set"):
+            frame = getattr(step.flex_data, field)
+            assert frame is not None and frame.height > 0, f"{name}: {field} not built"
+
+
+def test_min_uptime_holds_inside_a_roll_and_across_rolls(updown_run):
+    """No step's units online are below the start-ups of the 5 h that end with it, whichever roll made them (without
+    the roll carry the windows that reach into the previous roll are violated)."""
     assert all(s.optimal for s in updown_run["steps"].values())
     rows = _global_realized(updown_run["workdir"])
-    viol = _cross_boundary_violations(rows, 5, "up")
-    assert not viol, f"{len(viol)} cross-boundary min_uptime violations: {viol[:5]}"
+    viol = _min_time_violations(rows, 5, "up")
+    assert not viol, f"{len(viol)} min_uptime violations: {viol[:5]}"
+
+
+@pytest.mark.parametrize(("run", "min_uptime", "free_starts"), [("updown_run", 5, 1), ("cross_period_run", 6, 2)])
+def test_units_online_come_down_to_the_min_uptime_obligation(request, run, min_uptime, free_starts):
+    """Along the realized steps the units online stay at or above the start-ups of the last ``min_uptime`` hours,
+    and some step shuts down exactly to that sum: the floor binds.
+
+    The sum restarts at a free start (the first roll of each year: no carry, no start-up there, no history): 1 over
+    p2020, 2 over p2020 + p2025; elsewhere it reaches into the previous roll.  The first roll comes down with no
+    obligation, as nothing was started.  The start-up levels are a tie of the linear units online, so the test
+    asserts the relation, not the levels."""
+    result = request.getfixturevalue(run)
+    steps = {_roll_index(n): s for n, s in result["steps"].items()}
+    rows = _global_realized(result["workdir"])
+    starts = [k for k, row in enumerate(rows) if k == 0 or row[0] != rows[k - 1][0]]
+    free = [k for k in starts if steps[rows[k][0]].flex_data.dt_online_carry is None]
+    assert len(free) == free_starts and free[0] == 0
+    assert [rows[k][4] for k in free] == [0.0] * free_starts, "a start-up at a free start"
+    binding = []
+    for k, (roll, _d, t, online, _su, _sd) in enumerate(rows):
+        since = max(f for f in free if f <= k)
+        obligation = sum(row[4] for row in rows[max(since, k - min_uptime + 1):k + 1])
+        assert online >= obligation - 1e-6, f"roll {roll}, {t}: online {online} below the obligation {obligation}"
+        if k > since and obligation > 1e-3 and online < rows[k - 1][3] - 1e-6 and abs(online - obligation) < 1e-6:
+            binding.append((roll, t))
+    assert binding, "no step shuts down onto its min_uptime obligation: the floor is not exercised"
 
 
 def test_composition_carrier1_and_carrier2_active(updown_run):
     """Composition: on a continuation roll BOTH carriers are live — Carrier 1
     (``p_roll_continue_online``, no startup double-count) and Carrier 2
     (``uptime_carry`` / ``online_startup_history``).  Both obligations are
-    honoured (0 cross-boundary up+down violations) and every roll is
+    honoured (no up or down violation) and every roll is
     optimal."""
     steps = updown_run["steps"]
     assert all(s.optimal for s in steps.values())
@@ -180,8 +212,8 @@ def test_composition_carrier1_and_carrier2_active(updown_run):
     assert c1, "Carrier 1 (p_roll_continue_online) never fired on any roll"
     assert c2, "Carrier 2 (uptime_carry/online_startup_history) never fired"
     rows = _global_realized(updown_run["workdir"])
-    assert not _cross_boundary_violations(rows, 5, "up")
-    assert not _cross_boundary_violations(rows, 5, "dn")
+    assert not _min_time_violations(rows, 5, "up")
+    assert not _min_time_violations(rows, 5, "dn")
 
 
 # ─────── timeline-aware: carries where the timeline continues, not across a new year ───────
@@ -291,7 +323,7 @@ def downtime_run(tmp_path_factory):
     is removed so coal is the swing unit.  WITHOUT the carry a later roll
     illegally re-starts coal at t0021; WITH it the obligation is honoured
     (``v_online + carried_shutdown ≤ existing`` ⇒ v_online ≤ ~0.2).  The rolls
-    run over p2020, where the witness lies."""
+    run over the first 28 h of p2020, where the witness lies."""
     from spinedb_api import import_data
     from spinedb_api.parameter_value import Map
     url = _db(tmp_path_factory, "db_c2_dn")
@@ -302,7 +334,7 @@ def downtime_run(tmp_path_factory):
     demand_map = Map([s for s, _ in dem], [v for _, v in dem],
                      index_name="time")
     with open_database_mapping(url) as dm:
-        _import_periods(dm, ["p2020"])
+        _import_periods(dm, ["p2020"], hours=28.0)
         import_data(dm, alternatives=["dn_witness"],
                     scenarios=[(scen, False, "")], scenario_alternatives=[
             (scen, "init", "west"), (scen, "west", "coal"),
@@ -337,7 +369,7 @@ def _online_at(rows, period, time):
 def test_min_downtime_shutdown_realized(downtime_run):
     """Coal fully shuts at t0007 (the valley opens) — v_online 0.8 → 0 with a
     full v_shutdown — giving a genuine obligation to carry."""
-    assert all(s.optimal for s in downtime_run["steps"].values())
+    assert len(downtime_run["steps"]) == 7 and all(s.optimal for s in downtime_run["steps"].values())
     rows = _global_realized(downtime_run["workdir"])
     assert _online_at(rows, "p2020", "t0006") > 0.5
     assert _online_at(rows, "p2020", "t0007") < 0.05, (
@@ -372,13 +404,13 @@ def test_downtime_carry_is_timeline_aware_and_present(downtime_run):
 # ───────────────────────── byte-parity (no-op) ──────────────────────────
 @pytest.fixture(scope="module")
 def _no_mintime_rolling(tmp_path_factory):
-    """A rolling solve (p2020) WITHOUT any min-up/down.  Carrier 2 must be fully
+    """A rolling solve (the first 12 h of p2020: 3 rolls) WITHOUT any min-up/down.  Carrier 2 must be fully
     inert: no ``online_history`` stored, no carry built."""
     from spinedb_api import import_data
     url = _db(tmp_path_factory, "db_c2_nomin")
     scen = "coal_nomin_roll"
     with open_database_mapping(url) as dm:
-        _import_periods(dm, ["p2020"])
+        _import_periods(dm, ["p2020"], hours=12.0)
         import_data(dm, scenarios=[(scen, False, "")], scenario_alternatives=[
             (scen, "init", "west"), (scen, "west", "coal"),
             (scen, "coal", "coal_min_load"), (scen, "coal_min_load", "wind"),
@@ -396,7 +428,7 @@ def _no_mintime_rolling(tmp_path_factory):
 def test_no_mintime_rolling_is_inert(_no_mintime_rolling):
     """Byte-parity gate: without min-up/down, Carrier 2 stores and builds
     nothing on every roll (so the solve takes its baseline path)."""
-    assert all(s.optimal for s in _no_mintime_rolling.values())
+    assert len(_no_mintime_rolling) == 3 and all(s.optimal for s in _no_mintime_rolling.values())
     for step in _no_mintime_rolling.values():
         fd = step.flex_data
         assert getattr(fd, "online_startup_history", None) is None
@@ -410,11 +442,10 @@ def test_no_mintime_rolling_is_inert(_no_mintime_rolling):
 def nested_coarse_run(tmp_path_factory):
     """Nested invest → rolling storage (48 h horizon / 24 h jump, 6-h steps) → rolling dispatch (24 h / 12 h, 1-h
     steps) with coal unit commitment (linear, min_load 0.4, min_uptime 8 h, ramp limit 0.002).  The second storage
-    roll starts at the 6-h step (p2020, t0025); the dispatch realized before it ends with the 1-h (p2020, t0024)."""
-    import contextlib
-    import io
+    roll starts at the 6-h step (p2020, t0025); the dispatch realized before it ends with the 1-h (p2020, t0024).  Two of
+    the fixture's four periods."""
 
-    from tests.engine._unit_db import b64, make_db
+    from tests.engine._unit_db import b64, fullyear_first_periods, make_db
 
     def v(cls, ent, param, val):
         return [cls, ent, param, b64(val, "str" if isinstance(val, str) else "float")]
@@ -422,7 +453,7 @@ def nested_coarse_run(tmp_path_factory):
     chain = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "battery", "battery_invest",
              "invest_solveSequence_5weeks", "invest_allYears_5weeks", "fullYear", "dispatch_fullYear_roll",
              "storage_fullYear_6h", "invest_24h", "bind_battery_forward", "unlimited_investment"]
-    values = [v("unit__outputNode", ["coal_plant", "west"], "ramp_method", "ramp_limit"),
+    values = [*fullyear_first_periods(2), v("unit__outputNode", ["coal_plant", "west"], "ramp_method", "ramp_limit"),
               v("unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", 0.002),
               v("unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", 0.002),
               v("solve", "storage_fullYear_6h", "solve_mode", "rolling_window"),
@@ -437,11 +468,10 @@ def nested_coarse_run(tmp_path_factory):
               # the min up time applies only with its minimum_time_method
               v("unit", "coal_plant", "minimum_time_method", "min_uptime")]
     url, scen = make_db(tmp_path_factory, alt="nested_coarse_continues_fine", values=values, base_chain=chain)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    with capture_coded() as coded:
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("nested_coarse_run"),
                                   keep_solutions=True)
-    return steps, out.getvalue()
+    return steps, coded.codes()
 
 
 def test_coarser_solve_continues_the_finer_dispatch_by_position(nested_coarse_run):
@@ -449,8 +479,8 @@ def test_coarser_solve_continues_the_finer_dispatch_by_position(nested_coarse_ru
     realized before it ends with the 1-h t0024 (base hour 24).  Both end at base hour 24, so the storage roll
     continues that step: the ramp carry comes from (p2020, t0024) with its 1-h duration, and the minimum up time
     carry at t0025 is the realized start-ups of that dispatch within L = 8 h of its end: hours_to_end (from a step's
-    start to the end of t0024) = 25 - k for t00k, < 8 for k = 18..24.  No cut-short look-back warning."""
-    steps, printed = nested_coarse_run
+    start to the end of t0024) = 25 - k for t00k, < 8 for k = 18..24.  No cut-short look-back warning (W-0504)."""
+    steps, codes = nested_coarse_run
     names = list(steps)
     storage = "storage_fullYear_6h_roll_1"
     assert storage in names, names
@@ -471,4 +501,4 @@ def test_coarser_solve_continues_the_finer_dispatch_by_position(nested_coarse_ru
     uc = fd.uptime_carry.with_columns(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "t"))
     at_root = uc.filter((pl.col("p") == UNIT) & (pl.col("d") == "p2020") & (pl.col("t") == "t0025"))
     assert at_root["value"].to_list() == [pytest.approx(expected, abs=1e-6)]
-    assert "covers only 0 hours" not in printed
+    assert "W-0504" not in codes

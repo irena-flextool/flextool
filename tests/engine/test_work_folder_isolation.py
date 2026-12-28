@@ -36,6 +36,7 @@ from flextool.engine.preprocess.flex_data import load_flextool
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._load_ramp_online import _read_process_exact
 from tests._support.load import sqlite_path_from_url
+from tests.db_utils import new_db
 from tests.engine._unit_db import b64, make_db
 
 NET_CHAIN = ["init", "west", "coal", "wind", "network"]
@@ -194,24 +195,24 @@ ROLLING_SEPARATE_DISPATCH = Path(__file__).resolve().parents[1] / "fixtures" / "
 
 
 def test_tests_sqlite_does_not_crash_rolling_separate_dispatch(tmp_path_factory: pytest.TempPathFactory) -> None:
-    """The Enum switch made this model crash (``SchemaError: join keys b: enum vs enum``); now it runs as fresh."""
-    from db_utils import json_to_db
-    from flextool.update_flextool.db_migration import migrate_database
+    """The Enum switch made this model crash (``SchemaError: join keys b: enum vs enum``); now it runs, and no roll has an
+    axis Enum (that the LP is then the one of a fresh folder: the test above)."""
 
     db_dir = tmp_path_factory.mktemp("rsd_db")
-    url = json_to_db(ROLLING_SEPARATE_DISPATCH, db_dir / "rolling_separate_dispatch.sqlite")
-    migrate_database(url)
+    url = new_db(db_dir / "rolling_separate_dispatch.sqlite", ROLLING_SEPARATE_DISPATCH)
     dirty = tmp_path_factory.mktemp("rsd_sqlite_work")
     shutil.copy(sqlite_path_from_url(url), dirty / "tests.sqlite")
-    fresh = tmp_path_factory.mktemp("rsd_fresh_work")
 
-    scenario = "rolling_separate_dispatch"
-    _assert_same_lp(_run_steps(url, scenario, dirty, warm=False), _run_steps(url, scenario, fresh, warm=False))
+    steps = _run_steps(url, "rolling_separate_dispatch", dirty, warm=False)
+    assert len(steps) > 1
+    for step in steps:
+        assert step.optimal and step.flex_data._axis_enums is None, step.solve_name
 
 
 def test_load_flextool_requires_provider_and_reader(tmp_path) -> None:
-    """No provider: the error points to the CSV reload package; a provider but no reader: it names ``db_reader``."""
-    with pytest.raises(FlexToolConfigError, match=r"FlexDataProvider.*_csv_reload"):
+    """No provider: the error names it and says that a CSV dump is not loaded; a provider but no reader: it names
+    ``db_reader``."""
+    with pytest.raises(FlexToolConfigError, match=r"FlexDataProvider.*not loaded from a CSV dump"):
         load_flextool(tmp_path)
-    with pytest.raises(FlexToolConfigError, match=r"needs db_reader .*_csv_reload"):
+    with pytest.raises(FlexToolConfigError, match=r"needs db_reader \(a SpineDbReader"):
         load_flextool(tmp_path, provider=FlexDataProvider())

@@ -32,8 +32,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import b64, make_db, run, utf8
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
@@ -42,21 +42,8 @@ CHAIN = ["init", "west"]
 SOLVE = "y2020_2day_dispatch"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
 BASE = [
-    ["node", "west", "inflow", _f(-100.0)],
+    ["node", "west", "inflow", b64(-100.0)],
     ["solve", SOLVE, "invest_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],
 ]
 
@@ -66,7 +53,7 @@ def _unit(name: str) -> list:
 
 
 def _write_outputs(steps: dict, work: Path, monkeypatch) -> Path:
-    """The csv outputs of a run (as ``tests/model/test_other_operational_cost_shapes._write_outputs``)."""
+    """The csv outputs of a run."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
 
@@ -113,8 +100,8 @@ def _unitsize(step, unit: str) -> float:
 
 def test_a_investment_without_invest_cost(tmp_path_factory, monkeypatch) -> None:
     steps, work = _solve(tmp_path_factory, "i218_a", [
-        ["unit", "g", "invest_method", _s("invest_no_limit")],
-        ["unit", "g", "fixed_cost", _f(60.0)],
+        ["unit", "g", "invest_method", b64("invest_no_limit")],
+        ["unit", "g", "fixed_cost", b64(60.0)],
     ], _unit("g"))
     step = next(iter(steps.values()))
     invest = _var(step, "v_invest_p", "g")
@@ -127,26 +114,26 @@ def test_a_investment_without_invest_cost(tmp_path_factory, monkeypatch) -> None
 
 def test_b_reinvest_choice_without_lifetime_never_ends(tmp_path_factory) -> None:
     a, _ = _solve(tmp_path_factory, "i218_b_default", [
-        ["unit", "g", "invest_method", _s("invest_no_limit")],
-        ["unit", "g", "fixed_cost", _f(60.0)],
+        ["unit", "g", "invest_method", b64("invest_no_limit")],
+        ["unit", "g", "fixed_cost", b64(60.0)],
     ], _unit("g"))
     b, _ = _solve(tmp_path_factory, "i218_b", [
-        ["unit", "g", "invest_method", _s("invest_no_limit")],
-        ["unit", "g", "fixed_cost", _f(60.0)],
-        ["unit", "g", "lifetime_method", _s("reinvest_choice")],
+        ["unit", "g", "invest_method", b64("invest_no_limit")],
+        ["unit", "g", "fixed_cost", b64(60.0)],
+        ["unit", "g", "lifetime_method", b64("reinvest_choice")],
     ], _unit("g"))
     step_a, step_b = next(iter(a.values())), next(iter(b.values()))
-    _same_lp(step_a, step_b)
+    assert_same_lp(step_a, step_b)
     invest = _var(step_b, "v_invest_p", "g")
     assert invest["value"][0] * _unitsize(step_b, "g") == pytest.approx(100.0, rel=1e-6)
 
 
 def test_c_retirement_without_net_salvage_value(tmp_path_factory, monkeypatch) -> None:
     steps, work = _solve(tmp_path_factory, "i218_c", [
-        ["unit", "r", "existing", _f(100.0)],
-        ["unit", "r", "invest_method", _s("retire_no_limit")],
-        ["unit", "r", "fixed_cost", _f(50.0)],
-        ["unit", "s", "existing", _f(100.0)],
+        ["unit", "r", "existing", b64(100.0)],
+        ["unit", "r", "invest_method", b64("retire_no_limit")],
+        ["unit", "r", "fixed_cost", b64(50.0)],
+        ["unit", "s", "existing", b64(100.0)],
     ], _unit("r") + _unit("s"))
     step = next(iter(steps.values()))
     divest = _var(step, "v_divest_p", "r")
@@ -171,21 +158,21 @@ def _sets(tmp_path_factory, alt: str, values: list, entities: list) -> tuple[set
 
 def test_d_period_total_methods_are_one_sided(tmp_path_factory) -> None:
     invest, divest = _sets(tmp_path_factory, "i218_d", [
-        ["unit", "ipt", "existing", _f(50.0)],
-        ["unit", "ipt", "invest_method", _s("invest_period_total")],
-        ["unit", "ipt", "net_salvage_value", _f(100.0)],
-        ["unit", "ipt", "invest_cost", _f(1000.0)],
-        ["unit", "ipt", "lifetime_technical", _f(20.0)],
-        ["unit", "ipt", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
-        ["unit", "rpt", "existing", _f(50.0)],
-        ["unit", "rpt", "invest_method", _s("retire_period_total")],
-        ["unit", "rpt", "invest_cost", _f(1000.0)],
-        ["unit", "rpt", "net_salvage_value", _f(100.0)],
-        ["unit", "rpt", "lifetime_technical", _f(20.0)],
-        ["unit", "rpt", "lifetime_method", _s("reinvest_automatic")],
+        ["unit", "ipt", "existing", b64(50.0)],
+        ["unit", "ipt", "invest_method", b64("invest_period_total")],
+        ["unit", "ipt", "net_salvage_value", b64(100.0)],
+        ["unit", "ipt", "invest_cost", b64(1000.0)],
+        ["unit", "ipt", "lifetime_technical", b64(20.0)],
+        ["unit", "ipt", "lifetime_method", b64("reinvest_automatic")],  # the default before data version 86
+        ["unit", "rpt", "existing", b64(50.0)],
+        ["unit", "rpt", "invest_method", b64("retire_period_total")],
+        ["unit", "rpt", "invest_cost", b64(1000.0)],
+        ["unit", "rpt", "net_salvage_value", b64(100.0)],
+        ["unit", "rpt", "lifetime_technical", b64(20.0)],
+        ["unit", "rpt", "lifetime_method", b64("reinvest_automatic")],
         # the maxima the methods read: a missing investment maximum was 0, a missing retirement maximum no limit
-        ["unit", "ipt", "invest_max_period", _f(0.0)], ["unit", "ipt", "invest_max_total", _f(0.0)],
-        ["unit", "rpt", "retire_max_period", _f(float("inf"))], ["unit", "rpt", "retire_max_total", _f(float("inf"))],
+        ["unit", "ipt", "invest_max_period", b64(0.0)], ["unit", "ipt", "invest_max_total", b64(0.0)],
+        ["unit", "rpt", "retire_max_period", b64(float("inf"))], ["unit", "rpt", "retire_max_total", b64(float("inf"))],
     ], _unit("ipt") + _unit("rpt"))
     assert ("ipt", "p2020") in invest and ("ipt", "p2020") not in divest
     assert ("rpt", "p2020") in divest and ("rpt", "p2020") not in invest
@@ -194,10 +181,10 @@ def test_d_period_total_methods_are_one_sided(tmp_path_factory) -> None:
 def test_e_capacity_coefficient_entity_still_offered(tmp_path_factory) -> None:
     coeff = b64({"index_type": "str", "data": [["cap_c", 1.0]]}, "map")
     invest, _divest = _sets(tmp_path_factory, "i218_e", [
-        ["unit", "k", "invest_method", _s("invest_no_limit")],
+        ["unit", "k", "invest_method", b64("invest_no_limit")],
         ["unit", "k", "constraint_capacity_coeff", coeff],
-        ["constraint", "cap_c", "sense", _s("less_than")],
-        ["constraint", "cap_c", "constant", _f(1000.0)],
+        ["constraint", "cap_c", "sense", b64("less_than")],
+        ["constraint", "cap_c", "constant", b64(1000.0)],
     ], _unit("k") + [["constraint", "cap_c", None]])
     assert ("k", "p2020") in invest
 
@@ -209,17 +196,17 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
 
     coeff = b64({"index_type": "str", "data": [["cap_c", 1.0]]}, "map")
     url, scen = make_db(tmp_path_factory, alt="i218_notice", base_chain=CHAIN, values=BASE + [
-        ["unit", "g", "invest_method", _s("invest_no_limit")],
-        ["unit", "c", "invest_method", _s("invest_no_limit")],
-        ["unit", "c", "invest_cost", _f(1000.0)],
-        ["unit", "c", "lifetime_technical", _f(20.0)],
-        ["unit", "c", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
-        ["unit", "k", "invest_method", _s("invest_no_limit")],
+        ["unit", "g", "invest_method", b64("invest_no_limit")],
+        ["unit", "c", "invest_method", b64("invest_no_limit")],
+        ["unit", "c", "invest_cost", b64(1000.0)],
+        ["unit", "c", "lifetime_technical", b64(20.0)],
+        ["unit", "c", "lifetime_method", b64("reinvest_automatic")],  # the default before data version 86
+        ["unit", "k", "invest_method", b64("invest_no_limit")],
         ["unit", "k", "constraint_capacity_coeff", coeff],
-        ["constraint", "cap_c", "sense", _s("less_than")],
-        ["constraint", "cap_c", "constant", _f(1000.0)],
-        ["unit", "r", "existing", _f(100.0)],
-        ["unit", "r", "invest_method", _s("retire_no_limit")],
+        ["constraint", "cap_c", "sense", b64("less_than")],
+        ["constraint", "cap_c", "constant", b64(1000.0)],
+        ["unit", "r", "existing", b64(100.0)],
+        ["unit", "r", "invest_method", b64("retire_no_limit")],
     ], entities=_unit("g") + _unit("c") + _unit("k") + _unit("r") + [["constraint", "cap_c", None]])
     with open_database_mapping(url) as db:
         db.add_item("metadata", name="flextool_behaviour_change:invest_without_cost_offered", value="{}")
@@ -239,10 +226,10 @@ def test_f_invest_max_period_zero_forbids_only_under_a_period_method(tmp_path_fa
     under invest_total the period limit is not used, so ``g`` still invests the 100 MW demand (invest_max_total
     1000 does not bind); under invest_period nothing is invested and the demand goes unserved."""
     steps, _work = _solve(tmp_path_factory, f"i218_f_{method}", [
-        ["unit", "g", "invest_method", _s(method)],
-        ["unit", "g", "fixed_cost", _f(60.0)],
-        ["unit", "g", "invest_max_period", _f(0.0)],
-        ["unit", "g", "invest_max_total", _f(1000.0)],
+        ["unit", "g", "invest_method", b64(method)],
+        ["unit", "g", "fixed_cost", b64(60.0)],
+        ["unit", "g", "invest_max_period", b64(0.0)],
+        ["unit", "g", "invest_max_total", b64(1000.0)],
     ], _unit("g"))
     step = next(iter(steps.values()))
     invest = _var(step, "v_invest_p", "g")

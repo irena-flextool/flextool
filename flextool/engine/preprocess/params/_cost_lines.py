@@ -20,8 +20,7 @@ sums).  The lines of one term add up to the term (the objective's coefficient or
   financed at discount_rate over life_extension_years: its share inside the horizon, part of the extension's
   price.  ``salvage economic`` — the salvage value received at a retirement.
 * ``investment pre-existing`` / ``salvage pre-existing`` — the replacement of existing reinvest_automatic capacity
-  and the salvage credits of existing capacity: objective constants (counted only with
-  ``include_existing_fixed_cost``).
+  and the salvage credits of existing capacity: constants, which the objective leaves out.
 
 The cost tables (:data:`TABLE_LINES`) show the four salvage lines of new capacity as one ``salvage`` line; the text
 summary keeps them apart (the cause is also in the retirement-by-cause tables).
@@ -42,7 +41,7 @@ SALVAGE_PRE_EXISTING = "salvage pre-existing"
 #: Every cost line, in the order the cost tables show them.
 COST_LINES: tuple[str, ...] = (INVESTMENT, REPLACEMENT, EXTENSION, RETIREMENT, SALVAGE_END_OF_LIFE, SALVAGE_REPLACED,
                                SALVAGE_EXTENDED, SALVAGE_ECONOMIC, INVESTMENT_PRE_EXISTING, SALVAGE_PRE_EXISTING)
-#: The lines of the objective constants of existing capacity (counted only with include_existing_fixed_cost).
+#: The lines of existing capacity that no decision changes: the objective leaves them out.
 PRE_EXISTING_LINES: tuple[str, ...] = (INVESTMENT_PRE_EXISTING, SALVAGE_PRE_EXISTING)
 #: The salvage of new capacity, by cause (the text summary's lines), and their sum in the cost tables.
 SALVAGE_CAUSES: tuple[str, ...] = (SALVAGE_END_OF_LIFE, SALVAGE_REPLACED, SALVAGE_EXTENDED, SALVAGE_ECONOMIC)

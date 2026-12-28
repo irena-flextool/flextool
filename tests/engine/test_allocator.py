@@ -101,6 +101,7 @@ def _held_pages_rss(rows: int) -> dict:
     return json.loads(next(ln for ln in proc.stdout.splitlines() if ln.startswith("RSS "))[4:])
 
 
+@pytest.mark.nightly_heavy
 def test_pages_freed_before_flextool_is_imported_are_returned():
     # ~0.7 GB of frames is freed while a decay config that keeps freed pages resident is active (muzzy -1, the
     # value polars 1.x writes; polars 2.x writes muzzy 1000, which returns them by itself within ~2 s).  The

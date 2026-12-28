@@ -36,9 +36,11 @@ stochastic_index_names:
   - "time"
   - "is_realized"
 
-# Entity classes that define time structure.  Their Map parameters use timestep
-# names as indexes but should NOT be filtered out by the time-indexed check.
+# Entity classes without a time-series sheet.  Their Map parameters use timestep names as indexes (timeline,
+# timeset), or an index that a database may name "time" by mistake (solve): the time-indexed check, which sends a
+# value to the time-series sheet instead, does NOT apply to them.
 time_structure_classes:
+  - solve
   - timeline
   - timeset
 
@@ -148,11 +150,12 @@ rename_sheets:
   constraint: "constraint_sense"
   commodity_price_ladder_annual: "price_ladder_annual"
   commodity_price_ladder_cumulative: "price_ladder_cumulative"
-  # The flow-group fee ladders: <class>_<parameter> is over 31 characters.
+  # These fee ladders: <class>_<parameter> is over 31 characters.
   flowGroup_fee_above_max_cumulative_flow: "fg_fee_above_max_cumul"
   flowGroup_fee_below_min_cumulative_flow: "fg_fee_below_min_cumul"
   flowGroup_fee_above_max_instant_flow: "fg_fee_above_max_inst"
   flowGroup_fee_below_min_instant_flow: "fg_fee_below_min_inst"
+  group_fee_above_co2_max_cumulative: "group_fee_above_co2_max_cumul"
 
 # Sheet ordering
 sheet_order:
@@ -253,8 +256,8 @@ sheet_order:
   - fg_fee_below_min_cumul
   - fg_fee_above_max_inst
   - fg_fee_below_min_inst
-  - group_fee_above_co2_max_period
-  - group_fee_above_co2_max_total
+  - group_fee_above_co2_max_annual
+  - group_fee_above_co2_max_cumul
 
 # Navigate sheet: groups of related sheets, each row lists sheet names
 # placed across columns A (Constants), B (Periodic), C (Timeseries), D (Stochastic).
@@ -308,8 +311,8 @@ navigate_groups:
     color: "BDD7EE"
     rows:
       - [group_c, group_p]
-      - [group_fee_above_co2_max_period]
-      - [group_fee_above_co2_max_total]
+      - [group_fee_above_co2_max_annual]
+      - [group_fee_above_co2_max_cumul]
       - [fg_fee_above_max_cumul]
       - [fg_fee_below_min_cumul]
       - [fg_fee_above_max_inst]

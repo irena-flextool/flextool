@@ -8,8 +8,8 @@ Fixture: an in-memory storage-bearing variant of
 ``reservoir`` (fed by inflow, drained by a free ``hydro`` unit into
 ``city``) is added to the stochastic group via ``group__node``.  The
 variant is derived in-memory so the committed hand-calc fixture stays
-the single source of truth (mirrors the ``lh2_master_build_db_url``
-pattern); no hand calculation is needed — this is a structural
+the single source of truth (as the ``lh2_master_build``
+database of ``tests/conftest.py``); no hand calculation is needed — this is a structural
 constraint-domain test.
 
 Forecast-to-forecast ground: the base ``stoch_two_period`` fixture has a
@@ -61,15 +61,8 @@ from tests.engine.emission._helpers import (  # noqa: E402
     assert_cstr_row_count,
     build,
 )
-from tests.db_utils import storage_rows  # noqa: E402
+from tests.db_utils import b64, new_db, storage_rows  # noqa: E402
 from tests.engine._unit_db import is_realization  # noqa: E402
-
-
-def _val(v: "str | float") -> list:
-    return [
-        base64.b64encode(json.dumps(v).encode()).decode("ascii"),
-        "float" if isinstance(v, float) else "str",
-    ]
 
 
 def _nested(pairs):
@@ -81,9 +74,6 @@ def _nested(pairs):
 def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     """Build + cascade-run the storage-bearing variant's ``stoch``
     scenario; returns the finished run (:class:`tests._support.load.ScenarioRun`)."""
-    from db_utils import json_to_db
-
-    from flextool.update_flextool.db_migration import migrate_database
 
     from tests._support.load import run_scenario
 
@@ -95,7 +85,7 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
         "reservoir", unit_size_energy=5000.0, number_of_existing_storages=1.0,
         storage_start_end_method="fix_start", storage_state_start=0.5,
         storage_solve_horizon_method="use_reference_value",
-        storage_state_reference_value=0.5, pack=_val, alternative="base",
+        storage_state_reference_value=0.5, pack=b64, alternative="base",
         described=True)
     spec["entities"] += [
         ["node", "reservoir", None],
@@ -112,9 +102,9 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     ]
     spec["parameter_values"] += [
         *s_vals,
-        ["node", "reservoir", "inflow", _val(50.0), "base"],
-        ["unit", "hydro", "existing", _val(100.0), "base"],
-        ["unit", "hydro", "efficiency", _val(1.0), "base"],
+        ["node", "reservoir", "inflow", b64(50.0), "base"],
+        ["unit", "hydro", "existing", b64(100.0), "base"],
+        ["unit", "hydro", "efficiency", b64(1.0), "base"],
     ]
 
     # Forecast-to-forecast: add a SECOND forecast ``high`` (realized: no)
@@ -135,11 +125,7 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     replaced = False
     for row in spec["parameter_values"]:
         if (row[0] == "solve" and row[2] == "stochastic_branches"):
-            row[3] = [
-                base64.b64encode(json.dumps(branches_2fc).encode())
-                .decode("ascii"),
-                "map",
-            ]
+            row[3] = b64(branches_2fc, "map")
             replaced = True
     assert replaced, "stoch_two_period.json has no stochastic_branches row"
 
@@ -151,14 +137,10 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     wind = json.loads(base64.b64decode(wprof[3][0]))
     (high,) = [series for branch, series in wind["data"] if branch == "high"]
     wind["data"].append(["rlz", high])
-    wprof[3] = [base64.b64encode(json.dumps(wind).encode()).decode("ascii"), "map"]
+    wprof[3] = b64(wind, "map")
 
     root = tmp_path_factory.mktemp("_root_na_storage_continuation")
-    json_path = root / "stoch_two_period_storage.json"
-    json_path.write_text(json.dumps(spec))
-    db_path = root / "stoch_two_period_storage.sqlite"
-    url = json_to_db(json_path, db_path)
-    migrate_database(url)
+    url = new_db(root / "stoch_two_period_storage.sqlite", spec)
 
     return run_scenario(
         url, "stoch", root / "work_stoch",
@@ -166,7 +148,6 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     )
 
 
-@pytest.mark.emission
 def test_na_storage_use_composes_with_continuation_cohorts(
     storage_variant_run,
 ) -> None:

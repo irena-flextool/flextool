@@ -177,9 +177,21 @@ class RenderMixin:
             self, project_file, on_apply=self._apply_color_settings,
         )
 
-    def _reapply_template_to_plan(
-        self, plan, df, config, plot_name, break_times, result_key=None, unit_ctx=None,
-    ):
+    def _compute_scenario_live_plan(self, scenario, config, plot_name, break_times, result_key, config_name=None):
+        """The plan of *scenario*'s result *result_key* computed in memory (no disk plan, or a recompute for the edited
+        ``plot_settings.yaml``), with the scenario's units and the years its periods represent."""
+        from flextool.plot_outputs.dimension_rules import uses_year_weights
+        from flextool.plot_outputs.plan import compute_live_plan
+
+        return compute_live_plan(
+            self._load_table(scenario, result_key), config, plot_name, break_times,
+            period_weights=self._load_period_weights([scenario]) if uses_year_weights(config) else None,
+            color_path=resolve_plot_settings_path(self._project_path),
+            result_key=result_key, config_name=config_name,
+            unit_ctx=_scenario_unit_context(self, scenario),
+        )
+
+    def _reapply_template_to_plan(self, plan, scenario, config, plot_name, break_times, result_key, config_name=None):
         """Re-apply the current ``plot_settings.yaml`` to a loaded disk plan.
 
         Disk plot-plans are baked at solve time, so their colors/order
@@ -189,16 +201,18 @@ class RenderMixin:
         each scenario loads its own stale disk plan.
 
         When the plan carries color hints, rebuild its color map + order in
-        place (cheap — no parquet reload).  Legacy hintless plans whose
-        config nonetheless asks for template coloring are recomputed from
-        scratch so the edit is honored.  Plans that don't colour by template
-        are returned untouched.
+        place (cheap — no parquet reload).  A plan without them whose
+        config asks for template coloring (its legends are not shared, or the
+        plot configuration was edited after the run) is recomputed from
+        scratch so the edit is honored, and so is a plan whose entities the
+        settings now list in another order (the order decides its subplots).
+        Other plans that don't colour by template are returned untouched.
         """
-        from flextool.plot_outputs.plan import (
-            compute_live_plan,
-            rebuild_plan_color_map,
-        )
+        from flextool.plot_outputs.plan import plan_order_is_current, rebuild_plan_color_map
+
         color_path = resolve_plot_settings_path(self._project_path)
+        if not plan_order_is_current(plan, color_path):
+            return self._compute_scenario_live_plan(scenario, config, plot_name, break_times, result_key, config_name)
         if plan.shared_color_map and (
             plan.color_category is not None
             or plan.color_entity_class is not None
@@ -213,10 +227,8 @@ class RenderMixin:
                 )
         if config.color_category is not None or config.color_entity_class is not None:
             try:
-                return compute_live_plan(
-                    df, config, plot_name, break_times, color_path=color_path,
-                    result_key=result_key, unit_ctx=unit_ctx,
-                )
+                return self._compute_scenario_live_plan(
+                    scenario, config, plot_name, break_times, result_key, config_name)
             except Exception:  # noqa: BLE001
                 logger.warning(
                     "Recompute of disk plan failed; using disk plan as-is",
@@ -227,8 +239,7 @@ class RenderMixin:
     def _apply_color_settings(self) -> None:
         """Re-render the displayed plot from the edited ``plot_settings.yaml``.
 
-        The already-loaded parquet/dataframe is reused (no reload): the
-        color-template cache is cleared so the edited file is re-read, then
+        The color-template cache is cleared so the edited file is re-read, then
         the live plan's color map is rebuilt in place when it carries color
         hints, else the plan is recomputed from scratch.  Invoked on every
         picker Apply / Save / Cancel.
@@ -239,7 +250,7 @@ class RenderMixin:
             _clear_cache,
             resolve_plot_settings_path,
         )
-        from flextool.plot_outputs.plan import rebuild_plan_color_map
+        from flextool.plot_outputs.plan import plan_order_is_current, rebuild_plan_color_map
         _clear_cache()
 
         # Dispatch plots don't use ``_live_plan``: they freeze their column
@@ -257,17 +268,16 @@ class RenderMixin:
         # it carries color hints (``color_category`` / ``color_entity_class``),
         # rebuild ONLY its shared_color_map (new colors + new file order)
         # from the edited template via those hints — no parquet reload, no
-        # dimension-rule / layout / processed_df recompute.  Prefetched
+        # dimension-rule / layout / data recompute.  Prefetched
         # figures hold the OLD colors so they must be dropped (but the live
         # plan is preserved).
         #
-        # A plan WITHOUT color hints cannot be recolored in place: that path
-        # is hit by a legacy DISK plan written before plans carried the hints
-        # (they deserialize as ``None``), whose baked color map AND an
-        # in-place rebuild both silently ignore the edited ``entities`` /
-        # ``categories`` template and revert to palette colors.  For those —
-        # and when nothing is rendered yet — force a from-scratch recompute
-        # against the freshly read template (bypassing the stale disk plan).
+        # A plan WITHOUT color hints cannot be recolored in place (its colors
+        # do not come from the template).  For those — and when nothing is
+        # rendered yet — force a from-scratch recompute against the freshly
+        # read template and plot configuration, bypassing the disk plan.
+        # So does a plan whose entities the edit lists in another order: the
+        # order decides its subplots and the lines of a split subplot.
         plan = self._live_plan
         can_rebuild_in_place = (
             plan is not None
@@ -276,6 +286,7 @@ class RenderMixin:
                 plan.color_category is not None
                 or plan.color_entity_class is not None
             )
+            and plan_order_is_current(plan, resolve_plot_settings_path(self._project_path))
         )
         if can_rebuild_in_place:
             try:
@@ -294,7 +305,7 @@ class RenderMixin:
                 return
             self._trigger_replot()
         else:
-            # No usable hints (legacy disk plan / no live plan) → recompute
+            # No usable hints, or no live plan → recompute
             # from scratch so the edited template is actually honored.
             self._force_plan_recompute = True
             self._clear_live_plan()
@@ -371,15 +382,14 @@ class RenderMixin:
         self._live_plan_key = ("", "", "")
 
     def _display_from_parquet(self, scenario: str, entry: PlotEntry, variant: PlotVariant) -> None:
-        """Load parquet, build PlotConfig, render Figure, display it.
+        """Build PlotConfig, render Figure, display it.
 
         The figure is built from a PlotPlan: the live plan, else the saved plan, else one computed from the parquet
         (:func:`compute_live_plan`), on a background thread, displayed on completion.  A plan that cannot be built
         shows the error (with the traceback in the log); a plan without data shows "No plottable data".
         """
-        # 1. Load parquet (cached) and config (cached) — synchronous, fast
-        df = self._load_parquet(scenario, variant.result_key)
-        if df is None:
+        # 1. Config (cached) — synchronous, fast.  The result table is read only when its plan has to be computed.
+        if not self._result_path(scenario, variant.result_key).is_file():
             self._plot_canvas.show_message(f"No data: {variant.result_key}.parquet")
             return
 
@@ -395,9 +405,7 @@ class RenderMixin:
         #     The plan caches dimension rules, layout, and colors; only the
         #     time slice and matplotlib rendering run on each slider change.
         try:
-            from flextool.plot_outputs.plan import (
-                load_plot_plan, compute_live_plan,
-            )
+            from flextool.plot_outputs.plan import load_plot_plan
             plan_key = (scenario, variant.result_key, variant.sub_config)
             # A pending color edit may demand a from-scratch recompute that
             # bypasses any cached/disk plan (see _force_plan_recompute).
@@ -411,11 +419,9 @@ class RenderMixin:
                 plan = self._live_plan
             else:
                 # Try the pre-computed DISK plan first (instant), then
-                # compute on-the-fly.  On a forced recompute we skip the
-                # disk plan entirely: a legacy disk plan carries no color
-                # hints, so its baked colors AND an in-place rebuild both
-                # ignore the freshly edited template — only a recompute
-                # against the new template honors the edit.
+                # compute on-the-fly: there is no disk plan, or another
+                # version of FlexTool saved it.  A forced recompute skips the
+                # disk plan, whose colors or order the edit has outdated.
                 plan = None
                 if not force_recompute:
                     plan_dir = (
@@ -432,17 +438,12 @@ class RenderMixin:
                         # viewing one scenario shows on every scenario (and
                         # when navigating back), not just the edited one.
                         plan = self._reapply_template_to_plan(
-                            plan, df, config, plot_name, break_times,
-                            result_key=variant.result_key,
-                            unit_ctx=_scenario_unit_context(self, scenario),
-                        )
+                            plan, scenario, config, plot_name, break_times, variant.result_key,
+                            variant.sub_config)
                 if plan is None:
-                    plan = compute_live_plan(
-                        df, config, plot_name, break_times,
-                        color_path=resolve_plot_settings_path(self._project_path),
-                        result_key=variant.result_key,
-                        unit_ctx=_scenario_unit_context(self, scenario),
-                    )
+                    plan = self._compute_scenario_live_plan(
+                        scenario, config, plot_name, break_times, variant.result_key,
+                            variant.sub_config)
                 self._live_plan = plan
                 self._live_plan_key = plan_key
 
@@ -454,9 +455,8 @@ class RenderMixin:
                 self._apply_axis_manifest(
                     plan, variant.result_key, variant.sub_config,
                 )
-                # Use the plan's processed_df length for the slider range
-                # (aggregated/weekly plots have a shorter processed_df)
-                self._update_time_range(len(plan.processed_df))
+                # The slider range is the plan's own rows (aggregated / weekly plots have fewer)
+                self._update_time_range(plan.n_rows)
                 start = self._start_var.get()
                 duration = self._duration_var.get()
                 plot_rows = (start, start + duration)

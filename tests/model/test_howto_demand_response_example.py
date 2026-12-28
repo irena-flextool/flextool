@@ -61,11 +61,6 @@ PLUGGED = [i for d in (0, 1) for i in hours(d, 0, 6) + hours(d, 18, 23)]
 _STEPS: dict[str, object] = {}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 @pytest.fixture(scope="module")
 def db_url(tmp_path_factory) -> str:
     sqlite = tmp_path_factory.mktemp("howto_demand_response") / "demand_response.sqlite"

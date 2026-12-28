@@ -17,388 +17,207 @@ or, next to other ``min_load_efficiency`` units, lost its slope row and used no 
 with ``min_load > 0`` and no ``efficiency_at_min_load`` used no fuel on single / stochastic solves and a wrong
 curve in rolls.
 
-Vehicles (databases built from JSON, never a checked-in ``.sqlite``):
-- ``single``: ``tests/fixtures/tests.json`` init / west / coal, unit ``coal_plant`` (efficiency 0.4).
-- ``roll``: ``stochastics.json`` ``1_week_rolling_wind`` made deterministic (7 rolls), unit ``gas_plant``
-  (efficiency 0.9; second unit ``coal_plant``, efficiency 0.9).
-- ``stoch``: ``stochastics.json`` ``2_day_stochastic_dispatch``, same units.
+Two models hold the cases, each a unit of 100 MW with an efficiency of its own beside the fixture's units:
+:data:`WITHOUT` gives no unit a ``min_load``, :data:`WITH` gives it to some.  Each is solved as
+
+- ``single``: ``tests/fixtures/tests.json`` init / west / coal, ``y2020_2day_dispatch`` (48 h);
+- ``roll``: the same in two rolls of 24 h (a roll reads its parameters on a path of its own);
+- ``stoch``: ``stochastics.json`` ``2_day_stochastic_dispatch`` (branch periods).
 """
 from __future__ import annotations
 
-import json
-import logging
-from pathlib import Path
-
-import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import b64, build, last_stochastic, make_db, utf8
-from flextool.update_flextool.db_handle import open_database_mapping
+from tests.db_utils import FIXTURES, b64_map, scenario_chain
+from tests.engine._lp_rows import assert_same_lp, lp_by_name
+from tests.engine._unit_db import PLANT_CHAIN, RunCache, b64, make_db, run, unitsize, utf8
 
-REPO = Path(__file__).resolve().parents[2]
-FIXTURES = REPO / "tests" / "fixtures"
-TESTS_JSON = FIXTURES / "tests.json"
-STOCHASTICS_JSON = FIXTURES / "stochastics.json"
+pytestmark = pytest.mark.solver
 
-UNIT = {"single": "coal_plant", "roll": "gas_plant", "stoch": "gas_plant"}
-EFF = {"single": 0.4, "roll": 0.9, "stoch": 0.9}
-OTHER = "coal_plant"          # second unit of the stochastics vehicles
-VEHICLES = ("single", "roll", "stoch")
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def s(v: str) -> list:
-    return b64(v, "str")
-
-
-def tmap(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[k, v] for k, v in values.items()]}, "map")
+_RUNS = RunCache()
+SOLVE = "y2020_2day_dispatch"
+_STOCHASTICS = FIXTURES / "stochastics.json"
+_ROLLS = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
+          ["solve", SOLVE, "rolling_solve_jump", b64(24.0)]]
+#: vehicle -> (options of the run, the node that the units feed, the efficiency of its ``coal_plant``, values of the
+#: solve, number of solves).  Every unit burns from ``coal_market``.
+VEHICLES = {
+    "single": (dict(base_chain=PLANT_CHAIN), "west", 0.4, [], 1),
+    "roll": (dict(base_chain=PLANT_CHAIN), "west", 0.4, _ROLLS, 2),
+    "stoch": (dict(base_chain=scenario_chain(_STOCHASTICS, "2_day_stochastic_dispatch"), fixture_json=_STOCHASTICS),
+              "demand_node", 0.9, [], 1),
+}
+SIZE = 100.0
+LINEAR = {"startup_method": "linear"}
+CURVE = {**LINEAR, "conversion_method": "min_load_efficiency"}
+T48 = tuple(f"t{i:04d}" for i in range(1, 49))
+FIRST = T48[:12]
 
 
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
+def _rows(sink: str, units: dict[str, dict]) -> tuple[list, list]:
+    """``(entities, values)`` of *units* ``{name: {parameter: value}}``: 100 MW each, coal_market -> *sink*."""
+    entities = [row for u in units for row in (["unit", u, None], ["unit__inputNode", [u, "coal_market"], None],
+                                               ["unit__outputNode", [u, sink], None])]
+    return entities, [["unit", u, name, value if isinstance(value, list) else b64(value)]
+                      for u, params in units.items() for name, value in {"existing": SIZE, **params}.items()]
 
 
-def _fixture(tmp_path_factory, veh: str, *, strip_efficiency: str | None) -> tuple[Path, list[str]]:
-    """``(fixture json, base chain)``; ``strip_efficiency``: drop that unit's ``efficiency`` values."""
-    if veh == "single":
-        src, chain = TESTS_JSON, ["init", "west", "coal"]
-    else:
-        src = STOCHASTICS_JSON
-        chain = _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch" if veh == "stoch" else "1_week_rolling_wind")
-    if veh != "roll" and strip_efficiency is None:
-        return src, chain
-    data = json.loads(src.read_text())
-    if veh == "roll":
-        data["parameter_values"] = [
-            pv for pv in data["parameter_values"]
-            if pv[2] not in ("stochastic_branches", "include_stochastics")
-            and not (pv[0] == "profile" and pv[1] == "wind" and pv[4] in ("1week_rolling", "2day"))]
-        data["entities"] += [["connection", "link", None],
-                             ["connection__node__node", ["link", "gas_market", "coal_market"], None]]
-        data["entity_alternatives"].append(["connection", ["link"], "init", True])
-    if strip_efficiency is not None:
-        data["parameter_values"] = [pv for pv in data["parameter_values"]
-                                    if not (pv[0] == "unit" and pv[1] == strip_efficiency and pv[2] == "efficiency")]
-    out = tmp_path_factory.mktemp("c11c_json") / src.name
-    out.write_text(json.dumps(data))
-    return out, chain
+def _run(tmp_path_factory, veh: str, units: dict[str, dict]) -> dict:
+    options, sink, _eta, solve, n_solves = VEHICLES[veh]
+    entities, values = _rows(sink, units)
+    steps, _folder, _scenario = _RUNS.get(tmp_path_factory, alt=f"min_load_{veh}", values=[*solve, *values],
+                                          entities=entities, **options)
+    assert len(steps) == n_solves, list(steps)
+    return steps
 
 
-_RUNS: dict = {}
-
-
-def _run(tmp_path_factory, veh: str, values: list, *, strip_efficiency: str | None = None) -> dict:
-    from flextool.engine import run_chain_from_db
-
-    key = json.dumps([veh, values, strip_efficiency])
-    if key not in _RUNS:
-        fj, chain = _fixture(tmp_path_factory, veh, strip_efficiency=strip_efficiency)
-        alt = f"c11c_{len(_RUNS)}"
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, fixture_json=fj)
-        steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
-        assert steps, "run_chain_from_db produced no orchestration steps"
-        for step in steps.values():
-            assert step.solution is not None, "solve produced no solution"
-        _RUNS[key] = steps
-    return _RUNS[key]
-
-
-def _families(step) -> dict[str, int]:
-    """Row count of every constraint family of the solve's LP."""
-    pb = build(step.flex_data)
-    out: dict[str, int] = {}
-    for name, _proto, over in pb._cstrs:
-        out[name] = out.get(name, 0) + len(over)
+def _fuel_in_the_lp(step, veh: str, units) -> dict[str, dict[str, tuple[float, float]]]:
+    """unit -> time step -> its fuel ``(per MWh of output, per hour and MW online)`` as the objective charges it: the
+    costs of its flow and online variables over the fuel's price in that step, which the constant-efficiency
+    ``coal_plant`` pays too (cost = price · size / efficiency)."""
+    _options, sink, eta, _solve, _n = VEHICLES[veh]
+    cols = lp_by_name(step.flex_data)[1]
+    out: dict = {}
+    for d, t in utf8(step.flex_data.dt).select("d", "t").iter_rows():
+        price = cols[f"v_flow[coal_plant,coal_market,{sink},{d},{t}]"][2] * eta / unitsize(step, "coal_plant")
+        assert price > 0.0
+        for u in units:
+            (online,) = [cols[c][2] for c in (f"v_online_{kind}[{u},{d},{t}]" for kind in ("linear", "integer"))
+                         if c in cols]
+            pair = cols[f"v_flow[{u},coal_market,{sink},{d},{t}]"][2] / SIZE / price, online / SIZE / price
+            assert out.setdefault(u, {}).setdefault(t, pair) == pytest.approx(pair, rel=1e-12), (u, d, t)
     return out
 
 
-def _assert_same_model(a: dict, b: dict) -> None:
-    """Same solves, objectives (rel 1e-9) and constraint families with the same row counts."""
-    assert list(a) == list(b)
-    for name in a:
-        assert float(a[name].solution.obj) == pytest.approx(float(b[name].solution.obj), rel=1e-9), name
-        assert _families(a[name]) == _families(b[name]), name
-
-
-def _unit_rows(param, unit: str) -> pl.DataFrame:
-    assert param is not None
-    return utf8(param.frame).filter(pl.col("p") == unit)
-
-
-def _floor_rows(step, unit: str) -> int:
-    pb = build(step.flex_data)
-    n = 0
-    for name in ("minFlow_minload_linear", "minFlow_minload_integer"):
-        for r in pb.cstrs_named(name):
-            if r.name == name:
-                n += utf8(r.over).filter(pl.col("p") == unit).height
-    return n
-
-
-def _assert_floor_holds(step, unit: str, min_load: float) -> None:
-    """The unit runs at or above min_load · online in every step (and is online somewhere)."""
-    flow = (utf8(step.solution.value("v_flow")).filter(pl.col("p") == unit)
-            .group_by("d", "t").agg(pl.col("value").sum().alias("flow")))
-    on = utf8(step.solution.value("v_online_linear")).filter(pl.col("p") == unit).rename({"value": "online"})
-    j = on.join(flow, on=["d", "t"], how="left").with_columns(pl.col("flow").fill_null(0.0))
-    assert j.height > 0 and j["online"].max() > 1e-6, "unit never online: the floor is not exercised"
-    assert (j["flow"] - min_load * j["online"]).min() >= -1e-6
-
-
-def _online(veh: str, method: str = "linear") -> list:
-    u = UNIT[veh]
-    vals = [["unit", u, "startup_method", s("integer" if method == "integer" else "linear")]]
-    if method == "min_uptime":
-        vals += [["unit", u, "minimum_time_method", s("min_uptime")], ["unit", u, "min_uptime", scalar(3.0)]]
-    return vals
-
-
-def _mle(unit: str, *, eta_min: float | None = None, min_load: float | None = None) -> list:
-    vals = [["unit", unit, "conversion_method", s("min_load_efficiency")]]
-    if eta_min is not None:
-        vals.append(["unit", unit, "efficiency_at_min_load", scalar(eta_min)])
-    if min_load is not None:
-        vals.append(["unit", unit, "min_load", scalar(min_load)])
-    return vals
+def _floors(step) -> dict[str, set[float]]:
+    """unit -> the minimum loads that its floor rows ``flow ≥ min_load · online`` hold (every step has a row)."""
+    out: dict = {}
+    for name, (lower, upper, terms) in lp_by_name(step.flex_data)[0].items():
+        if name.startswith("minFlow_"):
+            u, d, t = name[name.index("[") + 1:-1].split(",")
+            (flow,) = [v for c, v in terms.items() if c.startswith(f"v_flow[{u},")]
+            assert (lower, upper, flow, len(terms)) == (0.0, float("inf"), 1.0, 2), (name, terms)
+            out.setdefault(u, {})[(d, t)] = -terms[f"v_online_linear[{u},{d},{t}]"]
+    assert all(len(rows) == step.flex_data.dt.height for rows in out.values())
+    return {u: set(rows.values()) for u, rows in out.items()}
 
 
 # ---------------------------------------------------------------------------
-# Online units without min_load
+# No min_load anywhere
+
+#: Fuel per MWh 1 / efficiency, none for being online, no floor.  ``low``'s efficiency at a minimum load of 0 has no
+#: effect.
+WITHOUT = {
+    "linear": {**LINEAR, "efficiency": 0.41},
+    "integer": {"startup_method": "integer", "efficiency": 0.42},
+    "timed": {**LINEAR, "efficiency": 0.43, "minimum_time_method": "min_uptime", "min_uptime": 3.0},
+    "curve": {**CURVE, "efficiency": 0.44},
+    "low": {**CURVE, "efficiency": 0.45, "efficiency_at_min_load": 0.3},
+}
 
 
-@pytest.mark.parametrize("method", ["linear", "integer", "min_uptime"])
-@pytest.mark.parametrize("veh", VEHICLES)
-def test_online_without_min_load(tmp_path_factory, veh, method) -> None:
-    """An online unit with no ``min_load`` anywhere builds and solves like the same model with ``min_load 0``.
-    Before: ``feature 'online' … not populated (None): ['p_min_load']``."""
-    steps = _run(tmp_path_factory, veh, _online(veh, method))
-    ref = _run(tmp_path_factory, veh, _online(veh, method) + [["unit", UNIT[veh], "min_load", scalar(0.0)]])
-    _assert_same_model(steps, ref)
-    st = list(steps.values())[-1]
-    assert st.flex_data.p_min_load is None
-    assert st.flex_data.process_minload is None
+@pytest.mark.parametrize("veh", list(VEHICLES))
+def test_online_units_without_min_load(tmp_path_factory, veh) -> None:
+    """The model builds, solves and is the one with ``min_load`` 0 given to every unit.  Before: ``feature 'online' …
+    not populated (None): ['p_min_load']``, and for the two curves a crash on ``p_slope``."""
+    steps = _run(tmp_path_factory, veh, WITHOUT)
+    given = _run(tmp_path_factory, veh, {u: {**params, "min_load": 0.0} for u, params in WITHOUT.items()})
+    for name, step in steps.items():
+        assert step.flex_data.p_min_load is None and given[name].flex_data.p_min_load is not None
+        for fd in (step.flex_data, given[name].flex_data):
+            assert fd.process_minload is None
+        assert _floors(step) == {}
+        for u, per_step in _fuel_in_the_lp(step, veh, WITHOUT).items():
+            expected = pytest.approx((1.0 / WITHOUT[u]["efficiency"], 0.0), rel=1e-9)
+            assert all(pair == expected for pair in per_step.values()), (name, u)
+        assert_same_lp(step, given[name])
 
 
-# ---------------------------------------------------------------------------
-# min_load_efficiency without min_load / efficiency
-
-
-@pytest.mark.parametrize("eta_min", [None, 0.3], ids=["no_eta_min", "eta_min"])
-@pytest.mark.parametrize("veh", VEHICLES)
-def test_min_load_efficiency_without_min_load(tmp_path_factory, veh, eta_min) -> None:
-    """A min_load_efficiency online unit without ``min_load`` equals the same unit with ``min_load 0``: slope
-    1/efficiency, section 0.  Before: crash on ``p_min_load`` / ``p_slope``."""
-    u = UNIT[veh]
-    steps = _run(tmp_path_factory, veh, _online(veh) + _mle(u, eta_min=eta_min))
-    ref = _run(tmp_path_factory, veh, _online(veh) + _mle(u, eta_min=eta_min, min_load=0.0))
-    _assert_same_model(steps, ref)
-    st = list(steps.values())[-1]
-    slope = _unit_rows(st.flex_data.p_slope, u)
-    assert slope.height == st.flex_data.dt.height
-    assert slope["value"].to_list() == pytest.approx([1.0 / EFF[veh]] * slope.height, rel=1e-6)
-    section = _unit_rows(st.flex_data.p_section, u)
-    assert section.height == st.flex_data.dt.height
-    assert section["value"].abs().max() < 1e-12
-
-
-@pytest.mark.parametrize("veh", ["roll", "stoch"])
-def test_min_load_efficiency_unit_next_to_one_with_min_load(tmp_path_factory, veh) -> None:
-    """Both units min_load_efficiency (efficiency_at_min_load 0.3); coal has min_load 0.4, gas none: gas has its
-    slope and section rows and the model equals gas with ``min_load 0``.  Before (stoch): gas had no slope row and
-    used no fuel (127 824 057.32 vs 144 593 994.67); (roll) no gas section row."""
-    common = (_online(veh) + [["unit", OTHER, "startup_method", s("linear")]]
-              + _mle(OTHER, eta_min=0.3, min_load=0.4))
-    steps = _run(tmp_path_factory, veh, common + _mle(UNIT[veh], eta_min=0.3))
-    ref = _run(tmp_path_factory, veh, common + _mle(UNIT[veh], eta_min=0.3, min_load=0.0))
-    _assert_same_model(steps, ref)
-    for st in steps.values():
-        fd = st.flex_data
-        assert _unit_rows(fd.p_slope, UNIT[veh]).height == fd.dt.height
-        assert _unit_rows(fd.p_section, UNIT[veh]).height == fd.dt.height
-        assert sorted(utf8(fd.process_minload)["p"].to_list()) == [OTHER]
-
-
-@pytest.mark.parametrize("veh", ["roll", "stoch"])
-def test_min_load_efficiency_default_efficiency(tmp_path_factory, veh) -> None:
-    """A min_load_efficiency unit without ``efficiency`` (schema default 1), ``min_load 0.3`` and
-    ``efficiency_at_min_load 0.8`` equals ``efficiency 1`` given explicitly (stoch 69 357 129.64; roll 0
-    18 996 631.46, slope 0.892857, section 0.107143).  Before (stoch): crash on ``p_section``."""
-    u = UNIT[veh]
-    base = _online(veh) + _mle(u, eta_min=0.8, min_load=0.3)
-    steps = _run(tmp_path_factory, veh, base, strip_efficiency=u)
-    ref = _run(tmp_path_factory, veh, base + [["unit", u, "efficiency", scalar(1.0)]], strip_efficiency=u)
-    _assert_same_model(steps, ref)
-    st = list(steps.values())[0]
-    assert _unit_rows(st.flex_data.p_slope, u)["value"].to_list() == pytest.approx(
-        [(1.0 - 0.3 / 0.8) / 0.7] * st.flex_data.dt.height, rel=1e-6)
-    assert _unit_rows(st.flex_data.p_section, u)["value"].to_list() == pytest.approx(
-        [0.107143] * st.flex_data.dt.height, abs=1e-6)
-
-
-def test_no_floor_for_min_load_efficiency_unit_without_min_load(tmp_path_factory) -> None:
-    """gas min_load_efficiency without ``min_load`` next to coal online with ``min_load 0``: no floor rows.
-    Before: 240 ``minFlow_minload_linear`` rows for gas (the emit's min_load_efficiency seed)."""
-    steps = _run(tmp_path_factory, "stoch", _online("stoch") + _mle("gas_plant", eta_min=0.3)
-                 + [["unit", OTHER, "startup_method", s("linear")], ["unit", OTHER, "min_load", scalar(0.0)]])
-    st = list(steps.values())[-1]
-    assert st.flex_data.process_minload is None
-    assert _floor_rows(st, "gas_plant") == 0
-    assert _floor_rows(st, OTHER) == 0
+def test_a_model_of_one_online_unit_needs_no_min_load(tmp_path_factory) -> None:
+    """The same without any ``min_load_efficiency`` unit, whose curve reads the minimum loads as well."""
+    (step,) = _run(tmp_path_factory, "single", {"linear": WITHOUT["linear"]}).values()
+    assert (step.flex_data.p_min_load, step.flex_data.p_section, _floors(step)) == (None, None, {})
 
 
 # ---------------------------------------------------------------------------
-# min_load > 0 without efficiency_at_min_load: efficiency at minimum load too (a flat curve)
+# Some units with min_load
+
+def _over_time(value: float, steps: tuple[str, ...] = T48) -> list:
+    """A time map; every ``efficiency_at_min_load`` of :data:`WITH` is one, so the parameter has that shape alone (a
+    constant alone: ``low`` of :data:`WITHOUT`)."""
+    return b64_map(dict.fromkeys(steps, value), "time")
 
 
-@pytest.mark.parametrize("veh", VEHICLES)
-def test_min_load_efficiency_without_efficiency_at_min_load_is_flat(tmp_path_factory, veh) -> None:
-    """``min_load 0.3`` and no ``efficiency_at_min_load``: the unit uses its efficiency at minimum load too, so
-    the model equals ``efficiency_at_min_load = efficiency`` given explicitly, the slope is 1/efficiency and the
-    minimum load still applies.  A warning names the unit.  Before: no fuel use (single, stoch) or a curve with
-    efficiency_at_min_load 0 (roll)."""
-    u = UNIT[veh]
+#: Hand values ``(slope, section)``, with s = min_load · (1/eta_min − 1/eta) / (1 − min_load) and slope 1/eta − s:
+#: full     0.4 · (10/3 − 2) / 0.6 = 8/9;  2 − 8/9 = 10/9
+#: none     no min_load: 1/0.45 and 0
+#: default  no efficiency (1): 0.3 · (1/0.8 − 1) / 0.7 = 3/28;  25/28
+#: flat     no efficiency_at_min_load: 1/0.9 and 0, to the bit
+#: partly   efficiency_at_min_load 0.35 on t0001-t0012 only: 0.2 · (20/7 − 5/2) / 0.8 = 5/56;  5/2 − 5/56 = 135/56;
+#:          then its efficiency, a flat curve: 5/2 and 0
+#: zero     constant efficiency, min_load 0: 1/0.46 and 0
+WITH = {
+    "full": {**CURVE, "efficiency": 0.5, "efficiency_at_min_load": _over_time(0.3), "min_load": 0.4},
+    "none": {**CURVE, "efficiency": 0.45, "efficiency_at_min_load": _over_time(0.3)},
+    "default": {**CURVE, "efficiency_at_min_load": _over_time(0.8), "min_load": 0.3},
+    "flat": {**CURVE, "efficiency": 0.9, "min_load": 0.3},
+    "partly": {**CURVE, "efficiency": 0.4, "min_load": 0.2, "efficiency_at_min_load": _over_time(0.35, FIRST)},
+    "zero": {**LINEAR, "efficiency": 0.46, "min_load": 0.0},
+}
+FUEL = {"full": (10 / 9, 8 / 9), "none": (1 / 0.45, 0.0), "default": (25 / 28, 3 / 28), "flat": (1 / 0.9, 0.0),
+        "zero": (1 / 0.46, 0.0)}
+
+
+@pytest.mark.parametrize("veh", list(VEHICLES))
+def test_curves_and_floors_next_to_units_with_min_load(tmp_path_factory, veh) -> None:
+    """Before (stoch): ``none`` had no slope row and used no fuel, ``default`` crashed on ``p_section``, ``flat`` used no
+    fuel; (roll) ``none`` had no section row and ``flat`` the curve of an ``efficiency_at_min_load`` of 0; ``none``
+    had a floor row in each step.  A flat curve is a natural default: no warning."""
     with capture_coded() as got:
-        steps = _run(tmp_path_factory, veh, _online(veh) + _mle(u, min_load=0.3))
-    ref = _run(tmp_path_factory, veh, _online(veh) + _mle(u, min_load=0.3, eta_min=EFF[veh]))
-    _assert_same_model(steps, ref)
-    for name, st in steps.items():
-        fd = st.flex_data
-        slope = _unit_rows(fd.p_slope, u)
-        assert slope.height == fd.dt.height, name
+        steps = _run(tmp_path_factory, veh, WITH)
+    assert "W-0200" not in got.codes()
+    seen = set()
+    for name, step in steps.items():
+        fd = step.flex_data
+        fuel = _fuel_in_the_lp(step, veh, WITH)
+        for u, expected in FUEL.items():
+            assert all(pair == pytest.approx(expected, rel=1e-9, abs=1e-12) for pair in fuel[u].values()), (name, u)
+        for t, pair in fuel["partly"].items():
+            expected = (135 / 56, 5 / 56) if t in FIRST else (5 / 2, 0.0)
+            assert pair == pytest.approx(expected, rel=1e-9, abs=1e-12), (name, t)
+            seen.add(expected)
+        assert _floors(step) == {"full": {0.4}, "default": {0.3}, "flat": {0.3}, "partly": {0.2}}, name
         # A flat curve is exact: slope 1/efficiency and section 0 to the bit (a float residue of the section,
         # -2.2e-16 for efficiency 0.9, reached the objective as a 16-decade cost range and HiGHS failed, #140).
-        assert slope["value"].to_list() == [1.0 / EFF[veh]] * slope.height, name
-        assert _unit_rows(fd.p_section, u)["value"].to_list() == [0.0] * fd.dt.height, name
-        assert _floor_rows(st, u) == fd.dt.height, name
-        _assert_floor_holds(st, u, 0.3)
-    if veh == "stoch":
-        # The floor binds here (on single and roll a linear online variable without start costs can follow the
-        # flow, so the floor rows hold without changing the optimum): without it the model differs.
-        no_floor = _run(tmp_path_factory, veh, _online(veh) + _mle(u))
-        # The stochastic solve's objective: the realization solve after it pins units online to the stochastic
-        # solve's commitment, so its objective does not see the floor directly.
-        assert float(last_stochastic(steps).solution.obj) != pytest.approx(
-            float(last_stochastic(no_floor).solution.obj), rel=1e-6)
-    assert got.names("W-0200") == [u]
-
-
-@pytest.mark.parametrize("veh", VEHICLES)
-def test_efficiency_at_min_load_map_leaves_cells_out(tmp_path_factory, veh) -> None:
-    """``efficiency_at_min_load`` as a time map that covers only the first 12 steps: the other steps use the
-    efficiency, as if the map gave it there."""
-    u = UNIT[veh]
-    steps_all = [f"t{i:04d}" for i in range(1, 169 if veh == "roll" else 49)]
-    first = steps_all[:12]
-    partial = tmap({t: 0.3 for t in first})
-    full = tmap({t: (0.3 if t in first else EFF[veh]) for t in steps_all})
-    steps = _run(tmp_path_factory, veh, _online(veh) + _mle(u, min_load=0.3)
-                 + [["unit", u, "efficiency_at_min_load", partial]])
-    ref = _run(tmp_path_factory, veh, _online(veh) + _mle(u, min_load=0.3)
-               + [["unit", u, "efficiency_at_min_load", full]])
-    _assert_same_model(steps, ref)
-    for st in steps.values():
-        assert _unit_rows(st.flex_data.p_slope, u).height == st.flex_data.dt.height
-
-
-def test_min_load_efficiency_warning_folds_maps(tmp_path_factory) -> None:
-    """The warning sees ``min_load > 0`` in a period map and in a stochastic-time map, and not in a map of
-    zeros or when ``efficiency_at_min_load`` is given."""
-    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
-
-    from flextool.input_derivation._validators import validate_min_load_efficiency_inputs
-
-    stoch = b64({"index_type": "str", "index_name": "branch", "data": [
-        ["upper", {"type": "map", "index_type": "str", "index_name": "analysis_time", "data": [
-            ["t0001", {"type": "map", "index_type": "str", "index_name": "time",
-                       "data": [["t0001", 0.0], ["t0002", 0.2]]}]]}]]}, "map")
-    period_map = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.3]]}, "map")
-    zeros = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.0]]}, "map")
-    values = (_mle("coal_plant") + [["unit", "coal_plant", "min_load", period_map]]
-              + _mle("coal_chp") + [["unit", "coal_chp", "min_load", stoch]]
-              + _mle("wind_plant") + [["unit", "wind_plant", "min_load", zeros]]
-              + _mle("fusion_plant", eta_min=0.3, min_load=0.3))
-    url, scen = make_db(tmp_path_factory, alt="c11c_warn", values=values,
-                        base_chain=["init", "west", "coal", "coal_chp", "wind", "fusion"])
-    logger = logging.getLogger("c11c_warn")
-    with capture_coded() as got:
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            scenario_filter_from_dict(db, scenario_filter_config(scen))
-            validate_min_load_efficiency_inputs(db, logger)
-    assert sorted(got.names("W-0200")) == ["coal_chp", "coal_plant"]
+        for param, value in ((fd.p_slope, 1.0 / 0.9), (fd.p_section, 0.0)):
+            rows = utf8(param.frame)
+            assert rows.filter(rows["p"] == "flat")["value"].to_list() == [value] * fd.dt.height, name
+    assert len(seen) == 2, "steps with and without a value of the map"
 
 
 # ---------------------------------------------------------------------------
 # Read-time checks of the min_load_efficiency curve inputs
 
 
-def _validate(tmp_path_factory, alt: str, values: list) -> None:
-    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
-
-    from flextool.input_derivation._validators import validate_min_load_efficiency_inputs
-
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init", "west", "coal"])
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        scenario_filter_from_dict(db, scenario_filter_config(scen))
-        validate_min_load_efficiency_inputs(db, logging.getLogger(alt))
-
-
-@pytest.mark.parametrize("alt, value, match", [
-    ("c11f_em_scalar", scalar(0.0), "efficiency_at_min_load 0 must be above 0"),
-    ("c11f_em_map", tmap({"t0001": 0.3, "t0002": -0.1}), r"efficiency_at_min_load \[0.3, -0.1\] must be above 0"),
-], ids=["scalar_zero", "map_negative"])
-def test_efficiency_at_min_load_must_be_positive(tmp_path_factory, alt, value, match) -> None:
-    """``efficiency_at_min_load`` ≤ 0 on a min_load_efficiency unit is refused at read time (it gave an infinite
-    slope on single / stochastic solves and a flat curve in rolls)."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    with pytest.raises(FlexToolConfigError, match=f"unit 'coal_plant': {match}"):
-        _validate(tmp_path_factory, alt,
-                  _mle("coal_plant", min_load=0.3) + [["unit", "coal_plant", "efficiency_at_min_load", value]])
-
-
-@pytest.mark.parametrize("alt, value", [("c11f_ml_scalar", scalar(1.0)),
-                                        ("c11f_ml_map", tmap({"t0001": 0.3, "t0002": 1.2}))],
-                         ids=["scalar_one", "map"])
-def test_min_load_must_be_below_one(tmp_path_factory, alt, value) -> None:
-    """``min_load`` ≥ 1 on a min_load_efficiency unit is refused at read time (division by 1 − min_load = 0)."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    with pytest.raises(FlexToolConfigError, match="unit 'coal_plant': min_load .* must be below 1"):
-        _validate(tmp_path_factory, alt,
-                  _mle("coal_plant", eta_min=0.3) + [["unit", "coal_plant", "min_load", value]])
-
-
-def test_curve_checks_only_for_min_load_efficiency_units(tmp_path_factory) -> None:
-    """A constant_efficiency unit with ``min_load 1`` (full load only) and valid min_load_efficiency inputs pass."""
-    _validate(tmp_path_factory, "c11f_ok", [["unit", "coal_plant", "min_load", scalar(1.0)]])
-    _validate(tmp_path_factory, "c11f_ok2", _mle("coal_plant", eta_min=0.3, min_load=0.99))
-
-
-def test_curve_check_stops_the_run(tmp_path_factory) -> None:
-    """The check runs in the input derivation: a run with ``min_load 1`` on a min_load_efficiency unit stops with
-    the message."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    with pytest.raises(FlexToolConfigError, match="min_load 1 must be below 1"):
-        _run(tmp_path_factory, "single", _online("single") + _mle("coal_plant", eta_min=0.3, min_load=1.0))
+def test_impossible_curves_stop_the_run(tmp_path_factory) -> None:
+    """``efficiency_at_min_load`` ≤ 0 (an infinite slope on single / stochastic solves, a flat curve in rolls) and
+    ``min_load`` ≥ 1 (a division by 1 − min_load = 0) on a min_load_efficiency unit are refused when the input is read,
+    each unit in the one message, a constant and any value of a map.  A constant_efficiency unit with ``min_load`` 1
+    (full load only) and a curve just inside the range are not."""
+    entities, values = _rows("west", {
+        "eta_0": {**CURVE, "min_load": 0.3, "efficiency_at_min_load": 0.0},
+        "eta_map": {**CURVE, "min_load": 0.3, "efficiency_at_min_load": b64_map({"t0001": 0.3, "t0002": -0.1}, "time")},
+        "load_1": {**CURVE, "efficiency_at_min_load": 0.3, "min_load": 1.0},
+        "load_map": {**CURVE, "efficiency_at_min_load": 0.3, "min_load": b64_map({"t0001": 0.3, "t0002": 1.0}, "time")},
+        "ok_curve": {**CURVE, "efficiency_at_min_load": 0.3, "min_load": 0.99},
+        "ok_constant": {**LINEAR, "min_load": 1.0}})
+    url, scenario = make_db(tmp_path_factory, alt="curve_check", values=values, base_chain=PLANT_CHAIN, entities=entities)
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scenario)
+    below_1 = "must be below 1 for a min_load_efficiency unit (use constant_efficiency for a unit that only runs at full load)"
+    assert ("unit 'eta_0': efficiency_at_min_load 0 must be above 0; "
+            "unit 'eta_map': efficiency_at_min_load [0.3, -0.1] must be above 0; "
+            f"unit 'load_1': min_load 1 {below_1}; unit 'load_map': min_load [0.3, 1] {below_1}.") in str(err.value)
+    assert "ok_" not in str(err.value)

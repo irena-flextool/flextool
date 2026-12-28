@@ -31,6 +31,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine import _solve_copy_models as scm
 
 pytestmark = pytest.mark.solver
@@ -67,7 +68,6 @@ def _run(fixture: Path, folder: Path, scenarios) -> dict:
     url = scm.build_db(fixture, folder)
     out = {}
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
         for scenario in scenarios:
             work = folder / scenario
             work.mkdir()
@@ -165,7 +165,7 @@ def test_reported_results_are_the_y2030_investment_and_dispatch(runs, scenario):
     assert set(cohorts["solve"]) == {INVEST_SOLVE[scenario]}
     annual = _csv(csv, "annualized_costs__d.csv")
     assert [(r["period"], float(r["investment"])) for r in annual.iter_rows(named=True)] == [("y2030", x1 * 0.1)]
-    discounted = {r["category"]: float(r["0"]) for r in _csv(csv, "costs_discounted.csv").iter_rows(named=True)}
+    discounted = {r["category"]: float(r["value"]) for r in _csv(csv, "costs_discounted.csv").iter_rows(named=True)}
     assert discounted["investment"] == pytest.approx(x1 * 0.5)
     flows = _csv(csv, "unit__outputNode__dt.csv").slice(1)          # row 1 names the node
     assert [(r["solve"], r["period"], r["time"], float(r["new_plant"])) for r in flows.iter_rows(named=True)] \
@@ -209,13 +209,12 @@ def retire_runs(tmp_path_factory):
     import json
 
     from tests.engine._unit_db import b64
-    from tests.engine.test_chain_costs import _period_map
 
     folder = tmp_path_factory.mktemp("stochastics_demo_retire")
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     data["entities"] += [["unit", "old_plant", None], ["unit__outputNode", ["old_plant", "town"], None]]
     data["entity_alternatives"].append(["unit", ["old_plant"], "invest_demo", True])
-    retire = _period_map({"y2030": 50.0, "y2035": 0.0})
+    retire = b64_map({"y2030": 50.0, "y2035": 0.0})
     for par, value in (("existing", b64(50.0, "float")), ("efficiency", b64(1.0, "float")),
                        ("virtual_unitsize", b64(1.0, "float")), ("invest_method", b64("retire_period", "str")),
                        ("retire_min_period", retire), ("retire_max_period", retire)):

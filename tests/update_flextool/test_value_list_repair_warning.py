@@ -26,6 +26,7 @@ from flextool.run_warnings.registry import WARNINGS
 from flextool.update_flextool import value_list_answers as va
 from flextool.update_flextool import value_list_history as vlh
 from flextool.update_flextool import value_list_repair as vr
+from flextool.update_flextool import value_list_suspects as vs
 from flextool.update_flextool import value_list_write as vw
 from tests._support.coded_warnings import capture_coded
 from tests.update_flextool._value_list_cases import HIT_DATE, add_commit, make_hit, sql
@@ -41,11 +42,11 @@ def _repaired(tmp_path: Path, schema_db_url: str):
     output = tmp_path / "out" / "hit_repaired.sqlite"
     output.parent.mkdir()
     a = vr.analyse(vr.snapshot(case.path, output.parent, name=output.name))
-    found = vr.all_suspects(a)
+    found = vs.suspects(a)
     assert sorted(s.cls for s in found) == ["connection", "storage", "unit"]
     plan = va.make_plan(a, found, {s.item: va.Answer(va.SET, "not_allowed") for s in found})
     w = vw.write_copy(a, plan, output, source=case.path)
-    assert w.part_a_record
+    assert w.record
     return case, output
 
 

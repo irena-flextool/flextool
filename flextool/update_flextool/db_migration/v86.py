@@ -1,6 +1,6 @@
 """Data version 86 (FlexTool 4.8.0): ``lifetime_method`` defaults to ``reinvest_choice`` and a per-period existing is a
-schedule (written where the old default applied, markers ``lifetime_method_written`` and ``existing_schedule``);
-``storage_nested_fix_method`` is ``storage_nested_method`` (with ``follow_quantity`` and
+schedule (written where the old default applied, markers ``lifetime_method_written`` and ``existing_schedule``), a null
+period of it 0; ``storage_nested_fix_method`` is ``storage_nested_method`` (with ``follow_quantity`` and
 ``storage_nested_shortfall_penalty``) and ``fix_storage_periods`` is ``plans_to_lower_solve_periods`` (marker
 ``nested_storage_start_at_plan_start``: nested storages restart from the upper plan); the group
 parameter ``co2_max_nested_method``.  The step :func:`_migrate_v86_schema_batch` is run by ``db_migration``."""
@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from spinedb_api import Map, from_database, to_database
+from spinedb_api import Array, Map, from_database, to_database
 
 from flextool.update_flextool.db_migration.common import (
     _append_list_members,
@@ -25,6 +25,7 @@ from flextool.update_flextool.db_migration.common import (
 )
 from flextool.update_flextool.db_migration.v77 import _merge_marker_lists, _v77_set_marker
 from flextool.update_flextool.db_migration.v83 import _v83_write_values
+from flextool.update_flextool.db_migration.v85 import given_existing
 
 
 # --- lifetime_method default and the existing schedule ----------------------------------------------------------
@@ -157,16 +158,34 @@ def _is_nonzero(value) -> bool:
         return True
 
 
+def _v86_null_periods_of_existing(db) -> None:
+    """The null entries of the period maps of the existing (:data:`V86_EXISTING`) as FlexTool 4.7 read them: 0, and a map
+    of nulls only the constant 0 (:func:`~.v85.given_existing`, which step 85 applied to the storage nodes).  A
+    schedule must name every period of the run, so a null would stop it.  Results unchanged: no marker.  Idempotent;
+    no commit."""
+    for cls, name in V86_EXISTING.items():
+        if _pdef_or_none(db, cls, name) is None:
+            continue
+        stored = {pv["id"]: pv["parsed_value"] for pv in db.find_parameter_values(
+            entity_class_name=cls, parameter_definition_name=name)}
+        for pv_id, value in given_existing(stored).items():
+            if value is not stored[pv_id]:
+                raw, typ = to_database(value)
+                db.update_parameter_value(id=pv_id, value=raw, type=typ)
+
+
 def schedule_entities(db) -> list[str]:
-    """The units, connections and storages with a period map of their existing (:data:`V86_EXISTING`) in some
-    alternative and, in some alternative, a ``lifetime_technical``, an ``age_at_model_start``, a ``build_year`` or a
-    non-zero ``net_salvage_value`` (alternatives are not combined per scenario: broader than the change)."""
+    """The units, connections and storages with a period map of their existing (:data:`V86_EXISTING`; an empty map is
+    no schedule) in some alternative and, in some alternative, a ``lifetime_technical``, an ``age_at_model_start``, a
+    ``build_year`` or a non-zero ``net_salvage_value`` (alternatives are not combined per scenario: broader than the
+    change)."""
     names: set[str] = set()
     for cls, existing in V86_EXISTING.items():
         if _pdef_or_none(db, cls, existing) is None:
             continue
         mapped = {pv["entity_byname"][0] for pv in db.find_parameter_values(
-            entity_class_name=cls, parameter_definition_name=existing) if isinstance(pv["parsed_value"], Map)}
+            entity_class_name=cls, parameter_definition_name=existing)
+            if isinstance(pv["parsed_value"], Map) and len(pv["parsed_value"].indexes)}
         if not mapped:
             continue
         partnered: set[str] = set()
@@ -240,9 +259,11 @@ def _v86_lifetime_text_edits() -> dict[tuple[str, str], tuple[tuple[str, str], .
 
 
 def _v86_lifetime_method_and_schedule(db) -> None:
-    """The ``lifetime_method`` writes and default (:func:`_v86_lifetime_method_written`), the
-    ``existing_schedule`` marker and the descriptions (:func:`_v86_lifetime_text_edits`).  Idempotent; no commit."""
+    """The ``lifetime_method`` writes and default (:func:`_v86_lifetime_method_written`), the null periods of the
+    existing (:func:`_v86_null_periods_of_existing`), the ``existing_schedule`` marker and the descriptions
+    (:func:`_v86_lifetime_text_edits`).  Idempotent; no commit."""
     _v86_lifetime_method_written(db)
+    _v86_null_periods_of_existing(db)
     _v86_schedule_marker(db)
     _apply_text_edits(db, _v86_lifetime_text_edits())
 
@@ -337,8 +358,8 @@ def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
 
     *nested* / *binding*: ``{(storage, alternative): value}`` of ``storage_nested_method`` /
     ``storage_binding_method``; *contains*: ``{(solve, alternative): [contained solve, ...]}``; *modes*: ``{(solve,
-    alternative): solve_mode}``; *handed*: ``{(solve, alternative)}`` with a non-empty plans_to_lower_solve_periods;
-    *scenarios*: ``{scenario: [alternative, ...]}`` lowest rank first.  In a scenario, a storage can restart when the
+    alternative): solve_mode}``; *handed*: ``{(solve, alternative): whether its plans_to_lower_solve_periods is
+    non-empty}``; *scenarios*: ``{scenario: [alternative, ...]}`` lowest rank first.  In a scenario, a storage can restart when the
     winning nested method is in :data:`V86_RESTART_METHODS`, the winning binding method (else the default) in
     :data:`V86_RESTART_BINDINGS`, and a solve that hands plans contains a rolling_window solve: the engine restarts
     only in a rolling lower solve (``_nested_storage._route_nested_start``)."""
@@ -351,8 +372,8 @@ def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
     out: set[str] = set()
     for alts in scenarios.values():
         hands_to_rolling = any(
-            keyed_winner(alts, {k: True for k in handed}, u) is not None
-            and any(win(modes, low, alts, mode_default) == "rolling_window" for low in win(contains, u, alts, ()))
+            win(handed, u, alts, False) and any(win(modes, low, alts, mode_default) == "rolling_window"
+                                                for low in win(contains, u, alts, ()))
             for u in solves)
         if not hands_to_rolling:
             continue
@@ -369,24 +390,29 @@ def _v86_plan_start_marker(db) -> None:
     if not (db.get_item("entity_class", name="solve") and db.get_item("entity_class", name="storage")):
         return
 
-    def table(cls, name):
-        return {(pv["entity_byname"][0], pv["alternative_name"]): pv["parsed_value"]
-                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)
-                if pv["parsed_value"] is not None}
+    def table(cls, name, default=None):
+        # A null row reads the default, and hides the value of a lower alternative.
+        return {(pv["entity_byname"][0], pv["alternative_name"]):
+                default if pv["parsed_value"] is None else pv["parsed_value"]
+                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)}
 
     def default(cls, name, fallback):
         pdef = _pdef_or_none(db, cls, name)
         return pdef["parsed_value"] if pdef is not None and pdef["default_value"] is not None else fallback
 
-    contains = {k: [str(x) for x in getattr(v, "values", [v])] for k, v in table("solve", "contains_solves").items()}
+    contains = {k: [str(x) for x in getattr(v, "values", [v])]
+                for k, v in table("solve", "contains_solves", Array([])).items()}
     if not contains:
         return
-    handed = {k for k, v in table("solve", "plans_to_lower_solve_periods").items() if len(getattr(v, "values", [v]))}
+    handed = {k: len(getattr(v, "values", [v])) > 0
+              for k, v in table("solve", "plans_to_lower_solve_periods", Array([])).items()}
+    nested = default("storage", V86_NESTED_LIST, "fix_nothing")
+    binding = default("storage", "storage_binding_method", "bind_forward_only")
+    mode = default("solve", "solve_mode", "single_solve")
     storages = plan_start_storages(
-        table("storage", V86_NESTED_LIST), table("storage", "storage_binding_method"), contains,
-        table("solve", "solve_mode"), handed, scenario_alternatives(db),
-        binding_default=default("storage", "storage_binding_method", "bind_forward_only"),
-        mode_default=default("solve", "solve_mode", "single_solve"))
+        table("storage", V86_NESTED_LIST, nested), table("storage", "storage_binding_method", binding), contains,
+        table("solve", "solve_mode", mode), handed, scenario_alternatives(db),
+        binding_default=binding, mode_default=mode)
     if storages:
         _v77_set_marker(db, V86_PLAN_START_MARKER, json.dumps({"since": 86, "storages": storages}))
 

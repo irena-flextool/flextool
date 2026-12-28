@@ -333,6 +333,11 @@
       null
     ],
     [
+      "commodity",
+      "power",
+      null
+    ],
+    [
       "connection",
       "battery_inverter",
       null
@@ -340,6 +345,11 @@
     [
       "connection",
       "east_north",
+      null
+    ],
+    [
+      "connection",
+      "interconnector",
       null
     ],
     [
@@ -555,6 +565,11 @@
     [
       "node",
       "north",
+      null
+    ],
+    [
+      "node",
+      "power_market",
       null
     ],
     [
@@ -928,6 +943,14 @@
       [
         "natural_gas",
         "natural_gas_market"
+      ],
+      null
+    ],
+    [
+      "commodity__node",
+      [
+        "power",
+        "power_market"
       ],
       null
     ],
@@ -1496,6 +1519,15 @@
     [
       "connection__node__node",
       [
+        "interconnector",
+        "west",
+        "power_market"
+      ],
+      null
+    ],
+    [
+      "connection__node__node",
+      [
         "ll",
         "lw",
         "le"
@@ -1788,6 +1820,14 @@
     [
       "connection",
       [
+        "interconnector"
+      ],
+      "power_market",
+      true
+    ],
+    [
+      "connection",
+      [
         "ll"
       ],
       "lossless_2way",
@@ -1943,6 +1983,14 @@
         "north"
       ],
       "network",
+      true
+    ],
+    [
+      "node",
+      [
+        "power_market"
+      ],
+      "power_market",
       true
     ],
     [
@@ -2445,42 +2493,42 @@
     [
       "co2_methods",
       [
-        "InBlcmlvZCI=",
+        "ImFubnVhbCI=",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InRvdGFsIg==",
+        "ImN1bXVsYXRpdmUi",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InByaWNlX3BlcmlvZCI=",
+        "InByaWNlX2FubnVhbCI=",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InByaWNlX3RvdGFsIg==",
+        "InByaWNlX2N1bXVsYXRpdmUi",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InBlcmlvZF90b3RhbCI=",
+        "ImFubnVhbF9jdW11bGF0aXZlIg==",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InByaWNlX3BlcmlvZF90b3RhbCI=",
+        "InByaWNlX2FubnVhbF9jdW11bGF0aXZlIg==",
         "str"
       ]
     ],
@@ -3871,7 +3919,7 @@
         null
       ],
       null,
-      "[CUR/MWh; MWh] Stepped supply curve of the commodity, with a quantity over the whole model for each tier.\n- **Works only** with `price_method` `price_ladder_cumulative`.\n- Quantity `inf` marks an **unlimited** last tier.\n- Rolling solves **carry** the remaining quantities on.\n- Index: tier, value: price and quantity.",
+      "[CUR/MWh; MWh] Stepped supply curve, with one total quantity per tier over all solved periods.\n- **Works only** with `price_method` `price_ladder_cumulative`.\n- A purchase counts for the **years** it represents.\n- Solves **share** the quantity by years, and what is unused moves on.\n- Per period, it is the total **up to its end**.\n- `inf` means no limit.\n- Index: tier, value: price and quantity, optionally under period.",
       "basics"
     ],
     [
@@ -4025,7 +4073,7 @@
         null
       ],
       null,
-      "[MW] Largest capacity in service (existing, invested and retired) in each period.\n- **Works only** with `invest_method` `cumulative_limits`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
+      "[MW] Largest capacity in service (existing, invested and retired) in each period.\n- **Needed** with `invest_method` `cumulative_limits`, and used only with it.\n- 0 allows **no capacity**, and `inf` means **no limit** in that period.\n- Constant or period.",
       "investment"
     ],
     [
@@ -4395,11 +4443,11 @@
       "connection__profile",
       "profile_method",
       [
-        "Im5vbmUi",
+        "InVwcGVyX2xpbWl0Ig==",
         "str"
       ],
       "profile_methods",
-      "[choice] How the profile limits the flow of the connection.\n- `upper_limit`: it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none` (default): the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
+      "[choice] How the profile limits the flow of the connection.\n- `upper_limit` (default): it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none`: the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
       "basics"
     ],
     [
@@ -4542,7 +4590,7 @@
         null
       ],
       null,
-      "[MW] Largest average net flow into the group over a solve or a period.\n- A **constant** limits each period and the whole model, a **period map** each period.\n- The energy limit is the average flow times the **weighted hours**.\n- `inf` means **no limit** in that period.\n- Constant or period.",
+      "[MW] Largest average net flow into the group over a solve or a period.\n- A **constant** limits each period and the whole model, a **period map** each period.\n- The energy limit is the average flow times the **weighted hours**.\n- **0** is a limit of 0 MW.\n- `inf` in a period, or no value at all, means **no limit**.\n- Constant or period.",
       "flow_limit"
     ],
     [
@@ -4553,7 +4601,7 @@
         null
       ],
       null,
-      "[MW] Largest net flow into the group in each time step.\n- `inf` means **no limit** in that period or time step.\n- Constant, period, time or period+time.",
+      "[MW] Largest net flow into the group in each time step.\n- **0** is a limit of 0 MW.\n- `inf` in a period or time step, or no value at all, means **no limit**.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [
@@ -4564,7 +4612,7 @@
         null
       ],
       null,
-      "[MW] Largest average net flow into the group over each window of `flow_window` hours.\n- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n- It works **together with** `max_cumulative_flow` and `max_instant_flow`.\n- `inf` means **no limit** for that window.\n- Constant, period, time or period+time.",
+      "[MW] Largest average net flow into the group over each window of `flow_window` hours.\n- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n- It works **together with** `max_cumulative_flow` and `max_instant_flow`.\n- 0 is a **limit of 0**, and `inf` for a window, or no value at all, means **no limit**.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [
@@ -4575,7 +4623,7 @@
         null
       ],
       null,
-      "[MW] Smallest average net flow into the group over a solve or a period.\n- A **constant** limits each period and the whole model, a **period map** each period.\n- The energy limit is the average flow times the **weighted hours**.\n- `-inf` means **no limit** in that period.\n- Constant or period.",
+      "[MW] Smallest average net flow into the group over a solve or a period.\n- A **constant** limits each period and the whole model, a **period map** each period.\n- The energy limit is the average flow times the **weighted hours**.\n- **0** is a limit of 0 MW.\n- `-inf` in a period, or no value at all, means **no limit**.\n- Constant or period.",
       "flow_limit"
     ],
     [
@@ -4586,7 +4634,7 @@
         null
       ],
       null,
-      "[MW] Smallest net flow into the group in each time step.\n- `-inf` means **no limit** in that period or time step.\n- Constant, period, time or period+time.",
+      "[MW] Smallest net flow into the group in each time step.\n- **0** is a limit of 0 MW.\n- `-inf` in a period or time step, or no value at all, means **no limit**.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [
@@ -4597,7 +4645,7 @@
         null
       ],
       null,
-      "[MW] Smallest average net flow into the group over each window of `flow_window` hours.\n- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n- It works **together with** `min_cumulative_flow` and `min_instant_flow`.\n- `-inf` means **no limit** for that window.\n- Constant, period, time or period+time.",
+      "[MW] Smallest average net flow into the group over each window of `flow_window` hours.\n- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n- It works **together with** `min_cumulative_flow` and `min_instant_flow`.\n- 0 is a **limit of 0**, and `-inf` for a window, or no value at all, means **no limit**.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [
@@ -4630,7 +4678,7 @@
         null
       ],
       null,
-      "[MW] Capacity the group needs above its demand in each time step of an investment period.\n- **Works only** with `capacity_margin_method` `absolute`.\n- **No value** means 0: the demand must still be covered.\n- `-inf` means **no requirement** in that period.\n- Constant or period.",
+      "[MW] Capacity the group needs above its demand in each time step of an investment period.\n- **Needed** with `capacity_margin_method` `absolute`, and used only with it.\n- **0** means that the demand must still be covered.\n- `-inf` means **no requirement** in that period.\n- Constant or period.",
       "investment"
     ],
     [
@@ -4652,8 +4700,30 @@
         null
       ],
       null,
-      "[-] Capacity margin as a share of the group's peak demand, e.g. 0.15 for 15%.\n- **Works only** with `capacity_margin_method` `relative_of_peak_demand`.\n- The peak comes from the **full time series**, before representative periods.\n- **No value** means 0, and `-inf` means no requirement in that period.\n- Constant or period.",
+      "[-] Capacity margin as a share of the group's peak demand, e.g. 0.15 for 15%.\n- **Needed** with `capacity_margin_method` `relative_of_peak_demand`, and used only with it.\n- The peak comes from the **full time series**, before representative periods.\n- **0** means that the demand must still be covered, and `-inf` means no requirement in that period.\n- Constant or period.",
       "investment"
+    ],
+    [
+      "group",
+      "co2_max_annual",
+      [
+        null,
+        null
+      ],
+      null,
+      "[tCO2/a] Largest annual CO2 emissions of the group in each period.\n- **Works only** with a `co2_method` that has `annual`.\n- A rolling solve **splits** it over its rolls by `co2_max_nested_method`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
+      "emission"
+    ],
+    [
+      "group",
+      "co2_max_cumulative",
+      [
+        null,
+        null
+      ],
+      null,
+      "[tCO2] Largest CO2 emissions of the group over all the periods that the scenario solves.\n- **Works only** with a `co2_method` that has `cumulative`.\n- Each period counts its annual emissions times its **`years_represented`**.\n- Solves **share** the limit by years, and what is unused moves on.\n- Per period, it is the total **up to its end**, and `inf` means no limit there.\n- Constant or period.",
+      "emission"
     ],
     [
       "group",
@@ -4668,35 +4738,13 @@
     ],
     [
       "group",
-      "co2_max_period",
-      [
-        null,
-        null
-      ],
-      null,
-      "[tCO2/a] Largest annual CO2 emissions of the group in each period.\n- **Works only** with a `co2_method` that has `period`.\n- A rolling solve **splits** it over its rolls by `co2_max_nested_method`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
-      "emission"
-    ],
-    [
-      "group",
-      "co2_max_total",
-      [
-        null,
-        null
-      ],
-      null,
-      "[tCO2] Largest CO2 emissions of the group over the whole model horizon.\n- **Works only** with a `co2_method` that has `total`.\n- Each period counts its annual emissions times its **`years_represented`**.\n- Rolling solves and chains **pass the remaining budget** on (`co2_max_nested_method`).\n- Constant.",
-      "emission"
-    ],
-    [
-      "group",
       "co2_method",
       [
         "Im5vbmUi",
         "str"
       ],
       "co2_methods",
-      "[choice] Which CO2 price and limits apply to the group's emissions.\n- `none` (default): the group has **no** CO2 price or limit.\n- `price`: the emissions pay **`co2_price`**.\n- `period`: the emissions stay within **`co2_max_period`**.\n- `total`: the emissions stay within **`co2_max_total`**.\n- `price_period`, `price_total`, `period_total`, `price_period_total`: the **combinations** of these.",
+      "[choice] Which CO2 price and limits apply to the group's emissions.\n- `none` (default): the group has **no** CO2 price or limit.\n- `price`: the emissions pay **`co2_price`**.\n- `annual`: the emissions of a year stay within **`co2_max_annual`** in each period.\n- `cumulative`: the emissions of all solved periods stay within **`co2_max_cumulative`**.\n- `price_annual`, `price_cumulative`, `annual_cumulative`, `price_annual_cumulative`: the **combinations** of these.",
       "emission"
     ],
     [
@@ -4718,7 +4766,7 @@
         null
       ],
       null,
-      "[MW or MWh] Largest capacity in service of the group's members in each period.\n- **Works only** with `invest_method` `cumulative_limits`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
+      "[MW or MWh] Largest capacity in service of the group's members in each period.\n- **Needed** with `invest_method` `cumulative_limits`, and used only with it.\n- 0 allows **no capacity**, and `inf` means **no limit** in that period.\n- Constant or period.",
       "investment"
     ],
     [
@@ -4745,24 +4793,24 @@
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       [
         null,
         null
       ],
       null,
-      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_period`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.",
+      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_annual`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.",
       "emission"
     ],
     [
       "group",
-      "fee_above_co2_max_total",
+      "fee_above_co2_max_cumulative",
       [
         null,
         null
       ],
       null,
-      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_total`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, or a ladder: a map over tier of price and quantity.",
+      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_cumulative`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, or a ladder: a map over tier of price and quantity.",
       "emission"
     ],
     [
@@ -4806,7 +4854,7 @@
         null
       ],
       null,
-      "[MWs] Smallest synchronous inertia in the group.\n- **Works only** with `has_inertia` `yes`.\n- **No value**, 0 or `-inf` means no requirement.\n- A time map must give **every time step** of the solve.\n- Constant, period, time or period+time.",
+      "[MWs] Smallest synchronous inertia in the group.\n- **Needed** with `has_inertia` `yes`, and used only with it.\n- **0** or `-inf` means no requirement.\n- A time map must give **every time step** of the solve.\n- Constant, period, time or period+time.",
       "network"
     ],
     [
@@ -4883,7 +4931,7 @@
         null
       ],
       null,
-      "[-] Largest share of non-synchronous supply in the group, e.g. 0.8 for 80%.\n- **Works only** with `has_non_synchronous` `yes`.\n- It is a share of the **real demand**: flows between the group's nodes do not count.\n- **No value** means 0, and `inf` means no limit.\n- Constant, period, time or period+time.",
+      "[-] Largest share of non-synchronous supply in the group, e.g. 0.8 for 80%.\n- **Needed** with `has_non_synchronous` `yes`, and used only with it.\n- It is a share of the **real demand**: flows between the group's nodes do not count.\n- **0** allows none without the penalty, and `inf` means no limit.\n- Constant, period, time or period+time.",
       "network"
     ],
     [
@@ -5154,7 +5202,7 @@
       "model",
       "version",
       [
-        "ODkuMA==",
+        "OTAuMA==",
         "float"
       ],
       null,
@@ -5341,11 +5389,11 @@
       "reserve__upDown__connection__node",
       "max_share",
       [
-        null,
-        null
+        "MS4w",
+        "float"
       ],
       null,
-      "[-] Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.\n- Constant.",
+      "[-] Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.\n- 1 (default) is the **whole capacity**, and 0 means **no reserve**.\n- Constant.",
       "reserve"
     ],
     [
@@ -5440,11 +5488,11 @@
       "reserve__upDown__storage",
       "max_share",
       [
-        null,
-        null
+        "MS4w",
+        "float"
       ],
       null,
-      "[-] Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.\n- **No value** means the storage offers no reserve.\n- Constant.",
+      "[-] Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.\n- 1 (default) is the **whole capacity**, and 0 means **no reserve**.\n- Constant.",
       "reserve"
     ],
     [
@@ -5484,11 +5532,11 @@
       "reserve__upDown__unit__node",
       "max_share",
       [
-        null,
-        null
+        "MS4w",
+        "float"
       ],
       null,
-      "[-] Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.\n- At an input node, the capacity is the unit's **full-load input** there.\n- **No value** means the unit offers no reserve.\n- Constant.",
+      "[-] Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.\n- At an input node, the capacity is the unit's **full-load input** there.\n- 1 (default) is the **whole capacity**, and 0 means **no reserve**.\n- Constant.",
       "reserve"
     ],
     [
@@ -5741,7 +5789,7 @@
         null
       ],
       null,
-      "[hours] Length of the rolling solve.\n- **No value** means the whole timeline of the solve.\n- Constant.",
+      "[hours] Length of the rolling solve.\n- **No value** means the whole timeline of the solve.\n- A value must be **above 0**.\n- Constant.",
       "solve_advanced"
     ],
     [
@@ -6038,7 +6086,7 @@
         null
       ],
       null,
-      "[MWh] Largest energy capacity in service (existing, invested and retired) in each period.\n- **Works only** with `invest_method` `cumulative_limits`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
+      "[MWh] Largest energy capacity in service (existing, invested and retired) in each period.\n- **Needed** with `invest_method` `cumulative_limits`, and used only with it.\n- 0 allows **no capacity**, and `inf` means **no limit** in that period.\n- Constant or period.",
       "investment"
     ],
     [
@@ -6606,11 +6654,11 @@
       "storage__profile",
       "profile_method",
       [
-        "Im5vbmUi",
+        "InVwcGVyX2xpbWl0Ig==",
         "str"
       ],
       "profile_methods",
-      "[choice] How the profile limits the storage.\n- `upper_limit`: it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none` (default): the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
+      "[choice] How the profile limits the storage.\n- `upper_limit` (default): it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none`: the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
       "basics"
     ],
     [
@@ -6819,7 +6867,7 @@
         null
       ],
       null,
-      "[MW] Largest capacity in service (existing, invested and retired) in each period.\n- **Works only** with `invest_method` `cumulative_limits`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
+      "[MW] Largest capacity in service (existing, invested and retired) in each period.\n- **Needed** with `invest_method` `cumulative_limits`, and used only with it.\n- 0 allows **no capacity**, and `inf` means **no limit** in that period.\n- Constant or period.",
       "investment"
     ],
     [
@@ -7341,28 +7389,6 @@
     ],
     [
       "unit__outputNode",
-      "capacity_max_coeff",
-      [
-        "MS4w",
-        "float"
-      ],
-      null,
-      "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n- 0 is a **zero cap**: use `conversion_flow_coeff` 0 to take the output out of the capacity limits.\n- For **extraction CHP**, 1 on each output lets each reach full capacity when the other drops.\n- Constant.",
-      "basics"
-    ],
-    [
-      "unit__outputNode",
-      "capacity_min_coeff",
-      [
-        "MC4w",
-        "float"
-      ],
-      null,
-      "[-] Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.\n- While the unit is online, the output is at least **this times `min_load`** times the online capacity.\n- **No effect** on a unit with one output.\n- Constant.",
-      "basics"
-    ],
-    [
-      "unit__outputNode",
       "constraint_flow_coeff",
       [
         null,
@@ -7404,6 +7430,28 @@
       "yes_no",
       "[yes/no] Whether the unit's flow at this node counts as non-synchronous generation.\n- It counts in the **non-synchronous limit** of the node's groups.",
       "network"
+    ],
+    [
+      "unit__outputNode",
+      "max_share_of_capacity",
+      [
+        "MS4w",
+        "float"
+      ],
+      null,
+      "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n- 0 is a **zero cap**: use `conversion_flow_coeff` 0 to take the output out of the capacity limits.\n- For **extraction CHP**, 1 on each output lets each reach full capacity when the other drops.\n- Constant.",
+      "basics"
+    ],
+    [
+      "unit__outputNode",
+      "min_share_of_min_load",
+      [
+        "MC4w",
+        "float"
+      ],
+      null,
+      "[-] Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.\n- While the unit is online, the output is at least **this times `min_load`** times the online capacity.\n- **No effect** on a unit with one output.\n- Constant.",
+      "basics"
     ],
     [
       "unit__outputNode",
@@ -7503,6 +7551,12 @@
       "price_ladder_cumulative",
       "map",
       2
+    ],
+    [
+      "commodity",
+      "price_ladder_cumulative",
+      "map",
+      3
     ],
     [
       "commodity",
@@ -8316,26 +8370,32 @@
     ],
     [
       "group",
-      "co2_max_nested_method",
-      "str",
-      0
-    ],
-    [
-      "group",
-      "co2_max_period",
+      "co2_max_annual",
       "float",
       0
     ],
     [
       "group",
-      "co2_max_period",
+      "co2_max_annual",
       "map",
       1
     ],
     [
       "group",
-      "co2_max_total",
+      "co2_max_cumulative",
       "float",
+      0
+    ],
+    [
+      "group",
+      "co2_max_cumulative",
+      "map",
+      1
+    ],
+    [
+      "group",
+      "co2_max_nested_method",
+      "str",
       0
     ],
     [
@@ -8394,37 +8454,37 @@
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "float",
       0
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "map",
       1
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "map",
       2
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "map",
       3
     ],
     [
       "group",
-      "fee_above_co2_max_total",
+      "fee_above_co2_max_cumulative",
       "float",
       0
     ],
     [
       "group",
-      "fee_above_co2_max_total",
+      "fee_above_co2_max_cumulative",
       "map",
       2
     ],
@@ -10584,18 +10644,6 @@
     ],
     [
       "unit__outputNode",
-      "capacity_max_coeff",
-      "float",
-      0
-    ],
-    [
-      "unit__outputNode",
-      "capacity_min_coeff",
-      "float",
-      0
-    ],
-    [
-      "unit__outputNode",
       "constraint_flow_coeff",
       "map",
       1
@@ -10616,6 +10664,18 @@
       "unit__outputNode",
       "is_non_synchronous",
       "str",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "max_share_of_capacity",
+      "float",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "min_share_of_min_load",
+      "float",
       0
     ],
     [
@@ -10747,6 +10807,16 @@
         "float"
       ],
       "csp_gas_backup"
+    ],
+    [
+      "commodity",
+      "power",
+      "price",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCA0Ni4yXSwgWyJ0MDAwMiIsIDQxLjRdLCBbInQwMDAzIiwgMzguOF0sIFsidDAwMDQiLCAzNi42XSwgWyJ0MDAwNSIsIDM3LjddLCBbInQwMDA2IiwgNDguOV0sIFsidDAwMDciLCA3MS41XSwgWyJ0MDAwOCIsIDg2LjNdLCBbInQwMDA5IiwgOTIuOF0sIFsidDAwMTAiLCA4OC4xXSwgWyJ0MDAxMSIsIDgyLjRdLCBbInQwMDEyIiwgNzguNl0sIFsidDAwMTMiLCA3NC45XSwgWyJ0MDAxNCIsIDcyLjJdLCBbInQwMDE1IiwgNzMuOF0sIFsidDAwMTYiLCA3OS43XSwgWyJ0MDAxNyIsIDkwLjVdLCBbInQwMDE4IiwgMTA0LjZdLCBbInQwMDE5IiwgMTE4LjNdLCBbInQwMDIwIiwgMTEyLjddLCBbInQwMDIxIiwgOTcuMl0sIFsidDAwMjIiLCA4NC4xXSwgWyJ0MDAyMyIsIDY1LjZdLCBbInQwMDI0IiwgNTQuOF0sIFsidDAwMjUiLCA0Ny4xXSwgWyJ0MDAyNiIsIDQzLjJdLCBbInQwMDI3IiwgNDAuOV0sIFsidDAwMjgiLCAzOS4xXSwgWyJ0MDAyOSIsIDUyLjNdLCBbInQwMDMwIiwgNjAuN10sIFsidDAwMzEiLCA3Ni40XSwgWyJ0MDAzMiIsIDk0LjddLCBbInQwMDMzIiwgMTAxLjldLCBbInQwMDM0IiwgOTUuOF0sIFsidDAwMzUiLCA4Ny42XSwgWyJ0MDAzNiIsIDgxLjNdLCBbInQwMDM3IiwgNTcuMl0sIFsidDAwMzgiLCA0OC4zXSwgWyJ0MDAzOSIsIDU1LjFdLCBbInQwMDQwIiwgODMuNV0sIFsidDAwNDEiLCA5Ni42XSwgWyJ0MDA0MiIsIDExMS40XSwgWyJ0MDA0MyIsIDEyNy44XSwgWyJ0MDA0NCIsIDEyMS41XSwgWyJ0MDA0NSIsIDEwMy4yXSwgWyJ0MDA0NiIsIDg5LjRdLCBbInQwMDQ3IiwgNjkuMV0sIFsidDAwNDgiLCA1Ni41XSwgWyJ0MDA0OSIsIDQ1LjNdLCBbInQwMDUwIiwgNDIuNl0sIFsidDAwNTEiLCAzOC4yXSwgWyJ0MDA1MiIsIDM1LjhdLCBbInQwMDUzIiwgMzcuOV0sIFsidDAwNTQiLCA0NC43XSwgWyJ0MDA1NSIsIDY1LjRdLCBbInQwMDU2IiwgNzIuOV0sIFsidDAwNTciLCA3Ny44XSwgWyJ0MDA1OCIsIDc1LjFdLCBbInQwMDU5IiwgNzAuM10sIFsidDAwNjAiLCA1My42XSwgWyJ0MDA2MSIsIDQ0LjJdLCBbInQwMDYyIiwgNDIuN10sIFsidDAwNjMiLCA0Ni45XSwgWyJ0MDA2NCIsIDY4LjRdLCBbInQwMDY1IiwgODAuMl0sIFsidDAwNjYiLCA5My43XSwgWyJ0MDA2NyIsIDEwNi4xXSwgWyJ0MDA2OCIsIDEwMC44XSwgWyJ0MDA2OSIsIDg4LjhdLCBbInQwMDcwIiwgNzYuOV0sIFsidDAwNzEiLCA1OC45XSwgWyJ0MDA3MiIsIDQ5LjFdXX0=",
+        "map"
+      ],
+      "power_market"
     ],
     [
       "connection",
@@ -10917,6 +10987,26 @@
         "str"
       ],
       "unidirectional"
+    ],
+    [
+      "connection",
+      "interconnector",
+      "efficiency",
+      [
+        "MC45OA==",
+        "float"
+      ],
+      "power_market"
+    ],
+    [
+      "connection",
+      "interconnector",
+      "existing",
+      [
+        "NjAwLjA=",
+        "float"
+      ],
+      "power_market"
     ],
     [
       "connection",
@@ -11361,7 +11451,7 @@
     [
       "group",
       "co2_limit",
-      "co2_max_period",
+      "co2_max_annual",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJwMjAyMCIsIDIwMDAwMDAuMF0sIFsicDIwMjUiLCAxNTAwMDAwLjBdLCBbInAyMDMwIiwgMTAwMDAwMC4wXSwgWyJwMjAzNSIsIDUwMDAwMC4wXV0sICJpbmRleF9uYW1lIjogInBlcmlvZCJ9",
         "map"
@@ -11371,7 +11461,7 @@
     [
       "group",
       "co2_limit",
-      "co2_max_period",
+      "co2_max_annual",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJwMjAyMCIsIDIwMDAwMDAuMF0sIFsicDIwMjUiLCAxODAwMDAwLjBdLCBbInAyMDMwIiwgMTYwMDAwMC4wXSwgWyJwMjAzNSIsIDE0MDAwMDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
         "map"
@@ -11381,7 +11471,7 @@
     [
       "group",
       "co2_limit",
-      "co2_max_period",
+      "co2_max_annual",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJwMjAyMCIsIDMwMDAwMDAuMF0sIFsicDIwMjUiLCAyNDAwMDAwLjBdLCBbInAyMDMwIiwgMTgwMDAwMC4wXSwgWyJwMjAzNSIsIDEyMDAwMDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QiLCAidHlwZSI6ICJtYXAifQ==",
         "map"
@@ -11391,7 +11481,7 @@
     [
       "group",
       "co2_limit",
-      "co2_max_period",
+      "co2_max_annual",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJwMjAyMCIsIDMwMDAwMDAuMF0sIFsicDIwMjUiLCAzMDAwMDAwLjBdLCBbInAyMDMwIiwgMzAwMDAwMC4wXSwgWyJwMjAzNSIsIDMwMDAwMDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
         "map"
@@ -11403,7 +11493,7 @@
       "co2_limit",
       "co2_method",
       [
-        "InBlcmlvZCI=",
+        "ImFubnVhbCI=",
         "str"
       ],
       "co2_limit"
@@ -11413,7 +11503,7 @@
       "co2_limit",
       "co2_method",
       [
-        "InBlcmlvZCI=",
+        "ImFubnVhbCI=",
         "str"
       ],
       "co2_trajectory_system"
@@ -12127,6 +12217,16 @@
         "float"
       ],
       "network"
+    ],
+    [
+      "node",
+      "power_market",
+      "node_type",
+      [
+        "ImNvbW1vZGl0eSI=",
+        "str"
+      ],
+      "power_market"
     ],
     [
       "node",
@@ -13856,6 +13956,16 @@
     [
       "storage",
       "battery",
+      "self_discharge_loss",
+      [
+        "MC4wMDU=",
+        "float"
+      ],
+      "battery_high_temperature"
+    ],
+    [
+      "storage",
+      "battery",
       "storage_binding_method",
       [
         "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
@@ -14198,10 +14308,10 @@
       "dr_storage",
       "self_discharge_loss",
       [
-        "MWUtMDY=",
+        "MC4wMQ==",
         "float"
       ],
-      "dr_shift_holding_loss"
+      "dr_shift_loss"
     ],
     [
       "storage",
@@ -14262,6 +14372,16 @@
         "float"
       ],
       "ev"
+    ],
+    [
+      "storage",
+      "ev_battery",
+      "self_discharge_loss",
+      [
+        "MC4wMDE=",
+        "float"
+      ],
+      "ev_standby_loss"
     ],
     [
       "storage",
@@ -14812,6 +14932,16 @@
     [
       "unit",
       "coal_chp",
+      "efficiency",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAwLjkwNDldLCBbInQwMDAyIiwgMC45MDU2XSwgWyJ0MDAwMyIsIDAuOTA2Ml0sIFsidDAwMDQiLCAwLjkwNjddLCBbInQwMDA1IiwgMC45MDddLCBbInQwMDA2IiwgMC45MDY2XSwgWyJ0MDAwNyIsIDAuOTA1NF0sIFsidDAwMDgiLCAwLjkwMzhdLCBbInQwMDA5IiwgMC45MDE5XSwgWyJ0MDAxMCIsIDAuOV0sIFsidDAwMTEiLCAwLjg5ODNdLCBbInQwMDEyIiwgMC44OTY5XSwgWyJ0MDAxMyIsIDAuODk1OF0sIFsidDAwMTQiLCAwLjg5NTFdLCBbInQwMDE1IiwgMC44OTQ4XSwgWyJ0MDAxNiIsIDAuODk1Ml0sIFsidDAwMTciLCAwLjg5NjJdLCBbInQwMDE4IiwgMC44OTc2XSwgWyJ0MDAxOSIsIDAuODk5MV0sIFsidDAwMjAiLCAwLjkwMDZdLCBbInQwMDIxIiwgMC45MDE3XSwgWyJ0MDAyMiIsIDAuOTAyN10sIFsidDAwMjMiLCAwLjkwMzVdLCBbInQwMDI0IiwgMC45MDQzXSwgWyJ0MDAyNSIsIDAuOTA0XSwgWyJ0MDAyNiIsIDAuOTA0N10sIFsidDAwMjciLCAwLjkwNTNdLCBbInQwMDI4IiwgMC45MDU5XSwgWyJ0MDAyOSIsIDAuOTA2MV0sIFsidDAwMzAiLCAwLjkwNThdLCBbInQwMDMxIiwgMC45MDQ1XSwgWyJ0MDAzMiIsIDAuOTAyOF0sIFsidDAwMzMiLCAwLjkwMDhdLCBbInQwMDM0IiwgMC44OTg4XSwgWyJ0MDAzNSIsIDAuODk3XSwgWyJ0MDAzNiIsIDAuODk1NV0sIFsidDAwMzciLCAwLjg5NDNdLCBbInQwMDM4IiwgMC44OTM2XSwgWyJ0MDAzOSIsIDAuODkzM10sIFsidDAwNDAiLCAwLjg5MzddLCBbInQwMDQxIiwgMC44OTQ3XSwgWyJ0MDA0MiIsIDAuODk2M10sIFsidDAwNDMiLCAwLjg5NzhdLCBbInQwMDQ0IiwgMC44OTk0XSwgWyJ0MDA0NSIsIDAuOTAwNV0sIFsidDAwNDYiLCAwLjkwMTZdLCBbInQwMDQ3IiwgMC45MDI1XSwgWyJ0MDA0OCIsIDAuOTAzNF0sIFsidDAwNDkiLCAwLjkwMzFdLCBbInQwMDUwIiwgMC45MDM5XSwgWyJ0MDA1MSIsIDAuOTA0NF0sIFsidDAwNTIiLCAwLjkwNTFdLCBbInQwMDUzIiwgMC45MDU1XSwgWyJ0MDA1NCIsIDAuOTA1XSwgWyJ0MDA1NSIsIDAuOTAzNl0sIFsidDAwNTYiLCAwLjkwMThdLCBbInQwMDU3IiwgMC44OTk3XSwgWyJ0MDA1OCIsIDAuODk3NV0sIFsidDAwNTkiLCAwLjg5NTddLCBbInQwMDYwIiwgMC44OTQxXSwgWyJ0MDA2MSIsIDAuODkyOV0sIFsidDAwNjIiLCAwLjg5MjFdLCBbInQwMDYzIiwgMC44OTE4XSwgWyJ0MDA2NCIsIDAuODkyMl0sIFsidDAwNjUiLCAwLjg5MzJdLCBbInQwMDY2IiwgMC44OTQ5XSwgWyJ0MDA2NyIsIDAuODk2Nl0sIFsidDAwNjgiLCAwLjg5ODJdLCBbInQwMDY5IiwgMC44OTk1XSwgWyJ0MDA3MCIsIDAuOTAwN10sIFsidDAwNzEiLCAwLjkwMTVdLCBbInQwMDcyIiwgMC45MDI0XV19",
+        "map"
+      ],
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "unit",
+      "coal_chp",
       "existing",
       [
         "MTIwMA==",
@@ -14838,6 +14968,16 @@
         "map"
       ],
       "availability"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "availability",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAxLjBdLCBbInQwMDAyIiwgMS4wXSwgWyJ0MDAwMyIsIDEuMF0sIFsidDAwMDQiLCAxLjBdLCBbInQwMDA1IiwgMS4wXSwgWyJ0MDAwNiIsIDEuMF0sIFsidDAwMDciLCAxLjBdLCBbInQwMDA4IiwgMS4wXSwgWyJ0MDAwOSIsIDEuMF0sIFsidDAwMTAiLCAxLjBdLCBbInQwMDExIiwgMS4wXSwgWyJ0MDAxMiIsIDEuMF0sIFsidDAwMTMiLCAxLjBdLCBbInQwMDE0IiwgMS4wXSwgWyJ0MDAxNSIsIDEuMF0sIFsidDAwMTYiLCAxLjBdLCBbInQwMDE3IiwgMS4wXSwgWyJ0MDAxOCIsIDEuMF0sIFsidDAwMTkiLCAxLjBdLCBbInQwMDIwIiwgMS4wXSwgWyJ0MDAyMSIsIDEuMF0sIFsidDAwMjIiLCAxLjBdLCBbInQwMDIzIiwgMS4wXSwgWyJ0MDAyNCIsIDEuMF0sIFsidDAwMjUiLCAwLjhdLCBbInQwMDI2IiwgMC44XSwgWyJ0MDAyNyIsIDAuOF0sIFsidDAwMjgiLCAwLjhdLCBbInQwMDI5IiwgMC44XSwgWyJ0MDAzMCIsIDAuOF0sIFsidDAwMzEiLCAwLjhdLCBbInQwMDMyIiwgMC44XSwgWyJ0MDAzMyIsIDAuOF0sIFsidDAwMzQiLCAwLjhdLCBbInQwMDM1IiwgMC44XSwgWyJ0MDAzNiIsIDAuOF0sIFsidDAwMzciLCAwLjhdLCBbInQwMDM4IiwgMC44XSwgWyJ0MDAzOSIsIDAuOF0sIFsidDAwNDAiLCAwLjhdLCBbInQwMDQxIiwgMC44XSwgWyJ0MDA0MiIsIDAuOF0sIFsidDAwNDMiLCAwLjhdLCBbInQwMDQ0IiwgMC44XSwgWyJ0MDA0NSIsIDAuOF0sIFsidDAwNDYiLCAwLjhdLCBbInQwMDQ3IiwgMC44XSwgWyJ0MDA0OCIsIDAuOF0sIFsidDAwNDkiLCAwLjhdLCBbInQwMDUwIiwgMC44XSwgWyJ0MDA1MSIsIDAuOF0sIFsidDAwNTIiLCAwLjhdLCBbInQwMDUzIiwgMC44XSwgWyJ0MDA1NCIsIDAuOF0sIFsidDAwNTUiLCAwLjhdLCBbInQwMDU2IiwgMC44XSwgWyJ0MDA1NyIsIDAuOF0sIFsidDAwNTgiLCAwLjhdLCBbInQwMDU5IiwgMC44XSwgWyJ0MDA2MCIsIDAuOF0sIFsidDAwNjEiLCAwLjhdLCBbInQwMDYyIiwgMC44XSwgWyJ0MDA2MyIsIDAuOF0sIFsidDAwNjQiLCAwLjhdLCBbInQwMDY1IiwgMC44XSwgWyJ0MDA2NiIsIDAuOF0sIFsidDAwNjciLCAwLjhdLCBbInQwMDY4IiwgMC44XSwgWyJ0MDA2OSIsIDAuOF0sIFsidDAwNzAiLCAwLjhdLCBbInQwMDcxIiwgMC44XSwgWyJ0MDA3MiIsIDAuOF1dfQ==",
+        "map"
+      ],
+      "coal_plant_300"
     ],
     [
       "unit",
@@ -14892,6 +15032,36 @@
     [
       "unit",
       "coal_plant",
+      "efficiency",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAwLjQwNDldLCBbInQwMDAyIiwgMC40MDU2XSwgWyJ0MDAwMyIsIDAuNDA2Ml0sIFsidDAwMDQiLCAwLjQwNjddLCBbInQwMDA1IiwgMC40MDddLCBbInQwMDA2IiwgMC40MDY2XSwgWyJ0MDAwNyIsIDAuNDA1NF0sIFsidDAwMDgiLCAwLjQwMzhdLCBbInQwMDA5IiwgMC40MDE5XSwgWyJ0MDAxMCIsIDAuNF0sIFsidDAwMTEiLCAwLjM5ODNdLCBbInQwMDEyIiwgMC4zOTY5XSwgWyJ0MDAxMyIsIDAuMzk1OF0sIFsidDAwMTQiLCAwLjM5NTFdLCBbInQwMDE1IiwgMC4zOTQ4XSwgWyJ0MDAxNiIsIDAuMzk1Ml0sIFsidDAwMTciLCAwLjM5NjJdLCBbInQwMDE4IiwgMC4zOTc2XSwgWyJ0MDAxOSIsIDAuMzk5MV0sIFsidDAwMjAiLCAwLjQwMDZdLCBbInQwMDIxIiwgMC40MDE3XSwgWyJ0MDAyMiIsIDAuNDAyN10sIFsidDAwMjMiLCAwLjQwMzVdLCBbInQwMDI0IiwgMC40MDQzXSwgWyJ0MDAyNSIsIDAuNDA0XSwgWyJ0MDAyNiIsIDAuNDA0N10sIFsidDAwMjciLCAwLjQwNTNdLCBbInQwMDI4IiwgMC40MDU5XSwgWyJ0MDAyOSIsIDAuNDA2MV0sIFsidDAwMzAiLCAwLjQwNThdLCBbInQwMDMxIiwgMC40MDQ1XSwgWyJ0MDAzMiIsIDAuNDAyOF0sIFsidDAwMzMiLCAwLjQwMDhdLCBbInQwMDM0IiwgMC4zOTg4XSwgWyJ0MDAzNSIsIDAuMzk3XSwgWyJ0MDAzNiIsIDAuMzk1NV0sIFsidDAwMzciLCAwLjM5NDNdLCBbInQwMDM4IiwgMC4zOTM2XSwgWyJ0MDAzOSIsIDAuMzkzM10sIFsidDAwNDAiLCAwLjM5MzddLCBbInQwMDQxIiwgMC4zOTQ3XSwgWyJ0MDA0MiIsIDAuMzk2M10sIFsidDAwNDMiLCAwLjM5NzhdLCBbInQwMDQ0IiwgMC4zOTk0XSwgWyJ0MDA0NSIsIDAuNDAwNV0sIFsidDAwNDYiLCAwLjQwMTZdLCBbInQwMDQ3IiwgMC40MDI1XSwgWyJ0MDA0OCIsIDAuNDAzNF0sIFsidDAwNDkiLCAwLjQwMzFdLCBbInQwMDUwIiwgMC40MDM5XSwgWyJ0MDA1MSIsIDAuNDA0NF0sIFsidDAwNTIiLCAwLjQwNTFdLCBbInQwMDUzIiwgMC40MDU1XSwgWyJ0MDA1NCIsIDAuNDA1XSwgWyJ0MDA1NSIsIDAuNDAzNl0sIFsidDAwNTYiLCAwLjQwMThdLCBbInQwMDU3IiwgMC4zOTk3XSwgWyJ0MDA1OCIsIDAuMzk3NV0sIFsidDAwNTkiLCAwLjM5NTddLCBbInQwMDYwIiwgMC4zOTQxXSwgWyJ0MDA2MSIsIDAuMzkyOV0sIFsidDAwNjIiLCAwLjM5MjFdLCBbInQwMDYzIiwgMC4zOTE4XSwgWyJ0MDA2NCIsIDAuMzkyMl0sIFsidDAwNjUiLCAwLjM5MzJdLCBbInQwMDY2IiwgMC4zOTQ5XSwgWyJ0MDA2NyIsIDAuMzk2Nl0sIFsidDAwNjgiLCAwLjM5ODJdLCBbInQwMDY5IiwgMC4zOTk1XSwgWyJ0MDA3MCIsIDAuNDAwN10sIFsidDAwNzEiLCAwLjQwMTVdLCBbInQwMDcyIiwgMC40MDI0XV19",
+        "map"
+      ],
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "efficiency",
+      [
+        "MC4zNQ==",
+        "float"
+      ],
+      "coal_ramp"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "efficiency_at_min_load",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImluZGV4X25hbWUiOiAidGltZSIsICJkYXRhIjogW1sidDAwMDEiLCAwLjMwNDldLCBbInQwMDAyIiwgMC4zMDU2XSwgWyJ0MDAwMyIsIDAuMzA2Ml0sIFsidDAwMDQiLCAwLjMwNjddLCBbInQwMDA1IiwgMC4zMDddLCBbInQwMDA2IiwgMC4zMDY2XSwgWyJ0MDAwNyIsIDAuMzA1NF0sIFsidDAwMDgiLCAwLjMwMzhdLCBbInQwMDA5IiwgMC4zMDE5XSwgWyJ0MDAxMCIsIDAuM10sIFsidDAwMTEiLCAwLjI5ODNdLCBbInQwMDEyIiwgMC4yOTY5XSwgWyJ0MDAxMyIsIDAuMjk1OF0sIFsidDAwMTQiLCAwLjI5NTFdLCBbInQwMDE1IiwgMC4yOTQ4XSwgWyJ0MDAxNiIsIDAuMjk1Ml0sIFsidDAwMTciLCAwLjI5NjJdLCBbInQwMDE4IiwgMC4yOTc2XSwgWyJ0MDAxOSIsIDAuMjk5MV0sIFsidDAwMjAiLCAwLjMwMDZdLCBbInQwMDIxIiwgMC4zMDE3XSwgWyJ0MDAyMiIsIDAuMzAyN10sIFsidDAwMjMiLCAwLjMwMzVdLCBbInQwMDI0IiwgMC4zMDQzXSwgWyJ0MDAyNSIsIDAuMzA0XSwgWyJ0MDAyNiIsIDAuMzA0N10sIFsidDAwMjciLCAwLjMwNTNdLCBbInQwMDI4IiwgMC4zMDU5XSwgWyJ0MDAyOSIsIDAuMzA2MV0sIFsidDAwMzAiLCAwLjMwNThdLCBbInQwMDMxIiwgMC4zMDQ1XSwgWyJ0MDAzMiIsIDAuMzAyOF0sIFsidDAwMzMiLCAwLjMwMDhdLCBbInQwMDM0IiwgMC4yOTg4XSwgWyJ0MDAzNSIsIDAuMjk3XSwgWyJ0MDAzNiIsIDAuMjk1NV0sIFsidDAwMzciLCAwLjI5NDNdLCBbInQwMDM4IiwgMC4yOTM2XSwgWyJ0MDAzOSIsIDAuMjkzM10sIFsidDAwNDAiLCAwLjI5MzddLCBbInQwMDQxIiwgMC4yOTQ3XSwgWyJ0MDA0MiIsIDAuMjk2M10sIFsidDAwNDMiLCAwLjI5NzhdLCBbInQwMDQ0IiwgMC4yOTk0XSwgWyJ0MDA0NSIsIDAuMzAwNV0sIFsidDAwNDYiLCAwLjMwMTZdLCBbInQwMDQ3IiwgMC4zMDI1XSwgWyJ0MDA0OCIsIDAuMzAzNF0sIFsidDAwNDkiLCAwLjMwMzFdLCBbInQwMDUwIiwgMC4zMDM5XSwgWyJ0MDA1MSIsIDAuMzA0NF0sIFsidDAwNTIiLCAwLjMwNTFdLCBbInQwMDUzIiwgMC4zMDU1XSwgWyJ0MDA1NCIsIDAuMzA1XSwgWyJ0MDA1NSIsIDAuMzAzNl0sIFsidDAwNTYiLCAwLjMwMThdLCBbInQwMDU3IiwgMC4yOTk3XSwgWyJ0MDA1OCIsIDAuMjk3NV0sIFsidDAwNTkiLCAwLjI5NTddLCBbInQwMDYwIiwgMC4yOTQxXSwgWyJ0MDA2MSIsIDAuMjkyOV0sIFsidDAwNjIiLCAwLjI5MjFdLCBbInQwMDYzIiwgMC4yOTE4XSwgWyJ0MDA2NCIsIDAuMjkyMl0sIFsidDAwNjUiLCAwLjI5MzJdLCBbInQwMDY2IiwgMC4yOTQ5XSwgWyJ0MDA2NyIsIDAuMjk2Nl0sIFsidDAwNjgiLCAwLjI5ODJdLCBbInQwMDY5IiwgMC4yOTk1XSwgWyJ0MDA3MCIsIDAuMzAwN10sIFsidDAwNzEiLCAwLjMwMTVdLCBbInQwMDcyIiwgMC4zMDI0XV19",
+        "map"
+      ],
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "unit",
+      "coal_plant",
       "efficiency_at_min_load",
       [
         "MC4z",
@@ -14928,6 +15098,16 @@
         "float"
       ],
       "coal"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "existing",
+      [
+        "MzAwLjA=",
+        "float"
+      ],
+      "coal_plant_300"
     ],
     [
       "unit",
@@ -16381,19 +16561,6 @@
         "coal_chp",
         "heat"
       ],
-      "capacity_max_coeff",
-      [
-        "MS4w",
-        "float"
-      ],
-      "coal_chp_extraction"
-    ],
-    [
-      "unit__outputNode",
-      [
-        "coal_chp",
-        "heat"
-      ],
       "constraint_flow_coeff",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1siY29hbF9jaHBfZml4IiwgLTAuNV1dLCAiaW5kZXhfbmFtZSI6ICJjb25zdHJhaW50In0=",
@@ -16418,11 +16585,11 @@
       "unit__outputNode",
       [
         "coal_chp",
-        "west"
+        "heat"
       ],
-      "capacity_max_coeff",
+      "max_share_of_capacity",
       [
-        "MC44",
+        "MS4w",
         "float"
       ],
       "coal_chp_extraction"
@@ -16465,6 +16632,19 @@
         "float"
       ],
       "inertia"
+    ],
+    [
+      "unit__outputNode",
+      [
+        "coal_chp",
+        "west"
+      ],
+      "max_share_of_capacity",
+      [
+        "MC44",
+        "float"
+      ],
+      "coal_chp_extraction"
     ],
     [
       "unit__outputNode",
@@ -16686,6 +16866,19 @@
         "float"
       ],
       "must_run_system"
+    ],
+    [
+      "unit__outputNode",
+      [
+        "wind_plant",
+        "west"
+      ],
+      "other_operational_cost",
+      [
+        "MS4w",
+        "float"
+      ],
+      "wind_variable_cost"
     ]
   ],
   "alternatives": [
@@ -16724,6 +16917,10 @@
     [
       "battery",
       ""
+    ],
+    [
+      "battery_high_temperature",
+      "Sodium battery kept hot: 0.5 % of the stored energy per hour."
     ],
     [
       "battery_invest",
@@ -16782,6 +16979,10 @@
       ""
     ],
     [
+      "coal_efficiency_by_temperature",
+      "Efficiency of the coal units by the outdoor temperature."
+    ],
+    [
       "coal_invest",
       ""
     ],
@@ -16796,6 +16997,10 @@
     [
       "coal_min_updowntime",
       ""
+    ],
+    [
+      "coal_plant_300",
+      "A coal plant of 300 MW, at 80 % on the second day."
     ],
     [
       "coal_ramp",
@@ -16866,12 +17071,16 @@
       ""
     ],
     [
-      "dr_shift_holding_loss",
-      "Small holding loss on the demand-response shift storage (dr_storage). Breaks the tie between equally-cheap shift timings so the optimum is unique (issue #328)."
+      "dr_shift_loss",
+      "Shifted heating and cooling demand loses 1 % per hour of waiting."
     ],
     [
       "ev",
       ""
+    ],
+    [
+      "ev_standby_loss",
+      "Electric cars standing with their electronics and battery care on: 0.1 % per hour."
     ],
     [
       "fullYear",
@@ -16994,6 +17203,10 @@
       ""
     ],
     [
+      "power_market",
+      "Line to a power market with an hourly price."
+    ],
+    [
       "reserve",
       ""
     ],
@@ -17056,6 +17269,10 @@
     [
       "wind_no_investment_10yr",
       ""
+    ],
+    [
+      "wind_variable_cost",
+      "Variable operation and maintenance cost of the wind plant."
     ]
   ],
   "scenarios": [
@@ -17549,6 +17766,11 @@
     [
       "5weeks_battery_intraperiod_blocks",
       "bind_battery_intraperiod_blocks",
+      "power_market"
+    ],
+    [
+      "5weeks_battery_intraperiod_blocks",
+      "power_market",
       null
     ],
     [
@@ -17924,6 +18146,11 @@
     [
       "coal_co2_limit",
       "co2_limit",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "coal_co2_limit",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -18174,6 +18401,16 @@
     [
       "coal_wind_ev",
       "ev",
+      "wind_variable_cost"
+    ],
+    [
+      "coal_wind_ev",
+      "wind_variable_cost",
+      "ev_standby_loss"
+    ],
+    [
+      "coal_wind_ev",
+      "ev_standby_loss",
       null
     ],
     [
@@ -18229,6 +18466,11 @@
     [
       "coal_wind_min_uptime",
       "coal_min_updowntime",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "coal_wind_min_uptime",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -18604,6 +18846,16 @@
     [
       "dr_shift_demand",
       "dr_shift_demand",
+      "wind_variable_cost"
+    ],
+    [
+      "dr_shift_demand",
+      "wind_variable_cost",
+      "dr_shift_loss"
+    ],
+    [
+      "dr_shift_demand",
+      "dr_shift_loss",
       null
     ],
     [
@@ -18649,6 +18901,16 @@
     [
       "fullYear_roll",
       "dispatch_fullYear_roll",
+      "wind_variable_cost"
+    ],
+    [
+      "fullYear_roll",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "fullYear_roll",
+      "battery_high_temperature",
       null
     ],
     [
@@ -18774,6 +19036,16 @@
     [
       "multi_fullYear_battery",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery",
+      "battery_high_temperature",
       null
     ],
     [
@@ -18854,6 +19126,16 @@
     [
       "multi_fullYear_battery_nested_24h_invest_one_solve",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery_nested_24h_invest_one_solve",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery_nested_24h_invest_one_solve",
+      "battery_high_temperature",
       null
     ],
     [
@@ -18944,6 +19226,16 @@
     [
       "multi_fullYear_battery_nested_multi_invest",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery_nested_multi_invest",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery_nested_multi_invest",
+      "battery_high_temperature",
       null
     ],
     [
@@ -19029,6 +19321,16 @@
     [
       "multi_fullYear_battery_nested_sample_invest_one_solve",
       "unlimited_investment",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_fullYear_battery_nested_sample_invest_one_solve",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_fullYear_battery_nested_sample_invest_one_solve",
+      "battery_high_temperature",
       null
     ],
     [
@@ -19174,6 +19476,16 @@
     [
       "multi_year_one_solve_battery",
       "invest_allYears_5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "multi_year_one_solve_battery",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "multi_year_one_solve_battery",
+      "battery_high_temperature",
       null
     ],
     [
@@ -19654,11 +19966,6 @@
     [
       "network_all_tech",
       "dr_shift_demand",
-      "dr_shift_holding_loss"
-    ],
-    [
-      "network_all_tech",
-      "dr_shift_holding_loss",
       "coal_min_load"
     ],
     [
@@ -19679,6 +19986,11 @@
     [
       "network_all_tech",
       "water_pump_delayed",
+      "dr_shift_loss"
+    ],
+    [
+      "network_all_tech",
+      "dr_shift_loss",
       null
     ],
     [
@@ -19949,6 +20261,11 @@
     [
       "network_coal_wind_reserve_n_1",
       "reserve_n_1",
+      "coal_plant_300"
+    ],
+    [
+      "network_coal_wind_reserve_n_1",
+      "coal_plant_300",
       null
     ],
     [
@@ -19994,6 +20311,16 @@
     [
       "network_wind_coal_battery_fullYear_invest",
       "fullYear",
+      "wind_variable_cost"
+    ],
+    [
+      "network_wind_coal_battery_fullYear_invest",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "network_wind_coal_battery_fullYear_invest",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20149,6 +20476,26 @@
     [
       "test_a_lot",
       "anti_energy_plant",
+      "wind_variable_cost"
+    ],
+    [
+      "test_a_lot",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "test_a_lot",
+      "battery_high_temperature",
+      "ev_standby_loss"
+    ],
+    [
+      "test_a_lot",
+      "ev_standby_loss",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "test_a_lot",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -20274,6 +20621,26 @@
     [
       "test_a_lot_but_not_multi_year",
       "5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "battery_high_temperature",
+      "ev_standby_loss"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "ev_standby_loss",
+      "coal_efficiency_by_temperature"
+    ],
+    [
+      "test_a_lot_but_not_multi_year",
+      "coal_efficiency_by_temperature",
       null
     ],
     [
@@ -20384,6 +20751,16 @@
     [
       "wind_battery",
       "battery",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20414,6 +20791,16 @@
     [
       "wind_battery_invest",
       "5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20464,6 +20851,16 @@
     [
       "wind_battery_invest_lifetime_choice",
       "invest_allYears_5weeks",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest_lifetime_choice",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest_lifetime_choice",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20519,6 +20916,16 @@
     [
       "wind_battery_invest_lifetime_renew",
       "lifetime_renew",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew",
+      "battery_high_temperature",
       null
     ],
     [
@@ -20569,6 +20976,16 @@
     [
       "wind_battery_invest_lifetime_renew_4solve",
       "lifetime_renew",
+      "wind_variable_cost"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew_4solve",
+      "wind_variable_cost",
+      "battery_high_temperature"
+    ],
+    [
+      "wind_battery_invest_lifetime_renew_4solve",
+      "battery_high_temperature",
       null
     ],
     [

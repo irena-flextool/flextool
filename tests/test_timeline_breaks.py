@@ -15,12 +15,12 @@ import pandas as pd
 import pytest
 
 from flextool.plot_outputs.format_helpers import (
-    insert_timeline_breaks,
+    break_positions,
     load_timeline_breaks,
-    split_at_timeline_breaks,
     write_timeline_breaks,
 )
 from flextool.process_outputs._timeline_breaks import timeline_breaks
+from flextool.scenario_comparison.step_frames import insert_timeline_breaks
 
 LINK = ["period", "time", "period_previous", "time_previous"]
 
@@ -121,19 +121,11 @@ def _frame(index: pd.Index, columns=("a", "b")) -> pd.DataFrame:
 TWO_PERIODS = _dt([("p1", f"t{i:04d}") for i in range(47, 52)] + [("p2", f"t{i:04d}") for i in range(47, 52)])
 
 
-def test_split_is_keyed_on_period_and_time():
-    """A break at (p2, t0049) splits p2 only, not p1's t0049; the period start (p2, t0047) is not in the set."""
-    df = _frame(TWO_PERIODS)
-    segments = split_at_timeline_breaks(df, _dt([("p2", "t0049")]))
-    assert [len(s) for s in segments] == [7, 3]
-    assert segments[1].index[0] == ("p2", "t0049")
-
-
 def test_insert_puts_gap_rows_at_the_breaks_and_keeps_values():
     """n + 3 x breaks rows; NaN rows exactly before each break row, labelled with the row before them; the other
     rows equal the input row for row."""
     df = _frame(TWO_PERIODS)
-    breaks = _dt([("p2", "t0047"), ("p2", "t0049")])
+    breaks = [("p2", "t0047"), ("p2", "t0049")]
     out = insert_timeline_breaks(df, breaks)
     assert len(out) == len(df) + 3 * 2
     gap = out.isna().all(axis=1).to_numpy()
@@ -145,40 +137,31 @@ def test_insert_puts_gap_rows_at_the_breaks_and_keeps_values():
 
 def test_insert_without_matching_breaks_returns_the_frame():
     df = _frame(TWO_PERIODS)
-    assert insert_timeline_breaks(df, _dt([("p3", "t0049")])) is df
+    assert insert_timeline_breaks(df, [("p3", "t0049")]) is df
     assert insert_timeline_breaks(df, None) is df
-
-
-def _time_only(times) -> pd.DataFrame:
-    return _frame(pd.Index(times, name="time"))
 
 
 TIMES = [f"t{i:04d}" for i in range(47, 52)]
 
 
-def test_time_only_rows_match_when_the_breaks_hold_one_period():
-    out = insert_timeline_breaks(_time_only(TIMES), _dt([("p2", "t0049")]))
-    assert np.flatnonzero(out.isna().all(axis=1).to_numpy()).tolist() == [2, 3, 4]
+@pytest.mark.parametrize(("breaks", "shown", "expected"), [
+    ([("p2", "t0049")], None, [2]),                                            # the breaks hold one period
+    ([("p1", "t0048"), ("p2", "t0049")], None, []),                            # which period is not known
+    ([("p1", "t0048"), ("p2", "t0049")], ["p1"], [1]),                         # the period of the file
+    ([("p1", "t0049"), ("p2", "t0049"), ("p3", "t0050")], ["p1", "p2"], [2]),  # periods with the same breaks share rows
+    ([("p1", "t0048"), ("p2", "t0049")], ["p1", "p2"], []),
+    ([("p1", "t0048")], ["p1", "p2"], []),
+    ([("p1", "t0047")], ["p1"], []),                                           # the first row starts no new line
+])
+def test_break_positions_of_rows_without_a_period(breaks, shown, expected):
+    assert break_positions(frozenset(breaks), TIMES, None, shown).tolist() == expected
 
 
-def test_time_only_rows_without_a_known_period_and_several_break_periods_get_no_breaks():
-    df = _time_only(TIMES)
-    assert insert_timeline_breaks(df, _dt([("p1", "t0048"), ("p2", "t0049")])) is df
-
-
-def test_time_only_rows_use_the_file_member_period():
-    """The frame was cut to file member p1: only p1's breaks apply."""
-    out = insert_timeline_breaks(_time_only(TIMES), _dt([("p1", "t0048"), ("p2", "t0049")]), period="p1")
-    assert np.flatnonzero(out.isna().all(axis=1).to_numpy()).tolist() == [1, 2, 3]
-
-
-def test_time_only_rows_use_the_period_column_level():
-    """Columns per period (a subplot per period): breaks apply when those periods share one set of break times."""
-    cols = pd.MultiIndex.from_tuples([("p1", "x"), ("p2", "x")], names=["period", "unit"])
-    df = pd.DataFrame(np.arange(10.0).reshape(5, 2), index=pd.Index(TIMES, name="time"), columns=cols)
-    same = insert_timeline_breaks(df, _dt([("p1", "t0049"), ("p2", "t0049"), ("p3", "t0050")]))
-    assert np.flatnonzero(same.isna().all(axis=1).to_numpy()).tolist() == [2, 3, 4]
-    assert insert_timeline_breaks(df, _dt([("p1", "t0048"), ("p2", "t0049")])) is df
+def test_break_positions_are_keyed_on_period_and_time():
+    """A break at (p2, t0049) is one in p2 only, not at p1's t0049; rows without a step level have none."""
+    periods, times = zip(*TWO_PERIODS)
+    assert break_positions({("p2", "t0049")}, times, periods).tolist() == [7]
+    assert break_positions({("p2", "t0049")}, None, periods).tolist() == []
 
 
 # ---------------------------------------------------------------------------
@@ -191,8 +174,7 @@ def test_write_and_load_round_trip_with_union(tmp_path):
     b.mkdir()
     write_timeline_breaks(a, _dt([("p1", "t0049")]))
     write_timeline_breaks(b, _dt([("p1", "t0049"), ("p2", "t0001")]))
-    assert sorted(load_timeline_breaks(a, b)) == [("p1", "t0049"), ("p2", "t0001")]
-    assert list(load_timeline_breaks(a, b).names) == ["period", "time"]
+    assert load_timeline_breaks(a, b) == [("p1", "t0049"), ("p2", "t0001")]
 
 
 @pytest.mark.parametrize("old", [pd.DataFrame({"period": ["p2020"], "t": ["t0049"]}),

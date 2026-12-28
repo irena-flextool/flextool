@@ -7,9 +7,9 @@ coefficient factors.  Nothing here emits rows or columns.
 
 import polars as pl
 from polar_high import Param, Sum, Where
-from polar_high.engine import Var
+from polar_high.engine import Expr, Var
 
-from flextool.engine.input._axis_enums import filter_isin, rename_to_axis
+from flextool.engine.input._axis_enums import filter_isin, join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.params._branch import inherit_anchor_period
 
@@ -57,6 +57,18 @@ def _flow_node_view(v_flow: Var, side: str, extra: "dict[str, str] | None" = Non
     return Var(name=v_flow.name,
                dims=tuple(mapping.get(c, c) for c in v_flow.dims),
                frame=v_flow.frame.pipe(rename_to_axis, mapping))
+
+
+def net_flow(b, arcs: pl.DataFrame) -> "Var | Expr":
+    """The flow of the ``arcs`` (p, source, sink, ...) from source to sink, in units of unitsize: ``v_flow``, less
+    ``v_flow_back`` where they hold the arc of a one-variable connection (``no_losses_no_variable_cost``, a DC power-flow
+    line), whose reverse flow has no arc of its own.  For every term that asks what a process takes from or gives to a node;
+    a term that counts each direction (a user constraint, a reserve, the non-synchronous share) reads the two variables."""
+    if b.v_flow_back is None:
+        return b.v_flow
+    keys = ["p", "source", "sink"]
+    back = join_aligned(b.twoway1var_arcs.select(keys), arcs.select(keys), on=keys, how="semi")
+    return b.v_flow - Where(b.v_flow_back, back) if back.height > 0 else b.v_flow
 
 
 def _entity_rows(frame: pl.DataFrame, ent_col: str, members: pl.DataFrame,
@@ -168,12 +180,13 @@ def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axi
     return out if out.height > 0 else pl.DataFrame(schema=out_schema)
 
 
-def leaf_rows(terms: pl.DataFrame, key: str, var: "Var | pl.DataFrame", d_leaf: "pl.DataFrame | None"
+def leaf_rows(terms: pl.DataFrame, key: "str | tuple[str, ...]", var: "Var | pl.DataFrame", d_leaf: "pl.DataFrame | None"
              ) -> tuple[bool, pl.DataFrame, pl.DataFrame]:
     """``(is_path, rows, mask)`` for the ``Σ_d`` block shared by every ``*_total`` family.
 
     ``terms`` is the actual support of the Σ term — every row has a ``key`` column (``"p"``/
-    ``"n"`` for an entity total, ``"g"`` for a group total) and a ``"d"`` column, already
+    ``"n"`` for an entity total, ``"g"`` for a group total; a tuple of columns for a row with
+    several) and a ``"d"`` column, already
     restricted to rows that have the variable (an entity caller intersects its ``over`` with
     ``var.frame.select(key, "d")``; a group caller additionally joins in the group's members —
     callers apply the #43 restriction this way before calling this).  With one scenario leaf (or
@@ -191,25 +204,26 @@ def leaf_rows(terms: pl.DataFrame, key: str, var: "Var | pl.DataFrame", d_leaf: 
     returned.  ``var`` is the variable of the Σ term, or a frame with the ``d`` of the variables when the term
     sums several (a retirement total: v_divest and v_divest_built).
     """
+    keys = [key] if isinstance(key, str) else list(key)
     if d_leaf is None or getattr(d_leaf, "height", 0) == 0:
-        return False, terms.select(key).unique(), terms
+        return False, terms.select(keys).unique(), terms
     support = var if isinstance(var, pl.DataFrame) else var.frame
     d_dtype = support.schema["d"]
     leaves_all = (d_leaf if d_leaf.schema["d"] == d_dtype
                   else d_leaf.with_columns(pl.col("d").cast(d_dtype, strict=False)))
     leaves = leaves_all.join(support.select("d").unique(), on="d", how="semi")
     if leaves.height == 0 or leaves["leaf"].n_unique() <= 1:
-        return False, terms.select(key).unique(), terms
+        return False, terms.select(keys).unique(), terms
     mask = terms.join(leaves_all, on="d", how="inner")
     # Leaves of one key with the SAME d-support give the same row (e.g. a here-and-now investment at a period
     # label, on every branch path): keep the first sorted leaf.  When that leaves one row per key, the rows are the
     # legacy single-path shape (each key's row sums its whole support).
-    support = (mask.group_by(key, "leaf").agg(pl.col("d").cast(pl.Utf8).sort().alias("__support"))
-               .sort(key, "leaf").unique(subset=[key, "__support"], keep="first", maintain_order=True))
-    mask = mask.join(support.select(key, "leaf"), on=[key, "leaf"], how="semi")
-    if support.group_by(key).len()["len"].max() <= 1:
-        return False, terms.select(key).unique(), terms
-    rows = mask.select(key, "leaf").unique()
+    support = (mask.group_by(*keys, "leaf").agg(pl.col("d").cast(pl.Utf8).sort().alias("__support"))
+               .sort(*keys, "leaf").unique(subset=[*keys, "__support"], keep="first", maintain_order=True))
+    mask = mask.join(support.select(*keys, "leaf"), on=[*keys, "leaf"], how="semi")
+    if support.group_by(keys).len()["len"].max() <= 1:
+        return False, terms.select(keys).unique(), terms
+    rows = mask.select(*keys, "leaf").unique()
     return True, rows, mask
 
 
@@ -265,8 +279,7 @@ def check_max_cap(over: pl.DataFrame, cap: "pl.DataFrame | None", key: str, *, p
     """Raise ``FlexToolConfigError`` (FA-12) when some ``(key, d)`` row of ``over`` — the cumulative-capacity rows of
     the entities that author ``cumulative_max_capacity``, restricted to those with the variable — has no
     matching value in ``cap`` (the sparse Param supplying the RHS): a period the author's own map leaves out on the
-    investment axis would otherwise read as 0.  (A missing parameter is an input error, ``validate_basic_sanity``;
-    ``cumulative_limits`` with only a minimum has no maximum rows.)"""
+    investment axis would otherwise read as 0.  (A missing parameter is an input error, ``validate_basic_sanity``.)"""
     if cap is None:
         return
     join_keys = [key, "d"]
@@ -394,7 +407,7 @@ def _coef_factor(pairs: "pl.DataFrame", coef: "Param", keys: list,
     inner join) would DROP any tuple missing from ``coef`` — collapsing the
     term to 0 instead of multiplying by the schema default.  This is the same
     hazard as :func:`_availability_factor`; here it covers static per-arc
-    coefficients (e.g. ``capacity_min_coeff`` keyed ``(p, sink)``).  The join
+    coefficients (e.g. ``min_share_of_min_load`` keyed ``(p, sink)``).  The join
     keys are compared as ``Utf8`` to bridge Enum-vocabulary edges between the
     consumer set and the coefficient Param.
     """
@@ -497,7 +510,7 @@ def branch_periods_inherit(d, frame: pl.DataFrame, group_keys: "tuple[str, ...]"
 def with_share_reached(d, rows: pl.DataFrame) -> pl.DataFrame:
     """``rows`` (with ``d``) plus ``fdk``: f_d_k[α(d)] (``p_co2_f_d_k``, the share of the period's hours reached by the
     end of the solve's horizon; a forecast branch period inheriting its period's), 1.0 where it has no row or is
-    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_period``, the period_total
+    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_annual``, the period_total
     user constraints)."""
     fdk = getattr(d, "p_co2_f_d_k", None)
     if fdk is None:

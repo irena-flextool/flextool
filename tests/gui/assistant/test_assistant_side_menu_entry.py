@@ -33,39 +33,26 @@ UNAVAILABLE = ("The AI assistant's packages are missing or broken in this instal
                "FlexTool… or pip install --upgrade flextool) to install them.")
 
 
-def test_the_entry_sits_above_execution_jobs_and_is_as_wide(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from flextool.gui import main_window as main_window_module
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        entry = main._assistant
-        frame = entry.frame
-        side_menu = frame.master
-        assert frame.grid_info()["row"] == 5
-        assert main.execution_menu_btn.grid_info()["row"] == 6
-        assert int(side_menu.grid_rowconfigure(4)["weight"]) == 1          # the stretch spacer
-        assert str(entry.chat_button.cget("text")) == "AI assistant…"
-        assert str(entry.settings_button.cget("text")) in ("⚙", "…")
-        pump(main, lambda: frame.winfo_width() == main.execution_menu_btn.winfo_width(), timeout=3)
-        assert frame.winfo_rootx() == main.execution_menu_btn.winfo_rootx()
-        # One empty row between "Png settings…" and "AI assistant…", and nothing overlaps.
-        row_height = main.plot_menu_btn.winfo_height()
-        gap = entry.chat_button.winfo_rooty() - (main.plot_menu_btn.winfo_rooty() + row_height)
-        assert gap >= row_height
-        bottoms = [(w.winfo_rooty(), w.winfo_rooty() + w.winfo_height()) for w in (
-            main.plot_menu_btn, entry.chat_button, main.execution_menu_btn, main.view_results_btn)]
-        assert all(top_next >= bottom for (_t, bottom), (top_next, _b) in zip(bottoms, bottoms[1:]))
-        assert entry.available
-    finally:
-        main.destroy()
-        gc.collect()
+def test_the_entry_sits_above_execution_jobs_and_is_as_wide(open_window) -> None:
+    main = open_window()
+    entry = main._assistant
+    frame = entry.frame
+    side_menu = frame.master
+    assert frame.grid_info()["row"] == 5
+    assert main.execution_menu_btn.grid_info()["row"] == 6
+    assert int(side_menu.grid_rowconfigure(4)["weight"]) == 1          # the stretch spacer
+    assert str(entry.chat_button.cget("text")) == "AI assistant…"
+    assert str(entry.settings_button.cget("text")) in ("⚙", "…")
+    pump(main, lambda: frame.winfo_width() == main.execution_menu_btn.winfo_width(), timeout=3)
+    assert frame.winfo_rootx() == main.execution_menu_btn.winfo_rootx()
+    # One empty row between "Png settings…" and "AI assistant…", and nothing overlaps.
+    row_height = main.plot_menu_btn.winfo_height()
+    gap = entry.chat_button.winfo_rooty() - (main.plot_menu_btn.winfo_rooty() + row_height)
+    assert gap >= row_height
+    bottoms = [(w.winfo_rooty(), w.winfo_rooty() + w.winfo_height()) for w in (
+        main.plot_menu_btn, entry.chat_button, main.execution_menu_btn, main.view_results_btn)]
+    assert all(top_next >= bottom for (_t, bottom), (top_next, _b) in zip(bottoms, bottoms[1:]))
+    assert entry.available
 
 
 class FakeMain(tk.Toplevel):

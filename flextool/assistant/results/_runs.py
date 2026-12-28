@@ -30,7 +30,7 @@ from flextool import run_record
 from flextool.assistant import project
 from flextool.assistant.context import NO_RECORD_STATE, AssistantContext
 from flextool.assistant.caps import Rendered
-from flextool.assistant.errors import ToolError, close_names, message, name_list, quoted
+from flextool.assistant.errors import ToolError, close_names, message, name_list, quoted, render
 from flextool.assistant.project import _iso
 
 COMPARISON_METADATA = "_metadata.json"
@@ -95,6 +95,7 @@ _summaries: dict[Any, dict] = {}
 def _summary(ctx: AssistantContext, source: project.Source) -> dict:
     """``{scenarios, database_version, version_status, behaviour_notices, problem}`` of one source."""
     from flextool.assistant.inputs import _db
+    from flextool.update_flextool.shipped_defaults import difference_line, listed
 
     out: dict[str, Any] = {"scenarios": None, "database_version": None, "version_status": None,
                            "behaviour_notices": [], "problem": None}
@@ -113,11 +114,17 @@ def _summary(ctx: AssistantContext, source: project.Source) -> dict:
     cached = _summaries.get(db.key)
     if cached is None:
         cached = {"scenarios": db.scenario_names(), "database_version": db.version,
-                  "version_status": _db.version_status(db.version), "behaviour_notices": list(db.behaviour_notices)}
+                  "version_status": _db.version_status(db.version), "behaviour_notices": list(db.behaviour_notices),
+                  "changed_defaults": [difference_line(d) for d in db.changed_defaults.values()],
+                  "overwritten_defaults": db.overwritten_defaults}
         _summaries[db.key] = cached
     out.update(cached)
-    if notes:
-        out["problem"] = " ".join(notes)
+    changed, overwritten = out.pop("changed_defaults"), out.pop("overwritten_defaults")
+    if changed:
+        fields = {"n": len(changed), "problem": "; ".join(changed)}
+        notes = [*notes, render("overwritten_defaults", {**fields, "what": listed(overwritten)}, ctx.redact)
+                 if overwritten else render("changed_defaults", fields, ctx.redact)]
+    out["problem"] = " ".join(notes) or None
     return out
 
 
@@ -238,21 +245,10 @@ def _source_of(ctx: AssistantContext, folder: Path, settings, sources: list[proj
 
 def _input_changed(ctx: AssistantContext, status: dict, source: project.Source | None) -> bool | None:
     """Whether the run's input file changed after the run read it (``None`` when it cannot be told)."""
-    recorded = status.get("input") or {}
     if source is None:
         return None
-    if recorded.get("source_file"):
-        then, path = recorded.get("source_file_mtime"), source.path
-    else:
-        then, path = recorded.get("db_mtime"), source.database_path(ctx.project_path)
-    stamp = run_record.parse_iso(then)
-    if stamp is None:
-        return None
-    try:
-        now = path.stat().st_mtime
-    except OSError:
-        return None
-    return int(now) > int(stamp.timestamp())
+    change = run_record.input_change(status, source.path, source.database_path(ctx.project_path))
+    return None if change is None else change.changed
 
 
 #: States of a record that exists but whose times cannot be read (a strict read's answers).

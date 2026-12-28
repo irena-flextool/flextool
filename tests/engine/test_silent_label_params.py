@@ -22,10 +22,14 @@ whole LP (every MPS of the chain, canonical up to row/column order) plus the obj
 unconditional-write field (``sd``) was wrong before the per-entity fallback and is now a guard.
 
 Rolling key choice: ``fullYear_roll``'s active solve visits all four of its periods (p2020,
-p2025, p2030, p2035) across its 72 rolls, so a silent key of ``p2030`` resolves in the rolls whose window holds
-it.  ``roll_p2030_guard`` checks, at the FlexData level, that sd_probe's resolved value is present only in those rolls
-(rolls 35-53 of 72).  The silent values sit on ``sd_probe``, a storage of its own on an isolated node (in the case and
+p2025, p2030, p2035) across its rolls, so a silent key of ``p2030`` resolves in the rolls whose window holds
+it.  ``roll_p2030_guard`` also checks, at the FlexData level, that sd_probe's resolved value is present only in those
+rolls.  The silent values sit on ``sd_probe``, a storage of its own on an isolated node (in the case and
 the twin alike).
+
+Each parameter is resolved by itself, so ``avail``, ``varcost`` and ``sd`` stand in one model on ``coal_wind_ev``, where
+another unit or storage has the parameter too.  ``pen`` needs a model where no other node has it: it stands beside
+``ladder`` on ``coal_ladder_annual``, whose only node with a balance is west.
 """
 from __future__ import annotations
 
@@ -36,8 +40,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import storage_rows
-from tests.engine.test_cyclic_fix_start import _lp_snapshot
+from tests.db_utils import new_db, storage_rows
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -54,88 +58,77 @@ _PROBE_ENTITIES = [["node", "sd_probe"], *_PROBE_ENTITIES]
 
 def _probe(data: dict, *, name: str, base: str, values: list) -> dict:
     """``_overlay`` with the probe storage ``sd_probe`` added in the override alternative."""
-    return _lp_snapshot()._overlay(data, name=name, base=base, entities=_PROBE_ENTITIES,
+    return lp_snapshot()._overlay(data, name=name, base=base, entities=_PROBE_ENTITIES,
                                    values=[*_PROBE_VALUES, *values])
 
 
-# fullYear_roll's 4 periods; every one of them is seen in some roll's d (see module docstring).
-_FULLYEAR_ROLL_PERIODS = ("p2020", "p2025", "p2030", "p2035")
+def _fixture_values(name: str) -> list:
+    """The values ``[class, entity, parameter, packed value]`` that the LP fixture *name* writes
+    (``tools/lp_snapshot_fixtures``)."""
+    data = lp_snapshot().PATCHES[name](json.loads(TESTS_JSON.read_text(encoding="utf-8")))
+    rows = [v[:4] for v in data["parameter_values"] if v[4] == name]
+    assert rows, name
+    return rows
 
 
-def _pen_twin(data: dict) -> dict:
-    """west penalty_up / penalty_down written as the schema default 10000 (node penalty_up / penalty_down
-    default_value), which is what a Map with no key in the solve leaves the node with."""
-    return _lp_snapshot()._overlay(data, name="pen_twin", base="base", values=[
-        ["node", "west", "penalty_up", 10000.0], ["node", "west", "penalty_down", 10000.0]])
-
-
-def _avail_twin(data: dict) -> dict:
-    """Only wind_plant availability 0.5: coal_plant keeps the default availability."""
-    return _lp_snapshot()._overlay(data, name="avail_twin", base="coal_wind_ev", values=[
-        ["unit", "wind_plant", "availability", 0.5]])
-
-
-def _varcost_twin(data: dict) -> dict:
-    """Only (wind_plant, west) other_operational_cost 3.0: (coal_plant, west) keeps no operational cost."""
-    return _lp_snapshot()._overlay(data, name="varcost_twin", base="coal_wind_ev", values=[
-        ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", 3.0]])
-
-
-def _sd_case(data: dict) -> dict:
-    """sd_probe self_discharge_loss = {p2030: 0.1} with index ``x``: no key in the p2020 solve, so this value must
-    change nothing, and ev_battery keeps its own self_discharge_loss."""
-    lps = _lp_snapshot()
-    return _probe(data, name="sd_silent", base="coal_wind_ev", values=[
-        ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="x")]])
-
-
-def _no_patch(data: dict) -> dict:
+def _and_values(data: dict, name: str, packed: list) -> dict:
+    """*data* with the *packed* values in its alternative *name* too."""
+    data["parameter_values"] += [[*row, name] for row in packed]
     return data
 
 
-def _sd_twin(data: dict) -> dict:
-    """coal_wind_ev with the probe storage and no value of its own: what a map with no key in the solve leaves."""
-    return _probe(data, name="sd_twin", base="coal_wind_ev", values=[])
+def _pen_ladder_case(data: dict) -> dict:
+    """The depth-2 ladder, and west's penalty_up / penalty_down as a silent map without a key in the solve."""
+    return _and_values(lp_snapshot().PATCHES["ladder_ann_depth2"](data), "ladder_ann_depth2", _fixture_values("pen_silent"))
 
 
-# ---------------------------------------------------------------------------
-# T168-2: sd_lab -- the silent case against its LABELLED twin (not just "no override at all")
-# ---------------------------------------------------------------------------
+def _pen_ladder_twin(data: dict) -> dict:
+    """The depth-3 ladder of coal_ladder_annual, and west penalty_up / penalty_down written as the schema default 10000
+    (node penalty_up / penalty_down default_value), which is what a Map with no key in the solve leaves the node with."""
+    return lp_snapshot()._overlay(data, name="pen_ladder_twin", base="coal_ladder_annual", values=[
+        ["node", "west", "penalty_up", 10000.0], ["node", "west", "penalty_down", 10000.0]])
 
 
-def _sd_lab_twin(data: dict) -> dict:
-    """Same sd_probe self_discharge_loss = {p2030: 0.1}, but ``index_name="period"`` (labelled, unambiguous): the
-    reader classifies it as MAP_PERIOD directly, sd_probe's row is filtered out by the solve's own periods (p2030
-    is not p2020), and the LP equals ``coal_wind_ev``.  Before the fix: silent and labelled diverge, because
-    the silent form drops ev_battery's own loss too."""
-    lps = _lp_snapshot()
-    return _probe(data, name="sd_lab_twin", base="coal_wind_ev", values=[
-        ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="period")]])
+#: What the silent values of coal_plant leave: only wind_plant has an availability (coal_plant keeps the default) and only
+#: (wind_plant, west) an other_operational_cost ((coal_plant, west) keeps no operational cost).
+_PLAIN = [["unit", "wind_plant", "availability", 0.5],
+          ["unit__outputNode", ["wind_plant", "west"], "other_operational_cost", 3.0]]
 
 
-# ---------------------------------------------------------------------------
-# T168-2: sd_const_vs_map -- ev_battery's own loss as a constant vs. an equivalent silent map
-# ---------------------------------------------------------------------------
+def _silent_case(data: dict) -> dict:
+    """coal_plant's availability and (coal_plant, west)'s other_operational_cost silent beside wind_plant's constants, and
+    sd_probe self_discharge_loss = {p2030: 0.1} with index ``x``: no key in the p2020 solve, so these values must change
+    nothing, and ev_battery keeps its own self_discharge_loss, the constant 0.001.  A constant has no index column, so
+    sd_probe's lone unmatched key leaves the whole-frame value-domain probe ambiguous and only the per-entity fallback
+    saves ev_battery's own value."""
+    lps = lp_snapshot()
+    return _and_values(_probe(data, name="silent", base="coal_wind_ev", values=[
+        ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="x")]]),
+        "silent", [*_fixture_values("avail_silent"), *_fixture_values("varcost_silent")])
 
 
-def _sd_const_vs_map_case(data: dict) -> dict:
-    """ev_battery self_discharge_loss reasserted as the constant 0.0001 (its own authored value), plus sd_probe's
-    silent no-key map (same as ``_sd_case``).  ev_battery contributes nothing to the whole-frame value-domain
-    probe (a constant has no index column), so sd_probe's lone unmatched key leaves the probe ambiguous and only
-    the per-entity fallback saves ev_battery's own value."""
-    lps = _lp_snapshot()
-    return _probe(data, name="sd_const_vs_map", base="coal_wind_ev", values=[
-        ["storage", "ev_battery", "self_discharge_loss", 0.0001],
-        ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="x")]])
+def _no_value_twin(data: dict) -> dict:
+    """The probe storage without a value of its own: what a map with no key in the solve leaves."""
+    return _probe(data, name="no_value_twin", base="coal_wind_ev", values=_PLAIN)
 
 
-def _sd_const_vs_map_twin(data: dict) -> dict:
-    """The same value as a silent map keyed by the solve's own active period (p2020): the whole-frame probe
-    resolves this directly (p2020 is a genuine period), independently of the fix, so this twin is the
-    reference value for ``_sd_const_vs_map_case``."""
-    lps = _lp_snapshot()
-    return _probe(data, name="sd_const_vs_map_twin", base="coal_wind_ev", values=[
-        ["storage", "ev_battery", "self_discharge_loss", lps._pmap({"p2020": 0.0001}, index_name="x")],
+def _labelled_twin(data: dict) -> dict:
+    """The silent case against its LABELLED twin (not just "no override at all"): the same sd_probe
+    self_discharge_loss = {p2030: 0.1}, but ``index_name="period"`` (unambiguous): the reader classifies it as MAP_PERIOD
+    directly and sd_probe's row is filtered out by the solve's own periods (p2030 is not p2020).  Before the fix: silent
+    and labelled diverge, because the silent form drops ev_battery's own loss too."""
+    lps = lp_snapshot()
+    return _probe(data, name="labelled_twin", base="coal_wind_ev", values=[
+        *_PLAIN, ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="period")]])
+
+
+def _own_map_twin(data: dict) -> dict:
+    """ev_battery's own loss, a constant in the case, as a silent map keyed by the solve's own active period (p2020), beside
+    sd_probe's silent map without a key in the solve: the whole-frame probe resolves this directly (p2020 is a genuine
+    period), independently of the fix, so this twin is the reference value of the constant."""
+    lps = lp_snapshot()
+    return _probe(data, name="own_map_twin", base="coal_wind_ev", values=[
+        *_PLAIN, ["storage", "ev_battery", "self_discharge_loss", lps._pmap({"p2020": 0.001}, index_name="x")],
         ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="x")]])
 
 
@@ -148,7 +141,7 @@ def _sd_const_vs_map_twin(data: dict) -> dict:
 def _roll_p2050_case(data: dict) -> dict:
     """battery self_discharge_loss as the constant 0.001, plus sd_probe's silent map keyed by p2050 on fullYear_roll:
     p2050 is a period of no solve of tests.json (nor in a periods_available) and no time step."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     return _probe(data, name="roll_p2050", base="fullYear_roll", values=[
         ["storage", "battery", "self_discharge_loss", 0.001],
         ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2050": 0.1}, index_name="x")]])
@@ -157,7 +150,7 @@ def _roll_p2050_case(data: dict) -> dict:
 def _stoch_p_none_case(data: dict) -> dict:
     """coal_plant.efficiency = {p_none: 0.5} with index ``x`` on 2_day_stochastic_dispatch: p_none is a period of
     no solve of stochastics.json and no time step."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     return lps._overlay(data, name="stoch_p_none", base="2_day_stochastic_dispatch", values=[
         ["unit", "coal_plant", "efficiency", lps._pmap({"p_none": 0.5}, index_name="x")]])
 
@@ -183,13 +176,9 @@ def test_silent_map_keyed_by_no_period_stops_the_run(tmp_path_factory, patch, sc
     model.periods_available hint), not the time-series error ("no key on a timeline")."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.input._solve_state import FlexToolConfigError
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     work = tmp_path_factory.mktemp(scenario)
-    (work / "f.json").write_text(json.dumps(patch(json.loads(json_path.read_text()))))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", patch(json.loads(json_path.read_text())))
     with pytest.raises(FlexToolConfigError) as err:
         run_chain_from_db(url, scenario, work_folder=work / "w", warm=False)
     msg = str(err.value)
@@ -206,58 +195,57 @@ def test_silent_map_keyed_by_no_period_stops_the_run(tmp_path_factory, patch, sc
 # ---------------------------------------------------------------------------
 
 
+#: fullYear_roll with an 84 h horizon and a 72 h jump: a roll for each of its four 72-h periods that looks 12 h into the
+#: next one (of its own, 8 h every 4 h, 72 rolls).
+_LONG_ROLLS = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 84.0],
+               ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 72.0]]
+
+
 def _roll_p2030_guard_case(data: dict) -> dict:
     """sd_probe self_discharge_loss = {p2030: 0.1} with index ``x`` (silent) on fullYear_roll.  p2030 IS one of
     fullYear_roll's periods, so (unlike roll_sd/roll_const_vs_map) this does not reach the per-entity
     fallback: the whole-frame probe already resolves it via the union of keys.  Passes before and after; it
     guards that the per-roll resolution gives sd_probe's value in exactly the rolls whose window holds p2030."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     return _probe(data, name="roll_p2030_guard", base="fullYear_roll", values=[
-        ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="x")]])
+        *_LONG_ROLLS, ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="x")]])
 
 
 def _roll_p2030_guard_twin(data: dict) -> dict:
     """Same map, labelled (``index_name="period"``): unambiguous in every roll, so this is the reference LP
     for ``_roll_p2030_guard_case``."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     return _probe(data, name="roll_p2030_guard_twin", base="fullYear_roll", values=[
-        ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="period")]])
+        *_LONG_ROLLS, ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="period")]])
 
 
-# (case patch, case scenario, twin patch, twin scenario, json path); a patch is a name in lp_snapshot.PATCHES
-# (the S4-0 LP fixture of the same name) or a local function.
-CASES = [
-    pytest.param("pen_silent", "pen_silent", _pen_twin, "pen_twin", TESTS_JSON, id="pen-item167"),
-    pytest.param("avail_silent", "avail_silent", _avail_twin, "avail_twin", TESTS_JSON, id="avail-item168"),
-    pytest.param("varcost_silent", "varcost_silent", _varcost_twin, "varcost_twin", TESTS_JSON,
-                 id="varcost-item168"),
-    pytest.param("ladder_ann_depth2", "ladder_ann_depth2", _no_patch, "coal_ladder_annual", TESTS_JSON,
-                 id="ladder-item169"),
-    pytest.param(_sd_case, "sd_silent", _sd_twin, "sd_twin", TESTS_JSON, id="self_discharge-item168"),
-    pytest.param(_sd_case, "sd_silent", _sd_lab_twin, "sd_lab_twin", TESTS_JSON, id="sd_lab"),
-    pytest.param(_sd_const_vs_map_case, "sd_const_vs_map", _sd_const_vs_map_twin, "sd_const_vs_map_twin",
-                 TESTS_JSON, id="sd_const_vs_map"),
-    pytest.param(_roll_p2030_guard_case, "roll_p2030_guard", _roll_p2030_guard_twin, "roll_p2030_guard_twin",
-                 TESTS_JSON, id="roll_p2030_guard",
-                 marks=pytest.mark.nightly_heavy),
-]
+#: Case and twin: (patch, scenario).
+CASES = {"pen_ladder": (_pen_ladder_case, "ladder_ann_depth2"), "silent": (_silent_case, "silent"),
+         "roll": (_roll_p2030_guard_case, "roll_p2030_guard")}
+TWINS = [pytest.param("pen_ladder", _pen_ladder_twin, "pen_ladder_twin", id="penalty-and-ladder"),
+         pytest.param("silent", _no_value_twin, "no_value_twin", id="no-value"),
+         pytest.param("silent", _labelled_twin, "labelled_twin", id="labelled"),
+         pytest.param("silent", _own_map_twin, "own_map_twin", id="constant-and-map"),
+         pytest.param("roll", _roll_p2030_guard_twin, "roll_p2030_guard_twin", id="roll_p2030_guard")]
 
 
 def _build_and_run(tmp_path_factory, patch, scenario: str,
                    json_path: Path = TESTS_JSON) -> tuple[list[tuple[str, Path, float]], list[float]]:
+    """:func:`_built_and_steps` with each step's objective in place of the steps."""
+    built, steps = _built_and_steps(tmp_path_factory, patch, scenario, json_path)
+    return built, [float(s.solution.obj) for s in steps.values()]
+
+
+def _built_and_steps(tmp_path_factory, patch, scenario: str,
+                     json_path: Path = TESTS_JSON) -> tuple[list[tuple[str, Path, float]], dict]:
     """Build the DB from ``json_path`` + ``patch``, run the chain cold, and return every built Problem as
-    (solve, MPS path, objective offset) in build order plus each step's objective."""
+    (solve, MPS path, objective offset) in build order plus the steps."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.model import core
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    lps = _lp_snapshot()
-    fn = lps.PATCHES[patch] if isinstance(patch, str) else patch
+    lps = lp_snapshot()
     work = tmp_path_factory.mktemp(scenario)
-    (work / "f.json").write_text(json.dumps(fn(json.loads(json_path.read_text(encoding="utf-8")))))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", patch(json.loads(json_path.read_text(encoding="utf-8"))))
 
     built: list[tuple[str, Path, float]] = []
     original = core.build_flextool
@@ -275,20 +263,32 @@ def _build_and_run(tmp_path_factory, patch, scenario: str,
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(core, "build_flextool", capturing)
         # keep_solutions=True: a rolling solve only keeps its LAST roll's solution otherwise, and every
-        # step's objective is asserted below (T168-2's rolling cases have 72 steps).
+        # step's objective is asserted below.
         steps = run_chain_from_db(url, scenario, work_folder=work / "w", warm=False, keep_solutions=True)
     assert built, f"{scenario}: no Problem was built"
     assert steps and all(s.solution is not None and s.solution.optimal for s in steps.values())
-    return built, [float(s.solution.obj) for s in steps.values()]
+    return built, steps
 
 
-@pytest.mark.parametrize("case_patch, case_scenario, twin_patch, twin_scenario, json_path", CASES)
-def test_silent_label_case_builds_the_twin_lp(tmp_path_factory, case_patch, case_scenario, twin_patch,
-                                              twin_scenario, json_path):
-    lps = _lp_snapshot()
-    case_lp, case_obj = _build_and_run(tmp_path_factory, case_patch, case_scenario, json_path)
-    twin_lp, twin_obj = _build_and_run(tmp_path_factory, twin_patch, twin_scenario, json_path)
+@pytest.fixture(scope="module")
+def cases(tmp_path_factory):
+    """``cases(name)``: the LPs and the steps of that case, solved once."""
+    done = {}
 
+    def get(name: str):
+        if name not in done:
+            done[name] = _built_and_steps(tmp_path_factory, *CASES[name])
+        return done[name]
+    return get
+
+
+@pytest.mark.parametrize("case, twin_patch, twin_scenario", TWINS)
+def test_silent_label_case_builds_the_twin_lp(tmp_path_factory, cases, case, twin_patch, twin_scenario):
+    lps = lp_snapshot()
+    case_lp, case_steps = cases(case)
+    twin_lp, twin_obj = _build_and_run(tmp_path_factory, twin_patch, twin_scenario)
+
+    assert len(case_lp) == (4 if case == "roll" else 1)
     assert [s for s, _, _ in case_lp] == [s for s, _, _ in twin_lp]
     diffs = {}
     for (solve, pa, off_a), (_, pb, off_b) in zip(case_lp, twin_lp):
@@ -296,7 +296,7 @@ def test_silent_label_case_builds_the_twin_lp(tmp_path_factory, case_patch, case
         if msgs:
             diffs[solve] = msgs
     assert not diffs, f"case LP differs from its twin: {diffs}"
-    assert case_obj == pytest.approx(twin_obj, rel=_RTOL_OBJ)
+    assert [float(s.solution.obj) for s in case_steps.values()] == pytest.approx(twin_obj, rel=_RTOL_OBJ)
 
 
 # ---------------------------------------------------------------------------
@@ -304,27 +304,12 @@ def test_silent_label_case_builds_the_twin_lp(tmp_path_factory, case_patch, case
 # ---------------------------------------------------------------------------
 
 
-def test_roll_p2030_present_only_in_the_rolls_holding_it(tmp_path_factory):
+def test_roll_p2030_present_only_in_the_rolls_holding_it(cases):
     """sd_probe's self_discharge_loss (keyed by p2030, silent) resolves to a value only in the rolls whose window
     holds p2030, and to nothing in every other roll -- the per-roll re-evaluation must
-    see a different drop set per roll, not a single answer memoised for the whole solve.  fullYear_roll runs
-    here with a 48 h horizon and a 36 h jump (two rolls in each of its four 72-h periods instead of 72 rolls of
-    8 h / 4 h): rolls that hold p2030 and rolls that don't, as before."""
-    from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
-    lps = _lp_snapshot()
-    data = _probe(json.loads(TESTS_JSON.read_text(encoding="utf-8")), name="roll_p2030_guard", base="fullYear_roll", values=[
-        ["storage", "sd_probe", "self_discharge_loss", lps._pmap({"p2030": 0.1}, index_name="x")],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 48.0],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 36.0]])
-    work = tmp_path_factory.mktemp("roll_p2030_presence")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
-    steps = run_chain_from_db(url, "roll_p2030_guard", work_folder=work / "w", warm=False,
-                              keep_solutions=True)
+    see a different drop set per roll, not a single answer memoised for the whole solve.  Of the four rolls the
+    second (p2025, and 12 h of p2030) and the third (p2030, and 12 h of p2035) hold it."""
+    _, steps = cases("roll")
 
     with_p2030, without_p2030 = [], []
     for solve, step in steps.items():
@@ -337,6 +322,6 @@ def test_roll_p2030_present_only_in_the_rolls_holding_it(tmp_path_factory):
         probe_present = loss_df.filter(pl.col("n").cast(pl.Utf8) == "sd_probe").height > 0
         (with_p2030 if holds_p2030 else without_p2030).append(probe_present)
 
-    assert with_p2030, "no roll of fullYear_roll holds p2030 -- the scenario or the fixture changed"
+    assert (len(with_p2030), len(without_p2030)) == (2, 2), "the rolls of fullYear_roll changed"
     assert all(with_p2030), f"sd_probe should be present in every roll holding p2030: {with_p2030}"
     assert not any(without_p2030), f"sd_probe should be absent from every roll NOT holding p2030: {without_p2030}"

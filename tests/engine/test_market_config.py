@@ -231,6 +231,18 @@ def test_the_stages_run_with_their_design(tmp_path) -> None:
     assert cfg.timesets_used_by_solves["real_time"] == [("p1", "full")]
 
 
+def test_a_design_with_rolling_duration_zero_stops(tmp_path) -> None:
+    """Before, 0 on the design solve meant the whole timeline."""
+    msg = _error(tmp_path, market={"rolling_duration": 0.0})
+    assert msg.startswith("solve 'market' has rolling_duration 0.0: give a positive number of hours"), msg
+
+
+def test_a_design_with_a_rolling_duration_loads(tmp_path) -> None:
+    for sub, duration in (("hours", 12.0), ("all", -1.0)):
+        (tmp_path / sub).mkdir()
+        assert market_design(_load(tmp_path / sub, market={"rolling_duration": duration}), "market") is not None
+
+
 def test_a_stage_with_rolling_duration_stops(tmp_path) -> None:
     msg = _error(tmp_path, intraday={"rolling_duration": 4.0})
     assert "solve 'intraday'" in msg and "rolling_duration" in msg

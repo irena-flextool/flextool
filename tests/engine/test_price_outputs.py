@@ -18,14 +18,14 @@ alternatives, all built from JSON under the pytest tmp dir.
 """
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, make_db, utf8
+from tests.db_utils import scenario_chain
+from tests.engine._unit_db import FLEXTOOL_ROOT, FULLYEAR_DAY_ROLLS, RunCache, b64, fullyear_first_periods, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -35,22 +35,10 @@ LH2_RP = FIX / "lh2_three_region_rp_invest.json"
 COAL = ["init", "west", "coal"]
 NET_RES = ["init", "west", "coal", "wind", "network", "reserve"]
 ROLL = ["init", "west", "coal", "fullYear", "dispatch_fullYear_roll"]
-NESTED_FP = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
-             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
-             ["storage", "battery", "storage_nested_method", b64("fix_price", "str")]]
+#: Six rolls: the first two of the four periods, three rolls each.
+SIX_ROLLS = fullyear_first_periods(2, ("dispatch_fullYear_roll",)) + FULLYEAR_DAY_ROLLS
+NESTED_FP = fullyear_first_periods(2) + FULLYEAR_DAY_ROLLS + [["storage", "battery", "storage_nested_method", b64("fix_price", "str")]]
 STEP_2H = [["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")]]
-
-
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
 
 
 def _run(tmp_path_factory, alt, chain, values=(), fixture_json=None, entities=None):
@@ -70,15 +58,9 @@ def _run(tmp_path_factory, alt, chain, values=(), fixture_json=None, entities=No
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-def _shared_run(tmp_path_factory, alt, chain):
-    """``_run`` of an unpatched model with no overrides, shared within the module (read only)."""
-    steps, wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=[], base_chain=list(chain))
+def _shared_run(tmp_path_factory, alt, chain, values=()):
+    """``_run`` of an unpatched model, shared within the module (read only)."""
+    steps, wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=list(values), base_chain=list(chain), results=True)
     assert steps and all(s.solution is not None for s in steps.values())
     return steps, wf
 
@@ -250,25 +232,25 @@ def _slack_cells(steps) -> list[tuple[str, str, str, str, float]]:
 def test_slack_step_price_equals_penalty(tmp_path_factory, case) -> None:
     """At every realized (n,d,t) whose up-slack is in use, one more MWh is one more MWh of slack, so the price is
     penalty_up[n] — in representative periods (rp weights in tw), in every roll (period share of the complete
-    solve, inflation 5 = years represented), with discounting (social_discount_rate 0.05 on the four 5-year periods of
+    solve, inflation 5 = years represented), with discounting (social_discount_rate 0.05 on two 5-year periods of
     dispatch_fullYear_roll) and in each forecast branch (bw 0.25).  The rp and stochastic cases lower one node's
     penalty_up so that its slack is in use at many steps.  Before: negated and × share · tw · bw."""
     if case == "rp":
         # A cheap elec_A slack (30 CUR/MWh) is used wherever supplying elec_A would cost more.
-        steps, wf = _run(tmp_path_factory, "pr_sl_rp", _chain(LH2_RP, "lh2_three_region_rp_invest"),
+        steps, wf = _run(tmp_path_factory, "pr_sl_rp", scenario_chain(LH2_RP, "lh2_three_region_rp_invest"),
                          [["node", "elec_A", "penalty_up", b64(30.0, "float")]], fixture_json=LH2_RP)
     elif case == "rolling":
-        steps, wf = _shared_run(tmp_path_factory, "pr_sl_roll", ROLL)
+        steps, wf = _shared_run(tmp_path_factory, "pr_sl_roll", ROLL, SIX_ROLLS)
     elif case == "rolling_discounted":
         steps, wf = _run(tmp_path_factory, "pr_sl_disc", ROLL,
-                         [["model", "flexTool", "social_discount_rate", b64(0.05, "float")]])
+                         [["model", "flexTool", "social_discount_rate", b64(0.05, "float")]] + SIX_ROLLS)
         infl = {}
         for st in steps.values():
             infl.update(dict(utf8(st.flex_data.p_inflation_op.frame).select("d", "value").iter_rows()))
         assert len({round(v, 9) for v in infl.values()}) > 1, "the periods must be discounted differently"
     else:
         # demand_node slack at 10 CUR/MWh: cheaper than coal (17.78), dearer than gas (6.67).
-        steps, wf = _run(tmp_path_factory, "pr_sl_st", _chain(STOCH, "2_day_stochastic_dispatch"),
+        steps, wf = _run(tmp_path_factory, "pr_sl_st", scenario_chain(STOCH, "2_day_stochastic_dispatch"),
                          [["node", "demand_node", "penalty_up", b64(10.0, "float")]], fixture_json=STOCH)
     # The forecasts-only fan realizes no step: its prices are checked over every step of its LP.
     prices = (_node_prices_over_all_lp_steps(steps["2day_dispatch"], wf) if case == "stochastic"
@@ -294,7 +276,7 @@ def test_stochastic_branch_price_not_probability_weighted(tmp_path_factory) -> N
     label ``period1`` has no dispatch: no operational weight and no price rows.  The fan realizes no step, so its
     normal price output has no rows and the price is checked over every step of its LP.  Before: × 0.25 · period
     share."""
-    steps, wf = _run(tmp_path_factory, "pr_stoch", _chain(STOCH, "2_day_stochastic_dispatch_no_storage"),
+    steps, wf = _run(tmp_path_factory, "pr_stoch", scenario_chain(STOCH, "2_day_stochastic_dispatch_no_storage"),
                      fixture_json=STOCH)
     fd = next(iter(steps.values())).flex_data
     bw = utf8(fd.pdt_branch_weight.frame)
@@ -317,11 +299,11 @@ def test_stochastic_branch_price_not_probability_weighted(tmp_path_factory) -> N
 
 
 def test_rolling_price_per_roll(tmp_path_factory) -> None:
-    """Rolling coal (dispatch_fullYear_roll, 8 h window / 4 h jump, 4 periods of 5 years): every roll writes west
+    """Rolling coal (dispatch_fullYear_roll, 36 h window / 24 h jump, 2 periods of 5 years): every roll writes west
     = 900 (unserved) or 50 (coal), with the complete solve's period share and inflation 5 removed.  Before:
     −109 500 / −6 083."""
-    steps, wf = _shared_run(tmp_path_factory, "pr_roll", ROLL)
-    assert len(steps) > 4
+    steps, wf = _shared_run(tmp_path_factory, "pr_roll", ROLL, SIX_ROLLS)
+    assert len(steps) == 6
     for name in steps:
         west = _values(_node_prices(wf, name), "west")
         assert west, name
@@ -443,7 +425,7 @@ def test_fix_price_handoff_equals_parent_price(tmp_path_factory, monkeypatch, sc
         import flextool.engine.solve._orchestration as orch
         monkeypatch.setattr(orch._cascade, "_resolve_effective_obj_scale", lambda _v: scale)
     alt = "pr_fp_def" if scale is None else "pr_fp_one"
-    steps, wf = _run(tmp_path_factory, alt, _chain(FIX / "tests.json",
+    steps, wf = _run(tmp_path_factory, alt, scenario_chain(FIX / "tests.json",
                                                    "multi_fullYear_battery_nested_24h_invest_one_solve"),
                      NESTED_FP)
     parent = steps["storage_fullYear_6h"]

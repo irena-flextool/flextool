@@ -43,18 +43,10 @@ import dataclasses
 import polars as pl
 import pytest
 
-from polar_high import Param, Problem
-from flextool.engine import build_flextool
+from polar_high import Param
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
-from .conftest import solver_options
-
-
-def _solve(data):
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
+from .conftest import _solve
 
 
 def _wiring_overlay(toy_storage_2t, *, with_ref_price: bool):

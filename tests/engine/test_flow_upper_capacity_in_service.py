@@ -28,35 +28,23 @@ P_UNC = 1_000_000.0   # max_flow_for_unconstrained_variables default
 REL = "reserve__upDown__connection__node"
 
 
-def _s(x) -> list:
-    return b64(x, "str")
-
-
-def _f(x) -> list:
-    return b64(float(x), "float")
-
-
-def _arr(values: list[str]) -> list:
-    return b64({"type": "array", "value_type": "str", "data": values}, "array")
-
-
 def _time_map(t1: float, t2: float) -> list:
     return b64({"index_type": "str", "index_name": "time", "data": [["t0001", t1], ["t0002", t2]]}, "map")
 
 
 #: ll exclusive_mip with investment parameters (no limit).
 EXACT_INVESTABLE = [
-    ["connection", "ll", "transfer_method", _s("exclusive_mip")],
-    ["connection", "ll", "invest_method", _s("invest_no_limit")],
-    ["connection", "ll", "invest_cost", _f(1.0)],
-    ["connection", "ll", "lifetime_technical", _f(20.0)],
-    ["node", "lw", "penalty_up", _f(1000.0)], ["node", "lw", "penalty_down", _f(1000.0)],
-    ["node", "le", "penalty_up", _f(1000.0)], ["node", "le", "penalty_down", _f(1000.0)],
+    ["connection", "ll", "transfer_method", b64("exclusive_mip")],
+    ["connection", "ll", "invest_method", b64("invest_no_limit")],
+    ["connection", "ll", "invest_cost", b64(1.0)],
+    ["connection", "ll", "lifetime_technical", b64(20.0)],
+    ["node", "lw", "penalty_up", b64(1000.0)], ["node", "lw", "penalty_down", b64(1000.0)],
+    ["node", "le", "penalty_up", b64(1000.0)], ["node", "le", "penalty_down", b64(1000.0)],
 ]
 ROLLING = [
-    ["solve", SOLVE, "solve_mode", _s("rolling_window")],
-    ["solve", SOLVE, "rolling_solve_horizon", _f(1.0)],
-    ["solve", SOLVE, "rolling_solve_jump", _f(1.0)],
+    ["solve", SOLVE, "solve_mode", b64("rolling_window")],
+    ["solve", SOLVE, "rolling_solve_horizon", b64(1.0)],
+    ["solve", SOLVE, "rolling_solve_jump", b64(1.0)],
 ]
 
 
@@ -108,13 +96,13 @@ def test_roll_without_investment_takes_existing_capacity(tmp_path_factory) -> No
 # p_flow_upper = (200 + 100) / 200 = 1.5.  An n-1 up reserve at lw with ll failing (large_failure_ratio 1) sizes its
 # shortfall by the flow into lw that ll can carry: 1.5 · 200 · 1 = 300 MW.
 NESTED = [
-    ["model", "flexTool", "solves", _arr([UPPER])],
-    ["solve", UPPER, "solve_mode", _s("single_solve")],
+    ["model", "flexTool", "solves", b64([UPPER])],
+    ["solve", UPPER, "solve_mode", b64("single_solve")],
     ["solve", UPPER, "period_timeset", b64({"index_type": "str", "index_name": "period",
                                             "data": [["p2020", "lossless2step"]]}, "map")],
-    ["solve", UPPER, "invest_periods", _arr(["p2020"])],
-    ["solve", UPPER, "realized_invest_periods", _arr(["p2020"])],
-    ["solve", UPPER, "contains_solves", _arr([SOLVE])],
+    ["solve", UPPER, "invest_periods", b64(["p2020"])],
+    ["solve", UPPER, "realized_invest_periods", b64(["p2020"])],
+    ["solve", UPPER, "contains_solves", b64([SOLVE])],
     ["node", "lw", "inflow", _time_map(300.0, -300.0)],
     ["node", "le", "inflow", _time_map(-300.0, 300.0)],
 ]
@@ -125,10 +113,10 @@ def _n_1(group: str, node: str) -> tuple[list, list]:
     rel = ["n1u", "up", "ll", node]
     ents = [["group", group, None], ["group__node", [group, node], None], ["upDown", "up", None],
             ["reserve", "n1u", None], ["reserve__upDown__group", grp, None], [REL, rel, None]]
-    vals = [["reserve__upDown__group", grp, "reserve_method", _s("large_failure_only")],
-            ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            [REL, rel, "max_share", _f(1.0)], [REL, rel, "reliability", _f(1.0)],
-            [REL, rel, "large_failure_ratio", _f(1.0)]]
+    vals = [["reserve__upDown__group", grp, "reserve_method", b64("large_failure_only")],
+            ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0)],
+            [REL, rel, "max_share", b64(1.0)], [REL, rel, "reliability", b64(1.0)],
+            [REL, rel, "large_failure_ratio", b64(1.0)]]
     return ents, vals
 
 
@@ -190,12 +178,12 @@ def test_solve_investing_in_two_periods_counts_both_decisions(tmp_path_factory) 
     two = b64({"index_type": "str", "index_name": "period",
                "data": [["p2020", "lossless2step"], ["p2025", "lossless2step"]]}, "map")
     values = [v for v in EXACT_INVESTABLE if v[2] != "invest_method"] + [
-        ["connection", "ll", "invest_method", _s("invest_period")],
-        ["connection", "ll", "invest_max_period", _f(100.0)],
+        ["connection", "ll", "invest_method", b64("invest_period")],
+        ["connection", "ll", "invest_max_period", b64(100.0)],
         ["solve", SOLVE, "period_timeset", two],
-        ["solve", SOLVE, "realized_periods", _arr(["p2020", "p2025"])],
-        ["solve", SOLVE, "invest_periods", _arr(["p2020", "p2025"])],
-        ["solve", SOLVE, "realized_invest_periods", _arr(["p2020", "p2025"])],
+        ["solve", SOLVE, "realized_periods", b64(["p2020", "p2025"])],
+        ["solve", SOLVE, "invest_periods", b64(["p2020", "p2025"])],
+        ["solve", SOLVE, "realized_invest_periods", b64(["p2020", "p2025"])],
     ]
     steps = list(_steps(tmp_path_factory, "fu_two_periods", values).values())
     assert [s.solve_name for s in steps] == [SOLVE]

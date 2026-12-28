@@ -67,7 +67,6 @@ operational-NA gate (``_non_anticipativity.add_dispatch_constraints``) requires 
 """
 from __future__ import annotations
 
-import os
 
 import polars as pl
 import pytest
@@ -107,8 +106,6 @@ def rolling_result(stochastic_db_url, test_solver_config_dir, tmp_path_factory):
     path is loud rather than silently reverting to an un-scaled LP (invariant #1).
     """
     work_folder = tmp_path_factory.mktemp("rolling_stochastic_na")
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
     try:
         steps = run_chain_from_db(
             input_db_url=stochastic_db_url,
@@ -121,11 +118,6 @@ def rolling_result(stochastic_db_url, test_solver_config_dir, tmp_path_factory):
         return {"steps": steps, "error": None}
     except FlexToolConfigError as exc:
         return {"steps": None, "error": exc}
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
 
 
 def _steps(rolling_result):

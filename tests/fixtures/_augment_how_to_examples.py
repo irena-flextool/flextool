@@ -9,7 +9,7 @@ Adds the scenarios of two how-to sections:
   two control cases (no must-run, ``min_load`` alone).
 * **Emission trajectories** (``docs/how_to/emissions.md``, "How to compare
   emission trajectories"): three scenarios ``co2_*_measures`` with one
-  ``co2_max_period`` trajectory each (without / with existing / with
+  ``co2_max_annual`` trajectory each (without / with existing / with
   additional measures) on top of the same four-period system.
 * **Cogeneration with desalination** (``docs/how_to/thermal_chp.md``, "How to
   model cogeneration with desalination"): four scenarios ``desal_*``, a
@@ -244,12 +244,12 @@ def _co2_trajectory_data() -> dict[str, list]:
         ["unit", "clean_plant", "conversion_method", "none", sys_alt],
         ["unit", "clean_plant", "existing", 500.0, sys_alt],
         ["unit__outputNode", ["clean_plant", "west"], "other_operational_cost", 80.0, sys_alt],
-        ["group", "co2_limit", "co2_method", "period", sys_alt],
-        ["group", "co2_limit", "co2_max_period", _period_map((3.0e6,) * 4),
+        ["group", "co2_limit", "co2_method", "annual", sys_alt],
+        ["group", "co2_limit", "co2_max_annual", _period_map((3.0e6,) * 4),
          "co2_without_measures"],
-        ["group", "co2_limit", "co2_max_period", _period_map((2.0e6, 1.8e6, 1.6e6, 1.4e6)),
+        ["group", "co2_limit", "co2_max_annual", _period_map((2.0e6, 1.8e6, 1.6e6, 1.4e6)),
          "co2_existing_measures"],
-        ["group", "co2_limit", "co2_max_period", _period_map((2.0e6, 1.5e6, 1.0e6, 0.5e6)),
+        ["group", "co2_limit", "co2_max_annual", _period_map((2.0e6, 1.5e6, 1.0e6, 0.5e6)),
          "co2_additional_measures"],
     ]
     base = ["init", "west", "coal", sys_alt]

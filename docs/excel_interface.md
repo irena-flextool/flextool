@@ -95,6 +95,12 @@ python -m flextool.cli.cmd_export_to_tabular \
     input_template.xlsx
 ```
 
+The workbook holds every value of the database (with `--groups`, of the listed groups). When a value has no place in
+it, no workbook is written and the message names the value and the reason: the parameter has another name since the
+data version of the database ([upgrade it](terminal_workflow.md#migrate-database-schema) first), the parameter does
+not take a value of that type, or a cell cannot keep the value (a text with a space at its start or end). Only a
+Spine time series that repeats or ignores the year, which FlexTool cannot read, is left out with a warning.
+
 Useful flags:
 
 | Flag | Effect |
@@ -147,13 +153,14 @@ A few practical notes:
       with an index it is a null entry of that map; in a row without one (or whose index cell is `(null)` too,
       as on the time-series sheets) it is the whole value.
     - `(empty)` is an empty array or map (`solve.contains_solves` with no solves, `solve.fixes` that fixes
-      nothing), in a row without an index or whose index cell is `(empty)`.
+      nothing), in a row without an index or whose index cell is `(empty)`. In a column of texts it is an empty
+      text: a blank cell is no value.
 
     A column with a dropdown list accepts only its choices when typed: paste `(null)` there. The export writes
-    each whole null or empty value once, on the first sheet of its parameter. A null entry at an outer level of a
-    multi-index map (a whole period of a period-and-time map) cannot be written and is left out. A null or empty
-    value of a parameter that has only a ladder sheet (the commodity price ladders) stops the export with a
-    message: remove it in the database.
+    each whole null or empty value once, on the first sheet of its parameter. Two kinds have no place in a workbook
+    and stop the export with a message: a null at an outer level of a multi-index map (a whole period of a
+    period-and-time map; leave the period out of the map in the database), and a null or empty value of a
+    parameter that has only a ladder sheet (the commodity price ladders; remove it in the database).
 - The sheet with a class's `entity existence` column (its first constant sheet, a link sheet, or for `timeline`
   its periodic sheet) has an `entity description` column next to it: the description is on the entity's first
   row. The `scenario` sheet has a `description` row below the alternative rows.
@@ -162,11 +169,11 @@ A few practical notes:
   flow group and the two of a CO2 cap), has a ladder sheet of its own: an `index: tier`
   column (with an `index: period` column before it when the ladder changes by period), the columns `price` and
   `quantity`, and a `ladder` row above the column names that names the parameter. The sheet is named
-  `<class>_<parameter>` (`constraint_fee_above`, `unit_node_profile_fee_below`, `group_fee_above_co2_max_period`,
-  `group_fee_above_co2_max_total`), the commodity ladders after their parameter
-  (`price_ladder_annual`) and the flow-group fees, whose `<class>_<parameter>` is longer than Excel's 31
-  characters, `fg_fee_above_max_cumul`, `fg_fee_below_min_cumul`, `fg_fee_above_max_inst` and
-  `fg_fee_below_min_inst`. The import reads the parameter from the `ladder` row, so the sheet name may change. A fee
+  `<class>_<parameter>` (`constraint_fee_above`, `unit_node_profile_fee_below`, `group_fee_above_co2_max_annual`),
+  the commodity ladders after their parameter (`price_ladder_annual`). Where `<class>_<parameter>` is longer than
+  Excel's 31 characters, the name is shortened: `group_fee_above_co2_max_cumul`, and for the flow-group fees
+  `fg_fee_above_max_cumul`, `fg_fee_below_min_cumul`, `fg_fee_above_max_inst` and `fg_fee_below_min_inst`. A tier without a `quantity` (unlimited) has a blank cell there. The import reads the
+  parameter from the `ladder` row, so the sheet name may change. A fee
   given as a number, a period map or a time series is on the class's own sheets (`constraint_sense_c`, `_p`, `_t`;
   `group_c` / `group_p` for the CO2 fees),
   a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`), which an export makes when the
@@ -185,8 +192,8 @@ A few practical notes:
   absent. Re-export later if you decide to start editing them.
 - When **any** parameter on a sheet carries a database default, a
   **default-value row** is rendered above the data. `Map`- and `Array`-
-  typed defaults are stringified for display; you should not normally need
-  to edit this row.
+  typed defaults are stringified for display; do not edit this
+  row: the import ignores it, and the new database has FlexTool's defaults.
 - The `alternative` sheet lists every alternative of the database with its description, also one that holds no
   data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
   that the data or the `scenario` sheet names is added also when it is not listed there. A workbook of an
@@ -239,6 +246,9 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 This import first deletes the data of the target database (entities, alternatives, scenarios and parameter
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give `--no-purge`:
 see [How to replace a dataset and keep the old one as an alternative](how_to/outputs.md#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative).
+The workbook and the database must be at the same data version: for another one the import stops before it changes
+anything.  An older workbook goes through `cmd_read_tabular_input` (below), or is updated first (*Update to current
+version…* in the FlexTool window).
 
 Sheets of your own (calculations, notes) can stay in the workbook: the import leaves out every sheet that is not a
 FlexTool sheet and names them in one line of its log.  If a sheet you meant to import is named there, its
@@ -277,6 +287,7 @@ parameters the database has, and lists its extensions on the navigate sheet belo
 (`flextool_extension:<name>` rows). The import gives the new database exactly those extensions. A workbook that
 holds data of an extension it does not list (a sheet copied from another workbook) gets that extension too, and the
 import log says so: `Installed the extension User constraints (user_constraints): the workbook has data of ...`.
+A workbook that FlexTool 4.8.0 or a later version exported keeps this choice when it is upgraded.
 Workbooks from before FlexTool 4.8.0 import with every extension.
 
 ## Limitations

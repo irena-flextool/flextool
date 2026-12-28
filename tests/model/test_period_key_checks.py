@@ -20,17 +20,13 @@ import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import scenario_chain
 from tests.engine._unit_db import PLANT_CHAIN, b64, last_stochastic, make_db, run, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
 
 PREFIX = "Map keys that are not periods of any solve in the database:\n  "
 ESCAPE = "\nIf a key is a period of data you keep for other models, add it to model.periods_available."
 SHAPE = "Period maps that the model cannot read:\n  "
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _map(data: list, index_name: str | None = None, index_type: str = "str") -> list:
@@ -562,25 +558,12 @@ STOCHASTICS_JSON = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / 
 STOCH_BRANCH_PERIODS = {f"period1_{b}" for b in ("realized", "upper", "lower", "mid")}
 
 
-def _stoch_chain() -> list[str]:
-    import json
-
-    rows = [r for r in json.loads(STOCHASTICS_JSON.read_text())["scenario_alternatives"]
-            if r[0] == "2_day_stochastic_dispatch"]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 @pytest.fixture(scope="module")
 def wind_2d_stoch(tmp_path_factory):
     out = {}
     for name, shape in SHAPES_2D.items():
-        url, scen = make_db(tmp_path_factory, alt=f"c223_stoch_{name}", base_chain=_stoch_chain(),
+        url, scen = make_db(tmp_path_factory, alt=f"c223_stoch_{name}",
+                            base_chain=scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
                             fixture_json=STOCHASTICS_JSON, values=[
                                 ["unit", "wind_plant", "existing", b64(100.0, "float")],
                                 ["unit__node__profile", ["wind_plant", "demand_node", "wind"], "profile_method",

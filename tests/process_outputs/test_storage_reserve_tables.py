@@ -11,7 +11,7 @@ import pytest
 
 from tests.model.test_round_trip_storage import R1_SIZES, _base, _round_trip
 from tests.model.test_storage_reserves import STORAGE, _group, _join, _provider
-from tests.process_outputs.test_round_trip_tables import _OUT, _RUNS, _outputs, _table
+from tests.process_outputs.test_round_trip_tables import _OUT, _outputs, _table
 
 pytestmark = pytest.mark.solver
 
@@ -27,7 +27,6 @@ BASE = dict(steps=2, inflow=[-50.0, -50.0], cheap_avail=[1.0, 1.0], peak=False)
 @pytest.fixture(scope="module", autouse=True)
 def _free_runs():
     yield
-    _RUNS.clear()
     _OUT.clear()
 
 

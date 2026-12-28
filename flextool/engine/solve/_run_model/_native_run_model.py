@@ -16,33 +16,35 @@ from flextool.engine.preprocess.emit import _solve_time as preprocessing_solve_t
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     FlexToolSolveError,
+    ModelStatusError,
 )
 from flextool.engine.preprocess.emit import _solve_writers as solve_writers
+from flextool.engine.solve._acceptance import NO_SOLUTION_STATUSES
 from flextool.engine.preprocess.emit._pdt_lookup import READ_FIRST_FLAT
 from flextool.engine.preprocess import _provider_keys
 from flextool.engine.preprocess import _provider_translators
 
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.engine.preprocess._period_reach import PERIOD_HOURS_SCHEMA
 from flextool.engine.preprocess.params._run_calendar import (
     RUN_CALENDAR_KEY,
     RUN_EXISTING_COHORT_KEY,
     build_run_calendar,
 )
-from flextool.engine.solve._co2_total_scope import (
-    check_co2_total_sees_all_periods,
-    co2_total_groups,
-    solve_period_views,
-    weightless_periods,
-)
 from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
+    look_ahead_steps,
+    period_hours,
     resolve_realized_dispatch_overlap,
     spans_of_time_index,
+    run_solve_periods,
     split_period_hours,
+    unrealized_steps,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
+    warn_unrealized_steps,
 )
 from flextool.engine.input._solve_state import compute_level_key
 from flextool.engine.input._market_config import designs_in_run, is_planning_stage, market_stage
@@ -60,6 +62,7 @@ from flextool.engine.solve import _carry_routing
 from flextool.engine.solve import _realization
 from flextool.engine.solve import _realization_tail
 from flextool.engine.solve._realized_timeline import RealizedTimeline, clock_from_time_index
+from flextool.engine.solve._total_shares import has_total_over_the_run, report_divided_totals, report_exceeded_totals
 from flextool.engine.input._timeline import (
     get_active_time,
     make_step_jump,
@@ -71,7 +74,6 @@ from flextool.engine.solve._run_model._storage_frames import _RollingStorage, _f
 from flextool.engine.solve._run_model._step_clock import StepClock
 from flextool.engine.solve._run_model._nested_co2 import (
     check_co2_plan_sources,
-    co2_plan_exempt_instances,
     co2_plan_quota,
 )
 from flextool.engine.solve._run_model._rp_methods import (
@@ -138,7 +140,8 @@ def native_run_model(state, solver) -> int:
 
     Raises:
         FlexToolConfigError: configuration errors.
-        FlexToolSolveError:  any per-solve non-zero exit status.
+        ModelStatusError:    a solve proved infeasible or unbounded (its acceptance message).
+        FlexToolSolveError:  any other per-solve non-zero exit status.
     """
     active_time_lists: dict = {}
     jump_lists: dict = {}
@@ -178,15 +181,14 @@ def native_run_model(state, solver) -> int:
     solve_builder = RecursiveSolveBuilder(state)
     for solve in solves:
         parent_info = ParentSolveInfo(solve=None, roll=None)
-        result = solve_builder.define_solve_recursive(
-            solve, parent_info, None, None, -1,
-        )
+        result = solve_builder.define_solve_recursive(solve, parent_info)
         all_solves += result.solves
         complete_solve.update(result.complete_solves)
         parent_roll.update(result.parent_roll_lists)
         active_time_lists.update(result.active_time_lists)
         plan_time_lists.update(result.plan_time_lists)
         realized_time_lists.update(copy.deepcopy(result.realized_time_lists))
+    solve_builder.check_shared_time()
 
     # ------------------------------------------------------------------
     # 1b. The rolls of an author-declared rolling realization solve run right after the rolls they realize, with
@@ -200,7 +202,10 @@ def native_run_model(state, solver) -> int:
     active_time_lists.update(_roll_windows)
 
     # The periods of each sub-solve, before the stochastic pass names the periods of a fan by their branches.
-    _sub_solve_periods = {_s: list(active_time_lists.get(_s) or {}) for _s in all_solves}
+    _sub_solve_windows = {_s: dict(active_time_lists.get(_s) or {}) for _s in all_solves}
+    _sub_solve_periods = {_s: list(_window) for _s, _window in _sub_solve_windows.items()}
+    # What each of them is to realize; the stochastic pass then leaves out the time that a fan of forecasts holds.
+    _sub_solve_realized = {_s: dict(realized_time_lists.get(_s) or {}) for _s in all_solves}
 
     # NOTE: the realized-dispatch overlap resolution (last-wins) runs
     # AFTER the stochastic pass below (step 3.5), where
@@ -401,9 +406,27 @@ def native_run_model(state, solver) -> int:
         _dispatch_overlaps,
         silent_pairs={(_par, _sib) for _sib, _par in realization_parent.items()},
     )
+    # Time that a solve is to realize and nobody does: the results would lack it.
+    warn_unrealized_steps(unrealized_steps(
+        solve_builder.steps_to_run, solve_builder.cut_off, _sub_solve_realized, complete_solve, _realized_period_names,
+        spans_of_time_index(_time_index)))
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names)
+    # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
+    # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
+    _run_solve_periods = run_solve_periods(all_solves, _sub_solve_periods, complete_solve)
+    _with_total = has_total_over_the_run(getattr(state, "cascade_input_provider", None))
+    _look_ahead = look_ahead_steps(
+        all_solves, complete_solve, _sub_solve_windows, realized_time_lists, _realized_period_names,
+        spans_of_time_index(_time_index), realization_parent, parent_roll) if _with_total else {}
+    _period_hours = period_hours(
+        all_solves, complete_solve, _sub_solve_windows,
+        lambda cs: get_active_time(cs, state.solve.timesets_used_by_solves, state.timeline.timeset_durations,
+                                   state.timeline.timelines, state.timeline.timesets__timeline),
+        realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
+        _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls), _look_ahead, parent_roll,
+    ) if _with_total else {}
 
     # Investment-period overlap: a period's investments should be
     # realized by one solve only.  Warning only (the maintainer decides
@@ -428,18 +451,16 @@ def native_run_model(state, solver) -> int:
     # period has that period), each under its complete solve: an error before anything solves.
     check_dispatch_after_investments(state.solve, [
         (complete_solve[_s], _sub_solve_periods.get(_s, [])) for _s in all_solves])
-    # A total CO2 limit needs every solve that has it to see all the model's periods: an error before anything solves.
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
     check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
                            getattr(state, "input_source", None))
-    # A solve instance whose total-capped groups all follow the plan of the solve that contains it, and which gets
-    # that plan for every period it sees, is exempt: that solve still sees every period.
-    _co2_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, realization_parent)
-    _co2_total = co2_total_groups(getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
-    check_co2_total_sees_all_periods(
-        _co2_views, _co2_total, weightless_periods(state.solve.solve_period_years_represented),
-        exempt=co2_plan_exempt_instances(_co2_views, _co2_total, state.solve, complete_solve,
-                                         getattr(state, "cascade_input_provider", None)))
+    # A limit over the periods of the run (a cumulative price ladder, co2_max_cumulative) is divided by years over the solves
+    # that hold some of them, and the log says how.
+    report_divided_totals(
+        _period_hours, complete_solve, list(_run_solve_periods.values()), run_calendar,
+        state.solve.solve_period_years_represented, getattr(state, "cascade_input_provider", None),
+        follows_plan={_s for _s in all_solves if (_upper := parent_roll.get(_s)) is not None and set(
+            _sub_solve_periods.get(_s, ())) <= state.solve.plan_periods_handed(complete_solve[_upper], complete_solve[_s])})
 
     # ------------------------------------------------------------------
     # 3.6 A realization solve reads its parent's realized branch.  It is deterministic (no stochastic_branches), so
@@ -673,6 +694,11 @@ def native_run_model(state, solver) -> int:
     _warned_rolling_blocks: set = set()
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
     _co2_plan_warned: set = set()
+    _own_steps: dict = {}   # {solve instance: {period: the steps that its rolls realize}}
+    for _s in all_solves:
+        for _p, _steps in realized_time_lists.get(_s, {}).items():
+            if _p in _realized_period_names.get(_s, ()):
+                _own_steps.setdefault(_instance_of[_s], {}).setdefault(_p, []).extend(_steps)
 
     # Pre-compute per-iter level keys.  Same-key consecutive iters are
     # rolling continuations of one base solve; a key change marks a
@@ -922,6 +948,18 @@ def native_run_model(state, solver) -> int:
                                pl.DataFrame({"period": list(_split), "value": list(_split.values())},
                                             schema={"period": pl.Utf8, "value": pl.Float64}))
         # Written for every sub-solve, as the level Provider is shared by the iters of a level.
+        sub_solve_provider.put(
+            _provider_keys.SOLVE_DATA_RUN_SOLVE_PERIODS,
+            pl.DataFrame([(_s, _p) for _s, _periods in _run_solve_periods.items() for _p in _periods], orient="row",
+                         schema={"solve": pl.Utf8, "period": pl.Utf8}))
+        sub_solve_provider.put(
+            _provider_keys.SOLVE_DATA_PERIOD_HOURS,
+            pl.DataFrame([(_p, *_h) for _p, _h in _period_hours.get(solve, {}).items()], orient="row",
+                         schema=PERIOD_HOURS_SCHEMA))
+        sub_solve_provider.put(
+            _provider_keys.SOLVE_DATA_LOOK_AHEAD_STEPS,
+            pl.DataFrame([(_p, _step.timestep) for _p, _steps in _look_ahead.get(solve, {}).items() for _step in _steps],
+                         orient="row", schema={"period": pl.Utf8, "step": pl.Utf8}))
         sub_solve_provider.put(RUN_CALENDAR_KEY, run_calendar)
         sub_solve_provider.put(RUN_EXISTING_COHORT_KEY, run_existing_cohort)
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END,
@@ -1379,7 +1417,7 @@ def native_run_model(state, solver) -> int:
             parent_complete=complete_solve.get(parent_roll.get(solve)), parent_handoff=parent_handoff,
             active_time_lists=active_time_lists, complete_active_time_list=complete_active_time_lists,
             period_branch=period__branch_lists[solve], time_index=_time_index, provider=sub_solve_provider,
-            warned=_co2_plan_warned)
+            warned=_co2_plan_warned, own_steps=_own_steps.get(_instance_of[solve], {}))
         # A later solve of a sequence that reaches the end of the model returns the free start the model began
         # forward chains at (the rolls of a rolling solve do so in _anchor_cyclic_in_rolling).
         if state.solve.solve_modes.get(complete_solve[solve]) != "rolling_window":
@@ -1519,6 +1557,7 @@ def native_run_model(state, solver) -> int:
         state.current_committed_window_check = (solve, realization_plans.get(solve), i < len(all_solves) - 1)
         _run_record = run_record.active()
         _run_record.solve_started(solve, complete_solve[solve], i, _log_anchor)
+        state.rejected_acceptance = None
         exit_status = solver.run(complete_solve[solve])
         _run_record.solve_finished(exit_status)
         state.current_committed_window_check = None
@@ -1534,6 +1573,10 @@ def native_run_model(state, solver) -> int:
                 "-------------------------------"
             )
         else:
+            rejected = state.rejected_acceptance
+            if rejected is not None and rejected.model_status in NO_SOLUTION_STATUSES:
+                # The cascade logged the reason (the acceptance message): the run ends with it.
+                raise ModelStatusError(rejected.message)
             message = f"Error: {exit_status}"
             state.logger.error(message)
             raise FlexToolSolveError(message)
@@ -1576,6 +1619,10 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_windows_to_provider(realized_timeline, solve, sub_solve_provider,
                                                                     produced=True)
             _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
+    if _with_total:
+        report_exceeded_totals(
+            realized_timeline.total("co2"), realized_timeline.total("co2_rounding"), list(_run_solve_periods.values()), run_calendar,
+            getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
 
     if len(state.solve.model_solve) > 1:
         message = (

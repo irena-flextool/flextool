@@ -210,7 +210,7 @@ def _patch_ramp_chp_integer(data: dict) -> dict:
 
 def _patch_ramp_chp_linear(data: dict) -> dict:
     """As ramp_chp_integer with startup_method linear: ramp rows split on a linear multi-output unit's floored
-    output (capacity_min_coeff 0.5) and its unfloored fuel input arc."""
+    output (min_share_of_min_load 0.5) and its unfloored fuel input arc."""
     data = _chp_floor(data, "ramp_chp_linear", "linear")
     vals = (_ramp_on("unit__inputNode", ["coal_chp", "coal_market"], 0.002)
             + _ramp_on("unit__outputNode", ["coal_chp", "west"], 0.002))
@@ -367,6 +367,17 @@ def _patch_agg_rp(data: dict) -> dict:
     new_stepduration = 2: the rep blocks keep their first / last steps and the base periods their order."""
     return _overlay(data, name="agg_rp", base=_BATTERY + ["coal"], entities=[["timeset", "rpg"]],
                     values=_agg_rp_values() + [["solve", "y2020_2day_dispatch", "new_stepduration", 2.0]])
+
+
+def _patch_rp_fix_start_end_blocks(data: dict) -> dict:
+    """agg_rp without the solve's new_stepduration and with the battery bind_intraperiod_blocks + fix_start_end (start
+    0.1, end 0.3): the binding method is ignored in a solve on representative periods, so the battery chains forward
+    on the base-period chain (bind_forward_only_blended_weights) and has no block rows."""
+    values = [v for v in _agg_rp_values() if v[2] != "storage_binding_method"]
+    return _overlay(data, name="rp_fix_start_end_blocks", base=_BATTERY + ["coal"], entities=[["timeset", "rpg"]],
+                    values=values + [["storage", "battery", "storage_binding_method", "bind_intraperiod_blocks"],
+                                     ["storage", "battery", "storage_start_end_method", "fix_start_end"],
+                                     ["storage", "battery", "storage_state_end", 0.3]])
 
 
 _MLE_CHP = [["unit", "coal_chp", "startup_method", "linear"],

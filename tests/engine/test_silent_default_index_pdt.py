@@ -166,6 +166,7 @@ def test_scalar_relationship_unit_outputNode(period_filter) -> None:
     # at LP build time.  No dups on the entity key.
     assert result.dims[:2] == ("p", "sink"), result.dims
     _assert_no_key_duplicates(result, result.dims)
+    assert _collect(result)["value"].to_list() == [12.5]
 
 
 def test_scalar_relationship_reserve_upDown_group(period_filter) -> None:
@@ -188,6 +189,7 @@ def test_scalar_relationship_reserve_upDown_group(period_filter) -> None:
     assert result is not None
     assert result.dims[:3] == ("r", "ud", "g"), result.dims
     _assert_no_key_duplicates(result, result.dims)
+    assert _collect(result)["value"].to_list() == [3.0]
 
 
 # ---------------------------------------------------------------------------

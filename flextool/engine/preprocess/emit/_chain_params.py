@@ -241,10 +241,6 @@ def _compute_p_entity_capacity_max_chain(
                                        provider=provider)
     cum_max_cap = _read_keyed2_float(solve_data_dir / "ed_cumulative_max_capacity.csv",
                                       provider=provider)
-    # As in `_derived/_invest_sets.py`: entities that author
-    # cumulative_max_capacity at all (any period) — an entity absent here never set the
-    # parameter, as opposed to an authored-but-zero value.
-    cmc_authors = {e for (e, _d) in cum_max_cap}
     invest_max_period = _read_keyed2_float(
         solve_data_dir / "ed_invest_max_period.csv",
         provider=provider,
@@ -299,20 +295,13 @@ def _compute_p_entity_capacity_max_chain(
                 max_capacity[(e, d)] = 0.0
                 continue
             if (e, d) in invest_cumulative:
-                if (e, d) in cmc_unlimited:
-                    v = all_existing.get((e, d), 0.0) + p_unc
-                elif e in cmc_authors:
-                    v = cum_max_cap.get((e, d), 0.0)
-                else:
-                    # A cumulative_limits entity that never authors
-                    # cumulative_max_capacity (e.g. only cumulative_min_capacity, a floor with
-                    # no ceiling) is unconstrained above, not pinned to v_invest = 0 — the floor
-                    # would otherwise be unmeetable.
-                    v = all_existing.get((e, d), 0.0) + p_unc
+                # The maximum is given (input_derivation._validators._limits).
+                v = (all_existing.get((e, d), 0.0) + p_unc if (e, d) in cmc_unlimited
+                     else cum_max_cap.get((e, d), 0.0))
             else:
                 v = all_existing.get((e, d), 0.0)
                 in_period = (e, d) in invest_period
-                # The maxima a period / total method reads are given (input_derivation._validators._missing_maxima).
+                # The maxima a period / total method reads are given (input_derivation._validators._limits).
                 if in_period and not in_total:
                     v += invest_max_period[(e, d)]
                 if in_total and not in_period:

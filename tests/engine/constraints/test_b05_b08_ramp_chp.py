@@ -11,14 +11,6 @@ Three focused tests:
   makes the optimum feasible.  Also asserts the constraint family is
   emitted with the expected row count.
 
-* ``test_no_ramp_load_constraint_emitted`` — covers **B.5 structural
-  pin**.  ``ramp_load_ratio`` exists in the legacy .mod but is NOT
-  implemented in either polars engine or v3.32.0 (audit
-  ``04_old_flextool_features.md``).  This test populates ramp params on
-  the smallest fixture and verifies that no constraint name contains
-  ``ramp_load`` — pinning the absence so a future port doesn't silently
-  introduce a different naming convention.
-
 * ``test_indirect_two_input_source_flow_coef_tradeoff`` — covers
   **B.8.3**.  Extends ``toy_2node_chp`` to have TWO fuel inputs
   (``coal`` and ``biomass``) with different prices and per-source
@@ -30,24 +22,15 @@ Three focused tests:
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
 
 import polars as pl
 import pytest
 
-from polar_high import Param, Problem
-from flextool.engine import build_flextool
+from polar_high import Param
 from flextool.engine.model._pdt_join import compute_nodeBalance_dt
 from flextool.engine.preprocess.flex_data import FlexData
 
-from .conftest import solver_options
-
-
-def _solve(data: FlexData) -> tuple[Problem, Any]:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
+from .conftest import _solve
 
 
 # ---------------------------------------------------------------------------
@@ -120,25 +103,6 @@ def test_ramp_sink_up_with_uc_startup_tightening(toy_uc_3t):
     # ramp constraint feasible exactly at the demand jump.
     vq_up = sol.value("vq_state_up")
     assert vq_up["value"].sum() == pytest.approx(0.0, abs=1e-7)
-
-
-# ---------------------------------------------------------------------------
-# B.5 structural pin — ``ramp_load_ratio`` is intentionally NOT emitted.
-
-def test_no_ramp_load_constraint_emitted(toy_uc_3t):
-    """Covers B.5 structural finding — ``ramp_load_ratio`` from the
-    legacy .mod is NOT implemented in the polars engine.
-
-    Build the smallest model that activates the ramp feature gate
-    (``has_ramp`` = True) and assert that no constraint name contains
-    ``ramp_load`` — pinning the absence so a port does not silently
-    introduce a differently-named load-ratio constraint.
-    """
-    data = _add_ramp_sink_up(toy_uc_3t, p="u", source="FUEL_n", sink="n",
-                             speed=10.0)
-    pb, sol = _solve(data)
-    assert sol.optimal
-    assert all("ramp_load" not in n for n in pb.cstr_names())
 
 
 # ---------------------------------------------------------------------------

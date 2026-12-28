@@ -25,6 +25,7 @@ import polars as pl
 import pytest
 from polar_high import Param
 
+from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import (
     COAL, PLANT, PLANT_CHAIN, b64, build, flow, reserve, solve, uc, unitsize, utf8,
 )
@@ -42,19 +43,6 @@ def _activator(r: str, ud: str) -> tuple[list, list]:
             [["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only", "str")],
              ["reserve__upDown__group", grp, "reservation", b64(1.0, "float")],
              ["reserve__upDown__group", grp, "penalty_reserve", b64(20000.0, "float")]])
-
-
-def _row_terms(pb, family: str) -> dict[str, dict[str, float]]:
-    """``{row: {column: coefficient}}`` of the canonical rows of ``family``."""
-    m = pb.canonicalise()
-    out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    rows = {i: nm for i, nm in enumerate(m.row_names) if nm.startswith(family + "[")}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            ri = m.row_idx[k]
-            if ri in rows:
-                out[rows[ri]][m.col_names[c]] = m.val[k]
-    return out
 
 
 def _cols(terms: dict[str, float], prefix: str) -> dict[str, float]:
@@ -102,7 +90,7 @@ def test_one_row_per_failing_process(two_failures) -> None:
     """Per (d, t) one row per failing process; each carries only its own flow, the group total and minus its
     own reserve; the other process's reserve is in the group total's bound reserve_total_upper."""
     step = two_failures
-    rows = _row_terms(build(step.flex_data), "reserveBalance_up_n_1_eq")
+    rows = row_terms(build(step.flex_data), "reserveBalance_up_n_1_eq")
     n_dt = step.flex_data.dt.height
     by_fail = collections.Counter(r.split(",")[3] for r in rows)
     assert by_fail == {PLANT: n_dt, WIND: n_dt}
@@ -120,7 +108,7 @@ def test_one_row_per_failing_process(two_failures) -> None:
         assert not _cols(terms, f"v_reserve[{other},"), row
         assert list(_cols(terms, "v_reserve_total[n_1,up,electricity,").values()) == [1.0], row
         assert len(_cols(terms, "vq_reserve[n_1,up,electricity,")) == 1, row
-    totals = _row_terms(build(step.flex_data), "reserve_total_upper")
+    totals = row_terms(build(step.flex_data), "reserve_total_upper")
     assert len(totals) == n_dt
     for row, terms in totals.items():
         assert len(_cols(terms, f"v_reserve[{PLANT},n_1,up,west,")) == 1, row
@@ -191,7 +179,7 @@ def test_down_n_1_excludes_own_reserve(tmp_path_factory) -> None:
     the consumer's flow, the group total and minus the consumer's own reserve (−unitsize × reliability =
     −50 × 1 = −50); coal's reserve is only in the total's bound reserve_total_upper."""
     step = _down_n_1(tmp_path_factory, "n1pf_down")
-    rows = _row_terms(build(step.flex_data), "reserveBalance_down_n_1_eq")
+    rows = row_terms(build(step.flex_data), "reserveBalance_down_n_1_eq")
     assert len(rows) == step.flex_data.dt.height
     for row, terms in rows.items():
         assert row.startswith("reserveBalance_down_n_1_eq[n1d,down,electricity,dr_increase_demand,"), row
@@ -200,7 +188,7 @@ def test_down_n_1_excludes_own_reserve(tmp_path_factory) -> None:
         assert list(own.values()) == [pytest.approx(-50.0, rel=1e-12)], row
         assert len(_cols(terms, "v_reserve_total[n1d,down,electricity,")) == 1, row
         assert not _cols(terms, f"v_reserve[{PLANT},"), row
-    totals = _row_terms(build(step.flex_data), "reserve_total_upper")
+    totals = row_terms(build(step.flex_data), "reserve_total_upper")
     assert len(totals) == step.flex_data.dt.height
     for row, terms in totals.items():
         assert len(_cols(terms, f"v_reserve[{PLANT},n1d,down,west,")) == 1, row

@@ -1,5 +1,5 @@
 """Map keys of period-axis parameters that are not periods (items 46 / 65), the profile period maps the model
-cannot read (items 73, 223) and the per-period annual ladders without a period of the solves that run.
+cannot read (items 73, 223) and the per-period price ladders and CO2 totals without a period of the solves that run.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -12,6 +12,7 @@ import re
 from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, Shape
 from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.preprocess._co2_methods import CO2_MAX_CUMULATIVE_METHODS
 from flextool import run_warnings
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.spinedb_backend._time_series_maps import stored_as_time_series
@@ -219,8 +220,9 @@ def _profile_period_finding(raw: bytes, universe: set[str], universe_b: tuple[by
 
 
 def _ladder_periods(raw: bytes) -> set[str] | None:
-    """The period keys of a per-period ladder value (period → tier → {price, quantity}: three levels, the outer one
-    unnamed or named ``period``), None for a ladder without a period level (tier → {price, quantity})."""
+    """The periods that a per-period ladder value (period → tier → {price, quantity}: three levels, the outer one
+    unnamed or named ``period``) gives a tier for (an empty map gives none), None for a ladder without a period level
+    (tier → {price, quantity})."""
     from flextool.engine.input._param_shapes import _normalise_label
 
     value = json.loads(raw)
@@ -229,11 +231,23 @@ def _ladder_periods(raw: bytes) -> set[str] | None:
     levels = _value_levels(value)
     if len(levels) != 3 or _normalise_label(levels[0][0]) not in (None, "period"):
         return None
-    return set(levels[0][1])
+
+    def entries(level) -> list:
+        data = level.get("data") if isinstance(level, dict) else None
+        return list(data.items() if isinstance(data, dict) else data or [])
+
+    return {str(entry[0]) for entry in entries(value) if any(entries(tier[1]) for tier in entries(entry[1]))}
 
 
-#: The ladder whose per-period value must cover the periods of the solves that run, and the price method that reads it.
-_ANNUAL_LADDER = ("commodity", "price_ladder_annual")
+#: The ladders whose per-period value must cover the periods of the solves that run.  Each is read by the
+#: ``price_method`` of its own name.
+#: ``{parameter: (the method parameter of its class, the methods that read it)}`` whose period maps need every period of the
+#: solves that run.
+_EVERY_PERIOD: dict[tuple[str, str], tuple[str, frozenset[str]]] = {
+    ("commodity", "price_ladder_annual"): ("price_method", frozenset({"price_ladder_annual"})),
+    ("commodity", "price_ladder_cumulative"): ("price_method", frozenset({"price_ladder_cumulative"})),
+    ("group", "co2_max_cumulative"): ("co2_method", CO2_MAX_CUMULATIVE_METHODS),
+}
 
 
 _PERIOD_KEY_HEADER = "Map keys that are not periods of any solve in the database:\n  "
@@ -248,7 +262,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
 
     The readers join a period map with the solve's periods, so a mistyped key (``y2020`` for ``p2020``, ``2020``,
     ``p2030x``) is dropped without a word: ``existing`` became 0, ``startup_cost`` vanished, an extra key of
-    ``co2_max_period`` was ignored.  Checked once per run (``input_derivation.run``, before the parameter read):
+    ``co2_max_annual`` was ignored.  Checked once per run (``input_derivation.run``, before the parameter read):
     the explicit values of the period-axis parameters (:func:`_period_axis_params`; maps keyed by a constraint or
     by hours are not period maps; a part-load curve's period level is checked with the curve,
     ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only; an unnamed one of a
@@ -269,9 +283,10 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       #76), any other key not in the universe → error;
     * a silent map of a parameter that takes a time map: a key that is a time step makes it a time series (not
       checked here); else keys hitting the periods make it a period map (the other keys → error); no key a period
-      → error, unless the keys look like time steps (:func:`_looks_like_time_keys`: ``t0099``, a date-time stamp;
-      then a warning, the value is not used; for a time-series parameter no warning:
-      :func:`validate_time_series_keys` stops the run on the value in the same stage) — ``{p2050: ...}`` is a period map with a key that is no period;
+      → error, also when the keys look like time steps (:func:`_looks_like_time_keys`: ``t0099``, a date-time
+      stamp) that no timeline of the database has (without ``whole`` a log warning W-0311: they may be another
+      scenario's; for a time-series parameter :func:`validate_time_series_keys` stops the run on the value in the
+      same stage) — ``{p2050: ...}`` is a period map with a key that is no period;
     * a ``time`` / ``t`` level on a parameter that cannot vary over time → error;
     * numeric keys (2020) → error (periods are names; such a value crashed the read);
     * ``profile.profile`` (:func:`_profile_period_finding`, items 73 / 223): an unnamed 1-D map, and the outer
@@ -283,9 +298,12 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       or labelled ``period``) without a value for some periods of the solves that run (:func:`_used_solve_periods`; a solve no model runs does not count) → one warning per map (the profile is 0 there; the parameter resolver would drop such an
       entity without a word, ``_param_shapes._resolve._silent_entity_axes``).
 
-    * ``commodity.price_ladder_annual`` per period on a commodity with ``price_method`` *price_ladder_annual*: a
-      period of the solves that run (:func:`_used_solve_periods`) without a ladder → error (the commodity would be
-      free and unlimited in that period; a stochastic branch period takes its anchor's ladder).
+    * ``commodity.price_ladder_annual`` / ``price_ladder_cumulative`` per period on a commodity whose ``price_method``
+      selects it: a period of the solves that run (:func:`_used_solve_periods`) without a ladder → error
+      (a tier is sold only in the periods that list it, so the commodity could not be bought there; a stochastic
+      branch period takes its anchor's ladder);
+    * ``group.co2_max_cumulative`` per period on a group whose ``co2_method`` caps the cumulative emissions: likewise (a total that is left out
+      could mean none, or that of the period before).
 
     Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period
     (:func:`_period_suggestions`).  Without ``whole`` (a source that is not a URL) the universe is the scenario's,
@@ -296,7 +314,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     ``time_vocab``: :func:`_scenario_time_vocab` of ``src`` when the caller has it (``input_derivation.run``),
     so the scenario's periods and timelines are not read twice.  The error lists the keys that are not periods
     (header :data:`_PERIOD_KEY_HEADER`, then the ``periods_available`` hint), the maps of the wrong kind
-    (:data:`_PERIOD_SHAPE_HEADER`) and the ladders without a period (:data:`_PERIOD_GAP_HEADER`) as blocks.
+    (:data:`_PERIOD_SHAPE_HEADER`) and the ladders and totals without a period (:data:`_PERIOD_GAP_HEADER`) as blocks.
     """
     if time_vocab is None:
         time_vocab = _scenario_time_vocab(src)
@@ -319,9 +337,9 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     errors: list[str] = []      # keys that are no period (depend on the universe)
     shape_errors: list[str] = []  # time steps and numbers (always errors)
     unknown_entities: list[str] = []  # the entities of ``errors`` (W-0312 without ``whole``)
-    gap_errors: list[str] = []  # per-period annual ladders without a period of the solves that run
-    ladder_priced: set[str] | None = None  # commodities with price_method price_ladder_annual
-    ladder_seen: dict[bytes, set[str] | None] = {}
+    gap_errors: list[str] = []  # per-period price ladders and totals without a period of the solves that run
+    methods: dict[tuple[str, str], dict[str, str]] = {}  # of the entities, read at the first value that needs them
+    given_seen: dict[bytes, set[str] | None] = {}
     for (cls, par), takes_time in sorted(_period_axis_params().items()):
         shapes = PARAM_ALLOWED_SHAPES.get((cls, par), ())
         if Shape.MAP_PERIOD_LOAD in shapes:
@@ -377,23 +395,28 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
             if finding is False:
                 finding = seen[cache_key] = _period_key_finding(raw, takes_time, universe, timesteps, timesteps_b,
                                                                    step_forms, ladder, period_time)
-            if (cls, par) == _ANNUAL_LADDER:
-                if ladder_priced is None:
-                    ladder_priced = {byname[0] for byname, method in _str_values(src, "commodity", "price_method").items()
-                                     if method == "price_ladder_annual"}
-                if pv["entity_byname"][0] in ladder_priced:
-                    if raw not in ladder_seen:
-                        ladder_seen[raw] = _ladder_periods(raw)
-                    if ladder_seen[raw] is not None:
+            if (cls, par) in _EVERY_PERIOD:
+                method, readers = _EVERY_PERIOD[(cls, par)]
+                if (cls, method) not in methods:
+                    methods[(cls, method)] = {byname[0]: value for byname, value in _str_values(src, cls, method).items()}
+                if methods[(cls, method)].get(pv["entity_byname"][0]) in readers:
+                    if raw not in given_seen:
+                        given_seen[raw] = _ladder_periods(raw) if ladder else set(_value_levels(json.loads(raw))[0][1])
+                    if given_seen[raw] is not None:
                         if solve_periods is None:
                             solve_periods = _used_solve_periods(src)
-                        missing = sorted(solve_periods - ladder_seen[raw])
-                        if missing:
+                        missing = sorted(solve_periods - given_seen[raw])
+                        at = f"for period{'' if len(missing) == 1 else 's'} {_shown(missing)}"
+                        if missing and ladder:
                             gap_errors.append(
-                                f"{where}: no ladder for period{'' if len(missing) == 1 else 's'} {_shown(missing)}, "
-                                "where the solves that run need one (without it the commodity would be free and "
-                                "unlimited there). Give a ladder for every period, or a two-level ladder (tier → "
-                                "price, quantity) for all periods.")
+                                f"{where}: no ladder {at}, "
+                                "where the solves that run need one (a tier is sold only in the periods that list "
+                                "it). Give a ladder for every period, or a two-level ladder (tier → price, "
+                                "quantity) for all periods.")
+                        elif missing:
+                            gap_errors.append(
+                                f"{where}: no total {at}, where the solves that run need one. Give each period the total from "
+                                "the start of the model to its end, or inf for none there; or one number for the whole model.")
             if finding is None:
                 continue
             code, keys, bad = finding
@@ -413,9 +436,14 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
                               f"'p2020'.{_did_you_mean(bad[:1], [], scenario_periods, suggestable)}")
             elif (cls, par) not in TIME_AGGREGATION:
                 # (a time-series parameter's keys that look like time steps but are none: validate_time_series_keys
-                # stops the run on that value, in the same stage, so no warning that it is not used)
-                run_warnings.warn("W-0311", f"{cls} {entity}", details={
-                    f"{cls} {entity}": f"{par} (alternative '{pv['alternative_name']}'): keys {_shown(keys)}"})
+                # stops the run on that value, in the same stage)
+                if whole is not None:
+                    shape_errors.append(f"{where}: map keys {_shown(keys)} are neither periods nor time steps of "
+                                        "any timeline in the database, so the value matches nothing. Key the map "
+                                        "by period (p2020: ..., p2030: ...), or remove the value.")
+                else:   # only the scenario's time steps are known: the keys may be another scenario's
+                    run_warnings.warn("W-0311", f"{cls} {entity}", details={
+                        f"{cls} {entity}": f"{par} (alternative '{pv['alternative_name']}'): keys {_shown(keys)}"})
     unknown = _PERIOD_KEY_HEADER + "\n  ".join(errors) + _PERIOD_KEY_ESCAPE if errors else ""
     if whole is None and unknown:
         run_warnings.warn_grouped("W-0312", unknown_entities, details=unknown)

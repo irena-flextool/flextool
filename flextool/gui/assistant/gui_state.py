@@ -43,7 +43,7 @@ def _log_once(part: str) -> None:
 
 
 def _check_on() -> str:
-    from flextool.gui.scenario_lists import CHECK_ON
+    from flextool.gui.check_tree import CHECK_ON
 
     return CHECK_ON
 

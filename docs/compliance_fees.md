@@ -19,7 +19,7 @@ slack summary lists it apart from the slack penalties.
 | flow group cumulative flow | `fee_above_max_cumulative_flow`, `fee_below_min_cumulative_flow` | CUR/MWh | [Flow groups](reference/flow_groups.md#compliance-fees) |
 | flow group instant flow | `fee_above_max_instant_flow`, `fee_below_min_instant_flow` | CUR/MWh | [Flow groups](reference/flow_groups.md#compliance-fees) |
 | profile (`unit__node__profile`, `connection__profile`, `storage__profile`) | `fee_above`, `fee_below` | CUR/MWh (CUR/MWh per hour on a storage state) | [Units](reference/units.md#compliance-fees-on-profiles) |
-| CO2 cap (`group`) | `fee_above_co2_max_period`, `fee_above_co2_max_total` | CUR/tCO2 | [Groups](reference/groups.md#compliance-fees-on-the-co2-caps) |
+| CO2 cap (`group`) | `fee_above_co2_max_annual`, `fee_above_co2_max_cumulative` | CUR/tCO2 | [Groups](reference/groups.md#compliance-fees-on-the-co2-caps) |
 
 ## Hard, free and priced sides
 
@@ -55,13 +55,14 @@ step: user constraints with rows per time step, instant flow limits, profiles), 
   way.
 - A first tier with price 0 is a dead band: that much deviation is free.
 - A tier's `quantity` is in the deviation's own unit, as the limit itself (see each reference page): MW on a flow
-  row, MW of average flow on a cumulative flow limit, tCO2/a on `co2_max_period`, tCO2 on `co2_max_total`.
+  row, MW of average flow on a cumulative flow limit, tCO2/a on `co2_max_annual`, tCO2 on `co2_max_cumulative`.
 - Name the tier level of the map `tier`: that tells a ladder from a period + time map.
 
 **Special values.** Not set, or `inf` as a constant or a period value: no fee (the side keeps its sense). A period
 map or a per-period ladder that leaves out a period of the solve gives that period no fee, so a fee can start in a
-later period; a key that is no period (a typing mistake such as `y2030`) stops the run. A time map must not
-contain `inf`. A fee of 0 on a hard side removes the limit there, and FlexTool warns (W-0597 user constraints,
+later period; a key that is no period (a typing mistake such as `y2030`) stops the run. A time map (or the time level of
+a period + time map) must not contain `inf` in any time step that is solved, also not in all the time steps of a period
+or a roll: the run stops. A fee of 0 on a hard side removes the limit there, and FlexTool warns (W-0597 user constraints,
 W-0653 flow groups, W-0654 profiles, W-0656 CO2 caps); a dead band (a free first tier with a finite quantity) does
 not warn. A negative fee, a tier quantity of 0 or less and a decreasing ladder are errors.
 
@@ -74,7 +75,7 @@ The shadow price of a limit with a fee is at most the fee: one more unit of the 
 unit of deviation. This is the economic reading: an alternative compliance payment caps the certificate price, an
 excess-emission penalty caps the CO2 price. Where the model pays the fee, the reported price is the fee; where it
 complies, the price is the cost of complying, below the fee. For the CO2 prices see
-[Groups](reference/groups.md#compliance-fees-on-the-co2-caps): the total cap's price is in discounted currency.
+[Groups](reference/groups.md#compliance-fees-on-the-co2-caps): the cumulative cap's price is in discounted currency.
 
 ## Rolling solves and chains of solves
 
@@ -98,7 +99,7 @@ it:
 
 A limit per time step (instant flow, profiles, user constraints with rows per time step) pays its fee in each time
 step, like any operating cost; nothing needs settling. A user constraint's *period_total* row is carried over the rolls
-like a CO2 period cap: each roll writes it for the part of the period reached, less what was realized, and pays its
+like an annual CO2 cap: each roll writes it for the part of the period reached, less what was realized, and pays its
 deviation times the share reached; the reported fee is that of the last roll that realizes steps of the period (at
 the period's end, the realized period's).
 

@@ -208,10 +208,10 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_cumulative_invest.py _fee_deviation
     **{f"vq_{kind}_flow_{side}": VarFamily(QuantityType.POWER)
        for kind in ("cumulative", "instant") for side in ("above", "below")},
-    # The excess of a CO2 cap with a compliance fee, tCO2/a (period) or tCO2 (total):
+    # The excess of a CO2 cap with a compliance fee, tCO2/a (annual) or tCO2 (cumulative):
     # flextool/engine/model/core/_co2.py _co2_fee_term
     **{f"vq_{family}": VarFamily(QuantityType.EMISSION_MASS)
-       for family in ("co2_max_period", "co2_max_total", "co2_max_total_path")},
+       for family in ("co2_max_annual", "co2_max_cumulative", "co2_max_cumulative_path")},
     # The deviation of a flow (state) from its profile with a compliance fee, in the row's units: unitsize like
     # v_flow, state units like v_state (flextool/engine/model/core/_profile_fees.py _declare)
     **{f"vq_profile_flow_{side}": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize")
@@ -591,14 +591,17 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "conversion_piecewise_coarse": CstrFamily(QuantityType.ENERGY),
 
     # ── CO2 caps — EMISSION_MASS.
-    # flextool/engine/model/core/_co2.py _eq_co2_max_period
-    "co2_max_period": CstrFamily(QuantityType.EMISSION_MASS),
-    # flextool/engine/model/core/_co2.py _eq_co2_max_total
-    "co2_max_total": CstrFamily(QuantityType.EMISSION_MASS),
-    # Q16 (#52) per-path row: _eq_co2_max_total passes the constraint name as a variable (legacy vs
+    # flextool/engine/model/core/_co2.py _eq_co2_max_annual
+    "co2_max_annual": CstrFamily(QuantityType.EMISSION_MASS),
+    # flextool/engine/model/core/_co2.py _eq_co2_max_cumulative
+    "co2_max_cumulative": CstrFamily(QuantityType.EMISSION_MASS),
+    # Q16 (#52) per-path row: _eq_co2_max_cumulative passes the constraint name as a variable (legacy vs
     # "_path"), so the literal-grep test cannot see it.  Registered EXACTLY, same reason as the
     # entity/group total-cap _path families above.
-    "co2_max_total_path": CstrFamily(QuantityType.EMISSION_MASS),
+    "co2_max_cumulative_path": CstrFamily(QuantityType.EMISSION_MASS),
+    # The same over the steps that the solve realizes itself.
+    "co2_max_cumulative_realized": CstrFamily(QuantityType.EMISSION_MASS),
+    "co2_max_cumulative_realized_path": CstrFamily(QuantityType.EMISSION_MASS),
 
     # ── Unit-commitment (online / startup / shutdown / minimum times).
     # All DIMENSIONLESS — they bound counts.
@@ -793,6 +796,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "profile_flow_lower_limit_reserve": CstrFamily(QuantityType.POWER),
     "profile_flow_upper_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_lower_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
+    **{f"profile_flow_lower_limit_reserve_online_{kind}{coarse}": CstrFamily(QuantityType.POWER)
+       for kind in ("linear", "integer") for coarse in ("", "_coarse")},
+    **{f"storage_profiles_reserve_{ud}{coarse}": CstrFamily(QuantityType.POWER)
+       for ud in ("up", "down") for coarse in ("", "_coarse")},
+    **{f"unit_profiles_reserve_{change}{coarse}": CstrFamily(QuantityType.POWER)
+       for change in ("more", "less") for coarse in ("", "_coarse")},
     # The deviation rows of the profile compliance fees — core/_profile_fees.py add_constraints.
     **{f"profile_flow_fee_{side}{soft}{coarse}": CstrFamily(QuantityType.POWER)
        for side in ("above", "below") for soft in ("", "_soft") for coarse in ("", "_coarse")},

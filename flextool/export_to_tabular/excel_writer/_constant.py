@@ -336,10 +336,10 @@ def _collect_constant_rows_v2(
                     elif _is_array(value):
                         has_array = True
                         array_param = pname
-                        array_elements = [_to_native(v) for v in value.values]
+                        array_elements = [_leaf(v) for v in value.values]
                         param_values[pname] = None
                     elif _is_scalar(value):
-                        param_values[pname] = _to_native(value)
+                        param_values[pname] = _leaf(value)
                     else:
                         param_values[pname] = None
 
@@ -458,7 +458,7 @@ def _collect_unpack_rows_v2(
                         key = (entity_class, entity_byname, pname, alt)
                         value = db_contents.parameter_values.get(key)
                         if value is not None and _is_scalar(value):
-                            cells.append((param_col_map[pname], _to_native(value)))
+                            cells.append((param_col_map[pname], _leaf(value)))
 
                     data_rows.append(cells)
 

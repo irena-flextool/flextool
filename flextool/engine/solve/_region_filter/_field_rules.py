@@ -54,14 +54,14 @@ _WHOLE: tuple[str, ...] = (
     "realized_dispatch", "plan_timesteps", "realized_invest_periods",
     # the decision types a market stage ties, p null for every process (a process filter would drop those rows)
     "na_market_ties",
-    # CO2 carry shares of the solve's periods
-    "p_co2_f_d_k", "co2_horizon_fraction_reached", "p_co2_hours_before_solve",
+    # the periods of the run, the steps that the solve does not realize, and the CO2 carry share of the solve's periods
+    "run_periods", "look_ahead_steps", "p_co2_f_d_k",
     # lookup tables: commodity, profile, storage, reserve
     "p_commodity_price", "p_co2_content", "p_profile_value", "storage_unit_conversion", "reserve_released_dt",
     "commodity_with_ladder", "commodity_with_ladder_annual", "commodity_with_ladder_cumulative",
     "ci_ladder_cumulative", "commodity__tier_ann", "commodity__tier_cum", "p_ladder_ann_price",
     "p_ladder_ann_quantity", "p_ladder_cum_price", "p_ladder_cum_quantity", "p_commodity_unitsize", "p_f_d_k",
-    "p_ladder_cum_realized_mwh", "p_ladder_cum_weight",
+    "p_ladder_cum_realized_mwh", "p_ladder_cum_realized_represented", "ladder_period_order",
 )
 
 _BY_NODE: tuple[str, ...] = (
@@ -87,7 +87,7 @@ _BY_NODE: tuple[str, ...] = (
 
 _BY_PROCESS: tuple[str, ...] = (
     "p_unitsize", "pd_neg_cap", "process_source_canonical", "process_sink_canonical",
-    "p_process_sink_max_capacity_coef", "p_process_source_input_share_max", "p_process_source_input_share_min",
+    "p_process_sink_max_share_of_capacity", "p_process_source_input_share_max", "p_process_source_input_share_min",
     "p_slope", "process_indirect", "process_indirect_dt", "p_process_source_conversion_flow_coeff",
     "p_process_sink_conversion_flow_coeff", "p_process_existing_count", "p_process_availability", "pd_invest_set",
     "pd_divest_set", "p_ramp_speed_up_sink", "p_ramp_speed_down_sink", "p_ramp_speed_up_source",
@@ -95,7 +95,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "process_exact", "process_minload", "process_min_load_eff", "process_piecewise",
     "process_piecewise_needs_online", "process_piecewise_remap", "p_piecewise_slope", "p_piecewise_intercept",
     "p_piecewise_points", "p_online_dt", "pdt_online_linear", "pdt_online_integer", "p_min_load",
-    "p_process_sink_min_capacity_coef", "p_startup_cost", "p_section", "pdt_uptime_set", "pdt_downtime_set",
+    "p_process_sink_min_share_of_min_load", "p_startup_cost", "p_section", "pdt_uptime_set", "pdt_downtime_set",
     "uptime_lookback", "downtime_lookback", "p_roll_continue_online", "p_fix_online", "online_startup_history",
     "online_min_time", "uptime_carry", "downtime_carry", "process_unit", "process_sink_inertia",
     "process_source_inertia", "process_sink_nonSync", "p_process_sink_inertia_constant",
@@ -104,7 +104,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "p_connection_susceptance", "p_pdt_varCost_source", "p_pdt_varCost_sink", "p_pdt_varCost_process",
     # start-up input draws (STARTUP_FIELDS): their nodes are the unit's region's or shared (_validate_startup_nodes)
     "process_startup_node", "p_startup_energy", "startup_to_balance", "startup_from_commodity",
-    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_total",
+    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_cumulative",
 )
 
 _BY_ARC: tuple[str, ...] = (
@@ -128,7 +128,7 @@ _BY_ENTITY: tuple[str, ...] = (
     "edd_invest_commission", "edd_invest_in_construction", "e_construction_lead_time", "p_entity_carried_commission",
     "p_entity_carried_in_construction", "p_entity_retired_carried", "p_entity_max_units", "ed_lifetime_fixed_cost",
     "ed_lifetime_fixed_cost_divest", "ed_entity_annual_discounted", "ed_divest_salvage",
-    "ed_existing_salvage_credit", "ed_existing_replacement", "cd_divest_built", "cdd_divest_built",
+    "cd_divest_built", "cdd_divest_built",
     "cohort_divest_built", "cd_divest_built_cost", "cd_divest_built_fixed", "cd_extend", "cdd_extend",
     "cohort_extend", "cd_extend_cost", "cd_extend_fixed", "ed_entity_annual_discounted_run", "edl_invest_lines_run",
     "edl_divest_lines", "edl_existing_credit_lines", "edl_existing_replacement_lines", "cdl_divest_built_lines",
@@ -143,10 +143,13 @@ _BY_ENTITY: tuple[str, ...] = (
 
 _BY_GROUP: tuple[str, ...] = (
     # CO2 price / cap groups (their capped and priced flows are arc rows below)
-    "p_co2_price", "group_co2_max_period", "p_co2_max_period", "group_d_co2_capped", "group_co2_max_total",
-    "p_co2_max_total", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented", "p_co2_plan_quota_period",
-    "p_co2_plan_quota_total", "p_co2_fee_above_max_period", "p_co2_fee_above_max_period_quantity",
-    "p_co2_fee_above_max_total", "p_co2_fee_above_max_total_quantity",
+    "p_co2_price", "group_co2_max_annual", "p_co2_max_annual", "group_d_co2_capped", "group_co2_max_cumulative",
+    "p_co2_max_cumulative", "co2_period_order", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented",
+    "p_co2_own_realized_represented", "p_co2_cum_rounding_tonnes", "p_co2_cum_rounding_represented",
+    "p_co2_plan_quota_annual", "p_co2_plan_above_annual", "p_co2_plan_rounding_annual", "p_co2_plan_quota_cumulative",
+    "p_co2_plan_quota_realized", "p_co2_plan_above_cumulative", "p_co2_plan_rounding_cumulative",
+    "p_co2_fee_above_max_annual", "p_co2_fee_above_max_annual_quantity",
+    "p_co2_fee_above_max_cumulative", "p_co2_fee_above_max_cumulative_quantity",
     # group investment / retirement / cumulative-capacity limits
     "g_invest_total", "g_divest_total", "g_invest_cumulative", "g_invest_period", "g_divest_period",
     "p_group_invest_max_period", "p_group_invest_min_period", "p_group_retire_max_period",
@@ -231,8 +234,8 @@ def _rules() -> dict[str, Rule]:
     add(CONSTRAINT_FLOW_TERMS, (("p", ARC), ("cn", CONSTRAINT)))
     # CO2 terms of flows: (p, source, sink, c, g)
     add(("flow_from_co2_priced", "flow_from_co2_priced_noEff", "flow_to_co2_priced", "flow_from_co2_capped",
-         "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_total",
-         "flow_from_co2_capped_total_noEff", "flow_to_co2_capped_total"), (("p", ARC), ("g", GROUP)))
+         "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_cumulative",
+         "flow_from_co2_capped_cumulative_noEff", "flow_to_co2_capped_cumulative"), (("p", ARC), ("g", GROUP)))
     # reserve providers: (p, r, ud, n, …)
     add(("prundt", "process_reserve_upDown_node_active", "process_reserve_upDown_node_increase_reserve_ratio",
          "process_reserve_upDown_node_large_failure_ratio", "p_process_reserve_upDown_node_reliability",

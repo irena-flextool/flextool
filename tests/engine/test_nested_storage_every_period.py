@@ -12,59 +12,49 @@ Before, the lower solve was fixed or capped only at the end of its last period (
 """
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
+import pytest
+from spinedb_api import to_database
+
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.reset_defaults import reset_database
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds
-from tests.engine._unit_db import b64, build, make_db, run, utf8
+from tests.engine._unit_db import b64, build, inactive, make_db, run, utf8
+from tests.update_flextool._rerun import upgrade_from_89
 
 pytestmark = pytest.mark.solver
 
 _CHAIN = ["init", "west", "coal", "battery", "bind_battery_forward"]
 
 
-def _f(x) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x) -> list:
-    return b64(x, "str")
-
-
-def _arr(*xs) -> list:
-    return b64({"value_type": "str", "data": list(xs)}, "array")
-
-
-def _map(data: dict, index_name: str) -> list:
-    return b64({"type": "map", "index_type": "str", "index_name": index_name,
-                "data": [[k, v] for k, v in data.items()]}, "map")
-
-
 def _values(method: str, *, rolling: bool = False, plans=("p2020", "p2025"), start: str = "fix_start") -> list:
-    periods = _map({"p2020": "tsA", "p2025": "tsB"}, "period")
-    vals = [["model", "flexTool", "solves", _arr("st")],
-            ["timeset", "tsA", "timeline", _s("y2020")], ["timeset", "tsA", "timeset_duration",
-                                                          _map({"t0001": 2.0}, "time")],
-            ["timeset", "tsB", "timeline", _s("y2020")], ["timeset", "tsB", "timeset_duration",
-                                                          _map({"t0003": 2.0}, "time")],
-            ["node", "west", "inflow", _map({f"t{i:04d}": (-10.0 if i == 2 else 0.0) for i in range(1, 73)},
+    periods = b64_map({"p2020": "tsA", "p2025": "tsB"}, "period")
+    vals = [["model", "flexTool", "solves", b64(["st"])],
+            ["timeset", "tsA", "timeline", b64("y2020")], ["timeset", "tsA", "timeset_duration",
+                                                          b64_map({"t0001": 2.0}, "time")],
+            ["timeset", "tsB", "timeline", b64("y2020")], ["timeset", "tsB", "timeset_duration",
+                                                          b64_map({"t0003": 2.0}, "time")],
+            ["node", "west", "inflow", b64_map({f"t{i:04d}": (-10.0 if i == 2 else 0.0) for i in range(1, 73)},
                                             "time")],
-            ["connection", "battery_inverter", "efficiency", _f(1.0)],
-            ["storage", "battery", "self_discharge_loss", _f(0.0)],
-            ["storage", "battery", "unit_size_energy", _f(20.0)],
-            ["storage", "battery", "storage_start_end_method", _s(start)],
-            ["storage", "battery", "storage_state_start", _f(1.0)],
-            ["storage", "battery", "storage_nested_method", _s(method)]]
+            ["connection", "battery_inverter", "efficiency", b64(1.0)],
+            ["storage", "battery", "self_discharge_loss", b64(0.0)],
+            ["storage", "battery", "unit_size_energy", b64(20.0)],
+            ["storage", "battery", "storage_start_end_method", b64(start)],
+            ["storage", "battery", "storage_state_start", b64(1.0)],
+            ["storage", "battery", "storage_nested_method", b64(method)]]
     for solve in ("st", "dp"):
-        vals += [["solve", solve, "solve_mode", _s("single_solve")],
+        vals += [["solve", solve, "solve_mode", b64("single_solve")],
                  ["solve", solve, "period_timeset", periods],
-                 ["solve", solve, "realized_periods", _arr("p2020", "p2025")],
-                 ["solve", solve, "years_represented", _map({"p2020": 5.0, "p2025": 5.0}, "period")]]
-    vals += [["solve", "st", "contains_solves", _s("dp")],
-             ["solve", "st", "plans_to_lower_solve_periods", _arr(*plans)]]
+                 ["solve", solve, "realized_periods", b64(["p2020", "p2025"])],
+                 ["solve", solve, "years_represented", b64_map({"p2020": 5.0, "p2025": 5.0}, "period")]]
+    vals += [["solve", "st", "contains_solves", b64("dp")],
+             ["solve", "st", "plans_to_lower_solve_periods", b64(list(plans))]]
     if rolling:
         vals = [v for v in vals if not (v[1] == "dp" and v[2] == "solve_mode")]
-        vals += [["solve", "dp", "solve_mode", _s("rolling_window")],
-                 ["solve", "dp", "rolling_solve_horizon", _f(3.0)], ["solve", "dp", "rolling_solve_jump", _f(2.0)]]
+        vals += [["solve", "dp", "solve_mode", b64("rolling_window")],
+                 ["solve", "dp", "rolling_solve_horizon", b64(3.0)], ["solve", "dp", "rolling_solve_jump", b64(2.0)]]
     return vals
 
 
@@ -92,6 +82,73 @@ def test_fix_usage_in_every_period(tmp_path_factory) -> None:
     caps = {k: hi for k, (_lo, hi) in _rows(steps["dp"], "node_storage_usage_fix_le").items()}
     assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
                     "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}
+
+
+def test_an_upgraded_default_of_fix_usage_caps_the_storage(tmp_path_factory) -> None:
+    """The battery without a value, in a database of version 89 whose default is *fix_usage*, as an old copy of the
+    howto_stochastics example has it.  A run ignored that default; the upgrade writes it on the battery."""
+    values = [v for v in _values("fix_usage") if v[2] != "storage_nested_method"]
+    url, scen = make_db(tmp_path_factory, alt="nse_old", values=values, base_chain=_CHAIN, entities=_ENTITIES)
+    upgrade_from_89(url, {("storage", "storage_nested_method"): "fix_usage"})
+    caps = {k: hi for k, (_lo, hi) in _rows(run(tmp_path_factory, url, scen)["dp"], "node_storage_usage_fix_le").items()}
+    assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
+                    "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}
+
+
+def test_the_command_writes_a_default_of_fix_usage_on_the_storage(tmp_path_factory) -> None:
+    """As the upgrade does, for a database of this version whose default was set to *fix_usage*."""
+    values = [v for v in _values("fix_usage") if v[2] != "storage_nested_method"]
+    url, scen = make_db(tmp_path_factory, alt="nse_reset", values=values, base_chain=_CHAIN, entities=_ENTITIES)
+    with open_database_mapping(url) as db:
+        raw, kind = to_database("fix_usage")
+        pdef = db.get_item("parameter_definition", entity_class_name="storage", name="storage_nested_method")
+        db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        db.commit_session("changed")
+    outcome = reset_database(Path(url.removeprefix("sqlite:///")))
+    assert outcome.staged.can_change
+    caps = {k: hi for k, (_lo, hi) in _rows(run(tmp_path_factory, url, scen)["dp"], "node_storage_usage_fix_le").items()}
+    assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
+                    "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}
+
+
+_NO_LOSSES = "no_losses_no_variable_cost"
+
+
+@pytest.mark.parametrize("battery", [
+    pytest.param(("regular", "west", "battery"), id="regular", marks=pytest.mark.nightly_heavy),
+    pytest.param((_NO_LOSSES, "west", "battery"), id="lossless"),
+    pytest.param((_NO_LOSSES, "battery", "west"), id="lossless_from_the_battery"),
+    pytest.param(None, id="built_in")])
+def test_fix_usage_counts_charge_and_discharge(tmp_path_factory, battery) -> None:
+    """The planned usage is discharge less charge, also where one variable is both: over a lossless connection written
+    either way, and for a storage with *round_trip_simultaneous_allowed* and efficiency 1.
+
+    west needs 10 MWh at t0002 and 15 at t0004; coal runs at t0001 and t0003 only.  So the full battery of 20 MWh gives 10,
+    takes 5 at t0003 and gives 15.  Rolls of 3 h (jump 2 h): roll 0 may use 10 by the end of p2020 and must have taken 5 by
+    t0003, roll 1 may use −5 + 15 = 10.  Every solve buys the 5 MWh at 50 CUR/MWh, in one of the two hours of p2025, so for
+    4 380 h a year over 5 years: 5 475 000.  Before: caps 0, −5, −5 or 10, 0, 15."""
+    vals = [v for v in _values("fix_usage", rolling=True) if v[0] != "connection" and v[2] != "inflow"]
+    off = {f"t{i:04d}": float(i not in (2, 4)) for i in range(1, 73)}
+    vals += [["node", "west", "inflow", b64_map({t: {"t0002": -10.0, "t0004": -15.0}.get(t, 0.0) for t in off}, "time")],
+             ["unit", "coal_plant", "availability", b64_map(off, "time")]]
+    chain, ents = _CHAIN, list(_ENTITIES)
+    if battery is None:
+        chain, state = ["init", "west", "coal", "battery_round_trip"], "battery_built_in|state"
+        vals = [[c, "battery_built_in", *rest] if c == "storage" else [c, e, *rest] for c, e, *rest in vals]
+        vals += [["storage", "battery_built_in", p, b64(v)] for p, v in (
+            ("storage_method", "round_trip_simultaneous_allowed"), ("efficiency", 1.0), ("unit_size_flow", 20.0),
+            ("storage_binding_method", "bind_forward_only"))]
+    else:
+        (method, *nodes), state = battery, "battery"
+        ents += [["connection", "line", None], ["connection__node__node", ["line", *nodes], None]]
+        vals += [inactive("connection", "battery_inverter"), ["connection", "line", "transfer_method", b64(method)],
+                 ["connection", "line", "existing", b64(20.0)], ["connection", "line", "efficiency", b64(1.0)]]
+    url, scen = make_db(tmp_path_factory, alt="nse_net", values=vals, base_chain=chain, entities=ents)
+    steps = run(tmp_path_factory, url, scen)
+    caps = {k.split("[")[1].rstrip("]").split(",", 1)[1]: hi for name in ("dp_roll_0", "dp_roll_1") for k, (_lo, hi)
+            in row_bounds(build(steps[name].flex_data), "node_storage_usage_fix_le", f"{state},").items()}
+    assert caps == pytest.approx({"p2020,t0002": 10.0, "p2025,t0003": -5.0, "p2025,t0004": 10.0})
+    assert [s.solution.obj for s in steps.values()] == pytest.approx([5 * 50 * 4380 * 5.0] * 3)
 
 
 def test_fix_quantity_at_a_period_end_inside_a_roll(tmp_path_factory) -> None:

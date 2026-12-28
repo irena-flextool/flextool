@@ -171,3 +171,31 @@ def test_scenario_csv_sidecars(test_db_url: str, test_solver_config_dir: Path, t
     frictionless = pytest.importorskip("frictionless")
     report = frictionless.Package(str(csv_dir / "datapackage.json")).validate()
     assert report.valid, report.flatten(["type", "note"])[:5]
+
+
+@pytest.mark.parametrize("write_methods", [["csv", "excel"], ["plot", "csv", "excel"]], ids=["no_plots", "plots"])
+def test_a_total_per_category_is_one_column_called_value(tmp_path: Path, write_methods: list[str]):
+    """``costs_discounted_p_`` is one unnamed column (M CUR per cost category): the CSV file, its two sidecars and the
+    workbook call it ``value``, in a run with plots and in one without, also when the files are written again from the
+    parquet files (where the column stands under the scenario ``S``)."""
+    import openpyxl
+
+    from flextool.lean_parquet import write_lean_parquet
+    from flextool.process_outputs.write_outputs import write_outputs
+
+    folder = tmp_path / "output_parquet" / "S"
+    folder.mkdir(parents=True)
+    total = pd.Series([3.0, -1.0], index=pd.Index(["investment", "commodity_sales"], name="category"))
+    write_lean_parquet(pd.concat({"S": total}, axis=1, names=["scenario"]), folder / "costs_discounted_p_.parquet")
+    write_outputs(scenario_name="S", output_location=str(tmp_path), subdir="S", read_parquet_dir=True,
+                  output_config_path=str(REPO_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
+                  active_configs=["default"], fallback_output_location=str(tmp_path), write_methods=write_methods)
+    csv_dir = tmp_path / "output_csv" / "S"
+    assert (csv_dir / "costs_discounted.csv").read_text(encoding="utf-8").splitlines() == [
+        "category,value", "investment,3", "commodity_sales,-1"]
+    assert [(r["header_1"], r["unit"]) for r in _units(csv_dir / "units.csv")] == [("value", "M CUR")]
+    resource, = json.loads((csv_dir / "datapackage.json").read_text(encoding="utf-8"))["resources"]
+    assert [f["name"] for f in resource["schema"]["fields"]] == ["category", "value"]
+    book = openpyxl.load_workbook(next((tmp_path / "output_excel").glob("*.xlsx")))
+    assert [c.value for c in book["costs_discounted"][1]][:2] == ["category", "value"]
+    book.close()

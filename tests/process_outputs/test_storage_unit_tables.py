@@ -19,13 +19,12 @@ import pytest
 from flextool.lean_parquet import read_lean_parquet_column_meta, read_lean_parquet_row_units
 from tests.model.test_round_trip_storage import _base
 from tests.model.test_storage_unit_conversion import C, C4, KG, U1_BASE, U2, _storage
-from tests.process_outputs.test_round_trip_tables import _OUT, _RUNS, _outputs, _steps, _table
+from tests.process_outputs.test_round_trip_tables import _OUT, _outputs, _steps, _table
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _free_runs():
     yield
-    _RUNS.clear()
     _OUT.clear()
 
 

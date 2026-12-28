@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from flextool.assistant import _files
+from flextool.assistant._session_data import LOCK_POLL
 from flextool.assistant.llm_adapter import Message, ToolCall, ToolDone, ToolWaiting
 from flextool.assistant.llm_errors import message_for
 from flextool.assistant.probes import ModelFacts
@@ -147,19 +148,16 @@ def test_stop_during_the_probe(project, tools, rigs):
         from flextool.assistant.llm_errors import cancelled
 
         probing.set()
-        if cancel.wait(10):
-            raise cancelled()
-        return ModelFacts()
+        assert cancel.wait(60)              # only the Stop ends it
+        raise cancelled()
 
     rig = Rig(project, [FakeBackend([say("never")])], probe=slow_probe)
     rigs.append(rig)
     job = rig.job()
     assert probing.wait(3)
-    started = time.monotonic()
     rig.worker.stop_turn(job)
     assert rig.wait_for(TurnRefused).reason == "Stopped."
     rig.wait_for(Idle)
-    assert time.monotonic() - started < 1.0
     assert rig.made == []
 
 
@@ -183,10 +181,9 @@ def test_stop_before_the_first_byte_then_a_valid_next_request(project, tools, ri
     job = rig.job("first")
     rig.wait_for(TurnStarted)
     assert block.started.wait(3)
-    started = time.monotonic()
     rig.worker.stop_turn(job)
     rig.wait_for(Idle)
-    assert time.monotonic() - started < 1.0
+    assert not block.release.is_set()                       # the model has still not answered
     finished = rig.wait_for(TurnFinished)
     assert finished.result.error is not None and finished.result.error.code == "cancelled"
     rig.job("second")
@@ -281,10 +278,9 @@ def test_stop_while_waiting_for_the_tool_lock(project, tools, rigs):
         rigs.append(rig)
         job = rig.job()
         rig.wait_for(ToolWaiting)
-        started = time.monotonic()
         rig.worker.stop_turn(job)
-        rig.wait_for(Idle)
-        assert time.monotonic() - started < 1.0
+        rig.wait_for(Idle)                  # the lock is still held
+        assert LOCK_POLL <= 0.5             # the wait for it looks for a Stop this often
     finally:
         lock.release()
     assert tools.ran == []

@@ -101,6 +101,7 @@ def _values(db, name: str) -> dict:
             for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=name)}
 
 
+@pytest.mark.nightly_heavy
 def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: Path, tmp_path: Path) -> None:
     url, printed = _migrate_copy(v83_db, tmp_path)
     with open_database_mapping(url) as db:

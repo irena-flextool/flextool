@@ -230,6 +230,43 @@ _FAILURE_MESSAGES: dict[str, str] = {
 }
 
 
+#: The model statuses that say the model has no solution (not that the solver failed or stopped early): the run
+#: stops with :class:`~flextool.engine.input._solve_state.ModelStatusError`, its message without a traceback.
+NO_SOLUTION_STATUSES = frozenset({"kInfeasible", "kUnbounded", "kUnboundedOrInfeasible"})
+
+#: What to check after a failure status, appended to its message (the run log, the run record and the window's
+#: tooltip of the failed run show it).
+_FAILURE_HINTS: dict[str, str] = {
+    "kInfeasible": "Check nodes with penalty_method off and hard constraints without slack.",
+    "kUnboundedOrInfeasible": "Check nodes with penalty_method off and hard constraints without slack.",
+}
+
+
+#: Added to the hint when the model buys on a commodity price ladder (it has the variable ``v_trade``).
+_LADDER_HINT = (
+    "A commodity price ladder without an unlimited tier is such a constraint: a roll, or one of several solves, may use "
+    "only its share of the quantity. Add an expensive unlimited last tier, or give the quantity per period."
+)
+
+
+#: Added to the hint when the model has a cap on the cumulative CO2 emissions (a row of ``co2_max_cumulative``).
+_CO2_CUMULATIVE_HINT = (
+    "The CO2 cap co2_max_cumulative is such a constraint: a roll, or one of several solves, may use only its share of the cap. "
+    "CO2 removal that another solve would realize gives it no more room. "
+    "Give the cap per period, or one solve all the periods, or the cap a fee_above_co2_max_cumulative."
+)
+
+
+def _failure_message(solve_name: str, status: str, sol: "Solution") -> str:
+    """The acceptance message of the failure status *status* (a key of :data:`_FAILURE_MESSAGES`), with its hint."""
+    hint = _FAILURE_HINTS.get(status)
+    if hint and "v_trade" in getattr(sol, "_vars", {}):
+        hint = f"{hint} {_LADDER_HINT}"
+    if hint and any(row.startswith("co2_max_cumulative") for row in getattr(sol, "row_names", None) or ()):
+        hint = f"{hint} {_CO2_CUMULATIVE_HINT}"
+    return f"solve for {solve_name} {_FAILURE_MESSAGES[status]}" + (f". {hint}" if hint else "")
+
+
 @dataclass
 class Acceptance:
     """Outcome of :func:`classify_acceptance`.
@@ -722,7 +759,7 @@ def classify_acceptance(
             return Acceptance(
                 accepted=False,
                 near_optimal=False,
-                message=f"solve for {solve_name} {_FAILURE_MESSAGES[model_status]}",
+                message=_failure_message(solve_name, model_status, sol),
                 scaling_hint=None,
                 model_status=model_status,
             )
@@ -766,7 +803,7 @@ def classify_acceptance(
         return Acceptance(
             accepted=False,
             near_optimal=False,
-            message=f"solve for {solve_name} {_FAILURE_MESSAGES[status]}",
+            message=_failure_message(solve_name, status, sol),
             scaling_hint=_scaling_hint_for_reject(ranges_post, highs_options),
             model_status=status,
         )

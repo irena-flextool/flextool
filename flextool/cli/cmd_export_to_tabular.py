@@ -55,6 +55,7 @@ def main() -> None:
         if args.groups
         else None
     )
+    from flextool.export_to_tabular.sheet_config import UnexportableValueError
     from flextool.update_flextool.data_version import DataVersionError
 
     try:
@@ -66,7 +67,8 @@ def main() -> None:
             units_row=args.units_row,
             omit_empty_columns=args.omit_empty_columns,
         )
-    except DataVersionError as exc:     # no readable data version: the workbook could not be read back
+    # No readable data version (the workbook could not be read back), or a value that no sheet can carry.
+    except (DataVersionError, UnexportableValueError) as exc:
         sys.exit(str(exc))
 
 

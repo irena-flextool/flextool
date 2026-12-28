@@ -18,19 +18,24 @@ start of operation c(d)::
 The chain ``invest_solveSequence_5weeks`` (y2020 … y2035: each solve holds its own period and the next one) gets
 these values in every solve, and each solve's own factors (the objective's) are those of its periods: every solve
 discounts from the start of the run (item 242).
+
+The runs are shared (:data:`RUNS`): ``built_*`` with coal_plant and lead_plant, which build a given capacity without and
+with a construction lead time, ``retired_*`` with coal_plant and short_plant, which retire a part of their existing
+capacity, each as a chain, one solve and a nested pair of solves.
 """
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
 import polars as pl
 import pytest
 
+from tests._support.coded_warnings import capture_coded
+from tests.db_utils import b64_map, new_db
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, run, utf8
-from tests.engine.test_construction_lead_time_calendar import ROLLING, ROLLING_VALUES
-from tests.engine.test_construction_lead_time_limits import ENTITIES, _values
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, PLANT, SINGLE
 from flextool.engine.preprocess.params._cost_lines import TABLE_LINES
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -77,12 +82,12 @@ def _assert_run_factors(fd) -> None:
         assert inv[d] == pytest.approx(F_INV[d], rel=1e-12), d
 
 
-def test_chain_reports_from_the_start_of_the_run(tmp_path_factory) -> None:
+def test_chain_reports_from_the_start_of_the_run(solved) -> None:
     """Every solve of the chain gets the factors of all four run periods from the start of the run, and the
     lumps of its decisions over the operating window up to the end of the run (p2035), not only over its own two
     periods; the solve's own factors (the objective's) are the run factors of its periods: every solve discounts
     from the start of the run (before, they restarted at the solve's first period)."""
-    steps = _steps(tmp_path_factory, "chain_run_fields", [], CHAIN)
+    steps = solved("chain").steps
     assert list(steps) == ["y2020_5week", "y2025_5week", "y2030_5week", "y2035_5week"]
     for k, (name, step) in enumerate(steps.items()):
         fd = step.flex_data
@@ -98,16 +103,16 @@ def test_chain_reports_from_the_start_of_the_run(tmp_path_factory) -> None:
             {d: ANNUITY * sum(F_INV[x] for x in _later(d)) for d in own}, rel=1e-12), name
 
 
-def test_lead_time_window_starts_at_start_of_operation(tmp_path_factory) -> None:
-    """coal_plant with a 5-year construction lead time: the y2020 solve offers only the p2020 decision, which
+def test_lead_time_window_starts_at_start_of_operation(solved) -> None:
+    """lead_plant with a 5-year construction lead time: the y2020 solve offers only the p2020 decision, which
     starts to operate in p2025.  It operates in p2025 … p2035 and its lump equals that of a p2025 decision
     without a lead time (same operating years, same invest cost)."""
-    steps = _steps(tmp_path_factory, "chain_run_lead",
-                   [["unit", PLANT, "construction_lead_time", b64(5.0, "float")]], CHAIN)
-    fd = steps["y2020_5week"].flex_data
+    fd = solved("built_chain").steps["y2020_5week"].flex_data
     _assert_run_factors(fd)
-    assert _ed(fd.ed_entity_annual_discounted_run)["p2020"] == pytest.approx(
-        ANNUITY * sum(F_INV[x] for x in _later("p2025")), rel=1e-12)
+    offered = fd.ed_invest_set.filter(pl.col("e").cast(pl.Utf8) == LEAD)
+    assert offered["d"].cast(pl.Utf8).to_list() == ["p2020"]
+    assert _ed(fd.ed_entity_annual_discounted_run, LEAD)["p2020"] == pytest.approx(
+        BUILT[LEAD].annuity * sum(F_INV[x] for x in _later("p2025")), rel=1e-12)
 
 
 def _assert_run_is_solve(fd) -> None:
@@ -115,28 +120,29 @@ def _assert_run_is_solve(fd) -> None:
     assert fd.ed_entity_annual_discounted_run is fd.ed_entity_annual_discounted
 
 
-def test_single_solve_run_fields_are_its_own(tmp_path_factory) -> None:
+def test_single_solve_run_fields_are_its_own(solved) -> None:
     """One solve over the whole run: the run fields ARE the solve's fields (the reported costs do not change),
     and the investment factor and lumps are those of the solve."""
-    steps = _steps(tmp_path_factory, "single_run_fields", [], SINGLE)
-    (fd,) = [s.flex_data for s in steps.values()]
+    (fd,) = [s.flex_data for s in solved("built_single").steps.values()]
     _assert_run_is_solve(fd)
     _assert_run_factors(fd)
     lump = _ed(fd.ed_entity_annual_discounted_run)
     assert lump == pytest.approx({d: ANNUITY * sum(F_INV[x] for x in _later(d)) for d in PERIODS}, rel=1e-12)
 
 
-def _rolling(periods: dict[str, str]) -> list:
-    def arr(items: list[str]) -> list:
-        return b64({"type": "array", "value_type": "str", "data": items, "index_name": "period"}, "array")
+ROLLING = ["init", "west", "coal"]
+#: y2020_2day_dispatch as a rolling solve: 24 h windows, 12 h jumps.
+ROLLING_VALUES = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
+                  ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0, "float")],
+                  ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0, "float")]]
 
-    def pmap(data: dict) -> list:
-        return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in data.items()]}, "map")
+
+def _rolling(periods: dict[str, str]) -> list:
     return ROLLING_VALUES + [
         ["model", "flexTool", "social_discount_rate", b64(0.04, "float")],
-        ["solve", "y2020_2day_dispatch", "period_timeset", pmap(periods)],
-        ["solve", "y2020_2day_dispatch", "realized_periods", arr(list(periods))],
-        ["solve", "y2020_2day_dispatch", "years_represented", pmap({d: 5.0 for d in periods})]]
+        ["solve", "y2020_2day_dispatch", "period_timeset", b64_map(periods)],
+        ["solve", "y2020_2day_dispatch", "realized_periods", _array(list(periods))],
+        ["solve", "y2020_2day_dispatch", "years_represented", b64_map({d: 5.0 for d in periods})]]
 
 
 def test_rolls_of_one_period_use_their_own_factors(tmp_path_factory) -> None:
@@ -150,11 +156,11 @@ def test_rolls_of_one_period_use_their_own_factors(tmp_path_factory) -> None:
         assert _d(fd.p_inflation_inv_run) == pytest.approx({"p2020": F_INV["p2020"]}, rel=1e-12), name
 
 
-def test_rolls_across_a_period_boundary_discount_from_the_run_start(tmp_path_factory) -> None:
+def test_rolls_across_a_period_boundary_discount_from_the_run_start(solved) -> None:
     """A rolling solve over p2020 and p2025: every roll, also one that holds only p2025, gets the factors of both
     run periods from the start of the run; a roll's own factor (the rolling solve's, which starts the run) is the
     same for the periods it holds."""
-    steps = _steps(tmp_path_factory, "roll_two_periods", _rolling({"p2020": "2day", "p2025": "2day"}), ROLLING)
+    steps = solved("rolls").steps
     late = 0
     for name, step in steps.items():
         fd = step.flex_data
@@ -197,9 +203,10 @@ def test_run_window_keeps_the_fan_lineage() -> None:
 
 COST_STEMS = ("cost_unit_discounted__d", "cost_unit_annualized__d", "cost_connection_discounted__d",
               "cost_connection_annualized__d", "cost_node_discounted__d", "cost_node_annualized__d",
-              "annualized_costs__d", "costs_discounted", "group_CO2_price_period__d")
-ONLINE = {"p2025": 100.0, "p2030": 50.0}
+              "annualized_costs__d", "costs_discounted", "group_CO2_price_annual__d")
 MEGA = 1.0e6
+NOTICE_ID = "chained_solve_costs_from_run_start"
+NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 
 
 def _no_battery_invest(chain: list[str]) -> list[str]:
@@ -209,27 +216,56 @@ def _no_battery_invest(chain: list[str]) -> list[str]:
 def _results(tmp_path_factory, alt: str, values: list, chain: list[str], *, entities: list | None = None,
              fixture_json=None) -> dict[str, pd.DataFrame]:
     """Run the scenario and write its CSV results: ``{csv stem: frame}`` of the cost results present."""
-    out = _write_csv(tmp_path_factory, alt, values, chain, entities=entities, fixture_json=fixture_json)
-    return {stem: pd.read_csv(out / f"{stem}.csv") for stem in COST_STEMS if (out / f"{stem}.csv").exists()}
+    return _solve_case(tmp_path_factory, alt, values, chain, entities=entities, fixture_json=fixture_json).costs()
 
 
 def _write_csv(tmp_path_factory, alt: str, values: list, chain: list[str], *, entities: list | None = None,
                fixture_json=None) -> Path:
     """Run the scenario and write its CSV results; return the CSV folder."""
+    return _solve_case(tmp_path_factory, alt, values, chain, entities=entities, fixture_json=fixture_json).out
+
+
+@dataclass
+class Solved:
+    """A solved case: its steps, the folder of its CSV results and the texts of the run-start notice it gave."""
+    steps: dict
+    out: Path
+    notices: list[str]
+
+    def costs(self) -> dict[str, pd.DataFrame]:
+        """``{csv stem: frame}`` of the cost results present."""
+        return {stem: pd.read_csv(self.out / f"{stem}.csv") for stem in COST_STEMS if (self.out / f"{stem}.csv").exists()}
+
+
+def _solve_case(tmp_path_factory, alt: str, values: list, chain: list[str], *, entities: list | None = None,
+                fixture_json=None, marker: bool = False, notice: str = NOTICE_ID,
+                keep_solutions: bool = False) -> Solved:
+    """Run the scenario and write its CSV results.  *marker*: the database was upgraded (the run-start *notice*);
+    *keep_solutions*: every step keeps its FlexData, not only the last.  Keep ``csv_dump=True``: the comparisons of a
+    chain with a single solve then also hold that a dump changes nothing the later solves read."""
     from flextool.engine import run_chain_from_db
+    from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
     from flextool.process_outputs.write_outputs import write_outputs
 
     kw = {} if fixture_json is None else {"fixture_json": fixture_json}
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities, **kw)
+    if marker:
+        with open_database_mapping(url) as db:
+            db.add_item("metadata", name=f"flextool_behaviour_change:{notice}", value="77")
+            db.commit_session("behaviour-change marker")
     work = tmp_path_factory.mktemp(f"{alt}_w")
-    steps = run_chain_from_db(url, scenario_name=scen, work_folder=work, csv_dump=True)
+    with capture_coded() as log:
+        steps = run_chain_from_db(url, scenario_name=scen, work_folder=work, csv_dump=True,
+                                  keep_solutions=keep_solutions)
     assert steps and all(s.optimal for s in steps.values())
     last = next(reversed(list(steps.values())))
     write_outputs(scenario_name=scen, output_location=str(work), subdir=scen, write_methods=["csv"],
                   flex_data=last.flex_data, solution=last.solution, solve_name=last.solve_name,
                   flex_data_provider=getattr(last, "flex_data_provider", None),
                   raw_output_dir=str(work / "output_raw"))
-    return work / "output_csv" / scen
+    summary = BEHAVIOUR_CHANGES[notice].summary
+    return Solved(steps, work / "output_csv" / scen,
+                  [text for call in log.calls for text in call.details.values() if summary in text])
 
 
 def _without_solve(frame: pd.DataFrame) -> pd.DataFrame:
@@ -261,54 +297,159 @@ def _row(frame: pd.DataFrame, period: str, unit: str = PLANT) -> pd.Series:
     return rows.iloc[0]
 
 
-def _probe_values(lead: float) -> list:
-    return _values(lead, ONLINE)
+def _array(values: list[str]) -> list:
+    return b64({"value_type": "str", "data": values, "index_name": "period"}, "array")
+
+
+def _solves(names: list[str]) -> list:
+    return [["model", "flexTool", "solves",
+             b64({"value_type": "str", "data": names, "index_name": "sequence_index"}, "array")]]
+
+
+def _solve(name: str, periods: list[str], **lists: list[str]) -> list:
+    rows = [["solve", name, "solve_mode", b64("single_solve", "str")],
+            ["solve", name, "period_timeset", b64_map(dict.fromkeys(periods, "5weeks"))],
+            ["solve", name, "years_represented", b64_map(dict.fromkeys(periods, 5.0))]]
+    return rows + [["solve", name, param, _array(items)] for param, items in lists.items()]
+
+
+@dataclass(frozen=True)
+class Plant:
+    """A plant at west of the shared cases (MW, CUR/kW, CUR/kW/yr, years): it builds *build* MW, by the period it starts to
+    operate in, or retires *retire* MW in p2025."""
+    existing: float
+    invest_cost: float
+    fixed_cost: float
+    efficiency: float           # one of its own, so that the dispatch is unique
+    lifetime: float = 30.0
+    lead: float = 0.0
+    salvage: float = 0.0
+    build: dict[str, float] = field(default_factory=dict)
+    retire: float = 0.0
+
+    @property
+    def annuity(self) -> float:
+        """CUR/MW/yr, paid at the start of each year."""
+        return self.invest_cost * 1000.0 * 0.05 / (1.0 - 1.05 ** -self.lifetime) / 1.05
+
+
+LEAD, SHORT = "lead_plant", "short_plant"
+#: coal_plant (the fixture's costs) builds without a lead time, lead_plant with one of 5 years: its decisions of p2020 and
+#: p2025 start to operate in p2025 and p2030.
+BUILT = {PLANT: Plant(500.0, 400.0, 100.0, 0.4, build={"p2025": 100.0, "p2030": 50.0}),
+         LEAD: Plant(0.0, 450.0, 120.0, 0.35, lead=5.0, build={"p2025": 80.0, "p2030": 30.0})}
+#: One plant outlives the horizon, the other is replaced within it.
+RETIRED = {PLANT: Plant(500.0, 400.0, 100.0, 0.4, salvage=200.0, retire=100.0),
+           SHORT: Plant(300.0, 450.0, 120.0, 0.35, lifetime=10.0, salvage=250.0, retire=60.0)}
+
+
+def _plants(plants: dict[str, Plant]) -> tuple[list, list]:
+    """The entities and values of *plants* (coal_plant is the fixture's)."""
+    ents, vals = [], []
+    for u, p in plants.items():
+        if u != PLANT:
+            ents += [["unit", u, None], ["unit__inputNode", [u, "coal_market"], None], ["unit__outputNode", [u, "west"], None]]
+            vals += [["unit", u, param, b64(v, "float")] for param, v in (
+                ("efficiency", p.efficiency), ("existing", p.existing), ("discount_rate", 0.05), ("invest_cost", p.invest_cost),
+                ("fixed_cost", p.fixed_cost))]
+        vals += [["unit", u, "lifetime_technical", b64(p.lifetime, "float")],
+                 ["unit", u, "lifetime_method", b64("reinvest_automatic", "str")]]   # the default before data version 86
+        if p.retire:
+            pins = b64_map({d: (p.retire if d == "p2025" else 0.0) for d in PERIODS})
+            vals += [["unit", u, "invest_method", b64("retire_period", "str")], ["unit", u, "retire_min_period", pins],
+                     ["unit", u, "retire_max_period", pins], ["unit", u, "net_salvage_value", b64(p.salvage, "float")]]
+        else:
+            pins = b64_map({d: p.build.get(d, 0.0) for d in PERIODS})
+            vals += [["unit", u, "invest_method", b64("invest_period", "str")], ["unit", u, "invest_min_period", pins],
+                     ["unit", u, "invest_max_period", pins], ["unit", u, "construction_lead_time", b64(p.lead, "float")]]
+    return ents, vals
+
+
+#: An investment solve that realizes the decisions of p2020 … p2035 (no dispatch), then a dispatch solve on that capacity.
+NESTED = (_solves(["cc_invest", "cc_dispatch"])
+          + _solve("cc_invest", PERIODS, invest_periods=PERIODS, realized_invest_periods=PERIODS)
+          + _solve("cc_dispatch", PERIODS, realized_periods=PERIODS))
+#: The chain without its last solve holds p2035 as an unrealized look-ahead; the single solve that realizes the same.
+LOOK_AHEAD_CHAIN = _solves(["y2020_5week", "y2025_5week", "y2030_5week"])
+LOOK_AHEAD_SINGLE = [["solve", "y2020_2035_5week", param, _array(PERIODS[:3])]
+                     for param in ("realized_periods", "realized_invest_periods")]
+
+
+def _runs() -> dict[str, dict]:
+    chain, single = _no_battery_invest(CHAIN), _no_battery_invest(SINGLE)
+    solves = [["solve", "cc_invest", None], ["solve", "cc_dispatch", None]]
+    fixed = [["unit", PLANT, "fixed_cost", b64(100.0, "float")]]
+    rolls = _rolling({"p2020": "2day", "p2025": "2day"})
+    runs = {"chain": dict(values=[], chain=chain, marker=True, keep_solutions=True),
+            "rolls": dict(values=rolls + fixed, chain=ROLLING, keep_solutions=True),
+            "no_rolls": dict(values=[v for v in rolls if v not in ROLLING_VALUES] + fixed, chain=ROLLING)}
+    for name, plants, alternatives in (("built", BUILT, ["co2_limit"]), ("retired", RETIRED, [])):
+        ents, vals = _plants(plants)
+        runs |= {f"{name}_chain": dict(values=vals, chain=chain + alternatives, entities=ents, keep_solutions=name == "built"),
+                 f"{name}_single": dict(values=vals, chain=single + alternatives, entities=ents, marker=True),
+                 f"{name}_nested": dict(values=vals + NESTED, chain=chain + alternatives, entities=ents + solves, marker=True)}
+    ents, vals = _plants(BUILT)
+    return runs | {"built_look_ahead_chain": dict(values=vals + LOOK_AHEAD_CHAIN, chain=chain, entities=ents),
+                   "built_look_ahead_single": dict(values=vals + LOOK_AHEAD_SINGLE, chain=single, entities=ents)}
+
+
+#: name: the run (:func:`_solve_case`); each is solved when a test first asks for it.
+RUNS = _runs()
+
+
+@pytest.fixture(scope="module")
+def solved(tmp_path_factory):
+    got: dict[str, Solved] = {}
+
+    def get(name: str) -> Solved:
+        if name not in got:
+            got[name] = _solve_case(tmp_path_factory, name, **RUNS[name])
+        return got[name]
+
+    return get
 
 
 def _assert_annualized_investment(results: dict[str, pd.DataFrame]) -> None:
-    """The annualized investment and fixed cost invested of coal_plant (reinvest_automatic, lifetime 30: from its
-    start of operation to the end of the run).  100 MW start to operate in p2025, 50 MW more in p2030.  The
-    investment is an event at the start of operation, the decision's capital over its years in service inside the
-    horizon, and its annualized value is that event divided by the period's investment factor (spread evenly over
-    the period's years)::
+    """The annualized investment and fixed cost invested of the plants of :data:`BUILT` (reinvest_automatic, lifetime 30:
+    from the start of operation to the end of the run).  The investment is an event at the start of operation, the
+    decision's capital over its years in service inside the horizon, and its annualized value is that event divided by the
+    period's investment factor (spread evenly over the period's years)::
 
         investment[d]          = MW_new[d] · A · Σ_{d' ≥ d} F_inv(d') / F_inv(d),
-                                 A = 400 · 1000 · 0.05 / (1 − 1.05^−30) / 1.05 = 24 781.50 CUR/MW/yr
-        fixed cost invested[d] = MW_operating[d] · 100 · 1000
-        MW_new = {p2025: 100, p2030: 50},  MW_operating = {p2020: 0, p2025: 100, p2030: 150, p2035: 150}
+                                 A = invest_cost · 1000 · 0.05 / (1 − 1.05^−30) / 1.05 (coal_plant: 24 781.50 CUR/MW/yr)
+        fixed cost invested[d] = MW_operating[d] · fixed_cost · 1000
+        MW_new = coal_plant {p2025: 100, p2030: 50}, so MW_operating = {p2020: 0, p2025: 100, p2030: 150, p2035: 150};
+                 lead_plant the same way, by the period its capacity starts to operate in
 
-    The system columns are the same (only coal_plant invests).  Before: the yearly annuity of every vintage
-    operating in the period."""
-    new = {"p2025": 100.0, "p2030": 50.0}
-    operating = {"p2020": 0.0, "p2025": 100.0, "p2030": 150.0, "p2035": 150.0}
+    The system columns are the sums of the two plants.  Before: the yearly annuity of every vintage operating in the
+    period."""
     unit = results["cost_unit_annualized__d"]
     system = results["annualized_costs__d"].set_index("period")
-    for d, mw in operating.items():
-        event = new.get(d, 0.0) * ANNUITY * sum(F_INV[x] for x in _later(d)) / F_INV[d]
-        rows = unit[(unit["period"] == d) & (unit["unit"] == PLANT)]
-        invest = rows["investment"].sum() if len(rows) else 0.0
-        fixed = rows["fixed cost invested"].sum() if len(rows) else 0.0
-        assert invest * MEGA == pytest.approx(event, rel=1e-7, abs=1e-6), d
-        assert fixed * MEGA == pytest.approx(mw * FIXED, rel=1e-7, abs=1e-6), d
-        assert system.loc[d, "investment"] * MEGA == pytest.approx(event, rel=1e-7, abs=1e-6), d
-        assert system.loc[d, "fixed cost invested"] * MEGA == pytest.approx(mw * FIXED, rel=1e-7, abs=1e-6), d
+    for d in PERIODS:
+        total = {"investment": 0.0, "fixed cost invested": 0.0}
+        for u, plant in BUILT.items():
+            operating = sum(mw for start, mw in plant.build.items() if start <= d)
+            want = {"investment": plant.build.get(d, 0.0) * plant.annuity * sum(F_INV[x] for x in _later(d)) / F_INV[d],
+                    "fixed cost invested": operating * plant.fixed_cost * 1000.0}
+            rows = unit[(unit["period"] == d) & (unit["unit"] == u)]
+            for line, amount in want.items():
+                assert (rows[line].sum() if len(rows) else 0.0) * MEGA == pytest.approx(amount, rel=1e-7, abs=1e-6), (u, d, line)
+                total[line] += amount
+        for line, amount in total.items():
+            assert system.loc[d, line] * MEGA == pytest.approx(amount, rel=1e-7, abs=1e-6), (d, line)
 
 
 @pytest.mark.solver
-def test_chain_reports_the_costs_of_the_single_solve(tmp_path_factory) -> None:
-    """No lead time, with a CO2 cap per period: every cost result of the chain equals the single solve's, and
+def test_chain_reports_the_costs_of_the_single_solve(solved) -> None:
+    """With a CO2 cap per period: every cost result of the chain equals the single solve's, and
     the CO2 price of a period (its dual ÷ the realizing solve's own factor) is unchanged.
 
-    Hand anchors (the module docstring's factors): the fixed cost of new capacity in each period it is paid, the
-    100 MW decided in p2025 in p2025, 100 · 1e5 · F_ops(p2025) = 37.3154 M, and with the 50 MW of p2030 the 150 MW
+    Hand anchors (the module docstring's factors) of coal_plant: the fixed cost of new capacity in each period it is paid,
+    the 100 MW decided in p2025 in p2025, 100 · 1e5 · F_ops(p2025) = 37.3154 M, and with the 50 MW of p2030 the 150 MW
     in service in p2030, 150 · 1e5 · F_ops(p2030); the fixed cost of the existing 500 MW in p2030, 500 · 1e5 ·
     F_ops(p2030) = 153.35 M, which is 50 M a year (before: the chain charged 100 · 1e5 · (F(p2025) + F(p2030))
     from the solve's own start = 82.72 M, and 600 MW in p2030)."""
-    values = _probe_values(0.0)
-    single = _results(tmp_path_factory, "costs_single", values, _no_battery_invest(SINGLE) + ["co2_limit"],
-                      entities=ENTITIES)
-    chain = _results(tmp_path_factory, "costs_chain", values, _no_battery_invest(CHAIN) + ["co2_limit"],
-                     entities=ENTITIES)
+    chain, single = solved("built_chain").costs(), solved("built_single").costs()
     _assert_same_results(chain, single)
     discounted = chain["cost_unit_discounted__d"]
     assert _row(discounted, "p2025")["fixed cost invested"] * MEGA == pytest.approx(
@@ -322,86 +463,43 @@ def test_chain_reports_the_costs_of_the_single_solve(tmp_path_factory) -> None:
         500.0 * FIXED, rel=1e-7)
     _assert_annualized_investment(chain)
     _assert_annualized_investment(single)
-    price = chain["group_CO2_price_period__d"].set_index("period")["co2_limit"]
+    price = chain["group_CO2_price_annual__d"].set_index("period")["co2_limit"]
     assert (price > 0).any()
 
 
 @pytest.mark.solver
-def test_lead_time_costs_in_the_period_capacity_starts_operating(tmp_path_factory) -> None:
-    """Construction lead time 5 years: the decisions of p2020 (100 MW) and p2025 (50 MW) start operating in p2025
-    and p2030.  The chain reports what the single solve reports, and both report the investment and fixed cost
-    of new capacity where the capacity starts operating, as for the same capacity built without a lead time:
-    nothing in p2020 (the y2020 solve, which decides the p2020 investment, reports no investment cost), the
-    p2020 decision in p2025, reported by the solve that realizes p2025."""
-    values = _probe_values(5.0)
-    single = _results(tmp_path_factory, "lead_single", values, _no_battery_invest(SINGLE), entities=ENTITIES)
-    chain = _results(tmp_path_factory, "lead_chain", values, _no_battery_invest(CHAIN), entities=ENTITIES)
-    no_lead = _results(tmp_path_factory, "lead_none", _probe_values(0.0), _no_battery_invest(SINGLE),
-                       entities=ENTITIES)
-    _assert_same_results(chain, single)
-    _assert_same_results(single, no_lead)
-    discounted = chain["cost_unit_discounted__d"]
-    first = _row(discounted, "p2020")
-    assert first["investment"] == 0.0 and first["fixed cost invested"] == 0.0
-    start = _row(discounted, "p2025")
+def test_lead_time_costs_in_the_period_capacity_starts_operating(solved) -> None:
+    """lead_plant: the decisions of p2020 (80 MW) and p2025 (30 MW) start operating in p2025 and p2030.  The investment and
+    the fixed cost of new capacity are reported where the capacity starts operating, as for capacity built without a
+    lead time (:func:`_assert_annualized_investment` has one formula for both plants): nothing in p2020 (the y2020 solve,
+    which decides the p2020 investment, reports no investment cost), the p2020 decision in p2025, reported by the solve
+    that realizes p2025."""
+    discounted = solved("built_chain").costs()["cost_unit_discounted__d"]
+    first = discounted[(discounted["period"] == "p2020") & (discounted["unit"] == LEAD)]
+    assert (first[["investment", "fixed cost invested"]].fillna(0.0) == 0.0).all().all()
+    start = _row(discounted, "p2025", LEAD)
     assert start["solve"] == "y2025_5week"
-    assert start["investment"] * MEGA == pytest.approx(100.0 * ANNUITY * sum(F_INV[d] for d in _later("p2025")),
-                                                       rel=1e-7)
-    # The annualized investment is each start of operation's event: p2025 (the p2020 decision) and p2030.
-    _assert_annualized_investment(chain)
-
-
-def _array(values: list[str]) -> list:
-    return b64({"value_type": "str", "data": values, "index_name": "period"}, "array")
-
-
-def _period_map(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
-def _solves(names: list[str]) -> list:
-    return [["model", "flexTool", "solves",
-             b64({"value_type": "str", "data": names, "index_name": "sequence_index"}, "array")]]
-
-
-def _solve(name: str, periods: list[str], **lists: list[str]) -> list:
-    rows = [["solve", name, "solve_mode", b64("single_solve", "str")],
-            ["solve", name, "period_timeset", _period_map(dict.fromkeys(periods, "5weeks"))],
-            ["solve", name, "years_represented", _period_map(dict.fromkeys(periods, 5.0))]]
-    return rows + [["solve", name, param, _array(items)] for param, items in lists.items()]
+    assert start["investment"] * MEGA == pytest.approx(
+        80.0 * BUILT[LEAD].annuity * sum(F_INV[d] for d in _later("p2025")), rel=1e-7)
+    assert start["fixed cost invested"] * MEGA == pytest.approx(80.0 * 120.0e3 * F_OPS["p2025"], rel=1e-7)
 
 
 @pytest.mark.solver
-def test_nested_invest_and_dispatch_solves_report_the_single_solve(tmp_path_factory) -> None:
+def test_nested_invest_and_dispatch_solves_report_the_single_solve(solved) -> None:
     """An investment solve realizes the decisions of p2020 … p2035 (no dispatch) and a dispatch solve runs on the
     capacity it hands over: the investment cost comes once, from the investment solve, the operating costs from
     the dispatch solve, and the results equal the single solve's."""
-    values = (_probe_values(0.0) + _solves(["cc_invest", "cc_dispatch"])
-              + _solve("cc_invest", PERIODS, invest_periods=PERIODS, realized_invest_periods=PERIODS)
-              + _solve("cc_dispatch", PERIODS, realized_periods=PERIODS))
-    entities = ENTITIES + [["solve", "cc_invest", None], ["solve", "cc_dispatch", None]]
-    nested = _results(tmp_path_factory, "nested_costs", values, _no_battery_invest(CHAIN), entities=entities)
-    single = _results(tmp_path_factory, "nested_single", _probe_values(0.0), _no_battery_invest(SINGLE),
-                      entities=ENTITIES)
-    _assert_same_results(nested, single)
+    _assert_same_results(solved("built_nested").costs(), solved("built_single").costs())
 
 
 @pytest.mark.solver
-def test_unrealized_look_ahead_of_the_last_solve(tmp_path_factory) -> None:
+def test_unrealized_look_ahead_of_the_last_solve(solved) -> None:
     """A chain y2020, y2025, y2030 whose last solve holds p2035 as an unrealized look-ahead: the fixed costs of
-    new capacity are reported in each period up to p2035 (the 150 MW in service in p2030 and in p2035: 150 · 1e5 ·
+    new capacity are reported in each period up to p2035 (coal_plant's 150 MW in service in p2030 and in p2035: 150 · 1e5 ·
     F_ops(d)), and so is the fixed cost of the existing capacity (p2035: 500 · 1e5 · F_ops(p2035)).  The results
     equal those of one solve over p2020 … p2035 that realizes p2020 … p2030."""
-    realized = PERIODS[:3]
-    chain = _results(tmp_path_factory, "lookahead_chain",
-                     _probe_values(0.0) + _solves(["y2020_5week", "y2025_5week", "y2030_5week"]),
-                     _no_battery_invest(CHAIN), entities=ENTITIES)
-    single = _results(tmp_path_factory, "lookahead_single",
-                      _probe_values(0.0) + [["solve", "y2020_2035_5week", "realized_periods", _array(realized)],
-                                            ["solve", "y2020_2035_5week", "realized_invest_periods",
-                                             _array(realized)]],
-                      _no_battery_invest(SINGLE), entities=ENTITIES)
-    _assert_same_results(chain, single)
+    chain = solved("built_look_ahead_chain").costs()
+    _assert_same_results(chain, solved("built_look_ahead_single").costs())
     discounted = chain["cost_unit_discounted__d"]
     assert _row(discounted, "p2035")["fixed cost pre-existing"] * MEGA == pytest.approx(
         500.0 * FIXED * F_OPS["p2035"], rel=1e-7)
@@ -422,157 +520,124 @@ def _summary_totals(csv_dir: Path) -> dict[str, float]:
 
 
 @pytest.mark.solver
-def test_summary_realized_total_leaves_out_the_unrealized_look_ahead(tmp_path_factory) -> None:
+def test_summary_realized_total_leaves_out_the_unrealized_look_ahead(solved) -> None:
     """The chain of the previous test: the summary's realized-periods total is the full-horizon total without the
-    rows of p2035, which no solve realizes.  The only costs there are the fixed costs of coal_plant, the only
-    entity with a fixed cost: the existing 500 MW and the 150 MW built in p2025 and p2030, in service in p2035 (no
-    capacity starts to operate in p2035), so full − realized = (500 + 150) · 1e5 · F_ops(p2035) / 1e6 M CUR.
-    Before, the summary printed the full-horizon total on both lines."""
-    out = _write_csv(tmp_path_factory, "summary_lookahead_chain",
-                     _probe_values(0.0) + _solves(["y2020_5week", "y2025_5week", "y2030_5week"]),
-                     _no_battery_invest(CHAIN), entities=ENTITIES)
+    rows of p2035, which no solve realizes.  The only costs there are the fixed costs of the two plants, the only
+    entities with a fixed cost: coal_plant's existing 500 MW and the 150 MW built in p2025 and p2030, at 1e5 CUR/MW, and
+    lead_plant's 110 MW at 1.2e5, all in service in p2035 (no capacity starts to operate in p2035), so full − realized =
+    ((500 + 150) · 1e5 + 110 · 1.2e5) · F_ops(p2035) / 1e6 M CUR.  Before, the summary printed the full-horizon total on
+    both lines."""
+    out = solved("built_look_ahead_chain").out
     totals = _summary_totals(out)
-    assert totals["full"] - totals["realized"] == pytest.approx(650.0 * FIXED * F_OPS["p2035"] / MEGA, rel=1e-7)
+    assert totals["full"] - totals["realized"] == pytest.approx(
+        (650.0 * 1.0e5 + 110.0 * 1.2e5) * F_OPS["p2035"] / MEGA, rel=1e-7)
     per_period = pd.read_csv(out / "costs_discounted__d.csv")
     realized = per_period[per_period["period"].isin(PERIODS[:3])].drop(columns=["solve", "period"])
     assert totals["realized"] == pytest.approx(realized.to_numpy().sum(), rel=1e-7)
 
 
 @pytest.mark.solver
-def test_rolls_across_a_period_boundary_report_the_single_solve(tmp_path_factory) -> None:
+def test_rolls_across_a_period_boundary_report_the_single_solve(solved) -> None:
     """A rolling dispatch over p2020 and p2025 (24 h windows, no storage, so each hour is dispatched alike)
     reports what the same solve without rolling reports: operating costs and the fixed cost of the existing
     500 MW, 500 · 1e5 · F_ops(d) in each period, discounted from the start of the run also in the rolls that
     hold p2025 only."""
-    periods = {"p2020": "2day", "p2025": "2day"}
-    fixed = [["unit", PLANT, "fixed_cost", b64(100.0, "float")]]
-    rolling = _results(tmp_path_factory, "roll_costs", _rolling(periods) + fixed, ROLLING)
-    whole = _results(tmp_path_factory, "roll_costs_whole",
-                     [v for v in _rolling(periods) if v not in ROLLING_VALUES] + fixed, ROLLING)
-    _assert_same_results(rolling, whole)
+    rolling = solved("rolls").costs()
+    _assert_same_results(rolling, solved("no_rolls").costs())
     discounted = rolling["cost_unit_discounted__d"]
-    for d in periods:
+    for d in ("p2020", "p2025"):
         assert _row(discounted, d)["fixed cost pre-existing"] * MEGA == pytest.approx(
             500.0 * FIXED * F_OPS[d], rel=1e-7), d
 
 
-SALVAGE = 200.0
-
-
-def _retire_values(lifetime: float) -> list:
-    """coal_plant (existing 500 MW, fixed_cost 100, net_salvage_value 200, discount_rate 0.05) retires exactly 100
-    MW in p2025 and invests nothing."""
-    pins = _period_map({d: (100.0 if d == "p2025" else 0.0) for d in PERIODS})
-    values = [["unit", PLANT, "invest_method", b64("retire_period", "str")],
-              ["unit", PLANT, "retire_min_period", pins],
-              ["unit", PLANT, "retire_max_period", pins],
-              ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")],
-              ["unit", PLANT, "lifetime_technical", b64(lifetime, "float")],
-              ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")]]  # the default before data version 86
-    return values
+FIXED_LINES = ["fixed cost pre-existing", "fixed cost reduction of divestments"]
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("lifetime", [30.0, 10.0], ids=["long", "short"])
-def test_retirement_costs(tmp_path_factory, lifetime) -> None:
-    """100 MW of the existing 500 MW (reinvest_automatic: the capacity is replaced at its end of life, so the
-    retirement counts until the end of the run) retire in p2025.  The retired 100 MW count in p2025 … p2035 for both
-    lifetimes: the saving of fixed cost is the fixed cost the 100 MW no longer pay, reported in each of those
-    periods, −100 · 1e5 · F_ops(d) (the operations factor, as the fixed cost of existing capacity is charged; p2025:
-    −100 · 1e5 · 3.73154 = −37.3154 M), the same in the chain and the single solve.  The fixed cost of the existing
-    capacity stays that of the user's 500 MW.
+@pytest.mark.parametrize("unit", list(RETIRED), ids=["long", "short"])
+def test_retirement_costs(solved, unit) -> None:
+    """A part K of the existing capacity (reinvest_automatic: the capacity is replaced at its end of life, so the
+    retirement counts until the end of the run) retires in p2025: 100 of coal_plant's 500 MW, 60 of short_plant's 300 MW.
+    It counts in p2025 … p2035 for both lifetimes: the saving of fixed cost is the fixed cost F the K MW no longer pay,
+    reported in each of those periods, −K · F · F_ops(d) (the operations factor, as the fixed cost of existing capacity is
+    charged; coal_plant in p2025: −100 · 1e5 · 3.73154 = −37.3154 M), the same in the chain and the single solve.  The fixed
+    cost of the existing capacity stays that of the user's capacity.
 
     The salvage settlement is what each solve charges (D(5) = 1.04^−5, F_inv the investment factors, discount_rate
-    5 %, offset 0, af = 0.05 / (1 − 1.05^−L) / 1.05): the retired MW receives S = 200 000 at the start of p2025,
+    5 %, offset 0, af = 0.05 / (1 − 1.05^−L) / 1.05): the retired MW receives the net salvage value S at the start of p2025,
     gives back the existing plant's level salvage credits a_x = S·1.05^−L·af over its periods the solve sees, and,
-    with lifetime 10, also the level price of its replacement (online in p2030 at invest_cost 400, its own salvage
-    credit netted in: A − a_x, A = 400 000·af) over the replacement's periods the solve sees.  The single solve sees
+    with lifetime 10, also the level price of its replacement (online in p2030 at the invest_cost, its own salvage
+    credit netted in: A − a_x, A = invest_cost·af) over the replacement's periods the solve sees.  The single solve sees
     p2020 … p2035; the chain's y2025 solve its history p2020 and its own p2025, p2030 (its horizon):
 
-        lifetime 30 (one plant past the horizon): settlement = −100·(S·D(5) − a_x·Σ_seen F_inv)
-        lifetime 10: settlement = −100·(S·D(5) − a_x·(F_inv(p2020) + F_inv(p2025)) + (A − a_x)·Σ_{seen, ≥ p2030}
+        lifetime 30 (one plant past the horizon): settlement = −K·(S·D(5) − a_x·Σ_seen F_inv)
+        lifetime 10: settlement = −K·(S·D(5) − a_x·(F_inv(p2020) + F_inv(p2025)) + (A − a_x)·Σ_{seen, ≥ p2030}
                      F_inv)
 
-    The settlement is reported by event (each cost line in the period it happens): *salvage economic* −100·S·D(5)
-    at p2025 (received); the existing plant's credits given back, +100·a_x·Σ_seen,plant F_inv, as *salvage
+    The settlement is reported by event (each cost line in the period it happens): *salvage economic* −K·S·D(5)
+    at p2025 (received); the existing plant's credits given back, +K·a_x·Σ_seen,plant F_inv, as *salvage
     replaced* where the plant's end of life is reported (lifetime 30: past the horizon, so the last period p2035;
-    lifetime 10: p2030); with lifetime 10 the replacement's capital given back, *replacement* −100·A·Σ_{seen, ≥
+    lifetime 10: p2030); with lifetime 10 the replacement's capital given back, *replacement* −K·A·Σ_{seen, ≥
     p2030} F_inv at p2030 (where the replacement would come online; *retirement* holds only the existing plant's
-    settlement, which has no contract: 0), and its salvage credits, *salvage replaced* +100·a_x·Σ_{seen, ≥ p2030}
-    F_inv at its end of life (year 20, the horizon end: the last period p2035).  The lines add up to the settlement; the cost tables show
-    the salvage causes as one *salvage* line, their sum per period.  Annualized: each line divided by the
+    settlement, which has no contract: 0), and its salvage credits, *salvage replaced* +K·a_x·Σ_{seen, ≥ p2030}
+    F_inv at its end of life (year 20, the horizon end: the last period p2035).  The lines add up to the settlement; the
+    cost tables show the salvage causes as one *salvage* line, their sum per period.  Annualized: each line divided by the
     investment factor of the period it is reported in."""
-    values = _retire_values(lifetime)
-    tag = f"retire_{int(lifetime)}"
-    chain = _results(tmp_path_factory, f"{tag}_chain", values, _no_battery_invest(CHAIN))
-    single = _results(tmp_path_factory, f"{tag}_single", values, _no_battery_invest(SINGLE))
-    fixed_columns = ["fixed cost pre-existing", "fixed cost reduction of divestments"]
+    plant = RETIRED[unit]
+    k, fixed, salvage = plant.retire, plant.fixed_cost * 1000.0, plant.salvage * 1000.0
+    cases = {kind: solved(f"retired_{kind}").costs() for kind in ("chain", "single")}
     stems = ("cost_unit_discounted__d", "cost_unit_annualized__d")
-    _assert_same_results({k: chain[k][["period", "unit", *fixed_columns]] for k in stems},
-                         {k: single[k][["period", "unit", *fixed_columns]] for k in stems})
+    of_unit = {kind: {stem: costs[stem][costs[stem]["unit"] == unit][["period", "unit", *FIXED_LINES]] for stem in stems}
+               for kind, costs in cases.items()}
+    _assert_same_results(of_unit["chain"], of_unit["single"])
     window = _later("p2025")
-    af = 0.05 / (1.0 - 1.05 ** -lifetime) / 1.05
-    a_x = SALVAGE * 1000.0 * 1.05 ** -lifetime * af
-    capital = 400.0 * 1000.0 * af
+    af = 0.05 / (1.0 - 1.05 ** -plant.lifetime) / 1.05
+    a_x = salvage * 1.05 ** -plant.lifetime * af
+    capital = plant.invest_cost * 1000.0 * af
     seen = {"single": PERIODS, "chain": ["p2020", "p2025", "p2030"]}
-    for kind, results in (("chain", chain), ("single", single)):
+    assert -100.0 * FIXED * F_OPS["p2025"] == pytest.approx(-37.3154e6, rel=1e-5)
+    for kind, results in cases.items():
         periods = seen[kind]
-        want = {("p2025", "salvage economic"): -100.0 * SALVAGE * 1000.0 * 1.04 ** -5}
-        if lifetime > 20.0:
-            want[("p2035", "salvage replaced")] = 100.0 * a_x * sum(F_INV[d] for d in periods)
+        want = {("p2025", "salvage economic"): -k * salvage * 1.04 ** -5}
+        if plant.lifetime > 20.0:
+            want[("p2035", "salvage replaced")] = k * a_x * sum(F_INV[d] for d in periods)
         else:
             later = sum(F_INV[d] for d in periods if d >= "p2030")
-            want[("p2030", "salvage replaced")] = 100.0 * a_x * (F_INV["p2020"] + F_INV["p2025"])
-            want[("p2030", "replacement")] = -100.0 * capital * later
-            want[("p2035", "salvage replaced")] = 100.0 * a_x * later
-        discounted = results["cost_unit_discounted__d"]
-        assert -100.0 * FIXED * F_OPS["p2025"] == pytest.approx(-37.3154e6, rel=1e-5)
-        annualized = results["cost_unit_annualized__d"]
+            want[("p2030", "salvage replaced")] = k * a_x * (F_INV["p2020"] + F_INV["p2025"])
+            want[("p2030", "replacement")] = -k * capital * later
+            want[("p2035", "salvage replaced")] = k * a_x * later
         for d in PERIODS:
-            row, yearly = _row(discounted, d), _row(annualized, d)
+            row, yearly = (_row(results[stem], d, unit) for stem in stems)
             for line in ("retirement", "replacement", "salvage"):
                 # The cost tables show the salvage causes as one salvage line.
                 amount = sum(v for (p_, cause), v in want.items() if p_ == d and cause.startswith(line))
                 assert row[line] * MEGA == pytest.approx(amount, rel=1e-7, abs=1e-3), (kind, d, line)
                 assert yearly[line] * MEGA == pytest.approx(amount / F_INV[d], rel=1e-7, abs=1e-3), (kind, d, line)
-            assert row["fixed cost pre-existing"] * MEGA == pytest.approx(500.0 * FIXED * F_OPS[d], rel=1e-7), d
-            mw = 100.0 if d in window else 0.0
+            assert row["fixed cost pre-existing"] * MEGA == pytest.approx(plant.existing * fixed * F_OPS[d], rel=1e-7), d
+            mw = k if d in window else 0.0
             assert row["fixed cost reduction of divestments"] * MEGA == pytest.approx(
-                -mw * FIXED * F_OPS[d], rel=1e-7, abs=1e-6), d
+                -mw * fixed * F_OPS[d], rel=1e-7, abs=1e-6), d
             assert yearly["fixed cost reduction of divestments"] * MEGA == pytest.approx(
-                -mw * FIXED, rel=1e-7, abs=1e-6), d
-
-
-def _nested_retire_values() -> list:
-    """``_retire_values(30)`` in an investment solve over p2020 … p2035 (it decides the retirement) followed by a
-    dispatch solve of those periods."""
-    return (_retire_values(30.0) + _solves(["cc_invest", "cc_dispatch"])
-            + _solve("cc_invest", PERIODS, invest_periods=PERIODS, realized_invest_periods=PERIODS)
-            + _solve("cc_dispatch", PERIODS, realized_periods=PERIODS))
+                -mw * fixed, rel=1e-7, abs=1e-6), d
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("kind", ["single", "rolling", "nested"])
-def test_retired_existing_capacity_stays_in_the_existing_column(tmp_path_factory, kind) -> None:
+@pytest.mark.parametrize("kind", ["single", "chain", "nested"])
+def test_retired_existing_capacity_stays_in_the_existing_column(solved, kind) -> None:
     """coal_plant: 500 MW existing (lifetime 30, in service p2020 … p2035), exactly 100 MW retired in p2025.  The
     capacity table's existing is the 500 MW before any retirement in every period, the retirement is divested in
     p2025 only, and total = existing + Σ invested − Σ divested = 500, 400, 400, 400 (docs/results.md).  The same in
-    the single solve, the rolling chain (whose later solves carry the retirement) and an investment solve followed
-    by a dispatch solve (which dispatches every period after the retirement)."""
-    if kind == "nested":
-        values, chain = _nested_retire_values(), _no_battery_invest(CHAIN)
-        entities = ENTITIES + [["solve", "cc_invest", None], ["solve", "cc_dispatch", None]]
-    else:
-        values, chain = _retire_values(30.0), _no_battery_invest(SINGLE if kind == "single" else CHAIN)
-        entities = ENTITIES
-    out = _write_csv(tmp_path_factory, f"retire_existing_{kind}", values, chain, entities=entities)
-    capacity = pd.read_csv(out / "unit_capacity__d.csv")
-    plant = capacity[capacity["unit"] == PLANT].set_index("period")
-    assert list(plant.index) == PERIODS
-    assert plant["existing"].tolist() == pytest.approx([500.0] * 4, rel=1e-9)
-    assert plant["divested"].fillna(0.0).tolist() == pytest.approx([0.0, 100.0, 0.0, 0.0], abs=1e-9)
-    assert plant["total"].tolist() == pytest.approx([500.0, 400.0, 400.0, 400.0], rel=1e-9)
-    assert plant["invested"].fillna(0.0).tolist() == pytest.approx([0.0] * 4, abs=1e-9)
+    the single solve, the chain (whose later solves carry the retirement) and an investment solve followed
+    by a dispatch solve (which dispatches every period after the retirement).  Short_plant, replaced within the run: 300, then
+    240 MW."""
+    capacity = pd.read_csv(solved(f"retired_{kind}").out / "unit_capacity__d.csv")
+    for unit, plant in RETIRED.items():
+        rows = capacity[capacity["unit"] == unit].set_index("period")
+        assert list(rows.index) == PERIODS
+        assert rows["existing"].tolist() == pytest.approx([plant.existing] * 4, rel=1e-9)
+        assert rows["divested"].fillna(0.0).tolist() == pytest.approx([0.0, plant.retire, 0.0, 0.0], abs=1e-9)
+        assert rows["total"].tolist() == pytest.approx([plant.existing] + [plant.existing - plant.retire] * 3, rel=1e-9)
+        assert rows["invested"].fillna(0.0).tolist() == pytest.approx([0.0] * 4, abs=1e-9)
 
 # ---------------------------------------------------------------------------
 # Stochastic: the realization model
@@ -588,8 +653,8 @@ STOCH_RD_CHAIN = ["init", "base", "stoch"]
 STOCH_RD_VALUES = [["model", "flextool", "social_discount_rate", b64(0.04, "float")],
                    ["unit", "wind", "fixed_cost", b64(10.0, "float")],
                    ["unit", "peaker", "fixed_cost", b64(20.0, "float")],
-                   ["solve", "stoch_rd", "years_represented", _period_map({"p2035": 5.0})],
-                   ["solve", "stoch_rd_realized_dispatch", "years_represented", _period_map({"p2035": 5.0})]]
+                   ["solve", "stoch_rd", "years_represented", b64_map({"p2035": 5.0})],
+                   ["solve", "stoch_rd_realized_dispatch", "years_represented", b64_map({"p2035": 5.0})]]
 
 
 def _stoch_variant(tmp_path_factory, name: str, mutate) -> Path:
@@ -625,8 +690,6 @@ def _realized_fan_chain_db(tmp_path_factory) -> tuple[str, str]:
     """The fan → realize → next solve chain of :func:`test_chain_of_realized_fans_reports_from_the_run_start`,
     built from the schema JSON."""
     import spinedb_api as api
-
-    from flextool.update_flextool.initialize_database import initialize_database
 
     def m(d: dict, name: str):
         return api.Map(list(d), list(d.values()), index_name=name)
@@ -675,16 +738,10 @@ def _realized_fan_chain_db(tmp_path_factory) -> tuple[str, str]:
         ("profile", "wprof", "profile", profile),
         ("group", "g", "include_stochastics", "yes"),
         *solve("s30", "p2030", "ts30", "t0001"), *solve("s40", "p2040", "ts40", "t0005")]
-    db = tmp_path_factory.mktemp("realized_fan_chain") / "chain.sqlite"
-    initialize_database(str(FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"), str(db))
-    url = f"sqlite:///{db.resolve().as_posix()}"
-    with open_database_mapping(url) as mp:
-        _, errors = api.import_data(
-            mp, alternatives=[("a", "")], scenarios=[("sc", False, "")], scenario_alternatives=[("sc", "a", None)],
-            entities=entities, entity_alternatives=[("node", ("elec",), "a", True), ("unit", ("wind",), "a", True)],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not errors, errors
-        mp.commit_session("realized fan chain")
+    url = new_db(tmp_path_factory.mktemp("realized_fan_chain") / "chain.sqlite", alternatives=[("a", "")],
+                 scenarios=[("sc", False, "")], scenario_alternatives=[("sc", "a", None)], entities=entities,
+                 entity_alternatives=[("node", ("elec",), "a", True), ("unit", ("wind",), "a", True)],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
     return url, "sc"
 
 
@@ -877,52 +934,18 @@ def test_after_reveal_fan_reports_the_shared_reveal_period_investment(tmp_path_f
 # Behaviour-change notice
 # ---------------------------------------------------------------------------
 
-NOTICE_ID = "chained_solve_costs_from_run_start"
-NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
-
-
-def _printed(tmp_path_factory, log, alt: str, values: list, chain: list[str], marker: bool,
-             entities: list | None = None) -> list[str]:
-    """The notice lines a run prints."""
-
-    from flextool.engine import run_chain_from_db
-    from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
-
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
-    if marker:
-        with open_database_mapping(url) as db:
-            db.add_item("metadata", name=NOTICE_MARKER, value="77")
-            db.commit_session("behaviour-change marker")
-    log()
-    run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
-    summary = BEHAVIOUR_CHANGES[NOTICE_ID].summary
-    return [ln for ln in log.notices() if summary in ln]
+@pytest.mark.solver
+@pytest.mark.parametrize("case, solves", [("chain", "y2020_5week, y2025_5week, y2030_5week, y2035_5week"),
+                                          ("built_nested", "cc_invest, cc_dispatch")])
+def test_notice_lists_every_solve_of_the_run_once(solved, case, solves) -> None:
+    (notice,) = solved(case).notices
+    assert f"Affected solves: {solves}." in notice and NOTICE_MARKER in notice
 
 
 @pytest.mark.solver
-def test_notice_lists_every_solve_of_the_run_once(tmp_path_factory, coded_log) -> None:
-    lines = _printed(tmp_path_factory, coded_log, "cc_notice", [], _no_battery_invest(CHAIN), marker=True)
-    assert len(lines) == 1
-    assert "Affected solves: y2020_5week, y2025_5week, y2030_5week, y2035_5week." in lines[0]
-    assert NOTICE_MARKER in lines[0]
-
-
-@pytest.mark.solver
-def test_notice_names_nested_solves(tmp_path_factory, coded_log) -> None:
-    values = (_solves(["cc_invest", "cc_dispatch"])
-              + _solve("cc_invest", PERIODS, invest_periods=PERIODS, realized_invest_periods=PERIODS)
-              + _solve("cc_dispatch", PERIODS, realized_periods=PERIODS))
-    entities = [["solve", "cc_invest", None], ["solve", "cc_dispatch", None]]
-    lines = _printed(tmp_path_factory, coded_log, "cc_notice_nested", values, _no_battery_invest(CHAIN), marker=True,
-                     entities=entities)
-    assert len(lines) == 1 and "Affected solves: cc_invest, cc_dispatch." in lines[0]
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("chain, marker", [(CHAIN, False), (SINGLE, True)], ids=["no_marker", "single_solve"])
-def test_no_notice(tmp_path_factory, coded_log, chain, marker) -> None:
-    alt = f"cc_no_notice_{marker}"
-    assert _printed(tmp_path_factory, coded_log, alt, [], _no_battery_invest(chain), marker=marker) == []
+@pytest.mark.parametrize("case", ["built_chain", "built_single"], ids=["no_marker", "single_solve"])
+def test_no_notice(solved, case) -> None:
+    assert solved(case).notices == []
 
 
 def test_notice_is_registered_and_written_by_the_upgrade() -> None:
@@ -933,31 +956,11 @@ def test_notice_is_registered_and_written_by_the_upgrade() -> None:
     assert NOTICE_ID in v77._V77_UNCONDITIONAL_MARKERS
 
 
-# ---------------------------------------------------------------------------
-# Reported costs without the run-level fields (a CSV-dump reload)
-# ---------------------------------------------------------------------------
-
-def test_reload_without_run_fields_warns_once(capsys) -> None:
-    """A FlexData with the solve's own factors but no run-level fields (what a CSV-dump reload rebuilds) makes
-    the output write print one warning, however many solves; one with the run fields prints none."""
-    from types import SimpleNamespace
-
-    from flextool.process_outputs.read_parameters import RUN_FIELDS_MISSING_WARNING, warn_if_run_fields_missing
-
-    reload = SimpleNamespace(p_inflation_op=object(), p_inflation_op_run=None)
-    run = SimpleNamespace(p_inflation_op=object(), p_inflation_op_run=object())
-    capsys.readouterr()
-    assert warn_if_run_fields_missing([reload, reload, run]) is True
-    assert capsys.readouterr().out.count(RUN_FIELDS_MISSING_WARNING) == 1
-    assert warn_if_run_fields_missing([run, None]) is False
-    assert RUN_FIELDS_MISSING_WARNING not in capsys.readouterr().out
-
-
 @pytest.mark.solver
-def test_solved_chain_has_the_run_fields(tmp_path_factory) -> None:
-    """Every solve of a solved chain carries the run-level fields, so its output write does not warn."""
-    from flextool.process_outputs.read_parameters import warn_if_run_fields_missing
-
-    steps = _steps(tmp_path_factory, "cc_run_fields", [], _no_battery_invest(CHAIN))
+def test_solved_chain_has_the_run_fields(solved) -> None:
+    """Every solve of a solved chain carries the run-level fields, so its output write does not fall back to the
+    solve's own factors."""
+    steps = solved("chain").steps
     assert len(steps) == 4 and all(s.flex_data is not None for s in steps.values())
-    assert warn_if_run_fields_missing([s.flex_data for s in steps.values()]) is False
+    assert all(s.flex_data.p_inflation_op_run is not None and s.flex_data.p_inflation_inv_run is not None
+               for s in steps.values())

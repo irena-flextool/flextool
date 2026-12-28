@@ -94,7 +94,7 @@ def test_a_failed_update_step_ends_the_job(tmp_path: Path, monkeypatch: pytest.M
     posted: list = []
     host = SimpleNamespace(
         current_project="P", execution_mgr=manager, execution_window=None,
-        _ensure_execution_mgr=lambda: None, _open_or_raise_execution_window=lambda: None,
+        _ensure_execution_mgr=lambda: None, _show_job=lambda *_a: None,
         _refresh_input_sources=lambda: None, post_to_main=lambda fn, *args: posted.append(fn),
     )
     ConversionMixin._update_xlsx_version(host, "old.xlsx")
@@ -129,7 +129,7 @@ def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.Mo
     manager = _ExportingManager(returncodes)
     host = SimpleNamespace(
         current_project="P", execution_mgr=manager, execution_window=None,
-        _ensure_execution_mgr=lambda: None, _open_or_raise_execution_window=lambda: None,
+        _ensure_execution_mgr=lambda: None, _show_job=lambda *_a: None,
         _refresh_input_sources=lambda: None, post_to_main=lambda fn, *args: None,
     )
     ConversionMixin._update_xlsx_version(host, "old.xlsx")
@@ -169,7 +169,7 @@ def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeyp
     started_next: list = []
     host = SimpleNamespace(
         current_project="P", execution_mgr=manager, execution_window=None,
-        _xlsx_conversion_queue=[("model.xlsx", xlsx)], _open_or_raise_execution_window=lambda: None,
+        _xlsx_conversion_queue=[("model.xlsx", xlsx)], _show_job=lambda *_a: None,
         post_to_main=lambda fn, *args: posted.append((fn, args)),
         _xlsx_convert_next=lambda: started_next.append(1),
         _xlsx_preconversion_done=lambda success: started_next.append(success),

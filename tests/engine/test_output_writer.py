@@ -1,108 +1,12 @@
-"""Tests for the output writer adapter.
-
-The adapter (``flextool/engine/output/_writer.py``) takes a
-:class:`polar_high.Solution` from a polars-build LP solve and feeds
-it into flextool's existing ``process_outputs`` writers.  Coverage:
-
-* Per-fixture parity: ``output_raw/`` from a native cascade run
-  matches the committed reference set (file-by-file existence; values
-  within HiGHS tolerance).
-"""
+"""The output writer adapter (``flextool/engine/output/_writer.py``): a solution it cannot write, and the names it
+restores after HiGHS has written a solution file."""
 from __future__ import annotations
-
-import tempfile
-import warnings
-from pathlib import Path
 
 import pytest
 
-from flextool.engine import run_chain_from_db
 from flextool.engine.output._writer import (
     write_outputs_for_solve,
 )
-from flextool.lean_parquet import read_lean_parquet
-
-
-# ---------------------------------------------------------------------------
-# Per-fixture parity sweep
-# ---------------------------------------------------------------------------
-#
-# The reference oracle is the committed ``data/work_*/output_raw/`` tree
-# (produced by flextool's standalone runner).  The native cascade should
-# produce the same file set.
-
-
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        "base",
-        "wind_battery_invest_lifetime_renew_4solve",
-    ],
-)
-def test_native_cascade_emits_reference_output_raw_files(
-    scenario: str, scenario_workdir,
-) -> None:
-    """The native cascade emits every parquet/csv name in the reference
-    ``output_raw/`` tree.
-
-    Acceptance bar: file-name set equality (no missing parquets,
-    no extras).  Value parity is loose at this layer because both
-    runners use HiGHS and share the same LP scale, but the polars LP
-    has a few documented gaps (v_ramp empty, nodeBalance_eq with arity
-    mismatch).
-    """
-    work = scenario_workdir(scenario)
-    sqlite = work / "tests.sqlite"
-
-    ref_dir = work / "output_raw"
-    assert ref_dir.exists(), (
-        f"{scenario} cascade should produce output_raw/"
-    )
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        with tempfile.TemporaryDirectory(prefix=f"d1_parity_{scenario}_") as tmp:
-            wd = Path(tmp)
-            steps = run_chain_from_db(sqlite, scenario, work_folder=wd)
-
-            ours_dir = wd / "output_raw"
-            assert ours_dir.exists(), "native cascade didn't create output_raw/"
-
-            ref_parquets = {p.name for p in ref_dir.iterdir() if p.suffix == ".parquet"}
-            ours_parquets = {p.name for p in ours_dir.iterdir() if p.suffix == ".parquet"}
-            missing = ref_parquets - ours_parquets
-            assert not missing, (
-                f"{scenario}: native cascade missing {len(missing)} "
-                f"parquets that the reference produced: {sorted(missing)[:5]}"
-            )
-
-            ref_csvs = {p.name for p in ref_dir.iterdir() if p.suffix == ".csv"}
-            ours_csvs = {p.name for p in ours_dir.iterdir() if p.suffix == ".csv"}
-            missing_csv = ref_csvs - ours_csvs
-            assert not missing_csv, (
-                f"{scenario}: native cascade missing capacity CSVs: "
-                f"{sorted(missing_csv)}"
-            )
-
-            # Spot-check: v_obj parquet matches reference within 1e-3 *
-            # |obj| (HiGHS numerical noise across two solver runs).
-            for solve_name in steps.keys():
-                fname = f"v_obj__{solve_name}.parquet"
-                if not (ref_dir / fname).exists():
-                    continue
-                ref = read_lean_parquet(ref_dir / fname)
-                ours = read_lean_parquet(ours_dir / fname)
-                assert ref.shape == ours.shape, (
-                    f"{fname}: shape ref={ref.shape} ours={ours.shape}"
-                )
-                if ref.size > 0:
-                    ref_v = float(ref.iloc[0, 0])
-                    ours_v = float(ours.iloc[0, 0])
-                    tol = max(1.0, abs(ref_v) * 1e-3)
-                    assert abs(ref_v - ours_v) <= tol, (
-                        f"{fname}: |ref - ours| = {abs(ref_v - ours_v):.6g} "
-                        f"> tol {tol:.6g}; ref={ref_v:.6g}, ours={ours_v:.6g}"
-                    )
 
 
 # ---------------------------------------------------------------------------

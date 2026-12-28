@@ -41,7 +41,7 @@ class VariableSpec(NamedTuple):
     has_period:
         True (default) when the trailing index (after ``col_names``)
         includes at least a period.  False for quantities indexed only
-        by the column fields (e.g. ``co2_max_total[g]``) — in that case
+        by the column fields (e.g. ``maxInvest_entity_total[e]``) — in that case
         the row index collapses to just ``(solve,)``.
     source:
         Which HiGHS array the values come from — one of
@@ -343,30 +343,14 @@ VARIABLE_SPECS: list[VariableSpec] = [
     # Python processing applies the extra ``/1000`` (scaled RHS) and
     # ``/inflation`` corrections — not our concern here.
     VariableSpec(
-        name="co2_max_period", col_names=("group",),
+        name="co2_max_annual", col_names=("group",),
         has_time=False, source="row_dual",
         value_scale=_INV_SCALE_THE_OBJECTIVE,
-        output_name="v_dual_co2_max_period",
+        output_name="v_dual_co2_max_annual",
     ),
-    VariableSpec(
-        name="co2_max_total", col_names=("group",),
-        has_time=False, has_period=False, source="row_dual",
-        value_scale=_INV_SCALE_THE_OBJECTIVE,
-        output_name="v_dual_co2_max_total",
-    ),
-    # A stochastic solve with several scenario paths names the total cap
-    # ``co2_max_total_path[g, leaf]`` (one row per path, model/core/
-    # _eq_co2_max_total) instead of ``co2_max_total[g]``.  Each path's dual
-    # carries the path's branch weight; read_variables sums them over the
-    # paths into ``dual_co2_max_total`` (item 183).
-    VariableSpec(
-        name="co2_max_total_path", col_names=("group", "leaf"),
-        has_time=False, has_period=False, source="row_dual",
-        value_scale=_INV_SCALE_THE_OBJECTIVE,
-        output_name="v_dual_co2_max_total_path",
-    ),
-
     # Not in VARIABLE_SPECS (handled by dedicated writers below):
+    # * v_dual_co2_max_cumulative — a tonne counts in the rows of several totals
+    #   and scenario paths (see write_v_dual_co2_max_cumulative below).
     # * v_dual_node_balance — per-period inflation scaling needs a
     #   custom writer (see write_v_dual_node_balance below).
     # * v_dual_node_balance_period — the period price of balance_within_period

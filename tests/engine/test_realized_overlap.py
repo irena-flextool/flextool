@@ -12,15 +12,20 @@ import logging
 
 import pytest
 
+from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 from flextool.engine.solve._realized_overlap import (
     DispatchOverlap,
     InvestOverlap,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
+    look_ahead_steps,
+    period_hours,
     resolve_realized_dispatch_overlap,
     split_period_hours,
+    unrealized_steps,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
+    warn_unrealized_steps,
 )
 from flextool.engine.input._solve_state import ActiveTimeEntry
 
@@ -395,3 +400,74 @@ def test_split_period_hours_ignores_a_period_a_solve_does_not_realize():
     """s2 lists p1's steps but does not realize p1: only s1 realizes it, so nothing is split."""
     lists = {"s1": {"p1": _window(1, 2)}, "s2": {"p1": _window(3, 4)}}
     assert split_period_hours(lists, {"s1": "s1", "s2": "s2"}, {"s1": {"p1"}, "s2": set()}) == {}
+
+
+# ---------------------------------------------------------------------------
+# What a solve holds of a period that earlier solves have begun
+
+
+def test_period_hours_find_by_time_what_an_earlier_solve_realized():
+    """p of 4 h: s1 realizes t2 and s3 the other hours, both hourly; s2 only sees p, in steps of 2 h (t1, t3), first
+    whole and then, a second roll, its last step.  s2's t1 holds the hour t2 again (no name tells it): the period counts
+    for the first roll as if it were not held, 1/4 reached.  The second roll holds only open hours; they stand for the
+    3 h that are left, over the 2 h of s2's steps that nobody realized: 3/4 · 4/2 = 1.5, and all of p is reached."""
+    windows = {"s1": {"p": _window(2, 2)}, "s2_0": {"p": _coarse(1, 4, 2)}, "s2_1": {"p": _coarse(3, 4, 2)},
+               "s3": {"p": [*_window(1, 1), *_window(3, 4)]}}
+    complete = {"s1": "s1", "s2_0": "s2", "s2_1": "s2", "s3": "s3"}
+    realizes = {"s1": {"p"}, "s2_0": set(), "s2_1": set(), "s3": {"p"}}
+    hours = period_hours(list(windows), complete, windows, {"s1": windows["s1"], "s2": windows["s2_0"],
+                                                            "s3": windows["s3"]}.__getitem__,
+                         windows, realizes, _hourly_span, {}, {}, {})
+    assert {s: rows["p"] for s, rows in hours.items()} == {
+        "s1": PeriodHours(run=4.0, before=0.0, window=1.0, length=1.0, left=1.0, planned=0.0, realizes=True,
+                          again=False, own=1.0, furthest=0.25),
+        "s2_0": PeriodHours(run=4.0, before=1.0, window=4.0, length=4.0, left=2.0, planned=0.0, realizes=False,
+                            again=True, own=4.0, furthest=0.25),
+        "s2_1": PeriodHours(run=4.0, before=1.0, window=2.0, length=4.0, left=2.0, planned=0.0, realizes=False,
+                            again=False, own=2.0, furthest=1.0),
+        "s3": PeriodHours(run=4.0, before=1.0, window=3.0, length=3.0, left=3.0, planned=0.0, realizes=True,
+                          again=False, own=3.0, furthest=1.0)}
+    assert {s: share_reached(rows["p"]) for s, rows in hours.items()} == {
+        "s1": (0.25, 1.0), "s2_0": (0.25, 0.0), "s2_1": (1.0, 1.5), "s3": (1.0, 1.0)}
+
+
+def test_the_look_ahead_of_a_solve_and_how_far_its_rolls_have_looked():
+    """p of 4 h: ``up`` contains the rolls d_0 (t1, t2) and d_1 (t2..t4), which realize t1 and t2..t4.  Before them the rolls a_0
+    (t1..t4) and a_1 (t3, t4) only look at p.  ``st`` holds p too, and its realization solve ``re`` realizes nothing of it any
+    more but q, which st holds as well.  What a roll of the same solve or its realization solve realizes is no look-ahead."""
+    windows = {"a_0": {"p": _window(1, 4)}, "a_1": {"p": _window(3, 4)}, "up": {"p": _window(1, 4)},
+               "d_0": {"p": _window(1, 2)}, "d_1": {"p": _window(2, 4)}, "st": {"p": _window(1, 4), "q": _window(5, 6)},
+               "re": {"q": _window(5, 6)}}
+    realized = {"d_0": {"p": _window(1, 1)}, "d_1": {"p": _window(2, 4)}, "re": {"q": _window(5, 6)}}
+    complete = {"a_0": "a", "a_1": "a", "up": "up", "d_0": "d", "d_1": "d", "st": "st", "re": "re"}
+    realizes = {solve: set(realized.get(solve, ())) for solve in windows}
+    parent = {"d_0": "up", "d_1": "up"}
+    ahead = look_ahead_steps(list(windows), complete, windows, realized, realizes, _hourly_span, {"re": "st"}, parent)
+    assert {s: {p: _steps(rows, p) for p in rows} for s, rows in ahead.items()} == {
+        "a_0": {"p": [_ts(k) for k in range(1, 5)]}, "a_1": {"p": [_ts(3), _ts(4)]}, "up": {"p": [_ts(k) for k in range(1, 5)]},
+        "st": {"p": [_ts(k) for k in range(1, 5)]}}
+    whole = {"p": _window(1, 4), "q": _window(5, 6)}
+    hours = period_hours(list(windows), complete, windows, lambda _solve: whole, realized, realizes, _hourly_span, {}, ahead, parent)
+    assert {s: (share_reached(rows["p"])[0], rows["p"].furthest, rows["p"].own) for s, rows in hours.items() if s not in ("st", "re")} == {
+        "a_0": (1.0, 1.0, 0.0), "a_1": (0.5, 1.0, 0.0), "up": (1.0, 1.0, 0.0), "d_0": (0.5, 0.5, 2.0), "d_1": (1.0, 1.0, 3.0)}
+    assert (hours["st"]["q"].own, hours["re"]["q"].own) == (2.0, 2.0)
+
+
+def test_the_steps_that_no_solve_realizes_are_found_and_named(caplog):
+    """The rolls of ``d`` realize t1, t2 and t6 of the 9 h of p, and ``u`` t3 and t4 in one step of 2 h: t5 and t7 to t9 are
+    missing.  ``d`` holds r too but does not realize it.  ``c`` realizes t1 and t3 of the 6 h of q, and a ``rolling_duration`` cuts
+    off t5 and t6: these are no loss, t2 and t4 are."""
+    realized = {"u": {"p": _coarse(3, 4, 2)}, "d_roll_0": {"p": _window(1, 2)}, "d_roll_1": {"p": _window(6, 6)},
+                "c_roll_0": {"q": _window(1, 1)}, "c_roll_1": {"q": _window(3, 3)}}
+    complete = {"u": "u", "d_roll_0": "d", "d_roll_1": "d", "c_roll_0": "c", "c_roll_1": "c"}
+    missing = unrealized_steps({"d": {"p": _window(1, 9), "r": _window(1, 9)}, "c": {"q": _window(1, 6)}},
+                               {"q": _window(5, 6)}, realized,
+                               complete, {solve: {"q" if solve.startswith("c") else "p"} for solve in realized}, _hourly_span)
+    assert {solve: {p: _steps(periods, p) for p in periods} for solve, periods in missing.items()} == {
+        "d": {"p": [_ts(5), _ts(7), _ts(8), _ts(9)]}, "c": {"q": [_ts(2), _ts(4)]}}
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        assert warn_unrealized_steps(missing) == 2
+    assert _warnings(caplog) == ["Warning: the results lack 4 time steps of solve 'd' (1 period) [W-0560]",
+                                 "Warning: the results lack 2 time steps of solve 'c' (1 period) [W-0560]"]
+    assert "p: t0005, t0007-t0009" in caplog.text

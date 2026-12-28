@@ -22,6 +22,7 @@ from flextool.assistant.results import _entity
 
 from tests.assistant.conftest import FIXTURES, fail_with, make_project, record_run, succeed
 from tests.assistant.results_tables import succeed_writing, write_result
+from tests.db_utils import b64, new_db
 
 PERIODS3 = ["p2020", "p2025", "p2030"]
 NAN = np.nan
@@ -105,15 +106,10 @@ def _coal_tables(folder: Path) -> None:
 
 
 def _db_with_west_unit(root: Path) -> Path:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data["entities"].append(["unit", "west", ""])
     data["entity_alternatives"].append(["unit", ["west"], "coal", True])
-    path = root / "case.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    migrate_database(json_to_db(path, root / "tests.sqlite"))
+    new_db(root / "tests.sqlite", data)
     return root / "tests.sqlite"
 
 
@@ -443,6 +439,7 @@ def test_an_inactive_entity_is_noted_with_its_tables_not_in_run(ectx) -> None:
     assert {"unit_capacity_ed_p", "unit_outputNode_d_ee", "cost_unit_discounted_d_ec"} <= set(out["not_in_run"])
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_an_entity_inactive_in_the_current_data_with_results_in_the_run(ectx, monkeypatch) -> None:
     """Whether the entity is part of the scenario is read from the current input data; when the run has results
     of it (coal_plant's capacity in multi_year_1), the note does not say it has none."""
@@ -509,23 +506,19 @@ def test_max_rows_caps_each_block(ectx) -> None:
 def uom_explain_ctx(tmp_path_factory):
     from flextool.lean_parquet import write_lean_parquet
     from flextool.process_outputs._output_meta import UnitContext, derive_column_meta
-    from tests.assistant.test_unit_of_measure_tools import SCENARIO, _b64  # noqa: F401 — the uom scenario
-
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
+    from tests.assistant.test_unit_of_measure_tools import SCENARIO
 
     root = tmp_path_factory.mktemp("uom_explain")
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data["alternatives"].append(["uom", "water in m3"])
-    data["parameter_values"].append(["node", "water", "unit_of_measure", _b64("m3"), "uom"])
+    data["parameter_values"].append(["node", "water", "unit_of_measure", b64("m3"), "uom"])
     base = [sa for sa in data["scenario_alternatives"] if sa[0] == "desal_water_storage"]
     chain = [[SCENARIO, alt, before] for _s, alt, before in base]
     chain[-1][2] = "uom"
     chain.append([SCENARIO, "uom", None])
     data["scenario_alternatives"] += chain
     data["scenarios"].append([SCENARIO, False, ""])
-    (root / "case.json").write_text(json.dumps(data), encoding="utf-8")
-    migrate_database(json_to_db(root / "case.json", root / "tests.sqlite"))
+    new_db(root / "tests.sqlite", data)
     ctx = UnitContext(node_units={"water": "m3"}, capacity_nodes={"med_desal": ("water",)})
 
     def tables(folder: Path) -> None:

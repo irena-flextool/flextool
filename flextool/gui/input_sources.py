@@ -20,13 +20,13 @@ from flextool.scenario_key import (
 
 if TYPE_CHECKING:
     from flextool.process_inputs import ExcelFormatInfo
-    from flextool.update_flextool.list_default_restore import LostDefaults
     from flextool.update_flextool.value_list_history import Finding
+    from flextool.update_flextool.shipped_defaults import DefaultDifference
 
 logger = logging.getLogger(__name__)
 
 # File extensions recognised as input sources
-SUPPORTED_EXTENSIONS = {".xlsx", ".ods", ".sqlite"}
+SUPPORTED_EXTENSIONS = project_paths.INPUT_SUFFIXES
 
 
 @dataclass(frozen=True)
@@ -109,15 +109,14 @@ class InputSourceManager:
         # Frozen sources the user chose not to migrate this session: not asked
         # again, shown as "frozen, older version" and not runnable.
         self._frozen_declined: set[Path] = set()
-        # W-0490 findings and W-0491 results by (check, path), kept while the file's (size, mtime_ns) is unchanged
-        # (value_list_findings, list_defaults_findings; TODO(v5.0.0): remove with W-0490 / W-0491).
+        # W-0490 findings by (check, path), kept while the file's (size, mtime_ns) is unchanged
+        # (value_list_findings; TODO(v5.0.0): remove with W-0490).
         self._check_cache: dict[tuple[str, Path], tuple[tuple[int, int], Any]] = {}
         # The notes of the latest plan_db_migrations (replaced at each plan; the message list reads them).
         self.planning_notes: list[PlanningNote] = []
-        # The sources newer than this FlexTool in the latest plan_db_migrations, and those warned about this
-        # session by (resolved path, version).
+        # The sources newer than this FlexTool in the latest plan_db_migrations (the window remembers which it
+        # warned about: newer_to_warn).
         self.newer_databases: list[NewerDatabase] = []
-        self._newer_warned: set[tuple[Path, int]] = set()
         # SHA-256 of frozen files by (path, size, mtime), for the migrated-copy check.
         self._sha_cache: dict[tuple[Path, int, int], str] = {}
         # The format of workbook sources by (path, size, mtime_ns), so a refresh opens only changed workbooks.
@@ -461,6 +460,7 @@ class InputSourceManager:
             reserved.add(source.number)
 
         # Read scenarios for each live source and determine status.
+        newer_versions = {db.path.resolve(): db.version for db in self.newer_databases}
         for source in sources:
             filepath = self.resolve_path(source)
             if not filepath.exists():
@@ -484,6 +484,10 @@ class InputSourceManager:
                 source.scenarios = scenarios
             if source.file_type == "sqlite":
                 self._apply_frozen_status(source, filepath)
+                newer = newer_versions.get(filepath.resolve())
+                if newer is not None:
+                    source.status = "newer"
+                    source.newer_version = newer
 
         # Rebuild the live path→number index from scratch so deleted files
         # drop out automatically, and refresh each live source's registry
@@ -612,7 +616,7 @@ class InputSourceManager:
         for source in self._sources:
             if selected_sources and source.key not in selected_sources:
                 continue
-            if source.status != "ok":
+            if source.status not in ("ok", "newer"):  # a newer database's scenarios are listed, not runnable
                 continue
             for scenario_name in source.scenarios:
                 result.append(
@@ -669,15 +673,14 @@ class InputSourceManager:
             "value list history",
             lambda p: list(value_list_history.possible_value_list_overwrite_ro(p, strict=True)), unreadable=True)
 
-    def list_defaults_findings(self) -> list[tuple[Path, LostDefaults]]:
-        """W-0491: ``(path, lost)`` of every registered ``.sqlite`` source for which
-        :func:`~flextool.update_flextool.list_default_restore.list_defaults_lost_ro` gives a result (empty shipped
-        defaults and no part B record of that set), in source order; cached as :meth:`_cached_checks`.
-        TODO(v5.0.0): remove with W-0491."""
-        from flextool.update_flextool import list_default_restore
+    def changed_defaults(self) -> list[tuple[Path, list[DefaultDifference]]]:
+        """``(path, differences)`` of every registered ``.sqlite`` source whose defaults are not FlexTool's, so that a run
+        of it stops (:func:`~flextool.update_flextool.shipped_defaults.file_differences`), in source order.  Cached as
+        :meth:`_cached_checks`; a file that cannot be read now has no entry and is read again at the next refresh.  The
+        time does not grow with the database: only the definitions are read."""
+        from flextool.update_flextool.shipped_defaults import file_differences
 
-        return self._cached_checks("list defaults",
-                                   lambda p: list_default_restore.list_defaults_lost_ro(p, strict=True))
+        return self._cached_checks("defaults", file_differences)
 
     def plan_db_migrations(
         self,
@@ -804,10 +807,11 @@ class InputSourceManager:
             if lock.is_file() and remove_if_free(lock):
                 logger.info("Removed the leftover migration lock file %s.", lock)
 
-    def newer_to_warn(self) -> list[NewerDatabase]:
-        """The newer databases of the latest plan not yet warned about this session; they count as warned now."""
-        fresh = [db for db in self.newer_databases if (db.path.resolve(), db.version) not in self._newer_warned]
-        self._newer_warned.update((db.path.resolve(), db.version) for db in fresh)
+    def newer_to_warn(self, warned: set[tuple[Path, int]]) -> list[NewerDatabase]:
+        """The newer databases of the latest plan not in *warned* (``(resolved path, version)`` pairs the window
+        keeps for the whole session, project switches included); they are added to it now."""
+        fresh = [db for db in self.newer_databases if (db.path.resolve(), db.version) not in warned]
+        warned.update((db.path.resolve(), db.version) for db in fresh)
         return fresh
 
     # ── Frozen sources ────────────────────────────────────────────────

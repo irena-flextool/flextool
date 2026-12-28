@@ -25,14 +25,28 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * FlexTool's own version read with ``importlib.metadata.version("flextool")``: in an editable install the metadata is
   frozen at the last ``pip install -e .``.  ``flextool.update_flextool.install_info.flextool_version`` reads the
   checkout's ``pyproject.toml`` there, and ``flextool_version_label`` adds the test-build tag for people to read.
+* Names that data version 90 replaced (``co2_max_period`` is ``co2_max_annual``, ...): every run upgrades its database
+  first, so an old name in the engine, a plot setting, a document or a fixture matches nothing.  It lives in the steps
+  that wrote it, in the step that renames it and its tests, and in the inputs of an older data version.
+* Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
+  upgrade that starts at the current version, a comparison with the newest version number, a skip where a file of the
+  repository is missing, and an absent constraint under a name that no constraint of the model has.
+* pandas in ``flextool/plot_outputs/``: the package plots from polars tables (``long_table``), and the pandas results of
+  a run come in through one adapter, ``process_outputs/_plot_frames.py``.
 """
 from __future__ import annotations
 
 import ast
+import fnmatch
+import functools
 import json
 import re
 import subprocess
 from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.dev_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -87,7 +101,6 @@ TEMPLATE_DB_READERS: frozenset[str] = frozenset({
     "tests/engine/test_param_shapes_axes_contract.py",
     "tests/engine/test_spinedb_settings.py",
     "tests/gui/test_input_source_numbering.py",
-    "tests/model/test_examples_e2e.py",
     "tests/test_ensure_settings_db.py",
     "tests/test_export_to_tabular.py",
     "tests/test_open_results_db.py",
@@ -97,6 +110,40 @@ TEMPLATE_DB_READERS: frozenset[str] = frozenset({
     "tests/update_flextool/test_migration_sweep_sources.py",
     "tests/update_flextool/test_settings_param_sync.py",
 })
+
+#: What a test takes from the shared helpers instead of a copy of its own: a pattern, the helper, and the modules that
+#: may use the pattern (a folder ends with a slash).
+SHARED_TEST_HELPERS: tuple[tuple[re.Pattern[str], str, tuple[str, ...]], ...] = (
+    (re.compile(r"b64encode\(\s*json\.dumps\("), "tests.db_utils.b64 / b64_map (a packed value)", (
+        "tests/db_utils.py", "tests/fixtures/")),
+    (re.compile(r"json_to_db\((?:[^()]|\([^()]*\))*\)\s*\n\s*(?:\w+\.)?migrate_database\(\w+(?:, keep_copy=False)?\)"
+                r"|migrate_database\(\s*json_to_db\((?:[^()]|\([^()]*\))*\)(?:, keep_copy=False)?\)"),
+     "tests.db_utils.new_db (a fixture at the current version)", ()),
+    (re.compile(r"(?i:initialize_database\([^\n]*schema)(?:(?!\n(?:def|class) )[\s\S]){0,5000}?\bimport_data\("),
+     "tests.db_utils.new_db (a model on the shipped schema)", (
+        "tests/engine/_tiny_model_db.py",)),    # chooses the extensions
+    (re.compile(r"next\(\s*(\w+) for \1 in (\w+) if \1 not in (?:set\()?\2\.values\(\)"),
+     "tests.db_utils.scenario_chain", ("tests/db_utils.py",)),
+    (re.compile(r"export_to_excel\((?:(?!\n *(?:def|class) )[\s\S]){0,2500}?write_sheet_data_to_db\("
+                r"(?:(?!\n *(?:def|class) )[\s\S]){0,1500}?(?:from_database|get_items)\("),
+     "tests.db_utils.round_trip and stored_values", (
+        "tests/test_export_workbook_layout.py",)),  # its own comparison: a workbook gives an unnamed map a name
+    (re.compile(r"\n(_\w*RUNS) = RunCache\(\)[\s\S]*?yield\s*\n\s*\1\.clear\(\)"),
+     "nothing: tests/conftest.py frees the runs of a module when it ends", ()),
+    (re.compile(r'spec_from_file_location\([^)]*"lp_snapshot\.py"'), "tests.engine._lp_rows.lp_snapshot",
+     ("tests/engine/_lp_rows.py",)),
+    (re.compile(r"\.col_ptr\b"), "tests.engine._lp_rows (row_terms, lp_by_name, assert_same_lp)", (
+        "tests/engine/_lp_rows.py",
+        # each sums or splits the matrix in its own way
+        "tests/engine/test_existing_unit_count.py", "tests/engine/test_reserve_group_demand.py",
+        "tests/engine/test_reserve_group_outputs.py", "tests/engine/test_reserve_n_1_total.py",
+        "tests/engine/test_startup_input.py", "tests/model/test_piecewise_oracles.py")),
+    (re.compile(r'(?:setenv\(|environ\[)\s*"FLEXTOOL_AUTOSCALE_STRICT"(?:,|\]\s*=)\s*"1"'),
+     "nothing: tests/conftest.py sets the strict mode for every test", (
+        # their other tests run without it
+        "tests/engine/autoscale/test_scaling_guard.py", "tests/engine/autoscale/test_scaling_guard_runs.py",
+        "tests/engine/realization_roll/test_period_row_registry.py", "tests/engine/test_benders_scaling_guard.py")),
+)
 
 MAX_MODULE_LINES = 1500
 GROWTH_SLACK = 150
@@ -108,8 +155,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/solve/_orchestration/_cascade.py": 2972,
     # One function (native_run_model, the ordered per-roll emits); a phased refactor is planned separately (item 1048).
     "flextool/engine/solve/_run_model/_native_run_model.py": 1589,
-    # One topic (bar figures); its bulk is one 780-line function, _build_bar_figure, so a split would not help.
-    "flextool/plot_outputs/plot_bars.py": 1543,
     # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),
     # eleven lines over the limit.
     "flextool/process_inputs/read_self_describing_excel.py": 1511,
@@ -153,6 +198,268 @@ def test_template_reader_list_has_no_stale_entries():
     sources = _sources("tests")
     stale = sorted(rel for rel in TEMPLATE_DB_READERS if not _TEMPLATE_DB.search(sources.get(rel, "")))
     assert not stale, f"Drop from TEMPLATE_DB_READERS (no longer name a template database): {stale}"
+
+
+def _own_copies(sources: dict[str, str]) -> dict[str, str]:
+    """``{module: the shared helper}`` of the modules in *sources* that hold a helper of :data:`SHARED_TEST_HELPERS`
+    themselves."""
+    return {rel: helper for pattern, helper, allowed in SHARED_TEST_HELPERS for rel, text in sources.items()
+            if not rel.startswith(allowed) and pattern.search(text)}
+
+
+def test_no_test_module_has_its_own_copy_of_a_shared_helper():
+    found = _own_copies({rel: text for rel, text in _sources("tests").items()
+                         if rel != "tests/test_invariant_guards.py"})
+    assert not found, f"use the shared helper instead of a copy (docs/dev/testing.md, 'Small databases'): {found}"
+
+
+@pytest.mark.parametrize("text", [
+    "def _pack(v):\n    return [base64.b64encode(json.dumps(v).encode()).decode(), 'float']\n",
+    'url = json_to_db(work / "f.json", work / "f.sqlite")\n    migrate_database(url)\n',
+    'migrate_database(json_to_db(FIXTURES / "tests.json", path), keep_copy=False)\n',
+    'initialize_database(str(SCHEMA), str(path))\n    with open_database_mapping(url) as db:\n        import_data(db, x=1)\n',
+    "alt = next(a for a in nxt if a not in set(nxt.values()))\n",
+    'export_to_excel(url, book)\n    write_sheet_data_to_db(sheets, back)\n    v = from_database(p["value"], p["type"])\n',
+    "\n_RUNS = RunCache()\n\n@pytest.fixture(autouse=True)\ndef _free():\n    yield\n    _RUNS.clear()\n",
+    'spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")\n',
+    "for k in range(m.col_ptr[c], m.col_ptr[c + 1]):\n",
+    'monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")\n',
+], ids=["pack", "build", "build_in_one", "schema", "chain", "workbook", "free", "lp_snapshot", "matrix", "strict"])
+def test_a_copy_of_a_shared_helper_is_found(text):
+    assert _own_copies({"tests/model/test_new.py": text})
+
+
+@pytest.mark.parametrize("text", [
+    "data = base64.b64encode(png_bytes)\n",
+    "missing = [name for name in wanted if name not in renamed.values()]\n",
+    "migrate_database(json_to_db(SEED, path), up_to=84)\n",
+    "initialize_database(str(SCHEMA), str(path))\n\n\ndef test_other():\n    import_data(db, x=1)\n",
+    "_STEPS = {}\n\n@pytest.fixture(autouse=True)\ndef _free():\n    yield\n    _STEPS.clear()\n",
+], ids=["bytes", "values", "old_version", "schema_alone", "own_cache"])
+def test_code_that_only_looks_like_a_shared_helper_is_not_refused(text):
+    assert not _own_copies({"tests/model/test_new.py": text})
+
+
+def test_the_modules_that_may_copy_a_shared_helper_still_do():
+    sources = _sources("tests")
+    stale = [(module, helper) for pattern, helper, allowed in SHARED_TEST_HELPERS for module in allowed
+             if not any(rel.startswith(module) and pattern.search(text) for rel, text in sources.items())]
+    assert not stale, stale
+
+
+def _call_name(node: ast.AST) -> str:
+    func = node.func if isinstance(node, ast.Call) else None
+    return func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+
+
+def _assigned(body: ast.AST, *, deep: bool) -> dict[str, ast.expr]:
+    """``{name: value}`` of the plain assignments ``name = value`` in *body* (with *deep* at any depth); for a loop
+    ``for name in (…)`` all its values."""
+    out = {}
+    for n in ast.walk(body) if deep else body.body:
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            out[n.targets[0].id] = n.value
+        elif isinstance(n, ast.For) and isinstance(n.target, ast.Name) and isinstance(n.iter, ast.Tuple):
+            out[n.target.id] = n.iter
+    return out
+
+
+def _written_out(node: ast.AST, names: dict[str, ast.expr], depth: int = 3) -> str:
+    """The source of *node*, with the source of the values of its names (*names*) after it."""
+    text = ast.unparse(node)
+    if depth:
+        used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        text += "".join(f" {_written_out(names[u], names, depth - 1)}" for u in sorted(used & names.keys()))
+    return text
+
+
+#: A question to the system about a file.  The open files of the process (``/proc``) are no file of the repository.
+_FILE_IS_THERE = re.compile(r"(?<!\w)(?:exists|is_file|is_dir|isfile|isdir)\(")
+#: A test module of one upgrade step.
+_UPGRADE_TEST = re.compile(r"/test_v\d+_\w+\.py$")
+
+
+def _starts_at_the_current_version(rel: str, tree: ast.Module) -> list[str]:
+    """In the test module of an upgrade step: a database of ``new_db``, or a committed fixture, that is upgraded."""
+    if not _UPGRADE_TEST.search(rel):
+        return []
+    top, out = _assigned(tree, deep=False), []
+    for function in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        names = top | _assigned(function, deep=True)
+        calls = sorted((n for n in ast.walk(function) if isinstance(n, ast.Call)), key=lambda n: (n.lineno, n.col_offset))
+        built = [n for n in calls if _call_name(n) == "new_db" or _call_name(n) == "json_to_db" and n.args
+                 and re.search(r"\bfixtures\b", _written_out(n.args[0], names))
+                 and "tmp_path" not in ast.unparse(n.args[0])]
+        if built and any(_call_name(n) == "migrate_database" and n.lineno >= built[0].lineno for n in calls):
+            out.append(f"{rel}:{built[0].lineno}: a database at the current version is upgraded, so no step runs; start "
+                       "below the step (tests.update_flextool._rerun.at_version) and assert that version first")
+    return out
+
+
+def _skips_for_a_missing_file(rel: str, tree: ast.Module) -> list[str]:
+    """A skip that depends on a file, or that names a fixture as its reason."""
+    top, out = _assigned(tree, deep=False), []
+    nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.If, ast.Call))]
+    skips = [n.lineno for n in nodes if _call_name(n) == "skip"]
+    for node in nodes:
+        if isinstance(node, ast.If) and any(node.body[0].lineno <= line <= node.body[-1].end_lineno for line in skips):
+            asked = _written_out(node.test, top)
+        elif _call_name(node) == "skipif" and node.args:
+            asked = _written_out(node.args[0], top)
+        elif _call_name(node) == "skip" and node.args and "fixture" in ast.unparse(node.args[0]).lower():
+            asked = "exists("
+        else:
+            continue
+        if _FILE_IS_THERE.search(asked) and "/proc/" not in asked:
+            out.append(f"{rel}:{node.lineno}: a missing committed file fails the test, it does not skip it")
+    return out
+
+
+def _names_in(node: ast.expr, names: dict[str, ast.expr]) -> list[str]:
+    """The texts that *node* stands for: a literal, a name assigned one, or a tuple of them.  The parts of an f-string
+    that are filled in are ``*``."""
+    if isinstance(node, ast.Tuple):
+        return [text for part in node.elts for text in _names_in(part, names)]
+    if isinstance(node, ast.Name) and isinstance(names.get(node.id), (ast.Constant, ast.Tuple)):
+        return _names_in(names[node.id], {})
+    if isinstance(node, ast.JoinedStr):
+        return ["".join(part.value if isinstance(part, ast.Constant) else "*" for part in node.values)]
+    return [node.value] if isinstance(node, ast.Constant) and isinstance(node.value, str) else []
+
+
+def _said_to_be_empty(node: ast.AST) -> ast.expr | None:
+    """What ``not x``, ``x == []`` (``{}``, ``set()``, ``0``) or ``x is None`` says that is empty."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return node.operand
+    if isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.Eq, ast.Is)) \
+            and ast.unparse(node.comparators[0]) in ("[]", "{}", "set()", "0", "None"):
+        return node.left
+    return None
+
+
+#: The calls that read the rows of an LP by the name of the constraint, their second argument.
+_ROW_READERS = frozenset({"row_terms", "row_bounds", "cstr_over", "assert_cstr_absent", "_rows"})
+
+
+def _absent_constraints(tree: ast.Module) -> list[tuple[int, str]]:
+    """``(line, name)`` of the constraints that an assert says an LP does not have; ``name*`` for a beginning,
+    ``*name*`` for a part (not of a row's name, which holds the names of the entities too).  Seen are the names of the
+    LP (``cstr_names()``, ``row_names``) and the calls that take the LP and a name (``row_terms(pb, "maxFlow")``,
+    ``pb.cstrs_named("maxFlow")``)."""
+    top, out = _assigned(tree, deep=False), []
+    for function in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        tests = [n.test if isinstance(n, ast.Assert) else ast.UnaryOp(ast.Not(), n, lineno=n.lineno) for n in ast.walk(function)
+                 if isinstance(n, ast.Assert) or _call_name(n) == "assert_cstr_absent"]
+        names = top | _assigned(function, deep=True) if tests else {}
+
+        def of_the_lp(node: ast.AST) -> bool:
+            return re.search(r"\bcstr_names\(|\.row_names\b", _written_out(node, names)) is not None
+
+        for test in tests:
+            lp, constraints = of_the_lp(test), "cstr_names(" in _written_out(test, names)
+            for node in ast.walk(test):
+                if isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.NotIn):
+                    if of_the_lp(node.comparators[0]):
+                        out += [(test.lineno, text) for text in _names_in(node.left, names)]
+                    elif constraints:       # one name of them: "x" not in n for n in …
+                        out += [(test.lineno, f"*{text}*") for text in _names_in(node.left, names)]
+                empty = _said_to_be_empty(node)
+                for part in ast.walk(empty) if empty is not None else ():
+                    if isinstance(part, ast.Compare) and isinstance(part.ops[0], ast.In) and constraints:
+                        out += [(test.lineno, f"*{text}*") for text in _names_in(part.left, names)]
+                    if not isinstance(part, ast.Call) or not part.args:
+                        continue
+                    if _call_name(part) == "startswith" and lp:
+                        out += [(test.lineno, f"{text}*") for text in _names_in(part.args[0], names)]
+                    elif _call_name(part) in ("cstrs_named", "cstr_row_count"):
+                        out += [(test.lineno, text) for text in _names_in(part.args[0], names)]
+                    elif len(part.args) > 1 and _call_name(part) in _ROW_READERS \
+                            and re.match(r"(pb|lp)\w*$|build\(", ast.unparse(part.args[0])):
+                        out += [(test.lineno, text) for text in _names_in(part.args[1], names)]
+    return sorted(set(out))
+
+
+def _names_no_constraint(rel: str, tree: ast.Module, constraints: frozenset[str]) -> list[str]:
+    """An absent constraint whose name (without ``[index]``) no equation header of the model has."""
+    return [f"{rel}:{line}: no constraint of the model is called {name!r} (the EQ. headers), so it is always absent"
+            for line, name in _absent_constraints(tree)
+            if not any(fnmatch.fnmatchcase(c, re.sub(r"\[.*", "", name)) for c in constraints)]
+
+
+@functools.cache
+def _constraint_names() -> frozenset[str]:
+    from flextool.docs_build.formulation import all_headers
+
+    return frozenset(name for header in all_headers() if header.kind == "EQ" for name in header.names)
+
+
+_NEWEST_VERSION_COMPARED = re.compile(r"\bFLEXTOOL_DB_VERSION\s*[<>]|[<>]=?\s*(?:\w+\.)*FLEXTOOL_DB_VERSION\b")
+
+
+def _cannot_fail(rel: str, text: str) -> list[str]:
+    """``path:line: why`` of the tests in the module *text* that cannot fail, or not when they should."""
+    out = [f"{rel}:{text.count(chr(10), 0, m.start()) + 1}: the newest data version only grows; assert the version of "
+           "the database, or what the step does" for m in _NEWEST_VERSION_COMPARED.finditer(text)]
+    absent = re.search(r"cstr|\brow_(?:names|terms|bounds)\b", text)
+    skips = re.search(r"\bskip(?:if)?\(", text)
+    if absent or skips or _UPGRADE_TEST.search(rel):
+        tree = ast.parse(text)
+        out += _starts_at_the_current_version(rel, tree)
+        out += _skips_for_a_missing_file(rel, tree) if skips else []
+        out += _names_no_constraint(rel, tree, _constraint_names()) if absent else []
+    return out
+
+
+def test_no_test_is_written_so_that_it_cannot_fail():
+    found = [hit for rel, text in _sources("tests").items() if rel != "tests/test_invariant_guards.py"
+             for hit in _cannot_fail(rel, text)]
+    assert not found, "tests/CLAUDE.md, 'A test must be able to fail':\n" + "\n".join(found)
+
+
+_UPGRADES = "tests/update_flextool/test_v91_new.py"
+
+
+@pytest.mark.parametrize(("rel", "text"), [
+    (_UPGRADES, 'FIX = Path(__file__).parents[1] / "fixtures"\ndef test_a(tmp_path):\n    url = json_to_db(FIX / "tests.json", '
+                'tmp_path / "a.sqlite")\n    with open_database_mapping(url) as db:\n        add(db)\n    migrate_database(url)\n'),
+    (_UPGRADES, "def test_a(tmp_path):\n    url = new_db(tmp_path / 'a.sqlite')\n    add(url)\n    migrate_database(url)\n"),
+    ("tests/test_new.py", "def test_a():\n    assert int(FLEXTOOL_DB_VERSION) == 90 or FLEXTOOL_DB_VERSION >= 90\n"),
+    ("tests/test_new.py", "def test_a():\n    assert 90 <= FLEXTOOL_DB_VERSION\n"),
+    ("tests/test_new.py", 'FIX = ROOT / "tests" / "fixtures" / "a.json"\ndef test_a():\n    if not FIX.exists():\n'
+                          '        pytest.skip("no data")\n'),
+    ("tests/test_new.py", 'pytestmark = pytest.mark.skipif(not (ROOT / "a.json").is_file(), reason="no data")\n'),
+    ("tests/test_new.py", 'def test_a(db):\n    if not values(db):\n        pytest.skip("not in the fixture")\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert "ramp_load" not in pb.cstr_names()\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    names = set(pb.cstr_names())\n'
+                          '    assert not any(n.startswith("ramp_load") for n in names)\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert all("ramp_load" not in n for n in pb.cstr_names())\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert not row_terms(pb, "maxFlows", "coal,")\n'),
+    ("tests/test_new.py", 'OLD = "maxFlows"\ndef test_a(step):\n    assert row_terms(build(step.flex_data), OLD) == {}\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    for fam in ("maxFlow", "maxFlows"):\n        assert not row_terms(pb, fam)\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert pb.cstr_row_count("maxFlows") == 0\n'),
+    ("tests/test_new.py", 'def test_a(pb):\n    assert_cstr_absent(pb, "maxFlows")\n'),
+], ids=["fixture_upgraded", "new_db_upgraded", "newest_version", "newest_version_right", "skip_file", "skipif_file",
+        "skip_fixture", "not_in", "startswith", "all_not_in", "row_terms", "row_terms_constant", "row_terms_loop",
+        "row_count", "helper"])
+def test_a_test_that_cannot_fail_is_found(rel, text):
+    assert len(_cannot_fail(rel, text)) == 1
+
+
+@pytest.mark.parametrize(("rel", "text"), [
+    (_UPGRADES, 'def test_a(tmp_path):\n    url = json_to_db(tmp_path / "old.json", tmp_path / "a.sqlite")\n    migrate_database(url)\n'),
+    (_UPGRADES, "def test_a(tmp_path):\n    url = at_version(tmp_path, 90)\n    migrate_database(url)\n    new_db(tmp_path / 'b')\n"),
+    ("tests/test_new.py", "def test_a(url):\n    assert version_of(url) == FLEXTOOL_DB_VERSION\n"),
+    ("tests/test_new.py", 'pytestmark = pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="Linux")\n'),
+    ("tests/test_new.py", 'def test_a():\n    if sys.platform == "win32":\n        pytest.skip("no links")\n'),
+    ("tests/test_new.py", 'def test_a(pb, kind):\n    assert not row_terms(pb, "maxFlow", "coal,")\n'
+                          '    assert "maxFlow[coal,west,p1,t1]" not in pb.canonicalise().row_names\n'
+                          '    assert not row_terms(pb, f"online_fix_eq_{kind}")\n'
+                          '    assert not any(n.startswith("maxFl") for n in pb.cstr_names())\n'
+                          '    assert not [r for r in pb.canonicalise().row_names if "coal" in r]\n'),
+    ("tests/test_new.py", 'def test_a(db):\n    assert "ramp_load" not in names_of(db)\n    cstr_names = 0\n'),
+], ids=["older_data", "older_version", "stamped", "proc", "system", "real_names", "other_names"])
+def test_a_test_that_can_fail_is_not_refused(rel, text):
+    assert not _cannot_fail(rel, text)
 
 
 def test_emit_renders_value_columns_without_a_cast():
@@ -214,8 +521,8 @@ def _tracked_python(*folders: str) -> list[Path]:
 def test_no_database_mapping_is_opened_as_a_bare_context():
     hits = []
     for path in _tracked_python("flextool", "tests", "tools"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
+        text = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(text)) if "DatabaseMapping" in text else ():
             if not isinstance(node, (ast.With, ast.AsyncWith)):
                 continue
             for item in node.items:
@@ -231,6 +538,21 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
+def test_plot_outputs_does_not_import_pandas():
+    """Checks the import statements of the package, also those inside functions.  It does not prove that pandas stays
+    unloaded: ``flextool.lean_parquet``, which reads the result tables, still imports it at module level."""
+    hits = []
+    for path in _tracked_python("flextool/plot_outputs"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            if any(name.split(".")[0] == "pandas" for name in names):
+                hits.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+    assert not hits, (
+        f"pandas imported in flextool/plot_outputs/ at {hits}.  The package works on polars: read a result with "
+        "long_table.read_wide_table, and turn a pandas table into a long one in process_outputs/_plot_frames.py.")
+
+
 #: The one module that reads FlexTool's version from the package metadata.
 _VERSION_HELPER = "flextool/update_flextool/install_info.py"
 
@@ -239,9 +561,10 @@ def test_flextool_version_is_read_only_through_the_helper():
     hits = []
     for path in _tracked_python("flextool", "tests", "tools"):
         rel = path.relative_to(ROOT).as_posix()
-        if rel == _VERSION_HELPER:
+        text = path.read_text(encoding="utf-8")
+        if rel == _VERSION_HELPER or "flextool" not in text or not re.search(r"\bversion\s*\(", text):
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for node in ast.walk(ast.parse(text)):
             if not isinstance(node, ast.Call) or not node.args:
                 continue
             func = node.func
@@ -253,3 +576,44 @@ def test_flextool_version_is_read_only_through_the_helper():
         f'version("flextool") at {hits}.  In an editable install the package metadata is frozen at the last '
         "`pip install -e .`, so it reports an old version.  Use flextool.update_flextool.install_info.flextool_version "
         "(compared, stored) or flextool_version_label (shown to people: adds the test-build tag).")
+
+
+#: Parameters, choices, result tables and model rows of data version 89 and before (``db_migration/v90_names.py``).  The
+#: choice *period_total* is not among them: the user constraints have one of that name.
+_NAMES_BEFORE_V90 = re.compile(
+    r"co2_max_(?:period|total)|co2_fee_above_max_(?:period|total)|\bprice_(?:period_)?total\b|co2_capped_total"
+    r"|(?:co2|CO2)_price_(?:period|total)_d_g|group_CO2_price_(?:period|total)|\blimit_total\b"
+    r"|capacity_(?:max|min)_coeff")
+#: Where they may stand: the migration and its tests, the release history, inputs of an older data version (upgraded
+#: after they are read) with their importers, and this guard.
+_MAY_NAME_THEM = (
+    "flextool/update_flextool/db_migration/", "tests/update_flextool/", "tests/test_v70_migration.py",
+    "tests/expected/REGEN_LOG.md", "CHANGELOG.md",
+    "flextool/schemas/pre_v26/", "flextool/schemas/old_flextool_import_template.json",
+    "flextool/process_inputs/import_old_excel_input.json", "flextool/process_inputs/write_old_flextool_to_db/",
+    "tests/test_invariant_guards.py")
+
+
+def _tracked_text_files() -> dict[str, str]:
+    """``{path: text}`` of the tracked files that are UTF-8 text."""
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    if out.returncode != 0:
+        pytest.skip("no git checkout")
+    texts = {}
+    for name in out.stdout.split("\0"):
+        path = ROOT / name
+        if name and path.is_file():
+            try:
+                texts[name] = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+    return texts
+
+
+def test_no_name_that_version_90_replaced_is_left():
+    left = {}
+    for name, text in _tracked_text_files().items():
+        if not name.startswith(_MAY_NAME_THEM) and (found := {*_NAMES_BEFORE_V90.findall(name + "\n" + text)}):
+            left[name] = sorted(found)
+    assert left == {}, ("these files have names from before data version 90; the new ones are in "
+                        f"flextool/update_flextool/db_migration/v90_names.py: {left}")

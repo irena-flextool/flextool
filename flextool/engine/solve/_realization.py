@@ -207,6 +207,26 @@ def interleave_realization_rolls(
     return interleaved, parents, windows
 
 
+def plans_realized(order: Iterable[str], realization_parent: Mapping[str, str],
+                   market_rolls: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """``{sub-solve: the earlier sub-solves whose plan it realizes}``, for the sub-solves with such a plan.
+
+    A realization solve, or its roll, realizes the plan of its stochastic solve, or of the roll it follows
+    (*realization_parent*).  A roll of a market stage follows the fixes of the other planning stages, each in its last roll
+    before it (*market_rolls* ``{sub-solve: StageRoll}``).  *order*: the sub-solves in run order."""
+    out: dict[str, tuple[str, ...]] = {}
+    latest: dict[str, dict[str, str]] = {}   # design -> planning stage -> its last roll so far
+    for solve in order:
+        plans = [realization_parent[solve]] if realization_parent.get(solve) in out else []
+        if (roll := market_rolls.get(solve)) is not None:
+            stages = latest.setdefault(roll.design, {})
+            plans += [planned for stage, planned in stages.items() if stage != roll.stage]
+            if not roll.realization:
+                stages[roll.stage] = solve
+        out[solve] = tuple(plans)
+    return {solve: plans for solve, plans in out.items() if plans}
+
+
 def lookahead_in_configured_realization(solve_cfg: Any, realization_solve: str, parent: str) -> str | None:
     """The warning for an author-declared *realization_solve* of the single solve *parent* that holds a period
     outside *parent*'s first to last realized period; ``None`` when it holds none (or *parent* rolls: each
@@ -407,15 +427,15 @@ def _untied_families(d, committed: "list[tuple[str, str]]") -> list[str]:
     if _rows(d.ci_ladder_cumulative) and qty is not None and qty.frame.filter(
             pl.col("value") < _INF_SENTINEL).height > 0:
         families.append("cumulative commodity ladder")
-    if _rows(d.group_co2_max_total):
-        families.append("CO2 total cap")
+    if _rows(d.group_co2_max_cumulative):
+        families.append("cumulative CO2 cap")
     committed_labels = {str(p) for p, _t in committed}
     members = set()
     if _rows(d.period_branch_full):
         members = {str(b) for a, b in d.period_branch_full.select("d", "b").iter_rows()
                    if str(a) in committed_labels and str(a) != str(b)}
     fan_periods = sorted(committed_labels | members)
-    # The annual ladder tiers and the CO2 period caps continue from the period's realized purchases / emissions
+    # The annual ladder tiers and the annual CO2 caps continue from the period's realized purchases / emissions
     # (the period label's carry), which a committed window inside the fan leaves per forecast.  Only a cap on the
     # fan's own period (its label or a forecast of it) is affected; a cap on another period of the chain is not.
     ann_qty = d.p_ladder_ann_quantity
@@ -425,7 +445,7 @@ def _untied_families(d, committed: "list[tuple[str, str]]") -> list[str]:
         families.append("annual commodity ladder")
     if _rows(d.group_d_co2_capped) and d.group_d_co2_capped.filter(
             pl.col("d").cast(pl.Utf8).is_in(fan_periods)).height > 0:
-        families.append("CO2 period cap")
+        families.append("annual CO2 cap")
     if getattr(d, "recourse_invest", False):
         invest_d = set()
         for frame in (d.pd_invest_set, d.nd_invest_set):
@@ -441,8 +461,8 @@ def check_committed_window_realized(d, solve: str, plan: "RealizationPlan | None
 
     A committed window that reaches into a fan is realized for the families tied across the forecasts (units
     online and reserves on the tied steps); every other family the next solve continues from — storage state,
-    ramp-limited flows, the cumulative commodity ladder, the CO2 total cap, the finite annual commodity ladder
-    tiers, the CO2 period caps, recourse investment, and units online or reserves outside the tied steps — is
+    ramp-limited flows, the cumulative commodity ladder, the cumulative CO2 cap, the finite annual commodity ladder
+    tiers, the annual CO2 caps, recourse investment, and units online or reserves outside the tied steps — is
     decided per forecast there.  Without a realization solve (a
     ``realized: yes`` designation or a configured one) nothing realizes it, so a later solve would continue from
     an arbitrary forecast.  Called on the built FlexData before the LP.

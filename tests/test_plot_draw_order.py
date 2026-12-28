@@ -11,7 +11,6 @@ reordering.
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 
 try:
     import matplotlib
@@ -21,132 +20,47 @@ except Exception:  # pragma: no cover - matplotlib always present in CI
     plt = None
 
 
-def test_line_trace_order_follows_color_map() -> None:
-    """Line traces (and thus the legend) are drawn in color-map key order,
-    not the raw dataframe column order."""
-    from flextool.plot_outputs.plot_lines import (
-        _build_lines_figure, _compute_line_layout,
-    )
-    # Native column order is nodeB, nodeA — the OPPOSITE of the map order.
-    index = pd.Index([f"t{i:03d}" for i in range(5)], name="time")
-    columns = pd.MultiIndex.from_arrays([["nodeB", "nodeA"]], names=["node"])
-    rng = np.random.default_rng(0)
-    df = pd.DataFrame(rng.random((5, 2)) * 10.0, index=index, columns=columns)
-    effective_plots = [(None, df)]
-    # Map lists nodeA first — the reordered file order.
-    shared_color_map = {"nodeA": (1.0, 0.0, 0.0), "nodeB": (0.0, 0.0, 1.0)}
+def _drawn_lines(shared_color_map: dict | None) -> list[str]:
+    """The lines nodeB and nodeA (in this order in the data) as drawn."""
+    from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _compute_line_layout
 
-    layout = _compute_line_layout(
-        effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f",
-    )
+    subplots = [SubplotData(None, [("nodeB",), ("nodeA",)], np.ones((5, 2)))]
+    layout = _compute_line_layout(subplots, "right", 6.0, 4.0, "1,.0f")
     fig = _build_lines_figure(
-        effective_plots, "test", [], ["node"], index.astype(str),
-        subplots_per_row=1, legend_position="right",
-        xlabel=None, ylabel=None,
-        axis_bounds=None, axis_tick_format="1,.0f",
-        always_include_zero_in_axis=True,
-        layout=layout,
-        shared_color_map=shared_color_map,
-        period_labels=None,
-    )
-    ax = fig.axes[0]
-    drawn = [ln.get_label() for ln in ax.get_lines()]
-    plt.close(fig)
-    # Draw order tracks the map, not the raw column order (nodeB, nodeA).
-    assert drawn == ["nodeA", "nodeB"], drawn
+        subplots, "test", [f"t{i:03d}" for i in range(5)], subplots_per_row=1, legend_position="right", xlabel=None,
+        ylabel=None, axis_bounds=None, axis_tick_format="1,.0f", always_include_zero_in_axis=True, layout=layout,
+        shared_color_map=shared_color_map)
+    return [line.get_label() for line in fig.axes[0].get_lines()]
+
+
+def test_line_trace_order_follows_color_map() -> None:
+    """Line traces (and thus the legend) are drawn in color-map key order, not in the order of the data."""
+    assert _drawn_lines({"nodeA": (1.0, 0.0, 0.0), "nodeB": (0.0, 0.0, 1.0)}) == ["nodeA", "nodeB"]
 
 
 def test_line_trace_order_native_when_no_color_map() -> None:
-    """Without a shared color map, line order stays the raw column order."""
-    from flextool.plot_outputs.plot_lines import (
-        _build_lines_figure, _compute_line_layout,
-    )
-    index = pd.Index([f"t{i:03d}" for i in range(5)], name="time")
-    columns = pd.MultiIndex.from_arrays([["nodeB", "nodeA"]], names=["node"])
-    df = pd.DataFrame(
-        np.ones((5, 2)), index=index, columns=columns,
-    )
-    effective_plots = [(None, df)]
-    layout = _compute_line_layout(
-        effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f",
-    )
-    fig = _build_lines_figure(
-        effective_plots, "test", [], ["node"], index.astype(str),
-        subplots_per_row=1, legend_position="right",
-        xlabel=None, ylabel=None,
-        axis_bounds=None, axis_tick_format="1,.0f",
-        always_include_zero_in_axis=True,
-        layout=layout,
-        shared_color_map=None,
-        period_labels=None,
-    )
-    ax = fig.axes[0]
-    drawn = [ln.get_label() for ln in ax.get_lines()]
+    """Without a shared color map, line order stays the order of the data."""
+    assert _drawn_lines(None) == ["nodeB", "nodeA"]
+
+
+def _drawn_groups(labels: list[str], shared_color_map: dict) -> list[str]:
+    """The bars *labels* (10, 20, 30 in this order in the data) of one slot, as drawn from the top."""
+    from flextool.plot_outputs.plot_bars_detail import _plot_grouped_bars
+
+    fig, ax = plt.subplots(figsize=(3, 2))
+    _plot_grouped_bars(ax, labels, np.array([[10.0, 20.0, 30.0]]), [0.0], "horizontal", None, shared_color_map)
+    drawn = {bars.get_label(): bars[0].get_y() for bars in ax.containers}
+    legend = ax.get_legend_handles_labels()[1]
     plt.close(fig)
-    assert drawn == ["nodeB", "nodeA"], drawn
+    assert sorted(drawn, key=drawn.get, reverse=True) == legend
+    return legend
 
 
 def test_grouped_bar_order_follows_color_map() -> None:
-    """Grouped (side-by-side) bar categories follow the color-map key order,
-    not alphabetical."""
-    from flextool.plot_outputs.plot_bars_detail import _plot_grouped_bars
-
-    # Native category order B, A, C; alphabetical would be A, B, C.
-    cols = pd.MultiIndex.from_tuples(
-        [("B",), ("A",), ("C",)], names=["scenario"],
-    )
-    df = pd.DataFrame(
-        np.array([[10.0, 20.0, 30.0]]),
-        index=pd.Index(["p1"], name="period"),
-        columns=cols,
-    )
-    # Map lists C, A, B — the reordered file order.
-    shared_color_map = {
-        "C": (1.0, 0.0, 0.0), "A": (0.0, 1.0, 0.0), "B": (0.0, 0.0, 1.0),
-    }
-    fig, ax = plt.subplots(figsize=(3, 2))
-    _plot_grouped_bars(
-        ax,
-        df,
-        all_bars=[(None, "p1")],
-        expand_axis_level_names=[],
-        grouped_bar_level_names=["scenario"],
-        bar_orientation="horizontal",
-        value_fmt=None,
-        shared_color_map=shared_color_map,
-    )
-    labels = ax.get_legend_handles_labels()[1]
-    plt.close(fig)
-    # Category order tracks the map (C, A, B), not alphabetical (A, B, C).
-    assert labels == ["C", "A", "B"], labels
+    """Bars side by side follow the colour map's key order, not the order of the data and not the alphabet."""
+    colors = {"C": (1.0, 0.0, 0.0), "A": (0.0, 1.0, 0.0), "B": (0.0, 0.0, 1.0)}
+    assert _drawn_groups(["B", "A", "C"], colors) == ["C", "A", "B"]
 
 
-def test_grouped_bar_order_alphabetical_absent_from_map_go_last() -> None:
-    """A category missing from the map keeps its position AFTER the mapped
-    ones (defensive fallback), rather than jumping to the front."""
-    from flextool.plot_outputs.plot_bars_detail import _plot_grouped_bars
-
-    cols = pd.MultiIndex.from_tuples(
-        [("B",), ("A",), ("Z",)], names=["scenario"],
-    )
-    df = pd.DataFrame(
-        np.array([[10.0, 20.0, 30.0]]),
-        index=pd.Index(["p1"], name="period"),
-        columns=cols,
-    )
-    # Z is not in the map → it should trail A, B (which are ordered A, B).
-    shared_color_map = {"A": (0.0, 1.0, 0.0), "B": (0.0, 0.0, 1.0)}
-    fig, ax = plt.subplots(figsize=(3, 2))
-    _plot_grouped_bars(
-        ax,
-        df,
-        all_bars=[(None, "p1")],
-        expand_axis_level_names=[],
-        grouped_bar_level_names=["scenario"],
-        bar_orientation="horizontal",
-        value_fmt=None,
-        shared_color_map=shared_color_map,
-    )
-    labels = ax.get_legend_handles_labels()[1]
-    plt.close(fig)
-    assert labels == ["A", "B", "Z"], labels
+def test_grouped_bar_absent_from_map_goes_last() -> None:
+    assert _drawn_groups(["Z", "B", "A"], {"A": (0.0, 1.0, 0.0), "B": (0.0, 0.0, 1.0)}) == ["A", "B", "Z"]

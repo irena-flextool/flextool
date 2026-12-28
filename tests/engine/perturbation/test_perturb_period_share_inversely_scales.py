@@ -1,8 +1,8 @@
 """Tier-6 perturbation: ``p_period_share`` (=
 ``complete_period_share_of_year``) is a *denominator* on every
 operational (dispatch) objective term — slack, commodity, CO2,
-varCost, startup, online-section.  See §1, §2, §4, §5, §6
-of ``decomposition/_components.py`` (universal denominator).
+varCost, startup, online-section.  See ``op_factor`` in
+``flextool/engine/model/core/_objective.py`` (universal denominator).
 
 work_coal has only dispatch terms.  Scaling ``p_period_share`` × 2.0
 divides every obj coefficient by 2 → obj halves.  The LP optimum is
@@ -36,7 +36,6 @@ def coal_data(run):
     return load_scenario(run)
 
 
-@pytest.mark.perturbation
 def test_perturb_p_period_share_inversely_scales_dispatch_costs(coal_data):
     factor = 2.0
 

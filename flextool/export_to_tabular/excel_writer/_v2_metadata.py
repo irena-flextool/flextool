@@ -27,7 +27,7 @@ from flextool.export_to_tabular.formatting import (
     text_width,
     FILL_PARAM_HEADER,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec, numeric_type_list
+from flextool.export_to_tabular.sheet_config import SheetSpec, numeric_type_list, sheet_types
 from flextool.units_of_measure import parameter_unit_text
 from flextool.export_to_tabular.excel_writer._common import (
     _is_array,
@@ -152,11 +152,7 @@ def _is_pure_array(types: set[str]) -> bool:
 
 def is_pure_array_param(param_name: str, entity_classes: list[str], db_contents: DatabaseContents) -> bool:
     """Whether the parameter is an Array-only parameter (it gets the transposed array sheet)."""
-    for entity_class in entity_classes:
-        for pdef in db_contents.parameter_definitions.get(entity_class, []):
-            if pdef["name"] == param_name:
-                return _is_pure_array(set(pdef.get("parameter_type_list") or ()))
-    return False
+    return _is_pure_array(set(sheet_types(db_contents, entity_classes, param_name)))
 
 
 def _get_param_data_type(
@@ -180,77 +176,52 @@ def _get_param_data_type(
         return overrides[param_name]
     from flextool.engine.input._param_shapes import LADDER_PARAMS
 
-    for entity_class in entity_classes:
-        for pdef in db_contents.parameter_definitions.get(entity_class, []):
-            if pdef["name"] == param_name:
-                type_list = pdef.get("parameter_type_list")
-                if not type_list:
-                    return "float"
-                # A number-or-ladder parameter: its ladders are on the ladder sheet, the others hold numbers
-                types = set(numeric_type_list(entity_class, param_name)
-                            if (entity_class, param_name) in LADDER_PARAMS else type_list)
+    # A number-or-ladder parameter: its ladders are on the ladder sheet, the others hold numbers
+    ladder_class = next((cls for cls in entity_classes if (cls, param_name) in LADDER_PARAMS), None)
+    types = set(sheet_types(db_contents, entity_classes, param_name) if ladder_class is None
+                else numeric_type_list(ladder_class, param_name))
 
-                # Pure array parameters hold names (solves, periods): one name per cell.  Workbooks from
-                # FlexTool 4.7.0 and earlier say "boolean (array)"; the reader takes both.
-                if _is_pure_array(types):
-                    return "string (array)"
+    # Pure array parameters hold names (solves, periods): one name per cell.  Workbooks from
+    # FlexTool 4.7.0 and earlier say "boolean (array)"; the reader takes both.
+    if _is_pure_array(types):
+        return "string (array)"
 
-                # On constant sheets: report the scalar type
-                if layout == "constant":
-                    if "str" in types:
-                        return "string"
-                    return "float"
+    has_str = "str" in types
+    has_float = "float" in types
+    # On constant sheets: report the scalar type
+    if layout == "constant":
+        return "string/float" if has_str and has_float else "string" if has_str else "float"
 
-                # On periodic sheets: array params are written one row per
-                # array element with the period name as the cell value.
-                # Labelling the column ``string (array)`` lets the v2
-                # importer collapse the per-row records back into a
-                # SpineDB Array(values=[period_names]), preserving the
-                # original ``"array"`` type end-to-end.  Downstream code
-                # (``_db_reader.params_to_dict`` / ``periods_to_tuples``)
-                # requires Array — Map<period, period> would silently
-                # change the engine's solve identity to a (key, value)
-                # tuple and break ``model.solves`` resolution.
-                if layout == "periodic" and "array" in types:
-                    return "string (array)"
+    # On periodic sheets: array params are written one row per
+    # array element with the period name as the cell value.
+    # Labelling the column ``string (array)`` lets the v2
+    # importer collapse the per-row records back into a
+    # SpineDB Array(values=[period_names]), preserving the
+    # original ``"array"`` type end-to-end.  Downstream code
+    # (``_db_reader.params_to_dict`` / ``periods_to_tuples``)
+    # requires Array — Map<period, period> would silently
+    # change the engine's solve identity to a (key, value)
+    # tuple and break ``model.solves`` resolution.
+    if layout == "periodic" and "array" in types:
+        return "string (array)"
 
-                # On periodic/timeseries sheets: report the map dimension
-                # relevant to THIS layout, not the highest available.
-                # Periodic/timeseries use 1d_map; nested_periodic uses 2d_map;
-                # 3d_map/4d_map are for stochastic sheets.
-                if layout == "nested_periodic":
-                    map_suffix = "2d-map" if "2d_map" in types else "1d-map"
-                elif layout in ("periodic", "timeseries"):
-                    map_suffix = "1d-map" if "1d_map" in types else ""
-                elif "4d_map" in types:
-                    map_suffix = "4d-map"
-                elif "3d_map" in types:
-                    map_suffix = "3d-map"
-                elif "2d_map" in types:
-                    map_suffix = "2d-map"
-                elif "1d_map" in types:
-                    map_suffix = "1d-map"
-                else:
-                    map_suffix = ""
+    # On periodic/timeseries sheets: report the map dimension
+    # relevant to THIS layout, not the highest available.
+    # Periodic/timeseries use 1d_map; nested_periodic uses 2d_map;
+    # 3d_map/4d_map are for stochastic sheets.
+    if layout == "nested_periodic":
+        map_suffix = "2d-map" if "2d_map" in types else "1d-map"
+    elif layout in ("periodic", "timeseries"):
+        map_suffix = "1d-map" if "1d_map" in types else ""
+    else:
+        map_suffix = next((f"{n}d-map" for n in (4, 3, 2, 1) if f"{n}d_map" in types), "")
 
-                # Determine inner value type
-                has_str = "str" in types
-                has_float = "float" in types
-                if has_str and not has_float:
-                    base = "string"
-                elif has_float and not has_str:
-                    base = "float"
-                elif has_str and has_float:
-                    base = "string/float"
-                else:
-                    # No str or float info (pure map) — allow either
-                    base = "string/float"
-
-                if map_suffix:
-                    return f"{base} ({map_suffix})"
-                return base
-
-    return "float"
+    # Determine inner value type (a pure map has no str or float: allow either, unless its texts would be read as
+    # numbers)
+    has_str = has_str or not has_float and any((cls, param_name) in db_contents.number_like_texts
+                                               for cls in entity_classes)
+    base = "string" if has_str and not has_float else "float" if has_float and not has_str else "string/float"
+    return f"{base} ({map_suffix})" if map_suffix else base
 
 
 def _get_param_value_list(

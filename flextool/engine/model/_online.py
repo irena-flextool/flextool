@@ -321,7 +321,7 @@ def add_constraints(b: "_Build") -> None:
         #   ≤  κ[p,s,k] · ( v_online[p,d,t] − red_su[p,s,k,d,t] · v_startup[p,d,t]
         #                   − max(0, red_sd − red_su)[p,s,k,d,t] · v_shutdown[p,d,t⁺] )
         #   ∀ (p,s,k) capped arc of an online process, (d,t) ∈ dt;   φ as in maxFlow, units only;
-        #   κ = capacity_max_coeff[p,s,k]
+        #   κ = max_share_of_capacity[p,s,k]
         # ─── EQ. ─── maxFlow_online_shutdown_{linear,integer} ────────────────
         # (maxFlow_online LHS)
         #   ≤  κ · ( v_online − red_sd · v_shutdown[p,d,t⁺]
@@ -364,7 +364,7 @@ def add_constraints(b: "_Build") -> None:
         # row would let several mutually-exclusive branches each buy back a whole unit of ramp room from the
         # trunk step.  Only capped arcs (direct arcs and indirect
         # output arcs, see _capped_arcs): indirect input arcs are tied to the outputs by
-        # conversion_indirect, and conversion_flow_coeff = 0 arcs are uncapped.  capacity_max_coeff is
+        # conversion_indirect, and conversion_flow_coeff = 0 arcs are uncapped.  max_share_of_capacity is
         # densified to its 1.0 default so an unauthored unit keeps its row.  The reduction is per arc (a
         # multi-output unit's maxOutputSum_online is not reduced).
         pss_online = _capped_arcs(d, d.process_source_sink.join(online_set, on="p", how="inner"))
@@ -430,7 +430,7 @@ def add_constraints(b: "_Build") -> None:
         # ─── EQ. ─── maxFlow_back_online_{linear,integer} ────────────────────
         # ─────────────────────────────────────────────────────────────────────
         # v_flow_back[p,s,k,d,t]  ≤  κ[p,s,k] · v_online[p,d,t]
-        #   ∀ (p,s,k) ∈ twoway1var_arcs with p online, (d,t) ∈ dt;   κ = capacity_max_coeff (1.0 defaults)
+        #   ∀ (p,s,k) ∈ twoway1var_arcs with p online, (d,t) ∈ dt;   κ = max_share_of_capacity (1.0 defaults)
         # The reverse flow of a one-variable connection is limited by the units online, as its v_flow is by
         # maxFlow_online: one online status covers both directions (the mirror of maxFlow_back); availability derates
         # the built capacity there (maxFlow_back), as for v_flow.  No reserve
@@ -492,7 +492,7 @@ def add_constraints(b: "_Build") -> None:
         #   ∀ p ∈ process_indirect online with an output arc k, (p,d,t) ∈ p_idx
         # The online analogue of maxOutputSum: the sum of an indirect unit's outputs and of the
         # upward reserve it holds at those outputs is limited by the units online.  No
-        # capacity_max_coeff term, and no availability (it derates the built capacity, maxOutputSum).
+        # max_share_of_capacity term, and no availability (it derates the built capacity, maxOutputSum).
         sum_arcs = _indirect_sum_arcs(d)
         if sum_arcs is not None:
             sum_arcs_on = sum_arcs.join(online_set.select("p").unique(), on="p", how="semi")
@@ -535,7 +535,7 @@ def add_constraints(b: "_Build") -> None:
         #   B = {(p,d,t) : carry_up[p,d,t] > N[p,d,t]}, N the most units online where min_load[p,d,t] > 0 and
         #   availability[p,d,t] · κ[p] < min_load[p,d,t]: N = 0 where κ[p] < min_load, else
         #   N = κ[p] · availability[p,d,t] · existing_count[p,d] / min_load[p,d,t] (the min load of the units online
-        #   within the built capacity derated by availability, maxFlow / maxOutputSum), κ = Σ_{A_p} capacity_max_coeff
+        #   within the built capacity derated by availability, maxFlow / maxOutputSum), κ = Σ_{A_p} max_share_of_capacity
         #   (min(Σ, 1) for an indirect unit) (_mintime.online_limit_cells, cells_over_limit; a coarse process at the
         #   first fine step b of each coarse step on ā_b, m̄l_b, as its rows): a carried obligation yields to an outage
         #   the solve that started the unit did not see (W-0592; not under a reduce_unit_detail_method with
@@ -930,7 +930,7 @@ def _fuel_share(d, levels: "pl.LazyFrame", online_p: "pl.LazyFrame | None" = Non
     ``x(y) = (slope · W(y) + section) / (slope · W(1) + section)`` (a ``piecewise_linear`` unit with two or more
     lines: ``fuel(W) = max_g(pw_slope_g · W + pw_intercept_g)`` in place of ``slope · W + section``, with or without
     online variables), ``W(y)`` the output-side fuel width filled up to
-    y (outputs in descending conversion_flow_coeff order, each up to its capacity_max_coeff — the most fuel the
+    y (outputs in descending conversion_flow_coeff order, each up to its max_share_of_capacity — the most fuel the
     outputs can draw at that output level, as in ``p_indirect_input_cap``), section only for a
     ``min_load_efficiency`` unit that also has an online variable — its balance equation applies no section
     without one, so crediting it here would let the input bound run ahead of the actual fuel draw.  ``online_p``
@@ -943,7 +943,7 @@ def _fuel_share(d, levels: "pl.LazyFrame", online_p: "pl.LazyFrame | None" = Non
         return empty
     k = (outs.lazy().select(pl.col("p").cast(pl.Utf8).alias("_p"), pl.col("sink").cast(pl.Utf8).alias("_k"))
          .unique())
-    for name, col in ((getattr(d, "p_process_sink_max_capacity_coef", None), "__cap"),
+    for name, col in ((getattr(d, "p_process_sink_max_share_of_capacity", None), "__cap"),
                       (getattr(d, "p_process_sink_conversion_flow_coeff", None), "__conv")):
         if name is not None:
             k = k.join(name.frame.lazy().select(pl.col("p").cast(pl.Utf8).alias("_p"),

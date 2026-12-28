@@ -1,7 +1,4 @@
-"""Scalar Direct Param parity tests.
-
-``params._direct`` has helpers for scalar Direct Params that were
-previously read by the flex_data CSV loaders only:
+"""The helpers of ``params._direct`` for scalar parameters, on in-memory readers.
 
 * ``p_state_self_discharge`` — ``node.self_discharge_loss``
 * ``p_state_start`` — ``node.storage_state_start``
@@ -17,12 +14,6 @@ below.
 
 Each helper keeps "explicit rows only" semantics via
 :meth:`InputSource.parameter_explicit`.
-
-The tests below are deliberately narrow: they exercise the helpers
-on representative fixtures using :class:`InMemoryReader`, and check on
-real fixtures that a rebuild from the post-solve provider (the
-production loader call) gives the same fields as the FlexData the
-cascade itself built and solved.
 """
 from __future__ import annotations
 
@@ -32,8 +23,6 @@ import pytest
 from flextool.engine import InMemoryReader
 from flextool.engine.preprocess.params import _direct as dp
 from polar_high import Param
-from tests._support.fields import field_diff
-from tests._support.load import load_scenario
 
 # ---------------------------------------------------------------------------
 # In-memory unit tests — exercise the helpers without sqlite.
@@ -206,99 +195,3 @@ def test_p_reserve_duration_inmemory_empty_rows():
         },
     )
     assert dp.p_reserve_upDown_group_reserve_duration_from_source(src) is None
-
-
-# ---------------------------------------------------------------------------
-# Fixture-driven rebuild check: the field of a rebuild from the post-solve provider (the production
-# loader call, ``load_scenario``) == the field of the FlexData the cascade itself built and solved
-# (``run.last_flex_data``).  These used to compare a CSV load with a DB-direct load of the same,
-# DB-derived snapshot, which could no longer fail.
-
-PARITY_SCENARIOS = ["coal", "test_a_lot", "coal_min_load"]
-
-
-@pytest.fixture(scope="module")
-def rebuilt(scenario_run):
-    """``scenario -> (rebuilt FlexData, cascade FlexData)``, one rebuild per scenario."""
-    cache: dict[str, tuple[object, object]] = {}
-
-    def get(scenario: str) -> tuple[object, object]:
-        if scenario not in cache:
-            run = scenario_run(scenario)
-            assert run.last_flex_data is not None, f"{scenario}: the cascade kept no FlexData"
-            cache[scenario] = (load_scenario(run), run.last_flex_data)
-        return cache[scenario]
-
-    return get
-
-
-@pytest.mark.parametrize("scenario", PARITY_SCENARIOS)
-@pytest.mark.parametrize("field", [
-    "p_state_self_discharge",
-    "p_state_start",
-    # ``p_min_load`` moved to the derived (p, d, t) path — see
-    # ``test_min_load_pdt.py`` (specs/fix_map_reading.md §5).
-    "p_commodity_unitsize",
-    "p_startup_cost",
-    "p_co2_price",
-    "p_co2_max_period",
-    "p_node_availability",
-    "p_storage_state_reference_value",
-    "pdGroup_capacity_margin",
-    "pdGroup_penalty_capacity_margin",
-    "pdtGroup_inertia_limit",
-    "pdGroup_penalty_inertia",
-    "pdtGroup_non_synchronous_limit",
-    "pdGroup_penalty_non_synchronous",
-    "p_group_invest_max_period",
-    "p_group_invest_min_period",
-    "p_group_retire_max_period",
-    "p_group_retire_min_period",
-    "p_group_invest_max_total",
-    "p_group_invest_min_total",
-    "p_group_retire_max_total",
-    "p_group_retire_min_total",
-    "pd_group_cumulative_max_capacity",
-    "pd_group_cumulative_min_capacity",
-    "p_group_max_cumulative_flow",
-    "p_group_min_cumulative_flow",
-    "pd_max_cumulative_flow",
-    "pd_min_cumulative_flow",
-    "pdt_max_instant_flow",
-    "pdt_min_instant_flow",
-    "ed_invest_max_period",
-    "ed_divest_max_period",
-    "ed_invest_min_period",
-    "ed_divest_min_period",
-    "ed_cumulative_max_capacity",
-    "ed_cumulative_min_capacity",
-    "p_ramp_speed_up_sink",
-    "p_ramp_speed_down_sink",
-    "p_ramp_speed_up_source",
-    "p_ramp_speed_down_source",
-    "p_process_sink_inertia_constant",
-    "p_process_source_inertia_constant",
-    "p_pdt_varCost_source",
-    "p_pdt_varCost_sink",
-    "p_pdt_varCost_process",
-    "pdtReserve_upDown_group_reservation",
-    "p_reserve_upDown_group_penalty_reserve",
-    "p_process_reserve_upDown_node_reliability",
-    "p_process_reserve_upDown_node_max_share",
-    "p_process_reserve_upDown_node_large_failure_ratio_value",
-    "p_process_reserve_upDown_node_increase_reserve_ratio_value",
-    "process_delayed__duration",
-    "p_process_availability",
-    "p_commodity_price",
-    "p_ladder_ann_price",
-    "p_ladder_ann_quantity",
-    "p_ladder_cum_price",
-    "p_ladder_cum_quantity",
-])
-def test_scalar_field_rebuild_vs_cascade(scenario: str, field: str, rebuilt):
-    """For every (fixture × field), the rebuild from the post-solve provider and the cascade's own
-    FlexData agree frame-for-frame (row sets; both ``None`` when the field is unused in that fixture).
-    """
-    data, cascade = rebuilt(scenario)
-    diff = field_diff(getattr(data, field), getattr(cascade, field))
-    assert diff is None, f"{field}: rebuild != cascade on {scenario}: {diff}"

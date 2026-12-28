@@ -1,4 +1,4 @@
-"""The levels for AI agents (P3 §2.3, test 5): the installed ``flextool-assistant --mcp`` in a subprocess.
+"""The levels for AI agents: the installed ``flextool-assistant --mcp`` in a subprocess, one start for each level.
 
 * Without ``--tier``: ``prompts/list`` gives basic, standard and advanced; ``prompts/get basic`` is one user
   message with the basic level text; ``tools/list`` gives the 19 tools.
@@ -15,13 +15,11 @@ from pathlib import Path
 import pytest
 
 from flextool.assistant import prompt
+from tests.assistant.conftest import BASIC_TOOLS
 from tests.assistant.test_server_stdio import _MCP_MAJOR, _Connection, _script, _text
 
 pytestmark = pytest.mark.skipif(_MCP_MAJOR < 2, reason="needs mcp 2.x (reinstall FlexTool: pip install -e .)")
 
-#: The basic level's tools (P3 §2.2, P3-O15), written from the design, not from the registry.
-BASIC_TOOLS = ["find_result_tables", "get_entity", "get_parameter", "list_runs", "list_sources", "query_result",
-               "read_doc", "search_docs"]
 REFUSED = ('The tool "compare_runs" is not part of the basic level. Restart the FlexTool connection without --tier '
            "basic to use it.")
 
@@ -74,31 +72,17 @@ def _full_forms() -> dict[str, tuple[str, dict]]:
     return {t.name: (t.description, t.input_schema) for t in registry.all_tools().values()}
 
 
-def test_tier_basic_lists_exactly_what_the_basic_chat_sends(assistant_project: Path) -> None:
-    """Critique m2: the prefix pins measure ``tool_specs`` of each level; the connection lists its tools itself.
-    With ``--tier basic`` its tools/list (name, description, schema) is the basic chat's (the basic forms), with
-    ``--tier standard`` the full forms.  Before: the connection had no basic forms."""
+def test_tier_basic_serves_the_basic_chats_tools_and_refuses_the_rest(assistant_project: Path) -> None:
+    """The connection lists its tools itself: name, description and schema are those the basic chat sends (the basic
+    forms), which the size limits of the prompts are measured on."""
     from flextool.assistant.session import tool_specs
 
     conn = _server(assistant_project, "--tier", "basic")
     try:
-        basic = _listed(conn.send("tools/list", {})["tools"])
-    finally:
-        _finish(conn)
-    assert basic == {t.name: (t.description, t.input_schema) for t in tool_specs("small")}
-    assert basic["list_sources"] != _full_forms()["list_sources"]
-    conn = _server(assistant_project, "--tier", "standard")
-    try:
-        assert _listed(conn.send("tools/list", {})["tools"]) == _full_forms()
-    finally:
-        _finish(conn)
-
-
-def test_tier_basic_serves_the_eight_basic_tools_and_refuses_the_rest(assistant_project: Path) -> None:
-    conn = _server(assistant_project, "--tier", "basic")
-    try:
         tools = conn.send("tools/list", {})["tools"]
-        assert sorted(t["name"] for t in tools) == BASIC_TOOLS
+        assert sorted(t["name"] for t in tools) == list(BASIC_TOOLS)
+        assert _listed(tools) == {t.name: (t.description, t.input_schema) for t in tool_specs("small")}
+        assert _listed(tools)["list_sources"] != _full_forms()["list_sources"]
         refused = conn.send("tools/call", {"name": "compare_runs",
                                            "arguments": {"runs": ["coal_1", "base_1"], "table": "node_d_ee"}})
         assert refused["isError"] is True and _text(refused) == REFUSED
@@ -113,7 +97,8 @@ def test_tier_basic_serves_the_eight_basic_tools_and_refuses_the_rest(assistant_
 def test_tier_standard_keeps_every_tool_and_prompt(assistant_project: Path) -> None:
     conn = _server(assistant_project, "--tier", "standard")
     try:
-        assert len(conn.send("tools/list", {})["tools"]) == 19
+        tools = conn.send("tools/list", {})["tools"]
+        assert len(tools) == 19 and _listed(tools) == _full_forms()
         assert [p["name"] for p in conn.send("prompts/list", {})["prompts"]] == ["basic", "standard", "advanced"]
     finally:
         _finish(conn)

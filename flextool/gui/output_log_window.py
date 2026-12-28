@@ -23,14 +23,10 @@ class OutputLogWindow(tk.Toplevel):
         cw = default_font.measure("0")
         lh = default_font.metrics("linespace")
 
-        # ── Window sizing ────────────────────────────────────────
-        screen_w = self.winfo_screenwidth()
-        screen_h = self.winfo_screenheight()
-        taskbar_margin = lh * 4
-        win_h = screen_h - taskbar_margin
-        win_w = 1800
-        x = max(0, screen_w - win_w)
-        self.geometry(f"{win_w}x{win_h}+{x}+0")
+        # ── Window sizing: 140 characters wide and the work area's height, beside the main window when it fits
+        # there, else at the right edge; never larger than the screen.
+        from flextool.gui.ui_metrics import fit_to_screen, work_area
+        fit_to_screen(self, cw * 140, work_area(parent)[3], near=parent, beside=True)
         self.minsize(cw * 50, lh * 10)
 
         self.columnconfigure(0, weight=1)

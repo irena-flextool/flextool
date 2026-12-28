@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 import numpy as np
-from spinedb_api import DatabaseMapping, from_database
+from spinedb_api import Array, DatabaseMapping, Map, from_database
 
 from flextool.update_flextool.data_version import db_data_version
 from flextool.update_flextool.db_handle import database_mapping
@@ -61,6 +63,74 @@ class DatabaseContents:
     (``flextool_behaviour_change:<id>``) and the installed extensions
     (``flextool_extension:<name>``); carried through xlsx so an exported and
     re-imported model keeps its behaviour-change notices and its extensions."""
+
+    @cached_property
+    def held_types(self) -> dict[tuple[str, str], set[str]]:
+        """(class_name, param_name) -> the types of its values, named as in a definition's type list; a null or an
+        empty Map or Array has none."""
+        held: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for (cls, _byname, pname, _alt), value in self.parameter_values.items():
+            kind = value_type(value)
+            if kind is not None:
+                held[(cls, pname)].add(kind)
+        return dict(held)
+
+    @cached_property
+    def number_like_texts(self) -> set[tuple[str, str]]:
+        """The (class_name, param_name) whose maps hold texts that read as a number (a solver option ``10800``, a timeset
+        named ``2030``) and no numbers."""
+        texts: set[tuple[str, str]] = set()
+        numbers: set[tuple[str, str]] = set()
+        for (cls, _byname, pname, _alt), value in self.parameter_values.items():
+            if isinstance(value, Map):
+                for leaf in map_leaves(value):
+                    if not isinstance(leaf, str):
+                        numbers.add((cls, pname))
+                    elif reads_as_number(leaf):
+                        texts.add((cls, pname))
+        return texts - numbers
+
+
+def map_leaves(value: Map) -> Iterator[Any]:
+    """The leaves of a (nested) Map without its nulls; of a series of numbers the first only."""
+    if isinstance(value.values, np.ndarray) and value.values.dtype.kind == "f":
+        yield from value.values[:1]
+        return
+    for leaf in value.values:
+        if isinstance(leaf, Map):
+            yield from map_leaves(leaf)
+        elif leaf is not None:
+            yield leaf
+
+
+def reads_as_number(text: str) -> bool:
+    """Whether the import takes the cell *text* for a number in a column that takes texts and numbers."""
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def map_depth(value: Any) -> int:
+    """The number of index levels of a (nested) Map, following its first values: 2 for period → time."""
+    depth = 0
+    while isinstance(value, Map):
+        depth += 1
+        value = value.values[0] if len(value.values) else None
+    return depth
+
+
+def value_type(value: Any) -> str | None:
+    """The type-list name of a parsed *value* (``float``, ``str``, ``array``, ``2d_map``); None for a null, an empty
+    Map or Array, and a value of a type no FlexTool parameter takes."""
+    if isinstance(value, Map):
+        return f"{map_depth(value)}d_map" if len(value.indexes) else None
+    if isinstance(value, Array):
+        return "array" if len(value.values) else None
+    if isinstance(value, str):
+        return "str"
+    return "float" if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _convert_numpy(value: Any) -> Any:

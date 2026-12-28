@@ -98,6 +98,7 @@ from flextool.project_package._export import (
 from flextool.project_package._verify import (
     read_manifest,
     version_messages,
+    describe_verify,
     verify_package,
 )
 from flextool.project_package._import import (
@@ -142,6 +143,7 @@ __all__ = [
     'component_problem',
     'default_package_name',
     'describe_import',
+    'describe_verify',
     'effective_solver_config_files',
     'export_project',
     'held_file_line',

@@ -27,11 +27,14 @@ from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.main_window import upgrade_one
 from flextool.gui.settings_io import load_project_settings
 from tests.update_flextool import _v84_storage_db as v84
+from tests.update_flextool._rerun import version_of
 
 
 @pytest.fixture(scope="module")
 def v84_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return v84.build(tmp_path_factory.mktemp("v84_storages"))
+    path = v84.build(tmp_path_factory)
+    assert version_of(path) == 84
+    return path
 
 
 @pytest.fixture(autouse=True)
@@ -184,7 +187,6 @@ def test_a_frozen_upgrade_is_never_converted(tmp_path, v84_template, normal_buil
 # --- normal build: the question ------------------------------------------------------------------------------------
 
 
-
 @pytest.fixture()
 def root():
     try:
@@ -327,7 +329,7 @@ def test_a_migration_that_raises_ends_its_job_as_failed(tmp_path, monkeypatch) -
     sources = SimpleNamespace(plan_db_migrations=lambda: ([("a", tmp_path / "a.sqlite")], [], [], []),
                               _registered_sqlite_paths=lambda: [])
     host = SimpleNamespace(input_source_mgr=sources, _ensure_execution_mgr=lambda: None, execution_mgr=exec_mgr,
-                           _open_or_raise_execution_window=lambda: None, execution_window=None,
+                           _show_job=lambda *_a: None, execution_window=None,
                            wait_window=lambda _d: None, current_project="P")
     failures, copy_errors = sa.SourceActionsMixin._run_db_migrations_with_ui(host)
     assert finished == [False]

@@ -4,10 +4,12 @@ A profile row bounds a flow (``profile_flow_*``) or a storage state (``profile_s
 in service; its ``profile_method`` makes sides hard: upper_limit above, lower_limit below, fixed both, none neither
 (``preprocess/params/_profile_fees.HARD_SIDES``).  ``fee_above`` / ``fee_below`` make a side priced:
 
-* **a hard side priced** — the existing row (with its reserve terms) gets − Σ_tier vq_above / + Σ_tier vq_below;
+* **a hard side priced** — the existing row (with its reserve terms) gets − Σ_tier vq_above / + Σ_tier vq_below: one
+  excess for the flow and its reserve, so a ladder counts them together (a *fixed* flow with reserve has the rows of both
+  limits, ``_profiles._row_arcs``);
 * **the free side of an upper_limit (lower_limit) flow row priced with one unlimited tier, the other side hard and
-  unpriced** — the determined deviation (no variable, no row): the objective gets fee·(PK − v_flow)
-  (fee·(v_flow − PK)), charged on the flow without its reserve terms, so up-reserve held in the headroom counts
+  unpriced** — the determined deviation (no variable, no row): the objective gets fee·(PK − net)
+  (fee·(net − PK), net = the arc's flow, ``_common.net_flow``), charged on the flow without its reserve terms, so up-reserve held in the headroom counts
   as curtailment (the producer forgoes production to provide it); the constant part fee·profile·av·existing goes
   to ``add_obj_constant``;
 * **any other priced free side** — a deviation row on the bare flow (state): an equality when the other side is
@@ -30,6 +32,7 @@ from polar_high.engine import Expr
 from flextool.engine.input._axis_enums import align_join_dtypes
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _priced_limits
+from flextool.engine.model._common import _var_view, net_flow
 from flextool.engine.model.core._context import _Build
 from flextool.engine.preprocess.params._profile_fees import ARC_KEYS, HARD_SIDES, NODE_KEYS, SIDES
 
@@ -55,15 +58,29 @@ class _Plan:
     #: side -> the cells (keys…, d) of a determined deviation (flows only)
     determined: dict = field(default_factory=dict)
 
-    def relax_terms(self, family: str) -> dict:
-        """The left-side terms a profile row of ``family`` (``profile_flow_<method>[_reserve]``,
-        ``profile_state_<method>``) gets from the fees on its hard sides; empty without such a fee."""
-        method = next((m for m in HARD_SIDES if family.endswith(m) or family.endswith(f"{m}_reserve")), None)
-        out = {}
-        for side in HARD_SIDES.get(method, ()):
-            if method in self.relaxed.get(side, ()):
-                out[f"fee_{side}"] = _priced_limits.deviation(self.vars[side]) * _SIGN[side]
-        return out
+    def relax_terms(self, method: str) -> dict:
+        """The left-side terms that the profile rows of the ``profile_method`` *method* (``profile_flow_<method>`` and its
+        ``_reserve…`` rows, ``profile_state_<method>``) get from the fees on its hard sides; empty without such a fee.  The flow rows of
+        a limit also hold the fixed arcs with reserve (``_profiles._row_arcs``), with the fees of the fixed profile.  A *method* without a
+        hard side has no such row: ``ValueError``."""
+        if not HARD_SIDES.get(method):
+            raise ValueError(f"relax_terms: {method!r} is not a profile_method with a hard side")
+        methods = {method, "fixed"} if self.kind == "flow" else {method}
+        return {f"fee_{side}": self._term(self.vars[side], side) for side in HARD_SIDES[method]
+                if methods & set(self.relaxed.get(side, ()))}
+
+    def relax_term(self, side: str, *, opposite: bool = False) -> "Expr | None":
+        """The left-side term of a row that holds a flow and its reserve on *side* of its profile; with *opposite* of the profile
+        ``f_other`` on the opposite arc.  None when no such profile has a fee there."""
+        if not {"upper_limit" if side == "above" else "lower_limit", "fixed"} & set(self.relaxed.get(side, ())):
+            return None
+        var = self.vars[side]
+        return self._term(_var_view(var, "__other_arc", {"source": "sink", "sink": "source", "f": "f_other"}) if opposite else var,
+                          side)
+
+    @staticmethod
+    def _term(var, side: str) -> "Expr":
+        return _priced_limits.deviation(var) * _SIGN[side]
 
 
 def flow_plan(b: _Build) -> _Plan:
@@ -196,11 +213,12 @@ def add_constraints(b: _Build) -> None:
     invested, divested = flow_in_service(b) if flow.rows else (None, None)
     # ─── EQ. ─── profile_flow_fee_below, profile_flow_fee_above, profile_flow_fee_below_soft, profile_flow_fee_above_soft ──
     # ─────────────────────────────────────────────────────────────────────────
-    # v_flow[p,s,k,d,t] − profile[f,d,t]·av[p,d,t]·invested[p,d] + profile[f,d,t]·av[p,d,t]·retired[p,d]
+    # net[p,s,k,d,t] − profile[f,d,t]·av[p,d,t]·invested[p,d] + profile[f,d,t]·av[p,d,t]·retired[p,d]
     #   + Σ_tier vq_profile_flow_below[p,s,k,f,tier,d,t]   (_fee_below rows)
     #   − Σ_tier vq_profile_flow_above[p,s,k,f,tier,d,t]   (_fee_above rows)
     #   = (profile_flow_fee_below, profile_flow_fee_above) / ≥ (profile_flow_fee_below_soft) /
     #   ≤ (profile_flow_fee_above_soft)   profile[f,d,t] · av[p,d,t] · existing_count[p,d]
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     #   ∀ (p,s,k,f) of process_profile_priced, (d,t) ∈ dt with the fee on that side in d:
     #     _fee_below: upper_limit, fee_below a ladder (or capped tier), no fee_above
     #     _fee_above: lower_limit, fee_above a ladder (or capped tier), no fee_below
@@ -215,7 +233,7 @@ def add_constraints(b: _Build) -> None:
     # (OBJ. profile_fee).  A coarse process's rows are averaged over its coarse steps (_coarse_flows.add_cstr).
     for family, sense, side, cells in flow.rows:
         cap_lhs, rhs = flow_limit_terms(b, cells.select(*ARC_KEYS).unique(), invested, divested)
-        lhs = {"flow": b.v_flow, **cap_lhs, f"fee_{side}": _priced_limits.deviation(flow.vars[side]) * _SIGN[side]}
+        lhs = {"flow": net_flow(b, cells), **cap_lhs, f"fee_{side}": _priced_limits.deviation(flow.vars[side]) * _SIGN[side]}
         _coarse_flows.add_cstr(b, family, over=cells, sense=sense, lhs_terms=lhs, rhs_terms={"limit": rhs})
     state = state_plan(b)
     # ─── EQ. ─── profile_state_fee_below, profile_state_fee_above, profile_state_fee_below_soft, profile_state_fee_above_soft ──
@@ -254,9 +272,10 @@ def objective_terms(b: _Build) -> "Expr | None":
     # + Σ vq_profile_state_{above,below}[n,f,tier,d,t] · state_unitsize[n] · fee_{above,below}[n,f,d,(t),tier]
     #     · w_op[d,t]
     # + Σ_{(p,s,k,f,d) determined below} fee_below[p,s,k,f,d,(t)] · unitsize[p] · w_op[d,t]
-    #     · ( profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) − v_flow[p,s,k,d,t] )
+    #     · ( profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) − net[p,s,k,d,t] )
     # + Σ_{(p,s,k,f,d) determined above} fee_above[p,s,k,f,d,(t)] · unitsize[p] · w_op[d,t]
-    #     · ( v_flow[p,s,k,d,t] − profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) )
+    #     · ( net[p,s,k,d,t] − profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) )
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     #   w_op = b.op_factor (step duration · timestep weight · branch weight)
     # The fee [CUR/MWh; on a state CUR/MWh per hour] of each tier of the deviation, weighted like an operating
     # cost.  The determined deviation (an upper_limit row's curtailment, a lower_limit row's excess, one unlimited
@@ -275,7 +294,7 @@ def objective_terms(b: _Build) -> "Expr | None":
             weight = Param(dims, fee.select(*dims, "value")) * d.p_unitsize * b.op_factor
             cap_lhs, rhs = flow_limit_terms(b, cells.select(*ARC_KEYS).unique(), invested, divested)
             sign = 1.0 if side == "above" else -1.0      # the deviation is sign·(x − PK)
-            for term in (b.v_flow, *cap_lhs.values()):
+            for term in (net_flow(b, cells), *cap_lhs.values()):
                 pieces.append(Sum(term * weight) * sign)
             constant = (rhs * weight).frame
             total = constant.sort([c for c in constant.columns if c != "value"])["value"].sum()

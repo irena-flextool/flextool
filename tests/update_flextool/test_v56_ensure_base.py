@@ -29,6 +29,10 @@ from flextool.update_flextool.initialize_database import initialize_database
 from tests.update_flextool._rerun import (commit_messages, copy_db, diff, kill_and_rerun, migrate, quiet, restamp_file,
                                           snapshot, url_of, version_of)
 
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
+
 TEMPLATES = package_data_path("schemas/pre_v26")
 FLOOR = "default_node_type_from_migration"
 V56_FLOOR = "former_defaults_from_v56_migration"
@@ -113,8 +117,11 @@ def test_base_and_the_floor_hold_the_v56_values(chain) -> None:
         ("unit__inputNode", ("u1", "n_in"), "ramp_method"): "none",
         ("unit__outputNode", ("u1", "n_out"), "ramp_method"): "none",
     }, set())
-    # v87 turns v56's ``is_enabled = no`` into inactive entity alternatives of the floor.
-    assert in_floor == ({("unit__node__profile", ("u1", "n_out", "p1"), "profile_method"): "none"},
+    # v87 turns v56's ``is_enabled = no`` into inactive entity alternatives of the floor.  v90 writes the former
+    # ``max_share`` (no reserve: 0) of the two provisions into the lowest alternative that every scenario has: the floor.
+    assert in_floor == ({("unit__node__profile", ("u1", "n_out", "p1"), "profile_method"): "none",
+                         ("reserve__upDown__unit__node", PROVISION_ACTIVE, "max_share"): 0.0,
+                         ("reserve__upDown__unit__node", PROVISION_INACTIVE, "max_share"): 0.0},
                         {("reserve__upDown__unit__node", PROVISION_ACTIVE),
                          ("reserve__upDown__unit__node", PROVISION_INACTIVE)})
 

@@ -16,6 +16,7 @@ from tkinter import ttk
 import pytest
 
 from flextool.assistant.context import ViewerState
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.result_viewer import ResultViewer
 
@@ -27,8 +28,6 @@ class _FakeViewer(tk.Frame):
 
     view_state = ResultViewer.view_state
     _VIEW_READ_ERRORS = ResultViewer._VIEW_READ_ERRORS
-    _COMP_CHECK_ON = ResultViewer._COMP_CHECK_ON
-    _COMP_CHECK_OFF = ResultViewer._COMP_CHECK_OFF
     _get_selected_scenarios = ResultViewer._get_selected_scenarios
     _get_comparison_scenarios = ResultViewer._get_comparison_scenarios
     _get_active_variant = ResultViewer._get_active_variant
@@ -45,7 +44,7 @@ class _FakeViewer(tk.Frame):
         self._plot_tree = ttk.Treeview(self)
         self._comp_tree = ttk.Treeview(self, columns=("check", "name"), show="headings")
         for name, on in (("base", True), ("high_wind", False), ("low_hydro", True)):
-            self._comp_tree.insert("", "end", values=(self._COMP_CHECK_ON if on else self._COMP_CHECK_OFF, name))
+            self._comp_tree.insert("", "end", values=(CHECK_ON if on else CHECK_OFF, name))
         self._tree_entry_map: dict[str, PlotEntry] = {}
         group = self._plot_tree.insert("", "end", iid="group_0", text="0")
         entry = PlotEntry(number="0.1", short_name="Loss of load", full_name="Loss of load (upward slack)",

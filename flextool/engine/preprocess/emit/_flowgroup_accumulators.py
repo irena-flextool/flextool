@@ -8,11 +8,10 @@ up; a later solve reads the total realized before it under ``K.HANDOFF_CUMULATIV
 
 The net flow F[g,d,t] is the one of ``_cumulative_invest._group_flow``, evaluated on the solution:
 
-    F = Σ v_flow·us                                  on an arc into a member node (flow_to_n)
-      − Σ (v_flow·us·slope + v_online·section·us)    on an eff arc out of a member node (section: min_load_efficiency)
-      − Σ v_flow·us                                  on a noEff arc out of a member node
-      − Σ v_flow_back·us                             at the sink of a one-variable two-way arc (twoway1var_arcs)
-      + Σ v_flow_back·us·σ                           at its source (σ = slope on an eff arc, else 1)
+    F = Σ net·us                                     on an arc into a member node (flow_to_n)
+      − Σ (net·us·slope + v_online·section·us)       on an eff arc out of a member node (section: min_load_efficiency)
+      − Σ net·us                                     on a noEff arc out of a member node
+    net = v_flow − v_flow_back                       (v_flow_back: the reverse flow of a one-variable connection)
 
 each at the (g, p, n) of ``group_process_node``.  The columns are ``flow`` = Σ_t F·sd·tw and ``hours`` =
 Σ_t sd·tw over the realized steps of each period (the period rows' measure), and ``weight`` =
@@ -30,7 +29,7 @@ from __future__ import annotations
 import polars as pl
 
 from flextool.engine.input._axis_enums import alias_to_axis, join_aligned, rename_to_axis, schema_dtype
-from flextool.engine.preprocess.emit._co2_accumulators import _with_represented
+from flextool.engine.preprocess.emit._co2_accumulators import with_represented
 
 #: The columns of the flow-group total (``_realized_timeline.TOTALS["flowgroup"]``, ``handoff/cumulative_flowgroup``).
 CARRIER_COLUMNS = ("group", "period", "flow", "hours", "weight")
@@ -63,11 +62,8 @@ def _with(frame: pl.DataFrame, factor: pl.DataFrame | None, on: list[str], col: 
     return join_aligned(frame, factor.select(*on, col), on=on, how="left").with_columns(pl.col(col).fill_null(1.0))
 
 
-def _var(flex_data, sol, name: str, realized_dt: pl.DataFrame) -> pl.DataFrame | None:
-    """The values of variable *name* on the fine realized steps (``var_values``), Float64; None when absent."""
-    from flextool.engine.output._coarse_flows import var_values
-
-    frame = var_values(sol, flex_data, name)
+def _realized(frame: "pl.DataFrame | None", realized_dt: pl.DataFrame) -> pl.DataFrame | None:
+    """The variable values *frame* on the fine realized steps, Float64; None without any."""
     if frame is None or frame.height == 0:
         return None
     return (join_aligned(frame, realized_dt, on=["d", "t"], how="semi")
@@ -76,14 +72,14 @@ def _var(flex_data, sol, name: str, realized_dt: pl.DataFrame) -> pl.DataFrame |
 
 def _realized_net_flow(flex_data, sol, members: pl.DataFrame, realized_dt: pl.DataFrame) -> list[pl.DataFrame]:
     """The terms of F (MW) at the realized steps, ``[g, d, t, value]`` frames, one row per arc term (not summed)."""
-    from flextool.engine.model.core._prepare import _two_way_one_var_arcs
+    from flextool.engine.output._coarse_flows import net_flow_values
 
     us = _param(flex_data, "p_unitsize", "us")
     slope = _param(flex_data, "p_slope", "slope")
     pss_eff = getattr(flex_data, "process_source_sink_eff", None)
     pss_noeff = getattr(flex_data, "process_source_sink_noEff", None)
     parts: list[pl.DataFrame] = []
-    flow = _var(flex_data, sol, "v_flow", realized_dt)
+    flow = _realized(net_flow_values(sol, flex_data), realized_dt)
     if flow is not None:
         flow = _with(flow, us, ["p"], "us")
         to_n = getattr(flex_data, "flow_to_n", None)
@@ -103,21 +99,6 @@ def _realized_net_flow(flex_data, sol, members: pl.DataFrame, realized_dt: pl.Da
                 noeff = join_aligned(out_arcs, pss_noeff.select(_ARC), on=_ARC, how="semi")
                 parts.append(join_aligned(flow, noeff, on=_ARC, how="inner")
                              .select("g", "d", "t", value=-(pl.col("value") * pl.col("us"))))
-    back = _var(flex_data, sol, "v_flow_back", realized_dt)
-    two_way = _two_way_one_var_arcs(flex_data)
-    if back is not None and two_way is not None and two_way.height > 0:
-        back = _with(join_aligned(back, two_way.select(_ARC), on=_ARC, how="semi"), us, ["p"], "us")
-        at_sink = join_aligned(back, members, left_on=["p", "sink"], right_on=["p", "n"], how="inner")
-        parts.append(at_sink.select("g", "d", "t", value=-(pl.col("value") * pl.col("us"))))
-        at_source = join_aligned(back, members, left_on=["p", "source"], right_on=["p", "n"], how="inner")
-        if pss_eff is not None and pss_eff.height > 0:
-            sloped = join_aligned(at_source, pss_eff.select(_ARC), on=_ARC, how="semi")
-            plain = join_aligned(at_source, pss_eff.select(_ARC), on=_ARC, how="anti")
-            parts.append(_with(sloped, slope, ["p", "d", "t"], "slope")
-                         .select("g", "d", "t", value=pl.col("value") * pl.col("us") * pl.col("slope")))
-        else:
-            plain = at_source
-        parts.append(plain.select("g", "d", "t", value=pl.col("value") * pl.col("us")))
     return [p for p in parts if p.height > 0]
 
 
@@ -125,6 +106,8 @@ def _section_terms(flex_data, sol, eff_arcs: pl.DataFrame, realized_dt: pl.DataF
                    us: pl.DataFrame | None) -> list[pl.DataFrame]:
     """``− v_online·section·us`` of the min_load_efficiency units on the member eff arcs (``eff_arcs`` with g): one
     term per arc, as ``_eff_fuel_input``'s section terms are restricted to each arc."""
+    from flextool.engine.output._coarse_flows import var_values
+
     pmle = getattr(flex_data, "process_min_load_eff", None)
     section = _param(flex_data, "p_section", "section")
     if pmle is None or pmle.height == 0 or section is None:
@@ -134,7 +117,7 @@ def _section_terms(flex_data, sol, eff_arcs: pl.DataFrame, realized_dt: pl.DataF
         return []
     out = []
     for name in ("v_online_linear", "v_online_integer"):
-        online = _var(flex_data, sol, name, realized_dt)
+        online = _realized(var_values(sol, flex_data, name), realized_dt)
         if online is None:
             continue
         online = join_aligned(online.select("p", "d", "t", "value"), arcs, on="p", how="inner")
@@ -173,7 +156,7 @@ def flowgroup_realized_increment(flex_data, sol) -> pl.DataFrame | None:
         this = this.with_columns(flow=pl.lit(None, dtype=pl.Float64))
     this = this.select(alias_to_axis("g", "group"), alias_to_axis("d", "period"),
                        value=pl.col("flow").fill_null(0.0), hours="hours")
-    weight = _with_represented(this.select("group", "period", value=pl.lit(1.0)), flex_data)["represented"]
+    weight = with_represented(this.select("group", "period", value=pl.lit(1.0)), flex_data)["represented"]
     if weight.is_null().any():
         raise ValueError("cumulative_flowgroup: a realized period of the solve has no period_share; the realized "
                          "flow-group history cannot be weighted for max/min_cumulative_flow.")

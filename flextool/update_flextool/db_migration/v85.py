@@ -20,6 +20,7 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _remove_items_bounded,
     _same,
+    _scaled,
     _times,
     _values,
     _count_of,
@@ -30,7 +31,7 @@ from flextool.update_flextool.db_migration.common import (
     winning_alternative,
     winning_value,
 )
-from flextool.update_flextool.list_default_restore import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
+from flextool.update_flextool.value_list_history import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker
 
 #: The node parameters replaced by the storage's unit size and count.
@@ -369,67 +370,116 @@ def _v85_definitions(db) -> None:
 def _capacity_form(e) -> tuple[float, object]:
     """``(unit size, count)`` of an ``existing`` read as a capacity: the unit size is its largest value (the
     fallback when that is 0), the count each value's share of it."""
-    u = max(_values(e))
-    if u == 0.0:
-        u = V85_UNITSIZE_FALLBACK
-    if isinstance(e, Map):
-        return u, Map(list(e.indexes), [_count_of(float(x), u) for x in e.values], index_name=e.index_name)
-    return u, _count_of(float(e), u)
+    u = max(_values(e)) or V85_UNITSIZE_FALLBACK
+    return u, _scaled(e, lambda x: _count_of(x, u))
+
+
+def _cancels(value) -> bool:
+    """Whether a parsed value only cancels the one of a lower alternative: null, or a Map without entries."""
+    return value is None or (isinstance(value, Map) and not len(value.indexes))
+
+
+def given_unit_sizes(rows: dict) -> dict:
+    """``{alternative: virtual_unitsize}`` of the parsed *rows*, ``None`` where the row gives no unit size (null, 0 or
+    less): the engine ignored such a value, but the row still hid the one of a lower alternative."""
+    return {alt: v if isinstance(v, (int, float)) and v > 0 else None for alt, v in rows.items()}
+
+
+def given_existing(rows: dict) -> dict:
+    """The parsed ``existing`` *rows* ``{alternative: value}`` with the null entries of a period map as FlexTool 4.7 read
+    them: 0.  A map of null entries only is the constant 0: 4.7 read 0 in the periods it leaves out too, which a map
+    must name since 4.8.0."""
+    out = {}
+    for alt, value in rows.items():
+        if isinstance(value, Map) and any(x is None for x in value.values):
+            value = 0.0 if all(x is None for x in value.values) else Map(
+                list(value.indexes), [0.0 if x is None else x for x in value.values], index_name=value.index_name)
+        out[alt] = value
+    return out
 
 
 def _old_size(scenario, vu: dict, ex: dict):
-    """``(unit size, existing capacity or None)`` of a storage node before v85 in a scenario (its alternatives)."""
-    v_alt, e_alt = winning_alternative(scenario, vu), winning_alternative(scenario, ex)
-    if v_alt is not None:
-        unit = vu[v_alt]
-        return unit, (_times(ex[e_alt], unit) if e_alt is not None else None)
-    if e_alt is not None:
-        u = max(_values(ex[e_alt]))
-        return (u if u != 0.0 else V85_UNITSIZE_FALLBACK), ex[e_alt]
-    return V85_UNITSIZE_FALLBACK, None
+    """``(unit size, existing capacity or None)`` of a storage node before v85 in a scenario (its alternatives); *vu*
+    as :func:`given_unit_sizes`, *ex* as :func:`given_existing`."""
+    unit, existing = winning_value(scenario, vu), winning_value(scenario, ex)
+    if unit is not None:
+        return unit, _times(existing, unit)
+    return _capacity_form(existing)[0], existing
 
 
 def _new_size(scenario, u: dict, n: dict):
-    u_alt, n_alt = winning_alternative(scenario, u), winning_alternative(scenario, n)
-    unit = u[u_alt] if u_alt is not None else None
-    if n_alt is None:
-        return unit, None
-    count = n[n_alt]
+    unit, count = winning_value(scenario, u), winning_value(scenario, n)
     return unit, (_times(count, unit) if unit is not None else count)
+
+
+def _hiding_alternative(scenario, vu: dict) -> str | None:
+    """The alternative whose ``virtual_unitsize`` row gives none (:func:`given_unit_sizes`) and hides the unit size of a
+    lower alternative in *scenario*; ``None`` without one."""
+    alt = winning_alternative(scenario, vu)
+    if alt is None or vu[alt] is not None:
+        return None
+    return alt if any(vu.get(a) is not None for a in scenario[:scenario.index(alt)]) else None
+
+
+def _hidden_unit_size(alt: str, vu: dict, ex: dict, scenarios) -> tuple | None:
+    """The unit size and count to write in *alt* where it is a :func:`_hiding_alternative`: the capacity form of the
+    ``existing`` read there.  ``None`` when it hides nothing, or when the scenarios whose ``virtual_unitsize`` row is
+    this one need different values (they are reported)."""
+    wanted, hides = [], False
+    for s in scenarios:
+        if winning_alternative(s, vu) != alt:
+            continue
+        e_alt = winning_alternative(s, ex)
+        if e_alt is not None and s.index(e_alt) > s.index(alt):
+            continue  # the capacity form in the higher alternative wins
+        hides = hides or _hiding_alternative(s, vu) is not None
+        wanted.append(_capacity_form(ex.get(e_alt)))
+    if hides and all(_same(u, wanted[0][0]) and _same(n, wanted[0][1]) for u, n in wanted):
+        return wanted[0]
+    return None
 
 
 def v85_sizes(vu: dict, ex: dict, storage_alts: list[str], scenarios: dict[str, list[str]]):
     """The unit sizes and counts of one storage node, per alternative.
 
-    *vu* and *ex*: ``{alternative: parsed value}`` of its ``virtual_unitsize`` (only those above 0: a smaller one is
-    ignored, as by the engine) and ``existing``.  *storage_alts*: the alternatives where its ``node_type`` is
-    storage.  *scenarios*: ``{scenario: [alternative, ...]}`` (lowest rank first) in which it is a storage.
+    *vu* and *ex*: ``{alternative: value}`` of its ``virtual_unitsize`` (:func:`given_unit_sizes`) and ``existing``
+    (:func:`given_existing`; a null or an empty Map cancels a lower alternative's value and stays as it is).
+    *storage_alts*: the alternatives where its ``node_type`` is storage.  *scenarios*: ``{scenario: [alternative,
+    ...]}`` (lowest rank first) in which it is a storage.
 
     Returns ``(u, n, changed)``: ``{alternative: unit_size_energy}``, ``{alternative: number_of_existing_storages}``
     and ``[(scenario, (old unit size, old capacity), (new unit size, new capacity))]`` for each scenario whose LP
     changes.  The rules: a ``virtual_unitsize`` is the unit size; an ``existing`` is a count where a
     ``virtual_unitsize`` resolves with it in every scenario it wins, else a capacity (unit size its largest value,
     count its share of it); a ``virtual_unitsize`` above a capacity-form ``existing`` also writes that ``existing``
-    as its count; where nothing gives a unit size, 1000 goes to the alternative that makes the node a storage."""
-    u: dict = dict(vu)
+    as its count; a ``virtual_unitsize`` without a unit size (null, 0) above one with it gets the capacity form of the
+    ``existing`` read there; where nothing gives a unit size, 1000 goes to the alternative that makes the node a storage."""
+    u: dict = {alt: v for alt, v in vu.items() if v is not None}
     n: dict = {}
     for alt, e in ex.items():
-        forms = {winning_alternative(s, vu) is not None
-                 for s in scenarios.values() if winning_alternative(s, ex) == alt}
-        if alt in vu or forms == {True}:
+        # A higher row that hides the unit size gets this capacity itself (below): its scenarios do not count here.
+        forms = {winning_value(s, vu) is not None for s in scenarios.values() if winning_alternative(s, ex) == alt
+                 and _hiding_alternative(s, vu) not in s[s.index(alt) + 1:]}
+        if vu.get(alt) is not None or forms == {True}:
             n[alt] = e
         else:
             u_cap, n[alt] = _capacity_form(e)
-            u[alt] = u_cap
-    for alt in vu:
-        if alt in ex:
+            # A cancelled existing hides no unit size of a lower alternative.
+            if not _cancels(e) or all(winning_value(s[:s.index(alt) + 1], vu) is None
+                                      for s in scenarios.values() if alt in s):
+                u[alt] = u_cap
+    for alt, v in vu.items():
+        if v is None and alt not in ex and (size := _hidden_unit_size(alt, vu, ex, scenarios.values())) is not None:
+            u[alt], n[alt] = size
+    for alt, v in vu.items():
+        if v is None or alt in ex:
             continue
         below = set()
         for s in scenarios.values():
             if alt not in s or winning_alternative(s, vu) != alt:
                 continue
             e_win = winning_alternative(s, ex)
-            if e_win is not None and s.index(e_win) < s.index(alt) and not _same(n[e_win], ex[e_win]):
+            if e_win is not None and s.index(e_win) < s.index(alt) and not _same(winning_value(s, n), ex[e_win]):
                 below.add(e_win)
         if len(below) == 1:
             n[alt] = ex[below.pop()]
@@ -489,11 +539,27 @@ def _add_value(db, cls: str, byname: tuple, name: str, alternative: str, parsed=
                            alternative_name=alternative, value=val, type=typ)
 
 
+def _changed_places(changed) -> list[tuple[str, tuple, tuple]]:
+    """``[(place, old, new)]`` of the *changed* of :func:`v85_sizes` for the note: a scenario, or the scenarios to which an
+    alternative in no scenario could be added (keys ``(scenario, alternative)``), those that change without it left
+    out and those with the same change on one line."""
+    out = [(f"in {scenarios_text([key])}", old, new) for key, old, new in changed if not isinstance(key, tuple)]
+    real = {key for key, _old, _new in changed if not isinstance(key, tuple)}
+    added: dict[tuple, tuple] = {}
+    for key, old, new in changed:
+        if isinstance(key, tuple) and key[0] not in real:
+            _old, _new, names = added.setdefault((key[1], *map(_fmt, (*old, *new))), (old, new, []))
+            names.append(key[0])
+    return out + [(f"if alternative {alt} (in no scenario now) is added to {scenarios_text(names)}", old, new)
+                  for (alt, *_texts), (old, new, names) in added.items()]
+
+
 def _v85_storages(db, *, rerun: bool) -> None:
-    """Part 2 of v85: the storages, their values and profiles (see the module docstring).  Without the node
-    definition ``storage_binding_method`` nothing is done: on a *rerun* (the ``storage`` class was there before the
-    step) that is recorded as already applied; a database that never had the definition (a minimal one) has no
-    storage data to move.  No commit."""
+    """Part 2 of v85: the storages, their values and profiles (see the module docstring).  An alternative with a size
+    that no scenario of the storage has is planned as the highest one of each scenario it could be added to.  Without
+    the node definition ``storage_binding_method`` nothing is done: on a *rerun* (the ``storage`` class was there
+    before the step) that is recorded as already applied; a database that never had the definition (a minimal one) has
+    no storage data to move.  No commit."""
     if _pdef_or_none(db, "node", "storage_binding_method") is None:
         if rerun:
             _already_applied(85, "node storage parameters already moved to storage")
@@ -532,25 +598,29 @@ def _v85_storages(db, *, rerun: bool) -> None:
         for old, new in V85_MOVED.items():
             for alt, pv in sorted(moved[old].get(node, {}).items()):
                 _add_value(db, "storage", byname, new, alt, pv=pv)
-        vu = {a: pv["parsed_value"] for a, pv in vu_rows.get(node, {}).items()
-              if isinstance(pv["parsed_value"], (int, float)) and pv["parsed_value"] > 0}
-        ex = {a: pv["parsed_value"] for a, pv in ex_rows.get(node, {}).items() if pv["parsed_value"] is not None}
-        here = {s: alts for s, alts in scenarios.items()
-                if winning_value(alts, node_rows.get(byname, {}), node_default)
-                and (types[node][w]["parsed_value"] if (w := winning_alternative(alts, types[node]))
-                     else default_type) == "storage"}
+        vu = given_unit_sizes({a: pv["parsed_value"] for a, pv in vu_rows.get(node, {}).items()})
+        ex = given_existing({a: pv["parsed_value"] for a, pv in ex_rows.get(node, {}).items()})
+        node_type = {a: pv["parsed_value"] for a, pv in types[node].items()}
+
+        def is_storage(alts) -> bool:
+            return (winning_value(alts, node_rows.get(byname, {}), node_default)
+                    and winning_value(alts, node_type, default_type) == "storage")
+
+        here = {s: alts for s, alts in scenarios.items() if is_storage(alts)}
+        added = {(s, a): [*alts, a] for a in {**vu, **ex} if not any(a in alts for alts in here.values())
+                 for s, alts in scenarios.items() if a not in alts and is_storage([*alts, a])}
         off = sorted(name for name, alts in scenarios.items()
                      if (name in here) != winning_value(alts, activity, False))
         if off:
             notes.append(f"  storage {node} in {scenarios_text(off)}: active where it was not, or the reverse "
                          "(node_type and the node's own activity sit in alternatives no single list reproduces)")
-        u, n, changed = v85_sizes(vu, ex, storage_alts[node], here)
+        u, n, changed = v85_sizes(vu, ex, storage_alts[node], {**here, **added})
         for alt, value in sorted(u.items()):
             _add_value(db, "storage", byname, "unit_size_energy", alt, float(value))
         for alt, value in sorted(n.items()):
             _add_value(db, "storage", byname, "number_of_existing_storages", alt, value)
-        for scen, old, new in changed:
-            notes.append(f"  storage {node} in {scenarios_text([scen])}: unit size {_fmt(old[0])} -> {_fmt(new[0])}, "
+        for where, old, new in _changed_places(changed):
+            notes.append(f"  storage {node} {where}: unit size {_fmt(old[0])} -> {_fmt(new[0])}, "
                          f"existing capacity {_fmt(old[1])} -> {_fmt(new[1])}")
     if storage_alts:
         print("v85: storage nodes became storages of the same name (storage_method node_is_the_storage, linked to "

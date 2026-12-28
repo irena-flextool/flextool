@@ -25,6 +25,9 @@ from flextool.update_flextool.frozen import read_db_version_ro
 
 from tests.update_flextool._rerun import already_applied_records
 
+#: The nightly tier.  On a pull request test_scenario_ranked_steps has the v70 rules, on a small database.
+pytestmark = pytest.mark.nightly_heavy
+
 #: Units in the large database.  Each one deletes one input value and, on even units, one output leftover: 1650
 #: scattered values of one table, the input ones alone above the 1000 runs one SQLite DELETE accepts.
 LARGE = 1100
@@ -128,7 +131,7 @@ def test_large_database_values_are_those_of_the_v70_rules(large) -> None:
     for i in range(LARGE):
         u = f"u{i}"
         expected[("unit__inputNode", (u, "fuel"), "input_share_max")] = 0.9
-        expected[("unit__outputNode", (u, "elec"), "capacity_max_coeff")] = _output_max(i)
+        expected[("unit__outputNode", (u, "elec"), "max_share_of_capacity")] = _output_max(i)
         if i % 2:
-            expected[("unit__outputNode", (u, "elec"), "capacity_min_coeff")] = 1.0
+            expected[("unit__outputNode", (u, "elec"), "min_share_of_min_load")] = 1.0
     assert large["after"] == expected

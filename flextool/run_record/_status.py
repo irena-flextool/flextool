@@ -30,6 +30,7 @@ import sys
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
@@ -1005,8 +1006,73 @@ def describe_unusable(status: Mapping[str, Any] | None, state: str | None = None
     if state == "abandoned":
         return "latest run was abandoned: it stopped without finishing its record"
     if state == "unknown":
+        process = status.get("process") or {}
+        if (process.get("host"), process.get("platform")) == _host_key():
+            # Its process is not running on this computer: it ended (a moment ago) without finishing its record.
+            return "latest run ended without finishing its record"
         return "latest run did not finish its record and may still be running elsewhere"
     return reason
+
+
+@dataclass(frozen=True)
+class InputChange:
+    """The times behind :func:`input_change`: when the run started, the input file's time as the run read it and
+    the file's time now (local, aware)."""
+
+    run_started: datetime | None
+    recorded: datetime
+    current: datetime
+
+    @property
+    def changed(self) -> bool:
+        """Whether the file was saved after the run read it (to the second: the record keeps whole seconds)."""
+        return int(self.current.timestamp()) > int(self.recorded.timestamp())
+
+
+def input_change(status: Mapping[str, Any] | None, source_file: Path | None,
+                 db_file: Path | None = None) -> InputChange | None:
+    """The input file of the run whose record is *status*, then and now; ``None`` when that cannot be told.
+
+    *source_file* is the input source as the project lists it (the SQLite file, or the spreadsheet); *db_file* the
+    database the run read when that is another file (a spreadsheet's conversion; default *source_file*).  A run of
+    a spreadsheet recorded its time (``input.source_file_mtime``), a run of a database the database's
+    (``input.db_mtime``).  FlexTool cannot tell which scenarios a change of the file affects.
+    """
+    recorded_input = status.get("input") if isinstance(status, Mapping) else None
+    if not isinstance(recorded_input, Mapping) or source_file is None:
+        return None
+    if recorded_input.get("source_file"):
+        then, path = recorded_input.get("source_file_mtime"), source_file
+    else:
+        then, path = recorded_input.get("db_mtime"), db_file or source_file
+    stamp = parse_iso(then)
+    if stamp is None:
+        return None
+    try:
+        now = path.stat().st_mtime
+    except OSError:
+        return None
+    return InputChange(parse_iso(status.get("started_at")), stamp,
+                       datetime.fromtimestamp(now).astimezone())
+
+
+def model_warnings(status: Mapping[str, Any] | None) -> list[str]:
+    """``"W-0303 <its first line>"`` for each warning of the record *status* whose code changes what the model did
+    (``WarningSpec.changes_model``), in the order the run gave them; informational warnings and notes are left
+    out."""
+    from flextool.run_warnings.registry import WARNINGS
+
+    found: list[str] = []
+    entries = status.get("warnings") if isinstance(status, Mapping) else None
+    for entry in entries if isinstance(entries, list) else ():
+        code = entry.get("code") if isinstance(entry, Mapping) else None
+        spec = WARNINGS.get(code) if isinstance(code, str) else None
+        if spec is None or not spec.changes_model:
+            continue
+        text = str(entry.get("message") or spec.message)
+        text = text.removeprefix("Warning: ").removesuffix(f" [{code}]")
+        found.append(f"{code} {text}")
+    return found
 
 def _process_alive(process: Mapping[str, Any], *, fresh: bool = False) -> bool:
     """Whether the recording *process* runs: its pid alive (not a zombie), started at the recorded time and with
@@ -1035,9 +1101,12 @@ def _process_alive(process: Mapping[str, Any], *, fresh: bool = False) -> bool:
 
 __all__ = [
     "NULL_RECORDER",
+    "InputChange",
     "RunRecorder",
     "active",
     "effective_state",
+    "input_change",
+    "model_warnings",
     "options_resolved_record",
     "set_active",
     "threads_record",

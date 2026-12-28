@@ -1,8 +1,8 @@
 """Two solves that realize the same hours of a period with differently aggregated steps count those hours once.
 
 The model of ``tests/model/test_co2_cap_fees._spec``: 1 h steps t01-t04 in one period p1 of 4 h, 1 year, demand 1 MW,
-``coal_u`` burns coal (10 CUR/MWh, 1 t/MWh), ``clean`` costs 40 CUR/MWh.  ``co2g`` has ``co2_max_period`` 2190 t/a
-(1 t over the 4 h) with ``fee_above_co2_max_period`` 20: coal with the fee (30) is cheaper than clean (40), so coal
+``coal_u`` burns coal (10 CUR/MWh, 1 t/MWh), ``clean`` costs 40 CUR/MWh.  ``co2g`` has ``co2_max_annual`` 2190 t/a
+(1 t over the 4 h) with ``fee_above_co2_max_annual`` 20: coal with the fee (30) is cheaper than clean (40), so coal
 runs in every hour and every tonne above the allowance pays 20.
 
 The chain ``s1`` → ``s2``: ``s1`` realizes all of p1 in hourly steps; ``s2`` realizes t03-t04 as one 2 h step
@@ -32,18 +32,14 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
-from tests.model.test_co2_cap_fees import FACTOR, _annual_line, _coal, _costs, _report, _spec, scalar
+from tests.model.test_co2_cap_fees import FACTOR, _annual_line, _coal, _costs, _report, _spec
 
-pack, pmap, array = scm.pack, scm.pmap, scm.array
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
 
-CAPS = [("co2_max_period", scalar(2190.0)), ("fee_above_co2_max_period", scalar(20.0))]
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+CAPS = [("co2_max_annual", b64(2190.0)), ("fee_above_co2_max_annual", b64(20.0))]
 
 
 def _chain(spec: dict, *, s1_rolling: bool = False, s2_start: str = "t03", s2_hours: float = 2.0,
@@ -53,20 +49,20 @@ def _chain(spec: dict, *, s1_rolling: bool = False, s2_start: str = "t03", s2_ho
     spec["entities"] = [e for e in spec["entities"] if e[0] != "solve"] + [
         ["solve", "s1", None], ["solve", "s2", None], ["timeset", "ts_b", None]]
     values = [v for v in spec["parameter_values"] if v[0] != "solve" and not (v[0] == "model" and v[2] == "solves")]
-    values += [["timeset", "ts_b", "timeline", pack("tl", "str"), "init"],
-               ["timeset", "ts_b", "timeset_duration", pack(pmap([(s2_start, s2_hours)], index_name="time"), "map"),
+    values += [["timeset", "ts_b", "timeline", b64("tl", "str"), "init"],
+               ["timeset", "ts_b", "timeset_duration", b64(pmap([(s2_start, s2_hours)], index_name="time"), "map"),
                 "init"]]
     for solve, timeset in (("s1", "ts"), ("s2", "ts_b")):
         rolling = solve == "s1" and s1_rolling
         values += [["solve", solve, par, val, "init"] for par, val in (
-            ("solve_mode", pack("rolling_window" if rolling else "single_solve", "str")),
-            ("period_timeset", pack(pmap([("p1", timeset)], index_name="period"), "map")),
-            ("realized_periods", array(["p1"])),
-            ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")),
-            *((("rolling_solve_jump", scalar(1.0)), ("rolling_solve_horizon", scalar(2.0))) if rolling else ()),
-            *((("new_stepduration", scalar(s2_hours)),) if solve == "s2" else ()),
-            *((("new_stepduration", scalar(s1_step)),) if solve == "s1" and s1_step is not None else ()))]
-    values.append(["model", "flextool", "solves", array(["s1", "s2"]), "init"])
+            ("solve_mode", b64("rolling_window" if rolling else "single_solve", "str")),
+            ("period_timeset", b64(pmap([("p1", timeset)], index_name="period"), "map")),
+            ("realized_periods", b64(["p1"])),
+            ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")),
+            *((("rolling_solve_jump", b64(1.0)), ("rolling_solve_horizon", b64(2.0))) if rolling else ()),
+            *((("new_stepduration", b64(s2_hours)),) if solve == "s2" else ()),
+            *((("new_stepduration", b64(s1_step)),) if solve == "s1" and s1_step is not None else ()))]
+    values.append(["model", "flextool", "solves", b64(["s1", "s2"]), "init"])
     spec["parameter_values"] = values
     return spec
 
@@ -89,7 +85,7 @@ def test_later_coarse_step_takes_the_hours_it_covers(tmp_path, monkeypatch):
     assert _coal(s2) == pytest.approx([1.0], abs=1e-9)   # one 2 h step at 1 MW
     carried = totals["s1"][K.HANDOFF_CUMULATIVE_CO2].select("period", "value", "represented").rows()
     assert carried == [("p1", pytest.approx(2.0, abs=1e-9), pytest.approx(2.0 * FACTOR, rel=1e-9))]
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 period cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap")
     assert settled["deviation"].to_list() == pytest.approx([3.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([60.0], abs=1e-7)
     out = tmp_path / "out"
@@ -128,11 +124,11 @@ def test_nested_lower_coarse_solve_takes_the_upper_hours(tmp_path, monkeypatch):
     spec = _chain(_spec(caps=CAPS), s2_start="t01", s2_hours=4.0)
     values = [v for v in spec["parameter_values"] if not (v[0] == "solve" and v[1] == "s2" and v[2] in (
         "new_stepduration", "period_timeset"))]
-    values += [["solve", "s2", "new_stepduration", scalar(2.0), "init"],
-               ["solve", "s2", "period_timeset", pack(pmap([("p1", "ts_b")], index_name="period"), "map"), "init"],
-               ["solve", "s1", "contains_solves", array(["s2"]), "init"]]
+    values += [["solve", "s2", "new_stepduration", b64(2.0), "init"],
+               ["solve", "s2", "period_timeset", b64(pmap([("p1", "ts_b")], index_name="period"), "map"), "init"],
+               ["solve", "s1", "contains_solves", b64(["s2"]), "init"]]
     values = [v for v in values if not (v[0] == "model" and v[2] == "solves")]
-    values.append(["model", "flextool", "solves", array(["s1"]), "init"])
+    values.append(["model", "flextool", "solves", b64(["s1"]), "init"])
     spec["parameter_values"] = values
     totals = record_totals(monkeypatch)
     steps = scm.run_spec(spec, tmp_path)[1]

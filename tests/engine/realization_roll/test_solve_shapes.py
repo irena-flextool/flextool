@@ -10,16 +10,12 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine.realization_roll import test_split_roll_lp as srl
 
-pack, pmap, nested = scm.pack, scm.pmap, scm.nested
+pmap, nested = scm.pmap, scm.nested
 pytestmark = pytest.mark.solver
-
-
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _fan(rows) -> list:
@@ -27,7 +23,7 @@ def _fan(rows) -> list:
     periods: dict = {}
     for p, b, times, yes in rows:
         periods.setdefault(p, []).append((b, nested([(at, nested([(yes, w)])) for at, w in times.items()])))
-    return pack(pmap([(p, nested(branches)) for p, branches in periods.items()]), "map")
+    return b64(pmap([(p, nested(branches)) for p, branches in periods.items()]), "map")
 
 
 def _spec(periods: dict[str, tuple[str, ...]], *, mode: str, method: str, realized: list[str], fan: list,
@@ -53,31 +49,31 @@ def _spec(periods: dict[str, tuple[str, ...]], *, mode: str, method: str, realiz
                         *s_entities]
     spec["entity_alternatives"] = [[c, [n], "init", True] for c, n in (
         ("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak"), ("unit", "wind"))]
-    solve = [("solve_mode", pack(mode, "str")),
-             ("period_timeset", pack(pmap([(p, f"ts_{p}") for p in periods], index_name="period"), "map")),
-             ("realized_periods", scm.array(realized)),
-             ("years_represented", pack(pmap([(p, 1.0) for p in periods], index_name="period"), "map")),
-             ("dispatch_realization_method", pack(method, "str")),
+    solve = [("solve_mode", b64(mode, "str")),
+             ("period_timeset", b64(pmap([(p, f"ts_{p}") for p in periods], index_name="period"), "map")),
+             ("realized_periods", b64(realized)),
+             ("years_represented", b64(pmap([(p, 1.0) for p in periods], index_name="period"), "map")),
+             ("dispatch_realization_method", b64(method, "str")),
              ("stochastic_branches", fan)]
     if jump is not None:
-        solve += [("rolling_solve_jump", pack(float(jump), "float")),
-                  ("rolling_solve_horizon", pack(float(horizon), "float"))]
+        solve += [("rolling_solve_jump", b64(float(jump), "float")),
+                  ("rolling_solve_horizon", b64(float(horizon), "float"))]
     spec["parameter_values"] = [
-        ["model", "flextool", "solves", scm.array(list(solves)), "init"],
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in steps], index_name="time"), "map"),
+        ["model", "flextool", "solves", b64(list(solves)), "init"],
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in steps], index_name="time"), "map"),
          "init"],
         *(row for p, ts in periods.items() for row in (
-            ["timeset", f"ts_{p}", "timeline", pack("tl", "str"), "init"],
-            ["timeset", f"ts_{p}", "timeset_duration", pack(pmap([(ts[0], float(len(ts)))], index_name="time"),
+            ["timeset", f"ts_{p}", "timeline", b64("tl", "str"), "init"],
+            ["timeset", f"ts_{p}", "timeset_duration", b64(pmap([(ts[0], float(len(ts)))], index_name="time"),
                                                             "map"), "init"])),
-        ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
+        ["group", "sg", "include_stochastics", b64("yes", "str"), "init"],
         *(["solve", "st", name, value, "init"] for name, value in solve),
-        *srl._node("elec", "balance", pack(-1.0, "float")), *s_values,
-        ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-        ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+        *srl._node("elec", "balance", b64(-1.0, "float")), *s_values,
+        ["storage", "elec", "storage_start_end_method", b64("fix_start", "str"), "init"],
+        ["storage", "elec", "storage_state_start", b64(0.0, "float"), "init"],
         *srl._unit("gas", "elec", 2.0, gas), *srl._unit("peak", "elec", 10.0, 30.0),
         *srl._unit("wind", "elec", 1.0, 0.0),
-        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
         ["profile", "wp", "profile", srl._series(wind), "init"]]
     return spec
 
@@ -141,11 +137,11 @@ def test_author_declared_realization_keeps_two_solves(tmp_path, monkeypatch):
     spec["entities"].append(["solve", "real", None])
     spec["parameter_values"] += [
         ["solve", "real", name, value, "init"] for name, value in (
-            ("solve_mode", pack("rolling_window", "str")),
-            ("period_timeset", pack(pmap([("p1", "ts_p1")], index_name="period"), "map")),
-            ("realized_periods", scm.array(["p1"])),
-            ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")),
-            ("rolling_solve_jump", pack(1.0, "float")), ("rolling_solve_horizon", pack(2.0, "float")))]
+            ("solve_mode", b64("rolling_window", "str")),
+            ("period_timeset", b64(pmap([("p1", "ts_p1")], index_name="period"), "map")),
+            ("realized_periods", b64(["p1"])),
+            ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")),
+            ("rolling_solve_jump", b64(1.0, "float")), ("rolling_solve_horizon", b64(2.0, "float")))]
     live = _native_run_model._roll_tail_plans
     plans: list = []
 

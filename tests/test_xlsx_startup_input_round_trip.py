@@ -10,16 +10,12 @@ as an ordinary entity (only the engine hides a ``startup_only`` arc).
 from __future__ import annotations
 
 import pytest
-from spinedb_api import Map, from_database, to_database
+from spinedb_api import Map
 
-from flextool._resources import package_data_path
-from flextool.export_to_tabular.export_to_excel import export_to_excel
-from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
-from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
-from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import new_db, plain, round_trip, stored_values
+
 
 ENTITIES = [("unit", ("cp",)), ("node", ("coal_n",)), ("node", ("oil_n",)), ("node", ("elec",)),
             ("unit__inputNode", ("cp", "coal_n")), ("unit__inputNode", ("cp", "oil_n")),
@@ -35,45 +31,20 @@ VALUES = [
 
 @pytest.fixture(scope="module")
 def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, set]:
-    out = tmp_path_factory.mktemp("startup_rt")
-    src = out / "src.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
-    src_url = f"sqlite:///{src}"
-    with open_database_mapping(src_url) as db:
-        for cls, byname in ENTITIES:
-            db.add_entity(entity_class_name=cls, entity_byname=byname)
-        for cls, byname, name, value in VALUES:
-            v, t = to_database(value)
-            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
-                                   alternative_name="base", value=v, type=t)
-        db.commit_session("start-up input")
-
-    xlsx = out / "rt.xlsx"
-    export_to_excel(src_url, str(xlsx), include_advanced=True)
-    rt = out / "rt.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
-    rt_url = f"sqlite:///{rt}"
-    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
-    write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
-    with open_database_mapping(rt_url) as db:
-        values = {(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"]):
-                  from_database(p["value"], p["type"]) for p in db.get_parameter_value_items()}
+    folder = tmp_path_factory.mktemp("startup_rt")
+    url = round_trip(new_db(folder / "src.sqlite", entities=ENTITIES,
+                            parameter_values=[(*row, "base") for row in VALUES]), folder)
+    with open_database_mapping(url) as db:
         entities = {(e["entity_class_name"], tuple(e["entity_byname"])) for e in db.get_items("entity")}
-    return values, entities
-
-
-def _flatten(value) -> object:
-    if isinstance(value, Map):
-        return tuple((str(i), _flatten(v)) for i, v in zip(value.indexes, value.values))
-    return value
+    return stored_values(url), entities
 
 
 @pytest.mark.parametrize("cls,byname,name,value", VALUES, ids=[f"{v[2]}.{v[1][1]}" for v in VALUES])
 def test_start_up_values_survive_the_workbook(round_tripped, cls, byname, name, value) -> None:
     values, _ = round_tripped
-    key = (cls, byname, name)
+    key = (cls, byname, name, "base")
     assert key in values, f"{name} of {byname} was lost on the workbook round-trip"
-    assert _flatten(values[key]) == _flatten(value)
+    assert plain(values[key]) == plain(value)
 
 
 def test_start_up_arcs_survive_the_workbook(round_tripped) -> None:

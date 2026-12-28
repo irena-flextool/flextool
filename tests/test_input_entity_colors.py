@@ -369,6 +369,18 @@ def test_seed_unions_multiple_distinct_dbs(tmp_path):
     assert "n_b:" in after
 
 
+def test_seed_writes_new_names_in_the_order_of_the_plots(tmp_path):
+    """Units u10, U3 and u2, coal of two databases: coal, u2, U3, u10 (case ignored, 2 < 3 < 10; by text U3, coal, u10,
+    u2).  solar is in the file already and keeps its place before the new flow groups."""
+    url_a = _build_input_db(tmp_path / "a.sqlite", {"unit": ["u10", "U3"], "flowGroup": ["solar", "f10", "f9"]})
+    url_b = _build_input_db(tmp_path / "b.sqlite", {"unit": ["u2", "coal"]})
+    project = _project_with_settings(tmp_path)
+    assert seed_input_entity_colors(project, [url_a, url_b])
+    entities = _load(project / "plot_settings.yaml")["entities"]
+    assert list(entities["unit"]) == ["coal", "u2", "U3", "u10"]
+    assert list(entities["flowGroup"]) == ["solar", "f9", "f10"]
+
+
 def test_seed_skips_nonexistent_db(tmp_path):
     project = _project_with_settings(tmp_path)
     before = (project / "plot_settings.yaml").read_text(encoding="utf-8")

@@ -92,7 +92,7 @@ def apply_storage_view(reader) -> None:
 
     storage_name = {eid: name for eid, name, _ in reader._entities_by_class.get(sid, [])}
     node_eid = {name: eid for eid, name, _ in reader._entities_by_class.get(nid, [])}
-    node_type_default = default(nid, "node_type") or "balance"
+    node_type_default = default(nid, "node_type")
     node_types = {name: str(node_type_default) for name in node_eid}
     node_types.update({reader._entity_by_id[eid][1]: str(v) for eid, v in explicit(nid, "node_type").items()
                        if eid in reader._entity_by_id})
@@ -108,12 +108,12 @@ def apply_storage_view(reader) -> None:
     profile_id = reader._class_name_to_id.get(PROFILE_CLASS[0])
     profile_rows = {eid: tuple(el) for eid, _n, el in rows_of(PROFILE_CLASS[0]) if el}
 
-    def resolved(name: str, fallback: str) -> dict[int, str]:
+    def resolved(name: str) -> dict[int, str]:
         own_default = None if profile_id is None else default(profile_id, name)
         given = {} if profile_id is None else explicit(profile_id, name)
-        return {eid: str(given.get(eid, own_default) or fallback) for eid in profile_rows}
+        return {eid: str(given.get(eid) or own_default) for eid in profile_rows}
 
-    targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "none")
+    targets, profile_methods = resolved(PROFILE_TARGET), resolved("profile_method")
     gid = reader._class_name_to_id.get("group")
     holding_groups = set() if gid is None else {
         reader._entity_by_id[eid][1] for name in HOLDING_PARAMETERS for eid, v in explicit(gid, name).items()

@@ -37,22 +37,7 @@ _OUT: dict[str, object] = {}
 @pytest.fixture(scope="module", autouse=True)
 def _free_runs():
     yield
-    _RUNS.clear()
     _OUT.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
 
 
 ENTITIES = [["node", "elec", None], ["node", "coal_n", None], ["node", "oil_n", None],
@@ -70,14 +55,14 @@ ENTITIES = [["node", "elec", None], ["node", "coal_n", None], ["node", "oil_n", 
 VALUES = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 4.0]]}, "map")],
           ["solve", SOLVE, "years_represented",
            b64({"index_type": "str", "index_name": "period", "data": [["p2020", 2.0]]}, "map")],
-          ["node", "elec", "node_type", _s("balance")],
+          ["node", "elec", "node_type", b64("balance")],
           ["node", "elec", "inflow", time_map({}, -60.0)],
-          ["node", "coal_n", "node_type", _s("commodity")], ["node", "oil_n", "node_type", _s("commodity")],
-          ["commodity", "coal", "price", _f(10.0)], ["commodity", "coal", "co2_content", _f(0.34)],
-          ["commodity", "oil", "price", _f(50.0)], ["commodity", "oil", "co2_content", _f(0.27)],
-          ["unit", "cp", "existing", _f(40.0)], ["unit", "cp", "efficiency", _f(0.4)],
-          ["unit", "op", "existing", _f(100.0)], ["unit", "op", "efficiency", _f(0.5)],
-          ["group", "priced", "co2_method", _s("price")], ["group", "priced", "co2_price", _f(10.0)]]
+          ["node", "coal_n", "node_type", b64("commodity")], ["node", "oil_n", "node_type", b64("commodity")],
+          ["commodity", "coal", "price", b64(10.0)], ["commodity", "coal", "co2_content", b64(0.34)],
+          ["commodity", "oil", "price", b64(50.0)], ["commodity", "oil", "co2_content", b64(0.27)],
+          ["unit", "cp", "existing", b64(40.0)], ["unit", "cp", "efficiency", b64(0.4)],
+          ["unit", "op", "existing", b64(100.0)], ["unit", "op", "efficiency", b64(0.5)],
+          ["group", "priced", "co2_method", b64("price")], ["group", "priced", "co2_price", b64(10.0)]]
 
 
 def _table(tmp_path_factory, name: str):
@@ -86,7 +71,7 @@ def _table(tmp_path_factory, name: str):
     from flextool.lean_parquet import read_lean_parquet
 
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt="group_co2", values=VALUES, base_chain=["init"],
-                                entities=ENTITIES)
+                                entities=ENTITIES, results=True)
     assert steps and all(st.solution is not None for st in steps.values())
     if "dir" not in _OUT:
         _OUT["dir"] = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp("group_co2_out"))

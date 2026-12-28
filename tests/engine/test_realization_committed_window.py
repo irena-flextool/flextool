@@ -14,16 +14,13 @@ p2030 with p2040 as its look-ahead.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import polars as pl
 import pytest
 import spinedb_api as api
 
-import flextool
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 
-SCHEMA_JSON = Path(flextool.__file__).parent / "schemas" / "spinedb_schema.json"
 STEPS = [f"t{i:04d}" for i in range(1, 9)]
 P30, P40 = STEPS[:4], STEPS[4:]
 
@@ -57,13 +54,8 @@ def _run(tmp_path_factory, *, solves: list[str], profile: api.Map, wind: list[tu
          s40: bool) -> dict:
     """Build the fixture DB and run it; ``{solve name: OrchestrationStep}``."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("committed_window")
-    db = work / "t.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db))
-    url = f"sqlite:///{db.resolve().as_posix()}"
     # bat: one storage of 100 MWh.
     bat_entities, bat_values = storage_rows(
         "bat", unit_size_energy=100.0, number_of_existing_storages=1.0, storage_start_end_method="fix_start",
@@ -97,17 +89,13 @@ def _run(tmp_path_factory, *, solves: list[str], profile: api.Map, wind: list[tu
     ]
     if s40:
         values += _solve("s40", ["p2040"], "p2040", "t0005", invest=True)
-    with open_database_mapping(url) as mp:
-        _, errors = api.import_data(
-            mp, alternatives=[("a", "")], scenarios=[("sc", False, "")], scenario_alternatives=[("sc", "a", None)],
-            entities=entities,
-            entity_alternatives=[(c, (e,), "a", True) for c, e in
-                                 [("node", "elec"), ("node", "bat"), ("storage", "bat"), ("unit", "wind"),
-                                  ("unit", "gas"),
-                                  ("connection", "bconn")]],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not errors, errors
-        mp.commit_session("fixture")
+    url = new_db(work / "t.sqlite", alternatives=[("a", "")], scenarios=[("sc", False, "")],
+                 scenario_alternatives=[("sc", "a", None)], entities=entities,
+                 entity_alternatives=[(c, (e,), "a", True) for c, e in
+                                      [("node", "elec"), ("node", "bat"), ("storage", "bat"), ("unit", "wind"),
+                                       ("unit", "gas"),
+                                       ("connection", "bconn")]],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
     return run_chain_from_db(url, "sc", work_folder=work / "w", keep_solutions=True)
 
 

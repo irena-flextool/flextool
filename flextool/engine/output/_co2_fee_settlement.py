@@ -4,22 +4,20 @@ A CO2 cap is carried over the rolls and solves of a run (``model/core/_co2``, th
 ``emit/_co2_accumulators``); each roll's objective prices the excess projected so far, the reported fee is settled
 from the realized tonnes after each solve that realizes steps:
 
-*co2_max_period* (family ``CO2 period cap``, per group and period): R the realized tonnes of the period so far (the
+*co2_max_annual* (family ``annual CO2 cap``, per group and period): R the realized tonnes of the period so far (the
 carrier the next solve gets), f = H / (complete period share · 8760) the share of its hours realized so far (H: the
 realized hours of earlier solves, ``cum_sim_hours``, plus this solve's realized steps; as the row's f_d_k with the
 horizon cut at the realized end).  The excess over the pro-rata cap, e = max(0, R / (share · f) − cap) in tCO2/a
 (the ladder's unit), is priced through the fee ladder and reported in tonnes over the realized part (scale share·f).
 The last solve that realizes steps of a period wins its rows.
 
-*co2_max_total* (family ``CO2 total cap``, per group): ΣR_rep the realized represented tonnes of the run (each period
-weighted as its row weighs it), against the cap times F, the represented years reached so far over all the years
-of the chain (Σ_d y_d·f*_d / Σ_d y_d): the model's ``horizon_fraction_reached`` with the horizon cut at the end of
-the solve's last realized step.  f*_d = (H_before_solve + this solve's hours of d up to that step) / (complete hours
-of d in this solve + hours of d earlier solves realized, for a period this solve sees without realizing a part of
-it), the share the carry uses (``preprocess/_co2_carry.split_f_d_k``); the complete hours of a period that the
-solves of the run split are the run's hours of it (item 1071); a period the solve does not hold was finished by an
-earlier solve (1).  The excess e = max(0, ΣR_rep / F − cap) in tCO2 of the horizon (the ladder's unit), scaled by
-F, is spread over the realized periods in proportion to y_d·f*_d (as the objective spreads it by years), one row per
+*co2_max_cumulative* (family ``cumulative CO2 cap``, per group): the realized represented tonnes of the run up to the end of each
+total's period (each weighted by the solve that realized it), against the part A* of that total that belongs to the time
+realized: A of the row (``core._co2``) with the reach of each period, f*_d, cut at the end of the solve's last realized
+step (``_period_reach.run_periods_reached``, *held*; a plan reaches nothing).  The excess is the largest one,
+x = max(0, max_D (Σ_{d ≤ D} R_rep[d] − A*[D])), so a tonne that exceeds two totals is paid once.  In the ladder's unit
+(tCO2 of the horizon) it is x / F, F = Σ_d y_d·f*_d / Σ_d y_d over the periods up to the last total; it is spread over
+these periods in proportion to y_d·f*_d (as the objective spreads it by years), one row per
 period and tier in represented tonnes (``process_outputs`` annualises by years_represented).  Every solve that
 realizes steps writes the rows of every realized period; the last one wins them all.
 
@@ -28,6 +26,7 @@ priced in the roll objectives are guidance.
 """
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import polars as pl
@@ -36,8 +35,8 @@ from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._axis_enums import keys_utf8
 
 #: The families of the CO2 caps' fees in the priced-limits report.
-CO2_PERIOD_CAP = "CO2 period cap"
-CO2_TOTAL_CAP = "CO2 total cap"
+CO2_ANNUAL_CAP = "annual CO2 cap"
+CO2_CUMULATIVE_CAP = "cumulative CO2 cap"
 
 
 def _param(param) -> "pl.DataFrame | None":
@@ -69,35 +68,25 @@ def _realized_hours(flex_data, provider) -> pl.DataFrame:
     return pl.concat(parts, how="vertical_relaxed").group_by("d").agg(pl.col("H").sum())
 
 
-def _reached_hours(flex_data, provider) -> pl.DataFrame:
-    """``[d, H]``: the hours of each period reached by the end of this solve's last realized step — the carried
-    ``cum_sim_hours`` (earlier solves) plus this solve's steps of d up to and including that step (its own hours in
-    f_d_k, cut at the realized end)."""
-    from flextool.engine.preprocess import _provider_keys as K
-    from flextool.engine.preprocess._provider_translators import read_handoff_frame
-
-    parts = []
-    prior = read_handoff_frame(provider, K.HANDOFF_CUM_SIM_HOURS) if provider is not None else None
-    if prior is not None and prior.height > 0:
-        parts.append(keys_utf8(prior).select(d="period", H=pl.col("p_ladder_cum_sim_hours").cast(pl.Float64)))
+def _hours_held(flex_data) -> dict[str, float]:
+    """``{period: hours}``: this solve's steps of each period up to and including its last realized step."""
     from flextool.engine.preprocess._step_relations import step_position
+
     order = step_position(flex_data.dt).rename({"pos": "__i"})
     realized = flex_data.realized_dispatch
     steps = (keys_utf8(realized.select(realized.columns[0], realized.columns[1]))
              .rename({realized.columns[0]: "d", realized.columns[1]: "t"}).unique())
     last = order.join(steps, on=["d", "t"], how="semi")["__i"].max()
-    if last is not None:
-        own = order.filter(pl.col("__i") <= last).join(_param(flex_data.p_step_duration), on=["d", "t"], how="inner")
-        parts.append(own.group_by("d").agg(pl.col("value").sum().alias("H")))
-    if not parts:
-        return pl.DataFrame(schema={"d": pl.Utf8, "H": pl.Float64})
-    return pl.concat(parts, how="vertical_relaxed").group_by("d").agg(pl.col("H").sum())
+    if last is None:
+        return {}
+    own = order.filter(pl.col("__i") <= last).join(_param(flex_data.p_step_duration), on=["d", "t"], how="inner")
+    return dict(own.group_by("d").agg(pl.col("value").sum()).iter_rows())
 
 
 def _carrier(flex_data, sol, *, provider, work_folder: Path) -> pl.DataFrame:
     """``[g, d, R, R_rep]``: the realized tonnes and represented tonnes of each capped group and period after this
     solve (the prior carry plus this solve's realized steps)."""
-    from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment, reweigh_split_periods
+    from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment
     from flextool.engine.solve._realized_timeline import add_totals, empty_total
 
     tonnes = _param(getattr(flex_data, "p_co2_cum_realized_tonnes", None))
@@ -111,19 +100,16 @@ def _carrier(flex_data, sol, *, provider, work_folder: Path) -> pl.DataFrame:
     carrier = add_totals("co2", [prior, own])
     if carrier is None:
         carrier = empty_total("co2")
-    elif own is not None:
-        # the periods this solve only sees weigh as its co2_max_total row weighs them, when it emitted itself
-        carrier = reweigh_split_periods(carrier, flex_data)
     return keys_utf8(carrier).select(g="group", d="period", R="value", R_rep="represented")
 
 
 def _period_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete: pl.DataFrame) -> list:
-    """The settled rows of ``co2_max_period`` (module docstring) for the periods this solve realizes."""
+    """The settled rows of ``co2_max_annual`` (module docstring) for the periods this solve realizes."""
     from flextool.engine.output._priced_limits_report import settle_ladder, settled_rows
 
-    fee = _param(getattr(flex_data, "p_co2_fee_above_max_period", None))
-    quantity = _param(getattr(flex_data, "p_co2_fee_above_max_period_quantity", None))
-    cap = _param(getattr(flex_data, "p_co2_max_period", None))
+    fee = _param(getattr(flex_data, "p_co2_fee_above_max_annual", None))
+    quantity = _param(getattr(flex_data, "p_co2_fee_above_max_annual_quantity", None))
+    cap = _param(getattr(flex_data, "p_co2_max_annual", None))
     capped = getattr(flex_data, "group_d_co2_capped", None)
     if fee is None or quantity is None or cap is None or capped is None or capped.height == 0:
         return []
@@ -141,63 +127,50 @@ def _period_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete
         pl.col("R") / (pl.col("share") * pl.col("f")) - pl.col("cap"), pl.lit(0.0)),
         scale=pl.col("share") * pl.col("f"))
     settled = settle_ladder(excess, ["g", "d"], fee, quantity)
-    return [settled_rows(CO2_PERIOD_CAP, "g", "above", settled)] if settled.height > 0 else []
+    return [settled_rows(CO2_ANNUAL_CAP, "g", "above", settled)] if settled.height > 0 else []
 
 
-def _chain_years(provider, work_folder: Path) -> "pl.DataFrame | None":
-    """``[d, y]``: the years each period of the chain represents, each calendar period once (a stochastic fan's
-    members left out, as in the carry's horizon_fraction_reached); None without the years."""
-    from flextool.engine.preprocess._co2_carry import _fan_members
-
-    years = _provider_frame(provider, "solve_data/p_years_represented")
-    if years is None or "p_years_represented" not in years.columns:
-        return None
-    members, _first = _fan_members(work_folder, provider)
-    return (years.rename({"period": "d"}).filter(~pl.col("d").is_in(sorted(members)))
-            .group_by("d").agg(pl.col("p_years_represented").cast(pl.Float64).sum().alias("y")))
-
-
-def _total_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete: pl.DataFrame, *, provider,
-                work_folder: Path) -> list:
-    """The settled rows of ``co2_max_total`` (module docstring)."""
+def _total_rows(flex_data, carrier: pl.DataFrame, *, provider) -> list:
+    """The settled rows of ``co2_max_cumulative`` (module docstring)."""
+    from flextool.engine.model._run_totals import by_period, run_totals
+    from flextool.engine.model.core._co2 import co2_totals, falling_total
     from flextool.engine.output._priced_limits_report import SETTLED_RUN, settle_ladder
+    from flextool.engine.preprocess._period_reach import run_periods_reached
+    from flextool.engine.preprocess._total_periods import stretch_shares
 
-    fee = _param(getattr(flex_data, "p_co2_fee_above_max_total", None))
-    quantity = _param(getattr(flex_data, "p_co2_fee_above_max_total_quantity", None))
-    cap = _param(getattr(flex_data, "p_co2_max_total", None))
-    groups = getattr(flex_data, "group_co2_max_total", None)
-    years = _chain_years(provider, work_folder)
-    if fee is None or quantity is None or cap is None or groups is None or groups.height == 0 or years is None:
+    fee = _param(getattr(flex_data, "p_co2_fee_above_max_cumulative", None))
+    quantity = _param(getattr(flex_data, "p_co2_fee_above_max_cumulative_quantity", None))
+    groups = getattr(flex_data, "group_co2_max_cumulative", None)
+    if fee is None or quantity is None or groups is None or groups.height == 0:
         return []
-    before = _param(getattr(flex_data, "p_co2_hours_before_solve", None))
-    known = complete.with_columns(T=pl.col("complete") * HOURS_PER_YEAR)
-    if before is not None:
-        known = (known.join(before.select("d", before="value"), on="d", how="left")
-                 .with_columns(T=pl.col("T") + pl.col("before").fill_null(0.0)))
-    # A realized period that this solve does not hold was finished by an earlier solve (f* = 1).
-    share = (years.join(hours, on="d", how="left").join(known.select("d", "T"), on="d", how="left")
-             .with_columns(f=pl.when(pl.col("H").is_null() | (pl.col("H") <= 0.0)).then(0.0)
-                           .when(pl.col("T").is_null()).then(1.0)
-                           .otherwise(pl.min_horizontal(pl.col("H") / pl.col("T"), pl.lit(1.0)))))
-    total_y = float(share["y"].sum())
-    reached = float((share["y"] * share["f"]).sum())
-    if total_y <= 0.0 or reached <= 0.0:
+    done = dataclasses.replace(flex_data, run_periods=run_periods_reached(provider, _hours_held(flex_data)))
+    years, reached = by_period(done, "years"), by_period(done, "reached")
+    emitted = {(g, d): value for g, d, value in carrier.select("g", "d", "R_rep").iter_rows()}
+    excess: dict[str, float] = {}
+    spans: dict[str, tuple[str, ...]] = {}
+    for total in run_totals(done, *co2_totals(done), (), {}, falling_total):
+        g = total.key[0]
+        over = sum(emitted.get((g, d), 0.0) for d in total.periods) - total.allowed
+        excess[g] = max(excess.get(g, 0.0), over)
+        spans[g] = max(spans.get(g, ()), total.periods, key=len)
+    rows, spread = [], []
+    for g, span in spans.items():
+        fraction = stretch_shares([len(span) - 1], span, years, reached)[0]
+        part = {d: years[d] * reached[d] for d in span if years[d] * reached[d] > 0.0}
+        if part:
+            rows.append((g, excess[g] / fraction, fraction))
+            spread += [(g, d, value / sum(part.values())) for d, value in part.items()]
+    if not rows:
         return []
-    fraction = reached / total_y
-    spread = share.filter(pl.col("f") > 0.0).select("d", pi=pl.col("y") * pl.col("f") / reached)
-    rep = (carrier.join(keys_utf8(groups.select("g")).unique(), on="g", how="semi")
-           .sort("g", "d").group_by("g", maintain_order=True).agg(pl.col("R_rep").sum()))
-    excess = (keys_utf8(groups.select("g")).unique().join(cap.select("g", cap="value"), on="g", how="inner")
-              .join(rep, on="g", how="left").with_columns(pl.col("R_rep").fill_null(0.0))
-              .select("g", excess=pl.max_horizontal(pl.col("R_rep") / fraction - pl.col("cap"), pl.lit(0.0)),
-                      scale=pl.lit(fraction)))
-    settled = settle_ladder(excess, ["g"], fee, quantity)
+    of_group = {"g": pl.Utf8, "excess": pl.Float64, "scale": pl.Float64}
+    settled = settle_ladder(pl.DataFrame(rows, schema=of_group, orient="row"), ["g"], fee, quantity)
     if settled.height == 0:
         return []
-    rows = settled.join(spread, how="cross").with_columns(deviation=pl.col("deviation") * pl.col("pi"),
-                                                           cost=pl.col("cost") * pl.col("pi"))
-    return [rows.select(
-        pl.lit(CO2_TOTAL_CAP).alias("family"), pl.col("g").alias("entity"), pl.lit("above").alias("side"), "tier",
+    parts = pl.DataFrame(spread, schema={"g": pl.Utf8, "d": pl.Utf8, "pi": pl.Float64}, orient="row")
+    out = settled.join(parts, on="g", how="inner", maintain_order="left_right").with_columns(
+        deviation=pl.col("deviation") * pl.col("pi"), cost=pl.col("cost") * pl.col("pi"))
+    return [out.select(
+        pl.lit(CO2_CUMULATIVE_CAP).alias("family"), pl.col("g").alias("entity"), pl.lit("above").alias("side"), "tier",
         pl.lit("settled").alias("level"), pl.col("d").alias("period"), pl.lit(None, dtype=pl.Utf8).alias("time"),
         pl.col("deviation").cast(pl.Float64), pl.col("fee").cast(pl.Float64), pl.col("cost").cast(pl.Float64),
         pl.lit(SETTLED_RUN).alias("__kind"))]
@@ -205,8 +178,8 @@ def _total_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete:
 
 def co2_cap_rows(sol, flex_data, *, provider, work_folder: "Path | None") -> list:
     """The settled report rows of the CO2 caps' fees of a solve that realizes steps (module docstring)."""
-    if (getattr(flex_data, "p_co2_fee_above_max_period", None) is None
-            and getattr(flex_data, "p_co2_fee_above_max_total", None) is None):
+    if (getattr(flex_data, "p_co2_fee_above_max_annual", None) is None
+            and getattr(flex_data, "p_co2_fee_above_max_cumulative", None) is None):
         return []
     realized = getattr(flex_data, "realized_dispatch", None)
     complete = _provider_frame(provider, "solve_data/complete_period_share_of_year_calc")
@@ -215,5 +188,4 @@ def co2_cap_rows(sol, flex_data, *, provider, work_folder: "Path | None") -> lis
     complete = complete.select(d="period", complete=pl.col("value").cast(pl.Float64))
     carrier = _carrier(flex_data, sol, provider=provider, work_folder=Path(work_folder))
     return [*_period_rows(flex_data, carrier, _realized_hours(flex_data, provider), complete),
-            *_total_rows(flex_data, carrier, _reached_hours(flex_data, provider), complete, provider=provider,
-                         work_folder=Path(work_folder))]
+            *_total_rows(flex_data, carrier, provider=provider)]

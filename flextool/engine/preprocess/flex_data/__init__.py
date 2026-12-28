@@ -38,7 +38,6 @@ from flextool.engine.preprocess.flex_data._coarse import (
     coarse_row_members,
     coarse_row_partition,
 )
-from flextool.engine.preprocess.flex_data._load_co2 import co2_capped_emitter_arcs
 from flextool.engine.preprocess.flex_data._load_ramp_online import carried_obligations_yield_to_outages
 from flextool.engine.preprocess.flex_data._handoff_inputs import snap_carried_online, round_whole_unit_events
 from flextool.engine.preprocess.flex_data._handoff import build_handoff_from_solution
@@ -56,7 +55,6 @@ __all__ = [
     "COARSE_ROW_FAMILIES",
     "coarse_row_members",
     "coarse_row_partition",
-    "co2_capped_emitter_arcs",
     "carried_obligations_yield_to_outages",
     "snap_carried_online",
     "round_whole_unit_events",

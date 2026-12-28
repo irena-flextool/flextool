@@ -20,8 +20,8 @@ report
     Print a markdown table: each capped package, its original spec, the
     installed version and whether the installed version exceeds the cap.
 issue
-    Open, update or close the canary GitHub issue (``gh`` CLI, uses
-    ``GH_TOKEN``).  ``--dry-run`` prints what it would do.
+    Open, update or close the canary GitHub issue (``ci_issue.py``; ``gh`` CLI,
+    uses ``GH_TOKEN``).  ``--dry-run`` prints what it would do.
 
 Only ``packaging`` is needed besides the standard library.
 """
@@ -31,18 +31,17 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 import tomllib
 from importlib import metadata
 from pathlib import Path
 
+from ci_issue import Issue, failed_tests, settle
 from packaging.requirements import Requirement
 from packaging.specifiers import Specifier, SpecifierSet
 from packaging.version import Version
 
-ISSUE_TITLE = "canary: dependency drift"
-ISSUE_LABEL = "canary"
+ISSUE = Issue("canary: dependency drift", "canary", "Weekly dependency canary")
 
 _UPPER_OPS = {"<", "<="}
 
@@ -162,56 +161,14 @@ def report_markdown(rows: list[tuple[str, str, str, bool]]) -> str:
     return "\n".join(lines)
 
 
-def _failed_tests(pytest_log: Path, limit: int = 60) -> str:
-    if not pytest_log.is_file():
-        return "(no pytest log — the tests did not run)"
-    lines = pytest_log.read_text(encoding="utf-8", errors="replace").splitlines()
-    failed = [ln for ln in lines if ln.startswith(("FAILED ", "ERROR "))]
-    summary = [ln for ln in lines if re.match(r"^=+ .*(passed|failed|error).* =+$", ln)]
-    out = failed[:limit]
-    if len(failed) > limit:
-        out.append(f"... and {len(failed) - limit} more")
-    out += summary[-1:]
-    return "\n".join(out) if out else "(no failures listed)"
-
-
-def _gh(args: list[str], dry_run: bool) -> str:
-    if dry_run:
-        print("DRY RUN: gh " + " ".join(args))
-        return ""
-    return subprocess.run(
-        ["gh", *args], check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-def _open_issue_number(dry_run: bool) -> str | None:
-    if dry_run:
-        return None
-    out = _gh(
-        ["issue", "list", "--state", "open", "--label", ISSUE_LABEL,
-         "--json", "number,title", "--limit", "100"],
-        dry_run,
-    )
-    for item in json.loads(out or "[]"):
-        if item["title"] == ISSUE_TITLE:
-            return str(item["number"])
-    return None
-
-
 def issue(caps: dict[str, str], install_ok: bool, tests_ok: bool,
           pytest_log: Path, run_url: str, dry_run: bool) -> None:
     rows = drift_rows(caps)
     drifted = [r[0] for r in rows if r[3]]
-    healthy = install_ok and tests_ok and not drifted
-    number = _open_issue_number(dry_run)
-
-    if healthy:
-        if number:
-            _gh(["issue", "close", number, "--comment",
-                 f"Canary run {run_url}: tests pass with the newest dependencies "
-                 "and no installed package is past FlexTool's caps. Closing."],
-                dry_run)
-        print("canary healthy; " + (f"closed #{number}" if number else "no open issue"))
+    clean = (f"Canary run {run_url}: tests pass with the newest dependencies "
+             "and no installed package is past FlexTool's caps. Closing.")
+    if install_ok and tests_ok and not drifted:
+        settle(ISSUE, problem=None, run_url=run_url, clean=clean, dry_run=dry_run)
         return
 
     if not install_ok:
@@ -226,6 +183,12 @@ def issue(caps: dict[str, str], install_ok: bool, tests_ok: bool,
             + ", ".join(f"`{d}`" for d in drifted)
             + ". If the tests pass, the cap can be raised in `pyproject.toml`."
         )
+    if not install_ok:
+        failures = "(not run)"
+    elif pytest_log.is_file():
+        failures = failed_tests(pytest_log.read_text(encoding="utf-8", errors="replace"))
+    else:
+        failures = "(no pytest log — the tests did not run)"
     body = (
         "Opened and updated by the weekly dependency canary "
         "(`.github/workflows/canary.yml`), which installs the newest versions "
@@ -233,23 +196,9 @@ def issue(caps: dict[str, str], install_ok: bool, tests_ok: bool,
         f"Latest run: {run_url}\n\n{status}\n\n"
         f"{report_markdown(rows)}\n\n"
         "<details><summary>Failing tests</summary>\n\n```\n"
-        f"{_failed_tests(pytest_log) if install_ok else '(not run)'}\n```\n</details>\n"
+        f"{failures}\n```\n</details>\n"
     )
-    body_file = Path("canary_issue_body.md")
-    body_file.write_text(body, encoding="utf-8")
-    if dry_run:
-        print(body)
-    if number:
-        _gh(["issue", "edit", number, "--body-file", str(body_file)], dry_run)
-        _gh(["issue", "comment", number, "--body", f"Still open after canary run {run_url}."],
-            dry_run)
-        print(f"updated #{number}")
-    else:
-        _gh(["label", "create", ISSUE_LABEL, "--force", "--color", "fbca04",
-             "--description", "Weekly dependency canary"], dry_run)
-        _gh(["issue", "create", "--title", ISSUE_TITLE, "--label", ISSUE_LABEL,
-             "--body-file", str(body_file)], dry_run)
-        print("opened a new canary issue")
+    settle(ISSUE, problem=body, run_url=run_url, clean=clean, dry_run=dry_run)
 
 
 def main(argv: list[str] | None = None) -> int:

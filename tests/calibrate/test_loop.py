@@ -9,10 +9,13 @@ remaining shedding node, ``compute_step`` yields ``{}`` and the loop must
 STOP early rather than burn the rest of the ``--iterations`` budget on an
 identical model.
 
-Three trajectories are pinned, one per ``stop_reason``:
+The trajectories pinned, by ``stop_reason``:
 
 * ``"stalled"``          — the guard flags the last shedding node, so the
-  next round would bump nothing → early stop BELOW the budget;
+  next round would bump nothing → early stop BELOW the budget, converged with
+  the energy that no margin removes;
+* ``"no_step_to_size"``  — nothing is bumped because ``timed`` sizing has no
+  time step for the shortage → early stop, not converged;
 * ``"converged"``        — total unserved falls under the threshold;
 * ``"budget_exhausted"`` — keeps making progress (no flag, no convergence)
   until the iteration budget is spent.
@@ -26,7 +29,9 @@ from types import SimpleNamespace
 import pytest
 
 import flextool.calibrate._loop as loop_mod
+from flextool.calibrate import _cli
 from flextool.calibrate._loop import CalibConfig, run_calibration
+from flextool.calibrate._sizing import size_timed
 
 
 def _config(tmp_path: Path, *, iterations: int) -> CalibConfig:
@@ -117,7 +122,9 @@ def test_run_calibration_stalls_and_stops_early(tmp_path, monkeypatch):
     result = run_calibration("db.sqlite", "scenA", config)
 
     assert result.stop_reason == "stalled"
-    assert result.converged is False
+    # The calibration did what it can; 59 MWh stay unserved.
+    assert result.converged is True
+    assert result.remaining_unserved == 59.0
     # Early stop: only the baseline + two corrections ran, NOT the full budget.
     assert result.iterations_run == 3
     assert result.iterations_run < config.iterations + 1
@@ -126,6 +133,53 @@ def test_run_calibration_stalls_and_stops_early(tmp_path, monkeypatch):
     # 'west' is resource-capped, so it was never bumped a third time; the final
     # adder reflects exactly the two pre-flag corrections.
     assert "west" in result.final_adders
+
+
+def test_a_shortage_that_no_margin_can_remove_ends_the_command_converged(tmp_path, monkeypatch, capsys):
+    """The command from its arguments to its last line, the solves scripted from a model solved by hand.
+
+    *west* needs 100 MW in all 8760 hours.  60 MW exist and at most 30 MW can be built, which the first solve builds,
+    as unserved energy is dearer: 10 MW short, 10 · 8760 = 87,600 MWh.  A margin adds demand to the investment solve,
+    which has nothing more to build, so the second solve gives 87,600 MWh again.  The drop of 0 is below 5 % of the
+    shortage (4,380 MWh): the node is capped, and the calibration stops after 2 of its 6 solves.
+    *east* needs 55 MW and has 50 MW, with an energy margin the user set: 5 · 8760 = 43,800 MWh, left as it is.
+    Together 131,400 MWh stay unserved.
+    """
+    shortage = {"residual": {"west": 87_600.0, "east": 43_800.0}, "curtailment": {}}
+    state = _install_scripted_solve(monkeypatch, [shortage, shortage])
+    state["own"] = {"east": "inflow_adder 1"}
+
+    rc = _cli.main(["db.sqlite", "scenA", "--iterations", "5", "--sizing", "uniform", "--skip-final-outputs",
+                    "--output-location", str(tmp_path / "out")])
+
+    assert rc == 0
+    assert state["i"] == 1          # solves 0 and 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1].startswith("calibration converged, but 131,400.0 MWh is still unserved")
+    assert "87,600.0 MWh on 1 resource-capped node(s)" in lines[-1]
+    assert "43,800.0 MWh on 1 node(s) with an energy margin of their own" in lines[-1]
+    # The loop's own last banner, which the window shows as it comes, says it too.
+    banner = next(ln for ln in lines if "finished: stalled" in ln)
+    assert "131,400.0 MWh still unserved" in banner
+
+
+def test_a_shortage_that_timed_sizing_cannot_place_is_not_converged(tmp_path, monkeypatch):
+    """The investment solve has the steps t1 and t2; *west* is short only at t9, which the dispatch has.  Timed sizing
+    finds no step for a margin, so nothing is bumped although the node is neither capped nor has a margin of its own:
+    uniform sizing could still help, so this is no stall."""
+    _install_scripted_solve(monkeypatch, [{"residual": {"west": 100.0}, "curtailment": {}}])
+    monkeypatch.setattr(loop_mod, "_dt_slack_lookup", lambda assess_dir: {"west": {("d1", "t9"): 100.0}})
+    monkeypatch.setattr(loop_mod, "timed_increments", lambda residual, dt_slack, url, scenario, *, lam, overshoot: size_timed(
+        dt_slack, residual, [("d1", t, t, 1.0) for t in ("t1", "t2")], {("d1", "t1"): 1.0, ("d1", "t2"): 1.0},
+        {"d1": 1.0}, lam=lam, overshoot=overshoot))
+    config = _config(tmp_path, iterations=5)
+    config.sizing = "timed"
+
+    result = run_calibration("db.sqlite", "scenA", config)
+
+    assert result.stop_reason == "no_step_to_size"
+    assert result.converged is False
+    assert result.iterations_run == 1
 
 
 def test_run_calibration_converged(tmp_path, monkeypatch):

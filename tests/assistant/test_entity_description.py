@@ -16,6 +16,7 @@ from flextool.assistant.caps import DESCRIPTION_MAX
 from flextool.assistant.context import make_context
 from flextool.assistant.registry import call_tool
 from tests.assistant.conftest import FIXTURES, make_project
+from tests.db_utils import new_db
 
 HOME_FILE = Path.home() / "plans" / "coal notes.txt"
 COAL_TEXT = f"Hard coal plant, see {HOME_FILE.as_posix()} for the retirement plan."
@@ -24,9 +25,6 @@ WEST_TEXT = "W" * 1_500
 
 @pytest.fixture(scope="module")
 def described_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     work = tmp_path_factory.mktemp("described")
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     texts = {("unit", "coal_plant"): COAL_TEXT, ("node", "west"): WEST_TEXT, ("node", "heat"): "   "}
@@ -37,10 +35,8 @@ def described_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
             entity = [entity[0], entity[1], texts[key], *entity[3:]]       # [class, name, description, …]
         entities.append(entity)
     data["entities"] = entities
-    source = work / "described.json"
-    source.write_text(json.dumps(data), encoding="utf-8")
     db = work / "tests.sqlite"
-    migrate_database(json_to_db(source, db))
+    new_db(db, data)
     return make_project(work, db)
 
 

@@ -20,23 +20,18 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, RunCache, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
-from tests.engine.test_life_extension import MW, V, _values
+from tests.engine.test_life_extension import MODEL, MW, V, plant_values
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
 _RUNS = RunCache()
 X = "extend:p2030:existing:p2020"
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _steps(tmp_path_factory, alt: str, chain: list[str]) -> dict:
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=_values(cost=200.0, method="invest_total"),
+    steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=MODEL + plant_values(PLANT, cost=200.0, method="invest_total"),
                             base_chain=_no_battery_invest(chain))
     return steps
 
@@ -191,13 +186,9 @@ def _lh2_extension(tmp_path_factory, alt: str, extra: list) -> dict:
     def arr(x):
         return b64({"type": "array", "value_type": "str", "data": x, "index_name": "period"}, "array")
 
-    def mp(d):
-        return b64({"type": "map", "index_type": "str", "index_name": "period", "rank": 1,
-                    "data": [[k, v] for k, v in d.items()]}, "map")
-
-    values = [["solve", s, "period_timeset", mp(dict.fromkeys(periods, "week168"))]
+    values = [["solve", s, "period_timeset", b64_map(dict.fromkeys(periods, "week168"))]
               for s in ("lh2_invest", "lh2_dispatch")]
-    values += [["solve", s, "years_represented", mp(dict.fromkeys(periods, 5.0))]
+    values += [["solve", s, "years_represented", b64_map(dict.fromkeys(periods, 5.0))]
                for s in ("lh2_invest", "lh2_dispatch")]
     values += [["solve", "lh2_invest", "invest_periods", arr(periods)],
                ["solve", "lh2_invest", "realized_invest_periods", arr(periods)],

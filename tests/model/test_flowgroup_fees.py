@@ -5,7 +5,9 @@ Model (``test_flowgroup_cumulative_carry._spec``): 1 h steps t01-t04, ``years_re
 Node ``elec`` has demand 1 MW; ``coal_u`` and ``gas`` are 10 MW each with the costs a case gives (CUR/MWh); flow
 group ``fg`` = (coal_u, elec), so its net flow is coal_u's output.  A solve over the 4 h period weighs each MWh of
 operating cost by 8760 / 4 = 2190 (the objective / 2190 is the cost of the hours in CUR), also a solve of a chain
-that realizes 2 h of the period (the period is the 4 h the run realizes).  A fee is charged on the violation in MWh like an operating cost.  Expected values by hand:
+that realizes 2 h of the period (the period is the 4 h the run realizes).  A fee is charged on the violation in MWh like an operating cost.  The
+single solves stand side by side in one model (:data:`CASES`, each a system of its own); the rolling solve, the chain and the
+solve of two periods have one each.  The shapes of a fee: ``test_fee_shapes.py``.  Expected values by hand:
 
 1. Take-or-pay, single solve: ``min_cumulative_flow`` 0.5 MW (2 MWh over 4 h), gas 10, coal 40 (30 dearer).
    fee 20 < 30: coal 0, shortfall 2 MWh (0.5 MW on average), cost 4·10 + 2·20 = 80; settled 2 MWh / 40 CUR, a
@@ -35,24 +37,15 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine import _solve_copy_models as scm
-from tests.engine._unit_db import RunCache, b64, build, utf8
+from tests.engine._lp_rows import lp_by_name, lp_snapshot
+from tests.engine._unit_db import b64, write_run_outputs
 from tests.engine.test_flowgroup_cumulative_carry import _spec
-from tests.model.test_user_constraint_fees import _ROLLING, _STOCH_JSON, _chain, _lp
 
-pack, pmap = scm.pack, scm.pmap
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
-STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 2190.0
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def scalar(v: float) -> list:
-    return pack(float(v), "float")
 
 
 def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
@@ -60,7 +53,7 @@ def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
     for name, price, qty in tiers:
         leaf = [["price", price]] + ([["quantity", qty]] if qty is not None else [])
         data.append([name, {"type": "map", "index_type": "str", "data": leaf}])
-    return pack({"index_type": "str", "index_name": "tier", "data": data}, "map")
+    return b64({"index_type": "str", "index_name": "tier", "data": data}, "map")
 
 
 def single(spec: dict) -> dict:
@@ -70,7 +63,7 @@ def single(spec: dict) -> dict:
         if row[0] == "solve" and row[2] in ("rolling_solve_jump", "rolling_solve_horizon"):
             continue
         if row[0] == "solve" and row[2] == "solve_mode":
-            row = [*row[:3], pack("single_solve", "str"), *row[4:]]
+            row = [*row[:3], b64("single_solve", "str"), *row[4:]]
         rows.append(row)
     spec["parameter_values"] = rows
     return spec
@@ -85,9 +78,10 @@ def _costs(steps, factor: float = FACTOR) -> list[float]:
     return [s.solution.obj / factor for s in steps]
 
 
-def _coal(step) -> list[float]:
+def _flow(step, unit: str = "coal_u", node: str = "elec") -> list[float]:
+    """*unit*'s output (10 MW) to *node*, MW per step."""
     frame = step.solution.value("v_flow").with_columns(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink", "t"))
-    rows = frame.filter((pl.col("p") == "coal_u") & (pl.col("sink") == "elec")).sort("t")
+    rows = frame.filter((pl.col("p") == unit) & (pl.col("sink") == node)).sort("t")
     return [round(v * 10.0, 9) for v in rows["value"].to_list()]
 
 
@@ -102,79 +96,117 @@ def _report(folder, solve: str | None = None) -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# 1. Take-or-pay
+# 1, 2, 5, 6. Single solves
+
+TIME_FEE = b64(pmap([("t01", 20.0), ("t02", 35.0), ("t03", 20.0), ("t04", 35.0)], index_name="time"), "map")
 
 
-@pytest.mark.parametrize("fee, coal, cost", [(20.0, 0.0, 80.0), (50.0, 2.0, 100.0)])
-def test_take_or_pay(tmp_path, fee, coal, cost):
-    steps = _run(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", scalar(0.5)),
-                                                           ("fee_below_min_cumulative_flow", scalar(fee))])),
-                 tmp_path)
-    assert len(steps) == 1
-    assert sum(_coal(steps[0])) == pytest.approx(coal, abs=1e-9)
-    assert _costs(steps) == pytest.approx([cost], rel=1e-9)
-    settled = _report(tmp_path).filter(pl.col("level") == "settled")
-    assert settled.select("family", "entity", "side", "tier", "period").rows() == [
-        ("cumulative flow", "fg", "below", "1", "p1")]
-    shortfall = 2.0 - coal
-    assert settled["deviation"].to_list() == pytest.approx([shortfall], abs=1e-9)
-    assert settled["cost"].to_list() == pytest.approx([shortfall * fee], abs=1e-7)
+def _take_or_pay(fee: list, *more) -> dict:
+    return dict(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", b64(0.5)), ("fee_below_min_cumulative_flow", fee), *more])
 
 
-def test_take_or_pay_results_and_cost_line(tmp_path):
+def _import_cap(fee: list) -> dict:
+    return dict(gas=40.0, coal=10.0, limits=[("max_instant_flow", b64(0.25)), ("fee_above_max_instant_flow", fee)])
+
+
+#: case -> (the system, coal's MWh over the 4 h or its MW in each step, {tier: (MWh of deviation, CUR)} of the period, or
+#: the MW above the cap in each step, CUR of the 4 h)
+CASES = {
+    "pay": (_take_or_pay(b64(20.0)), 0.0, {"1": (2.0, 40.0)}, 80.0),
+    "take": (_take_or_pay(b64(50.0)), 2.0, {"1": (0.0, 0.0)}, 100.0),
+    "dearer_tier": (_take_or_pay(ladder([("dead", 0.0, 0.25), ("over", 50.0, None)])), 1.0,
+                    {"dead": (1.0, 0.0), "over": (0.0, 0.0)}, 70.0),
+    "cheaper_tier": (_take_or_pay(ladder([("dead", 0.0, 0.25), ("over", 20.0, None)])), 0.0,
+                     {"dead": (1.0, 0.0), "over": (1.0, 20.0)}, 60.0),
+    "dead_band_only": (_take_or_pay(ladder([("dead", 0.0, 0.25)])), 1.0, {"dead": (1.0, 0.0)}, 70.0),
+    "with_a_maximum": (_take_or_pay(b64(20.0), ("max_cumulative_flow", b64(0.9))), 0.0, {"1": (2.0, 40.0)}, 80.0),
+    "import_20": (_import_cap(b64(20.0)), [1.0] * 4, [0.75] * 4, 100.0),
+    "import_35": (_import_cap(b64(35.0)), [0.25] * 4, [0.0] * 4, 130.0),
+    "import_time_fee": (_import_cap(TIME_FEE), [1.0, 0.25, 1.0, 0.25], [0.75, 0.0, 0.75, 0.0], 115.0),
+    "import_ladder": (_import_cap(ladder([("cheap", 10.0, 0.5), ("dear", 40.0, None)])), [0.75] * 4, [0.5] * 4, 90.0),
+}
+CUMULATIVE = [case for case, spec in CASES.items() if isinstance(spec[2], dict)]
+INSTANT = [case for case in CASES if case not in CUMULATIVE]
+
+
+@pytest.fixture(scope="module")
+def fees(tmp_path_factory) -> tuple:
+    """``(the solved step, the settled and step rows of the report, the parquet results)`` of :data:`CASES`."""
+    folder = tmp_path_factory.mktemp("fg_fees")
+    _built, steps = scm.run_spec(single(scm.side_by_side(
+        {case: _spec(**spec[0]) for case, spec in CASES.items()}, ("elec", "gas", "coal_u", "fg"))), folder)
+    (step,) = steps.values()
+    out = folder / "out"
+    out.mkdir()
+    return step, _report(folder), write_run_outputs(steps, folder / "w", "base", out)
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_the_cheaper_of_the_fee_and_compliance(fees, case) -> None:
+    """The flows and the report's deviations, and with them the cost of the 4 h: gas, coal and the fees."""
+    step, report, _results = fees
+    system, coal, deviations, cost = CASES[case]
+    flows = {unit: _flow(step, f"{unit}_{case}", f"elec_{case}") for unit in ("coal_u", "gas")}
+    assert (flows["coal_u"] if case in INSTANT else sum(flows["coal_u"])) == pytest.approx(coal, abs=1e-9)
+    rows = report.filter(pl.col("entity") == f"fg_{case}")
+    if case in INSTANT:
+        assert set(rows["family"]) == {"instant flow"} and set(rows["side"]) == {"above"}
+        assert rows.group_by("time").agg(pl.col("deviation").sum()).sort("time")["deviation"].to_list() == pytest.approx(
+            deviations, abs=1e-9)
+    else:
+        rows = rows.filter(pl.col("level") == "settled")
+        assert rows.select("family", "side", "period").unique().rows() == [("cumulative flow", "below", "p1")]
+        assert {t: (mwh, cur) for t, mwh, cur in rows.select("tier", "deviation", "cost").iter_rows()} == {
+            t: pytest.approx(v, abs=1e-7) for t, v in deviations.items()}
+    assert (sum(flows["gas"]) * system["gas"] + sum(flows["coal_u"]) * system["coal"] + rows["cost"].sum()
+            ) == pytest.approx(cost, rel=1e-9)
+
+
+def test_the_objective_is_the_sum_of_the_cases(fees) -> None:
+    assert fees[0].solution.obj / FACTOR == pytest.approx(sum(spec[3] for spec in CASES.values()), rel=1e-9)
+
+
+def _columns(frame: pl.DataFrame, group: str) -> dict[str, list[float]]:
+    return {measure: frame[col].to_list() for col in frame.columns for measure in ("deviation", "cost")
+            if f"'{group}'" in col and f"'{measure}'" in col}
+
+
+def _line(frame: pl.DataFrame, name: str) -> list[float]:
+    (column,) = [c for c in frame.columns if f"'{name}'" in c]
+    return frame[column].to_list()
+
+
+def test_take_or_pay_results_and_cost_line(fees) -> None:
     """Case 1 (fee 20) in the results: the cumulative flow fee of the period, a year's 40 · 2190 = 87 600 CUR, in
-    ``flowGroup_fee_d_glstp`` (2 MWh · 2190 = 4380 MWh/a) and the annualised cost line ``cumulative flow fee``."""
-    from tests.engine._unit_db import write_run_outputs
-
-    steps = scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[
-        ("min_cumulative_flow", scalar(0.5)), ("fee_below_min_cumulative_flow", scalar(20.0))])), tmp_path)[1]
-    out = tmp_path / "out"
-    out.mkdir()
-    pq = write_run_outputs(steps, tmp_path / "w", "base", out)
-    assert not (pq / "flowGroup_fee_dt_glstp.parquet").exists()
-    d = pl.read_parquet(pq / "flowGroup_fee_d_glstp.parquet")
-    (dev,) = [c for c in d.columns if "'deviation'" in c]
-    (cost,) = [c for c in d.columns if "'cost'" in c]
-    assert d[dev].to_list() == pytest.approx([2.0 * FACTOR], rel=1e-9)
-    assert d[cost].to_list() == pytest.approx([40.0 * FACTOR], rel=1e-9)
+    ``flowGroup_fee_d_glstp`` (2 MWh · 2190 = 4380 MWh/a) and not in the table of the steps; the annualised cost line
+    ``cumulative flow fee`` sums the settled fees, 40 + 40 + 20 CUR."""
+    pq = fees[2]
+    assert _columns(pl.read_parquet(pq / "flowGroup_fee_dt_glstp.parquet"), "fg_pay") == {}
+    assert _columns(pl.read_parquet(pq / "flowGroup_fee_d_glstp.parquet"), "fg_pay") == {
+        "deviation": pytest.approx([2.0 * FACTOR], rel=1e-9), "cost": pytest.approx([40.0 * FACTOR], rel=1e-9)}
     annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
-    (line,) = [c for c in annual.columns if "'cumulative flow fee'" in c]
-    assert annual[line].to_list() == pytest.approx([40.0 * FACTOR / 1e6], rel=1e-9)
+    assert _line(annual, "cumulative flow fee") == pytest.approx([100.0 * FACTOR / 1e6], rel=1e-9)
 
 
-# ---------------------------------------------------------------------------
-# 2. Soft import cap
+def test_soft_import_cap_cost_line(fees) -> None:
+    """Case 2 with the time fee: 0.75 MW above the cap at t01 and t03, 15 CUR each.  The cost line ``instant flow fee`` has
+    those, 0.75·20 of the constant fee and 0.5·10 of the ladder in every step."""
+    pq = fees[2]
+    dt = _columns(pl.read_parquet(pq / "flowGroup_fee_dt_glstp.parquet"), "fg_import_time_fee")
+    assert dt["deviation"] == pytest.approx([0.75, 0.0, 0.75, 0.0], abs=1e-9)
+    assert dt["cost"] == pytest.approx([15.0, 0.0, 15.0, 0.0], abs=1e-7)
+    assert _line(pl.read_parquet(pq / "costs_dt_p.parquet"), "instant flow fee") == pytest.approx(
+        [35.0, 20.0, 35.0, 20.0], abs=1e-7)
 
 
-TIME_FEE = pack(pmap([("t01", 20.0), ("t02", 35.0), ("t03", 20.0), ("t04", 35.0)], index_name="time"), "map")
-
-
-@pytest.mark.parametrize("fee, coal, cost", [(scalar(20.0), [1.0] * 4, 100.0), (scalar(35.0), [0.25] * 4, 130.0),
-                                             (TIME_FEE, [1.0, 0.25, 1.0, 0.25], 115.0)],
-                         ids=["fee_20", "fee_35", "time_fee"])
-def test_soft_import_cap(tmp_path, fee, coal, cost):
-    steps = _run(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", scalar(0.25)),
-                                                           ("fee_above_max_instant_flow", fee)])), tmp_path)
-    assert _coal(steps[0]) == pytest.approx(coal, abs=1e-9)
-    assert _costs(steps) == pytest.approx([cost], rel=1e-9)
-    rows = _report(tmp_path).filter(pl.col("family") == "instant flow").sort("time")
-    assert rows["deviation"].to_list() == pytest.approx([c - 0.25 for c in coal], abs=1e-9)
-
-
-def test_soft_import_cap_cost_line(tmp_path):
-    from tests.engine._unit_db import write_run_outputs
-
-    steps = scm.run_spec(single(_spec(gas=40.0, coal=10.0, limits=[
-        ("max_instant_flow", scalar(0.25)), ("fee_above_max_instant_flow", TIME_FEE)])), tmp_path)[1]
-    out = tmp_path / "out"
-    out.mkdir()
-    pq = write_run_outputs(steps, tmp_path / "w", "base", out)
-    costs = pl.read_parquet(pq / "costs_dt_p.parquet")
-    (line,) = [c for c in costs.columns if "'instant flow fee'" in c]
-    assert costs[line].to_list() == pytest.approx([15.0, 0.0, 15.0, 0.0], abs=1e-7)
-    dt = pl.read_parquet(pq / "flowGroup_fee_dt_glstp.parquet")
-    (dev,) = [c for c in dt.columns if "'deviation'" in c]
-    assert dt[dev].to_list() == pytest.approx([0.75, 0.0, 0.75, 0.0], abs=1e-9)
+def test_priced_side_has_no_solve_row(fees) -> None:
+    """A constant min makes a solve row and a period row; with fee_below_min_cumulative_flow the period row carries
+    the deviation and the solve row of the min side is left out, the max side keeps its solve row."""
+    rows, cols = lp_by_name(fees[0].flex_data)
+    families = {row.split("[", 1)[0] for row in rows if "fg_with_a_maximum" in row}
+    assert "minCumulative_flow_period" in families and "maxCumulative_flow_solve" in families
+    assert "minCumulative_flow_solve" not in families
+    assert "vq_cumulative_flow_below[fg_with_a_maximum,1,p1]" in cols
 
 
 # ---------------------------------------------------------------------------
@@ -183,8 +215,8 @@ def test_soft_import_cap_cost_line(tmp_path):
 
 def test_rolling_shortfall_is_settled_once(tmp_path):
     coal = {"t01": 40.0, "t02": 35.0, "t03": 100.0, "t04": 100.0}
-    steps = _run(_spec(gas=10.0, coal=coal, limits=[("min_cumulative_flow", scalar(0.5)),
-                                                    ("fee_below_min_cumulative_flow", scalar(50.0))]), tmp_path)
+    steps = _run(_spec(gas=10.0, coal=coal, limits=[("min_cumulative_flow", b64(0.5)),
+                                                    ("fee_below_min_cumulative_flow", b64(50.0))]), tmp_path)
     assert len(steps) == 4
     assert _costs(steps) == pytest.approx([45.0, 70.0, 70.0, 60.0], rel=1e-9)
     slacks = [float(s.solution.value("vq_cumulative_flow_below")["value"].sum()) for s in steps]
@@ -202,8 +234,8 @@ def test_rolling_shortfall_is_settled_once(tmp_path):
 def test_chain_settles_pro_rata_then_at_the_last_solve(tmp_path):
     coal = {"t01": 100.0, "t02": 100.0, "t03": 20.0, "t04": 20.0}
     steps = _run(_spec(gas=10.0, coal=coal, chain=True,
-                       limits=[("min_cumulative_flow", scalar(0.5)),
-                               ("fee_below_min_cumulative_flow", scalar(50.0))]), tmp_path)
+                       limits=[("min_cumulative_flow", b64(0.5)),
+                               ("fee_below_min_cumulative_flow", b64(50.0))]), tmp_path)
     assert [s.solve_name for s in steps] == ["s1", "s2"]
     assert _costs(steps, 2190.0) == pytest.approx([20.0 + 50.0, 40.0], rel=1e-9)
     first = _report(tmp_path, "s1").filter(pl.col("level") == "settled")
@@ -215,48 +247,7 @@ def test_chain_settles_pro_rata_then_at_the_last_solve(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 5. Ladders
-
-
-@pytest.mark.parametrize("tiers, coal, cost, settled", [
-    ([("dead", 0.0, 0.25), ("over", 50.0, None)], 1.0, 70.0, {"dead": (1.0, 0.0), "over": (0.0, 0.0)}),
-    ([("dead", 0.0, 0.25), ("over", 20.0, None)], 0.0, 60.0, {"dead": (1.0, 0.0), "over": (1.0, 20.0)}),
-    ([("dead", 0.0, 0.25)], 1.0, 70.0, {"dead": (1.0, 0.0)}),
-], ids=["dearer_tier", "cheaper_tier", "dead_band_only"])
-def test_cumulative_ladder(tmp_path, tiers, coal, cost, settled):
-    steps = _run(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", scalar(0.5)),
-                                                           ("fee_below_min_cumulative_flow", ladder(tiers))])),
-                 tmp_path)
-    assert sum(_coal(steps[0])) == pytest.approx(coal, abs=1e-9)
-    assert _costs(steps) == pytest.approx([cost], rel=1e-9)
-    rows = _report(tmp_path).filter(pl.col("level") == "settled")
-    got = {t: (dv, c) for t, dv, c in rows.select("tier", "deviation", "cost").rows()}
-    assert got == {t: pytest.approx(v, abs=1e-7) for t, v in settled.items()}
-
-
-def test_instant_ladder(tmp_path):
-    steps = _run(single(_spec(gas=40.0, coal=10.0, limits=[
-        ("max_instant_flow", scalar(0.25)),
-        ("fee_above_max_instant_flow", ladder([("cheap", 10.0, 0.5), ("dear", 40.0, None)]))])), tmp_path)
-    assert _coal(steps[0]) == pytest.approx([0.75] * 4, abs=1e-9)
-    assert _costs(steps) == pytest.approx([90.0], rel=1e-9)
-
-
-# ---------------------------------------------------------------------------
-# 6. The whole-solve row of a priced side
-
-
-def test_priced_side_has_no_solve_row(tmp_path):
-    """A constant min makes a solve row and a period row; with fee_below_min_cumulative_flow the period row carries
-    the deviation and the solve row of the min side is left out, the max side keeps its solve row."""
-    built, _steps = scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[
-        ("min_cumulative_flow", scalar(0.5)), ("max_cumulative_flow", scalar(0.9)),
-        ("fee_below_min_cumulative_flow", scalar(20.0))])), tmp_path)
-    lp = scm.lp_snapshot().parse_mps(built[0][1])
-    rows = {r.split("[", 1)[0] for r in lp.rows}
-    assert "minCumulative_flow_period" in rows and "maxCumulative_flow_solve" in rows
-    assert "minCumulative_flow_solve" not in rows
-    assert any(c.startswith("vq_cumulative_flow_below[") for c in lp.obj)
+# 6. The whole-solve row of a side that is priced in some periods
 
 
 def test_fee_in_some_periods_leaves_out_the_solve_row_in_every_roll(tmp_path):
@@ -264,16 +255,16 @@ def test_fee_in_some_periods_leaves_out_the_solve_row_in_every_roll(tmp_path):
     _flow {p1: 50, p2: inf} (p2 keeps a hard minimum), gas 10, coal 100.  p1: coal 90 dearer than gas > 50, so p1
     pays its shortfall, 0.5·2 = 1 MWh (50 CUR).  p2 is hard: 0.5·2 = 1 MWh of coal over t03-t04, no more.  A
     whole-solve row in the rolls that hold only p2 would make p2 also make up p1's paid shortfall (2 MWh)."""
-    fee = pack(pmap([("p1", 50.0), ("p2", float("inf"))], index_name="period"), "map")
+    fee = b64(pmap([("p1", 50.0), ("p2", float("inf"))], index_name="period"), "map")
     built, steps = scm.run_spec(_spec(gas=10.0, coal=100.0, two_periods=True,
-                                      limits=[("min_cumulative_flow", scalar(0.5)),
+                                      limits=[("min_cumulative_flow", b64(0.5)),
                                               ("fee_below_min_cumulative_flow", fee)]), tmp_path)
     steps = list(steps.values())
     assert len(steps) == 4
     for _solve, mps, _offset in built:
-        rows = {r.split("[", 1)[0] for r in scm.lp_snapshot().parse_mps(mps).rows}
+        rows = {r.split("[", 1)[0] for r in lp_snapshot().parse_mps(mps).rows}
         assert "minCumulative_flow_solve" not in rows
-    realized = [_coal(s)[0] for s in steps]   # each roll's first step is its realized one
+    realized = [_flow(s)[0] for s in steps]   # each roll's first step is its realized one
     assert realized[0] + realized[1] == pytest.approx(0.0, abs=1e-9)
     assert realized[2] + realized[3] == pytest.approx(1.0, abs=1e-9)
     settled = _report(tmp_path).filter(pl.col("level") == "settled").sort("period")
@@ -281,130 +272,14 @@ def test_fee_in_some_periods_leaves_out_the_solve_row_in_every_roll(tmp_path):
 
 
 def test_negative_fee_is_an_error(tmp_path):
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
     with pytest.raises(FlexToolConfigError, match="must be 0 or more"):
-        scm.run_spec(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", scalar(0.25)),
-                                                               ("fee_above_max_instant_flow", scalar(-1.0))])),
+        scm.run_spec(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", b64(0.25)),
+                                                               ("fee_above_max_instant_flow", b64(-1.0))])),
                      tmp_path)
 
 
 def test_time_series_on_a_cumulative_fee_is_an_error(tmp_path):
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
     with pytest.raises(FlexToolConfigError, match="fee_below_min_cumulative_flow cannot vary over time"):
-        scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", scalar(0.5)),
+        scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", b64(0.5)),
                                                                ("fee_below_min_cumulative_flow", TIME_FEE)])),
                      tmp_path)
-
-
-# ---------------------------------------------------------------------------
-# Several shapes, one LP: single, rolling and stochastic solves
-
-
-_RUNS = RunCache()
-T48 = [f"t{i:04d}" for i in range(1, 49)]
-#: ``tests.json``: west's demand 300 MW, wind cheaper than coal_plant; the flow group ``fg_coal`` holds coal_plant's
-#: output, with a floor that coal_plant (not running) misses, so the fee'd rows have a deviation.
-BASE = ["init", "west", "coal", "wind", "must_run_system"]
-_GROUP = [["flowGroup", "fg_coal", None], ["flowGroup__unit__node", ["fg_coal", "coal_plant", "west"], None]]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-def _shape_values(limit: str, fee_name: str, fee: list) -> list:
-    return [["flowGroup", "fg_coal", limit, b64(150.0, "float")], ["flowGroup", "fg_coal", fee_name, fee]]
-
-
-_PERIOD_FEE = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 20.0]]}, "map")
-_TIME_FEE48 = b64({"index_type": "str", "index_name": "time", "data": [[t, 20.0] for t in T48]}, "map")
-_LADDER_FEE = ladder([("1", 20.0, None)])
-_SHAPES = {
-    ("min_instant_flow", "fee_below_min_instant_flow"): {"period": _PERIOD_FEE, "time": _TIME_FEE48,
-                                                         "one_tier_ladder": _LADDER_FEE},
-    ("min_cumulative_flow", "fee_below_min_cumulative_flow"): {"period": _PERIOD_FEE,
-                                                               "one_tier_ladder": _LADDER_FEE},
-}
-_CASES = [(limit, fee, shape) for (limit, fee), shapes in _SHAPES.items() for shape in shapes]
-
-
-def _period_of(col: str) -> str:
-    """The period of a deviation column ``vq_…[g,tier,d(,t)]``."""
-    return col.split("[", 1)[1].rstrip("]").split(",")[2]
-
-
-@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
-@pytest.mark.parametrize("limit, fee_name, shape", _CASES, ids=[f"{f}-{s}" for _l, f, s in _CASES])
-def test_map_and_ladder_equal_the_constant(tmp_path_factory, limit, fee_name, shape, rolling) -> None:
-    extra = _ROLLING if rolling else []
-    ref = _RUNS.get(tmp_path_factory, alt=f"fg_c_{fee_name}_{rolling}", values=extra + _shape_values(
-        limit, fee_name, b64(20.0, "float")), base_chain=BASE, entities=_GROUP)[0]
-    steps = _RUNS.get(tmp_path_factory, alt=f"fg_{shape}_{fee_name}_{rolling}", values=extra + _shape_values(
-        limit, fee_name, _SHAPES[(limit, fee_name)][shape]), base_chain=BASE, entities=_GROUP)[0]
-    assert list(steps) == list(ref)
-    if rolling:
-        assert len([k for k in ref if "_roll_" in k]) >= 3
-    kind = "instant" if "instant" in fee_name else "cumulative"
-    assert any(c.startswith(f"vq_{kind}_flow_below[") for c in _lp(list(ref.values())[0].flex_data)["cols"])
-    for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
-
-
-def _stoch_values(limit: str, fee_name: str, fee: list) -> list:
-    """A floor of 10 MW on coal_plant's output in ``2_day_stochastic_dispatch`` with a fee."""
-    return [["flowGroup", "fgs", limit, b64(10.0, "float")], ["flowGroup", "fgs", fee_name, fee]]
-
-
-_STOCH_GROUP = [["flowGroup", "fgs", None], ["flowGroup__unit__node", ["fgs", "coal_plant", "demand_node"], None]]
-_STOCH_CASES = [("min_instant_flow", "fee_below_min_instant_flow", s) for s in ("period", "time", "one_tier_ladder")]
-_STOCH_CASES += [("min_cumulative_flow", "fee_below_min_cumulative_flow", s) for s in ("period", "one_tier_ladder")]
-_STOCH_SHAPES = {"period": b64({"index_type": "str", "index_name": "period", "data": [["period1", 20.0]]}, "map"),
-                 "time": _TIME_FEE48, "one_tier_ladder": _LADDER_FEE}
-
-
-def _stoch_run(tmp_path_factory, limit: str, fee_name: str, shape: "str | None") -> dict:
-    fee = b64(20.0, "float") if shape is None else _STOCH_SHAPES[shape]
-    return _RUNS.get(tmp_path_factory, alt=f"fgs_{shape}_{fee_name}", values=_stoch_values(limit, fee_name, fee),
-                     base_chain=_chain(_STOCH_JSON, "2_day_stochastic_dispatch"), entities=_STOCH_GROUP,
-                     fixture_json=_STOCH_JSON)[0]
-
-
-def _fan(steps: dict):
-    return [s for k, s in steps.items() if "__realized_dispatch" not in k][-1].flex_data
-
-
-@pytest.mark.parametrize("limit, fee_name, shape", _STOCH_CASES, ids=[f"{f}-{s}" for _l, f, s in _STOCH_CASES])
-def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, limit, fee_name, shape) -> None:
-    """Every branch period's row carries its own deviation; the branch periods take the anchor period's fee."""
-    ref = _stoch_run(tmp_path_factory, limit, fee_name, None)
-    steps = _stoch_run(tmp_path_factory, limit, fee_name, shape)
-    assert list(steps) == list(ref)
-    fd = _fan(ref)
-    periods = sorted(utf8(fd.dt)["d"].unique().to_list())
-    assert len(periods) > 1, "expected the branch periods in the stochastic solve"
-    kind = "instant" if "instant" in fee_name else "cumulative"
-    cols = [c for c in _lp(fd)["cols"] if c.startswith(f"vq_{kind}_flow_below[")]
-    assert sorted({_period_of(c) for c in cols}) == periods
-    for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
-
-
-def test_stochastic_branch_rows_are_weighted_by_their_probability(tmp_path_factory) -> None:
-    """The cumulative fee's objective coefficient of each branch period is fee 20 · H_row · inflation_op /
-    period_share · branch weight (OBJ flow_group_fee), the fixture's four forecasts weighing 0.25 each."""
-    fd = _fan(_stoch_run(tmp_path_factory, "min_cumulative_flow", "fee_below_min_cumulative_flow", None))
-    m = build(fd).canonicalise()
-    coef = {_period_of(m.col_names[c]): float(m.col_obj[c]) for c in range(m.n_cols)
-            if m.col_names[c].startswith("vq_cumulative_flow_below[")}
-    sd = utf8(fd.p_step_duration.frame).rename({"value": "sd"})
-    tw = utf8(fd.p_timestep_weight.frame).rename({"value": "tw"})
-    hours = dict(sd.join(tw, on=["d", "t"]).group_by("d").agg((pl.col("sd") * pl.col("tw")).sum()).rows())
-    bw = dict(utf8(fd.pd_branch_weight.frame).select("d", "value").rows())
-    infl = dict(utf8(fd.p_inflation_op.frame).select("d", "value").rows())
-    share = dict(utf8(fd.p_period_share.frame).select("d", "value").rows())
-    assert len(coef) > 1 and {bw[d] for d in coef} == {0.25}
-    assert coef == pytest.approx({d: 20.0 * hours[d] * infl[d] / share[d] * bw[d] for d in coef}, rel=1e-9)

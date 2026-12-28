@@ -8,9 +8,7 @@ per day.  The liquefiers and pipes (between daily nodes only) have one
 flow per day, written at every hour; the electrolysers (hourly ->
 daily) have hourly flows.
 
-The fixture is built fresh per pytest session from
-``tests/fixtures/lh2_three_region.json`` (no .sqlite is checked into the
-repo).  The integration tests are intentionally lightweight — they assert
+The database is the ``lh2`` one of ``tests/conftest.py``.  The integration tests are intentionally lightweight — they assert
 solve success, lock the objective against a golden and spot-check the
 written outputs.  The coarse-group rows themselves are tested in
 ``tests/engine/test_coarse_groups.py``.
@@ -41,7 +39,6 @@ from build_lh2_three_region import (  # noqa: E402
     REGIONS,
     SCENARIO,
 )
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.engine import run_chain_from_db  # noqa: E402
 
@@ -60,19 +57,6 @@ HOURLY_TWIN_OBJECTIVE = 5_855_731_058.77
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session")
-def lh2_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Build the LH2 fixture once per session and return the sqlite URL.
-
-    Mirrors the ``tests.json → tests.sqlite`` pattern from
-    ``tests/conftest.py``: the JSON fixture is the committed source of
-    truth, and ``json_to_db`` materialises a fresh SQLite for each
-    pytest session (no stale state from previous runs).
-    """
-    db_path = tmp_path_factory.mktemp("lh2_db") / "lh2_three_region.sqlite"
-    return json_to_db(FIXTURES_DIR / "lh2_three_region.json", db_path)
 
 
 @pytest.fixture(scope="session")
@@ -245,13 +229,7 @@ class TestLh2ThreeRegion:
                     break
             if any_variance:
                 return
-        # If no battery showed variance, the LP might just have decided
-        # to keep batteries idle — that's a legitimate optimum.  The
-        # test stops asserting in that case to avoid false positives.
-        pytest.skip(
-            "no battery showed intra-day variance — LP optimum may be "
-            "idle batteries (acceptable, not a regression signal)."
-        )
+        pytest.fail("no battery level changes within a day")
 
     def test_output_row_counts_match_fine_timeline(
         self, lh2_solve: Path

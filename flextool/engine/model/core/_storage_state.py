@@ -87,7 +87,7 @@ def _eq_state_profiles(b: _Build) -> None:
     for idx, name, sense in profiles:
         over = idx.join(d.dt, how="cross")
         cap_lhs, rhs = state_limit_terms(b, idx)
-        lhs: dict = {"state": b.v_state, **cap_lhs, **relax(name)}
+        lhs: dict = {"state": b.v_state, **cap_lhs, **relax(name.removeprefix("profile_state_"))}
         m.add_cstr(
             name,
             over      = over,
@@ -562,10 +562,11 @@ def _eq_storage_end_binding(b: _Build) -> None:
 def _end_match_nodes(b: _Build) -> "tuple[pl.DataFrame | None, pl.DataFrame | None, pl.DataFrame | None]":
     """``(free_first, share_first, ends)`` of the matching end of forward chains without representative periods.
 
-    free_first (n, d, t): the first steps of the bind_forward_only nodes whose chain starts free in this solve
+    free_first (n, d, t): the first steps of the forward nodes (_self_discharge.forward_nodes: bind_forward_only, and
+    bind_intraperiod_blocks with fix_start_end) whose chain starts free in this solve
     (no fix_start, no carry); share_first (n, d, t): those of the fix_start nodes the solve can invest in during the
-    first period (not with fix_start_end at state_end ≥ state_start); ends (n, d, t): the last step of each last
-    period of those nodes.  Only in a solve that holds both the start of the chain (not carried: the first solve of
+    first period (not with fix_start_end at state_end ≥ state_start, where the end pin returns the start of capacity
+    that is in service to the end); ends (n, d, t): the last step of each last period of those nodes.  Only in a solve that holds both the start of the chain (not carried: the first solve of
     the model and of each nested level) and the last step of the model (storage_solve_at_model_end), and not for a
     node an upper-level solve fixes.  Each None when empty.
     """
@@ -575,10 +576,12 @@ def _end_match_nodes(b: _Build) -> "tuple[pl.DataFrame | None, pl.DataFrame | No
     # at its horizon end (storage_roll_end kind match_first, _run_model._rolling_storage._anchor_cyclic_in_rolling).
     first_roll = _roll_end_rows(d, ("match_first",))
     if not (b.has_storage and (d.storage_solve_at_model_end or first_roll is not None)
-            and _has_rows(d.storage_bind_forward_only)
             and _has_rows(d.nodeState_last_dt) and _has_rows(d.period_last) and _has_rows(d.nodeState_first_dt)):
         return none
-    forward = d.storage_bind_forward_only.select(pl.col("n").cast(pl.Utf8)).unique()
+    forward = _self_discharge.forward_nodes(d)
+    if forward is None:
+        return none
+    forward = forward.select(pl.col("n").cast(pl.Utf8))
     if not d.storage_solve_at_model_end:
         forward = forward.join(first_roll.select(pl.col("n").cast(pl.Utf8)), on="n", how="semi")
     nested = _nested_nodes(b, with_price=True)
@@ -664,9 +667,11 @@ def _eq_storage_end_match(b: _Build) -> None:
     # ─── EQ. ─── storage_state_end_match_share ───────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d_end,t_end] − state_start[n]·invested[n,d] + state_start[n]·retired[n,d]  ≥  0
-    #   ∀ n ∈ bind_forward_only ∩ storage_fix_start \ max holding time storages, n ∉ carried, (n,d,t) ∈
-    #     nodeState_first_dt, the solve can
-    #     invest in n in d (nd_invest_set), not fix_start_end with state_end ≥ state_start; (n,d_end,t_end) as above
+    #   ∀ n ∈ (bind_forward_only ∪ block_forward) ∩ storage_fix_start \ max holding time storages, n ∉ carried,
+    #     (n,d,t) ∈ nodeState_first_dt, the solve can
+    #     invest in n in d or in the period that d is a forecast branch period of (nd_invest_set), not fix_start_end
+    #     with state_end ≥ state_start; (n,d_end,t_end) as above
+    #   block_forward = the bind_intraperiod_blocks nodes with fix_start_end (_self_discharge.block_forward_nodes)
     # The matching end of a fix_start start on capacity the solve can invest in: the start on the capacity the solve
     # adds in the first period (state units) comes back by the end of the model, so storage is not built as a fuel
     # tank whose fix_start share is spent once.  The start on existing capacity is the user's endowment and may be

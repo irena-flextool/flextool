@@ -15,13 +15,13 @@ efficiency 0.4 → 50 CUR/MWh, existing 500 MW), and ``stochastics.json``; ``wes
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, utf8
+from tests.db_utils import scenario_chain
+from tests.engine._unit_db import FLEXTOOL_ROOT, FULLYEAR_DAY_ROLLS, b64, fullyear_first_periods, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -32,18 +32,6 @@ COAL = ["init", "west", "coal"]
 WEST_PERIOD = [["node", "west", "node_type", b64("balance_within_period", "str")]]
 COAL_700 = [["unit", "coal_plant", "existing", b64(700.0, "float")]]
 RAW = "v_dual_node_balance_period"
-
-
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
 
 
 def _run(tmp_path_factory, alt, chain, values=(), fixture_json=None):
@@ -152,12 +140,13 @@ def test_period_price_timestep_weights(tmp_path_factory) -> None:
 
 
 def test_period_price_per_roll_discounted(tmp_path_factory) -> None:
-    """dispatch_fullYear_roll without generation, social_discount_rate 0.05 on four 5-year periods: each roll
+    """dispatch_fullYear_roll without generation, social_discount_rate 0.05 on two 5-year periods, three rolls each: each roll
     balances west over its own window, so every (roll, period) it realizes has a price, penalty_up 900, with the
     period's inflation_op and period share removed.  The rows are exactly the (solve, period) pairs of the realized
     steps (``v_dual_node_balance``)."""
     steps, wf, _scen = _run(tmp_path_factory, "pp_roll", ["init", "west", "fullYear", "dispatch_fullYear_roll"],
-                            WEST_PERIOD + [["model", "flexTool", "social_discount_rate", b64(0.05, "float")]])
+                            WEST_PERIOD + [["model", "flexTool", "social_discount_rate", b64(0.05, "float")]]
+                            + fullyear_first_periods(2, ("dispatch_fullYear_roll",)) + FULLYEAR_DAY_ROLLS)
     infl = {}
     for st in steps.values():
         infl.update(dict(utf8(st.flex_data.p_inflation_op.frame).select("d", "value").iter_rows()))
@@ -167,7 +156,9 @@ def test_period_price_per_roll_discounted(tmp_path_factory) -> None:
     for f in (wf / "output_raw").glob("v_dual_node_balance__*.parquet"):
         realized |= set(pl.read_parquet(f).select(pl.col("solve").cast(pl.Utf8), pl.col("period").cast(pl.Utf8))
                         .unique().iter_rows())
-    assert set(prices) == realized and len(prices) > 4
+    assert set(prices) == realized
+    # A roll realizes 24 h: the three of a period's 72 h have its price, and only theirs.
+    assert sorted(d for _solve, d in prices) == ["p2020"] * 3 + ["p2025"] * 3 and len({solve for solve, _d in prices}) == 6
     assert all(row["west"] == pytest.approx(900.0, rel=1e-9) for row in prices.values())
 
 
@@ -181,7 +172,7 @@ def test_period_price_stochastic_branch_not_probability_weighted(tmp_path_factor
     from flextool.engine.output._writer import highs_with_names
     from flextool.process_outputs.period_node_prices import write_v_dual_node_balance_period
 
-    steps, wf, _scen = _run(tmp_path_factory, "pp_stoch", _chain(STOCH, "2_day_stochastic_dispatch_no_storage"),
+    steps, wf, _scen = _run(tmp_path_factory, "pp_stoch", scenario_chain(STOCH, "2_day_stochastic_dispatch_no_storage"),
                             [["node", "demand_node", "node_type", b64("balance_within_period", "str")],
                              ["node", "demand_node", "penalty_up", b64(1.0, "float")]], fixture_json=STOCH)
     step = steps["2day_dispatch"]

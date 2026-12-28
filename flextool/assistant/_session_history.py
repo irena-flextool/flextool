@@ -17,6 +17,7 @@ from flextool.assistant._session_data import (
     SESSION_MESSAGES,
     SUMMARY_ANSWER_MAX,
     SUMMARY_MAX,
+    UNANSWERED,
     normalise_tool_name,
 )
 
@@ -103,6 +104,14 @@ def _answer_without_keep_line(message: Message) -> Message:
     return dataclasses.replace(message, text=text, provider_extra=extra)
 
 
+def _answer(messages: list[Message]) -> Message | None:
+    """The answer among the *messages* of one question: the last text the model wrote, its working notes apart.
+    ``None`` when there is none or the question is marked :data:`UNANSWERED`."""
+    if any(m.kind == UNANSWERED for m in messages):
+        return None
+    return next((m for m in reversed(messages) if m.role == "assistant" and m.kind != "note" and m.text.strip()), None)
+
+
 def answers_history(messages: list[Message], turns: int | None) -> tuple[list[Message], str]:
     """Earlier questions with their final answers as plain text (P3 §4.7): one user and one assistant message per
     answered question, the question as stored (with its context block, if it had one), without tool calls or
@@ -116,8 +125,7 @@ def answers_history(messages: list[Message], turns: int | None) -> tuple[list[Me
     for turn, group in groups.items():
         asked = [m.text for m in group if m.role == "user" and m.kind not in CONTROL_KINDS]
         question = "\n\n".join(q for q in [pending, *asked] if q.strip())
-        answer = next((m for m in reversed(group) if m.role == "assistant" and m.kind != "note" and m.text.strip()),
-                      None)
+        answer = _answer(group)
         if answer is None:
             pending = question
             continue
@@ -135,23 +143,12 @@ def carry_summary(messages: list[Message]) -> str:
     """The seed of `/new carry`: each earlier question and the first characters of its final answer, made here
     without a request."""
     lines = [SESSION_MESSAGES["summary_head"]]
-    question: str | None = None
-    answer = ""
-    pairs: list[tuple[str, str]] = []
-    for m in messages:
-        if m.role == "user" and m.kind not in CONTROL_KINDS:
-            if question is not None:
-                pairs.append((question, answer))
-            question = prompt.strip_context_block(m.text)
-            answer = ""
-        elif m.role == "assistant" and m.kind != "note" and m.text.strip():
-            answer = m.text
-    if question is not None:
-        pairs.append((question, answer))
-    for q, a in pairs:
-        lines.append(f"Question: {q.strip()}")
-        if a.strip():
-            lines.append(f"Answer: {caps_module.cap_text(a.strip(), SUMMARY_ANSWER_MAX)}")
+    asked = [i for i, m in enumerate(messages) if m.role == "user" and m.kind not in CONTROL_KINDS]
+    for start, end in zip(asked, [*asked[1:], len(messages)]):
+        lines.append(f"Question: {prompt.strip_context_block(messages[start].text).strip()}")
+        answer = _answer(messages[start:end])
+        if answer is not None:
+            lines.append(f"Answer: {caps_module.cap_text(answer.text.strip(), SUMMARY_ANSWER_MAX)}")
     return caps_module.cap_text("\n".join(lines), SUMMARY_MAX)
 
 

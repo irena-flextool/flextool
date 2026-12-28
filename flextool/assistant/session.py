@@ -3,7 +3,9 @@
 A :class:`Session` holds one conversation with one model.  :meth:`Session.run_turn` runs in a worker thread
 (:class:`TurnWorker`): it appends the question (with the context block when it changed), asks the model, runs the
 tool calls the model asks for — all of one answer in one round, at most ``max_calls_per_round`` — and asks again,
-for at most ``max_rounds`` rounds; then it asks for an answer without tools.  The history every request carries
+for at most ``max_rounds`` rounds; then it asks for an answer without tools.  A model that then only asks for
+another tool, or replies with nothing, leaves the question unanswered (:class:`~flextool.assistant.llm_errors.
+NoAnswer`): what it wrote before ("Let me look.") is the result's text, never its answer.  The history every request carries
 stays valid for every provider whatever happens: a tool call that was not run gets an error result (cut off,
 declined by the provider, stopped by the user, too many, FlexTool closed), and a stopped answer keeps its text
 without calls.
@@ -117,6 +119,7 @@ from flextool.assistant.llm_errors import (
     ErrorContext,
     HistoryRejected,
     LLMError,
+    NoAnswer,
     ProviderError,
     RateLimited,
     Refused,
@@ -148,6 +151,7 @@ from flextool.assistant._session_data import (
     TRUNCATION_SHARE,
     TurnCaps,
     TurnResult,
+    UNANSWERED,
     _Carried,
     _Pending,
     _STREAM_EVENTS,
@@ -933,6 +937,8 @@ class Session:
                                              and reply.stop not in ("length", "refused")):
                     # Nothing to keep: a blank answer is not stored, so no request ever carries it.
                     self._drop_dangling_control()
+                    if state.limit_reached:
+                        return self._unanswered(turn, turn_usage, state, emit)
                     self._save()
                     return self._fail(ProviderError(SESSION_MESSAGES["empty"], provider=self.route.label), "",
                                       state.rounds, turn_usage, state, emit)
@@ -961,6 +967,8 @@ class Session:
                     return self._done(state.final_text, turn_usage, state, emit)
                 if state.limit_reached:
                     self._answer_all(calls, "limit_call", turn)
+                    if not message.text.strip():
+                        return self._unanswered(turn, turn_usage, state, emit)
                     self._save()
                     return self._done(state.final_text, turn_usage, state, emit)
                 if state.part > 1 and any(call_signature(c) in state.seen for c in calls):
@@ -1211,6 +1219,18 @@ class Session:
         return TurnResult(text, True, None, state.rounds, usage, state.requests, state.total_calls, state.part - 1,
                           state.repeated)
 
+    def _unanswered(self, turn: int, usage: list[Usage], state: _TurnState, emit: OnEvent) -> TurnResult:
+        """End question *turn*, which reached its limit without an answer: the question is marked in the saved
+        conversation, and the message follows the text the model wrote before, if any."""
+        question = self._turn_start(turn)
+        self.messages[question] = dataclasses.replace(self.messages[question], kind=UNANSWERED)
+        self._save()
+        if state.final_text:
+            err = make_error(NoAnswer, "no_answer", self.error_ctx)
+        else:
+            err = NoAnswer(SESSION_MESSAGES["empty"], provider=self.route.label)
+        return self._fail(err, state.final_text, state.rounds, usage, state, emit)
+
     def _stop_error(self, reply: Reply) -> LLMError:
         if reply.stop == "length":
             max_tokens = self.caps.max_output_tokens or self.preset.default_max_output_tokens
@@ -1348,6 +1368,7 @@ __all__ = [
     "TurnCaps",
     "TurnResult",
     "TurnWorker",
+    "UNANSWERED",
     "call_signature",
     "carry_summary",
     "continuation_part",

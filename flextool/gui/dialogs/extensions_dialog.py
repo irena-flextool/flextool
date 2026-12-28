@@ -127,13 +127,16 @@ def ask_new_database_extensions(parent: tk.Misc, filename: str) -> tuple[str, ..
 class DatabaseExtensionsDialog(ModalBase):
     """The extensions of the database *path* (an input source called *name*): installed ones ticked and disabled,
     **Add** adds the ticked others.  *before_add* is asked first and stops the adding when it returns False (the
-    caller's check for uncommitted changes in the database editor)."""
+    caller's check for uncommitted changes in the database editor).  *report* gets the line that says what was
+    added (:func:`added_line`; the caller puts it in the job log); it is also logged."""
 
     def __init__(self, parent: tk.Misc, path: Path, name: str,
-                 before_add: Callable[[], bool] | None = None) -> None:
+                 before_add: Callable[[], bool] | None = None,
+                 report: Callable[[str], None] | None = None) -> None:
         super().__init__(parent, "Database extensions")
         self.path = Path(path)
         self.before_add = before_add
+        self.report = report
         self.heading(self.body, f"Extensions of {name}")
         self.paragraph(self.body, "Ticked and greyed: the database has it. Tick the ones to add and press Add; an "
                        "extension cannot be removed.", pady=(self.lh // 2, self.lh // 2))
@@ -163,22 +166,36 @@ class DatabaseExtensionsDialog(ModalBase):
             return
         if self.before_add is not None and not self.before_add():
             return
-        out = io.StringIO()
         try:
-            with contextlib.redirect_stdout(out):
-                add_extensions(str(self.path), names)
+            with contextlib.redirect_stdout(io.StringIO()):   # its summary line: added_line says it with titles
+                added = add_extensions(str(self.path), names)
         except ExtensionInstallError as exc:
             message_box.tell(self, "The extensions were not added", str(exc), kind="error", docs=DOCS)
         except Exception as exc:
             logger.warning("Adding extensions %s to %s failed", names, self.path, exc_info=True)
             message_box.tell(self, "The extensions were not added", f"{self.path.name}: {exc}",
                              "The full error is in the FlexTool log.", kind="error", docs=DOCS)
-        for line in out.getvalue().splitlines():
+        else:
+            line = added_line(self.path.name, added, names)
             logger.info(line)
+            if self.report is not None:
+                self.report(line)
         self.refresh()
 
     def cancel(self) -> None:
         self.close()
+
+
+def added_line(filename: str, added: Iterable[str], asked: Iterable[str]) -> str:
+    """What an **Add** did, with the extensions' titles in FlexTool's order: "Added extensions: Reserves,
+    Stochastics to core.sqlite" (*added* includes the extensions the asked ones need), or, when the database had
+    them all, that it already has the *asked* ones."""
+    titles = shipped_tags().titles
+    added = frozenset(added)
+    if added:
+        return f"Added extensions: {', '.join(titles[n] for n in extension_names() if n in added)} to {filename}"
+    asked = frozenset(asked)
+    return f"{filename} already has {', '.join(titles[n] for n in extension_names() if n in asked)}"
 
 
 def database_extensions(path: Path) -> tuple[frozenset[str], str | None]:

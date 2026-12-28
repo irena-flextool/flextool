@@ -29,6 +29,11 @@ tier in that proportion).  With uneven demand (``inflow`` per hour):
   of it: 35 per 4 h, 0.07665 M; R1 (cap 0.75 − 0.5) and the later rolls draw nothing.  (By hours: 0.25 / 0.75, 1 MWh
   for 2, 17.5.)  The realized dispatch is the single solve's, the cost is not: the rolling tier cap is paced by the
   hours reached (R0 may use half of tier 1), as the ladder documents.  Nested: the rolling one.
+
+A commodity may have both ladders (one per alternative, or both in one); ``price_method`` selects.  Beside the annual one
+above, a cumulative ladder at a tenth of its prices: tier 1 1 CUR/MWh up to 2190 MWh in all (1 MWh of the 4 h, 1 year),
+tier 2 2 CUR/MWh.  The single solve's cost is 70 · 2190 with the annual ladder and (1 + 3 · 2) · 2190 = 7 · 2190 =
+0.01533 M CUR with the cumulative one.
 """
 from __future__ import annotations
 
@@ -37,18 +42,14 @@ import math
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.model.test_co2_cap_fees import _annual_line, _spec
 
-pack, pmap, array = scm.pack, scm.pmap, scm.array
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
 
 EXPECTED = 70.0 * 2190.0 / 1e6
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _tier(price: float, quantity: float) -> dict:
@@ -57,7 +58,7 @@ def _tier(price: float, quantity: float) -> dict:
 
 def _ladder_spec(*, rolling: bool = False, nested: bool = False, demand: tuple | None = None) -> dict:
     """The model above; *demand*: the MWh of each hour t01-t04 (1 each without)."""
-    spec = _spec(caps=[("co2_max_period", pack(1.0, "float"))], rolling=rolling, nested=nested)
+    spec = _spec(caps=[("co2_max_annual", b64(1.0, "float"))], rolling=rolling, nested=nested)
     spec["entities"] = [e for e in spec["entities"] if not e[0].startswith("group")]
     values = [v for v in spec["parameter_values"] if v[0] != "group"
               and not (v[0] == "commodity" and v[2] in ("price", "co2_content"))]
@@ -67,9 +68,9 @@ def _ladder_spec(*, rolling: bool = False, nested: bool = False, demand: tuple |
     if demand is not None:
         values = [v for v in values if not (v[0] == "node" and v[2] == "inflow")]
         values.append(["node", "elec", "inflow",
-                       pack(pmap([(t, -q) for t, q in zip(scm.STEPS, demand)], index_name="time"), "map"), "init"])
-    values += [["commodity", "coal", "price_method", pack("price_ladder_annual", "str"), "init"],
-               ["commodity", "coal", "price_ladder_annual", pack(ladder, "map"), "init"]]
+                       b64(pmap([(t, -q) for t, q in zip(scm.STEPS, demand)], index_name="time"), "map"), "init"])
+    values += [["commodity", "coal", "price_method", b64("price_ladder_annual", "str"), "init"],
+               ["commodity", "coal", "price_ladder_annual", b64(ladder, "map"), "init"]]
     if nested:
         # up plans for st: no CO2 plan to hand down without the group.
         values = [v for v in values if not (v[0] == "solve" and v[2] == "plans_to_lower_solve_periods")]
@@ -113,5 +114,19 @@ def test_ladder_purchase_realized_by_energy(tmp_path, demand, shape):
     """A roll's realized ladder purchase is the part its realized steps draw (module docstring)."""
     _steps, pq = _results(_ladder_spec(rolling=shape == "rolling", nested=shape == "nested", demand=demand), tmp_path)
     expected = UNEVEN[demand, shape] * 2190.0 / 1e6
+    assert _annual_line(pq, "commodity_cost") == pytest.approx([expected], rel=1e-9)
+    assert _unit_commodity_cost(pq) == pytest.approx([expected], rel=1e-9)
+
+
+@pytest.mark.parametrize("method, per_4h", [("price_ladder_annual", 70.0), ("price_ladder_cumulative", 7.0)])
+def test_the_cost_is_that_of_the_ladder_that_price_method_selects(tmp_path, method, per_4h):
+    """The commodity has both ladders (module docstring)."""
+    spec = _ladder_spec()
+    cumulative = pmap([("1", _tier(1.0, 2190.0)), ("2", _tier(2.0, math.inf))], index_name="tier")
+    spec["parameter_values"] = [v for v in spec["parameter_values"] if v[2] != "price_method"] + [
+        ["commodity", "coal", "price_method", b64(method, "str"), "init"],
+        ["commodity", "coal", "price_ladder_cumulative", b64(cumulative, "map"), "init"]]
+    _steps, pq = _results(spec, tmp_path)
+    expected = per_4h * 2190.0 / 1e6
     assert _annual_line(pq, "commodity_cost") == pytest.approx([expected], rel=1e-9)
     assert _unit_commodity_cost(pq) == pytest.approx([expected], rel=1e-9)

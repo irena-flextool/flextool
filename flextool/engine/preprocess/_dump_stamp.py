@@ -2,9 +2,8 @@
 
 The two CSV dump writers, :func:`flextool.engine.output._dump_csvs.dump_csvs` (behind ``FlexData.dump_csvs``) and
 :meth:`FlexDataProvider.snapshot_processed_inputs`, call :func:`write_dump_stamp` on the folder they wrote.  The
-stamp records which dump layout and which engine wrote the folder, so a reader can refuse or warn on a dump it was not
-written for.  The writers are supported; reading a dump back is not (that lives in ``flextool.engine._csv_reload``,
-which this module must not import).
+stamp records which dump layout and which engine wrote the folder, for whoever inspects or compares dumps; FlexTool does
+not read a dump back.
 
 Stamp fields (``json.dumps(..., indent=1, sort_keys=True)``; no timestamp, so dump folders stay deterministic):
 

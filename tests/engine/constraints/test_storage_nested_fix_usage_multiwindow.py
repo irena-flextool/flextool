@@ -36,18 +36,10 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from polar_high import Param, Problem
-from flextool.engine import build_flextool
+from polar_high import Param
 from flextool.engine.preprocess.flex_data import FlexData
 
-from .conftest import _time_axes, solver_options
-
-
-def _solve(data: FlexData):
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
+from .conftest import _solve, _time_axes
 
 
 def _storage_4t_fix_usage(*, cap1: float, cap2: float,

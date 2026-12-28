@@ -73,7 +73,7 @@ from flextool.update_flextool.db_migration.common import (
     scenarios_text,
     winning_value,
 )
-from flextool.update_flextool.db_migration.v85 import _fmt, _old_size
+from flextool.update_flextool.db_migration.v85 import _fmt, _old_size, given_existing, given_unit_sizes
 
 #: The capacity coefficients of a part (in service, invested, retired): the built-in storage's
 #: ``constraint_flow_capacity_coeff`` / ``_invested_`` / ``_retired_`` (:data:`FLOW_CAPACITY_COEFFS`), which the
@@ -311,8 +311,7 @@ class _Data:
 
 def _flow_size(cap, count, unit: float):
     """The built-in flow size F with ``count × F`` = the part's existing capacity *cap*, or a reason."""
-    counts = _values(count) if count is not None else [0.0]
-    caps = _values(cap) if cap is not None else [0.0]
+    counts, caps = _values(count), _values(cap)
     if all(n == 0.0 for n in counts) and all(c == 0.0 for c in caps):
         return unit, None
     if isinstance(cap, Map) and isinstance(count, Map) and list(map(str, cap.indexes)) != list(map(str, count.indexes)):
@@ -812,7 +811,7 @@ class _Plan:
             for src, dst in (("is_DC", "is_non_synchronous"), ("invest_cost", "invest_cost_flow"),
                              ("fixed_cost", "fixed_cost_flow")):
                 self.pointwise(conv, (*c, src), dst)
-            # no_losses_no_variable_cost ignores the cost (W-0590): none is written when every alternative says so
+            # no_losses_no_variable_cost does not use the cost: none is written when every alternative says so
             signed_only = bool(transfers) and set(transfers.values()) == {SIGNED}
             costs = {} if signed_only else self.pointwise(conv, (*c, "other_operational_cost"), "other_operational_cost")
             cost_method = "both_directions" if costs else None
@@ -962,13 +961,14 @@ class _Plan:
             if st_method not in (None, "not_allowed"):
                 self.invest_any = True
             # a maximum the invest_method reads and the scenario does not give is an input error of the old model
-            # (input_derivation._validators._missing_maxima): such a storage is not converted into a valid one
+            # (input_derivation._validators._limits): such a storage is not converted into a valid one
             own_method = d.resolve("storage", (s,), "invest_method", alts)
             for cls, b, method in [("storage", (s,), own_method),
                                    *((c, n, d.resolve(c, n, "invest_method", alts))
                                      for c, n in self.invest_parts().values())]:
                 for name in REQUIRED_MAXIMA:
-                    if method in PART_LIMITS[name] and d.resolve(cls, b, name, alts) is None:
+                    # (an empty map cancels a value of a lower alternative: no number, no value)
+                    if method in PART_LIMITS[name] and not _leaves(d.resolve(cls, b, name, alts)):
                         note(f"{cls} {b[0]} has invest_method {method} but no {name} (an input error: give it a "
                              "value, 0 or inf)", scen)
             # one availability: the storage's is that of its flow capacity and also scales its state profiles
@@ -1004,12 +1004,10 @@ class _Plan:
                     if not _same(d.resolve(cls, b, name, alts), d.resolve("storage", (s,), name, alts)):
                         note(f"{cls} {b[0]} has another {name} than the storage (a built-in storage has one lifecycle)",
                              scen)
-                vu = {a: v for a, v in d.by_alt(cls, b, "virtual_unitsize").items()
-                      if isinstance(v, (int, float)) and v > 0}
-                ex = {a: v for a, v in d.by_alt(cls, b, "existing").items() if v is not None}
-                unit, cap = _old_size(alts, vu, ex)
+                unit, cap = _old_size(alts, given_unit_sizes(d.by_alt(cls, b, "virtual_unitsize")),
+                                      given_existing(d.by_alt(cls, b, "existing")))
                 count = d.explicit("storage", (s,), "number_of_existing_storages", alts)
-                if any(x != 0.0 for v in (cap, count) if v is not None for x in _values(v)):
+                if any(x != 0.0 for v in (cap, count) for x in _values(v)):
                     self.size_free[p] = False
                 size, why = _flow_size(cap, count, unit)
                 if why:

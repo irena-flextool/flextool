@@ -42,8 +42,8 @@ UPGRADED = MESSAGE_SPECS["database_upgraded"]
 W0490 = MESSAGE_SPECS["value_list_check"]
 UNREADABLE = MESSAGE_SPECS["database_unreadable"]
 UPDATE = MESSAGE_SPECS["update_available"]
-#: W-0491's spec (P7b registers the real one): a non-dismissable note, not an attention message.
-NOTE_STUB = MessageSpec("list_defaults_lost_stub", "database", dismissable=False, attention=False, docs="W-0490")
+#: A non-dismissable note that is not an attention message.
+NOTE_STUB = MessageSpec("note_stub", "database", dismissable=False, attention=False, docs="W-0490")
 
 
 def _msg(spec: MessageSpec, subject: str, instance: str = "") -> GuiMessage:
@@ -699,7 +699,6 @@ def test_failure_lines_route_failed_and_unexplained_results():
 
 def _empty_sqlite(path: Path) -> Path:
     """A valid SQLite file that is not a Spine database: its data version cannot be read."""
-    import sqlite3
 
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
@@ -904,6 +903,35 @@ def test_project_rename_keeps_its_messages(tmp_path, monkeypatch):
     assert set(after.pending("solver_defaults_updated")) == {project_key(tmp_path / "projects" / "Beta")}
 
 
+def test_a_file_that_is_not_a_database_says_so_first(tmp_path):
+    """Random bytes as ``broken.sqlite`` in input_sources: its message is titled as the docs name it, and its first
+    line says what the details (SQLite's "file is not a database", last) mean.  A locked file keeps the frozen-marker
+    wording, as the marker of a readable database could not be read."""
+    from flextool.gui.data_models import ProjectSettings
+    from flextool.gui.input_sources import InputSourceManager, PlanningNote
+
+    project = tmp_path / "project"
+    (project / "input_sources").mkdir(parents=True)
+    (project / "input_sources" / "broken.sqlite").write_bytes(os.urandom(4096))
+    mgr = InputSourceManager(project, ProjectSettings())
+    notes = mgr.plan_db_migrations()[3]
+    assert [(n.kind, n.name) for n in notes] == [("frozen_unreadable", "broken.sqlite")]
+    center = _center(tmp_path / "s.json", ms.unreadable_source(lambda: mgr.planning_notes))
+    center.recompute("refresh")
+    (msg,) = center.messages
+    assert msg.title == "FlexTool cannot read this database file"
+    assert msg.paragraphs[0] == "This file is not a FlexTool database, or it is damaged."
+    assert msg.paragraphs[-1] == "Details: file is not a database"
+    _check_style(msg)
+
+    damaged = PlanningNote("frozen_unreadable", "d.sqlite", tmp_path / "d.sqlite", "database disk image is malformed")
+    assert ms.unreadable_text(damaged)[0] == "FlexTool cannot read this database file"
+    locked = PlanningNote("frozen_unreadable", "l.sqlite", tmp_path / "l.sqlite", "database is locked")
+    title, paragraphs = ms.unreadable_text(locked)
+    assert title == "FlexTool cannot tell whether this file is frozen"
+    assert paragraphs[-1] == "Details: database is locked"
+
+
 def _set_version(path: Path, version: int) -> None:
     """As ``tests/update_flextool/test_frozen_guard.py::_set_version``: the ``model.version`` default."""
     from spinedb_api import DatabaseMapping, import_data
@@ -956,6 +984,7 @@ def _w0490_project(tmp_path: Path, schema_db_url: str):
     from flextool.gui.input_sources import InputSourceManager
     from flextool.update_flextool import value_list_answers as va
     from flextool.update_flextool import value_list_repair as vr
+    from flextool.update_flextool import value_list_suspects as vs
     from flextool.update_flextool import value_list_write as vw
     from tests.update_flextool._value_list_cases import make_hit
 
@@ -963,9 +992,9 @@ def _w0490_project(tmp_path: Path, schema_db_url: str):
     output = tmp_path / "out" / "hit_repaired.sqlite"
     output.parent.mkdir()
     a = vr.analyse(vr.snapshot(case.path, output.parent, name=output.name))
-    found = vr.all_suspects(a)
+    found = vs.suspects(a)
     plan = va.make_plan(a, found, {s.item: va.Answer(va.SET, "not_allowed") for s in found})
-    assert vw.write_copy(a, plan, output, source=case.path).part_a_record
+    assert vw.write_copy(a, plan, output, source=case.path).record
     sources = tmp_path / "P" / "input_sources"
     sources.mkdir(parents=True)
     shutil.copy2(case.path, sources / "model.sqlite")
@@ -975,7 +1004,7 @@ def _w0490_project(tmp_path: Path, schema_db_url: str):
 
 def test_w0490_message_for_the_original_only(schema_db_url, tmp_path):
     """The hit file gives one non-dismissable W-0490 message, upgraded on 19.9.2024 (``HIT_DATE``); its repaired
-    copy, which holds a valid record, gives none.  The button copies exactly ``repair_command(path, shell=repair_shell())``."""
+    copy, which holds a valid record, gives none.  The button copies exactly ``repair_command(path, shell=user_shell())``."""
     from flextool.cli.cmd_repair_value_list import repair_command
 
     mgr, sources = _w0490_project(tmp_path, schema_db_url)
@@ -992,10 +1021,10 @@ def test_w0490_message_for_the_original_only(schema_db_url, tmp_path):
         center.dismiss(msg)
     assert msg.action is not None and msg.action.label == "Copy repair command"
     assert msg.action.run() == "Copied"
-    assert copied == [repair_command(sources / "model.sqlite", shell=ms.repair_shell())]
+    assert copied == [repair_command(sources / "model.sqlite", shell=ms.user_shell())]
     assert msg.action.tooltip == ms.repair_tooltip()
     # Windows: the PowerShell form (Windows Terminal's default shell), said so on the button; posix elsewhere.
-    assert (ms.repair_shell("nt"), ms.repair_shell("posix")) == ("powershell", "posix")
+    assert (ms.user_shell("nt"), ms.user_shell("posix")) == ("powershell", "posix")
     assert (ms.repair_tooltip("nt"), ms.repair_tooltip("posix")) == ("Paste into PowerShell",
                                                                     "Paste into a terminal")
 
@@ -1095,113 +1124,142 @@ def test_a_file_flextool_cannot_read_gets_one_message_not_two(schema_db_url, tmp
                    ("model.sqlite", W0490.id)]
 
 
-# -- W-0491 (P7b) ----------------------------------------------------------------------------------------------------
-LIST_DEFAULTS = MESSAGE_SPECS["list_defaults_lost"]
-_LOST = ["unit.conversion_method", "solve.solve_mode"]
-_STORAGE = "storage.storage_start_end_method"
+# == defaults that are not FlexTool's ================================================================================
 
 
-def _w0491_project(tmp_path: Path, schema_db_url: str):
-    """A project with ``model.sqlite`` (``make_lost_defaults``: two empty bug-reachable defaults and the storage
-    default) and its repaired copy ``model_repaired.sqlite`` (P5's writer, every default restored: a valid part B
-    record of the empty set ``[]``)."""
+def _defaults_project(tmp_path, schema_db_url, changes: dict[str, dict]):
+    """A project with one source per item of *changes* ``{name: {(class, parameter): default}}``."""
     import shutil
+
+    from spinedb_api import to_database
 
     from flextool.gui.data_models import ProjectSettings
     from flextool.gui.input_sources import InputSourceManager
-    from tests.update_flextool._value_list_cases import make_lost_defaults, repair_part_b
+    from flextool.update_flextool.db_handle import open_database_mapping
 
-    case = make_lost_defaults(tmp_path, [*_LOST, _STORAGE], schema_db=schema_db_url)
-    output = repair_part_b(case.path, tmp_path / "out" / "lost_repaired.sqlite")
     sources = tmp_path / "P" / "input_sources"
     sources.mkdir(parents=True)
-    shutil.copy2(case.path, sources / "model.sqlite")
-    shutil.copy2(output, sources / "model_repaired.sqlite")
+    for name, defaults in changes.items():
+        shutil.copy2(schema_db_url.removeprefix("sqlite:///"), sources / name)
+        _change_defaults(open_database_mapping, to_database, sources / name, defaults)
     return InputSourceManager(tmp_path / "P", ProjectSettings()), sources
 
 
-def test_w0491_message_for_the_original_only_and_capped(schema_db_url, tmp_path):
-    """The file with lost defaults gives one non-dismissable, non-attention message whose instance is the hash of
-    its sorted empty set (sha1 of the newline-joined names, 12 hex); the repaired copy gives none.  It opens the
-    list at two project opens, not at the third, and stays listed; the button copies ``repair_command(path)``."""
-    import hashlib
+def _change_defaults(open_database_mapping, to_database, path: Path, defaults: dict) -> None:
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        for (cls, name), default in defaults.items():
+            raw, kind = to_database(default)
+            pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
+            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        if defaults:
+            db.commit_session("defaults")
 
-    from flextool.cli.cmd_repair_value_list import repair_command
 
-    mgr, sources = _w0491_project(tmp_path, schema_db_url)
+def _defaults_center(tmp_path, mgr, copied=None) -> MessageCenter:
+    return _center(tmp_path / "s.json", ms.changed_defaults_source(
+        mgr.changed_defaults, lambda: [p for p, _f in mgr.value_list_findings()],
+        (copied if copied is not None else []).append))
+
+
+def test_changed_defaults_give_one_message_per_database(schema_db_url, tmp_path):
+    """Two of three databases have changed defaults.  The text is that of a run; the command that the button copies works
+    and ends the message."""
+    import subprocess
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {
+        "a.sqlite": {("unit", "efficiency"): 0.9, ("group", "has_inertia"): "yes"}, "b.sqlite": {},
+        "c.sqlite": {("unit", "efficiency"): 0.8}})
     copied: list[str] = []
-    store = tmp_path / "s.json"
-    source = ms.list_defaults_source(mgr.list_defaults_findings, copied.append)
-    center = _center(store, source)
-    center.recompute("project_open")
-    (msg,) = center.messages
-    empty = "solve.solve_mode\nstorage.storage_start_end_method\nunit.conversion_method"
-    assert (msg.spec, msg.subject_key, msg.subject_label, msg.instance) == (
-        LIST_DEFAULTS, database_key(sources / "model.sqlite"), "model.sqlite",
-        hashlib.sha1(empty.encode()).hexdigest()[:12])
-    assert (LIST_DEFAULTS.dismissable, LIST_DEFAULTS.attention, LIST_DEFAULTS.docs) == (False, False, "W-0491")
-    assert msg.title == "Method parameter defaults lost in an old upgrade"
-    assert "storage start and end handling (storage_start_end_method)" in msg.paragraphs[0]
+    center = _defaults_center(tmp_path, mgr, copied)
+    assert center.recompute("project_open") == center.messages[0].key
+    assert [m.subject_label for m in center.messages] == ["a.sqlite", "c.sqlite"]
+    msg = center.messages[0]
+    assert msg.title == "A run of this database stops"
+    assert msg.paragraphs == (
+        "The input database has 2 defaults that differ from FlexTool's:",
+        "group.has_inertia: yes (FlexTool: no)\nunit.efficiency: 0.9 (FlexTool: 1)",
+        "FlexTool does not run such a database: a changed default would count for some entities and not for others.",
+        "To put it right, give the value to the entities that should have it and set the default back to FlexTool's.",
+        "The Copy reset command button copies the command that does this, to paste into a terminal; it keeps a backup and "
+        "writes a report, and results can change.")
     _check_style(msg)
-    with pytest.raises(ValueError):
-        center.dismiss(msg)
-    assert msg.action.label == "Copy repair command" and msg.action.run() == "Copied"
-    assert copied == [repair_command(sources / "model.sqlite", shell=ms.repair_shell())]
-    assert _open_project(store, source) is not None
-    assert _open_project(store, source) is not None
-    third = _center(store, source)
-    assert third.recompute("project_open") is None, "the third project open does not open the list"
-    assert [m.key for m in third.messages] == [msg.key]
+    assert msg.action.label == "Copy reset command" and msg.action.run() == "Copied"
+    if os.name != "nt":                                     # the button's PowerShell form is tested with the repair tool
+        env = {**os.environ, "PYTHONPATH": str(Path(ms.__file__).resolve().parents[2])}
+        subprocess.run(copied[0], shell=True, check=True, env=env, capture_output=True, timeout=300)
+        center.recompute("refresh")
+        assert [m.subject_label for m in center.messages] == ["c.sqlite"]
 
 
-def test_w0491_text_without_the_storage_default(schema_db_url, tmp_path):
-    """Without ``node.storage_start_end_method`` among the empty names the text says results do not change and has
-    no storage sentence; a damaged file gives no message."""
-    from flextool.gui.data_models import ProjectSettings
-    from flextool.gui.input_sources import InputSourceManager
-    from tests.update_flextool._value_list_cases import make_lost_defaults
+def test_no_reset_command_for_a_value_list_that_is_not_flextools(schema_db_url, tmp_path):
+    """The reset command cannot help there: no button; the documentation has the steps."""
+    from tests.update_flextool._foreign_list import NOT_FLEXTOOLS, foreign_list_db
 
-    sources = tmp_path / "P" / "input_sources"
-    sources.mkdir(parents=True)
-    make_lost_defaults(sources, _LOST, schema_db=schema_db_url, name="model.sqlite")
-    (sources / "broken.sqlite").write_bytes(b"not a database")
-    mgr = InputSourceManager(tmp_path / "P", ProjectSettings())
-    center = _center(tmp_path / "s.json", ms.list_defaults_source(mgr.list_defaults_findings, lambda _t: None))
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"a.sqlite": {}})
+    (sources / "a.sqlite").unlink()
+    foreign_list_db(sources / "a.sqlite")
+    center = _defaults_center(tmp_path, mgr)
     center.recompute("project_open")
-    (msg,) = center.messages
-    assert msg.subject_label == "model.sqlite"
-    assert "Results do not change." in msg.paragraphs[0] and "storage" not in msg.paragraphs[0]
+    msg, = center.messages
+    assert msg.title == "A run of this database stops" and msg.action is None
+    assert msg.paragraphs == (
+        "The input database has 1 default that differs from FlexTool's:",
+        "storage.storage_method: round_trip (FlexTool: round_trip_combined_limit)",
+        NOT_FLEXTOOLS.strip(),
+        "Upgrade an older copy of the database instead, or move the data to a new database through an Excel file: the "
+        "documentation shows how.")
     _check_style(msg)
 
 
-def test_w0491_failed_read_is_not_cached_and_keeps_a_showing_note(schema_db_url, tmp_path, monkeypatch):
-    """A W-0491 read that fails gives no note by design, but it is never cached: a note that was showing stays
-    while the read fails (a lock or a transient error never hides it for good), and an unchanged file whose read
-    failed is read again at the next refresh."""
-    from flextool.update_flextool import list_default_restore as ldr
+def test_a_dismissed_default_message_comes_back_for_other_defaults(schema_db_url, tmp_path):
+    from spinedb_api import to_database
 
-    mgr, sources = _w0491_project(tmp_path, schema_db_url)
-    center = _center(tmp_path / "s.json", ms.list_defaults_source(mgr.list_defaults_findings, lambda _t: None))
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"a.sqlite": {("unit", "efficiency"): 0.9}})
+    center = _defaults_center(tmp_path, mgr)
     center.recompute("project_open")
-    (shown,) = center.messages
-    real, reads, fail = ldr.list_defaults_lost_ro, [], {"on": True}
+    center.dismiss(center.messages[0])
+    assert _defaults_center(tmp_path, mgr).recompute("project_open") is None
+    _change_defaults(open_database_mapping, to_database, sources / "a.sqlite", {("unit", "min_load"): 0.3})
+    again = _defaults_center(tmp_path, mgr)
+    assert again.recompute("project_open") is not None and len(again.messages) == 1
 
-    def flaky(path, **kw):
-        reads.append(Path(path).name)
-        if fail["on"]:
-            raise sqlite3.OperationalError("database is locked")
-        return real(path, **kw)
 
-    monkeypatch.setattr(ldr, "list_defaults_lost_ro", flaky)
-    for name in ("model.sqlite", "model_repaired.sqlite"):
-        stat = (sources / name).stat()
-        os.utime(sources / name, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
-    center.recompute("refresh")
-    center.recompute("refresh")
-    assert sorted(reads) == ["model.sqlite"] * 2 + ["model_repaired.sqlite"] * 2, "failed reads are not cached"
-    assert [m.key for m in center.messages] == [shown.key], "the showing note stays; the repaired copy has none"
-    fail["on"] = False
-    center.recompute("refresh")
-    center.recompute("refresh")
-    assert sorted(reads) == ["model.sqlite"] * 3 + ["model_repaired.sqlite"] * 3, "read once more, then cached"
-    assert [m.key for m in center.messages] == [shown.key]
+def test_no_default_message_for_another_version_or_beside_w0490(schema_db_url, tmp_path):
+    """A database at version 89 is for the upgrade; one that W-0490 names is repaired first (its three *invest_method*
+    defaults differ)."""
+    import shutil
+
+    from tests.update_flextool._rerun import restamp_file
+    from tests.update_flextool._value_list_cases import make_hit
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"old.sqlite": {("unit", "efficiency"): 0.9}})
+    restamp_file(sources / "old.sqlite", 89)
+    shutil.copy2(make_hit(tmp_path, schema_db_url).path, sources / "hit.sqlite")
+    assert [p.name for p, _found in mgr.changed_defaults()] == ["hit.sqlite"]
+    center = _defaults_center(tmp_path, mgr)
+    assert center.recompute("project_open") is None and center.messages == ()
+
+
+def test_the_defaults_are_read_once_and_a_busy_database_does_not_hold_the_window(schema_db_url, tmp_path, monkeypatch):
+    """An unchanged file is read once.  A file that another program is writing to is given up after a second, not after
+    Spine's half an hour, and read again at the next refresh."""
+    import sqlite3
+    import time
+
+    from flextool.update_flextool import shipped_defaults
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"a.sqlite": {("unit", "efficiency"): 0.9}})
+    con = sqlite3.connect(sources / "a.sqlite", isolation_level=None)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        start = time.monotonic()
+        assert mgr.changed_defaults() == []
+        assert time.monotonic() - start < 30
+    finally:
+        con.close()
+    real, reads = shipped_defaults.file_differences, []
+    monkeypatch.setattr(shipped_defaults, "file_differences", lambda p: reads.append(p.name) or real(p))
+    assert len(mgr.changed_defaults()) == 1 and len(mgr.changed_defaults()) == 1
+    assert reads == ["a.sqlite"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from functools import partial
 from pathlib import Path
 
 import pandas as pd
@@ -32,11 +33,14 @@ from flextool.scenario_comparison.dispatch_mappings import (
 )
 from flextool.scenario_comparison.dispatch_plots import create_dispatch_plots
 from flextool.scenario_comparison.plan_union import (
+    LEFT_OUT,
+    RowMerges,
     derive_comparison_config,
     has_comparison_view,
+    union_raw_data,
 )
 from flextool.plot_outputs.config import _is_single_config, flatten_new_format
-from flextool.plot_outputs.orchestrator import plot_data_wanted, plot_dict_of_dataframes
+from flextool.plot_outputs.orchestrator import YEARS_TABLE, compute_all_plot_plans, plot_data_wanted, write_plot_files
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
 
 
@@ -188,8 +192,7 @@ def _derive_comparison_settings(plots_flat: dict) -> dict:
     Drops entries with no comparison view — those lacking ``scenario_rule``
     *and* an explicit ``comparison_overrides.map_dimensions_for_plots`` (see
     :func:`~flextool.scenario_comparison.plan_union.has_comparison_view`).
-    Produces the same flat-dict shape that ``plot_dict_of_dataframes`` and
-    ``compute_all_plot_plans`` expect.
+    Produces the same flat-dict shape that ``compute_all_plot_plans`` expects.
     """
     out: dict = {}
     for rk, cfg_dict in plots_flat.items():
@@ -220,13 +223,13 @@ def _derive_comparison_settings(plots_flat: dict) -> dict:
     return out
 
 
-def comparison_unit_context(scenario_folders, parquet_dirs) -> dict:
+def comparison_unit_context(member_dirs: dict[str, Path]) -> dict:
     """``{scenario folder name: UnitContext}`` of the compared scenarios: each folder's ``_unit_context.json``
     (an empty context when every node is MWh) with the folder's parquet footers, so a compared table shows the
     units each scenario's run wrote (:func:`~flextool.process_outputs._output_meta.replay_unit_context`)."""
     from flextool.process_outputs._output_meta import replay_unit_context
 
-    return {name: replay_unit_context(d) for name, d in zip(scenario_folders, parquet_dirs)}
+    return {name: replay_unit_context(d) for name, d in member_dirs.items()}
 
 
 def comparison_column_units(name: str, df, unit_ctx) -> "tuple[dict | None, dict | None]":
@@ -274,6 +277,15 @@ def unit_differences(sheets, unit_ctx) -> list[str]:
             notes.append(f"Note: {raw_key}: the scenarios have different units of measure for {shown}{more} "
                          f"(each scenario's column has its own unit; they are not summed).")
     return notes
+
+
+def _plot_tables(combined: dict[str, pd.DataFrame], member_dirs: dict[str, Path], merges: RowMerges) -> dict:
+    """The compared tables as ``compute_all_plot_plans`` takes them: per result of *combined* a function that puts the scenarios
+    side by side (``None`` for a table without rows in every folder, which is a result all the same).  The years of the periods are always among them and have to be readable in every folder that has them: a
+    weighted plot without the years of a scenario would be wrong."""
+    tables = {name: (lambda: None) if df.empty else partial(union_raw_data, member_dirs, name, merges)
+              for name, df in combined.items()}
+    return tables | {YEARS_TABLE: partial(union_raw_data, member_dirs, YEARS_TABLE, required=True)}
 
 
 def run(
@@ -345,9 +357,11 @@ def run(
     scenario_folders = usable_members(scenario_folders, parquet_subdir)
     members_before = (comparison_members(_member_dirs(scenario_folders, parquet_subdir))
                       if comparison_parquet_dir else [])
+    left_out: dict[str, list[str]] = {}     # the scenarios whose table of a result cannot stand beside the others'
+    merges = RowMerges()        # the row orders of the compared scenarios, shared by the tables and the plots
     scenario_folders, results = get_scenario_results(
         db_url=db_url, parquet_subdir=parquet_subdir,
-        scenario_folders=scenario_folders,
+        scenario_folders=scenario_folders, merges=merges, left_out=left_out,
     )
     combined_dfs = results.to_dict()
 
@@ -431,20 +445,15 @@ def run(
     # For --parquet-base-dir mode (subdir=''): parquets at base_dir/name/
     # For DB mode (subdir='output_parquet'): parquets at folder/subdir/name/
     from flextool.plot_outputs.format_helpers import load_timeline_breaks, write_timeline_breaks
-    break_dirs = []
-    for name, folder in scenario_folders.items():
-        if parquet_subdir:
-            break_dirs.append(os.path.join(folder, parquet_subdir, name))
-        else:
-            break_dirs.append(os.path.join(folder, name))
-    break_times = load_timeline_breaks(*break_dirs)
+    member_dirs = _member_dirs(scenario_folders, parquet_subdir)
+    break_times = load_timeline_breaks(*member_dirs.values())
     # A dispatch plot shows one scenario on its own steps: it breaks where that scenario's timeline does
     scenario_break_times = {
-        name: load_timeline_breaks(d) for name, d in zip(scenario_folders, break_dirs)
+        name: load_timeline_breaks(d) for name, d in member_dirs.items()
     }
     # The units of each scenario folder (keyed like the data's ``scenario`` level: the folder name): its
     # parquet footers first, then its node units.
-    unit_ctx = comparison_unit_context(scenario_folders, break_dirs)
+    unit_ctx = comparison_unit_context(member_dirs)
 
     # Write combined comparison parquets if output directory specified
     if comparison_parquet_dir:
@@ -457,11 +466,6 @@ def run(
                 col_meta, table_row_units = comparison_column_units(name, df, unit_ctx)
                 write_lean_parquet(df, os.path.join(comparison_parquet_dir, f"{name}.parquet"), write_id=write_id,
                                    column_metadata=col_meta, row_units=table_row_units)
-        # Also write a metadata file with the scenario list and the runs the folders held, checked again now that
-        # every member file has been read (parquets, dispatch mappings, timeline breaks)
-        write_comparison_metadata(
-            comparison_parquet_dir, scenarios,
-            settled_members(members_before, _member_dirs(scenario_folders, parquet_subdir)), written_at, write_id)
         # The union of the scenarios' break steps: a break of one scenario also cuts the others' lines,
         # since the scenarios share one time axis.
         write_timeline_breaks(comparison_parquet_dir, break_times)
@@ -470,52 +474,51 @@ def run(
     # The result viewer's files: a failure in one is collected, every other output of the comparison is still
     # written, and the collected failures fail the comparison at the end (ViewerFilesFailed).
     viewer_failures = ViewerFailures("Scenario comparison")
-    # Compute plot plans for the viewer (always in comparison parquet dir)
+    # The plot plans, computed once: saved in the comparison parquet dir, and the image files are drawn from them.
+    plots = []
+    # The failures of single plots are collected one by one inside; this item collects any other.
+    with viewer_failures.item("the plot plans and the image files"):
+        plots = compute_all_plot_plans(
+            _plot_tables(combined_dfs, member_dirs, merges),
+            settings['plots'], comparison_parquet_dir,
+            active_settings=active_configs,
+            break_times=break_times,
+            color_path=color_path,
+            unit_ctx=unit_ctx,
+            failures=viewer_failures,
+        )
+        print("Computed plot plans")
     if comparison_parquet_dir:
-        # The per-result plans are collected one by one inside; this item collects a failure around them.
-        with viewer_failures.item("the plot plans"):
-            from flextool.plot_outputs.orchestrator import compute_all_plot_plans
-            compute_all_plot_plans(
-                combined_dfs, settings.get('plots', {}), comparison_parquet_dir,
-                active_settings=active_configs, plot_rows=plot_rows,
-                break_times=break_times,
-                strip_scenario_level=False,
-                color_path=color_path,
-                unit_ctx=unit_ctx,
-                failures=viewer_failures,
-            )
-            print("Computed plot plans for viewer")
+        # The scenario list and the runs the folders held, checked again now that every member file has been read
+        # (parquets, dispatch mappings, timeline breaks, and the tables of the plans)
+        write_comparison_metadata(
+            comparison_parquet_dir, scenarios, settled_members(members_before, member_dirs), written_at, write_id)
 
     # Generate comparison plots from the merged settings derived above.
     # Plotted data as CSV: the flag, or ``write_plot_data: true`` in plot_settings.yaml.
     write_plot_data = plot_data_wanted(write_plot_data, color_path)
-    plot_dict_of_dataframes(
-        combined_dfs, plot_dir, settings['plots'],
-        active_settings=active_configs, plot_rows=plot_rows,
-        delete_existing_plots=True, plot_file_format=plot_file_format,
-        only_first_file=only_first_file,
-        break_times=break_times,
-        color_path=color_path,
-        write_plot_data=write_plot_data,
-        unit_ctx=unit_ctx,
-    )
+    write_plot_files(plots, plot_dir, plot_rows, plot_file_format=plot_file_format, only_first_file=only_first_file,
+                     write_plot_data=write_plot_data, failures=viewer_failures)
     print(f'\nPlotted comparison of {len(scenario_folders)} scenarios to folder: {plot_dir}')
 
     # Generate dispatch plots
     if dispatch_plots:
         if combined_mapping_dfs:
             print("\nGenerating dispatch plots...")
-            create_dispatch_plots(
-                results, mappings, plot_dir,
-                scenarios=dispatch_scenarios,
-                write_xlsx=write_dispatch_xlsx,
-                break_times=scenario_break_times,
-                plot_rows=plot_rows,
-                debug=debug,
-                settings_path=color_path,
-                write_plot_data=write_plot_data,
-                unit_ctx={tag: unit_ctx[tag] for tag in dispatch_scenarios if tag in unit_ctx},
-            )
+            # The failures of single plots are collected one by one inside; this item collects any other.
+            with viewer_failures.item("the dispatch plots"):
+                create_dispatch_plots(
+                    results, mappings, plot_dir,
+                    scenarios=dispatch_scenarios,
+                    write_xlsx=write_dispatch_xlsx,
+                    break_times=scenario_break_times,
+                    plot_rows=plot_rows,
+                    debug=debug,
+                    settings_path=color_path,
+                    write_plot_data=write_plot_data,
+                    unit_ctx={tag: unit_ctx[tag] for tag in dispatch_scenarios if tag in unit_ctx},
+                    failures=viewer_failures,
+                )
         else:
             print("Warning: Cannot generate dispatch plots - missing dispatch mappings")
 
@@ -542,5 +545,7 @@ def run(
             print(note)
         print(f'\nWrote comparison of {len(scenario_folders)} scenarios to xlsx file: {excel_path}')
 
+    for name, others in left_out.items():
+        print(f"Note: {name}: {LEFT_OUT.format(', '.join(others))}; they are not in its plots, table and sheet.")
     viewer_failures.raise_collected()
     print('\nDone!')

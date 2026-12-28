@@ -12,14 +12,9 @@ Every database is a made-up copy of the schema database (``_value_list_cases``).
 - ``_restored``: as ``_hit`` without U2/U3, with ``not_allowed`` added back by hand (index 13, after the session)
   and the three defaults pointed to it: the defaults are the shipped default (no suspect), U1 is the only suspect
   and it is certain.
-- ``_lost`` (part B): ``unit.conversion_method``, ``solve.solve_mode`` and ``storage.storage_start_end_method``
-  emptied by a migration step after the fingerprint (label "probably …"), one more reference default the bug could
-  not reach ("no sign"), storage A (start before the v77 commit) and B (start after it): one block question
-  (results change: storages), defaults first, then A and B.
 """
 from __future__ import annotations
 
-import contextlib
 import csv
 import os
 import shutil
@@ -31,14 +26,15 @@ import pytest
 
 from flextool.cli import cmd_repair_value_list as cli
 from flextool.update_flextool import frozen as fz
-from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool import value_list_history as vlh
+from flextool.update_flextool import value_list_suspects as vs
 from flextool.update_flextool import value_list_write as vw
-from tests.update_flextool._value_list_cases import (VERSION_PREFIX, add_commit, clear_defaults, make_hit,
-                                                     make_lost_defaults, member_id, sql, write_items)
+from tests.update_flextool._value_list_cases import VERSION_PREFIX, add_commit, make_hit, member_id, sql, write_items
+
+#: The nightly tier: the command around the repair.  On a pull request test_value_list_repair_write has the repair.
+pytestmark = pytest.mark.nightly_heavy
 
 ROOT = Path(__file__).resolve().parents[2]
-LOST = ["unit.conversion_method", "solve.solve_mode", "storage.storage_start_end_method"]
 
 
 def _hit(tmp_path, schema_db_url, name="hit.sqlite", after=True):
@@ -63,15 +59,6 @@ def _restored(tmp_path, schema_db_url, after=False):
     return case
 
 
-def _lost(tmp_path, schema_db_url, names=LOST):
-    (extra,) = sorted(f"{c}.{p}" for c, p in ldr.reference().keys() - ldr.bug_reachable())[:1]
-    folder = tmp_path / "lost"
-    folder.mkdir()
-    return make_lost_defaults(folder, list(names) + [extra], schema_db=schema_db_url,
-                              before=[("storage", "A", "storage_state_start", "base", 0.5)],
-                              after=[("storage", "B", "storage_state_start", "base", 0.3)], scenarios={"s1": ["base"]})
-
-
 class _Ask:
     """A stub for ``input``: gives *replies* in order, then raises ``EOFError``; keeps the prompts."""
 
@@ -91,10 +78,6 @@ def _files(folder: Path) -> list[str]:
 
 def _env() -> dict[str, str]:
     return {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(ROOT)}
-
-
-def _record_row(path: Path, key: str):
-    return sql(path, "SELECT id, value FROM metadata WHERE name = ?", (key,))
 
 
 def test_no_terminal_exits_3_and_names_the_answers_route(tmp_path, schema_db_url) -> None:
@@ -169,11 +152,10 @@ def test_quit_writes_partial_answers_only(tmp_path, schema_db_url, replies) -> N
     assert answered == ([""] * 6 if not replies else ["set:not_allowed"] * 4 + ["keep", "keep"])
 
 
-def test_interactive_groups_rerun_and_part_a_record_kept(tmp_path, schema_db_url, capsys) -> None:
+def test_interactive_groups_and_rerun(tmp_path, schema_db_url, capsys) -> None:
     """Block first: a number there is no answer ("Type Enter, e, x or q."), Enter takes the suggestions and the block
     lists U4 to check.  Then the groups: Enter takes a suggestion, Enter on a group without one asks again, ``e``
-    drills down.  The rerun asks nothing.  A later run on the copy that restores an emptied default leaves the part A
-    record row as it was (P5's open gap) and adds the part B record."""
+    drills down.  The rerun asks nothing."""
     case = _hit(tmp_path, schema_db_url)
     ask = _Ask("1", "", "", "", "e", "set:invest_total", "k", "y")
     assert cli.main([str(case.path)], ask=ask) == 0
@@ -192,14 +174,6 @@ def test_interactive_groups_rerun_and_part_a_record_kept(tmp_path, schema_db_url
     text = capsys.readouterr().out
     assert "This copy was repaired on" in text and "U3 [base]" in text and fz.sha256_of(out) == sha
     assert _files(out.parent) == sorted(["hit.sqlite", out.name, out.name + vw.SIDE_CSV, out.name + vw.SIDE_TXT])
-    later = tmp_path / "later.sqlite"
-    shutil.copy2(out, later)
-    clear_defaults(later, ["unit.conversion_method"], add_commit(later, "Updated", "2026-11-24"))
-    before = _record_row(later, vlh.RECORD_KEY)
-    assert cli.main([str(later)], ask=_Ask("", "y")) == 0
-    again = vw.default_output(later)
-    assert _record_row(again, vlh.RECORD_KEY) == before and len(before) == 1
-    assert len(_record_row(again, ldr.PART_B_RECORD_KEY)) == 1
 
 
 def test_exit_codes(tmp_path, schema_db_url, capsys) -> None:
@@ -219,7 +193,7 @@ def test_exit_codes(tmp_path, schema_db_url, capsys) -> None:
                   "AND entity_class_id = (SELECT id FROM entity_class WHERE name = 'model')", (version,))
     archive = _hit(tmp_path, schema_db_url, "archived.sqlite")
     cases = [([no_history.path], 0, "W-0490 does not apply"), ([no_finding.path], 0, cli.NOTHING),
-             ([old.path], 0, ldr.MIGRATE_FIRST), ([newer.path], 1, "update FlexTool"),
+             ([old.path], 0, cli.NOTHING), ([newer.path], 1, "update FlexTool"),
              ([unclear.path], 4, "checklist"), ([archive.path, "--archive", str(no_finding.path)], 1, "data version"),
              ([archive.path, "--output", str(archive.path)], 1, "not the original"),
              ([archive.path, "--output", str(no_finding.path)], 1, "exists already")]
@@ -231,62 +205,29 @@ def test_exit_codes(tmp_path, schema_db_url, capsys) -> None:
         assert fz.sha256_of(argv[0]) == sha and _files(Path(argv[0]).parent) == folder
 
 
-def _part_b_record(path: Path):
-    with contextlib.closing(fz._connect_ro(vw.default_output(path))) as con:
-        return ldr.parse_part_b_record(con)
-
-
-def test_part_b(tmp_path, schema_db_url, capsys) -> None:
-    """A part B-only file: no terminal → 3 (also with ``--accept-certain``: defaults and storage questions are never
-    certain); ``--dry-run`` prints the block.  The storages make the block take the result-change closing,
-    listing A and B; Enter restores the four defaults and keeps both starts free, ``y`` → the part B record
-    ``(set, kept, storage) == (4, 2, 0)``, and the report lists A and B to check."""
-    case = _lost(tmp_path, schema_db_url)
-    for extra in ([], ["--accept-certain"]):
-        assert cli.main([str(case.path), *extra]) == 3
-        assert capsys.readouterr().out.count("  sn:") == 2
-    a_line = "  storage A [base] (scenarios: s1): an unaffected database fixes its start (fix_start); here it stays free"
-    b_line = "  storage B [base] (scenarios: s1): start added after the upgrade; it stays free"
-    assert cli.main([str(case.path), "--dry-run"]) == 0
-    assert a_line in capsys.readouterr().out
-    ask = _Ask("", "y")
+def test_block_one_by_one_and_a_default_changed_by_hand(tmp_path, schema_db_url, capsys) -> None:
+    """The connection default was changed by hand: named and not asked.  At the block ``2`` is no answer, ``e`` goes
+    through the storage and the unit default: ``k`` is refused for a default and asked again, Enter, then ``x``; U1's
+    suggestion, ``y``.  The copy has no record (a skip), the connection default is as it was, the report names it."""
+    case = _hit(tmp_path, schema_db_url, after=False)
+    default = ("SELECT default_value FROM parameter_definition WHERE name = 'invest_method' AND entity_class_id = "
+               "(SELECT id FROM entity_class WHERE name = ?)")
+    sql(case.path, "UPDATE parameter_definition SET commit_id = ? WHERE name = 'invest_method' AND entity_class_id = "
+                   "(SELECT id FROM entity_class WHERE name = 'connection')",
+        (add_commit(case.path, "Updated", "2026-12-01"),))
+    ask = _Ask("2", "e", "k", "", "x", "", "y")
     assert cli.main([str(case.path)], ask=ask) == 0
-    assert len(ask.prompts) == 2 and ask.prompts[0] == "  [Enter = restore; e = one by one; x = skip; q = quit] > "
+    assert ask.replies == [] and ask.prompts[0] == ask.prompts[1] == vs.BLOCK_PROMPT
+    assert "k = " not in ask.prompts[2]
     text = capsys.readouterr().out
-    assert cli.NO_RECORD not in text and a_line in text and b_line in text
-    assert ldr.CHECK_INTRO.strip() in " ".join(text.split())  # the block is printed wrapped
-    rec = _part_b_record(case.path)
-    assert (rec.set, rec.kept, rec.storage) == (4, 2, 0)
+    named = ("connection.invest_method: its default reads cumulative_limits and was changed by hand on 2026-12-01; this "
+             "tool leaves it as it is")
+    assert named in text and "cannot be kept" in text and cli.NO_RECORD in text
     out = vw.default_output(case.path)
-    report = out.with_name(out.name + vw.SIDE_TXT).read_text(encoding="utf-8")
-    assert a_line in report and b_line in report
-
-
-def test_part_b_without_storage_changes_no_result(tmp_path, schema_db_url, capsys) -> None:
-    """``_lost`` without ``storage.storage_start_end_method``: no storage, so the block says Enter changes no
-    result and offers no ``e``; Enter, ``y`` → three defaults set."""
-    case = _lost(tmp_path, schema_db_url, names=LOST[:2])
-    ask = _Ask("", "y")
-    assert cli.main([str(case.path)], ask=ask) == 0
-    assert ask.prompts[0] == "  [Enter = restore; x = skip; q = quit] > "
-    assert "FlexTool already uses these defaults when none is set." in " ".join(capsys.readouterr().out.split())
-    rec = _part_b_record(case.path)
-    assert (rec.set, rec.kept, rec.storage) == (3, 0, 0)
-
-
-def test_block_one_by_one(tmp_path, schema_db_url, capsys) -> None:
-    """At the block ``2`` is no answer ("Type Enter, e, x or q."), ``e`` goes through the items: the four defaults
-    (Enter each), A ``fix_start`` (``1``, the only member offered), B kept, ``y``: 9 prompts and the record
-    ``(4, 1, 1)``.  The summary names a default "(method parameter default)"."""
-    case = _lost(tmp_path, schema_db_url)
-    ask = _Ask("2", "e", "", "", "", "", "1", "k", "y")
-    assert cli.main([str(case.path)], ask=ask) == 0
-    assert len(ask.prompts) == 9 and ask.prompts[0] == ask.prompts[1]
-    text = capsys.readouterr().out
-    assert "  Type Enter, e, x or q." in text and "solve.solve_mode (method parameter default): empty -> single_solve" \
-        in text
-    rec = _part_b_record(case.path)
-    assert (rec.set, rec.kept, rec.storage) == (4, 1, 1)
+    assert named in out.with_name(out.name + vw.SIDE_TXT).read_text(encoding="utf-8")
+    assert sql(out, default, ("connection",)) == sql(case.path, default, ("connection",))
+    changed = [c for c in ("storage", "unit") if sql(out, default, (c,)) != sql(case.path, default, (c,))]
+    assert len(changed) == 1 and vlh.read_record(out) is None
 
 
 def test_set_to_the_current_member_and_a_spine_library_error(tmp_path, schema_db_url, monkeypatch, capsys) -> None:

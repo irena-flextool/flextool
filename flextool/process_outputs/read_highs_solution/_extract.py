@@ -146,7 +146,7 @@ def extract_variable(
     indexed quantities; ``realized_periods_csv`` filters periods for
     period-only quantities.  ``has_period=False`` means the quantity
     has no period index at all — row index collapses to just
-    ``(solve,)`` (used for ``co2_max_total[g]``).
+    ``(solve,)`` (used for ``maxInvest_entity_total[e]``).
 
     The variables of coarse entities (``_coarse_flows.COARSE_VARS``: flows,
     units online, start-ups, shut-downs, reserves of coarse processes, the

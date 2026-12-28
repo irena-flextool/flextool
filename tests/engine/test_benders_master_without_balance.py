@@ -8,7 +8,7 @@ cross-region arc there was none left and the run stopped with "No node has an en
 Toy: :mod:`tests.engine._benders_two_region` (``regular`` link): rA and rB are both ends of ``link``.  Hand oracle
 (the helper's docstring): genB 100 MW, objective = genB's annuity ``hand_objective(100)`` = 764 215.116.  The
 master LP has no ``nodeBalance_eq`` row and no balance slack column.  A user's model without a balance node is
-still refused, when it is loaded.
+still refused, when it is loaded (``test_no_balance_messages.py``).
 """
 from __future__ import annotations
 
@@ -61,14 +61,3 @@ def test_master_has_no_balance_row_or_slack(run):
         var = m._vars.get(name)
         assert var is None or var.frame.height == 0, name
     assert m._vars["v_flow"].frame.height > 0
-
-
-def test_model_without_balance_node_is_refused_at_load(tmp_path_factory):
-    from flextool.engine import run_chain_from_db
-    from tests.engine._unit_db import b64, make_db
-
-    url, scen = make_db(tmp_path_factory, alt="no_balance_node", base_chain=["init"],
-                        entities=[["node", "only_commodity", None]],
-                        values=[["node", "only_commodity", "node_type", b64("commodity", "str")]])
-    with pytest.raises(Exception, match="No node has an energy balance"):
-        run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("no_balance_node_w"))

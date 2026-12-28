@@ -29,7 +29,7 @@ FEE_TABLES: tuple[tuple[str, str], ...] = (
     ("constraint_fee_d_cstp", "user constraints with fee_above / fee_below"),
     ("flowGroup_fee_d_glstp", "flow-group flow limits with a fee"),
     ("profile_fee_d_eefstp", "profiles with fee_above / fee_below"),
-    ("group_fee_d_glstp", "CO2 caps with fee_above_co2_max_period / fee_above_co2_max_total"),
+    ("group_fee_d_glstp", "CO2 caps with fee_above_co2_max_annual / fee_above_co2_max_cumulative"),
 )
 #: The cost lines of the compliance fees in ``annualized_costs_d_p`` (``out_fees.fee_cost_lines``).
 FEE_LINE_MARK = " fee"

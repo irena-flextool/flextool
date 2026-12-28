@@ -42,7 +42,6 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool import value_list_history as vlh
 from flextool.update_flextool import value_list_repair as vr
 from flextool.update_flextool import value_list_suspects as vs
@@ -206,8 +205,7 @@ def _read(con: sqlite3.Connection, path: Path, a: vr.Analysis, version: int, com
 
 
 def apply_archive(a: vr.Analysis, suspects, archive: Archive) -> tuple[vs.Suspect, ...]:
-    """The suspects with the archive's evidence (plan §1 precedence); unchanged when the archive is not accepted.
-    Part B suspects are never matched (an archive before version 22 says nothing about them)."""
+    """The suspects with the archive's evidence (plan §1 precedence); unchanged when the archive is not accepted."""
     suspects = tuple(suspects)
     if archive.status not in (ACCEPTED, NO_HISTORY):
         return suspects
@@ -216,7 +214,7 @@ def apply_archive(a: vr.Analysis, suspects, archive: Archive) -> tuple[vs.Suspec
     with contextlib.closing(_connect_ro(a.path)) as con:
         rows = {i: rest for i, *rest in con.execute(
             "SELECT id, commit_id, entity_id, alternative_id, parameter_definition_id FROM parameter_value")}
-        origins = ldr.moved_value_origins(con)
+        origins = vlh.moved_value_origins(con)
         own: dict[int, set[str | None]] = {}
         for list_id, value in con.execute("SELECT parameter_value_list_id, value FROM list_value"):
             own.setdefault(list_id, set()).add(vr._text(value))
@@ -227,8 +225,6 @@ def apply_archive(a: vr.Analysis, suspects, archive: Archive) -> tuple[vs.Suspec
 
 
 def _one(s: vs.Suspect, a: vr.Analysis, archive: Archive, rows, own, by_id, by_name, origins=None) -> vs.Suspect:
-    if s.part_b or s.kind not in (vs.VALUE, vs.DEFAULT, vs.CARRIED):
-        return s
     if s.kind == vs.DEFAULT:
         old = translate(archive.defaults.get(s.cls), s.cls, a.version)
         note = f"your old copy had {old}" if old else "your old copy had no default"

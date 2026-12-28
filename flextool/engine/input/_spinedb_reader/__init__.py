@@ -28,8 +28,9 @@ from typing import Any
 
 import polars as pl
 
+from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll
+from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll, first_branch
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     load_axis_contract,
@@ -123,6 +124,7 @@ class SpineDbReader(_ValueUnroll):
         )
 
         with open_database_mapping(url) as db:
+            _db_reader.check_defaults(db)
             read_time_series_as_maps(db)   # Spine time series are read as time maps
             apply_scenario_filter_to_subqueries(db, scenario)
 
@@ -744,7 +746,7 @@ class SpineDbReader(_ValueUnroll):
                 out.append(cur.index_name if cur.index_name else None)
                 if len(cur.values) == 0:
                     break
-                cur = cur.values[0]
+                cur = first_branch(cur)
                 continue
             if isinstance(cur, TimeSeries):
                 out.append("time")

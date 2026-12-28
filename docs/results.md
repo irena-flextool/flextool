@@ -7,7 +7,7 @@ The result tables are stored as **parquet** (the canonical store) and a configur
 | Location | Format | When written | Notes |
 | --- | --- | --- | --- |
 | `output_parquet/<scenario>/*.parquet` | parquet | always (canonical) | one file per result table; read by the GUI, the scenario-comparison tools, and `read_parquet_dir=True` re-runs |
-| `output_csv/<scenario>/*.csv` | CSV | when `output-csv` is enabled | one CSV per parquet, plus `summary_solve.csv` (diagnostic overview), `units.csv` and `datapackage.json` (see [Units in the files](#units-in-the-files)) |
+| `output_csv/<scenario>/*.csv` | CSV | when `output-csv` is enabled; `summary_solve.csv` (diagnostic overview) and `timings.csv` by every run | one CSV per parquet, plus `summary_solve.csv`, `units.csv` and `datapackage.json` (see [Units in the files](#units-in-the-files)) |
 | `output_excel/output_<scenario>.xlsx` | Excel | when `output-excel` is enabled | one workbook per result folder (in the FlexTool window `output_<scenario>_<source number>.xlsx`): the `Units` and `_output_metadata` sheets, then the result sheets in alphabetical order |
 | `output_plots/<scenario>/*.png` (or svg/pdf) | image | when `output-plot` is enabled | driven by the bundled `flextool/schemas/default_plots.yaml` |
 | `<output-location>/results.sqlite` (or `--results-db-url`) | SpineDB | when `output-spinedb` is enabled (`--write-methods spinedb`) | the processed result tables written into a SpineDB using the FlexTool results schema (`flextool/schemas/spinedb_results_schema.json`); one Spine **alternative** per run (named after the scenario) so multiple runs coexist in one file. Time series land as nested Spine `Map` values on the model entity classes (node / storage / unit / connection / group / model). |
@@ -69,6 +69,10 @@ why), `flextool-write-outputs --read-parquet-dir` and `flextool-scenario-results
 assistant does not read them. Run the scenario again to get results this FlexTool can use. A result folder without
 a run status file (written before FlexTool 4.3, or by a Python call that records no run) is offered as before, since
 nothing says which FlexTool wrote it.
+
+A run also saves its plots ready to draw for the result viewer (`plot_plans/` in the result folder). The viewer reads
+those of its own version only. For results that it can use but another version saved, it makes each plot from the
+result tables when you open it, without a message.
 
 Results written by a later FlexTool (a higher results format, for example a folder from a newer FlexTool opened in
 an older one) are not refused: FlexTool shows them as far as it can, after a warning that names the FlexTool that
@@ -175,8 +179,8 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
       such a fee.
     - *profile fee* — M[CUR] compliance fees of the profiles with a `fee_above` / `fee_below` (e.g. a curtailment
       cost); only in a run with such a fee, part of the total cost.
-    - *CO2 fee* — M[CUR] compliance fees of the CO2 caps with `fee_above_co2_max_period` /
-      `fee_above_co2_max_total`, settled from the realized emissions; only in a run with such a fee.
+    - *CO2 fee* — M[CUR] compliance fees of the CO2 caps with `fee_above_co2_max_annual` /
+      `fee_above_co2_max_cumulative`, settled from the realized emissions; only in a run with such a fee.
 
     The investment-type categories (*investment* … *salvage pre-existing*) are events: each is reported in the
     period it happens, at the amount the objective charges for it, so the discounted costs add up to the
@@ -250,8 +254,7 @@ does), so the printed objective of each solve, the cumulative CO2 cap price and 
 (`invest_marginal`, the value of one more MW of capacity) of every solve are on the run's discount base. The
 printed objectives still cover each solve's own horizon (its look-ahead periods too), so `cost_discounted_total` is
 not the sum of the solves' objectives. The CO2 price of a period is its dual divided by the discount factor of the
-solve that realizes the period. A CSV-dump reload has no run-level cost data: its reported costs are discounted
-from the start of the run with the solve's own factors over the solve's own periods (a warning is printed).
+solve that realizes the period.
 
 ## Cost by entity
 
@@ -296,8 +299,8 @@ These are period-level tables only — there are no per-timestep per-entity cost
 - `node` entity `price_t` parameter — [CUR/MWh] the cost of one more MWh of demand at that node and time step (the dual of the node's energy balance; positive when more demand would cost more), for every node that maintains an energy balance in each time step (a `balance_within_period` node has its price in `price_period`). It is in the price base of the cost inputs: the discount factor of the period and the years it represents are removed, and it is not weighted by the timestep weight (`timeset_weights`, representative-period weights) or by the branch probability — in a stochastic solve each forecast branch reports its own price, not its probability-weighted contribution (the cost outputs per step are probability-weighted, so price × flow is not the branch's cost row). A step that the objective does not weigh (e.g. a step that `timeset_weights` leaves out) has no price (empty). A node of a group with a coarser `new_stepduration` (and a `bind_intraperiod_blocks` storage node) has one balance per coarse step (per timeset block); its price is that balance's dual, the same at every time step of the coarse step when the steps have the same weight. Within a coarse step the energy may be moved freely between time steps, so for such a node the hour at which a slack (or any flow that only the coarse balance limits) is reported is one of several equally good choices; with a time-varying penalty the solver picks the cheapest hour. For a storage node the price is the value of stored energy.
 - `node` entity `price_period` parameter (table `node_prices_d_e`) — [CUR/MWh] for each `balance_within_period` node, the cost of one more MWh of demand in the period (the dual of the node's period balance), per solve and period; the table and the parameter are written only when the model has such nodes. It is in the same price base as `price_t` (the discount factor of the period and the years it represents removed, not weighted by the branch probability). Like `price_t` it is not weighted by the timestep weight (the period balance adds up the steps' energy weighted by `timeset_weights`). In a rolling solve each roll balances the node over its own window, so each roll reports its own price for the periods it realizes. There is no per-step price for these nodes: the energy may be moved freely between the steps of the period.
 - `group__reserve__upDown` entity `price_t` parameter (table `reserve_prices_dt_ppg`) — [CUR/MWh] the cost of one more MW of reserve requirement held for one hour (in the same price base and with the same weights removed as the node `price_t`): the sum of the duals of the group's requirement constraints at the step (the timeseries requirement, the dynamic requirement and the large-failure requirement of every failing unit or connection), i.e. the cost of one more MW of every requirement of the group at once. Reported for every group with a requirement. When the requirement is not met it equals `penalty_reserve`.
-- table `co2_price_period_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the per-period CO2 cap (nominal currency, sign-flipped so a binding cap shows positive; with `fee_above_co2_max_period` at most the fee). In a rolling solve where a period's hours are split across more than one roll, the reported price is the hour-weighted average of the rolls that realize it (weighted by the hours each roll keeps of the period). In a stochastic solve each scenario path reports its own price, not its price times the path's branch probability.
-- table `co2_price_total_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the cumulative CO2 cap, per tonne over the represented years (NPV currency, broadcast across periods; with `fee_above_co2_max_total` at most the fee times the average discount factor of the represented years). In a stochastic solve each scenario path has its own cumulative cap (the same budget, the path's own emissions); the price is the sum of the paths' shadow prices (each already weighted by its path's branch probability): the value of one more tonne of the budget in every path. With identical paths it equals the deterministic price.
+- table `co2_price_annual_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the annual CO2 cap (nominal currency, sign-flipped so a binding cap shows positive; with `fee_above_co2_max_annual` at most the fee). In a rolling solve where a period's hours are split across more than one roll, the reported price is the hour-weighted average of the rolls that realize it (weighted by the hours each roll keeps of the period). In a stochastic solve each scenario path reports its own price, not its price times the path's branch probability.
+- table `co2_price_cumulative_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the cumulative CO2 cap, per tonne over the represented years (NPV currency; with `fee_above_co2_max_cumulative` at most the fee times the average discount factor of the represented years). One solve that holds all the periods has one price for them; with a total per period, the price of a period is what one more tonne in all the totals from its end on is worth. In a rolling solve or a chain of solves each period shows the price in the rolls or solves that realize it, the average weighted by the hours they realize. In a stochastic solve each scenario path has its own cumulative cap (the same budget, the path's own emissions); the price is the sum of the paths' shadow prices (each already weighted by its path's branch probability): the value of one more tonne of the budget in every path. With identical paths it equals the deterministic price.
 
 ## Energy flows
 
@@ -514,7 +517,7 @@ data (a cohort table); they cover the periods of the capacity tables.
 - `model` entity `CO2_annualized` parameter (table `CO2_d`, `co2__d.csv`) — [t/yr] annualized CO2 emissions of the whole model in each period (plot "Emissions CO2 whole model per period"). Each period times its `years_represented`, summed over the periods and divided by 10^6, gives `CO2__`.
 - `group` entity `CO2_annualized` parameter (table `CO2_d_g`, `group_CO2__d.csv`) — [t/yr] annualized CO2 emissions caused (or removed) by units and connections in the group, for every group with node members (`group__node`), whether or not it has a CO2 price or cap. The emissions of a fuel count in the groups of the node the fuel leaves (the commodity node), so a group without commodity nodes has no row. Only the groups with a CO2 price or cap have a CO2 cost.
 - `unit` entity `CO2_annualized` parameter — [t/yr] annualized CO2 emissions of the unit's flows, by commodity and node
-- `group__co2_plan__period__t.csv` (table `group_co2_plan_dt_gp`, not in the results database, no default plot: "Extras CO2 plan of an upper solve" in group 9) — [t] for the groups with `co2_max_nested_method` *cap_from_upper_level*, per solve, period and time step: `planned` (in the solve that hands the plan: its CO2 from the start of the period to the end of each step), `realised` (in each roll that follows the plan: the realised CO2 of the period up to each realised step, earlier rolls included), `limit` (what the roll may have emitted in the period by its horizon end, at that step, mostly a look-ahead step) and `limit_total` (the same for `co2_max_total`, in tonnes times `years_represented` / period share, at the roll's last step).
+- `group__co2_plan__period__t.csv` (table `group_co2_plan_dt_gp`, not in the results database, no default plot: "Extras CO2 plan of an upper solve" in group 9) — [t] for the groups with `co2_max_nested_method` *cap_from_upper_level*, per solve, period and time step: `planned` (in the solve that hands the plan: its CO2 from the start of the period to the end of each step), `realised` (in each roll that follows the plan: the realised CO2 of the period up to each realised step, earlier rolls included), `limit` (what the roll may have emitted in the period by its horizon end, at that step, mostly a look-ahead step) and `limit_cumulative` (the same for `co2_max_cumulative`, in tonnes times `years_represented` / period share, at the roll's last step).
 
 ## Reserves
 
@@ -703,7 +706,9 @@ reference, "Compliance fees on profiles"):
   curtailment cost of a unit whose flow is decided once per coarse step (a coarser `new_stepduration` of its
   nodes) is evaluated in each time step against that step's profile, so a single step can show a negative
   curtailment where the profile is below the coarse step's flow; the sum over the coarse step is its
-  curtailment.
+  curtailment.  Where a fee is on a side that the `profile_method` makes hard and the unit, connection or storage holds
+  reserve, two more quantities follow: `reserve_deviation` and `reserve_cost`, the parts of `deviation` and `cost` that are
+  reserve held beyond the profile and not flow. The flow's own deviation takes the cheapest tiers of a ladder.
 - `profile_fee_d_eefstp` — the same per period and year: Σ deviation · step duration · weight / period share
   [MWh/a] and the cost [CUR/a].
 - The cost tables: *profile fee* (in `costs__dt`, annualised and discounted like the operating costs).
@@ -711,14 +716,14 @@ reference, "Compliance fees on profiles"):
 A group with a fee on a CO2 cap (see the Groups reference, "Compliance fees on the CO2 caps"):
 
 - `group_fee_d_glstp` — each period × (group, limit, side, tier, quantity), per year: `deviation` [t/a] and `cost`
-  [CUR/a] of the emissions above the cap, settled from the realized emissions. *period* (`co2_max_period`): the
+  [CUR/a] of the emissions above the cap, settled from the realized emissions. *annual* (`co2_max_annual`): the
   excess of the realized emissions of the period over the cap times the share of the period realized, by the last
-  roll or solve that realizes steps of the period, annualised by the period share. *total* (`co2_max_total`): the
+  roll or solve that realizes steps of the period, annualised by the period share. *cumulative* (`co2_max_cumulative`): the
   excess of the run's realized emissions (each period's annual emissions times its `years_represented`) over the cap
   times the share of the horizon realized, spread over the realized periods by their represented years and divided by
   `years_represented`. Neither is the sum of the rolls' planned excess.
 - The cost tables: *CO2 fee* (the settled fees of both caps per year, discounted like operations).
-- The CO2 prices `co2_price_period_d_g` / `co2_price_total_d_g` are then at most the fee (the total's in discounted
+- The CO2 prices `co2_price_annual_d_g` / `co2_price_cumulative_d_g` are then at most the fee (the cumulative cap's in discounted
   currency per horizon tonne).
 
 A tier is one tier of a fee ladder, `1` for a fee given as a constant, a period or a time map.
@@ -786,6 +791,45 @@ The final solve needs the memory of the whole model. It runs like the run's othe
 
 If the final solve fails (infeasible, stopped by a time limit without a solution, the separate solver process of `--save-memory` stopped, or the whole model does not fit in memory while FlexTool builds it), the run says so (warning W-0572) and goes on: the Benders solve writes its investment results as with `off` (whether other solves follow, precede it or not). If the final solve's objective is outside the Benders bounds, W-0572 says so too and the final solve's results are written. The Benders investments are a feasible plan of the whole model, so either case points to numerical trouble or a fault in the decomposition.
 
+## Order in plots
+
+The result viewer and the image files show the labels of a plot (rows, lines, bars, subplots, files, legend) in one order:
+
+- What `plot_settings.yaml` lists comes first, in the order of the file; **Colors, order...** in the result viewer edits it.
+- Other units, nodes, connections, storages, groups and scenarios follow alphabetically. Upper and lower case count as
+  the same, and numbers are compared as numbers (`node2` before `node10`).
+- Periods, time steps and solves always stand in the order of the timeline. FlexTool's own categories (cost types,
+  existing / invested / total, …) keep the order of the result table.
+- A scenario comparison merges the timelines of the scenarios: a time step they share is at the same place for all, and a
+  step that only some of them have stands at its place in the timeline. The combined tables and the comparison
+  workbook have their rows in the same order.
+- The legend of a stacked plot lists the items as they are on the stack: for areas and vertical bars from the top down to
+  zero, then the negative ones from zero down; for horizontal bars from left to right.
+- A legend at the end of a row of subplots counts for all subplots of the row that show the same items. A subplot with
+  other items has its own legend beside it, with its own colours, unless the plot gives its items fixed colours.
+
+## Zero and empty in bar plots
+
+In a bar plot, in the result viewer and in the image files alike:
+
+- **"0"** at the place of a bar means that the result is exactly zero. A plot with value labels writes it in their format
+  (`0%`). A stacked bar gets one "0" when it has values and all of them are zero.
+- **A blank place** means that there is no value: the result does not have this combination (for example a period in
+  which only another scenario has results), or its value is not known (for example the capacity factor of a unit
+  without capacity).
+- A value that is too small to be seen beside the others never gets a "0". In a plot without value labels its bar is
+  a hairline or not visible at all: take the number from the [plotted data](#plotted-data-as-csv) or the result table.
+  The same holds for a part of a stack, or a whole stack. Its name is on the axis or in the legend all the same.
+
+Many plots leave out what has nothing to show. With `skip_data_with_only_zeroes: true` in the plot configuration
+(`default_plots.yaml`, or your own copy of it; the default is `false`), a bar label, a legend entry or a line whose
+values are zero **or empty** throughout is not in the plot at all: it has neither a place nor a "0". Empty values count
+like zeros here, so the plot does not tell which of the two they were. A zero beside other bars of the same label stays,
+with its "0". Set it to `false` to see everything.
+
+`value_label` in the same file writes the value at the tip of each bar (`dynamic`, or a format such as `'.0%'`), except
+on stacked bars. Only a true zero reads as zero there: a value that the format would round to it gets more decimals.
+
 ## Plotted data as CSV
 
 With **Write plotted data (CSV)** in the GUI's Png settings, `--write-plot-data` on `flextool-run`,
@@ -808,7 +852,8 @@ default and then costs nothing.
 - Values are as plotted, after `multiply_by` (the unit is in the plot's axis label). For a stacked plot, each
   column is that series' own value, not the stacked total, so do not add the columns up again. Where a line is drawn
   as the sum over a dimension the plot does not show, the column is that sum. A cell that is empty in the
-  results stays empty, also where a bar plot draws it as zero.
+  results stays empty, and a zero is `0`; a bar plot shows them apart too (see [Zero and empty in bar
+  plots](#zero-and-empty-in-bar-plots)).
 - A dispatch plot's CSV has a `period` and a `time` column for the steps of the plotted time window (the periods
   one after another), the flows, and the demand line as a `Demand` column, as in the legend (`Demand (line)` if a
   flow is already called `Demand`). `dispatch_data.xlsx` (scenario comparison with `--write-dispatch-xlsx`) has one

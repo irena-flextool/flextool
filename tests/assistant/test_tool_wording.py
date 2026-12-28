@@ -15,6 +15,7 @@ from flextool.assistant.inputs._notes import traps
 from flextool.update_flextool.shipped_schema import shipped_schema
 from flextool.assistant.results import _entity
 from flextool.assistant.registry import DATA_SENTENCE, all_tools
+from tests.assistant.conftest import BASIC_TOOLS
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 _FORBIDDEN = re.compile(r"\b(LLM|ZDR|DB|LP)s?\b")
@@ -71,11 +72,7 @@ def test_plain_words(where: str, text: str) -> None:
 
 
 def test_tool_names_and_small_tier() -> None:
-    """The tools of this step and the basic set among them (P3 §2.2: search_docs, read_doc, get_entity,
-    get_parameter, list_sources, list_runs, find_result_tables, query_result)."""
+    """The tools marked for the basic level are its eight tools."""
     tools = all_tools()
-    small = {name for name, tool in tools.items() if tool.small_tier}
-    basic = {"search_docs", "read_doc", "get_entity", "get_parameter", "list_sources", "list_runs",
-             "find_result_tables", "query_result"}
-    assert small == basic & set(tools)
+    assert {name for name, tool in tools.items() if tool.small_tier} == set(BASIC_TOOLS)
     assert not tools["get_gui_context"].small_tier

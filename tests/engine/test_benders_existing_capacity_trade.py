@@ -33,7 +33,6 @@ CLAUDE.md "JSON-fixture single source of truth" invariant.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +45,7 @@ from flextool.engine import build_flextool
 from flextool.engine.solve import _region_filter
 from flextool.engine.solve._benders import solve_benders
 from tests._support.load import load_scenario, run_scenario
+from tests.db_utils import new_db
 from flextool.update_flextool.db_handle import open_database_mapping
 
 
@@ -201,18 +201,7 @@ def test_benders_existing_only_converges_to_monolith(base_data, base_monolith):
 
 
 def _build_invest_db(tmp_path: Path) -> str:
-    if not LH2_FIXTURE_JSON.exists():
-        pytest.skip(f"LH2 JSON fixture not present: {LH2_FIXTURE_JSON}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path / "lh2_invest.sqlite"
-    url = json_to_db(LH2_FIXTURE_JSON, db_path)
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "lh2_invest.sqlite", LH2_FIXTURE_JSON)
 
 
 def _set_single_solve(db_url: str, solve: str) -> None:

@@ -24,10 +24,10 @@ from pathlib import Path
 
 import pytest
 
-from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
-from flextool.update_flextool.initialize_database import initialize_database
+
+from tests.db_utils import new_db
 
 _CASE14 = Path(__file__).resolve().parents[1] / "data" / "pglib_opf_case14_ieee.m"
 
@@ -140,7 +140,7 @@ def test_model_builder_writes_only_current_names(
     yaml_path = tmp_path / "spec.yaml"
     yaml_path.write_text(_BUILDER_SPEC, encoding="utf-8")
     db_path = tmp_path / "built.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
+    new_db(db_path)
     result = build_model(yaml_path, db_url=f"sqlite:///{db_path}", seed=3)
 
     written = {(pv[0], pv[2]) for pv in result["parameter_values"]}
@@ -172,7 +172,7 @@ def test_model_builder_stops_on_a_name_the_database_lacks(
     yaml_path = tmp_path / "spec.yaml"
     yaml_path.write_text(_BUILDER_SPEC, encoding="utf-8")
     db_path = tmp_path / "built.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
+    new_db(db_path)
     with pytest.raises(RuntimeError, match="1 errors"):
         build_model(yaml_path, db_url=f"sqlite:///{db_path}", seed=3)
     with open_database_mapping(f"sqlite:///{db_path}") as db:

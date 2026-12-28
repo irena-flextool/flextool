@@ -17,10 +17,8 @@ from JSON fixtures plus an override alternative (never a checked-in sqlite).
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -28,7 +26,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.model import _self_discharge
-from tests.engine._lp_rows import row_bounds, row_terms
+from tests.db_utils import new_db, storage_rows
+from tests.engine._lp_rows import assert_same_lp, assert_same_part, lp_snapshot, part_of_lp, row_bounds, row_terms
 from tests.engine._unit_db import RunCache, b64, build, utf8
 
 REPO = Path(__file__).resolve().parents[2]
@@ -61,23 +60,22 @@ _RUNS = RunCache()
 @pytest.fixture(scope="module", autouse=True)
 def _free_runs():
     yield
-    _RUNS.clear()
     _JSON_RUNS.clear()
 
 
-def _solve(tmp_path_factory, alt: str, values: list, *, entities=None, chain=CHAIN, all_steps: bool = False):
+def _solve(tmp_path_factory, alt: str, values: list, *, entities=None, chain=CHAIN):
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
     assert steps, "run_chain_from_db produced no orchestration steps"
     for step in steps.values():
         assert step.solution is not None, "solve produced no solution"
-    return list(steps.values()) if all_steps else list(steps.values())[-1]
+    return list(steps.values())[-1]
 
 
-def _states(step) -> dict[tuple[str, str], float]:
-    """Battery state in MWh by (d, t)."""
+def _states(step, node: str = "battery") -> dict[tuple[str, str], float]:
+    """State in MWh by (d, t)."""
     fd = step.flex_data
-    su = float(utf8(fd.p_state_unitsize.frame).filter(pl.col("n") == "battery")["value"][0])
-    frame = utf8(step.solution.value("v_state")).filter(pl.col("n") == "battery")
+    su = float(utf8(fd.p_state_unitsize.frame).filter(pl.col("n") == node)["value"][0])
+    frame = utf8(step.solution.value("v_state")).filter(pl.col("n") == node)
     return {(d, t): v * su for d, t, v in frame.select("d", "t", "value").iter_rows()}
 
 
@@ -112,10 +110,44 @@ def test_alpha_beta_closed_form(h):
 # ---------------------------------------------------------------------------
 
 
+def _tank(name: str, loss: list) -> tuple[list, list]:
+    """The entities and values of a storage like the battery of :func:`_values` (its inverter has no capacity, so nothing
+    but its inflow and its loss change its level) on a node of its own, with the packed *loss*."""
+    entities, values = storage_rows(
+        name, unit_size_energy=SU, number_of_existing_storages=1.0, pack=b64, described=True, self_discharge_loss=loss,
+        storage_binding_method="bind_forward_only", storage_solve_horizon_method="free",
+        storage_start_end_method="fix_start", storage_state_start=0.0)
+    return [["node", name, None], *entities], [*values, ["node", name, "inflow", _tmap({"t0003": E})]]
+
+
+#: The solve steps of a model: every one of 1, 6 and 24 h, and 24 h for the storages only.
+STEPS_OF = {"hourly": [], "step6": [["solve", "y2020_2day_dispatch", "new_stepduration", b64(6.0, "float")]],
+            "step24": [["solve", "y2020_2day_dispatch", "new_stepduration", b64(24.0, "float")]],
+            "coarse24": [["group", "daily", "new_stepduration", b64(24.0, "float")]]}
+#: The storage of each constant loss in :func:`_stores`.
+NODE_OF = {0.01: "battery", 0.05: "tank_05"}
+
+
+def _stores(tmp_path_factory, case: str):
+    """``(last step, work folder, scenario)`` of one model with four storages that do not touch each other: the battery with loss 0.01
+    and three tanks, 0.05, 0.01 (*tank_const*) and 0.01 as a time map (*tank_map*)."""
+    values, entities = _values(0.01) + STEPS_OF[case], []
+    every_step = _map_of(_timeline_steps(TESTS_JSON), {}, 0.01)
+    for name, loss in (("tank_05", b64(0.05, "float")), ("tank_const", b64(0.01, "float")), ("tank_map", every_step)):
+        tank_entities, tank_values = _tank(name, loss)
+        entities += tank_entities
+        values += tank_values
+    if case == "coarse24":
+        entities += [["group", "daily", None]] + [["group__node", ["daily", node], None]
+                                                  for node in ("battery", "tank_05", "tank_const", "tank_map")]
+    steps, wf, scen = _run_wf(tmp_path_factory, f"sd_{case}", values, entities=entities)
+    return steps[-1], wf, scen
+
+
 @pytest.mark.parametrize("loss,want", [(0.01, 8.0741), (0.05, 3.5033)])
 def test_hourly(tmp_path_factory, loss, want):
     """Hourly steps, charge during t0003: S(t0024) = 10·e^{−21λ}·(1 − e^{−λ})/λ (before 8.0340 / 3.4185)."""
-    s = _states(_solve(tmp_path_factory, f"sd_h{int(loss * 100)}", _values(loss)))
+    s = _states(_stores(tmp_path_factory, "hourly")[0], NODE_OF[loss])
     exact = E * math.exp(-21 * _lam(loss)) * (1 - math.exp(-_lam(loss))) / _lam(loss)
     assert exact == pytest.approx(want, abs=5e-5)
     assert s[("p2020", "t0024")] == pytest.approx(exact, rel=1e-7)
@@ -125,8 +157,7 @@ def test_hourly(tmp_path_factory, loss, want):
 def test_step6(tmp_path_factory, loss):
     """6-h solve steps: the end of the first step = 10·(1 − e^{−6λ})/(6λ) (9.7073 / 8.6693; before 9.9010 at 0.01),
     and 18 h later that times e^{−18λ} (8.1155 / 3.6023)."""
-    vals = _values(loss) + [["solve", "y2020_2day_dispatch", "new_stepduration", b64(6.0, "float")]]
-    s = _states(_solve(tmp_path_factory, f"sd_s6{int(loss * 100)}", vals))
+    s = _states(_stores(tmp_path_factory, "step6")[0], NODE_OF[loss])
     p = sorted(t for d, t in s if d == "p2020")
     first = _uniform(loss, 6.0)
     assert first == pytest.approx({0.01: 9.7073, 0.05: 8.6693}[loss], abs=5e-5)
@@ -137,8 +168,7 @@ def test_step6(tmp_path_factory, loss):
 @pytest.mark.parametrize("loss,first_want,idle_want", [(0.01, 8.8956, 0.78757), (0.05, 5.8920, 0.31007)])
 def test_step24(tmp_path_factory, loss, first_want, idle_want):
     """24-h solve steps: S(24 h) = 10·(1 − e^{−24λ})/(24λ) and S(48 h)/S(24 h) = e^{−24λ} (before 9.9010 / 0.9901)."""
-    vals = _values(loss) + [["solve", "y2020_2day_dispatch", "new_stepduration", b64(24.0, "float")]]
-    s = _states(_solve(tmp_path_factory, f"sd_s24{int(loss * 100)}", vals))
+    s = _states(_stores(tmp_path_factory, "step24")[0], NODE_OF[loss])
     p = sorted(t for d, t in s if d == "p2020")
     assert len(p) == 2
     assert s[("p2020", p[0])] == pytest.approx(_uniform(loss, 24.0), rel=1e-7)
@@ -156,10 +186,9 @@ def _coarse_values(loss: float) -> tuple[list, list]:
 def test_coarse24(tmp_path_factory, loss):
     """The battery in a 24-h coarse group next to the hourly west: the same closed forms at coarse-step level
     (8.8956 / 5.8920, idle factor 0.78757 / 0.31007; before 8.0645 / 4.5455 and 0.8065 / 0.4545)."""
-    vals, ents = _coarse_values(loss)
-    step = _solve(tmp_path_factory, f"sd_c24{int(loss * 100)}", vals, entities=ents)
+    step, *_ = _stores(tmp_path_factory, "coarse24")
     assert step.flex_data.nodeCoarse is not None
-    s = _states(step)
+    s = _states(step, NODE_OF[loss])
     assert s[("p2020", "t0024")] == pytest.approx(_uniform(loss, 24.0), rel=1e-7)
     assert s[("p2020", "t0001")] == pytest.approx(s[("p2020", "t0024")], rel=1e-12)
     assert s[("p2020", "t0048")] / s[("p2020", "t0024")] == pytest.approx(math.exp(-24 * _lam(loss)), rel=1e-7)
@@ -198,11 +227,17 @@ def _block_values(loss: float) -> tuple[list, list]:
     return vals, entities
 
 
+def _two_blocks(tmp_path_factory):
+    """``(last step, work folder)`` of :func:`_block_values` with the constant loss 0.01, the only loss of the model."""
+    vals, ents = _block_values(0.01)
+    steps, wf, _ = _run_wf(tmp_path_factory, "sd_blk", vals, entities=ents)
+    return steps[-1], wf
+
+
 def test_block_cycle(tmp_path_factory):
     """The two blocks loop: S_A = g·10/(1 − a²), S_B = a·S_A, a = e^{−24λ}, g = (1 − a)/(24λ): loss 0.01 →
     23.425 / 18.449 (block end states; before the block row charged loss·Δt·S on the block's start state)."""
-    vals, ents = _block_values(0.01)
-    s = _states(_solve(tmp_path_factory, "sd_blk", vals, entities=ents))
+    s = _states(_two_blocks(tmp_path_factory)[0])
     a = math.exp(-24 * _lam(0.01))
     g = (1 - a) / (24 * _lam(0.01))
     s_a = g * E / (1 - a * a)
@@ -211,11 +246,9 @@ def test_block_cycle(tmp_path_factory):
     assert s[("p2020", "t0049")] == pytest.approx(a * s_a, rel=1e-7)
 
 
-def test_fix_start_with_investment(tmp_path_factory):
-    """forward_only, fix_start 0.5, a forced storage build (invest_min_total), loss 0.05: the first-step row carries
-    the invested start energy as the step's previous state, (1 − β)·0.5·su on v_invest_n, the existing start energy
-    (1 − β)·0.5·capacity in the bound (1 existing storage × unit_size_energy 100 = 100 MWh) and −(1 + α)·su on the first
-    state."""
+def _invest_run(tmp_path_factory):
+    """``(step, work folder)`` of forward_only, fix_start 0.5 and loss 0.05 with 100 MWh existing and a forced build
+    of storages of 100 MWh."""
     vals = [v for v in _values(0.05) if v[2] not in ("storage_state_start", "unit_size_energy")] + [
         ["storage", "battery", "storage_state_start", b64(0.5, "float")],
         ["storage", "battery", "invest_method", b64("invest_total", "str")],
@@ -226,8 +259,16 @@ def test_fix_start_with_investment(tmp_path_factory):
         # the lifetime_method default before data version 86
         ["storage", "battery", "lifetime_method", b64("reinvest_automatic", "str")],
         ["storage", "battery", "unit_size_energy", b64(100.0, "float")]]
-    step = _solve(tmp_path_factory, "sd_inv", vals, chain=CHAIN + ["battery_invest", "5weeks"])
-    fd = step.flex_data
+    steps, wf, _ = _run_wf(tmp_path_factory, "sd_inv", vals, chain=CHAIN + ["battery_invest", "5weeks"])
+    return steps[-1], wf
+
+
+def test_fix_start_with_investment(tmp_path_factory):
+    """forward_only, fix_start 0.5, a forced storage build (invest_min_total), loss 0.05: the first-step row carries
+    the invested start energy as the step's previous state, (1 − β)·0.5·su on v_invest_n, the existing start energy
+    (1 − β)·0.5·capacity in the bound (1 existing storage × unit_size_energy 100 = 100 MWh) and −(1 + α)·su on the first
+    state."""
+    fd = _invest_run(tmp_path_factory)[0].flex_data
     su = float(utf8(fd.p_state_unitsize.frame).filter(pl.col("n") == "battery")["value"][0])
     d0, t0 = utf8(fd.dt).sort("d", "t").row(0)
     a, b = (float(x[0]) for x in _self_discharge.alpha_beta(np.array([math.log1p(0.05)])))
@@ -255,21 +296,30 @@ def _roll_values(loss: float) -> list:
         ["solve", "dispatch_fullYear_roll", "rolling_duration", b64(24.0, "float")]]
 
 
+def _rolls_and_single(tmp_path_factory):
+    """``(rolls, their work folder, the single solve's steps, its work folder)``, loss 0.05: a time map in the rolls (the
+    only loss of that model), a constant in the single solve."""
+    every_step = ["storage", "battery", "self_discharge_loss", _map_of(_timeline_steps(TESTS_JSON), {}, 0.05)]
+    in_rolls = [every_step if v[2] == "self_discharge_loss" else v for v in _roll_values(0.05)]
+    rolls, wf, _ = _run_wf(tmp_path_factory, "sd_roll", in_rolls, chain=CHAIN + ["fullYear", "dispatch_fullYear_roll"])
+    single, wf1, _ = _run_wf(tmp_path_factory, "sd_roll1", _values(0.05), chain=CHAIN + ["fullYear"])
+    return rolls, wf, single, wf1
+
+
 def test_roll_carry_weighting(tmp_path_factory):
-    """bind_forward_only, rolling 8 h / 4 h, loss 0.05: the realized states equal the single solve's (the exact
-    one-step solution is time-consistent: the roll's first step uses the carry as its previous state), and the
-    first-step row of roll 1 has −(1 + α)·su on its state and −(1 − β)·carry in its bound."""
-    rolls = _solve(tmp_path_factory, "sd_roll", _roll_values(0.05),
-                   chain=CHAIN + ["fullYear", "dispatch_fullYear_roll"], all_steps=True)
-    single = _states(_solve(tmp_path_factory, "sd_roll1", _values(0.05), chain=CHAIN + ["fullYear"]))
-    realized: dict = {}
+    """bind_forward_only, rolling 8 h / 4 h, loss 0.05: the states of every roll, those of its look-ahead too, equal the
+    single solve's (the exact one-step solution is time-consistent: the roll's first step uses the carry as its previous
+    state, and nothing but the loss changes the level after the inflow), and the first-step row of roll 1 has −(1 + α)·su on
+    its state and −(1 − β)·carry in its bound.  The rolls read the loss as a time map of 0.05 in every step, the single solve as the constant."""
+    rolls, single = _rolls_and_single(tmp_path_factory)[0], _states(_rolls_and_single(tmp_path_factory)[2][-1])
+    realized: list = []
     for step in rolls:
         rd = utf8(step.flex_data.realized_dispatch)
-        keep = set(zip(rd["period"], rd["step"]))
-        realized.update({k: v for k, v in _states(step).items() if k in keep})
-    assert len(realized) == 24
-    for k, v in realized.items():
-        assert v == pytest.approx(single[k], rel=1e-9, abs=1e-9), k
+        realized += zip(rd["period"], rd["step"])
+        states = _states(step)
+        assert states == pytest.approx({k: single[k] for k in states}, rel=1e-9, abs=1e-9), step.solve_name
+    assert len(realized) == len(set(realized)) == 24
+    assert [len(_states(step)) for step in rolls] == [8, 8, 8, 8, 8, 4]
     fd = rolls[1].flex_data
     a, b = (float(x[0]) for x in _self_discharge.alpha_beta(np.array([math.log1p(0.05)])))
     d0, t0 = utf8(fd.dt).sort("d", "t").row(0)
@@ -284,28 +334,14 @@ def test_roll_carry_weighting(tmp_path_factory):
     assert lo == pytest.approx(-(1 - b) * carry, rel=1e-12)
 
 
-def _lp_snapshot():
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _agg_rp_last_step(tmp_path_factory):
     """The last step of the lp_snapshot ``agg_rp`` model (one run per module, shared by its tests)."""
     if "agg_rp" not in _JSON_RUNS:
         from flextool.engine import run_chain_from_db
-        from flextool.update_flextool.db_migration import migrate_database
-        from tests.db_utils import json_to_db
 
-        data = _lp_snapshot()._patch_agg_rp(json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text()))
+        data = lp_snapshot()._patch_agg_rp(json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text()))
         work = tmp_path_factory.mktemp("sd_rp")
-        (work / "f.json").write_text(json.dumps(data))
-        url = json_to_db(work / "f.json", work / "f.sqlite")
-        migrate_database(url)
+        url = new_db(work / "f.sqlite", data)
         _JSON_RUNS["agg_rp"] = list(run_chain_from_db(url, "agg_rp", work_folder=work / "w",
                                                       keep_solutions=True).values())
     return _JSON_RUNS["agg_rp"][-1]
@@ -337,7 +373,8 @@ def test_rp_block_start_weighted(tmp_path_factory):
 
 def _run_wf(tmp_path_factory, alt: str, values: list, *, entities=None, chain=CHAIN):
     """``(steps, work folder, scenario)``; the work folder is shared with every test of the same model: read only."""
-    run_steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
+    run_steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities,
+                                    results=True)
     steps = list(run_steps.values())
     assert steps and all(s.solution is not None and s.solution.optimal for s in steps)
     return steps, wf, scen
@@ -386,16 +423,10 @@ def test_output_equals_lp(tmp_path_factory, case):
     storage's energy balance (start 0 + 10 MWh inflow − end state; the block loop loses all 10 MWh).  Before: the
     output was state·loss·su (step24: 4.729 reported against 0.197 in the LP at 0.01)."""
     loss = 0.01
-    ents = None
-    vals = _values(loss)
-    if case == "step24":
-        vals += [["solve", "y2020_2day_dispatch", "new_stepduration", b64(24.0, "float")]]
-    elif case == "coarse24":
-        vals, ents = _coarse_values(loss)
-    elif case == "block":
-        vals, ents = _block_values(loss)
-    steps, wf, _ = _run_wf(tmp_path_factory, f"sdo_{case}", vals, entities=ents)
-    step = steps[-1]
+    if case == "block":
+        step, wf = _two_blocks(tmp_path_factory)
+    else:
+        step, wf, _ = _stores(tmp_path_factory, case)
     rep = _reported(wf, step.solve_name)
     st = _states(step)
     order, dur = _steps_dur(step.flex_data)
@@ -421,12 +452,10 @@ def test_output_node_dt_column(tmp_path_factory):
 
     import shutil
 
-    vals = _values(0.01) + [["solve", "y2020_2day_dispatch", "new_stepduration", b64(24.0, "float")]]
-    steps, shared_wf, scen = _run_wf(tmp_path_factory, "sdo_csv", vals)
+    step, shared_wf, scen = _stores(tmp_path_factory, "step24")
     # The run is shared with the step24 cases: write the CSV outputs into a copy of its work folder.
     wf = tmp_path_factory.mktemp("sdo_csv_out") / "w"
     shutil.copytree(shared_wf, wf)
-    step = steps[-1]
     write_outputs(scenario_name=scen, output_location=str(wf), subdir=scen,
                   output_config_path=str(REPO / "flextool" / "schemas" / "default_plots.yaml"), write_methods=["csv"],
                   fallback_output_location=str(wf), raw_output_dir=str(wf / "output_raw"),
@@ -443,12 +472,55 @@ def test_output_node_dt_column(tmp_path_factory):
     assert reported == pytest.approx(lp, rel=1e-3)      # node__dt is rounded to 4 decimals
 
 
+def test_output_counts_the_built_storage(tmp_path_factory):
+    """The solve of test_fix_start_with_investment builds 8 storages of 100 MWh beside the 100 MWh there are, so the
+    first hour starts from 0.5 · 900 = 450 MWh and ends at S₁ = 325.835: with α = 0.0245934 and β = 0.0241967 it loses
+    8.0134 + 10.8885 = 18.902 MWh.  Before, the start of the built storages was missing: 8.0134 + β · 50 = 9.223."""
+    step, wf = _invest_run(tmp_path_factory)
+    first = ("p2020", "t0001")
+    built = utf8(step.solution.value("v_invest_n")).filter((pl.col("n") == "battery") & (pl.col("d") == "p2020"))
+    assert built["value"].to_list() == pytest.approx([8.0])
+    s1 = _states(step)[first]
+    assert s1 == pytest.approx(325.835, abs=5e-4)
+    reported = _reported(wf, step.solve_name)[first]
+    assert reported == pytest.approx(18.902, abs=5e-4)
+    a, b = _ab(1.0, 0.05)
+    assert reported == pytest.approx(a * s1 + b * 450.0, rel=1e-9)
+
+
+def test_output_without_the_built_capacity_is_an_error(tmp_path_factory):
+    """The writer that does not get the investments of the solve stops, instead of a loss without them."""
+    from flextool.engine.output._writer import highs_with_names
+    from flextool.process_outputs.read_highs_solution import write_v_self_discharge
+
+    step, _wf = _invest_run(tmp_path_factory)
+    with pytest.raises(RuntimeError, match="has no 'v_invest_n', but the solve decides it"):
+        write_v_self_discharge(highs_with_names(step.solution), solve_name=step.solve_name,
+                               output_dir=tmp_path_factory.mktemp("sd_inv_alone"), flex_data=step.flex_data)
+
+
+def test_output_leaves_out_the_retired_storage(tmp_path_factory):
+    """300 MWh existing, 200 of them retired in p2020, fix_start 0.5, no flow in the first hour: the storage starts from
+    0.5 · 100 = 50 MWh and loses 50 · (1 − 1/1.05) = 2.380952 MWh.  Before, it was counted from 0.5 · 300 = 150 MWh:
+    4.800624."""
+    changed = ("storage_state_start", "unit_size_energy", "number_of_existing_storages")
+    vals = [v for v in _values(0.05) if v[2] not in changed] + [
+        ["storage", "battery", "storage_state_start", b64(0.5, "float")],
+        ["storage", "battery", "unit_size_energy", b64(100.0, "float")],
+        ["storage", "battery", "number_of_existing_storages", b64(3.0, "float")],
+        ["storage", "battery", "invest_method", b64("retire_total", "str")],
+        ["storage", "battery", "retire_min_total", b64(200.0, "float")],
+        ["storage", "battery", "retire_max_total", b64(200.0, "float")]]
+    steps, wf, _ = _run_wf(tmp_path_factory, "sdo_retire", vals, chain=CHAIN + ["5weeks"])
+    retired = utf8(steps[-1].solution.value("v_divest_n")).filter((pl.col("n") == "battery") & (pl.col("d") == "p2020"))
+    assert retired["value"].to_list() == pytest.approx([2.0])
+    assert _reported(wf, steps[-1].solve_name)[("p2020", "t0001")] == pytest.approx(2.380952, abs=1e-6)
+
+
 def test_output_roll(tmp_path_factory):
     """bind_forward_only rolling 8 h / 4 h, loss 0.05: each roll's written loss at its first step uses the carry
     as the previous state, (α·S + β·carry)·… — the realized union of the outputs equals the single solve's loss."""
-    steps, wf, _ = _run_wf(tmp_path_factory, "sdo_roll", _roll_values(0.05),
-                           chain=CHAIN + ["fullYear", "dispatch_fullYear_roll"])
-    single_steps, wf1, _ = _run_wf(tmp_path_factory, "sdo_roll1", _values(0.05), chain=CHAIN + ["fullYear"])
+    steps, wf, single_steps, wf1 = _rolls_and_single(tmp_path_factory)
     single = _reported(wf1, single_steps[-1].solve_name)
     union: dict = {}
     for step in steps:
@@ -582,27 +654,19 @@ def _map_of(steps: list[str], values: dict, default: float) -> list:
 
 
 def _assert_same_lp(steps_a: list, steps_b: list) -> None:
-    """Every sub-solve's LP is the same: rows, columns, coefficients and bounds (the same floats)."""
+    """Every sub-solve has the same LP (the same floats)."""
     assert len(steps_a) == len(steps_b) > 0
     for a, b in zip(steps_a, steps_b):
-        ma, mb = build(a.flex_data).canonicalise(), build(b.flex_data).canonicalise()
-        assert list(ma.row_names) == list(mb.row_names), a.solve_name
-        assert list(ma.col_names) == list(mb.col_names), a.solve_name
-        assert list(ma.col_ptr) == list(mb.col_ptr) and list(ma.row_idx) == list(mb.row_idx), a.solve_name
-        assert list(ma.val) == list(mb.val), a.solve_name
-        assert list(ma.row_lb) == list(mb.row_lb) and list(ma.row_ub) == list(mb.row_ub), a.solve_name
+        assert_same_lp(a, b)
 
 
 def _run_json(tmp_path_factory, fixture: Path, base: str, values: list, tag: str) -> list:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    data = _lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name="custom", base=base, values=values)
+    data = lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name="custom", base=base,
+                                  values=values)
     work = tmp_path_factory.mktemp(tag)
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = list(run_chain_from_db(url, "custom", work_folder=work / "w", keep_solutions=True).values())
     assert steps and all(s.solution is not None for s in steps)
     _WORK[id(steps[-1])] = work / "w"
@@ -625,43 +689,48 @@ TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
 STOCH_JSON = REPO / "tests" / "fixtures" / "stochastics.json"
 
 
-@pytest.mark.parametrize("case", ["single", "single_period_map", "coarse", "rolling"])
+@pytest.mark.parametrize("case", ["hourly", "coarse24"])
 def test_constant_equals_map(tmp_path_factory, case):
-    """loss 0.01 as a constant and as the equivalent time (or period) map: the same LP in every sub-solve.  Before
-    the map was read as one value per map entry and every balance coefficient of the battery was summed over the
-    entries (×72)."""
-    steps = _timeline_steps(TESTS_JSON)
-    vals_c = [v for v in _values(0.01) if v[2] != "self_discharge_loss"]
-    ents = None
-    chain = CHAIN
-    if case == "coarse":
-        vals_c, ents = _coarse_values(0.01)
-        vals_c = [v for v in vals_c if v[2] != "self_discharge_loss"]
-    elif case == "rolling":
-        vals_c = [v for v in _roll_values(0.01) if v[2] != "self_discharge_loss"]
-        chain = CHAIN + ["fullYear", "dispatch_fullYear_roll"]
-    loss_c = ["storage", "battery", "self_discharge_loss", b64(0.01, "float")]
-    if case == "single_period_map":
-        loss_m = ["storage", "battery", "self_discharge_loss",
-                  b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.01]]}, "map")]
-    else:
-        loss_m = ["storage", "battery", "self_discharge_loss", _map_of(steps, {}, 0.01)]
-    a = _solve(tmp_path_factory, f"sdc_{case[:6]}c", vals_c + [loss_c], entities=ents, chain=chain, all_steps=True)
-    b = _solve(tmp_path_factory, f"sdc_{case[:6]}m", vals_c + [loss_m], entities=ents, chain=chain, all_steps=True)
-    _assert_same_lp(a, b)
+    """loss 0.01 as a constant and as the equivalent time map, two storages of one model: the same rows, columns, costs and
+    bounds.  Before the map was read as one value per map entry and every balance coefficient of the battery was summed over
+    the entries (×72).  (In rolls: :func:`test_roll_carry_weighting`.)"""
+    step, *_ = _stores(tmp_path_factory, case)
+    assert_same_part(step, "_const", "_map")
 
 
-@pytest.mark.parametrize("base", ["2_day_stochastic_dispatch", "1_week_rolling_wind"])
-def test_constant_equals_map_stochastic(tmp_path_factory, base):
+def test_constant_equals_period_map(tmp_path_factory):
+    """The battery's loss 0.01 as the period map {p2020: 0.01}, the only loss of its model, and as a constant beside the
+    tanks: the battery has the same rows, columns, costs and bounds."""
+    period_map = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.01]]}, "map")
+    values = [v for v in _values(0.01) if v[2] != "self_discharge_loss"]
+    mapped = _solve(tmp_path_factory, "sd_period", [*values, ["storage", "battery", "self_discharge_loss", period_map]])
+    part = part_of_lp(mapped, "battery")
+    assert all(part) and part == part_of_lp(_stores(tmp_path_factory, "hourly")[0], "battery")
+
+
+#: ``1_week_rolling_wind``: the rolls of its first 72 h, the first two with forecasts for the 24 h after their jump of 24 h.
+_THREE_ROLLS = [["solve", "1week_rolling", "rolling_duration", 72.0], ["solve", "1week_rolling", "rolling_solve_horizon", 48.0]]
+
+
+@pytest.mark.parametrize("base, more, solves", [("2_day_stochastic_dispatch", [], 1), ("1_week_rolling_wind", _THREE_ROLLS, 3)])
+def test_constant_equals_map_stochastic(tmp_path_factory, base, more, solves):
     """Stochastic dispatch and rolling stochastic (stochastics.json): hydro_reservoir loss 0.01 as a constant and as
-    the equivalent time map give the same LP in every sub-solve (branch periods inherit their anchor's values)."""
-    steps = _timeline_steps(STOCH_JSON)
-    a = _shared_run_json(tmp_path_factory, STOCH_JSON, base, [["storage", "hydro_reservoir", "self_discharge_loss", 0.01]],
-                  "sdcs_c")
-    m = {"type": "map", "index_type": "str", "index_name": "time", "data": [[t, 0.01] for t in steps]}
-    b = _shared_run_json(tmp_path_factory, STOCH_JSON, base, [["storage", "hydro_reservoir", "self_discharge_loss", m]],
-                  "sdcs_m")
+    the equivalent time map, each the only shape of the loss in its model, give the same LP in every sub-solve (branch
+    periods inherit their anchor's values).  By hand, the state of each hour has −(1 + α)·su in its own row, α = h/(1 −
+    e^{−h}) − 1 = 0.0049834 with h = ln 1.01, in the forecasts too."""
+    m = {"type": "map", "index_type": "str", "index_name": "time", "data": [[t, 0.01] for t in _timeline_steps(STOCH_JSON)]}
+    a, b = (_shared_run_json(tmp_path_factory, STOCH_JSON, base,
+                             [["storage", "hydro_reservoir", "self_discharge_loss", loss], *more], "sdcs") for loss in (0.01, m))
+    assert len(a) == solves
     _assert_same_lp(a, b)
+    alpha = _ab(1.0, 0.01)[0]
+    assert alpha == pytest.approx(0.0049834, abs=5e-8)
+    for step in a:
+        su = float(utf8(step.flex_data.p_state_unitsize.frame).filter(pl.col("n") == "hydro_reservoir")["value"][0])
+        rows = row_terms(build(step.flex_data), "nodeBalance_eq", "hydro_reservoir,")
+        assert len(rows) == step.flex_data.dt.height
+        for row, terms in rows.items():
+            assert terms[row.replace("nodeBalance_eq", "v_state")] == pytest.approx(-(1.0 + alpha) * su, rel=1e-12), row
 
 
 def test_time_varying_hourly(tmp_path_factory):
@@ -795,7 +864,7 @@ def test_output_stochastic_values(tmp_path_factory, method):
 def test_output_duplicate_previous_state_raises(tmp_path_factory):
     """The writer's energy frame is unique on (n, d, t): a step given a second previous state (here an rp start on
     top of a linked step) raises instead of being reported once (the pandas pivot used to keep the first)."""
-    step = _solve(tmp_path_factory, "sd_dup", _values(0.01))
+    step, *_ = _stores(tmp_path_factory, "hourly")
     fd = step.flex_data
     state = utf8(step.solution.value("v_state")).select("n", "d", "t", "value")
     energy = _self_discharge.self_discharge_energy(fd, state=state, rp_start=None, start=None, carry=None,

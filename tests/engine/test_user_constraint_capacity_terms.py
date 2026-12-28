@@ -18,8 +18,9 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import expand_divested_built, row_bounds, row_terms
-from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
+from tests.engine._unit_db import FLEXTOOL_ROOT, b64, beside_coal_plant, build, make_db, run, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
 
 PLANT = "coal_plant"
@@ -30,10 +31,6 @@ CHAIN = ["init", "west", "wind", "coal", "coal_invest", "battery", "battery_inve
 STOCH_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
 STOCH_CHAIN = ["init", "base", "stoch", "recourse"]
 GE = "process_constraint_greater_than"
-
-
-def _map(data: dict[str, float], index_name: str = "constraint") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _constraint(name: str, sense: str = "greater_than", constant: float | None = 0.0) -> list:
@@ -47,10 +44,10 @@ def _twin_values(cls: str, entity: str) -> list:
     """``c_cap``: capacity coefficient 1; ``c_twin``: pre-built 1, invested 1, retired −1.  A storage's terms are
     on its energy capacity (``constraint_energy_*``)."""
     c = "constraint_energy" if cls == "storage" else "constraint"
-    return [[cls, entity, f"{c}_capacity_coeff", _map({"c_cap": 1.0})],
-            [cls, entity, f"{c}_cumulative_pre_built_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, f"{c}_invested_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, f"{c}_retired_capacity_coeff", _map({"c_twin": -1.0})]]
+    return [[cls, entity, f"{c}_capacity_coeff", b64_map({"c_cap": 1.0}, "constraint")],
+            [cls, entity, f"{c}_cumulative_pre_built_capacity_coeff", b64_map({"c_twin": 1.0}, "constraint")],
+            [cls, entity, f"{c}_invested_capacity_coeff", b64_map({"c_twin": 1.0}, "constraint")],
+            [cls, entity, f"{c}_retired_capacity_coeff", b64_map({"c_twin": -1.0}, "constraint")]]
 
 
 TWIN_ENTITIES = [["constraint", "c_cap", None], ["constraint", "c_twin", None]]
@@ -80,15 +77,6 @@ def _assert_twin(pb) -> None:
         assert cap[d][1] == pytest.approx(twin[d][1], rel=1e-12), d
     # The capacity rows of a period carry the investments of that period and of the earlier ones.
     assert any(len([c for c in t if c.startswith("v_invest")]) > 1 for t, _ in cap.values())
-
-
-@pytest.mark.parametrize("chain", [SINGLE, CHAIN], ids=["single_solve", "chain_of_solves"])
-def test_capacity_equals_prebuilt_plus_invested_minus_retired(tmp_path_factory, chain) -> None:
-    url, scen = make_db(tmp_path_factory, alt="uc_cap_twin", values=TWIN_VALUES, base_chain=chain,
-                        entities=TWIN_ENTITIES)
-    steps = run(tmp_path_factory, url, scen)
-    for step in steps.values():
-        _assert_twin(build(step.flex_data))
 
 
 def _add_values(url: str, alt: str, values: list) -> None:
@@ -125,7 +113,8 @@ def test_lead_time_keeps_identity(tmp_path_factory) -> None:
     """coal_plant with a 5-year construction lead time over p2020 … p2035 (5 years apart): an investment decided
     in d comes online in the next period.  The invested term counts it there (v_invest[d − 1] in d), as capacity
     in service and pre-built do, so capacity = pre-built + invested − retired row by row, as without a lead time.
-    The p2035 decision would start to operate at the end of the horizon and is not offered."""
+    The p2035 decision would start to operate at the end of the horizon and is not offered.  (Without a lead time, and in
+    a chain: :func:`test_capacity_equals_prebuilt_plus_invested_minus_retired`.)"""
     values = TWIN_VALUES + [["unit", PLANT, "construction_lead_time", b64(5.0, "float")]]
     url, scen = make_db(tmp_path_factory, alt="uc_cap_lead", values=values, base_chain=SINGLE,
                         entities=TWIN_ENTITIES)
@@ -147,12 +136,25 @@ GROW_ENTITIES = [["constraint", "c_grow", None]]
 GROW_VALUES = (_constraint("c_grow")
                + [["unit", PLANT, "invest_method", b64("retire_period", "str")],
                   ["unit", PLANT, "retire_min_period",
-                   _map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
+                   b64_map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
                   ["unit", PLANT, "retire_max_period",
-                   _map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
-                  ["unit", PLANT, "constraint_cumulative_pre_built_capacity_coeff", _map({"c_grow": -0.5})],
+                   b64_map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
+                  ["unit", PLANT, "constraint_cumulative_pre_built_capacity_coeff", b64_map({"c_grow": -0.5}, "constraint")],
                   ["unit", "wind_plant", "invest_cost", b64(1.0e6, "float")],
-                  ["unit", "wind_plant", "constraint_invested_capacity_coeff", _map({"c_grow": 1.0})]])
+                  ["unit", "wind_plant", "constraint_invested_capacity_coeff", b64_map({"c_grow": 1.0}, "constraint")]])
+SINGLE_WIND, CHAIN_WIND = (["wind_invest" if a == "coal_invest" else a for a in chain] + ["coal_invest"]
+                           for chain in (SINGLE, CHAIN))
+
+
+@pytest.fixture(scope="module")
+def grow_single(tmp_path_factory):
+    """The single solve of :data:`GROW_VALUES`, with a constraint on the wind capacity, which cannot retire, that always
+    holds (``c_fixed``: pre-built >= 0)."""
+    values = GROW_VALUES + _constraint("c_fixed") + [
+        ["unit", "wind_plant", "constraint_cumulative_pre_built_capacity_coeff", b64_map({"c_fixed": 1.0}, "constraint")]]
+    url, scen = make_db(tmp_path_factory, alt="uc_grow_single", values=values, base_chain=SINGLE_WIND,
+                        entities=GROW_ENTITIES + [["constraint", "c_fixed", None]])
+    return list(run(tmp_path_factory, url, scen).values())[-1]
 
 
 def _wind_invest_mw(step, period: str) -> float:
@@ -162,16 +164,12 @@ def _wind_invest_mw(step, period: str) -> float:
     return float(rows["value"][0]) * us
 
 
-def test_prebuilt_nets_earlier_retirements_single_equals_chain(tmp_path_factory) -> None:
+def test_prebuilt_nets_earlier_retirements_single_equals_chain(tmp_path_factory, grow_single) -> None:
     """Hand value: coal_plant existing 500 MW, 200 MW retired in p2020 → 300 MW in service at the start of
     p2025, so wind investment in p2025 = 0.5 × 300 = 150 MW, in a single solve and in a chain alike (before,
     the single solve ignored the retirement and built 250 MW)."""
-    single_wind = ["wind_invest" if a == "coal_invest" else a for a in SINGLE] + ["coal_invest"]
-    chain_wind = ["wind_invest" if a == "coal_invest" else a for a in CHAIN] + ["coal_invest"]
-    url, scen = make_db(tmp_path_factory, alt="uc_grow_single", values=GROW_VALUES, base_chain=single_wind,
-                        entities=GROW_ENTITIES)
-    single = list(run(tmp_path_factory, url, scen).values())[-1]
-    url, scen = make_db(tmp_path_factory, alt="uc_grow_chain", values=GROW_VALUES, base_chain=chain_wind,
+    single = grow_single
+    url, scen = make_db(tmp_path_factory, alt="uc_grow_chain", values=GROW_VALUES, base_chain=CHAIN_WIND,
                         entities=GROW_ENTITIES)
     chain = {k: s for k, s in run(tmp_path_factory, url, scen).items()}
     in_2025 = next(s for k, s in chain.items() if "y2025" in k)
@@ -180,17 +178,12 @@ def test_prebuilt_nets_earlier_retirements_single_equals_chain(tmp_path_factory)
     assert _wind_invest_mw(in_2025, "p2025") == pytest.approx(_wind_invest_mw(single, "p2025"), rel=1e-6)
 
 
-def test_prebuilt_retirement_notice(tmp_path_factory, coded_log) -> None:
+def test_prebuilt_retirement_notice(grow_single, coded_log) -> None:
     """With the upgrade marker, a run prints the notice for a constraint whose pre-built entity can retire,
     and not for one whose entity cannot."""
     from flextool.engine import _behaviour_changes as bc
 
-    values = GROW_VALUES + _constraint("c_fixed") + [
-        ["unit", "wind_plant", "constraint_cumulative_pre_built_capacity_coeff", _map({"c_fixed": 1.0})]]
-    single_wind = ["wind_invest" if a == "coal_invest" else a for a in SINGLE] + ["coal_invest"]
-    url, scen = make_db(tmp_path_factory, alt="uc_grow_notice", values=values, base_chain=single_wind,
-                        entities=GROW_ENTITIES + [["constraint", "c_fixed", None]])
-    step = list(run(tmp_path_factory, url, scen).values())[-1]
+    step = grow_single
     coded_log()
     bc.start_run({"user_constraint_prebuilt_nets_retirements": "77"})
     try:
@@ -211,10 +204,10 @@ PERIOD_ENTITIES = [["constraint", "c_min_coal", None]]
 # coal_plant capacity in service must reach 600 MW (existing 500): the row binds and forces investment.
 PERIOD_VALUES = ([["constraint", "c_min_coal", "sense", b64("greater_than", "str")],
                   ["constraint", "c_min_coal", "constant", b64(600.0, "float")],
-                  ["unit", PLANT, "constraint_capacity_coeff", _map({"c_min_coal": 1.0})]])
+                  ["unit", PLANT, "constraint_capacity_coeff", b64_map({"c_min_coal": 1.0}, "constraint")]])
 # The same constraint with a zero flow coefficient: one row per step.
 STEP_VALUES = PERIOD_VALUES + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff",
-                                _map({"c_min_coal": 0.0})]]
+                                b64_map({"c_min_coal": 0.0}, "constraint")]]
 
 
 def test_capacity_only_rows_per_period_same_objective(tmp_path_factory) -> None:
@@ -238,57 +231,57 @@ def test_capacity_only_rows_per_period_same_objective(tmp_path_factory) -> None:
     assert inv["value"].sum() > 0
 
 
-@pytest.mark.parametrize("kind", ["constraint_cumulative_pre_built_capacity_coeff", "constraint_capacity_coeff",
-                                  "constraint_retired_capacity_coeff"])
-def test_coefficient_gives_zero_cost_entity_its_variables(tmp_path_factory, kind) -> None:
-    """A zero-cost entity (no annuity, no salvage) with a capacity coefficient gets investment and retirement
+def test_zero_cost_entity_has_its_variables_whichever_coefficient_names_it(tmp_path_factory) -> None:
+    """A zero-cost entity (no annuity, no salvage) gets investment and retirement
     pairs from its ``invest_method`` (item 218: a zero or missing cost no longer blocks investment), whichever
-    coefficient names it.  Before, the pairs came only from a coefficient, and a retired-capacity coefficient
-    gave retirement alone."""
-    values = (_constraint("c_link", constant=None)
-              + [["unit", "wind_plant", "invest_method", b64("invest_retire_no_limit", "str")],
-                 ["unit", "wind_plant", "invest_cost", b64(0.0, "float")],
-                 ["unit", "wind_plant", "fixed_cost", b64(0.0, "float")],
-                 ["constraint", "c_link", "constant", b64(-1.0e9, "float")],
-                 ["unit", "wind_plant", kind, _map({"c_link": 1.0})],
-                 # without coal_invest, coal_plant's invest_period_total (from the invest_* alternatives) has no
-                 # maxima of its own: 0, what the missing ones gave
-                 ["unit", "coal_plant", "invest_max_period", b64(0.0, "float")],
-                 ["unit", "coal_plant", "invest_max_total", b64(0.0, "float")]])
-    single_wind = ["wind_invest" if a == "coal_invest" else a for a in SINGLE]
-    url, scen = make_db(tmp_path_factory, alt=f"uc_link_{kind[11:20]}", values=values, base_chain=single_wind,
-                        entities=[["constraint", "c_link", None]])
-    step = list(run(tmp_path_factory, url, scen).values())[-1]
-    fd = step.flex_data
-
-    def has(frame) -> bool:
-        return frame is not None and utf8(frame).filter(pl.col("e") == "wind_plant").height > 0
-
-    assert has(fd.ed_invest_set)
-    assert has(fd.ed_divest_set)
+    capacity coefficient names it, and without one.  Before, the pairs came only from a coefficient, and a
+    retired-capacity coefficient gave retirement alone."""
+    kinds = {"u_prebuilt": "constraint_cumulative_pre_built_capacity_coeff", "u_capacity": "constraint_capacity_coeff",
+             "u_retired": "constraint_retired_capacity_coeff", "u_none": None}
+    entities, values = beside_coal_plant(kinds)
+    values += _constraint("c_link", constant=-1.0e9)
+    for unit, kind in kinds.items():
+        values += [["unit", unit, "existing", b64(100.0, "float")], ["unit", unit, "discount_rate", b64(0.05, "float")],
+                   ["unit", unit, "lifetime_technical", b64(20.0, "float")],
+                   ["unit", unit, "invest_method", b64("invest_retire_no_limit", "str")],
+                   ["unit", unit, "invest_cost", b64(0.0, "float")], ["unit", unit, "fixed_cost", b64(0.0, "float")]]
+        if kind:
+            values.append(["unit", unit, kind, b64_map({"c_link": 1.0}, "constraint")])
+    url, scen = make_db(tmp_path_factory, alt="uc_link", values=values, base_chain=SINGLE,
+                        entities=[["constraint", "c_link", None], *entities])
+    fd = list(run(tmp_path_factory, url, scen).values())[-1].flex_data
+    periods = {"p2020", "p2025", "p2030", "p2035"}
+    for frame in (fd.ed_invest_set, fd.ed_divest_set):
+        pairs = utf8(frame)
+        assert {u: set(pairs.filter(pl.col("e") == u)["d"].to_list()) for u in kinds} == dict.fromkeys(kinds, periods)
 
 
 @pytest.mark.parametrize("chain", [SINGLE, CHAIN], ids=["single_solve", "chain_of_solves"])
-def test_constant_kept_beside_capacity_terms_of_other_constraints(tmp_path_factory, chain) -> None:
-    """Constraints without existing-capacity terms keep their constant as the right-hand side when other
-    constraints have such terms: the per-step ``flow ≤ 7`` and the once-per-period ``invested ≤ 5`` (hand
-    values), in a single solve and in a chain of solves.  Before: the (cn,) constant summed with the (cn, d)
-    existing-capacity constants of the other constraints lost its period, and the rows read ``≤ 0``."""
+def test_capacity_equals_prebuilt_plus_invested_minus_retired(tmp_path_factory, chain) -> None:
+    """``c_cap`` and ``c_twin`` have the same rows for coal_plant and the battery, in every solve; in the chain the later
+    solves have capacity that an earlier one built.  Constraints without existing-capacity terms keep their constant as the
+    right-hand side when other constraints have such terms: the per-step ``flow ≤ 7000`` and the once-per-period
+    ``invested ≤ 5000`` (hand values that do not bind), in a single solve and in a chain of solves.  Before: the (cn,)
+    constant summed with the (cn, d) existing-capacity constants of the other constraints lost its period, and the rows read
+    ``≤ 0``."""
     unit_twin = [v for v in _twin_values("unit", PLANT) if v[2] != "constraint_invested_capacity_coeff"]
     values = (RETIRABLE + _constraint("c_cap") + _constraint("c_twin") + unit_twin
-              + [["unit", PLANT, "constraint_invested_capacity_coeff", _map({"c_twin": 1.0, "c_inv": 1.0})]]
+              + [["unit", PLANT, "constraint_invested_capacity_coeff", b64_map({"c_twin": 1.0, "c_inv": 1.0}, "constraint")]]
               + _twin_values("storage", "battery")
-              + _constraint("c_flow_cap", "less_than", 7.0) + _constraint("c_inv", "less_than", 5.0)
-              + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff", _map({"c_flow_cap": 1.0})]])
+              + _constraint("c_flow_cap", "less_than", 7000.0) + _constraint("c_inv", "less_than", 5000.0)
+              + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff", b64_map({"c_flow_cap": 1.0}, "constraint")]])
     url, scen = make_db(tmp_path_factory, alt="uc_flow_cap", values=values, base_chain=chain,
                         entities=TWIN_ENTITIES + [["constraint", "c_flow_cap", None], ["constraint", "c_inv", None]])
-    for step in run(tmp_path_factory, url, scen).values():
+    steps = run(tmp_path_factory, url, scen)
+    carried = [step.flex_data.p_entity_previously_invested_capacity for step in steps.values()]
+    assert any(c is not None and c.frame["value"].max() > 1.0 for c in carried) == (len(steps) > 1)
+    for step in steps.values():
         pb = build(step.flex_data)
         bounds = row_bounds(pb, "process_constraint_less_than", "c_flow_cap,")
         assert len(bounds) == step.flex_data.dt.height
-        assert {upper for _, upper in bounds.values()} == {7.0}
+        assert {upper for _, upper in bounds.values()} == {7000.0}
         per_period = _period_rows(pb, "process_constraint_less_than_period", "c_inv")
         assert per_period, "no once-per-period rows"
-        assert {upper for _, (_, upper) in per_period.values()} == {5.0}
+        assert {upper for _, (_, upper) in per_period.values()} == {5000.0}
         assert all(any(c.startswith("v_invest") for c in terms) for terms, _ in per_period.values())
         _assert_twin(pb)

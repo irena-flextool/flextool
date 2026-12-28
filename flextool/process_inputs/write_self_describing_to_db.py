@@ -170,12 +170,16 @@ def _combine_facet_records(
     disambiguator: when two canonical params share the same outer-axes
     shape (``price_ladder_annual`` and ``price_ladder_cumulative`` both allow a 2d ``(tier,)`` Map, so do
     ``fee_above`` and ``fee_below``), matching on ``outer_axes`` alone would silently pick whichever the
-    registry happens to list first, relabelling the parameter.
+    registry happens to list first, relabelling the parameter.  A workbook of an older data version names a
+    parameter as that version did, and is written to a database of it, so the workbook's name is kept.
 
     Records that don't match the registry's facet vocabulary pass through
     unchanged.
     """
+    from flextool.update_flextool.db_migration.common import renamed_to
+
     facet_targets = _registry_facet_targets()
+    own_name = ladder_parameter or sheet_name
 
     # Bucket key: (entity_class, entity_byname, alternative, outer_index_tuple)
     # where outer_index_tuple is the (axis, value)... part of the row.
@@ -210,9 +214,9 @@ def _combine_facet_records(
         if not candidates:
             # No registered shape matches; treat as a normal record.
             continue
-        named = [cand for cand in candidates if cand[0] == (ladder_parameter or sheet_name)]
+        named = [cand for cand in candidates if (ec, cand[0]) == renamed_to(ec, own_name)]
         if named:
-            match = named[0]
+            match = (own_name, *named[0][1:])
         elif ladder_parameter:
             raise ValueError(
                 f"The '{LADDER_ROW}' row names '{ladder_parameter}', but a ladder of entity class '{ec}' with the "
@@ -553,7 +557,9 @@ def _group_map_records(
         # from the source so the engine's axis labels stay intact.
         dtype = (rec.get("data_type") or "").lower()
         is_array_dtype = "(array)" in dtype or dtype.endswith(" array") or dtype == "array"
-        if indexes and all(i == EMPTY_MARKER for i in indexes):
+        if indexes == [EMPTY_MARKER] and values == [""] and "(" not in dtype:
+            value = ""  # the marker in a text column without an index
+        elif indexes and all(i == EMPTY_MARKER for i in indexes):
             # The marker of an empty Array or Map: an explicit empty override (solve.contains_solves = [],
             # solve.fixes = {}) is a value, not "no value", which would inherit a lower-ranked alternative's.
             if is_array_dtype:
@@ -612,6 +618,64 @@ def _add_value(db: DatabaseMapping, rec: dict[str, Any], problems: list[str], sh
         f"{what} (sheet '{sheet_name}')",
         kept=f"The database already has {what}: kept, the workbook's value is not imported.",
     )
+
+
+def _known_parameters(db: DatabaseMapping, records: list[dict[str, Any]],
+                      unknown: dict[tuple[str, str], int]) -> list[dict[str, Any]]:
+    """*records* without the values of a parameter the database does not define for their entity class (a
+    misspelled column header): those are counted in *unknown* ``{(class, parameter): values}`` and reported once
+    per column by :func:`_report_unknown_parameters`, not once per cell.  A class the database does not have is
+    left to the entity's own error."""
+    defined: dict[str, frozenset[str] | None] = {}
+    kept = []
+    for rec in records:
+        name, cls = rec.get("param_name"), rec.get("entity_class")
+        if not name or not cls or name in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
+            kept.append(rec)
+            continue
+        if cls not in defined:
+            defined[cls] = (frozenset(d["name"] for d in db.find_parameter_definitions(entity_class_name=cls))
+                            if db.get_item("entity_class", name=cls) else None)
+        if defined[cls] is None or name in defined[cls]:
+            kept.append(rec)
+        else:
+            unknown[(cls, name)] = unknown.get((cls, name), 0) + 1
+    return kept
+
+
+def _report_unknown_parameters(db: DatabaseMapping, unknown: dict[tuple[str, str], int], sheet_name: str,
+                               problems: list[str]) -> None:
+    """One problem per column of *sheet_name* whose header is not a parameter of its class, with the closest
+    defined name: "sheet 'unit_c' column 'exisitng' is not a parameter of unit (did you mean 'existing'?); 29
+    values not imported"."""
+    from flextool.common_utils.did_you_mean import did_you_mean
+
+    for (cls, name), count in unknown.items():
+        names = [d["name"] for d in db.find_parameter_definitions(entity_class_name=cls)]
+        problems.append(f"sheet '{sheet_name}' column '{name}' is not a parameter of {cls}{did_you_mean(name, names)}; "
+                        f"{count} value{'' if count == 1 else 's'} not imported")
+
+
+def _values_of_records(sheet: SheetData) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The records of *sheet* as ``(scalars, maps)`` with one record per value, its ``value`` complete.
+
+    The reader emits ``price`` / ``quantity`` as separate per-row records; the registry tells us they belong to a
+    canonical Map-valued parameter (e.g. ``commodity.price_ladder_cumulative``).  They are combined BEFORE the generic
+    Map grouper so that the resulting Map goes through as a single record."""
+    return _group_map_records(
+        _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter, sheet.sheet_name))
+
+
+def sheet_values(sheet: SheetData) -> dict[tuple[str, tuple[str, ...], str, str], Any]:
+    """The parameter values an import takes from *sheet*: ``{(class, entity_byname, parameter, alternative):
+    value}``, the first where the sheet gives several (:func:`_write_sheet`)."""
+    values: dict[tuple[str, tuple[str, ...], str, str], Any] = {}
+    for records in _values_of_records(sheet):
+        for rec in records:
+            if rec["param_name"] and rec["param_name"] not in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
+                values.setdefault((rec["entity_class"], rec["entity_byname"], rec["param_name"], rec["alternative"]),
+                                  rec["value"])
+    return values
 
 
 def _write_sheet(
@@ -673,16 +737,11 @@ def _write_sheet(
                 entities_added.add(key)
                 _add_entity(db, ec_name, byname, problems, f"sheet '{sheet.sheet_name}'")
 
-    # -- Combine facet-leaf records (price_ladder_*) ------------------------
-    # Reader emits ``price`` / ``quantity`` as separate per-row records;
-    # the registry tells us they belong to a canonical Map-valued param
-    # (e.g. ``commodity.price_ladder_cumulative``).  Combination must
-    # happen BEFORE the generic Map grouper so the resulting top-level
-    # Map flows through the scalar branch as a single rec with type=map.
-    records = _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter, sheet.sheet_name)
-
-    # -- Split records into scalars and maps --------------------------------
-    scalars, maps = _group_map_records(records)
+    scalars, maps = _values_of_records(sheet)
+    unknown: dict[tuple[str, str], int] = {}
+    scalars = _known_parameters(db, scalars, unknown)
+    maps = _known_parameters(db, maps, unknown)
+    _report_unknown_parameters(db, unknown, sheet.sheet_name, problems)
 
     # -- Entity existence (entity_alternative) ------------------------------
     for rec in scalars:

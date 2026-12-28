@@ -36,6 +36,8 @@ from flextool.assistant.env_knobs import ASSISTANT_ENV_KNOBS
 from flextool.assistant.providers import PRESETS
 from flextool.run_options import AUDIENCE_PAGES, ENV_KNOBS, OPTIONS
 
+pytestmark = pytest.mark.dev_tools
+
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "flextool"
 TESTS = REPO / "tests"
@@ -95,7 +97,10 @@ def _env_names_in(root: Path, *, prefixed_only: bool) -> dict[str, list[str]]:
     for path in _python_files(root):
         if path == _REGISTRY_MODULE:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        text = path.read_text(encoding="utf-8")
+        if prefixed_only and "FLEXTOOL_" not in text:
+            continue
+        tree = ast.parse(text, filename=str(path))
         where = f"{path.relative_to(REPO)}"
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and _PREFIXED.match(node.value):
@@ -291,8 +296,8 @@ def test_only_read_key_env_reads_the_environment_in_the_assistant():
 def test_read_key_env_is_never_given_a_literal_name():
     literal = []
     for path in _python_files(PACKAGE):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
+        text = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(text, filename=str(path))) if "read_key_env" in text else ():
             if (isinstance(node, ast.Call) and ast.unparse(node.func).endswith("read_key_env") and node.args
                     and isinstance(node.args[0], ast.Constant)):
                 literal.append(f"{path.relative_to(REPO)}:{node.lineno}")

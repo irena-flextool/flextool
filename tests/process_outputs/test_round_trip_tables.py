@@ -35,14 +35,13 @@ STEPS = ["t0001", "t0002"]
 @pytest.fixture(scope="module", autouse=True)
 def _free_runs():
     yield
-    _RUNS.clear()
     _OUT.clear()
 
 
 def _outputs(tmp_path_factory, name: str, base, part, extra_entities=(), extra_values=()):
     if name not in _OUT:
         steps, wf, scen = _RUNS.get(tmp_path_factory, alt=name, values=base[1] + part[1] + list(extra_values),
-                                    base_chain=["init"], entities=base[0] + part[0] + list(extra_entities))
+                                    base_chain=["init"], entities=base[0] + part[0] + list(extra_entities), results=True)
         out = tmp_path_factory.mktemp(f"{name}_out")
         url = "sqlite:///" + (out / "results.sqlite").as_posix()
         _OUT[name] = write_run_outputs(steps, wf, scen, out, write_methods=("parquet", "spinedb"),
@@ -124,21 +123,18 @@ def test_storage_flows_are_plotted(tmp_path_factory) -> None:
     plans = _r1(tmp_path_factory) / "plot_plans"
     stack = load_plot_plan(plans, "storage_node_flow_dt_ee", "default")
     assert stack is not None and stack.chart_type == "stack"
-    assert [title for title, _ in stack.effective_plot_specs] == ["elec"]
-    df = stack.processed_df
-    assert [c[0] if isinstance(c, tuple) else c for c in df.columns] == ["S"]
-    assert df.iloc[:, 0].tolist() == pytest.approx([-25.0, 20.25], abs=1e-6)
+    assert [sub.title for sub in stack.subplots] == ["elec"] and stack.series == [["S"]]
+    assert stack.frame["s0"].to_list() == pytest.approx([-25.0, 20.25], abs=1e-6)
     bars = load_plot_plan(plans, "storage_node_flow_d_eep", "default")
     assert bars is not None and bars.chart_type == "bar"
-    values = {str(k): float(v) for k, v in bars.processed_df.stack(
-        list(range(bars.processed_df.columns.nlevels)), future_stack=True).items() if v == v and v != 0}
-    assert sorted(values.values()) == pytest.approx(sorted([-25.0 * 4380, 20.25 * 4380]), rel=1e-9)
-    assert not any("loss" in k for k in values)
+    values = [v for i in range(len(bars.series)) for v in bars.frame[f"s{i}"] if v]
+    assert sorted(values) == pytest.approx(sorted([-25.0 * 4380, 20.25 * 4380]), rel=1e-9)
+    assert not any("loss" in label for series in bars.series for label in series)
     capacity = load_plot_plan(plans, "storage_flow_capacity_ed_p", "default")
     assert capacity is not None and capacity.chart_type == "bar"
-    row = capacity.processed_df.loc["S"]
-    by_column = {key[0] if isinstance(key, tuple) else key: float(v) for key, v in row.items()}
-    assert by_column == pytest.approx({"existing": 22.5, "total": 22.5})
+    assert capacity.frame["r0"].to_list() == ["S"]
+    by_kind = {sub.title: capacity.frame[f"s{sub.series[0]}"].to_list() for sub in capacity.subplots}
+    assert by_kind == {"existing": [pytest.approx(22.5)], "total": [pytest.approx(22.5)]}
 
 
 @pytest.mark.solver
@@ -249,7 +245,7 @@ def test_replay_of_a_one_step_run_writes_the_solved_tables(tmp_path_factory) -> 
     base = _base(steps=1, inflow=[-10.0], cheap_avail=[1.0], peak=False)
     part = _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5)
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt="rt_one_step", values=base[1] + part[1], base_chain=["init"],
-                                entities=base[0] + part[0])
+                                entities=base[0] + part[0], results=True)
     solved = tmp_path_factory.mktemp("rt_one_step_csv")
     parquet = write_run_outputs(steps, wf, scen, solved, write_methods=("parquet", "csv"))
     solved_csv = next(solved.rglob("output_csv")) / scen

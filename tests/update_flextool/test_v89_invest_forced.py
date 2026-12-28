@@ -115,7 +115,7 @@ def test_invest_forced_moves_to_the_period_limits(migrated) -> None:
         }
         assert not db.get_item("parameter_definition", entity_class_name="storage", name="invest_forced")
         version = db.get_item("parameter_definition", entity_class_name="model", name="version")
-        assert version["parsed_value"] == FLEXTOOL_DB_VERSION == 89
+        assert version["parsed_value"] == FLEXTOOL_DB_VERSION
 
 
 def test_notice_names_each_moved_storage_and_the_kept_limit(migrated) -> None:

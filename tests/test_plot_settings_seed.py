@@ -124,6 +124,21 @@ def test_discover_classifies_units_connections_groups():
     assert discovered["scenarios"] == ["S1", "S2"]
 
 
+def test_new_names_are_written_in_the_order_of_the_plots(tmp_path: Path):
+    """Units u10, U3, u2 and coal, scenarios S10 and S9: without regard to case and numbers as numbers, coal, u2, U3, u10
+    and S9, S10 (by text U3, coal, u10, u2 and S10, S9).  A name already in the file keeps its place at the front."""
+    m = DispatchMappings()
+    m.not_in_aggregate_unit_to_node = pd.DataFrame({"process": ["u10", "U3", "u2", "coal", "wind"], "node": "n"})
+    discovered = discover_dispatch_entities(m, ["S10", "S9"])
+    assert discovered["unit"] == ["coal", "u2", "U3", "u10", "wind"] and discovered["scenarios"] == ["S9", "S10"]
+    path = tmp_path / "plot_settings.yaml"
+    path.write_text("entities:\n  unit:\n    wind: '#111111'\n", encoding="utf-8")
+    assert seed_colors_into_plot_settings(path, {"unit": discovered["unit"]}, discovered["scenarios"])
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert list(data["entities"]["unit"]) == ["wind", "coal", "u2", "U3", "u10"]
+    assert list(data["scenarios"]) == ["S9", "S10"]
+
+
 def test_discover_group_wins_over_individual():
     """A name appearing as both an aggregate and a member is a group."""
     m = DispatchMappings()

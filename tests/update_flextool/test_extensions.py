@@ -58,7 +58,7 @@ def test_user_constraint_items_are_tagged() -> None:
                  ("storage", "constraint_energy_retired_capacity_coeff")]:
         assert tags.definitions[item] == UC, item
     # core: untagged
-    for item in [("unit", "efficiency"), ("node", "inflow"), ("unit", "existing"), ("group", "co2_max_total")]:
+    for item in [("unit", "efficiency"), ("node", "inflow"), ("unit", "existing"), ("group", "co2_max_cumulative")]:
         assert item not in tags.definitions, item
     assert {e for e, ext in tags.value_list_entries.items() if ext == UC} == {
         ("senses", "equal"), ("senses", "greater_than"), ("senses", "less_than"),

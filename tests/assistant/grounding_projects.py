@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Union
 
+from tests.db_utils import new_db
+
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
 
@@ -212,8 +214,6 @@ def input_data(build: Literal[1, 2] = 1) -> dict:
 def build_inputs(work: Path, *, build: Literal[1, 2] = 1) -> Path:
     """The grounding database of *build* at ``<work>/input_sources/grounding.sqlite`` (migrated to this
     FlexTool); an existing one is replaced in one step.  Returns its path."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     target = Path(work) / "input_sources" / SOURCE_NAME
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -221,10 +221,7 @@ def build_inputs(work: Path, *, build: Literal[1, 2] = 1) -> Path:
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
-    json_path = staging / "grounding.json"
-    json_path.write_text(json.dumps(input_data(build)), encoding="utf-8")
-    url = json_to_db(json_path, staging / SOURCE_NAME)
-    migrate_database(url)
+    new_db(staging / SOURCE_NAME, input_data(build))
     os.replace(staging / SOURCE_NAME, target)
     shutil.rmtree(staging)
     return target

@@ -24,6 +24,7 @@ from datetime import date
 from pathlib import Path, PurePath
 from typing import Callable
 from urllib.parse import quote
+from flextool._child_python import quoted_for
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class FrozenDatabaseError(RuntimeError):
             state = f"It is at {found}; this FlexTool needs version {target_version}."
         return (
             f"{path.name} is frozen ({described}). {state} The frozen file is not migrated in place. Migrate a "
-            f"copy: flextool-migrate-database {_quoted(path)} --copy-to NEW.sqlite (or, to change the frozen file "
+            f"copy: flextool-migrate-database {quoted_for(path)} --copy-to NEW.sqlite (or, to change the frozen file "
             f"itself, --allow-migrate-frozen)."
         )
 
@@ -130,12 +131,6 @@ class FrozenCheckError(FrozenDatabaseError):
                 f"other programs that use the file (or copy it to a local folder) and try again: {path}"
             ),
         )
-
-
-def _quoted(path: str | Path) -> str:
-    """*path* for a command line hint: in double quotes when it holds a space."""
-    text = str(path)
-    return f'"{text}"' if any(ch.isspace() for ch in text) else text
 
 
 class FreezeError(ValueError):
@@ -423,7 +418,7 @@ def freeze(path: str | Path, label: str, *, today: str | None = None) -> FrozenI
         found = f"version {version}" if version is not None else "an unreadable version"
         raise FreezeError(
             f"{path.name} is at {found}; only a database at the current version ({target}) can be frozen. "
-            f"Migrate it first: flextool-migrate-database {_quoted(path)}"
+            f"Migrate it first: flextool-migrate-database {quoted_for(path)}"
         )
     info = FrozenInfo(label=label, version=version, date=today or date.today().isoformat())
     with _open(path) as db:

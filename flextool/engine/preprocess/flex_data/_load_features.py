@@ -217,8 +217,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     when the Provider has them (see the comment above ``_read_e_d``), and
     the per-period cap sets (``ed_*_period_set``) remain on the CSV path.  The cap
     values (``e_*_max_total``, ``ed_*_max_period``) are not seeded: the DB
-    overlay writes them on every path (a reader-less reload seeds them in
-    ``_csv_reload._field_seeds``).
+    overlay writes them on every path.
     """
     blank = dict(
         ed_invest_set=None, ed_divest_set=None,
@@ -324,10 +323,9 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     # / ``ed_lifetime_fixed_cost`` for every solve that invests and
     # ``_fixed_costs.apply_retirement_fixed_cost`` ``ed_lifetime_fixed_cost_divest`` for
     # every solve that retires (Spine solve and synthetic sub-solve alike),
-    # after this load, and registers its frames: what is read here is a
-    # reader-less reload's frame of a dumped workdir, or the frame an earlier
-    # solve sharing the Provider registered (replaced when this solve invests
-    # or retires).
+    # after this load, and registers its frames: what is read here is the
+    # frame an earlier solve sharing the Provider registered (replaced when
+    # this solve invests or retires).
     # A solve with invest variables and neither frame fails in the objective
     # instead of investing for free.
     def _read_e_d(name: str) -> "Param | None":
@@ -442,9 +440,7 @@ def _load_varcost(sd: Path, pss: pl.DataFrame | None,
     On every DB path ``_direct.apply_direct_params_b`` replaces each of the three with its DB-direct Param when
     the DB authors one (``if v is not None``), then ``_direct.apply_varcost_params`` builds the four index sets
     and ``p_pssdt_varCost`` from the three (the emit has no period × time tier, #74).  The loader does not seed
-    those five: ``apply_varcost_params`` sets them to None before rebuilding them.  A reader-less CSV reload
-    reads those five fields unchanged from the dump in ``_csv_reload/_field_seeds.py``; it does not call
-    ``apply_varcost_params`` (the production producer).
+    those five: ``apply_varcost_params`` sets them to None before rebuilding them.
 
       p_pdt_varCost_source  — pdtProcess_source[…,'other_operational_cost']  (p, source, d, t)
       p_pdt_varCost_sink    — pdtProcess_sink[…,'other_operational_cost']    (p, sink, d, t)

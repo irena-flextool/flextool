@@ -36,12 +36,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import storage_rows
-from tests.engine._lp_rows import row_terms
+from tests.db_utils import b64_map, named_apart, storage_rows
+from tests.engine._lp_rows import assert_same_part, row_terms
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import (
-    FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, make_db, time_map, utf8, write_run_outputs,
-)
+from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, make_db, time_map, utf8, write_run_outputs
 from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
@@ -52,30 +50,6 @@ ANNUAL = 8760.0 / 4.0
 STOCH_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "stochastics.json"
 
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
-def _pmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def _entities(extra=()) -> list:
@@ -89,20 +63,20 @@ def _entities(extra=()) -> list:
 def _values(*, method: str = "startup_only", startup: str = "linear", energy=2.0, coal_co2: float = 0.34,
             min_load: float | None = 0.4, extra=()) -> list:
     vals = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 4.0]]}, "map")],
-            ["solve", SOLVE, "solver_mip_gap", _f(0.0)],
-            ["node", "elec", "node_type", _s("balance")],
+            ["solve", SOLVE, "solver_mip_gap", b64(0.0)],
+            ["node", "elec", "node_type", b64("balance")],
             ["node", "elec", "inflow", time_map({"t0002": -60.0, "t0003": -60.0}, 0.0)],
-            ["node", "coal_n", "node_type", _s("commodity")], ["node", "oil_n", "node_type", _s("commodity")],
-            ["commodity", "coal", "price", _f(10.0)], ["commodity", "coal", "co2_content", _f(coal_co2)],
-            ["commodity", "oil", "price", _f(50.0)], ["commodity", "oil", "co2_content", _f(0.27)],
-            ["unit", "cp", "existing", _f(100.0)], ["unit", "cp", "efficiency", _f(0.4)],
-            ["unit", "cp", "startup_method", _s(startup)],
-            ["unit__inputNode", ["cp", "oil_n"], "startup_input_method", _s(method)]]
+            ["node", "coal_n", "node_type", b64("commodity")], ["node", "oil_n", "node_type", b64("commodity")],
+            ["commodity", "coal", "price", b64(10.0)], ["commodity", "coal", "co2_content", b64(coal_co2)],
+            ["commodity", "oil", "price", b64(50.0)], ["commodity", "oil", "co2_content", b64(0.27)],
+            ["unit", "cp", "existing", b64(100.0)], ["unit", "cp", "efficiency", b64(0.4)],
+            ["unit", "cp", "startup_method", b64(startup)],
+            ["unit__inputNode", ["cp", "oil_n"], "startup_input_method", b64(method)]]
     if min_load is not None:
-        vals.append(["unit", "cp", "min_load", _f(min_load)])
+        vals.append(["unit", "cp", "min_load", b64(min_load)])
     if energy is not None:
         vals.append(["unit__inputNode", ["cp", "oil_n"], "startup_energy",
-                     energy if isinstance(energy, list) else _f(energy)])
+                     energy if isinstance(energy, list) else b64(energy)])
     return vals + list(extra)
 
 
@@ -112,25 +86,26 @@ CO2_GROUP = [["group", "co2g", None], ["group__node", ["co2g", "coal_n"], None],
 
 
 def _co2_price(price: float) -> list:
-    return [["group", "co2g", "co2_method", _s("price")], ["group", "co2g", "co2_price", _f(price)]]
+    return [["group", "co2g", "co2_method", b64("price")], ["group", "co2g", "co2_price", b64(price)]]
 
 
 def _rolling(horizon: float, jump: float) -> list:
-    return [["solve", SOLVE, "solve_mode", _s("rolling_window")],
-            ["solve", SOLVE, "rolling_solve_horizon", _f(horizon)], ["solve", SOLVE, "rolling_solve_jump", _f(jump)]]
+    return [["solve", SOLVE, "solve_mode", b64("rolling_window")],
+            ["solve", SOLVE, "rolling_solve_horizon", b64(horizon)], ["solve", SOLVE, "rolling_solve_jump", b64(jump)]]
 
 
 def _steps(tmp_path_factory, alt: str, values: list, entities: list, *, base_chain=("init",),
-           fixture_json=None) -> tuple[dict, Path, str]:
+           fixture_json=None, results: bool = False) -> tuple[dict, Path, str]:
     kwargs = {} if fixture_json is None else {"fixture_json": fixture_json}
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=list(base_chain),
-                                entities=entities, **kwargs)
+                                entities=entities, results=results, **kwargs)
     assert steps and all(st.solution is not None for st in steps.values())
     return steps, wf, scen
 
 
 def _step(tmp_path_factory, alt: str, values: list, entities: list):
-    steps, _wf, _scen = _steps(tmp_path_factory, alt, values, entities)
+    # With the result files: ``_table`` reads those of the same runs.
+    steps, _wf, _scen = _steps(tmp_path_factory, alt, values, entities, results=True)
     assert len(steps) == 1, list(steps)
     return next(iter(steps.values()))
 
@@ -143,7 +118,7 @@ def _table(tmp_path_factory, alt: str, values: list, entities: list, name: str):
     the default output settings into a folder of its own (the cached work folder is only read)."""
     from flextool.lean_parquet import read_lean_parquet
 
-    steps, wf, scen = _steps(tmp_path_factory, alt, values, entities)
+    steps, wf, scen = _steps(tmp_path_factory, alt, values, entities, results=True)
     if alt not in _TABLES:
         _TABLES[alt] = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"{alt}_out"))
     df = read_lean_parquet(_TABLES[alt] / f"{name}.parquet")
@@ -205,7 +180,7 @@ def test_results_database_has_the_start_up_energy(tmp_path_factory) -> None:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
 
-    steps, wf, scen = _steps(tmp_path_factory, "su_oil", _values(), _entities())
+    steps, wf, scen = _steps(tmp_path_factory, "su_oil", _values(), _entities(), results=True)
     out = tmp_path_factory.mktemp("su_oil_results_db")
     db_url = f"sqlite:///{out / 'results.sqlite'}"
     last = list(steps.values())[-1]
@@ -262,11 +237,11 @@ def test_co2_price_of_the_start_up_input(tmp_path_factory, coal_co2, extra) -> N
 
 
 def test_co2_cap_binds_on_the_start_up_input_alone(tmp_path_factory) -> None:
-    """coal_co2 0 and a co2_max_period of 35 000 t/a on the group: the oil draw is the only emitter, so the cap
+    """coal_co2 0 and a co2_max_annual of 35 000 t/a on the group: the oil draw is the only emitter, so the cap
     allows start-ups of 35 000 / (2190 · 2 · 100 · 0.27) = 0.29596 units (all at t0002, where they serve both
     hours) instead of 0.6."""
-    values = _values(coal_co2=0.0, extra=[["group", "co2g", "co2_method", _s("period")],
-                                          ["group", "co2g", "co2_max_period", _f(35000.0)]])
+    values = _values(coal_co2=0.0, extra=[["group", "co2g", "co2_method", b64("annual")],
+                                          ["group", "co2g", "co2_max_annual", b64(35000.0)]])
     step = _step(tmp_path_factory, "su_co2_cap", values, _entities(CO2_GROUP))
     assert _var(step, "v_startup_linear", "cp") == pytest.approx([0.0, 35000.0 / (ANNUAL * 2 * 100 * 0.27), 0.0, 0.0],
                                                                  abs=1e-7)
@@ -278,7 +253,7 @@ def test_co2_cap_binds_on_the_start_up_input_alone(tmp_path_factory) -> None:
 
 # The heat tank: 1000 MWh (one storage of that size), fix_start 0.4.
 _TANK = storage_rows("tank", unit_size_energy=1000.0, number_of_existing_storages=1.0,
-                     storage_start_end_method="fix_start", storage_state_start=0.4, pack=b64_auto, described=True)
+                     storage_start_end_method="fix_start", storage_state_start=0.4, pack=b64, described=True)
 
 
 def _csp_entities() -> list:
@@ -288,14 +263,14 @@ def _csp_entities() -> list:
 
 def _csp_values() -> list:
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 4.0]]}, "map")],
-            ["node", "elec", "node_type", _s("balance")],
+            ["node", "elec", "node_type", b64("balance")],
             ["node", "elec", "inflow", time_map({"t0002": -20.0, "t0003": -20.0}, 0.0)],
             *_TANK[1],
-            ["unit", "turb", "existing", _f(50.0)], ["unit", "turb", "efficiency", _f(0.4)],
-            ["unit", "turb", "startup_method", _s("linear")], ["unit", "turb", "startup_cost", _f(1.0)],
-            ["unit", "turb", "min_load", _f(0.4)],
-            ["unit__inputNode", ["turb", "tank"], "startup_input_method", _s("startup_and_input")],
-            ["unit__inputNode", ["turb", "tank"], "startup_energy", _f(0.5)]]
+            ["unit", "turb", "existing", b64(50.0)], ["unit", "turb", "efficiency", b64(0.4)],
+            ["unit", "turb", "startup_method", b64("linear")], ["unit", "turb", "startup_cost", b64(1.0)],
+            ["unit", "turb", "min_load", b64(0.4)],
+            ["unit__inputNode", ["turb", "tank"], "startup_input_method", b64("startup_and_input")],
+            ["unit__inputNode", ["turb", "tank"], "startup_energy", b64(0.5)]]
 
 
 def test_csp_turbine_starts_on_tank_heat(tmp_path_factory) -> None:
@@ -318,7 +293,7 @@ def test_tank_balance_reports_the_start_up_heat(tmp_path_factory) -> None:
     ents = _csp_entities() + [e for h in ("h1", "h2") for e in (["unit", h, None],
                                                               ["unit__inputNode", [h, "elec"], None],
                                                               ["unit__outputNode", [h, "tank"], None])]
-    values = _csp_values() + [["unit", h, "existing", _f(0.0)] for h in ("h1", "h2")]
+    values = _csp_values() + [["unit", h, "existing", b64(0.0)] for h in ("h1", "h2")]
     node = _table(tmp_path_factory, "su_csp_hub", values, ents, "node_dt_ep")
     assert _per_step(node, ("tank", "To units")) == pytest.approx([0.0, -60.0, -50.0, 0.0], abs=1e-6)
 
@@ -333,7 +308,7 @@ def test_ladder_commodity_counts_the_start_up_input(tmp_path_factory) -> None:
              "data": [["1", {"type": "map", "index_type": "str", "rank": 1,
                              "data": [["price", 50.0], ["quantity", math.inf]]}]]}
     values = [v for v in _values() if v[:3] != ["commodity", "oil", "price"]]
-    values += [["commodity", "oil", "price_method", _s("price_ladder_cumulative")],
+    values += [["commodity", "oil", "price_method", b64("price_ladder_cumulative")],
                ["commodity", "oil", "price_ladder_cumulative", b64(tiers, "map")]]
     step = _step(tmp_path_factory, "su_ladder", values, _entities())
     assert float(step.obj) == pytest.approx(9000.0 * ANNUAL, rel=1e-9)
@@ -370,37 +345,53 @@ def _stoch_entities() -> list:
 
 
 def _stoch_values(energy) -> list:
-    return [["node", "fuel_n", "node_type", _s("commodity")], ["node", "oil_n", "node_type", _s("commodity")],
-            ["commodity", "fuelc", "price", _f(10.0)], ["commodity", "oil", "price", _f(50.0)],
-            ["unit", "su_u", "existing", _f(100.0)], ["unit", "su_u", "efficiency", _f(0.4)],
-            ["unit", "su_u", "startup_method", _s("linear")],
-            ["unit__inputNode", ["su_u", "oil_n"], "startup_input_method", _s("startup_only")],
+    return [["node", "fuel_n", "node_type", b64("commodity")], ["node", "oil_n", "node_type", b64("commodity")],
+            ["commodity", "fuelc", "price", b64(10.0)], ["commodity", "oil", "price", b64(50.0)],
+            ["unit", "su_u", "existing", b64(100.0)], ["unit", "su_u", "efficiency", b64(0.4)],
+            ["unit", "su_u", "startup_method", b64("linear")],
+            ["unit__inputNode", ["su_u", "oil_n"], "startup_input_method", b64("startup_only")],
             ["unit__inputNode", ["su_u", "oil_n"], "startup_energy", energy]]
 
 
-@pytest.mark.parametrize("case", ["single", "rolling", "stochastic", "rolling_stochastic"])
+@pytest.mark.parametrize("case", ["single", "rolling", "stochastic"])
 def test_period_map_equals_constant(tmp_path_factory, case) -> None:
     """A period map of startup_energy that repeats the constant builds the same LP in every solve, roll and
     forecast (the draw's coefficients included)."""
     lps = {}
-    for kind, energy in (("const", _f(2.0)), ("map", None)):
+    for kind, energy in (("const", b64(2.0)), ("map", None)):
         if case in ("single", "rolling"):
             extra = _rolling(3.0, 2.0) if case == "rolling" else []
-            values = _values(energy=_pmap({"p2020": 2.0}) if energy is None else energy, extra=extra)
+            values = _values(energy=b64_map({"p2020": 2.0}) if energy is None else energy, extra=extra)
             steps, _wf, _scen = _steps(tmp_path_factory, f"su_cm_{case}_{kind}", values, _entities())
         else:
-            chain = ["base", "init", "system", "2day"] if case == "stochastic" else \
-                ["init", "base", "system", "1week_rolling"]
-            values = _stoch_values(_pmap({"period1": 2.0}) if energy is None else energy)
+            values = _stoch_values(b64_map({"period1": 2.0}) if energy is None else energy)
             steps, _wf, _scen = _steps(tmp_path_factory, f"su_cm_{case}_{kind}", values, _stoch_entities(),
-                                       base_chain=chain, fixture_json=STOCH_JSON)
+                                       base_chain=["base", "init", "system", "2day"], fixture_json=STOCH_JSON)
         assert all(st.flex_data.p_startup_energy is not None for st in steps.values())
         lps[kind] = [_lp(build(st.flex_data)) for st in steps.values()]
     assert len(lps["const"]) == len(lps["map"]) and lps["const"]
-    if case in ("rolling", "rolling_stochastic"):
+    if case == "rolling":
         assert len(lps["const"]) > 1
     for const, mapped in zip(lps["const"], lps["map"]):
         assert mapped == const
+
+
+def test_period_map_equals_constant_in_stochastic_rolls(tmp_path_factory) -> None:
+    """The units su_u_const and su_u_map of one model, each with its own fuel and start-up node: in every roll and forecast
+    the same rows, columns, costs and bounds."""
+    entities, values = [], []
+    for kind, energy in (("_const", b64(2.0)), ("_map", b64_map({"period1": 2.0}))):
+        unit_entities, unit_values = named_apart(kind, _stoch_entities(), _stoch_values(energy),
+                                                 names=("su_u", "fuel_n", "oil_n", "fuelc", "oil"))
+        entities += unit_entities
+        values += unit_values
+    steps, _wf, _scen = _steps(tmp_path_factory, "su_cm_stoch_rolls", values, entities, fixture_json=STOCH_JSON,
+                               base_chain=["init", "base", "system", "1week_rolling"])
+    assert len(steps) > 1
+    for step in steps.values():
+        drawn = utf8(step.flex_data.p_startup_energy.frame)
+        assert set(drawn["p"].to_list()) == {"su_u_const", "su_u_map"} and set(drawn["value"].to_list()) == {2.0}
+        assert_same_part(step, "_const", "_map")
 
 
 # ---------------------------------------------------------------------------
@@ -410,8 +401,8 @@ def test_period_map_equals_constant(tmp_path_factory, case) -> None:
 def test_rolling_co2_carry_counts_the_start_up_input(tmp_path_factory) -> None:
     """Rolling solve, 3-h horizon, 2-h jump: the start-up at t0002 is in roll 1's realized part, so the CO2 carried
     into roll 2 for the capped group over coal_n and oil_n is oil 32.4 t + coal 150 MWh · 0.34 = 51 t = 83.4 t."""
-    values = _values(extra=[["group", "co2g", "co2_method", _s("period")],
-                            ["group", "co2g", "co2_max_period", _f(1e9)], *_rolling(3.0, 2.0)])
+    values = _values(extra=[["group", "co2g", "co2_method", b64("annual")],
+                            ["group", "co2g", "co2_max_annual", b64(1e9)], *_rolling(3.0, 2.0)])
     steps, _wf, _scen = _steps(tmp_path_factory, "su_roll_co2", values, _entities(CO2_GROUP))
     rolls = list(steps.values())
     assert len(rolls) == 2
@@ -432,7 +423,7 @@ def test_coarse_unit_draws_at_the_first_fine_step(tmp_path_factory) -> None:
     −startup_energy · unitsize = −200 only at those steps."""
     ents = _entities([["group", "two_h", None], ["group__node", ["two_h", "elec"], None]])
     values = [v for v in _values() if v[:3] != ["node", "oil_n", "node_type"]]
-    values += [["group", "two_h", "new_stepduration", _f(2.0)], ["node", "oil_n", "node_type", _s("balance")]]
+    values += [["group", "two_h", "new_stepduration", b64(2.0)], ["node", "oil_n", "node_type", b64("balance")]]
     step = _step(tmp_path_factory, "su_coarse", values, ents)
     fd = step.flex_data
     assert "cp" in utf8(fd.processCoarse)["p"].to_list()
@@ -497,10 +488,10 @@ def test_readers_hide_the_startup_only_arc(tmp_path_factory) -> None:
     from flextool.spinedb_backend import SpineDBBackend
 
     ents = _entities([["node", "heat_n", None], ["unit__inputNode", ["cp", "heat_n"], None]])
-    values = _values(energy=_pmap({"p2020": 2.0}),
-                     extra=[["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", _f(0.0)],
-                            ["unit__inputNode", ["cp", "heat_n"], "startup_input_method", _s("startup_and_input")],
-                            ["unit__inputNode", ["cp", "heat_n"], "startup_energy", _f(1.0)]])
+    values = _values(energy=b64_map({"p2020": 2.0}),
+                     extra=[["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", b64(0.0)],
+                            ["unit__inputNode", ["cp", "heat_n"], "startup_input_method", b64("startup_and_input")],
+                            ["unit__inputNode", ["cp", "heat_n"], "startup_energy", b64(1.0)]])
     url, scen = make_db(tmp_path_factory, alt="su_reader", values=values, base_chain=["init"], entities=ents)
     reader = SpineDbReader(url, scen)
     arcs = utf8(reader.entities("unit__inputNode")).filter(pl.col("unit") == "cp")
@@ -555,7 +546,6 @@ def _check(tmp_path_factory, alt: str, values: list, entities: list, methods: di
     """``check(db, provider)`` on the scenario-filtered database of the model."""
     import spinedb_api as api
 
-
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
     with open_database_mapping(url) as db:
         db.fetch_all("entity")
@@ -569,13 +559,13 @@ ONLINE = {"cp": "method_1way_1var_LP"}
 
 
 @pytest.mark.parametrize("case, values, ents, methods, message", [
-    ("E1", [["unit__inputNode", ["cp", "coal_n"], "startup_energy", _f(1.0)]], [], ONLINE,
+    ("E1", [["unit__inputNode", ["cp", "coal_n"], "startup_energy", b64(1.0)]], [], ONLINE,
      r"startup_energy is set on arc\(s\) with startup_input_method just_input.*\(cp, coal_n\)"),
     ("E2", [], [], {"cp": "method_1way_1var_off"}, r"needs online variables, but these units have none: cp"),
     ("E3", [["unit__inputNode", ["cp", "oil_n"], "constraint_flow_coeff",
              b64({"index_type": "str", "index_name": "constraint", "data": [["c1", 1.0]]}, "map")]], [], ONLINE,
      r"constraint_flow_coeff is set on startup_only arc\(s\).*\(cp, oil_n\)"),
-    ("E4", [["unit__inputNode", ["cp", "oil_n"], "startup_energy", _f(-1.0)]], [], ONLINE,
+    ("E4", [["unit__inputNode", ["cp", "oil_n"], "startup_energy", b64(-1.0)]], [], ONLINE,
      r"startup_energy must be 0 or above: \(cp, oil_n\)"),
     ("E5", [], [["profile", "prof", None], ["unit__node__profile", ["cp", "oil_n", "prof"], None]], ONLINE,
      r"name a startup_only arc.*unit__node__profile \(cp, oil_n, prof\)"),
@@ -604,20 +594,17 @@ def test_input_error_stops_the_run(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize("case, values, ents, methods, message", [
     ("W1", [], [], ONLINE, ("W-0206", "cp, oil_n", "startup_input_method startup_only")),
-    ("W2", [["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", _f(0.0)],
-            ["unit__inputNode", ["cp", "oil_n"], "input_share_max", _f(0.5)]], [], ONLINE,
-     ("W-0207", "cp, oil_n", "conversion_flow_coeff, input_share_max")),
     ("W3", [], [], ONLINE, ("W-0208", "cp, oil_n", "")),
-    ("W4", [["unit__inputNode", ["gt", "oil_n"], "startup_input_method", _s("startup_only")],
-            ["unit__inputNode", ["gt", "oil_n"], "startup_energy", _f(1.0)]],
+    ("W4", [["unit__inputNode", ["gt", "oil_n"], "startup_input_method", b64("startup_only")],
+            ["unit__inputNode", ["gt", "oil_n"], "startup_energy", b64(1.0)]],
      [["unit", "gt", None], ["unit__inputNode", ["gt", "oil_n"], None], ["unit__outputNode", ["gt", "elec"], None]],
      {**ONLINE, "gt": "method_1way_1var_LP"}, ("W-0209", "gt", "")),
     ("W5", [["unit__inputNode", ["cp", "oil_n"], "constraint_flow_coeff",
              b64({"index_type": "str", "index_name": "constraint", "data": [["c1", 1.0]]}, "map")]], [], ONLINE,
      ("W-0211", "cp, oil_n", "constraint c1")),
-    ("W6", [["unit__inputNode", ["gt", "oil_n"], "startup_input_method", _s("startup_only")],
-            ["unit__inputNode", ["gt", "oil_n"], "startup_energy", _f(1.0)],
-            ["unit", "gt", "conversion_method", _s("min_load_efficiency")]],
+    ("W6", [["unit__inputNode", ["gt", "oil_n"], "startup_input_method", b64("startup_only")],
+            ["unit__inputNode", ["gt", "oil_n"], "startup_energy", b64(1.0)],
+            ["unit", "gt", "conversion_method", b64("min_load_efficiency")]],
      [["unit", "gt", None], ["unit__inputNode", ["gt", "oil_n"], None], ["unit__outputNode", ["gt", "elec"], None]],
      {**ONLINE, "gt": "method_1way_1var_LP"}, ("W-0210", "gt", "min_load_efficiency")),
 ])
@@ -638,13 +625,27 @@ def test_input_warnings(tmp_path_factory, case, values, ents, methods, message) 
     assert got.detail(code, name) == detail
 
 
+def test_flow_parameters_on_a_startup_only_arc_are_not_reported(tmp_path_factory) -> None:
+    """Flow parameters on a startup_only arc are values of the arc's other methods: no warning (W-0207 retired)."""
+    from flextool.input_derivation._validators import validate_startup_inputs
+
+    values = _values(energy=2.0, method="startup_only", extra=[
+        ["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", b64(0.0)],
+        ["unit__inputNode", ["cp", "oil_n"], "input_share_max", b64(0.5)]])
+    logger = logging.getLogger("su_check")
+    with capture_coded() as got:
+        _check(tmp_path_factory, "su_flow_params", values, _entities([]), ONLINE,
+               lambda db, prov: validate_startup_inputs(db, prov, logger))
+    assert got.codes() == [], got.calls
+
+
 def test_arc_checks_skip_the_startup_only_arc(tmp_path_factory) -> None:
     """#213 (validate_zero_conversion_coeff) and the input-share checks leave the startup_only arc out: a
     conversion_flow_coeff 0 and an input_share_min on it give no zero-coefficient or input-share line."""
     from flextool.input_derivation._validators import validate_unit_input_shares, validate_zero_conversion_coeff
 
-    values = _values(extra=[["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", _f(0.0)],
-                            ["unit__inputNode", ["cp", "oil_n"], "input_share_min", _f(0.3)]])
+    values = _values(extra=[["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", b64(0.0)],
+                            ["unit__inputNode", ["cp", "oil_n"], "input_share_min", b64(0.3)]])
     logger = logging.getLogger("su_check")
 
     def checks(db, prov) -> None:
@@ -755,13 +756,13 @@ def test_node_group_view_shows_the_start_up_input(tmp_path_factory) -> None:
     balance node here, upward slack at 100 €/MWh) shows the startup_only draw of cp (−120 at t0002), which its
     loss of load covers."""
     ents = _csp_entities() + [["group", "heatg", None], ["group__node", ["heatg", "tank"], None]]
-    values = _csp_values() + [["group", "heatg", "print_dispatch", _s("yes")]]
+    values = _csp_values() + [["group", "heatg", "print_dispatch", b64("yes")]]
     heat = _table(tmp_path_factory, "su_csp_group", values, ents, "nodeGroup_flows_dt_gpe")
     assert _per_step(heat, ("heatg", "to_unit", "turb")) == pytest.approx([0.0, -60.0, -50.0, 0.0], abs=1e-6)
     ents = _entities([["group", "oilg", None], ["group__node", ["oilg", "oil_n"], None]])
     values = [v for v in _values() if v[:3] != ["node", "oil_n", "node_type"]]
-    values += [["node", "oil_n", "node_type", _s("balance")], ["node", "oil_n", "penalty_up", _f(100.0)],
-               ["group", "oilg", "print_dispatch", _s("yes")]]
+    values += [["node", "oil_n", "node_type", b64("balance")], ["node", "oil_n", "penalty_up", b64(100.0)],
+               ["group", "oilg", "print_dispatch", b64("yes")]]
     oil = _table(tmp_path_factory, "su_oil_group", values, ents, "nodeGroup_flows_dt_gpe")
     assert _per_step(oil, ("oilg", "to_unit", "cp")) == pytest.approx([0.0, -120.0, 0.0, 0.0], abs=1e-6)
 
@@ -773,9 +774,9 @@ def test_aggregated_node_group_view_shows_the_startup_only_draw(tmp_path_factory
     ents = _entities([["group", "oilg", None], ["group__node", ["oilg", "oil_n"], None],
                       ["flowGroup", "agg", None], ["flowGroup__unit__node", ["agg", "cp", "elec"], None]])
     values = [v for v in _values() if v[:3] != ["node", "oil_n", "node_type"]]
-    values += [["node", "oil_n", "node_type", _s("balance")], ["node", "oil_n", "penalty_up", _f(100.0)],
-               ["group", "oilg", "print_dispatch", _s("yes")],
-               ["flowGroup", "agg", "flow_aggregator", _s("dispatch_plots_only")]]
+    values += [["node", "oil_n", "node_type", b64("balance")], ["node", "oil_n", "penalty_up", b64(100.0)],
+               ["group", "oilg", "print_dispatch", b64("yes")],
+               ["flowGroup", "agg", "flow_aggregator", b64("dispatch_plots_only")]]
     oil = _table(tmp_path_factory, "su_oil_agg", values, ents, "nodeGroup_flows_dt_gpe")
     assert _per_step(oil, ("oilg", "to_unitGroup", "agg")) == pytest.approx([0.0, -120.0, 0.0, 0.0], abs=1e-6)
     assert ("oilg", "to_unit", "cp") not in oil.columns
@@ -886,21 +887,21 @@ def test_co2_cap_partition_counts_the_start_up_draws() -> None:
 
 def test_co2_cap_loaders_keep_a_start_up_only_emitter_without_arcs() -> None:
     """With no efficiency arcs at all (pss_eff and pss_noEff None), a start-up draw in a capped group still keeps
-    the cap's groups (_load_co2_cap / _load_co2_cap_total): the early return does not drop it."""
+    the cap's groups (_load_co2_cap / _load_co2_cap_cumulative): the early return does not drop it."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-    from flextool.engine.preprocess.flex_data._load_co2 import _load_co2_cap, _load_co2_cap_total
+    from flextool.engine.preprocess.flex_data._load_co2 import _load_co2_cap, _load_co2_cap_cumulative
 
     prov = FlexDataProvider()
-    prov.put("solve_data/group_co2_max_period", pl.DataFrame({"group": ["co2g"]}))
-    prov.put("solve_data/group_co2_max_total", pl.DataFrame({"group": ["co2g"]}))
+    prov.put("solve_data/group_co2_max_annual", pl.DataFrame({"group": ["co2g"]}))
+    prov.put("solve_data/group_co2_max_cumulative", pl.DataFrame({"group": ["co2g"]}))
     prov.put("solve_data/commodity_node_co2", pl.DataFrame({"commodity": ["oil"], "node": ["oil_n"]}))
     prov.put("input/group__node", pl.DataFrame({"group": ["co2g"], "node": ["oil_n"]}))
-    prov.put("solve_data/pdGroup", pl.DataFrame({"group": ["co2g"], "param": ["co2_max_total"], "value": [5.0]}))
+    prov.put("solve_data/pdGroup", pl.DataFrame({"group": ["co2g"], "param": ["co2_max_cumulative"], "value": [5.0]}))
     dt = pl.DataFrame({"d": ["p2020"], "t": ["t0001"]})
     here = Path(".")
     assert _load_co2_cap(here, here, None, dt, provider=prov)[0] is None
     g_max = _load_co2_cap(here, here, None, dt, provider=prov, startup_emitters=True)[0]
     assert g_max is not None and g_max["g"].to_list() == ["co2g"]
-    assert _load_co2_cap_total(here, here, None, provider=prov)[0] is None
-    total = _load_co2_cap_total(here, here, None, provider=prov, startup_emitters=True)
+    assert _load_co2_cap_cumulative(here, here, None, provider=prov)[0] is None
+    total = _load_co2_cap_cumulative(here, here, None, provider=prov, startup_emitters=True)
     assert total[0]["g"].to_list() == ["co2g"] and total[3] is not None

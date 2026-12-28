@@ -22,13 +22,12 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine import _rp_hourly_ref as H
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build
 
 REPO = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
 RP_JSON = REPO / "tests" / "fixtures" / "lh2_three_region_rp_invest.json"
 SFX = "__lh2_three_region_rp_invest"
 LH2_SOLVE = "lh2_rp_invest" + SFX
@@ -38,11 +37,6 @@ L = H.L
 TOL = 1e-6
 FO_B, WS_B, WP_B = ("bind_forward_only_blended_weights", "bind_within_solve_blended_weights",
                     "bind_within_period_blended_weights")
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 # ---------------------------------------------------------------------------
@@ -75,13 +69,8 @@ def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dic
     a forecast; it gives the data before a mid-horizon fan); ``with_work``: return (steps, work folder); ``solve``:
     extra parameters of solve ``sol``."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("rp_stoch_tiny")
-    db_path = work / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     entities = [("model", "flextool"), ("timeline", "tl"), ("node", "s"), ("unit", "src"),
                 ("unit__outputNode", ("src", "s")), ("profile", "prof"), ("unit__node__profile", ("src", "s", "prof")),
                 ("group", "g"), ("group__unit", ("g", "src")), ("solve", "sol")]
@@ -128,15 +117,11 @@ def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dic
     values += [("node", "s", k, v) for k, v in s.items() if k not in NODE_PARAMETERS]
     entities += [tuple(e) for e in s_entities]
     values += [tuple(v) for v in s_values]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
-            scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
-            entity_alternatives=[("node", ("s",), "tiny", True), ("storage", ("s",), "tiny", True),
-                                 ("unit", ("src",), "tiny", True)],
-            parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
-        assert not errors, errors[:5]
-        db.commit_session("rp stochastic tiny model")
+    url = new_db(work / "tiny.sqlite", alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
+                 scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
+                 entity_alternatives=[("node", ("s",), "tiny", True), ("storage", ("s",), "tiny", True),
+                                      ("unit", ("src",), "tiny", True)],
+                 parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
     steps = run_chain_from_db(url, "tiny_s", work_folder=work / "w", keep_solutions=True)
     for step in steps.values():
         assert step.solution is not None and step.solution.optimal
@@ -575,8 +560,6 @@ def _lh2_run(tmp_path_factory, values: list, *, drop: tuple = (), patch=None) ->
     """Solve the lh2 fixture with the overlay ``values``; ``patch`` (an ``lp_snapshot`` ``_patch_*`` function)
     first adds its own scenario, which the overlay then builds on."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(RP_JSON.read_text(encoding="utf-8"))
     data["parameter_values"] = [v for v in data["parameter_values"]
@@ -587,9 +570,7 @@ def _lh2_run(tmp_path_factory, values: list, *, drop: tuple = (), patch=None) ->
         base = data["scenarios"][-1][0]
     data = L._overlay(data, name="custom", base=base, values=values)
     work = tmp_path_factory.mktemp("rp_stoch_lh2")
-    (work / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = run_chain_from_db(url, "custom", work_folder=work / "w", keep_solutions=True)
     assert steps
     for step in steps.values():

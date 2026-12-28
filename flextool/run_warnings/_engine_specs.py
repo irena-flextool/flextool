@@ -10,6 +10,7 @@ the registry merges them.
 * W-054x what the solver's outcome means (notes after a solve that ended optimal, but not cleanly); from W-0543
   the scaling guard (the solver's accuracy on the LP it gets)
 * W-055x warm start and how the solves are run (in this process or a separate one)
+* W-0560 solves (continued from W-050x)
 * W-057x the results of a Benders solve: its final solve (the whole model with the Benders investments fixed)
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
@@ -840,6 +841,24 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0560",
+        message="the results lack {steps} of solve '{solve}' ({periods})",
+        title="Time steps that no solve realizes",
+        topic=_SOLVES,
+        entityless=True,
+        body=(
+            "The named solve has periods in its `realized_periods` with time steps that no roll of it, and no other solve "
+            "of the run, realizes. The results have no values for these time steps, and their costs and energy are not in "
+            "the totals. This happens when the solve is contained in another one (`contains_solves`) that does not have "
+            "that time: a contained solve gets the time that the rolls above it realize, and the periods that a single "
+            "solve above it realizes or hands down (`plans_to_lower_solve_periods`). The debug log gives the time steps. "
+            "The time that a `rolling_duration` cuts off is not reported.\n\n"
+            "**How to fix:** give the containing solve the missing periods, and a timeset that covers the time of the "
+            "contained solve (`period_timeset`; its time steps may be longer, `new_stepduration`). If the time is left out "
+            "on purpose, take it out of the contained solve (`realized_periods`, `period_timeset`)."
+        ),
+    ),
+    WarningSpec(
         code="W-0570",
         message="benders solve '{solve}' is last, final solve off: its periods have no dispatch results",
         title="Benders solve without dispatch results",
@@ -1054,55 +1073,6 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
-        code="W-0589",
-        message="one-variable connection: efficiency converts units, the same both ways",
-        title="Efficiency of a one-variable connection as a unit conversion",
-        topic=_INPUTS,
-        body=(
-            "A one-variable connection (`transfer_method` *no_losses_no_variable_cost*) carries both directions "
-            "in one signed flow. Its two nodes have different `unit_of_measure` values, so its `efficiency` "
-            "(other than 1) is used as a unit conversion (e.g. MWh to t): the flow f arriving at the second node "
-            "takes f / efficiency from the first node, and in the reverse direction the first node gets f / "
-            "efficiency for the f taken from the second. The same conversion holds both ways, so it cannot model "
-            "losses. The debug log gives the efficiency of each connection. The warning is printed once per "
-            "solve.\n\n"
-            "**How to fix:** nothing, if the efficiency is a unit conversion. For losses, use `transfer_method` "
-            "*regular* or *exclusive_mip*."
-        ),
-    ),
-    WarningSpec(
-        code="W-0590",
-        message="one-variable connection has other_operational_cost; ignored",
-        title="Variable cost of a one-variable connection",
-        topic=_INPUTS,
-        body=(
-            "A one-variable connection (`transfer_method` *no_losses_no_variable_cost*, and the lines of a "
-            "`dc_power_flow_with_angles` group) carries both directions in one signed flow, so a cost on that "
-            "flow would be a cost in one direction and a revenue in the other. Its `other_operational_cost` is "
-            "ignored (treated as zero) in the solve and in the cost results. The warning is printed once per "
-            "solve.\n\n"
-            "**How to fix:** use `transfer_method` *variable_cost_only*, *regular* or *exclusive_mip* for a connection "
-            "with a variable cost, or remove the cost."
-        ),
-    ),
-    WarningSpec(
-        code="W-0591",
-        message="cannot model losses with one flow variable; efficiency ignored",
-        title="Efficiency of a one-variable connection ignored",
-        topic=_INPUTS,
-        body=(
-            "A one-variable connection (`transfer_method` *no_losses_no_variable_cost*, and the lines of a "
-            "`dc_power_flow_with_angles` group, which use it internally) carries both directions in one signed "
-            "flow, so it cannot model losses: a loss in one direction would be a gain in the other. Its "
-            "`efficiency` is ignored (treated as 1) on a line of a `dc_power_flow_with_angles` group, and on a "
-            "*no_losses_no_variable_cost* connection unless both its nodes have a `unit_of_measure` and the two "
-            "differ (then the efficiency is a unit conversion: W-0589). The debug log gives the efficiency that "
-            "was ignored. The warning is printed once per solve.\n\n"
-            "**How to fix:** for losses, use `transfer_method` *regular* or *exclusive_mip* (for a DC power-flow line, "
-            "accept a lossless line), or remove the efficiency."
-        ),
-    ),
-    WarningSpec(
         code="W-0592",
         message="an outage ended an obligation carried over from an earlier solve",
         title="Outage ends a carried obligation",
@@ -1236,7 +1206,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "capacity times availability or to the profile limit, the units online to the units available, and "
             "where a unit's fixed flow is below the `min_load` of its fixed units online, the units online to those "
             "the flow can keep running (and the flow to what they can produce; also where a fixed output is below "
-            "its `capacity_min_coeff` share of that `min_load`). A flow fix below a `lower_limit` or `fixed` "
+            "its `min_share_of_min_load` share of that `min_load`). A flow fix below a `lower_limit` or `fixed` "
             "profile is released: the stage decides it. The stage starts from the realized storage levels, so a "
             "fixed discharge (charge) that would take a storage below its minimum (above its maximum) is lowered "
             "until the level stays within them; where the storage also has flows the stage decides freely, or "
@@ -1267,12 +1237,26 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0655",
+        message="emissions above co2_max_cumulative: {tonnes} t CO2 by the end of {period}, limit {limit} t",
+        title="CO2 emissions above the cumulative cap at the end of the run",
+        topic=_SOLVES,
+        body=(
+            "The run emitted more CO2 than the group's `co2_max_cumulative` allows. The line gives the tonnes of all represented "
+            "years up to the end of the period of the limit. Each solve keeps to its part of the limit, so this happens when "
+            "the limit is negative (net removal) and the scenario's solves do not realize all the periods that they hold: "
+            "each removes the part of its own time.\n\n"
+            "**How to fix:** let the scenario's solves realize all the periods, or give the limit that belongs to the periods "
+            "they realize."
+        ),
+    ),
+    WarningSpec(
         code="W-0656",
         message="compliance fee 0 makes the group's CO2 cap free",
         title="Compliance fee 0 on a CO2 cap",
         topic=_INPUTS,
         body=(
-            "The group has `fee_above_co2_max_period` or `fee_above_co2_max_total` 0 (as a constant, or as an "
+            "The group has `fee_above_co2_max_annual` or `fee_above_co2_max_cumulative` 0 (as a constant, or as an "
             "unlimited ladder tier). Emitting above the cap costs nothing, so the cap no longer limits anything there. "
             "The warning is printed once per run; the debug log names the fee.\n\n"
             "**How to fix:** give the fee the price of an excess tonne (e.g. the excess-emission penalty), or leave "

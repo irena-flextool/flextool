@@ -54,20 +54,29 @@ The suite and every FlexTool run it starts are single-threaded (`tests/conftest.
 and the CI workflows set `FLEXTOOL_THREADS=1` and `POLARS_MAX_THREADS=1` unless
 they are already set); thread-budget tests set their own environment.
 
-Tests of the unsupported CSV reload are deselected by default; run them with
-`pytest -m csv_reload tests/csv_reload/`.
-
 The experimental axis-Enum LP parity run (`docs/dev/engine.md` "Enum-dtype axis
 convention") is deselected by default; run it with
 `pytest -m axis_enums tests/engine/axis_enums -n 8`.
 
-The heaviest tests (~20 min of CI worker time) carry the `nightly_heavy` marker.
-A local `pytest tests/` runs them like any other test; only the PR "Tests"
-workflow deselects them (`-m "not csv_reload and not axis_enums and not
-nightly_heavy and not release_only"` — a command-line `-m` replaces the `addopts`
-one), and its `nightly-heavy` job runs them on Linux every night and on
-`workflow_dispatch`.  Mark a test `nightly_heavy` only when it costs minutes and
-a faster test of the same area stays in the PR run.
+Tests of the nightly tier carry the `nightly_heavy` marker. A local `pytest tests/`
+runs them like any other test; CI runs them only at night, on the latest Linux
+(`tests-nightly.yml`). Mark a test `nightly_heavy` only when a faster test of the
+same behaviour stays in the pull request's run.
+
+**Before you merge a pull request that touches an old database upgrade step**, run the
+tier on its branch: the tests of the single steps are in the nightly tier only, so a
+break would show on `main` the next morning. This holds for
+`flextool/update_flextool/db_migration/v01_v25.py` to `v84_branching.py` (`v77.py`
+among them), for `common.py` in the same folder, and for the `spinedb-api` version in
+`pyproject.toml`:
+
+```bash
+gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true
+gh run list --workflow tests-nightly.yml --branch <branch>     # its run, one Linux job
+```
+
+[docs/dev/testing.md](docs/dev/testing.md) "What CI runs, and when" lists what else the
+nightly tier holds.
 
 Fringe, expensive tests (kill and restamp grids, old shipped files, determinism
 probes) carry the `release_only` marker: no CI job runs them, the default
@@ -75,27 +84,33 @@ probes) carry the `release_only` marker: no CI job runs them, the default
 minor release (x.Y.0) with `pytest -m release_only -n 8`.  Mark a test
 `release_only` only when a cheaper test of the same behaviour stays per commit.
 
-The PR "Tests" workflow runs Linux 3.13 + 3.14, Windows 3.14 and macOS 3.14,
-each with one xdist worker per logical core (`-n logical`: 4 on the Linux /
+On a pull request the "Tests" workflow runs the suite on Linux with Python 3.14, and
+on Windows and macOS every folder but `tests/engine` and `tests/model`, of which only
+the tests marked `platform`. LP results on Windows and macOS are tested once a week, the
+older Pythons at night (3.13) and twice a month (3.11 and 3.12, still supported,
+`requires-python >= 3.11`); test them locally when a change touches version-specific code.
+[docs/dev/testing.md](docs/dev/testing.md) "What CI runs, and when" has the whole table and the markers that change
+where a test runs.
+Each job has one xdist worker per logical core (`-n logical`: 4 on the Linux /
 Windows runners, whose 4 vCPUs are 2 SMT cores — the default `-n auto` counts
 physical cores — and 3 on macOS); `.github/scripts/peak_mem.py` prints each
-job's cores and peak memory. Python 3.11 and 3.12 (still supported,
-`requires-python >= 3.11`) run in `tests-old-python.yml`; test them locally
-when a change touches version-specific code.
-CI splits the PR run of each OS/Python cell into 4 shards with
+job's cores and peak memory.
+CI splits the run of each OS/Python cell into shards with
 `--shard K/N` (`tests/_ci_shard.py`): module-atomic (a module's tests stay in
 one shard, so module-scoped fixtures are built once) and balanced by the
-per-module worker seconds in `tests/ci_durations.json`. The shards partition
+worker seconds in `tests/ci_durations.json`. The shards partition
 exactly what the same command selects unsharded (`tests/test_ci_shard.py`).
 Reproduce a CI shard locally with e.g.
-`pytest tests/ --shard 2/4 -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"`.
-When the shard times drift apart, refresh the weights from a few complete
-Linux job logs:
+`pytest tests/ --shard 2/6 -m "not nightly_heavy and not release_only and not axis_enums and not commercial_shim"`
+(a command-line `-m` replaces the `addopts` one, so it names the opt-in groups too).
+Only the tool writes that file, from the logs of at least three runs. Do it at a
+release, and when the shard times drift apart:
 ```bash
-gh api repos/:owner/:repo/actions/jobs/<job-id>/logs > job.log
-python tools/ci_durations.py job1.log job2.log ...   # writes tests/ci_durations.json
+gh run list --workflow tests.yml --status success --limit 10
+python tools/ci_durations.py <run id> <run id> <run id>   # reads GitHub, writes tests/ci_durations.json
 ```
-Logs from the sharded PR jobs can be combined (each covers its own modules).
+A new test module needs no entry (it weighs a default per test); delete the entry
+of a module that you delete.
 
 Run a specific test file:
 ```bash
@@ -125,6 +140,17 @@ python tools/lp_snapshot.py compare --against-current --canonical _audit_reports
 python tools/lp_snapshot.py current --install _audit_reports/lp_new                         # then keep it as current
 ```
 
+### Plot snapshot gate (plot code)
+
+A change to `flextool/plot_outputs/` or its consumers that should not change the plots is checked with `tools/plot_snapshot.py`: it runs a fixed set of fixtures and scenario comparisons and keeps every plot plan (in a form that does not depend on how plans are stored), PNG and plot-data CSV. `compare` checks the plans within `rtol 1e-12` and in the order they are drawn, the PNGs pixel by pixel and the CSVs byte by byte, and writes a picture of the differing pixels. Each difference gets its kind: content, palette (colours moved with the legend order) or order. For the comparisons it also keeps the plans the result viewer computes in memory. The solved results are kept with the snapshot, so the snapshot after the change needs no solver.
+
+```bash
+python tools/plot_snapshot.py snapshot _audit_reports/plots_base                                               # before the change
+python tools/plot_snapshot.py snapshot _audit_reports/plots_new --solved _audit_reports/plots_base/solved      # after
+python tools/plot_snapshot.py compare _audit_reports/plots_base _audit_reports/plots_new
+python tools/plot_snapshot.py order _audit_reports/plots_new   # where the plots break the ordering rule of labels
+```
+
 ### Shape-equivalence tests for parameters
 
 A parameter that accepts more than one shape (constant, period map, time map, period×time, stochastic) must have a test that a constant and the equivalent map produce the same model — in a single solve, a rolling solve and a stochastic solve. Most shape bugs found so far (a constant silently dropped, a map on one entity wiping another entity's value, period values lost in rolls or branch periods) would have been caught by this one test type.
@@ -151,7 +177,7 @@ When the FlexTool database schema needs to change (new parameters, renamed entit
 
 1. **Add the step to `flextool/update_flextool/db_migration/`** — a new module `v<N>.py` with `_migrate_v<N>_schema_batch(db)`, and its `elif next_version == N:` at the end of the chain in `runner._apply_step` (shared helpers are in `common.py`). Increment the version number in `flextool/update_flextool/__init__.py`.
 
-   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`: 89 while 4.8.1 is not released), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
+   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`: 90 while the release after 4.8.1 is not out), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
 
    **Unreleased versions never touch real databases.** While a data version is being implemented, only copies made in
    a temporary folder are migrated with branch code: never open a real database with a development build (use a
@@ -369,7 +395,7 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 - [ ] New `add_var` / `add_cstr` / schema parameter is registered in the autoscale registries (`flextool/engine/autoscale/_layer2_types.py`, `_quantity_types.py`); ran the affected tests with `FLEXTOOL_AUTOSCALE_STRICT=1`. A missing entry silently degrades the solve to an un-scaled LP — see [architecture.md "Numerical scaling"](docs/dev/architecture.md#layers-bottom-up).
 - [ ] Any parameter broadcast over `(d,t)` goes through `_param_shapes` (`resolve_param_shape` / `broadcast_to_period_time` / `promote_param_to_dt`), never column-name axis detection — see [architecture.md "Parameter shapes & (d,t) broadcasting"](docs/dev/architecture.md#parameter-shapes-dt-broadcasting).
 - [ ] New / changed tests build their DB from JSON or schema under `tmp_path` (no checked-in `.sqlite` dependency).
-- [ ] The CSV dump writers (`dump_csvs`, `snapshot_processed_inputs`) are supported; `flextool/engine/_csv_reload/` (CSV reload, offline outputs) is not kept in sync — do not update it or its `tests/csv_reload/` unless you need the reload, and never import it from outside the package.
+- [ ] A new `FlexData` field is written by the CSV dump (`flextool/engine/output/_dump_csvs.py`) or says why not (`tests/engine/test_flexdata_field_routes.py`).
 - [ ] A changed `preprocess/emit/` derive has a hand-derived test of the changed branch; a refactor shows a byte-identical `tools/lp_snapshot.py` (see "What a PR Should Contain").
 
 ### Review Process
@@ -415,9 +441,9 @@ A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads
 5. **Release-only tests** — at a minor release (x.Y.0), run the `release_only` group locally
    (`pytest -m release_only -n 8`; no CI job runs it) and fix its failures before tagging.
 6. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
-7. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
-   first when the pin moved past its last release.  The pin is now `>=3.12.2` (the thread budget needs it):
-   release polar-high 3.12.2 before FlexTool is pushed, or CI installs fail.
+7. **polar-high** — the lower bound of the `polar-high` requirement in `pyproject.toml` must be on PyPI, or CI
+   installs fail: release polar-high first when it moved past the last release.  Its upper cap is the next minor
+   version; to ship a new minor, raise the cap ([Dependency caps and the canary](#dependency-caps-and-the-canary)).
 8. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
    reported, run `python tools/solver_catalogue.py --write` in a virtual environment with the solver packages
    (none needs a licence).  It merges the new names into `flextool/engine/solve/solver_catalogue/*.json` (names
@@ -440,15 +466,24 @@ The input database may set only the parameters in FlexTool's list of each solver
 
 ## CI Workflows
 
-- **`tests.yml`** — push/PR to `main`: the suite minus `nightly_heavy` and `release_only` on Linux 3.13 + 3.14, Windows 3.14 and macOS
-  3.14, 4 shards each (16 jobs: within the free plan's 20 concurrent jobs / 5 macOS jobs), `-n logical`; verifies the
-  master template is up to date (3.14). Nightly: the `nightly_heavy` tests on Linux 3.13 + 3.14.
-- **`tests-old-python.yml`** — the full sharded suite (nightly_heavy included, release_only not) on Linux 3.11 and 3.12, on the 1st and
-  15th of the month and on *Run workflow*. A scheduled run skips its tests when the default branch has no commits
-  since the workflow's last successful run (compares `github.sha` with that run's head sha); a manual run always tests.
-  Not a required check.
-- **`ci.yml`** — smoke gate on every push/PR; slow tests nightly (the whole suite runs sharded in `tests.yml`); the
-  axis-Enum mode LP parity run (`enum-mode`) nightly, non-gating. All on Python 3.14, like `canary.yml`, `docs.yml`,
+Which tests run on which system, and when: [docs/dev/testing.md](docs/dev/testing.md) "What CI runs, and when".
+
+- **`tests.yml`** — pull request to `main`: the suite on Linux (6 shards), the platform set on Windows (3) and macOS (2),
+  all Python 3.14 (within the free plan's 20 concurrent jobs / 5 macOS jobs). Merge to `main`: the Linux run alone. Both
+  verify that the master template is up to date. *Run workflow* on a branch does what a pull request does, or probes
+  single tests.
+- **`tests-nightly.yml`** — every night on `main`: the suite with the nightly tier on Linux 3.14, without it on Linux
+  3.13, the platform set on Windows and macOS. **`tests-weekly.yml`** — every Saturday: the suite on Windows and macOS.
+  **`tests-old-python.yml`** — on the 1st and 15th of the month: the suite on Linux 3.11 and 3.12. All three also run on
+  *Run workflow*; a scheduled run skips its tests when `main` has no commits since the workflow's last successful
+  scheduled run (`.github/scripts/new_commits.sh`). A failed nightly or weekly run opens or updates an issue, "nightly:
+  tests fail on main" or "weekly: tests fail on Windows or macOS" (label `scheduled-tests`,
+  `.github/scripts/ci_issue.py`); the next clean run closes it, and a run that only lacked runners leaves it as it is.
+  None is a required check.
+- **`test-shards.yml`** — the sharded run that these four call; it has no trigger of its own.
+- **`ci.yml`** — on every pull request and push to `main`: the smoke gate (`Smoke (per-commit gate)`, the only check
+  `main` requires: keep its name, and no path filter on pull requests), the docs check and the Tk tests, all skipped
+  when only `CHANGELOG.md` changed; the axis-Enum mode LP parity run (`enum-mode`) nightly, non-gating. All on Python 3.14, like `canary.yml`, `docs.yml`,
   `publish.yml` and `old-cpu.yml`.
 - **`canary.yml`** — weekly dependency canary (see below).
 - **`toolbox-flextool-bundle.yml`** — manual (*Run workflow*, inputs: the Spine Toolbox ref, empty for its latest
@@ -495,8 +530,8 @@ The input database may set only the parameters in FlexTool's list of each solver
 ## Dependency caps and the canary
 
 Dependencies whose new releases have broken FlexTool before carry an upper
-cap in `pyproject.toml`; the rest (polar-high, which we follow closely,
-openpyxl, xlsxwriter, matplotlib, pyyaml, the GUI helpers) are uncapped.
+cap in `pyproject.toml`; so does polar-high, which builds every LP. The rest
+(openpyxl, xlsxwriter, matplotlib, pyyaml, the GUI helpers) are uncapped.
 
 | package | cap | why |
 |---|---|---|
@@ -504,9 +539,16 @@ openpyxl, xlsxwriter, matplotlib, pyyaml, the GUI helpers) are uncapped.
 | `pandas` | `<4` (next major) | floor `>=2.2.3` is spinedb-api's own requirement |
 | `spinedb-api` | `<0.37` (next minor) | 0.x: minor releases break the API (0.33, 0.34, 0.36); `>=0.36.5` for the `parameter_group` table |
 | `highspy` | `<1.16` (next minor) | patch releases allowed; `>=1.15.1`: from 1.15 the Windows wheel ships its own `msvcp140.dll` (1.14.0 import-crashes on Windows 10 1809 / Server 2019, HiGHS#2964) |
+| `polar-high` | `<3.17` (next minor) | fixes (3.16.x) need no FlexTool release; a new minor comes with one that was tested with it |
 
 When an older highspy crashes natively, `flextool/env_check.py` offers
 `pip install "highspy>=1.15.1,<1.16"` (FlexTool's own requirement).
+
+FlexTool also runs with a polar-high past the cap, such as a checkout you
+develop: install it after FlexTool (`pip install -e ../polar-high`; pip warns
+about the requirement). Each run log and `python -m flextool.env_check` then
+say that this version is not tested. "Update FlexTool" and `pip install -e .`
+put a version from PyPI back, so install your checkout again after them.
 
 The weekly **canary** (`.github/workflows/canary.yml`, also runnable by hand
 with *Run workflow*) lifts the caps with `.github/scripts/dependency_caps.py

@@ -201,7 +201,7 @@ def capacity_units(template: str, nodes: Iterable[str], node_units: Mapping[str,
     * *shared* (:func:`shares_capacity`: the outputs share the capacity, ``maxOutputSum``; when per-arc caps apply
       as well, the sum is the tighter description): the rates joined with ``" + "``, in parentheses when the
       template has more text (``MW + MW_th``, ``CUR/(MW + MW_th)``);
-    * only per-arc caps (capacity x ``capacity_max_coeff``): each arc in its own unit, the filled templates joined
+    * only per-arc caps (capacity x ``max_share_of_capacity``): each arc in its own unit, the filled templates joined
       with ``"; "`` (``MW; MW_th``)."""
     units = distinct_units(nodes, node_units) or [DEFAULT_A]
     if len(units) == 1 or not has_tokens(template):
@@ -276,8 +276,7 @@ def read_node_units(provider) -> dict[str, str]:
     :data:`NODE_UNITS_FRAME` (columns ``node``, ``unit_of_measure``).
 
     Empty when there is no provider, no frame (a database without the definition) or no explicit value: every
-    node is then :data:`DEFAULT_A`.  The default is ``MWh`` whatever the database's definition default says (a
-    changed default in a user database is not read)."""
+    node is then :data:`DEFAULT_A`."""
     if provider is None or not provider.has(NODE_UNITS_FRAME):
         return {}
     frame = provider.get(NODE_UNITS_FRAME)

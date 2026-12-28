@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 
 from flextool import project_paths
@@ -74,6 +73,36 @@ def comparison_command(project_path: Path, settings, folders: list[str], *, plot
     if comp.write_plot_data:
         cmd.append("--write-plot-data")
     return cmd
+
+
+def comparison_folders(project_path: Path, settings, scenario_ids: list[tuple[int, str]],
+                       ) -> tuple[list[str], list[tuple[str, str]]]:
+    """The result folders a comparison of *scenario_ids* (``(source number, scenario)``) takes, and
+    ``(folder, reason)`` of each one left out: the Gen. buttons and the comparison after a batch both choose with
+    it.  A folder is taken when its latest run succeeded and wrote its parquet (its run record says so, or it has
+    none: an older FlexTool); a failed run's folder may still hold an earlier run's parquet, which is not offered.
+    A folder name that is not a plain name (``flextool.safe_names``) is never passed to the command."""
+    from flextool.scenario_key import resolve_subdir_for_read
+
+    parquet_base = project_paths.parquet_dir(project_path)
+    folders: list[str] = []
+    left_out: list[tuple[str, str]] = []
+    for source_number, scenario in scenario_ids:
+        subdir = resolve_subdir_for_read(settings.bare_output_owners, source_number, scenario)
+        if (why := output_name_problem(subdir)) is not None:
+            left_out.append((describe_name(subdir), f"its folder name {why}"))
+            continue
+        status = read_status_settled(parquet_base / subdir)
+        if results_usable(status):
+            folders.append(subdir)
+        else:
+            left_out.append((subdir, describe_unusable(status) or "its results are not usable"))
+    return folders, left_out
+
+
+def comparison_intro(folders: list[str]) -> str:
+    """The first line of a comparison job's log: how many result folders it compares, and which."""
+    return f"Comparing {len(folders)} scenarios: {', '.join(folders)}"
 
 
 class _JobCommands:
@@ -246,74 +275,36 @@ class _JobCommands:
     # ------------------------------------------------------------------
 
     def _run_post_execution(self) -> None:
-        """Run comparison plots/Excel after all scenarios finish.
-
-        Accumulates successful scenario names across batches so that when
-        the user adds batch 2 after batch 1 has already finished, the
-        comparison includes all scenarios from both batches.
-        """
+        """The comparison the Auto-gen boxes of Comparison pngs / Excel ask for after a batch: of the scenarios
+        checked in Executed scenarios (``settings.checked_executed_scenarios``, the set the Gen. buttons compare),
+        through the same :func:`comparison_folders`.  It runs only when at least two of them have usable results
+        and this batch re-ran one of those (a batch that changed none of them leaves the comparison as it is): a
+        one-scenario re-run never replaces a comparison of several with one of itself."""
         settings = self.settings
         do_comp_plots = settings.auto_generate_comp_plots
         do_comp_excel = settings.auto_generate_comp_excel
-
-        # Gather on-disk subdirs from successful SCENARIO jobs only. Each
-        # job records its chosen subdir (bare when uncontested, suffixed
-        # on collision), so same-named scenarios from different sources
-        # stay distinct.  A folder counts by its latest finished job: when
-        # that one failed or was killed, the folder's results are not this
-        # run's (its run record says so), so it leaves the comparison, also
-        # when an earlier batch had put it there.
-        with self._lock:
-            latest: dict[str, ExecutionJob] = {}
-            for j in self._jobs:
-                if j.job_type != JobType.SCENARIO or not j.output_subdir:
-                    continue
-                if j.status not in (JobStatus.SUCCESS, JobStatus.FAILED, JobStatus.KILLED):
-                    continue
-                prev = latest.get(j.output_subdir)
-                if prev is None or (j.end_time or datetime.min) >= (prev.end_time or datetime.min):
-                    latest[j.output_subdir] = j
-            failed = {sub for sub, j in latest.items() if j.status is not JobStatus.SUCCESS}
-            successful = [
-                j.output_subdir
-                for j in self._jobs
-                if j.job_type == JobType.SCENARIO and j.status == JobStatus.SUCCESS
-                and j.output_subdir not in failed
-            ]
-            self._comparison_scenarios = [s for s in self._comparison_scenarios if s not in failed]
-            # Merge in any externally-specified comparison subdirs
-            extra = [s for s in self._comparison_scenarios if s not in successful]
-            all_scenarios = successful + extra
-            # Accumulate across batches
-            for subdir in successful:
-                if subdir not in self._comparison_scenarios:
-                    self._comparison_scenarios.append(subdir)
-
         if not do_comp_plots and not do_comp_excel:
             return
 
-        # A job that ended well can still leave a folder whose latest results are not usable (a run that
-        # succeeded without writing parquet keeps an earlier run's files): such folders are left out, as the
-        # output actions' comparison does; they stay in _comparison_scenarios, so a later batch checks them again.
-        # A folder without a run record (an older FlexTool) stays in.  Read outside the lock.
-        left_out: list[tuple[str, str]] = []
-        usable: list[str] = []
-        for subdir in all_scenarios:
-            if (why := output_name_problem(subdir)) is not None:
-                # Never passed to the command: it would not be one plain argument (flextool.safe_names).
-                left_out.append((describe_name(subdir), f"its folder name {why}"))
-                continue
-            status = read_status_settled(project_paths.parquet_dir(self.project_path) / subdir)
-            if results_usable(status):
-                usable.append(subdir)
-            else:
-                left_out.append((subdir, describe_unusable(status) or "its results are not usable"))
-        all_scenarios = usable
+        from flextool.scenario_key import parse_key
+
+        checked = [parse_key(k) for k in list(settings.checked_executed_scenarios)]
+        all_scenarios, left_out = comparison_folders(self.project_path, settings, checked)
         for subdir, reason in left_out:
             logger.info("Comparison leaves out %s: %s", subdir, reason)
-
-        if len(all_scenarios) < 1:
-            logger.info("No successful scenarios with usable results; skipping comparison")
+        if len(all_scenarios) < 2:
+            logger.info("Fewer than two checked executed scenarios with usable results; no comparison after the "
+                        "batch")
+            return
+        with self._lock:
+            batch_start = self._batch_started_at
+            rerun = {
+                j.output_subdir for j in self._jobs
+                if j.job_type == JobType.SCENARIO and j.status == JobStatus.SUCCESS
+                and (batch_start is None or (j.end_time is not None and j.end_time >= batch_start))
+            }
+        if not rerun & set(all_scenarios):
+            logger.info("This batch re-ran none of the checked executed scenarios; the comparison is left as it is")
             return
 
         # The command the Gen. buttons run, with both outputs the Auto-gen boxes ask for.
@@ -329,6 +320,7 @@ class _JobCommands:
             "output:auto_comparison",
         )
         cmd_str = format_cmd_for_log(cmd)
+        self.append_stdout(job.job_id, comparison_intro(all_scenarios))
         for subdir, reason in left_out:
             self.append_stdout(job.job_id, f"Left out {subdir}: {reason}")
         self.append_stdout(job.job_id, cmd_str)

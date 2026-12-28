@@ -136,9 +136,9 @@ LIMIT_METHODS: dict[str, frozenset[str]] = {
     **dict.fromkeys(("retire_max_total", "retire_min_total"), _DIVEST_TOTAL_METHODS),
     **dict.fromkeys(("cumulative_max_capacity", "cumulative_min_capacity"), frozenset({"cumulative_limits"}))}
 #: The maxima an entity or a group must give where its ``invest_method`` reads them (0 forbids, ``inf`` sets no limit;
-#: a missing value is an input error, ``validate_basic_sanity``).  ``cumulative_limits`` needs
-#: ``cumulative_max_capacity`` and / or ``cumulative_min_capacity``.
-REQUIRED_MAXIMA: tuple[str, ...] = ("invest_max_period", "invest_max_total", "retire_max_period", "retire_max_total")
+#: a missing value is an input error, ``validate_basic_sanity``).  The minimums are optional.
+REQUIRED_MAXIMA: tuple[str, ...] = ("invest_max_period", "invest_max_total", "retire_max_period", "retire_max_total",
+                                    "cumulative_max_capacity")
 
 
 # ---------------------------------------------------------------------------

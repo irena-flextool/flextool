@@ -18,7 +18,6 @@ import matplotlib
 matplotlib.use("Agg")
 
 import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 
 from flextool.plot_outputs.plot_bars_detail import (  # noqa: E402
@@ -54,75 +53,29 @@ def _assert_small_bars_subpixel() -> None:
     )
 
 
-def test_simple_bars_subpixel_values_still_labeled() -> None:
-    """Every non-zero simple bar gets a label, even sub-pixel ones."""
-    _assert_small_bars_subpixel()
-    df = pd.DataFrame(
-        _VALUES.reshape(-1, 1),
-        index=pd.Index(["p1", "p2", "p3"], name="period"),
-        columns=pd.Index(["x"], name="item"),
-    )
+def _labels(draw, *args) -> list[str]:
     fig, ax = plt.subplots(figsize=(3, 2))
-    _plot_simple_bars(
-        ax,
-        df,
-        all_bars=[(None, "p1"), (None, "p2"), (None, "p3")],
-        expand_axis_level_names=[],
-        bar_orientation="horizontal",
-        value_fmt="dynamic",
-    )
+    draw(ax, *args)
     fig.canvas.draw()
     texts = [t.get_text() for t in ax.texts]
     plt.close(fig)
-    # One label per non-zero bar — including the two sub-pixel ones.
-    assert len(texts) == 3, f"expected 3 value labels, got {texts}"
+    return texts
+
+
+def test_simple_bars_subpixel_values_still_labeled() -> None:
+    """Every non-zero simple bar gets a label, even sub-pixel ones."""
+    _assert_small_bars_subpixel()
+    assert _labels(_plot_simple_bars, _VALUES, [0.0, 1.0, 2.0], "horizontal", "dynamic") == ["120,000", "10", "5.0"]
 
 
 def test_grouped_bars_subpixel_values_still_labeled() -> None:
     """Every non-zero grouped bar gets a label, even sub-pixel ones."""
     _assert_small_bars_subpixel()
-    cols = pd.MultiIndex.from_tuples(
-        [("A",), ("B",), ("C",)], names=["scenario"]
-    )
-    df = pd.DataFrame(
-        _VALUES.reshape(1, -1),
-        index=pd.Index(["p1"], name="period"),
-        columns=cols,
-    )
-    fig, ax = plt.subplots(figsize=(3, 2))
-    _plot_grouped_bars(
-        ax,
-        df,
-        all_bars=[(None, "p1")],
-        expand_axis_level_names=[],
-        grouped_bar_level_names=["scenario"],
-        bar_orientation="horizontal",
-        value_fmt="dynamic",
-    )
-    fig.canvas.draw()
-    texts = [t.get_text() for t in ax.texts]
-    plt.close(fig)
-    # One label per non-zero grouped category — including the sub-pixel ones.
-    assert len(texts) == 3, f"expected 3 value labels, got {texts}"
+    assert _labels(_plot_grouped_bars, ["A", "B", "C"], _VALUES.reshape(1, -1), [0.0], "horizontal", "dynamic") == [
+        "120,000", "10", "5.0"]
 
 
-def test_zero_value_bars_are_not_labeled() -> None:
-    """A genuinely zero bar produces no label (only non-zero data labeled)."""
-    df = pd.DataFrame(
-        np.array([[100.0], [0.0], [5.0]]),
-        index=pd.Index(["p1", "p2", "p3"], name="period"),
-        columns=pd.Index(["x"], name="item"),
-    )
-    fig, ax = plt.subplots(figsize=(3, 2))
-    _plot_simple_bars(
-        ax,
-        df,
-        all_bars=[(None, "p1"), (None, "p2"), (None, "p3")],
-        expand_axis_level_names=[],
-        bar_orientation="horizontal",
-        value_fmt="dynamic",
-    )
-    fig.canvas.draw()
-    texts = [t.get_text() for t in ax.texts]
-    plt.close(fig)
-    assert len(texts) == 2, f"expected 2 value labels (zero skipped), got {texts}"
+def test_zero_and_empty_bars_are_not_labeled() -> None:
+    values = np.array([100.0, 0.0, np.nan, 5.0])
+    assert _labels(_plot_simple_bars, values, [0.0, 1.0, 2.0, 3.0], "horizontal", "dynamic") == ["100", "5.0"]
+    assert _labels(_plot_grouped_bars, list("ABCD"), values.reshape(1, -1), [0.0], "vertical", ".1f") == ["100.0", "5.0"]

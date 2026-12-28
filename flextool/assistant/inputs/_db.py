@@ -25,15 +25,19 @@ stored per entity (:meth:`InputDB.parameters_of`) never goes stale: a changed fi
 """
 from __future__ import annotations
 
+import functools
 import os
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flextool.assistant.errors import ToolError
 from flextool.sqlite_url import read_only_uri_of_posix
+
+if TYPE_CHECKING:
+    from flextool.update_flextool.shipped_defaults import DefaultDifference
 
 FETCHED = (
     "alternative", "scenario", "scenario_alternative", "entity_class", "entity", "entity_alternative",
@@ -159,6 +163,27 @@ class InputDB:
         if self._notices is None:
             self._notices = _behaviour_notices(self.markers) if self.markers else []
         return self._notices
+
+    @functools.cached_property
+    def changed_defaults(self) -> dict[tuple[str, str | None], DefaultDifference]:
+        """``{(class, parameter or None for the class's activity): difference}``: the defaults that are not FlexTool's,
+        so that a run of this database stops.  Empty for a database of another data version: the version is then what
+        stops the run."""
+        if version_status(self.version) != "current":
+            return {}
+        from flextool.update_flextool.shipped_defaults import differences
+
+        found = differences(((d.entity_class, d.name, d.default_value, d.default_type, d.default)
+                             for d in self.definitions.values()),
+                            ((c.name, c.active_by_default) for c in self.classes.values()))
+        return {(d.entity_class, d.parameter): d for d in found}
+
+    @functools.cached_property
+    def overwritten_defaults(self) -> tuple[str, ...]:
+        """The :attr:`changed_defaults` that an old Spine library probably changed (W-0490)."""
+        from flextool.update_flextool.value_list_history import overwritten_defaults
+
+        return overwritten_defaults(self.path, list(self.changed_defaults.values()))
 
     def __post_init__(self) -> None:
         self._by_name = {cls: {e.name: e for e in ents.values()} for cls, ents in self.entities.items()}
@@ -378,24 +403,6 @@ def _read_markers(db: Any) -> dict[str, str]:
     return out
 
 
-def _release_abandoned_connections() -> None:
-    """Close the SQLite connection a failed ``DatabaseMapping(...)`` leaves open.
-
-    ``spinedb_api`` connects before it checks the file (``create_engine`` runs ``engine.begin()`` and the
-    revision check), and when that check raises, the engine and its pooled connection are dropped without
-    ``dispose()``.  The connection then holds the file open until the garbage collector finds it: on Windows
-    the user cannot delete or replace the unreadable file meanwhile, and Python 3.13+ reports the finalised
-    connection as an unclosed-database ``ResourceWarning`` wherever the collection happens to run.  Called
-    after the ``except`` blocks, so the exception's traceback no longer keeps the engine alive; the warning
-    is silenced because the release here is the intended close."""
-    import gc
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ResourceWarning)
-        gc.collect()
-
-
 def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str], frozenset[str]]:
     """Open *path* read-only, read ``model.version``, the behaviour-change markers and the installed extensions, fetch
     :data:`FETCHED` and close the mapping.  Returns ``(closed mapping, raw version, markers, extensions)``; raises
@@ -429,7 +436,6 @@ def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str], frozenset[str]
         else:
             refusal = ToolError("unreadable", name=name, reason=_first_line(exc))
     if refusal is not None:
-        _release_abandoned_connections()
         raise refusal
     try:
         try:

@@ -21,6 +21,8 @@ from flextool.scenario_comparison.db_reader import read_scenario_folders
 from flextool.scenario_key import recorded_runs
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -100,11 +102,8 @@ def test_a_recorded_folder_that_is_no_folder_name_is_refused(tmp_path, monkeypat
 def test_a_run_records_its_folder(tmp_path):
     """The ``base`` scenario of ``tests.json`` run twice with one Output-info database, with ``--output-subdir
     base_7`` and without: two records, ``base_7`` and ``base``, both mapped to the location."""
-    from tests.db_utils import json_to_db
-    from flextool.update_flextool.db_migration import migrate_database
 
-    db_url = json_to_db(REPO / "tests" / "fixtures" / "tests.json", tmp_path / "input.sqlite")
-    migrate_database(db_url)
+    db_url = new_db(tmp_path / "input.sqlite", REPO / "tests" / "fixtures" / "tests.json")
     info_url = "sqlite:///" + (tmp_path / "run_locations.sqlite").as_posix()
     env = dict(os.environ, FLEXTOOL_THREADS="1", PYTHONIOENCODING="utf-8")
     for subdir in (["--output-subdir", "base_7"], []):

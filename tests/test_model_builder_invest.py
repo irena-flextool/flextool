@@ -4,8 +4,12 @@ An ``invest_method`` alone offers investment even without ``invest_cost`` (free
 investment), so the builder must not write one for a spec without a cost.
 """
 
+from spinedb_api import import_data
+
 from flextool.model_builder.build_model import ModelBuilder
 from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import new_db
 
 _BASE = {
     "profile_lengths": 4,
@@ -62,11 +66,8 @@ def test_a_storage_is_written_in_the_storage_class(tmp_path):
     (invest_cost as invest_cost_energy, no size in the spec: the engine's unit size 1000) and the tie
     coefficient +1 on the storage.  Imported into a database at the current version, the storage reads as a
     storage node with those values (as the node the builder wrote before data version 85)."""
-    from spinedb_api import import_data
 
-    from flextool._resources import package_data_path
     from flextool.engine.input._spinedb_reader import SpineDbReader
-    from flextool.update_flextool.initialize_database import initialize_database
 
     spec = _spec({"invest_cost": 300}, {"invest_cost": 50, "efficiency": 0.9}, {})
     spec["storages"]["elec"]["battery"]["fix_storage_to_connection_ratio"] = 4
@@ -90,13 +91,12 @@ def test_a_storage_is_written_in_the_storage_class(tmp_path):
         assert params[("storage", name, "discount_rate")] == 0.05
         assert not [key for key in params if key[0] == "node" and key[1] == name]
 
-    db_path = tmp_path / "built.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
-    url = f"sqlite:///{db_path}"
+    # As the builder writes its database: Spine's own import (new_db would unpack values that are lists).
+    url = new_db(tmp_path / "built.sqlite")
     with open_database_mapping(url) as db:
-        _, errors = import_data(db, **result)
-        assert errors == []
-        db.commit_session("built model")
+        _count, errors = import_data(db, **result)
+        assert not errors, errors
+        db.commit_session("model")
     reader = SpineDbReader(url, scenario=builder.scenario)
 
     def by_node(parameter: str) -> dict[str, object]:

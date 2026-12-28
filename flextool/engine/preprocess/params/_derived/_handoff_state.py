@@ -182,8 +182,8 @@ def apply_derived_f(
 
     Order:
       1. Cluster A: ``p_inflation_op``, ``p_ed_fixed_cost``,
-         ``ed_entity_annual_discounted``, ``ed_divest_salvage``, ``ed_existing_salvage_credit``,
-         ``ed_lifetime_fixed_cost``, ``ed_lifetime_fixed_cost_divest``
+         ``ed_entity_annual_discounted``, ``ed_divest_salvage``, ``ed_lifetime_fixed_cost``,
+         ``ed_lifetime_fixed_cost_divest``
          — delegated to :func:`._lifetime_costs.apply_npv` (lazy polars).
       2. ``p_entity_previously_invested_capacity`` / ``p_entity_invested``
          / ``p_entity_divested`` (handoff state).

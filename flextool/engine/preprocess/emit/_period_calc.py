@@ -100,36 +100,6 @@ def _read_step_duration(
     return out, periods
 
 
-#: Hours below which the realized history of a period counts as this solve's own (rounding of the sums).
-_OWN_HOURS_TOL = 1e-6
-
-
-def _hours_realized_by_earlier_solves(period_in_use, realized_hours: dict[str, float],
-                                      step_duration: dict, complete_step_duration: dict,
-                                      split: dict[str, float]) -> list[tuple[str, float]]:
-    """``(period, hours)`` of the periods of the solve that earlier solves of the chain realized hours of, and that
-    this solve sees without realizing a part of them (item 1042): the realized hours of the period (``cum_sim_hours``)
-    less those this solve's own earlier rolls realized, which are its complete steps of the period before the roll's
-    first step (the rolls of a solve realize its steps in order).  A period that this solve realizes a part of while
-    other solves realize the rest (*split*, item 1071) has the run's hours as its share already and is left out.  None
-    in a single solve or the rolls of a rolling solve that holds the period alone."""
-    order = {key: i for i, key in enumerate(complete_step_duration)}
-    starts = [order[key] for key in step_duration if key in order]
-    first = min(starts) if starts else len(order)
-    own: dict[str, float] = {}
-    for (d, t), v in complete_step_duration.items():
-        if order[(d, t)] < first:
-            own[d] = own.get(d, 0.0) + v
-    rows = []
-    for d in period_in_use:
-        if d in split:
-            continue
-        other = realized_hours.get(d, 0.0) - own.get(d, 0.0)
-        if other > _OWN_HOURS_TOL:
-            rows.append((d, other))
-    return rows
-
-
 # ---------------------------------------------------------------------------
 # Family A — write_period_calculated_params
 # ---------------------------------------------------------------------------
@@ -392,17 +362,12 @@ def emit_period_calculated_params(
     # are visited in order, never revisited) only happens once it is fully realised — at that point
     # its frozen p_ladder_cum entry already equals its own complete hours, i.e. its true f_d_k is
     # exactly 1.0.  Fold those periods back in instead of letting them drop out of the domain: the
-    # cumulative-ladder cap (`_eq_tier_cap_cumulative`) sums f_d_k over every period the chain has
-    # ever touched, not just the ones still active this roll, so dropping a finished period here
-    # made that sum reset to the new period's own local progress each time the chain advanced,
-    # while the realized-purchases carrier kept climbing — eventually driving the cap's row negative
-    # (#143's root cause).
+    # limits over the whole run (`co2_max_cumulative`, the cumulative price ladder) count the share reached
+    # of every period the chain has ever touched (`_co2_carry`), while their realized carry holds what
+    # those periods used (#143).
     period_in_use_set = set(period_in_use)
     for d in p_ladder_cum:
         if d not in period_in_use_set:
             f_d_k_rows.append((d, 1.0))
     _emit_keyed(provider, "solve_data/f_d_k.csv",
                 ("period", "value"), f_d_k_rows)
-    _emit_keyed(provider, "solve_data/hours_realized_by_earlier_solves.csv", ("period", "value"),
-                _hours_realized_by_earlier_solves(period_in_use, p_ladder_cum, step_duration,
-                                                  complete_step_duration, split))

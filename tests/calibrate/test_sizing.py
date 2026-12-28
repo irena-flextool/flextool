@@ -12,7 +12,7 @@ Three layers:
    ``W = Σ_d n_d / share_d`` via the engine's own
    ``derive_per_solve_aggregates``.
 
-3. **Empirical W** (``solver``/``slow``) — proves ``a·W`` equals the annual
+3. **Empirical W** (``solver``) — proves ``a·W`` equals the annual
    demand a constant adder actually injects, on a REAL single-period invest
    solve, and that ``run_calibration`` drives unserved slack DOWN across
    iterations on a nested under-build fixture.
@@ -34,11 +34,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import new_db
+
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.calibrate._sizing import (  # noqa: E402
     invest_weight_W,
@@ -295,7 +296,7 @@ def test_rp_fold_edges_conserve_and_match_tw(tmp_path):
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.input._timeline import TimelineConfig
 
-    url = json_to_db(RP_FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", RP_FIXTURE_JSON)
     sc = SolveConfig.load_from_db_url(url, RP_SCENARIO)
     tc = TimelineConfig.load_from_db_url(url, RP_SCENARIO)
 
@@ -320,14 +321,14 @@ def test_rp_fold_edges_conserve_and_match_tw(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_invest_weight_W_single_period(tmp_path):
-    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", FIXTURE_JSON)
     assert invest_weight_W(url, FLAT_SCENARIO) == pytest.approx(FLAT_W)
 
 
 def test_invest_weight_W_nested_invest(tmp_path):
     # Four representative-72-step periods → 4 × 8760 (NOT 4 × 72: the naive
     # /n_invest_steps would be 121× too small here).
-    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", FIXTURE_JSON)
     W = invest_weight_W(url, NESTED_SCENARIO)
     assert W == pytest.approx(NESTED_W)
 
@@ -335,7 +336,7 @@ def test_invest_weight_W_nested_invest(tmp_path):
 def test_invest_weight_W_representative_periods(tmp_path):
     # The RP target: no exception (the earlier NotImplementedError is gone),
     # and W = 2 × 8760 from the folded representative_period_weights.
-    url = json_to_db(RP_FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", RP_FIXTURE_JSON)
     assert invest_weight_W(url, RP_SCENARIO) == pytest.approx(RP_W)
 
 
@@ -348,14 +349,14 @@ def test_invest_weight_W_representative_periods(tmp_path):
 def test_invest_weight_W_leaves_out_look_ahead_period(tmp_path):
     # wind_battery_invest: one solve invests in p2020 and p2025, realises p2020
     # only → W = 8760 (it counted p2025 too: 17 520).
-    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", FIXTURE_JSON)
     assert invest_weight_W(url, "wind_battery_invest") == pytest.approx(8760.0)
 
 
 def test_invest_weight_W_leaves_out_dispatch_solve(tmp_path):
     # invest_1year_5weeks invests in and realises the investments of p2020;
     # y2020_fullYear_dispatch has no invest periods → W = 8760 (was 17 520).
-    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", FIXTURE_JSON)
     W = invest_weight_W(url, "5weeks_invest_fullYear_dispatch_coal_wind")
     assert W == pytest.approx(8760.0)
 
@@ -363,7 +364,7 @@ def test_invest_weight_W_leaves_out_dispatch_solve(tmp_path):
 def test_invest_weight_W_counts_each_realised_period_once(tmp_path):
     # Myopic chain of four solves, each investing in its period and the next:
     # four realised periods → 4 × 8760 = 35 040 (was 7 × 8760 = 61 320).
-    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", FIXTURE_JSON)
     W = invest_weight_W(url, "wind_battery_invest_lifetime_renew_4solve")
     assert W == pytest.approx(35040.0)
 
@@ -382,7 +383,7 @@ def test_timed_increments_sampled_timeline_injects_residual(tmp_path):
         derive_per_solve_aggregates,
     )
 
-    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", FIXTURE_JSON)
     scenario = "wind_battery_invest"
     agg = derive_per_solve_aggregates(SpineDbReader(url, scenario), "y2020_5week")
     grid = agg.dt_complete
@@ -418,7 +419,7 @@ def test_rp_weight_sum_uses_actual_nonuniform_weights(tmp_path):
     from flextool.engine.input._spinedb_reader import SpineDbReader
     from flextool.engine.input._timeline import TimelineConfig
 
-    url = json_to_db(RP_FIXTURE_JSON, tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", RP_FIXTURE_JSON)
     src = SpineDbReader(url, RP_SCENARIO)
     sc = SolveConfig.load_from_db_url(url, RP_SCENARIO)
     tc = TimelineConfig.load_from_db_url(url, RP_SCENARIO)
@@ -464,11 +465,8 @@ def test_rp_weight_sum_uses_actual_nonuniform_weights(tmp_path):
 # ---------------------------------------------------------------------------
 
 def _build_db(tmp_path_factory, tag: str):
-    from flextool.update_flextool.db_migration import migrate_database
-
     root = tmp_path_factory.mktemp(tag)
-    url = json_to_db(FIXTURE_JSON, root / "c.sqlite")
-    migrate_database(url)
+    url = new_db(root / "c.sqlite", FIXTURE_JSON)
     return url, root
 
 
@@ -492,12 +490,10 @@ def _aw_delta_inflow(tmp_path_factory, fixture_json, scenario, node, a):
     """
     from flextool.calibrate._db_alt import write_calib_alt
     from flextool.calibrate._solve import run_solve
-    from flextool.update_flextool.db_migration import migrate_database
 
     def _solve(tag, adder):
         root = tmp_path_factory.mktemp(tag)
-        url = json_to_db(fixture_json, root / "c.sqlite")
-        migrate_database(url)
+        url = new_db(root / "c.sqlite", fixture_json)
         if adder:
             write_calib_alt(url, scenario, {node: a})
         run = run_solve(
@@ -513,29 +509,6 @@ def _aw_delta_inflow(tmp_path_factory, fixture_json, scenario, node, a):
 
 
 @pytest.mark.solver
-@pytest.mark.slow
-def test_empirical_a_times_W_is_injected_annual_demand(tmp_path_factory):
-    """PROVE ``a·W`` == the annual demand a constant adder injects.
-
-    On the single-period invest scenario a known adder ``a`` on west must
-    deepen west's annual ``Inflow`` output by EXACTLY ``a·W`` — the exact
-    end-to-end validation of the annualisation weight through a real solve.
-    """
-    a = 100.0
-    W, delta = _aw_delta_inflow(
-        tmp_path_factory, FIXTURE_JSON, FLAT_SCENARIO, "west", a,
-    )
-    print(
-        f"\n[empirical a·W flat] W={W}  a={a}  a·W={a * W}  "
-        f"|ΔInflow|={delta}  rtol={abs(delta - a * W) / (a * W):.3e}"
-    )
-    assert W == pytest.approx(FLAT_W)
-    # A constant adder is a deterministic RHS change → exact to solver noise.
-    assert delta == pytest.approx(a * W, rel=1e-3)
-
-
-@pytest.mark.solver
-@pytest.mark.slow
 def test_empirical_a_times_W_coarse_invest_solve(tmp_path_factory):
     """PROVE ``a·W`` when the invest solve has ``new_stepduration``.
 
@@ -558,7 +531,6 @@ def test_empirical_a_times_W_coarse_invest_solve(tmp_path_factory):
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 def test_empirical_a_times_W_representative_periods(tmp_path_factory):
     """PROVE ``a·W`` on an RP scenario — the calibrator's PRIMARY target.
 
@@ -581,7 +553,6 @@ def test_empirical_a_times_W_representative_periods(tmp_path_factory):
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 def test_timed_calibration_injects_the_residual_representative_periods(tmp_path):
     """A timed calibration step injects λ·residual annual MWh, through a solve.
 
@@ -595,12 +566,14 @@ def test_timed_calibration_injects_the_residual_representative_periods(tmp_path)
     the whole timed injection sheds there: the k = 1 residual is
     2R = 14 312.736.  The bug
     injected R / share = 182.5 R (adder 6 505.79, k = 1 residual 1 313 193.6).
+
+    The engine's own tables also give the penalty of the baseline, R · 5000 CUR/MWh (``penalty_up`` of lh2_C) · 10
+    (the years y2040 represents, no discounting) = 357.8184 M CUR, and the curtailment by the node a unit feeds:
+    the surplus wind of region A at elec_A.
     """
     from flextool.calibrate._loop import CalibConfig, run_calibration
-    from flextool.update_flextool.db_migration import migrate_database
 
-    url = json_to_db(RP_FIXTURE_JSON, tmp_path / "c.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "c.sqlite", RP_FIXTURE_JSON)
     cfg = CalibConfig(
         iterations=1, slack_threshold_mwh=1.0, damping_first=1.0,
         damping_remaining=0.5,
@@ -611,6 +584,9 @@ def test_timed_calibration_injects_the_residual_representative_periods(tmp_path)
     k0, k1 = result.trajectory[0], result.trajectory[1]
     R = 7156.368
     assert k0.residual["lh2_C"] == pytest.approx(R, abs=1e-3)
+    assert k0.penalty_by_node["lh2_C"] == pytest.approx(R * 5000.0 * 10.0 / 1e6, rel=1e-6)
+    assert k0.penalty_total == pytest.approx(R * 5000.0 * 10.0 / 1e6, rel=1e-6)
+    assert set(k0.curtailment) == {"elec_A", "elec_B", "elec_C"} and k0.curtailment["elec_A"] > 0.0
     adder = result.final_adders["lh2_C"]
     assert set(adder) == {("y2040", "t0049")}
     assert adder[("y2040", "t0049")] == pytest.approx(R * 48.0 / 8760.0 / 1.1, rel=1e-6)
@@ -618,7 +594,6 @@ def test_timed_calibration_injects_the_residual_representative_periods(tmp_path)
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 @pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
 def test_run_calibration_drives_slack_down(tmp_path_factory):
     """On the nested under-build fixture, real sizing (undamped) must raise

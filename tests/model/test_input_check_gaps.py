@@ -6,6 +6,8 @@ Before these checks (MPS hashes of three runs each: the good value, the mistake,
   coefficient keyed ``battery_tie_kw_kWh`` gave the LP of no coefficient (the tie lost its term, +4.9 %);
 * ``ramp_speed_up`` 0 or −0.1 with ``ramp_method`` *ramp_limit* gave the LP of a unit without any ramp setting;
 * a unit named as a connection crashed the LP build (``maxFlow`` duplicate keys);
+* a unit or connection named as an active node did the same, or took all memory in the input step (one of the two
+  can invest, the other retire);
 * a second ``connection__node__node`` row made the connection *not_applicable* (W-0228, −36 %);
 * a period x time map whose unnamed outer keys were all mistyped gave the LP of no value;
 * ``storage_state_start`` 1.5 ended in a solver error;
@@ -28,7 +30,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import PLANT_CHAIN, b64, inactive, make_db, run
+from tests.engine._unit_db import PLANT_CHAIN, b64, inactive, make_db, run, utf8
 
 NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
 INVEST_CHAIN = ["init", "west", "wind", "battery", "battery_invest", "5weeks"]
@@ -37,15 +39,6 @@ BUILT_IN_CHAIN = ["init", "west", "wind", "battery_round_trip"]
 WIND_CHAIN = ["init", "west", "wind"]
 RANGE = "Input values out of range:\n  "
 TIMESTEPS = [f"t{i:04d}" for i in range(1, 73)]
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _f(x: float) -> list:
-    return b64(x, "float")
 
 
 def _map(data: list, index_name: str | None = None) -> list:
@@ -111,8 +104,8 @@ def test_ramp_speed_zero_with_a_ramp_limit_or_negative_stops_the_run(tmp_path_fa
     arc = ["coal_plant", "west"]
     msg = _error(tmp_path_factory, "ramp_bad", [
         ["unit__outputNode", arc, "ramp_method", b64("ramp_limit", "str")],
-        ["unit__outputNode", arc, "ramp_speed_up", _f(0.0)],
-        ["unit__inputNode", ["coal_plant", "coal_market"], "ramp_speed_down", _f(-0.1)]], PLANT_CHAIN)
+        ["unit__outputNode", arc, "ramp_speed_up", b64(0.0)],
+        ["unit__inputNode", ["coal_plant", "coal_market"], "ramp_speed_down", b64(-0.1)]], PLANT_CHAIN)
     assert msg == RANGE + (
         "unit__inputNode 'coal_plant, coal_market' ramp_speed_down = -0.1 (alternative 'ramp_bad'): ramp_speed_down "
         "must be above 0 (a share of the capacity per minute); leave it empty for no limit in that direction.\n  "
@@ -123,20 +116,78 @@ def test_ramp_speed_zero_with_a_ramp_limit_or_negative_stops_the_run(tmp_path_fa
 
 def test_ramp_speed_zero_without_a_ramp_limit_is_unused_and_fine(tmp_path_factory) -> None:
     url, scen = make_db(tmp_path_factory, alt="ramp_unused", base_chain=PLANT_CHAIN, values=[
-        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.0)]])
+        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", b64(0.0)]])
     _derive(tmp_path_factory, url, scen)
+
+
+def test_a_ramp_speed_of_zero_is_fine_where_nothing_reads_it(tmp_path_factory) -> None:
+    """coal_plant's arc has the ramp limit and a speed of 0.01; wind_plant's has a speed of 0 and no ramp limit, so the 0
+    is not read: the up-ramp rows are coal_plant's only."""
+    url, scen = make_db(tmp_path_factory, alt="ramp_zero_unused", base_chain=[*PLANT_CHAIN, "wind"], values=[
+        ["unit__outputNode", ["coal_plant", "west"], "ramp_method", b64("ramp_limit", "str")],
+        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", b64(0.01)],
+        ["unit__outputNode", ["wind_plant", "west"], "ramp_speed_up", b64(0.0)]])
+    (step,) = run(tmp_path_factory, url, scen).values()
+    limited = utf8(step.flex_data.process_source_sink_ramp_limit_sink_up)
+    assert limited.select("p", "sink").rows() == [("coal_plant", "west")]
 
 
 # ---- names and node pairs ----------------------------------------------------------------------------------------
 
 
 def test_unit_and_connection_of_one_name_stop_the_run(tmp_path_factory) -> None:
-    msg = _error(tmp_path_factory, "same_name", [["unit", "west_east", "existing", _f(50.0)]], NETWORK_CHAIN,
+    msg = _error(tmp_path_factory, "same_name", [["unit", "west_east", "existing", b64(50.0)]], NETWORK_CHAIN,
                  entities=[["unit", "west_east", None], ["unit__inputNode", ["west_east", "coal_market"], None],
                            ["unit__outputNode", ["west_east", "west"], None]])
     assert msg == (
         "Names the model cannot use: unit and connection 'west_east' have the same name (units and connections are "
-        "both processes of the model, so their names must differ).  Rename them in the input database.")
+        "both processes of the model, so their names must differ).  Rename them in the input database (where two entities "
+        "share a name, one of the two).")
+
+
+@pytest.mark.parametrize(("process", "name", "chain"), [
+    ("unit", "coal_plant", PLANT_CHAIN), ("connection", "west_east", NETWORK_CHAIN)])
+def test_process_and_node_of_one_name_stop_the_run(tmp_path_factory, process: str, name: str, chain: list) -> None:
+    """The model keeps the existing, invested and retired capacities of units, connections and nodes under the name alone.
+    Only the input step runs here, and nothing in the case invests or retires: where one of the two can invest and the
+    other retire, a run without this check takes all the memory of the machine."""
+    msg = _error(tmp_path_factory, "node_name", [], chain, entities=[["node", name, None]])
+    assert msg == (
+        f"Names the model cannot use: {process} '{name}' and node '{name}' have the same name and are both active in the "
+        "scenario (the model keeps the capacities of both under that name, so their names must differ).  Rename them in "
+        "the input database (where two entities share a name, one of the two).")
+
+
+def _storage_on_west(name: str, method: str, **sizes: float) -> dict:
+    return {"entities": [["storage", name, None], ["storage__node", [name, "west"], None]],
+            "values": [["storage", name, "storage_method", b64(method, "str")],
+                       ["storage", name, "number_of_existing_storages", b64(1.0)],
+                       *(["storage", name, parameter, b64(size)] for parameter, size in sizes.items())]}
+
+
+@pytest.mark.parametrize(("case", "other_name"), [
+    ("inactive_unit", "spare_node"), ("inactive_node", "spare_unit"),
+    ("storage_on_another_node", "store"), ("built_in_storage", "store")])
+def test_names_shared_without_a_clash_run_as_under_other_names(tmp_path_factory, case: str, other_name: str) -> None:
+    """The name of a node or process that is not active in the scenario (``battery`` is a node of another alternative)
+    is free, and so is a storage's: the solution is that of the same model where the added entity has a name of its own."""
+    def objective(name: str) -> float:
+        model = {
+            "inactive_unit": lambda: {"entities": [["node", name, None]], "values": [inactive("unit", "coal_plant")]},
+            "inactive_node": lambda: {
+                "entities": [["unit", name, None], ["unit__inputNode", [name, "coal_market"], None],
+                             ["unit__outputNode", [name, "west"], None]],
+                "values": [["unit", name, "existing", b64(50.0)], ["unit", name, "efficiency", b64(0.8)]]},
+            "storage_on_another_node": lambda: _storage_on_west(name, "node_is_the_storage", unit_size_energy=50.0),
+            "built_in_storage": lambda: _storage_on_west(name, "round_trip_combined_limit", unit_size_energy=50.0,
+                                                         unit_size_flow=10.0),
+        }[case]()
+        url, scen = make_db(tmp_path_factory, alt=f"{case}_{name}", base_chain=PLANT_CHAIN, **model)
+        (step,) = run(tmp_path_factory, url, scen).values()
+        return step.solution.obj
+
+    shared = "battery" if case == "inactive_node" else "coal_plant"
+    assert objective(shared) == pytest.approx(objective(other_name), rel=1e-9)
 
 
 def test_connection_with_two_node_pairs_stops_the_run(tmp_path_factory) -> None:
@@ -188,8 +239,8 @@ def test_time_series_off_every_timeline_gets_its_error_without_a_period_key_warn
 
 def test_storage_state_shares_outside_zero_one_stop_the_run(tmp_path_factory) -> None:
     msg = _error(tmp_path_factory, "st_share", [
-        ["storage", "battery", "storage_state_start", _f(1.5)],
-        ["storage", "battery", "storage_state_end", _f(-0.1)]], STORAGE_CHAIN)
+        ["storage", "battery", "storage_state_start", b64(1.5)],
+        ["storage", "battery", "storage_state_end", b64(-0.1)]], STORAGE_CHAIN)
     assert msg == RANGE + (
         "storage 'battery' storage_state_start = 1.5 (alternative 'st_share'): storage_state_start is a share of the "
         "storage's energy capacity and must lie in [0, 1] (e.g. 0.5 for half full).\n  storage 'battery' "
@@ -202,8 +253,8 @@ def test_built_in_storage_errors_name_the_storage_once(tmp_path_factory) -> None
     check names the storage as the user entered it, once."""
     with capture_coded() as got:
         msg = _error(tmp_path_factory, "bi_avail", [
-            ["storage", "battery_built_in", "availability", _f(-0.5)],
-            ["storage", "battery_built_in", "number_of_existing_storages", _f(-1.0)]], BUILT_IN_CHAIN)
+            ["storage", "battery_built_in", "availability", b64(-0.5)],
+            ["storage", "battery_built_in", "number_of_existing_storages", b64(-1.0)]], BUILT_IN_CHAIN)
     assert msg == RANGE + (
         "storage 'battery_built_in' availability = -0.5 (alternative 'bi_avail'): availability must be 0 or above.")
     assert got.names("W-0223", cls="storage") == ["battery_built_in"]
@@ -231,14 +282,14 @@ def test_time_name_and_period_key_errors_come_in_one_message(tmp_path_factory) -
 
 
 def test_checks_after_the_process_method_come_in_one_message(tmp_path_factory) -> None:
-    """``capacity_min_coeff`` outside [0, 1] and a ladder price method without its ladder: one error."""
+    """``min_share_of_min_load`` outside [0, 1] and a ladder price method without its ladder: one error."""
     msg = _error(tmp_path_factory, "together_after", [
-        ["unit__outputNode", ["coal_plant", "west"], "capacity_min_coeff", _f(1.5)],
+        ["unit__outputNode", ["coal_plant", "west"], "min_share_of_min_load", b64(1.5)],
         ["commodity", "coal", "price_method", b64("price_ladder_cumulative", "str")]], PLANT_CHAIN)
     assert msg == (
-        "capacity_min_coeff must lie in [0, 1]:\n  unit 'coal_plant' output 'west': 1.5"
+        "min_share_of_min_load must lie in [0, 1]:\n  unit 'coal_plant' output 'west': 1.5"
         "\n\ncommodity 'coal' has price_method='price_ladder_cumulative' but no 'price_ladder_cumulative' value is "
-        "set.  Add a Map(tier -> {price, quantity}) on that parameter.")
+        "set.  Add either a 2d Map(tier -> {price, quantity}) or a 3d Map(period -> Map(tier -> {price, quantity})).")
 
 
 # ---- warnings ----------------------------------------------------------------------------------------------------

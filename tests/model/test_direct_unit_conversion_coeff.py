@@ -1,131 +1,103 @@
-"""A direct (one-input, one-output) unit's ``conversion_flow_coeff`` is folded into its
-fuel-use curve (#10).
+"""The fuel use of a direct (one-input, one-output) unit: its ``conversion_flow_coeff`` is folded into the curve (#10),
+and an ``efficiency`` above 1 is a plain output / input ratio (C-6).
 
-A direct unit with non-default input/output ``conversion_flow_coeff`` must behave exactly like
-the same unit with coefficients left at their default of 1 and equivalent efficiencies: the
-coefficient ratio is folded into the unit's slope (and, for a ``min_load_efficiency`` unit, its
-section) rather than applied as a second multiplier anywhere else.  Before the fix, the ratio was
-a no-op for a direct unit (built only for multi-flow/indirect units), so the coefficient had no
-effect on the direct unit's fuel, cost or online behaviour.
+A direct unit with non-default input / output ``conversion_flow_coeff`` must behave exactly like the same unit with
+coefficients left at their default of 1 and equivalent efficiencies: the coefficient ratio is folded into the unit's
+slope (and, for a ``min_load_efficiency`` unit, its section) rather than applied as a second multiplier anywhere else.
+Before the fix, the ratio was a no-op for a direct unit (built only for multi-flow / indirect units), so the coefficient
+had no effect on the direct unit's fuel, cost or online behaviour.  With ``k_src`` / ``k_sink`` = the input / output
+``conversion_flow_coeff``:
 
-Oracle-derived equivalence (direct unit ``coal_plant``, input ``coal_market``, output
-``demand_node``; ``k_src`` / ``k_sink`` = the input / output ``conversion_flow_coeff``):
+    slope   = slope0 * k_sink / k_src
+    section = section0 / k_src    (min_load_efficiency only)
 
-    slope  = slope0 * k_sink / k_src
-    section = section0 / k_src    (min_load_efficiency only; section0 unchanged otherwise)
+``efficiency`` is not bounded to 1: a heat pump with COP 3 has efficiency 3, and a desalination unit with an
+electricity input and a water output in m³ has the m³ per MWh ratio (e.g. 250).  No engine code clamps or rounds it:
+slope = 1 / efficiency, and every reported input is output / efficiency.
 
-Case A (constant_efficiency): k_src=2.0, k_sink=0.5, efficiency=0.4 is equivalent to
-coefficients left at 1 with efficiency=1.6 (slope 0.625 either way).
-
-Case B (min_load_efficiency, linear startup, min_load=0.3): k_src=2.0, k_sink=0.5,
-efficiency=0.45, efficiency_at_min_load=0.35 is equivalent to coefficients left at 1 with
-efficiency=441/275, efficiency_at_min_load=441/415 (slope 215/441, section 60/441 either way).
-The fuel drawn at minimum load, per unit of capacity, is then min_load*slope + section =
-124.5/441 (hand-derived from the folded slope/section, independent of this fix's implementation).
-
-Both cases are checked in a rolling solve (synthetic per-roll sub-solves, which seed their own
-``p_slope``/``p_section`` from the CSV cascade rather than this module's direct-DB path) and in
-a single solve, reusing the ``1week_rolling`` vehicle and ``_roll`` helper of
-``test_rolling_period_maps.py``.
+One model of ``tests.json`` (init / west / coal, 48 h) holds all the units, 100 MW each from coal_market to west, once
+as a single solve and once in two rolls of 24 h (a roll seeds its curves on a path of its own).
 """
 from __future__ import annotations
 
+import pandas as pd
 import polars as pl
 import pytest
-from polars.testing import assert_frame_equal
 
-from tests.engine._unit_db import b64
-from tests.model.test_rolling_period_maps import _canon, _roll, _value, scalar
+from tests.db_utils import b64
+from tests.engine._lp_rows import assert_same_part
+from tests.engine._unit_db import PLANT_CHAIN, RunCache, utf8, write_run_outputs
 
-COAL = "coal_plant"
-COAL_IN = "coal_market"
-COAL_OUT = "demand_node"
+pytestmark = pytest.mark.solver
 
-_SLOPE_A = 0.625
-_SLOPE_B = 215 / 441
-_SECTION_B = 60 / 441
-_MIN_LOAD_FUEL_B = 124.5 / 441
+_RUNS = RunCache()
+SOLVE = "y2020_2day_dispatch"
+ROLLS = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
+         ["solve", SOLVE, "rolling_solve_jump", b64(24.0)]]
+CURVE = {"conversion_method": "min_load_efficiency", "startup_method": "linear", "min_load": 0.3}
 
-
-def _coeff(k_src: float, k_sink: float) -> list:
-    return [["unit__inputNode", [COAL, COAL_IN], "conversion_flow_coeff", scalar(k_src)],
-            ["unit__outputNode", [COAL, COAL_OUT], "conversion_flow_coeff", scalar(k_sink)]]
-
-
-# Case A: constant_efficiency.
-CASE_A_COEFF = [["unit", COAL, "efficiency", scalar(0.4)]] + _coeff(2.0, 0.5)
-CASE_A_EQUIV = [["unit", COAL, "efficiency", scalar(1.6)]]
-
-
-def _case_b(eff: float, eff_min: float, *, with_coeff: bool) -> list:
-    values = [
-        ["unit", COAL, "efficiency", scalar(eff)],
-        ["unit", COAL, "conversion_method", b64("min_load_efficiency", "str")],
-        ["unit", COAL, "startup_method", b64("linear", "str")],
-        ["unit", COAL, "min_load", scalar(0.3)],
-        ["unit", COAL, "efficiency_at_min_load", scalar(eff_min)],
-    ]
-    return values + _coeff(2.0, 0.5) if with_coeff else values
+#: unit -> (its parameters, k_src and k_sink, slope, section), by hand:
+#: constant  1 / 0.4 · 0.5 / 2 = 0.625, the slope of efficiency 1.6
+#: curve     section0 = 0.3 · (1/0.35 − 1/0.45) / 0.7 = 0.3 · (40/63) / 0.7 = 40/147, slope0 = 20/9 − 40/147 = 860/441;
+#:           slope = 860/441 · 0.25 = 215/441, section = 20/147 = 60/441.  The same curve has the efficiencies
+#:           1 / (215/441 + 60/441) = 441/275 at full load and 0.3 / (0.3 · 215/441 + 60/441) = 132.3/124.5 = 441/415 at
+#:           minimum load.
+UNITS = {
+    "constant_coeff": ({"efficiency": 0.4}, (2.0, 0.5), 0.625, None),
+    "constant_twin": ({"efficiency": 1.6}, None, 0.625, None),
+    "curve_coeff": ({**CURVE, "efficiency": 0.45, "efficiency_at_min_load": 0.35}, (2.0, 0.5), 215 / 441, 60 / 441),
+    "curve_twin": ({**CURVE, "efficiency": 441 / 275, "efficiency_at_min_load": 441 / 415}, None, 215 / 441, 60 / 441),
+    "cop_3": ({"efficiency": 3.0}, None, 1 / 3, None),
+    "m3_per_mwh_250": ({"efficiency": 250.0}, None, 0.004, None),
+}
 
 
-CASE_B_COEFF = _case_b(0.45, 0.35, with_coeff=True)
-CASE_B_EQUIV = _case_b(441 / 275, 441 / 415, with_coeff=False)
+def _run(tmp_path_factory, rolling: bool):
+    entities, values = [], []
+    for unit, (params, coeffs, _slope, _section) in UNITS.items():
+        ends = [["unit__inputNode", [unit, "coal_market"]], ["unit__outputNode", [unit, "west"]]]
+        entities += [["unit", unit, None], *([*end, None] for end in ends)]
+        values += [["unit", unit, name, b64(value)] for name, value in {"existing": 100.0, **params}.items()]
+        values += [[*end, "conversion_flow_coeff", b64(k)] for end, k in zip(ends, coeffs or ())]
+    steps, folder, scenario = _RUNS.get(tmp_path_factory, alt=f"curves_{rolling}", base_chain=PLANT_CHAIN,
+                                        values=values + (ROLLS if rolling else []), entities=entities, results=True)
+    assert len(steps) == (2 if rolling else 1)
+    return steps, folder, scenario
 
 
-def _unit_rows(frame, p: str) -> pl.DataFrame:
-    return _canon(frame).filter(pl.col("p") == p)
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+def test_curves_of_direct_units(tmp_path_factory, rolling) -> None:
+    for name, step in _run(tmp_path_factory, rolling)[0].items():
+        slopes, sections = (utf8(param.frame) for param in (step.flex_data.p_slope, step.flex_data.p_section))
+        for unit, (_params, _coeffs, slope, section) in UNITS.items():
+            for frame, value in ((slopes, slope), (sections, section)):
+                found = frame.filter(pl.col("p") == unit)["value"].to_list()
+                assert found == ([] if value is None else pytest.approx([value] * step.flex_data.dt.height, rel=1e-9)), (
+                    name, unit)
 
 
-def _assert_close(a: pl.DataFrame, b: pl.DataFrame, what, *, rel_tol: float = 1e-9, abs_tol: float = 1e-12) -> None:
-    """``a`` and ``b`` agree within ``rel_tol``/``abs_tol`` on every column (order-independent).
-
-    The "coeff" and "equiv" runs reach the same mathematical slope/section/flow through different
-    float operations (a multi-step fold vs. a directly authored equivalent efficiency), so they are
-    not expected to be bit-identical — only equal to the oracle's tolerance.
-    """
-    keys = [c for c in a.columns if c != "value"]
-    try:
-        assert_frame_equal(a.sort(keys), b.sort(keys), check_exact=False, rel_tol=rel_tol, abs_tol=abs_tol,
-                           check_column_order=False)
-    except AssertionError as exc:
-        raise AssertionError(f"{what}: {exc}") from None
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+@pytest.mark.parametrize("kind", ["constant", "curve"])
+def test_a_unit_with_coefficients_is_the_unit_with_the_equivalent_efficiencies(tmp_path_factory, kind, rolling) -> None:
+    """Every column of the one has the bounds, the cost and the coefficients of the other's: the ratio acts in the curve
+    alone.  (The two curves come from other float operations, so to 1e-9.)"""
+    for step in _run(tmp_path_factory, rolling)[0].values():
+        assert_same_part(step, f"{kind}_coeff", f"{kind}_twin", rel=1e-9)
 
 
-@pytest.mark.parametrize("single", [False, True], ids=["rolling", "single"])
-def test_constant_efficiency_coeff_matches_equivalent_efficiency(tmp_path_factory, single) -> None:
-    coeff = _roll(tmp_path_factory, CASE_A_COEFF, single=single)
-    equiv = _roll(tmp_path_factory, CASE_A_EQUIV, single=single)
-    assert list(coeff) == list(equiv)
-    for name, step in coeff.items():
-        other = equiv[name]
-        dc, de = step.flex_data, other.flex_data
-        assert _value(dc.p_slope, p=COAL) == {round(_SLOPE_A, 9)}, name
-        assert _value(dc.p_slope, p=COAL) == _value(de.p_slope, p=COAL), name
-        _assert_close(_canon(dc.p_slope), _canon(de.p_slope), (name, "p_slope"))
-        assert step.solution.obj == pytest.approx(other.solution.obj, rel=1e-9), name
-        _assert_close(_unit_rows(step.solution.value("v_flow"), COAL),
-                     _unit_rows(other.solution.value("v_flow"), COAL), (name, "v_flow"))
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+def test_efficiency_above_one_gives_input_output_over_efficiency(tmp_path_factory, rolling) -> None:
+    """In the written ``unit_inputNode_dt_ee`` / ``unit_outputNode_dt_ee`` tables (full precision; the CSV results round
+    to 6 decimals)."""
+    out_dir = write_run_outputs(*_run(tmp_path_factory, rolling), tmp_path_factory.mktemp("curves_out"))
 
+    def flow(name: str, unit: str, node: str) -> pd.Series:
+        frame = pd.read_parquet(out_dir / f"{name}.parquet").set_index(["period", "time"])
+        return frame[str((out_dir.name, unit, node))].astype(float)
 
-@pytest.mark.parametrize("single", [False, True], ids=["rolling", "single"])
-def test_min_load_efficiency_coeff_matches_equivalent_efficiency(tmp_path_factory, single) -> None:
-    coeff = _roll(tmp_path_factory, CASE_B_COEFF, single=single)
-    equiv = _roll(tmp_path_factory, CASE_B_EQUIV, single=single)
-    assert list(coeff) == list(equiv)
-    for name, step in coeff.items():
-        other = equiv[name]
-        dc, de = step.flex_data, other.flex_data
-        assert _value(dc.p_slope, p=COAL) == {round(_SLOPE_B, 9)}, name
-        assert _value(dc.p_section, p=COAL) == {round(_SECTION_B, 9)}, name
-        assert _value(dc.p_slope, p=COAL) == _value(de.p_slope, p=COAL), name
-        assert _value(dc.p_section, p=COAL) == _value(de.p_section, p=COAL), name
-        # Hand-derived fuel per unit of capacity at minimum load: min_load*slope + section.
-        min_load_fuel = 0.3 * next(iter(_value(dc.p_slope, p=COAL))) + next(iter(_value(dc.p_section, p=COAL)))
-        assert round(min_load_fuel, 9) == round(_MIN_LOAD_FUEL_B, 9), name
-        for field in ("p_slope", "p_section"):
-            _assert_close(_canon(getattr(dc, field)), _canon(getattr(de, field)), (name, field))
-        assert step.solution.obj == pytest.approx(other.solution.obj, rel=1e-9), name
-        _assert_close(_unit_rows(step.solution.value("v_flow"), COAL),
-                     _unit_rows(other.solution.value("v_flow"), COAL), (name, "v_flow"))
-        _assert_close(_unit_rows(step.solution.value("v_online_linear"), COAL),
-                     _unit_rows(other.solution.value("v_online_linear"), COAL), (name, "v_online_linear"))
+    for unit, efficiency in (("cop_3", 3.0), ("m3_per_mwh_250", 250.0)):
+        fuel = flow("unit_inputNode_dt_ee", unit, "coal_market").abs()
+        out = flow("unit_outputNode_dt_ee", unit, "west")
+        assert len(out) == 48 and list(fuel.index) == list(out.index)
+        assert out.min() > 0.0, "the unit must produce for the ratio to be tested"
+        assert fuel.to_list() == pytest.approx((out / efficiency).to_list(), rel=1e-9, abs=1e-9)

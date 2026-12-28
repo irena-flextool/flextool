@@ -255,8 +255,7 @@ AXIS_ENUMS_ENV = "FLEXTOOL_AXIS_ENUMS"
 AXIS_ENUMS_WARNING = (
     "axis-Enum mode (FLEXTOOL_AXIS_ENUMS=1) is EXPERIMENTAL: development/test use only; production runs use "
     "Utf8 axes. Untested in this mode: writing results (process_outputs); region decomposition and the CLI "
-    "region export, the staged input loader and csv_reload build their providers without a vocabulary and "
-    "stay Utf8."
+    "region export and the staged input loader build their providers without a vocabulary and stay Utf8."
 )
 
 
@@ -462,13 +461,6 @@ def _run_chain_from_db(
         warn_at_run_start(db_url)
     except Exception:  # noqa: BLE001 - a check of the history never stops a run
         logging.getLogger(__name__).debug("value list history check failed", exc_info=True)
-    # W-0491: list defaults an upgrade before 4.6.3 left empty, until the repair tool's record (own try: a W-0490
-    # error never hides it; TODO(v5.0.0): remove).
-    try:
-        from flextool.update_flextool.list_default_restore import note_at_run_start
-        note_at_run_start(db_url)
-    except Exception:  # noqa: BLE001 - a check of the defaults never stops a run
-        logging.getLogger(__name__).debug("list defaults check failed", exc_info=True)
     _reset_solver_args_echo()
 
     if work_folder is None:
@@ -556,7 +548,7 @@ def _run_chain_from_db(
     from flextool.engine.input._axis_enums import reset_global_axis_enums, set_global_axis_enums
     _axis_enums_token = set_global_axis_enums(cascade_input_provider.axis_enums)
     try:
-        # Start of the ``read_input`` timing row (recorded once the runner exists, below).
+        # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
         _t_read_input_start = time.perf_counter()
         write_workdir_inputs(
             db_url,
@@ -588,15 +580,8 @@ def _run_chain_from_db(
             timeset_warned=_timeset_warned,
             logger=logger,
         )
-        # ``read_input`` timing row: the DB read, the input preparation and the run set-up up to the runner's
-        # construction.  The runner makes the recorder that starts timings.csv afresh, so the row is recorded here.
-        _recorder = runner.state.timing_recorder
-        if _recorder is not None:
-            _recorder.record(
-                "read_input",
-                seconds=time.perf_counter() - _t_read_input_start,
-                t_start=_t_read_input_start,
-            )
+        # The runner makes the recorder that starts timings.csv afresh; ``_drive_cascade`` records the row there.
+        runner.state.read_input_start = _t_read_input_start
         sc = runner.state.solve
         tc = runner.state.timeline
         _memrec.checkpoint("solve_config_loaded", logger,

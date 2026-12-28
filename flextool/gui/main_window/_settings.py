@@ -23,6 +23,7 @@ from flextool.gui.settings_io import (
 from flextool.gui.data_models import DEFAULT_FONT_SIZE_PT, FONT_SIZE_CHOICES_PT
 from flextool.gui.scenario_lists import prune_dangling_scenario_state
 from flextool.gui.dialogs import message_box
+from flextool.gui.text_fields import accept_numbers
 from flextool.gui.main_window._helpers import _SOLVER_DEFAULT, logger
 
 
@@ -146,6 +147,14 @@ class SettingsMixin:
             )
         menu.add_cascade(label="Theme", menu=theme_menu)
 
+        self._open_exec_on_run_var = getattr(self, "_open_exec_on_run_var", None) or tk.BooleanVar()
+        self._open_exec_on_run_var.set(self.global_settings.open_execution_window_on_run)
+        menu.add_checkbutton(
+            label="Open the execution window when a run starts",
+            variable=self._open_exec_on_run_var,
+            command=self._on_open_exec_on_run_toggled,
+        )
+
         menu.add_command(
             label="Reset window layout",
             command=self._on_reset_window_layout,
@@ -161,6 +170,14 @@ class SettingsMixin:
         # what closes it on a click elsewhere or Escape (a release there
         # kept it open until an entry was chosen).
         menu.tk_popup(x, y)
+
+    def _on_open_exec_on_run_toggled(self) -> None:
+        """Save "Open the execution window when a run starts" (off: the progress beside the run button only)."""
+        self.global_settings.open_execution_window_on_run = bool(self._open_exec_on_run_var.get())
+        try:
+            save_global_settings(get_projects_dir(), self.global_settings)
+        except OSError:
+            logger.warning("Could not save the execution window setting", exc_info=True)
 
     def _resolve_code_pt(self, body_pt: int) -> int:
         """Effective monospace/code font size in points.
@@ -201,6 +218,20 @@ class SettingsMixin:
         # pixel font). On X11 setup_fonts rescales the SunValley fonts with
         # the body size too; elsewhere they keep the startup DPI scaling and
         # the slider only grows/shrinks the Tk fonts.
+        self._grow_to_fit()
+
+    def _grow_to_fit(self) -> None:
+        """After a font size change: grow the window to the size its widgets now need, never past the screen
+        (:func:`~flextool.gui.ui_metrics.fit_to_screen`, which also moves it back inside), so no button or name is
+        cut; a smaller font leaves the size the user has.  The minimum size follows the new layout."""
+        from flextool.gui.ui_metrics import fit_to_screen, work_area
+        self.update_idletasks()
+        self._place_project_combo()
+        self.update_idletasks()
+        need_w, need_h = self.winfo_reqwidth(), self.winfo_reqheight()
+        _x, _y, area_w, area_h = work_area(self)
+        self.minsize(min(need_w, area_w), min(need_h, area_h))
+        fit_to_screen(self, max(self.winfo_width(), need_w), max(self.winfo_height(), need_h))
 
     def _on_font_size_custom(self) -> None:
         """Prompt for a custom font size in points."""
@@ -416,24 +447,14 @@ class SettingsMixin:
         ))
         row += 1
 
-        # Input guard for the free-text time-limit field below.  A plain
-        # Entry widget — not a Spinbox: it spans too wide a range
-        # (1 s … 10^9 s) for spin arrows to be useful.
-        def _validate_whole_seconds(proposed: str) -> bool:
-            # Whole seconds only (the field's variable holds an integer): digits, or empty mid-edit.  A sign,
-            # a decimal point or a letter is refused as it is typed.
-            return proposed == "" or proposed.isdigit()
-
-        _vcmd = (dlg.register(_validate_whole_seconds), "%P")
-
         # Time limit
         ttk.Label(body, text="Time limit (s):").grid(
             row=row, column=0, sticky="w", padx=(0, 8), pady=4,
         )
-        tl_entry = ttk.Entry(
-            body, width=14, textvariable=d_stl,
-            validate="key", validatecommand=_vcmd,
-        )
+        # A plain Entry, not a Spinbox: it spans too wide a range (1 s … 10^9 s) for spin arrows to be useful.
+        # Whole seconds only (the field's variable holds an integer).
+        tl_entry = ttk.Entry(body, width=14, textvariable=d_stl)
+        accept_numbers(tl_entry)
         tl_entry.grid(row=row, column=1, sticky="w", pady=4)
         _attach_tip(tl_entry, (
             "Time limit of each solve in whole seconds, on every\n"
@@ -623,18 +644,9 @@ class SettingsMixin:
         # Show, then make modal.  ``grab_set`` after geometry settles
         # avoids a Linux/X11 race where the grab fires before the
         # window is mapped.
-        dlg.update_idletasks()
-        # Centre on the main window.
-        try:
-            px = self.winfo_rootx()
-            py = self.winfo_rooty()
-            pw = self.winfo_width()
-            ph = self.winfo_height()
-            dw = dlg.winfo_reqwidth()
-            dh = dlg.winfo_reqheight()
-            dlg.geometry(f"+{px + (pw - dw) // 2}+{py + (ph - dh) // 2}")
-        except tk.TclError:
-            pass
+        # Centre on the main window, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(dlg, near=self)
         # The grab once the dialog is viewable (a window manager maps it later than update_idletasks returns).
         ModalGrab(dlg, focus=lambda: dlg).start()
 

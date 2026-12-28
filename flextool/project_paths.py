@@ -46,6 +46,8 @@ PLOT_COMPARISONS = "output_plot_comparisons"
 PARQUET_COMPARISON = "output_parquet_comparison"
 RESULTS_DB = "results.sqlite"
 SETTINGS = "settings.yaml"
+#: The file extensions of an input source (a file of ``input_sources/`` with another one is not listed).
+INPUT_SUFFIXES = frozenset({".xlsx", ".ods", ".sqlite"})
 
 #: A test copy of any test build, or a file made from one (``a.v85test_v85.sqlite``): the mark in the file stem.
 _TEST_COPY = re.compile(r"\.v\d+test(?:[._]|$)")

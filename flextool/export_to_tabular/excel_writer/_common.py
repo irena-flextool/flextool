@@ -11,7 +11,7 @@ from collections.abc import Hashable, Iterable, Sequence
 from typing import Any
 
 import numpy as np
-from openpyxl.cell.cell import Cell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
 from openpyxl.worksheet.worksheet import Worksheet
 
 from spinedb_api import Map, Array
@@ -54,9 +54,11 @@ def _index_texts(indexes: Any) -> list[str]:
 
 def value_marker(value: Any) -> str | None:
     """The marker cell of a value that has no cells of its own: :data:`NULL_MARKER` for a null,
-    :data:`EMPTY_MARKER` for an empty Array or Map; None for any other value."""
+    :data:`EMPTY_MARKER` for an empty Array or Map and for an empty text; None for any other value."""
     if value is None:
         return NULL_MARKER
+    if isinstance(value, str) and not value:
+        return EMPTY_MARKER
     if isinstance(value, Map) and len(value.indexes) == 0:
         return EMPTY_MARKER
     if isinstance(value, Array) and len(value.values) == 0:
@@ -65,13 +67,22 @@ def value_marker(value: Any) -> str | None:
 
 
 def _leaf(value: Any) -> Any:
-    """The cell of a Map's leaf *value*: :data:`NULL_MARKER` for a null entry, else :func:`_to_native`."""
-    return NULL_MARKER if value is None else _to_native(value)
+    """The cell of a Map's leaf *value*: the marker of a null or an empty text, else :func:`_to_native`.  A leaf that no
+    cell can hold (a Map or another type, a text with control characters) gets none: :mod:`.workbook_check` then
+    names the value."""
+    if type(value) is float and math.isfinite(value):  # the common case first
+        return value
+    marker = value_marker(value)
+    if marker is not None:
+        return marker
+    if not _is_scalar(value) or isinstance(value, str) and ILLEGAL_CHARACTERS_RE.search(value):
+        return None
+    return _to_native(value)
 
 
 def home_marker(spec: SheetSpec, db_contents: DatabaseContents, key: tuple) -> str | None:
     """The marker of the value at *key* (class, byname, parameter, alternative) when *spec* is its parameter's home
-    sheet (:func:`sheet_config.assign_marker_homes`) and the value is null or an empty collection."""
+    sheet (:func:`sheet_config.assign_marker_homes`) and the value is null or empty."""
     if (key[0], key[2]) not in spec.marker_params or key not in db_contents.parameter_values:
         return None
     return value_marker(db_contents.parameter_values[key])

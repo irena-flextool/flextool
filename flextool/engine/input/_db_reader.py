@@ -9,6 +9,7 @@ from enum import Enum
 import spinedb_api as api
 
 from flextool import run_record
+from flextool._child_python import quoted_for
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 
@@ -49,14 +50,37 @@ def check_version(db: api.DatabaseMapping, logger: logging.Logger) -> None:
     raise FlexToolConfigError(newer_version_message(found))
 
 
+def check_defaults(db: api.DatabaseMapping) -> None:
+    """Refuse (:class:`FlexToolConfigError`) a database whose parameter defaults or ``active_by_default`` flags are not
+    FlexTool's; the message names them.
+
+    Called where a database is read for a model, on the open mapping before the scenario filter: the input derivation
+    (every run, before its other checks) and :class:`SpineDbReader`.  Silent for a database that is not at this
+    FlexTool's data version: :func:`check_version` reports it."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.data_version import DataVersionError, db_data_version
+    from flextool.update_flextool.shipped_defaults import default_differences, differences_message
+    from flextool.update_flextool.frozen import sqlite_path_from
+    from flextool.update_flextool.value_list_history import overwritten_defaults
+
+    try:
+        if db_data_version(db) != FLEXTOOL_DB_VERSION:
+            return
+    except DataVersionError:
+        return
+    found = default_differences(db)
+    if found:
+        path = sqlite_path_from(str(getattr(db, "sa_url", "")))
+        raise FlexToolConfigError(differences_message(
+            found, overwritten_defaults(path, found), path if path is not None and path.is_file() else None))
+
+
 def schema_version_message(db_url: str, exc: Exception) -> str:
     """The run error for an input database whose SpineDB schema revision is not this spinedb_api's."""
     from flextool.update_flextool.frozen import sqlite_path_from
 
     path = sqlite_path_from(str(db_url))
-    location = str(path) if path is not None else str(db_url)
-    if any(ch.isspace() for ch in location):
-        location = f'"{location}"'
+    location = quoted_for(path if path is not None else str(db_url))
     if getattr(exc, "upgrade_available", True):
         return (
             "The SpineDB schema of the input database is older than this FlexTool's spinedb_api, and FlexTool does "
@@ -81,7 +105,7 @@ def _database_location(db: api.DatabaseMapping) -> str:
         return "<database>"
     database = getattr(url, "database", None)
     if getattr(url, "drivername", "").startswith("sqlite") and database:
-        return f'"{database}"' if any(ch.isspace() for ch in database) else database
+        return quoted_for(database)
     return str(url)
 
 

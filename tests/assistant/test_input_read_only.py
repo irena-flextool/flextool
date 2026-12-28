@@ -28,6 +28,8 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 from tests.assistant.conftest import compare_rows, make_project
 
+pytestmark = pytest.mark.usefixtures("nothing_loaded")      # each test checks what a first read does
+
 CALLS = [
     ("get_gui_context", {}),
     ("list_sources", {}),
@@ -99,25 +101,33 @@ def test_every_fetched_item_type_answers_on_the_closed_mapping(assistant_project
         assert _open_files_under(assistant_project) == []
 
 
-def _live_sqlite_connections() -> int:
-    """Connections the garbage collector tracks, garbage not yet collected included."""
-    return sum(isinstance(obj, sqlite3.Connection) for obj in gc.get_objects())
+def _is_open(connection: sqlite3.Connection) -> bool:
+    try:
+        return connection.total_changes >= 0
+    except sqlite3.ProgrammingError:            # "Cannot operate on a closed database."
+        return False
+
+
+def _open_sqlite_connections() -> int:
+    """The open connections among the objects the garbage collector tracks, garbage not yet collected included."""
+    return sum(isinstance(obj, sqlite3.Connection) and _is_open(obj) for obj in gc.get_objects())
 
 
 @pytest.mark.filterwarnings("error::ResourceWarning")
 def test_a_file_it_cannot_read_leaves_no_connection_open(tmp_path: Path, tests_db: Path) -> None:
     """``spinedb_api`` connects before it finds the file is no database and drops that connection without closing
-    it.  Before: the connection stayed open (Windows locks the file) until a garbage collection in some later test
-    finalised it, which Python 3.13+ reports as an unclosed-database ResourceWarning there."""
+    it; ``database_mapping`` closes it.  Before: the connection stayed open (Windows locks the file) until a garbage
+    collection in some later test finalised it, which Python 3.13+ reports as an unclosed-database ResourceWarning
+    there."""
     project = make_project(tmp_path, tests_db)
     path = project / "input_sources" / "tests.sqlite"
     path.write_bytes(b"not a database" * 100)
     gc.collect()
-    before = _live_sqlite_connections()
+    before = _open_sqlite_connections()
     with pytest.raises(ToolError) as info:
         _db.closed_mapping(path)
     assert info.value.key == "not_flextool"
-    assert _live_sqlite_connections() == before
+    assert _open_sqlite_connections() == before
     if _HAS_PROC:
         assert _open_files_under(project) == []
     gc.collect()                                          # a connection left behind would warn here

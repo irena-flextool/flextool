@@ -19,6 +19,10 @@ from flextool.engine.solve._solver_outcome import (
     IPM_RELATIVE_ONLY, RELATIVE_TOLERANCES, interpret_optimal, note_solver_outcome, snapshot_highs_outcome,
 )
 
+from tests.db_utils import new_db
+
+pytestmark = pytest.mark.platform
+
 _TOL = {"primal_feasibility_tolerance": 1e-7, "dual_feasibility_tolerance": 1e-7,
         "primal_residual_tolerance": 1e-7, "dual_residual_tolerance": 1e-7, "optimality_tolerance": 1e-7,
         "kkt_tolerance": 1e-7}
@@ -480,10 +484,8 @@ def test_interleaved_market_stage_notes_follow_highs_log(tmp_path_factory, monke
     import logging
     import sys
 
-    from tests.db_utils import json_to_db
     from tests.engine._unit_db import b64
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
 
     monkeypatch.delenv("FLEXTOOL_SAVE_MEMORY", raising=False)
     fixture = Path(__file__).resolve().parents[1] / "fixtures" / "rolling_separate_dispatch.json"
@@ -496,9 +498,7 @@ def test_interleaved_market_stage_notes_follow_highs_log(tmp_path_factory, monke
     for stage in ("1week_rolling_uc", "1week_rolling_dispatch"):
         data["parameter_values"].append(["solve", stage, "solver_arguments", b64(args, "map"), "1week_rolling"])
     tmp = tmp_path_factory.mktemp("interleaved_w0540")
-    (tmp / "fixture.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp / "fixture.json", tmp / "fixture.sqlite")
-    migrate_database(url)
+    url = new_db(tmp / "fixture.sqlite", data)
     capfd.readouterr()
     # The coded lines into the same captured stream as HiGHS's log, as on the console of a run.
     console = logging.StreamHandler(sys.stdout)

@@ -2,11 +2,13 @@
 
 ``_process_min_time`` keeps a unit's ``min_uptime`` with ``minimum_time_method`` ``min_uptime`` / ``both``, its
 ``min_downtime`` with ``min_downtime`` / ``both``; an unset method is ``none``, which enables neither.  W-0231 names a
-unit whose time its method leaves out (except a deliberate, explicit ``none``).
+unit whose time its method leaves out when the method is not set (a forgotten switch); an explicit method is a
+choice and is not named.
 
-Hand-derived oracles.  T1 / T2 on ``tests.json`` (``coal_plant``: one 500 MW unit, efficiency 0.4, coal 20 €/MWh,
-so 50 €/MWh of fuel; ``west``: penalty_up 900, penalty_down 800 €/MWh; ``startup_method linear``, ``min_load 0.5``,
-no start-up cost), 1 h steps.  A unit online at min load with no demand dumps 250 MW: 250 · 800 + 250 · 50 =
+Hand-derived oracles.  T1 / T2 on ``tests.json`` with a plant and a town for each method (one 500 MW unit, efficiency
+0.4, coal 20 €/MWh, so 50 €/MWh of fuel; the town: penalty_up 900, penalty_down 800 €/MWh; ``startup_method linear``,
+``min_load 0.5``, no start-up cost), 1 h steps.  The methods that are set stand in one model per time, which no other
+time is in; the plants without a method in a model where no method is set.  A unit online at min load with no demand dumps 250 MW: 250 · 800 + 250 · 50 =
 212 500 per step.  The first step of a solve is a free start (no start-up, so no minimum up time from it).
 
 * T1, demand 500 / 0 / 500 MW, ``min_downtime 2``.  t1 and t3 need the whole unit (unmet demand 900 > 50).
@@ -27,27 +29,21 @@ realized step.  The realization stage of the single stages keeps the reference f
 """
 from __future__ import annotations
 
-import base64
 import json
 import shutil
 from pathlib import Path
 
 import polars as pl
 import pytest
-from spinedb_api import DatabaseMapping, to_database
+from spinedb_api import to_database
 
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, make_db, time_map, uc, utf8
+from tests.db_utils import named_apart, new_db
+from tests.engine._unit_db import COAL, PLANT_CHAIN, b64, make_db, time_map, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[3]
 T0_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_t0_commit.json"
-UNSET = None
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _steps_of(hours: int) -> list:
@@ -55,79 +51,75 @@ def _steps_of(hours: int) -> list:
              b64({"index_type": "str", "index_name": "time", "data": [["t0001", float(hours)]]}, "map")]]
 
 
-def _solve_plant(tmp_path_factory, alt: str, demand: list[float], times: dict[str, float], method):
-    """Solve ``coal_plant`` (linear, min_load 0.5) with *times* and *method* (None: not set) over ``len(demand)``
-    steps; return ``(v_online_linear of coal_plant by step, captured coded warnings)``."""
+#: The demand of T1 and T2, MW per step, and the time that the cases have.
+DEMAND = {"min_downtime": [500.0, 0.0, 500.0], "min_uptime": [0.0, 500.0, 0.0, 0.0]}
+TIMES = {"min_downtime": 2.0, "min_uptime": 3.0}
+
+
+def _plants(cases: dict[str, tuple[str, dict]]) -> tuple[list, list]:
+    """A plant ``p_<case>`` and its ``town_<case>`` per case: ``(the time whose demand it serves, its own values)``."""
+    entities, values = [], []
+    for case, (time, own) in cases.items():
+        ents = [["unit", "p", None], ["node", "town", None], ["unit__inputNode", ["p", COAL], None], ["unit__outputNode", ["p", "town"], None]]
+        demand = time_map({f"t{i + 1:04d}": -x for i, x in enumerate(DEMAND[time])}, 0.0)
+        vals = [["node", "town", "node_type", b64("balance", "str")], ["node", "town", "inflow", demand],
+                ["node", "town", "penalty_up", b64(900.0, "float")], ["node", "town", "penalty_down", b64(800.0, "float")],
+                ["unit", "p", "efficiency", b64(0.4, "float")], ["unit", "p", "existing", b64(500.0, "float")],
+                ["unit", "p", "min_load", b64(0.5, "float")], ["unit", "p", "startup_method", b64("linear", "str")],
+                *(["unit", "p", k, b64(v, "str" if isinstance(v, str) else "float")] for k, v in own.items())]
+        ents, vals = named_apart(f"_{case}", ents, vals)
+        entities, values = entities + ents, values + vals
+    return entities, values
+
+
+def _solve_plants(tmp_path_factory, alt: str, cases: dict, hours: int):
+    """``({case: units online by step}, captured coded warnings)`` of the plants of *cases* over *hours* steps."""
     from flextool.engine import run_chain_from_db
 
-    values = uc(PLANT, 0.5, "linear") + _steps_of(len(demand)) + [
-        ["node", "west", "inflow", time_map({f"t{i + 1:04d}": -x for i, x in enumerate(demand)}, 0.0)]]
-    values += [["unit", PLANT, k, b64(v, "float")] for k, v in times.items()]
-    if method is not None:
-        values.append(["unit", PLANT, "minimum_time_method", b64(method, "str")])
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN)
+    entities, values = _plants(cases)
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values + _steps_of(hours), entities=entities, base_chain=PLANT_CHAIN)
     with capture_coded() as got:
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
     (step,) = steps.values()
     assert step.solution.optimal
-    online = utf8(step.solution.value("v_online_linear")).filter(pl.col("p") == PLANT).sort("t")
-    return [round(x, 6) + 0.0 for x in online["value"].to_list()], got
+    online = utf8(step.solution.value("v_online_linear")).sort("t")
+    return {case: [round(x, 6) + 0.0 for x in online.filter(pl.col("p") == f"p_{case}")["value"]] for case in cases}, got
 
 
-# ─── T1 / T4: down-time gate and W-0231 ─────────────────────────────────────
+# ─── T1 / T2: down-time and up-time gates; T4: W-0231 ───────────────────────
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("method, expected", [
-    ("both", [1.0, 1.0, 1.0]), ("min_downtime", [1.0, 1.0, 1.0]),
-    ("none", [1.0, 0.0, 1.0]), ("min_uptime", [1.0, 0.0, 1.0]), (UNSET, [1.0, 0.0, 1.0])])
-def test_t1_down_time_applies_only_when_enabled(tmp_path_factory, method, expected) -> None:
-    online, got = _solve_plant(tmp_path_factory, f"t1_{method}", [500.0, 0.0, 500.0], {"min_downtime": 2.0}, method)
+@pytest.mark.parametrize("time, expected", [
+    ("min_downtime", {"both": [1.0, 1.0, 1.0], "min_downtime": [1.0, 1.0, 1.0], "min_uptime": [1.0, 0.0, 1.0], "none": [1.0, 0.0, 1.0]}),
+    ("min_uptime", {"both": [1.0, 1.0, 0.0, 0.0], "min_uptime": [1.0, 1.0, 0.0, 0.0], "min_downtime": [0.0, 1.0, 0.0, 0.0],
+                    "none": [0.0, 1.0, 0.0, 0.0]})], ids=["T1", "T2"])
+def test_a_time_applies_only_when_enabled(tmp_path_factory, time, expected) -> None:
+    """T1 / T2, and T4 inside them: any explicit method (none, the other time's, an enabling one) gives no W-0231."""
+    online, got = _solve_plants(tmp_path_factory, f"gate_{time}", {
+        method: (time, {time: TIMES[time], "minimum_time_method": method}) for method in expected}, len(DEMAND[time]))
     assert online == expected
-    # T4 inside T1: the method leaves the time out → one W-0231 naming min_downtime; an explicit none or an
-    # enabling method → none.
-    if method in ("min_uptime", UNSET):
-        assert got.names("W-0231") == [PLANT]
-        shown = "min_uptime" if method else "none (not set)"
-        assert got.detail("W-0231", PLANT) == (
-            f"min_downtime 2 h, minimum_time_method {shown}; no minimum down time constraint")
-    else:
-        assert got.names("W-0231") == []
+    assert got.names("W-0231") == []
 
 
 @pytest.mark.solver
-def test_startup_default_without_a_time_builds(tmp_path_factory) -> None:
-    """``coal_plant`` with ``min_load 0.5``, no ``startup_method`` of its own and the definition default ``linear``,
-    no min up / down time; demand 500 / 0 / 500 MW.  The input derivation reads the default as the engine does, so the
-    unit gets online variables and the model builds (reading explicit values only, the input derivation gave the
-    unit no online method while the engine built online rows, and the build stopped).  Oracle as T1 disabled: t1 and
-    t3 need the whole unit; at t2 a share x online dumps 250 · x MW (212 500 · x), off is free: (1, 0, 1)."""
-    from flextool.engine import run_chain_from_db
-
-    values = [["unit", PLANT, "min_load", b64(0.5, "float")]] + _steps_of(3) + [
-        ["node", "west", "inflow", time_map({"t0001": -500.0, "t0002": 0.0, "t0003": -500.0}, 0.0)]]
-    url, scen = make_db(tmp_path_factory, alt="startup_dflt", values=values, base_chain=PLANT_CHAIN)
-    with open_database_mapping(url) as db:
-        _set_default(db, "startup_method", "linear")
-        db.commit_session("startup_method default")
-    steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("startup_dflt_w"), keep_solutions=True)
-    (step,) = steps.values()
-    assert step.solution.optimal
-    online = utf8(step.solution.value("v_online_linear")).filter(pl.col("p") == PLANT).sort("t")
-    assert [round(x, 6) + 0.0 for x in online["value"].to_list()] == [1.0, 0.0, 1.0]
-
-
-# ─── T2: up-time gate ───────────────────────────────────────────────────────
+def test_an_unset_method_enables_no_time_and_is_named(tmp_path_factory) -> None:
+    """No method is set in the model: T1 (then no demand at t4) and T2 disabled, and one W-0231 that names each plant with
+    the time that is left out."""
+    online, got = _solve_plants(tmp_path_factory, "unset", {"down": ("min_downtime", {"min_downtime": 2.0}), "up": ("min_uptime", {"min_uptime": 3.0})}, 4)
+    assert online == {"down": [1.0, 0.0, 1.0, 0.0], "up": [0.0, 1.0, 0.0, 0.0]}
+    assert sorted(got.names("W-0231")) == ["p_down", "p_up"]
+    assert got.detail("W-0231", "p_down") == "min_downtime 2 h, minimum_time_method none (not set); no minimum down time constraint"
+    assert got.detail("W-0231", "p_up") == "min_uptime 3 h, minimum_time_method none (not set); no minimum up time constraint"
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("method, expected", [
-    ("both", [1.0, 1.0, 0.0, 0.0]), ("min_uptime", [1.0, 1.0, 0.0, 0.0]),
-    ("none", [0.0, 1.0, 0.0, 0.0]), ("min_downtime", [0.0, 1.0, 0.0, 0.0]), (UNSET, [0.0, 1.0, 0.0, 0.0])])
-def test_t2_up_time_applies_only_when_enabled(tmp_path_factory, method, expected) -> None:
-    online, _got = _solve_plant(tmp_path_factory, f"t2_{method}", [0.0, 500.0, 0.0, 0.0], {"min_uptime": 3.0},
-                                method)
-    assert online == expected
+def test_startup_method_without_a_time_builds(tmp_path_factory) -> None:
+    """A plant with ``min_load 0.5``, ``startup_method`` *linear* and no min up / down time in the model; demand
+    500 / 0 / 500 MW: the unit has online variables.  Oracle as T1 disabled: t1 and t3 need the whole unit; at t2 a share
+    x online dumps 250 · x MW (212 500 · x), off is free: (1, 0, 1)."""
+    online, _got = _solve_plants(tmp_path_factory, "startup_only", {"plain": ("min_downtime", {})}, 3)
+    assert online == {"plain": [1.0, 0.0, 1.0]}
 
 
 # ─── T4: W-0231 on the input derivation ─────────────────────────────────────
@@ -147,15 +139,7 @@ class _Provider:
         self.frames[key] = frame
 
 
-def _set_default(db: DatabaseMapping, parameter: str, value) -> None:
-    """Set the definition default of ``unit.<parameter>``."""
-    pdef = db.get_item("parameter_definition", entity_class_name="unit", name=parameter)
-    raw, typ = to_database(value)
-    db.update_item("parameter_definition", id=pdef["id"], default_value=raw, default_type=typ)
-
-
-def _w0231(schema_db_url: str, tmp_path: Path, units: dict[str, dict], *, method_default=None,
-           startup_default=None, corrupt: bool = False, markers: dict | None = None) -> dict[str, str]:
+def _w0231(schema_db_url: str, tmp_path: Path, units: dict[str, dict], *, corrupt: bool = False, markers: dict | None = None) -> dict[str, str]:
     """``{unit: W-0231 detail}`` of ``derive_process_method`` on a current-schema database with *units*
     ``{unit: {param: value}}`` in ``base``."""
     import logging
@@ -176,10 +160,6 @@ def _w0231(schema_db_url: str, tmp_path: Path, units: dict[str, dict], *, method
                 raw, typ = to_database(value)
                 db.add_parameter_value(entity_class_name="unit", entity_byname=(unit,),
                                        parameter_definition_name=param, alternative_name="base", value=raw, type=typ)
-        if method_default is not None:
-            _set_default(db, "minimum_time_method", method_default)
-        if startup_default is not None:
-            _set_default(db, "startup_method", startup_default)
         db.commit_session("w0231")
     if corrupt:  # item D: the first member overwritten with none, [none, min_downtime, both]
         con = sqlite3.connect(path)
@@ -204,8 +184,8 @@ LINEAR_DOWN = {"startup_method": "linear", "min_downtime": 2.0}
 
 
 def test_t4_w0231_cases(schema_db_url: str, tmp_path: Path) -> None:
-    """One database: the user's min_uptime method (names min_downtime), an explicit none (silent), unset (named),
-    an enabling both (silent), a unit without online variables (no effect)."""
+    """One database: the user's min_uptime method (an explicit choice: silent), an explicit none (silent), unset
+    (named), an enabling both (silent), a unit without online variables (no effect)."""
     got = _w0231(schema_db_url, tmp_path, {
         "own": LINEAR_DOWN | {"minimum_time_method": "min_uptime"},
         "off": LINEAR_DOWN | {"minimum_time_method": "none"},
@@ -213,29 +193,9 @@ def test_t4_w0231_cases(schema_db_url: str, tmp_path: Path) -> None:
         "on": LINEAR_DOWN | {"minimum_time_method": "both"},
         "flow_only": {"min_downtime": 2.0}})
     assert got == {
-        "own": "min_downtime 2 h, minimum_time_method min_uptime; no minimum down time constraint",
         "unset": "min_downtime 2 h, minimum_time_method none (not set); no minimum down time constraint",
         "flow_only": ("min_downtime 2 h, minimum_time_method none (not set); the unit has no online variables, so "
                       "the time has no effect")}
-
-
-def test_t4_a_none_default_is_no_default(schema_db_url: str, tmp_path: Path) -> None:
-    """A ``none`` definition default is not a deliberate switch-off: the unit is named."""
-    got = _w0231(schema_db_url, tmp_path, {"u": LINEAR_DOWN}, method_default="none")
-    assert list(got) == ["u"]
-
-
-def test_t4_a_user_method_default_is_labelled(schema_db_url: str, tmp_path: Path) -> None:
-    """A ``min_uptime`` definition default leaves a min downtime out; the detail says the method is the default."""
-    got = _w0231(schema_db_url, tmp_path, {"u": LINEAR_DOWN}, method_default="min_uptime")
-    assert got == {"u": "min_downtime 2 h, minimum_time_method min_uptime (default); no minimum down time constraint"}
-
-
-def test_t4_online_through_a_startup_default(schema_db_url: str, tmp_path: Path) -> None:
-    """A ``startup_method`` definition default ``linear`` gives the unit online variables (the engine broadcasts it),
-    so W-0231 names the lost constraint, not "no online variables"."""
-    got = _w0231(schema_db_url, tmp_path, {"u": {"min_downtime": 2.0}}, startup_default="linear")
-    assert got == {"u": "min_downtime 2 h, minimum_time_method none (not set); no minimum down time constraint"}
 
 
 def test_t4_a_corrupted_list_names_the_fingerprint(schema_db_url: str, tmp_path: Path) -> None:
@@ -268,10 +228,6 @@ STAGES = ("stoch_rd_uc", "stoch_rd_dispatch")
 STEPS = ("t0001", "t0002", "t0003")
 
 
-def _enc(value, kind: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
-
 def _leaf(data) -> dict:
     return {"type": "map", "index_type": "str", "data": data}
 
@@ -292,24 +248,24 @@ def _two_stage(rolling: bool):
             if names & wind or (r[1] == "peaker" and r[2] in drop):
                 continue
             if r[1] == "elec" and r[2] == "inflow":
-                r[3] = _enc({"index_type": "str", "data": [["t0001", -100.0], ["t0002", 0.0], ["t0003", -100.0]]},
+                r[3] = b64({"index_type": "str", "data": [["t0001", -100.0], ["t0002", 0.0], ["t0003", -100.0]]},
                             "map")
             if r[0] == "solve" and r[2] == "stochastic_branches" and rolling:
                 starts = list(STEPS)
-                r[3] = _enc({"index_type": "str", "data": [["p2035", _leaf([
+                r[3] = b64({"index_type": "str", "data": [["p2035", _leaf([
                     [b, _leaf([[t, _leaf([[flag, w]])] for t in starts])]
                     for b, flag, w in (("rlz", "yes", 0.0), ("high", "no", 0.5), ("low", "no", 0.5))])]]}, "map")
             keep.append(r)
-        keep += [["unit", "peaker", "existing", _enc(1.0, "float"), "base"],
-                 ["unit", "peaker", "virtual_unitsize", _enc(100.0, "float"), "base"],
-                 ["unit", "peaker", "startup_method", _enc("integer", "str"), "base"],
-                 ["unit", "peaker", "min_downtime", _enc(2.0, "float"), "base"],
-                 ["unit", "peaker", "minimum_time_method", _enc("none", "str"), "top"]]
+        keep += [["unit", "peaker", "existing", b64(1.0, "float"), "base"],
+                 ["unit", "peaker", "virtual_unitsize", b64(100.0, "float"), "base"],
+                 ["unit", "peaker", "startup_method", b64("integer", "str"), "base"],
+                 ["unit", "peaker", "min_downtime", b64(2.0, "float"), "base"],
+                 ["unit", "peaker", "minimum_time_method", b64("none", "str"), "top"]]
         if rolling:
             for stage in STAGES:
-                keep += [["solve", stage, "solve_mode", _enc("rolling_window", "str"), "top"],
-                         ["solve", stage, "rolling_solve_horizon", _enc(2.0, "float"), "top"],
-                         ["solve", stage, "rolling_solve_jump", _enc(1.0, "float"), "top"]]
+                keep += [["solve", stage, "solve_mode", b64("rolling_window", "str"), "top"],
+                         ["solve", stage, "rolling_solve_horizon", b64(2.0, "float"), "top"],
+                         ["solve", stage, "rolling_solve_jump", b64(1.0, "float"), "top"]]
         data["parameter_values"] = keep
         data["entity_alternatives"] = [e for e in data.get("entity_alternatives", [])
                                        if not (set(e[1]) & wind)]
@@ -321,15 +277,10 @@ def _two_stage(rolling: bool):
 
 def _run_two_stage(tmp_path: Path, rolling: bool) -> dict:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
     _two_stage(rolling)(data)
-    fixture = tmp_path / "t3.json"
-    fixture.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(fixture, tmp_path / "t3.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "t3.sqlite", data)
     work = tmp_path / "work"
     work.mkdir()
     return run_chain_from_db(url, "stoch_t0_commit", work_folder=work, warm=False, keep_solutions=True)

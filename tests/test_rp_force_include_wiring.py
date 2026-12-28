@@ -28,9 +28,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import spinedb_api as api
-from spinedb_api import Map, import_data
+from spinedb_api import Map
 
-from flextool._resources import package_data_path
 from flextool.representative_periods import force_include
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering
 from flextool.representative_periods.preprocess import (
@@ -38,8 +37,9 @@ from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
 from flextool.representative_periods.weights import compute_weight_matrix
-from flextool.update_flextool import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import new_db
 
 PERIOD_LENGTH = 24
 N_PERIODS = 6
@@ -86,10 +86,6 @@ def _synthetic_series() -> tuple[
 
 def _build_controlled_db(db_path: str) -> str:
     """Initialise a schema-complete DB and import the controlled scenario."""
-    initialize_database(
-        str(package_data_path("schemas/spinedb_schema.json")), db_path
-    )
-    url = f"sqlite:///{db_path}"
 
     keys = _timestep_keys()
     wind = _wind_availability()
@@ -97,29 +93,20 @@ def _build_controlled_db(db_path: str) -> str:
     wind_map = Map(keys, wind)
     period_timeset_map = Map(["y2050"], ["placeholder_ts"])
 
-    with open_database_mapping(url) as db:
-        count, errors = import_data(
-            db,
-            alternatives=[(ALT, "controlled wiring fixture")],
-            scenarios=[(SCENARIO, True, "wiring scenario")],
-            scenario_alternatives=[(SCENARIO, ALT)],
-            entities=[
-                ("timeline", "tl", None),
-                ("profile", "wind", None),
-                ("node", "demand", None),
-                ("solve", "s1", None),
-            ],
-            parameter_values=[
-                ("timeline", "tl", "timestep_duration", timeline_map, ALT),
-                ("profile", "wind", "profile", wind_map, ALT),
-                ("node", "demand", "inflow", -1000.0, ALT),
-                ("solve", "s1", "period_timeset", period_timeset_map, ALT),
-            ],
-        )
-        if errors:
-            raise RuntimeError(f"fixture import errors: {errors[:5]}")
-        db.commit_session("controlled wiring fixture")
-    return url
+    return new_db(db_path, alternatives=[(ALT, "controlled wiring fixture")],
+                  scenarios=[(SCENARIO, True, "wiring scenario")], scenario_alternatives=[(SCENARIO, ALT)],
+                  entities=[
+                      ("timeline", "tl", None),
+                      ("profile", "wind", None),
+                      ("node", "demand", None),
+                      ("solve", "s1", None),
+                  ],
+                  parameter_values=[
+                      ("timeline", "tl", "timestep_duration", timeline_map, ALT),
+                      ("profile", "wind", "profile", wind_map, ALT),
+                      ("node", "demand", "inflow", -1000.0, ALT),
+                      ("solve", "s1", "period_timeset", period_timeset_map, ALT),
+                  ])
 
 
 def _read_timeset_map(

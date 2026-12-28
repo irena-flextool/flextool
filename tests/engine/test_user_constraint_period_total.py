@@ -28,7 +28,7 @@ Hand values (design b7 "Oracle", derived independently of the code):
 
 Also: a period_total constraint with a ``constraint_state_coeff`` is a configuration error; every roll of a rolling
 solve writes the row for the part of the period reached by the end of its horizon, less what the earlier rolls
-realized (the co2_max_period pattern, specs/release_4.8.0/realized_store/r5 acceptance 5).
+realized (the co2_max_annual pattern, specs/release_4.8.0/realized_store/r5 acceptance 5).
 """
 from __future__ import annotations
 
@@ -36,11 +36,11 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.db_utils import storage_rows
+from tests.db_utils import b64_map, storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import RunCache, b64, b64_auto, build, make_db, utf8
+from tests.engine._unit_db import RunCache, b64, build, make_db, utf8
 
-pytestmark = pytest.mark.solver
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
 SOLVE = "y2020_2day_dispatch"
 LE = "process_constraint_less_than"
@@ -50,29 +50,6 @@ TOL = 1e-6
 W = 8760.0 / 4.0
 
 _RUNS = RunCache()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
-def _map(data: dict, index_name: str = "constraint") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _entities(*, csp: bool = True) -> list:
@@ -100,19 +77,19 @@ def _values(*, method: str = "period_total", csp: bool = True, gas_existing: flo
                  ("unit__outputNode", ("csp", "elec"), "constraint_flow_coeff"): -0.15}
     durations = durations or {"index_type": "str", "data": [["t0001", 4.0]]}
     vals = [["timeset", "2day", "timeset_duration", b64(durations, "map")],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-100.0)],
-            ["node", "gas_n", "node_type", _s("commodity")], ["node", "oil_n", "node_type", _s("commodity")],
-            ["commodity", "gasc", "price", _f(50.0)], ["commodity", "oilc", "price", _f(100.0)],
-            ["unit", "gas", "existing", _f(gas_existing)], ["unit", "oil", "existing", _f(100.0)],
-            ["constraint", "c", "sense", _s(sense)], ["constraint", "c", "constant", _f(constant)],
-            ["constraint", "c", "constraint_period_method", _s(method)]]
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-100.0)],
+            ["node", "gas_n", "node_type", b64("commodity")], ["node", "oil_n", "node_type", b64("commodity")],
+            ["commodity", "gasc", "price", b64(50.0)], ["commodity", "oilc", "price", b64(100.0)],
+            ["unit", "gas", "existing", b64(gas_existing)], ["unit", "oil", "existing", b64(100.0)],
+            ["constraint", "c", "sense", b64(sense)], ["constraint", "c", "constant", b64(constant)],
+            ["constraint", "c", "constraint_period_method", b64(method)]]
     if csp:
-        vals += [["unit", "csp", "existing", _f(100.0)],
+        vals += [["unit", "csp", "existing", b64(100.0)],
                  ["profile", "csp_prof", "profile",
-                  _map({"t0001": 1.0, "t0002": 1.0, "t0003": 0.5, "t0004": 0.0}, "time")],
-                 ["unit__node__profile", ["csp", "elec", "csp_prof"], "profile_method", _s("upper_limit")]]
+                  b64_map({"t0001": 1.0, "t0002": 1.0, "t0003": 0.5, "t0004": 0.0}, "time")],
+                 ["unit__node__profile", ["csp", "elec", "csp_prof"], "profile_method", b64("upper_limit")]]
     for (cls, ent, param), value in terms.items():
-        vals.append([cls, list(ent) if len(ent) > 1 else ent[0], param, _map({"c": value})])
+        vals.append([cls, list(ent) if len(ent) > 1 else ent[0], param, b64_map({"c": value}, "constraint")])
     return vals + list(extra or [])
 
 
@@ -246,10 +223,10 @@ def _invest(existing: float) -> list:
     csp.  An invest_method offers investment also without invest_cost (#218), so the control case
     (test_investment_without_the_row) has its investment variable too."""
     return _values(gas_existing=existing, terms={GAS_FLOW: 1.0, GAS_CAP: -0.3}, extra=[
-        ["unit", "gas", "invest_method", _s("invest_no_limit")],
-        ["unit", "gas", "fixed_cost", _f(60.0)],
-        ["unit", "gas", "lifetime_technical", _f(30.0)],
-        ["unit", "gas", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
+        ["unit", "gas", "invest_method", b64("invest_no_limit")],
+        ["unit", "gas", "fixed_cost", b64(60.0)],
+        ["unit", "gas", "lifetime_technical", b64(30.0)],
+        ["unit", "gas", "lifetime_method", b64("reinvest_automatic")],  # the default before data version 86
         ["solve", SOLVE, "invest_periods",
          b64({"value_type": "str", "data": ["p2020"], "index_name": "period"}, "array")]])
 
@@ -285,8 +262,8 @@ def test_online_unit_hours(tmp_path_factory, startup: str) -> None:
     online count w = 2190 h, so Σ_t online ≥ 3.  Without the row gas is online only in steps 3 and 4 (residual 50
     and 100); the third unit-step falls in steps 1–2, where gas must run ≥ 50 MW per unit online and csp is
     curtailed for it: gas 50 + 50 + 100 = 200 MWh, oil 0.  (Raw unit-steps, w ignored, would be infeasible.)"""
-    extra = [["unit", "gas", "startup_method", _s(startup)], ["unit", "gas", "min_load", _f(0.5)],
-             ["solve", SOLVE, "solver_mip_gap", _f(0.0)]]
+    extra = [["unit", "gas", "startup_method", b64(startup)], ["unit", "gas", "min_load", b64(0.5)],
+             ["solve", SOLVE, "solver_mip_gap", b64(0.0)]]
     step = _step(tmp_path_factory, f"pt_online_{startup}",
                  _values(terms={GAS_ONLINE: 1.0}, constant=3 * W, sense="greater_than", extra=extra))
     var = "v_online_integer" if startup == "integer" else "v_online_linear"
@@ -314,10 +291,10 @@ def test_share_with_a_coarse_member(tmp_path_factory) -> None:
                           ["unit", "boiler", None], ["unit", "oboil", None],
                           ["unit__inputNode", ["boiler", "gas_n"], None], ["unit__outputNode", ["boiler", "h"], None],
                           ["unit__inputNode", ["oboil", "oil_n"], None], ["unit__outputNode", ["oboil", "h"], None]]
-    extra = [["group", "hgrp", "new_stepduration", _f(2.0)],
-             ["node", "h", "node_type", _s("balance")], ["node", "h", "inflow", _f(-10.0)],
-             ["unit", "boiler", "existing", _f(100.0)], ["unit", "oboil", "existing", _f(100.0)],
-             ["unit", "boiler", "efficiency", _f(1.0)], ["unit", "oboil", "efficiency", _f(1.0)]]
+    extra = [["group", "hgrp", "new_stepduration", b64(2.0)],
+             ["node", "h", "node_type", b64("balance")], ["node", "h", "inflow", b64(-10.0)],
+             ["unit", "boiler", "existing", b64(100.0)], ["unit", "oboil", "existing", b64(100.0)],
+             ["unit", "boiler", "efficiency", b64(1.0)], ["unit", "oboil", "efficiency", b64(1.0)]]
     terms = {("unit__outputNode", ("boiler", "h"), "constraint_flow_coeff"): 1.0,
              ("unit__outputNode", ("csp", "elec"), "constraint_flow_coeff"): -0.15}
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="pt_coarse", values=_values(terms=terms, extra=extra),
@@ -351,7 +328,7 @@ def test_state_coefficient_is_an_error(tmp_path_factory) -> None:
 
     # A state coefficient needs a storage: elec's (1000 MWh, nothing else) carries it.
     s_ents, s_vals = storage_rows("elec", unit_size_energy=1000.0, number_of_existing_storages=1.0,
-                                  constraint_state_coeff=_map({"c": 1.0}), pack=b64_auto, described=True)
+                                  constraint_state_coeff=b64_map({"c": 1.0}, "constraint"), pack=b64, described=True)
     values = _values(extra=s_vals)
     url, scen = make_db(tmp_path_factory, alt="pt_state", values=values, base_chain=["init"],
                         entities=_entities() + s_ents)
@@ -371,9 +348,9 @@ def _rolling(jump: float, horizon: float, *, periods: list | None = None) -> lis
     """The rolling solve ``b7_roll`` over the four steps of each period in ``periods`` (default p2020)."""
     periods = periods or ["p2020"]
     timesets = b64({"index_type": "str", "index_name": "period", "data": [[p, "2day"] for p in periods]}, "map")
-    return [["solve", ROLL, "solve_mode", _s("rolling_window")],
-            ["solve", ROLL, "rolling_solve_jump", _f(jump)],
-            ["solve", ROLL, "rolling_solve_horizon", _f(horizon)],
+    return [["solve", ROLL, "solve_mode", b64("rolling_window")],
+            ["solve", ROLL, "rolling_solve_jump", b64(jump)],
+            ["solve", ROLL, "rolling_solve_horizon", b64(horizon)],
             ["solve", ROLL, "period_timeset", timesets],
             ["solve", ROLL, "realized_periods", b64({"value_type": "str", "data": periods, "index_name": "period"},
                                                     "array")],
@@ -407,10 +384,10 @@ def _pro_rata_values() -> list:
     rolls of 1 h with a 2 h horizon over the four 1-h steps of p2020."""
     return _values(csp=False, terms={("unit__outputNode", ("gas", "elec"), "constraint_flow_coeff"): 1.0},
                    constant=87_600.0, extra=[
-                       ["constraint", "c2", "sense", _s("greater_than")],
-                       ["constraint", "c2", "constant", _f(788_400.0)],
-                       ["constraint", "c2", "constraint_period_method", _s("period_total")],
-                       ["unit__outputNode", ["oil", "elec"], "constraint_flow_coeff", _map({"c2": 1.0})],
+                       ["constraint", "c2", "sense", b64("greater_than")],
+                       ["constraint", "c2", "constant", b64(788_400.0)],
+                       ["constraint", "c2", "constraint_period_method", b64("period_total")],
+                       ["unit__outputNode", ["oil", "elec"], "constraint_flow_coeff", b64_map({"c2": 1.0}, "constraint")],
                        *_rolling(1.0, 2.0)])
 
 
@@ -483,9 +460,9 @@ def _stochastic() -> list:
     return values + [["profile", "csp_prof", "profile", b64(prof, "map")],
                      ["solve", SOLVE, "stochastic_branches", b64(branches, "map")],
                      # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
-                     ["solve", SOLVE, "dispatch_realization_method", _s("within_solve")],
-                     ["group", "b7_stoch", "include_stochastics", _s("yes")],
-                     ["constraint", "c", "constant", _map({"p2020": 21900.0}, "period")]]
+                     ["solve", SOLVE, "dispatch_realization_method", b64("within_solve")],
+                     ["group", "b7_stoch", "include_stochastics", b64("yes")],
+                     ["constraint", "c", "constant", b64_map({"p2020": 21900.0}, "period")]]
 
 
 def test_stochastic_branch_periods(tmp_path_factory) -> None:

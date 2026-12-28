@@ -16,6 +16,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
+
 SCENARIO = "deterministic_partial_realized"
 SOLVE = "stoch_2p_mid"
 # Hand values: p2035 residual 120 - 60 (wind) = 60 MW, p2040 residual 120 MW.  Invest 60 at p2035 and 60 more at
@@ -53,16 +55,11 @@ def test_invest_period_outside_realized_periods_has_its_rows(tmp_path, monkeypat
     from flextool.engine import run_chain_from_db
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
-    from flextool.update_flextool.db_migration import migrate_database
-    from db_utils import json_to_db
 
     repo = Path(__file__).resolve().parents[2]
-    db_url = json_to_db(repo / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json",
-                        tmp_path / "db.sqlite")
-    migrate_database(db_url)
+    db_url = new_db(tmp_path / "db.sqlite", repo / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json")
     _add_partial_scenario(db_url)
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     wf = tmp_path / "w"
     steps = run_chain_from_db(db_url, SCENARIO, work_folder=wf, csv_dump=True, keep_solutions=True)

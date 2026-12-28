@@ -7,10 +7,12 @@ an update that adds a new template — gets everything in place without the
 user having to run "Update FlexTool…" first.
 
 The function operates relative to the current working directory, so these
-tests chdir into a throwaway workspace.
+tests chdir into a throwaway workspace.  Building one from nothing takes
+seconds: a test about a later call starts from a copy of one build (``seeded``).
 """
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -31,37 +33,53 @@ def workspace(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_seeds_full_scope_from_scratch(workspace):
-    ensure_runtime_files()
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """A workspace that ``ensure_runtime_files`` made from nothing.  Read-only: :func:`seeded` is a copy."""
+    folder = tmp_path_factory.mktemp("built_workspace")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(folder)
+        ensure_runtime_files()
+    return folder
+
+
+@pytest.fixture
+def seeded(built, tmp_path, monkeypatch):
+    """A copy of :func:`built`, file times included, as the current folder."""
+    folder = tmp_path / "workspace"
+    shutil.copytree(built, folder)
+    monkeypatch.chdir(folder)
+    return folder
+
+
+def test_seeds_full_scope_from_scratch(built):
     # Live solver options — HiGHS + the four commercial solvers.
     for s in SOLVERS:
-        assert (workspace / "solver_config" / f"{s}.opt").is_file(), s
+        assert (built / "solver_config" / f"{s}.opt").is_file(), s
     # Project-folder guide + the root user DBs + results DB.
-    assert (workspace / "templates" / "project_folder.txt").is_file()
+    assert (built / "templates" / "project_folder.txt").is_file()
     for db in (
         "input_data.sqlite", "output_settings.sqlite", "output_info.sqlite",
         "comparison_settings.sqlite", "results.sqlite",
     ):
-        assert (workspace / db).is_file(), db
+        assert (built / db).is_file(), db
 
 
-def test_opt_matches_bundled_template(workspace):
+def test_opt_matches_bundled_template(built):
     from flextool._resources import package_data_path
 
-    ensure_runtime_files()
     for s in SOLVERS:
-        seeded = (workspace / "solver_config" / f"{s}.opt").read_text()
+        seeded = (built / "solver_config" / f"{s}.opt").read_text()
         template = package_data_path(
             f"solver_config/{s}.opt.template"
         ).read_text()
         assert seeded == template, s
 
 
-def test_idempotent_preserves_user_edits(workspace):
-    ensure_runtime_files()
-    gurobi = workspace / "solver_config" / "gurobi.opt"
+def test_idempotent_preserves_user_edits(seeded):
+    gurobi = seeded / "solver_config" / "gurobi.opt"
     gurobi.write_text(gurobi.read_text() + "MyEdit 9\n")
-    folder_txt = workspace / "templates" / "project_folder.txt"
+    folder_txt = seeded / "templates" / "project_folder.txt"
     mtime_before = folder_txt.stat().st_mtime
 
     ensure_runtime_files()  # second run must not overwrite anything
@@ -70,27 +88,26 @@ def test_idempotent_preserves_user_edits(workspace):
     assert folder_txt.stat().st_mtime == mtime_before
 
 
-def test_missing_opt_is_reseeded_but_others_left_alone(workspace):
+def test_missing_opt_is_reseeded_but_others_left_alone(seeded):
     # Models the "update added / user deleted one file" case: only the
     # absent file is recreated; an edited sibling is untouched.
-    ensure_runtime_files()
-    (workspace / "solver_config" / "copt.opt").unlink()
-    highs = workspace / "solver_config" / "highs.opt"
+    (seeded / "solver_config" / "copt.opt").unlink()
+    highs = seeded / "solver_config" / "highs.opt"
     highs.write_text("custom\n")
 
     ensure_runtime_files()
 
-    assert (workspace / "solver_config" / "copt.opt").is_file()
+    assert (seeded / "solver_config" / "copt.opt").is_file()
     assert highs.read_text() == "custom\n"
 
 
-def test_resilient_when_a_step_cannot_write(workspace, monkeypatch):
+def test_resilient_when_a_step_cannot_write(seeded, monkeypatch):
     # A failure in one group (here: solver_config seeding) must be logged
     # and swallowed, leaving the rest of the seeding to complete.  self_update
     # calls ``shutil.copyfile`` by module attribute, so patching it here
     # reaches that call site.
-    import shutil
-
+    for path in (*(seeded / "solver_config").glob("*.opt"), seeded / "templates" / "project_folder.txt"):
+        path.unlink()
     real_copyfile = shutil.copyfile
 
     def _flaky_copyfile(src, dst, *a, **k):
@@ -101,9 +118,9 @@ def test_resilient_when_a_step_cannot_write(workspace, monkeypatch):
     monkeypatch.setattr(shutil, "copyfile", _flaky_copyfile)
     # Should not raise despite the .opt copies failing.
     ensure_runtime_files()
-    assert not list((workspace / "solver_config").glob("*.opt"))
+    assert not list((seeded / "solver_config").glob("*.opt"))
     # The independent project-folder guide still got written.
-    assert (workspace / "templates" / "project_folder.txt").is_file()
+    assert (seeded / "templates" / "project_folder.txt").is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -140,13 +157,12 @@ def _refresh(workspace, **kwargs):
     _refresh_solver_config(Path("solver_config"), **kwargs)
 
 
-def test_unedited_earlier_default_is_replaced_at_gui_start(workspace, old_gurobi_known):
+def test_unedited_earlier_default_is_replaced_at_gui_start(seeded, old_gurobi_known):
     """Through ``ensure_runtime_files`` (what the FlexTool window runs at start)."""
-    (workspace / "solver_config").mkdir()
-    (workspace / "solver_config" / "gurobi.opt").write_bytes(_OLD)
+    (seeded / "solver_config" / "gurobi.opt").write_bytes(_OLD)
     ensure_runtime_files()
-    assert (workspace / "solver_config" / "gurobi.opt").read_bytes() == _template_bytes("gurobi")
-    assert not list((workspace / "solver_config").glob("*.tmp-*"))
+    assert (seeded / "solver_config" / "gurobi.opt").read_bytes() == _template_bytes("gurobi")
+    assert not list((seeded / "solver_config").glob("*.tmp-*"))
 
 
 def test_crlf_copy_of_an_earlier_default_is_replaced(workspace, old_gurobi_known):
@@ -239,15 +255,14 @@ def test_seeded_file_is_writable_when_the_template_is_read_only(workspace, monke
     assert seeded.stat().st_mode & stat.S_IWUSR
 
 
-def test_template_workbook_older_than_its_sqlite_is_rebuilt(workspace):
+def test_template_workbook_older_than_its_sqlite_is_rebuilt(seeded):
     """A project folder from an earlier FlexTool: materialize rebuilds ``templates/examples.sqlite`` (an older data
     version), so the workbook made from it must follow; a workbook newer than its sqlite is left alone."""
     import os
     import zipfile
 
-    ensure_runtime_files()
-    xlsx = workspace / "templates" / "example_input_template.xlsx"
-    sqlite = workspace / "templates" / "examples.sqlite"
+    xlsx = seeded / "templates" / "example_input_template.xlsx"
+    sqlite = seeded / "templates" / "examples.sqlite"
     xlsx.write_bytes(b"a workbook of an earlier FlexTool")
     older = sqlite.stat().st_mtime - 100
     os.utime(xlsx, (older, older))
@@ -268,11 +283,11 @@ def test_template_workbook_older_than_its_sqlite_is_rebuilt(workspace):
 # ---------------------------------------------------------------------------
 
 
-def _input_template(workspace):
-    return workspace / "templates" / "input_data_template.sqlite", workspace / "templates" / "empty_input_template.xlsx"
+def _input_template(folder):
+    return folder / "templates" / "input_data_template.sqlite", folder / "templates" / "empty_input_template.xlsx"
 
 
-def test_input_template_of_an_older_version_is_rebuilt_and_its_workbook_follows(workspace):
+def test_input_template_of_an_older_version_is_rebuilt_and_its_workbook_follows(seeded):
     import os
     import zipfile
 
@@ -280,8 +295,7 @@ def test_input_template_of_an_older_version_is_rebuilt_and_its_workbook_follows(
     from flextool.update_flextool import frozen as fz
     from tests.update_flextool.test_frozen_guard import OLD, _set_version
 
-    ensure_runtime_files()
-    sqlite, xlsx = _input_template(workspace)
+    sqlite, xlsx = _input_template(seeded)
     _set_version(sqlite, OLD)
     old_digest = fz.sha256_of(sqlite)
     # A workbook newer than the old template (both in the past): only a rebuilt template makes it older, so only then
@@ -290,7 +304,7 @@ def test_input_template_of_an_older_version_is_rebuilt_and_its_workbook_follows(
     past = sqlite.stat().st_mtime - 1000
     os.utime(sqlite, (past, past))
     os.utime(xlsx, (past + 10, past + 10))
-    user_db = workspace / "input_data.sqlite"
+    user_db = seeded / "input_data.sqlite"
     user_digest = fz.sha256_of(user_db)
 
     ensure_runtime_files()
@@ -303,11 +317,10 @@ def test_input_template_of_an_older_version_is_rebuilt_and_its_workbook_follows(
     assert fz.sha256_of(user_db) == user_digest  # the user's own input database is not touched
 
 
-def test_current_input_template_is_left_untouched(workspace):
+def test_current_input_template_is_left_untouched(seeded):
     from flextool.update_flextool import frozen as fz
 
-    ensure_runtime_files()
-    sqlite, xlsx = _input_template(workspace)
+    sqlite, xlsx = _input_template(seeded)
     digest, mtime, xlsx_mtime = fz.sha256_of(sqlite), sqlite.stat().st_mtime_ns, xlsx.stat().st_mtime_ns
 
     ensure_runtime_files()
@@ -316,12 +329,11 @@ def test_current_input_template_is_left_untouched(workspace):
     assert not list(sqlite.parent.glob("input_data_template.sqlite.v*.bak"))
 
 
-def test_frozen_input_template_of_an_older_version_is_not_replaced(workspace):
+def test_frozen_input_template_of_an_older_version_is_not_replaced(seeded):
     from flextool.update_flextool import frozen as fz
     from tests.update_flextool.test_frozen_guard import OLD, _mark_frozen, _set_version
 
-    ensure_runtime_files()
-    sqlite, _ = _input_template(workspace)
+    sqlite, _ = _input_template(seeded)
     _set_version(sqlite, OLD)
     _mark_frozen(sqlite)
     digest = fz.sha256_of(sqlite)
@@ -361,13 +373,12 @@ def test_first_start_with_verbose_reports_what_it_builds(workspace, capfd):
         assert line in out, line
 
 
-def test_rebuilt_template_is_a_warning_when_quiet(workspace, capfd, caplog):
+def test_rebuilt_template_is_a_warning_when_quiet(seeded, capfd, caplog):
     import logging
 
     from tests.update_flextool.test_frozen_guard import OLD, _set_version
 
-    ensure_runtime_files()
-    sqlite, _ = _input_template(workspace)
+    sqlite, _ = _input_template(seeded)
     _set_version(sqlite, OLD)
     capfd.readouterr()
 

@@ -497,13 +497,19 @@ def test_plan_lists_newer_databases_and_warns_once_per_database_and_version(tmp_
     expected = [NewerDatabase("newer.sqlite", newer, FLEXTOOL_DB_VERSION + 1),
                 NewerDatabase("ext.sqlite", external.resolve(), FLEXTOOL_DB_VERSION + 2)]
     assert mgr.newer_databases == expected
-    assert mgr.newer_to_warn() == expected
+    warned: set[tuple[Path, int]] = set()   # the window's, kept over project switches
+    assert mgr.newer_to_warn(warned) == expected
     mgr.plan_db_migrations()
-    assert mgr.newer_to_warn() == []
+    assert mgr.newer_to_warn(warned) == []
+    # Another manager of the same project (a switch away and back) with the window's set: no second warning.
+    again = _project(tmp_path / "project")
+    again.settings.external_refs["ext.sqlite"] = str(external)
+    again.plan_db_migrations()
+    assert again.newer_to_warn(warned) == []
     # A file that becomes newer still is warned about again.
     _set_version(newer, FLEXTOOL_DB_VERSION + 3)
     mgr.plan_db_migrations()
-    assert mgr.newer_to_warn() == [NewerDatabase("newer.sqlite", newer, FLEXTOOL_DB_VERSION + 3)]
+    assert mgr.newer_to_warn(warned) == [NewerDatabase("newer.sqlite", newer, FLEXTOOL_DB_VERSION + 3)]
 
 
 def test_the_newer_database_box_names_both_versions_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -519,8 +525,7 @@ def test_the_newer_database_box_names_both_versions_once(monkeypatch: pytest.Mon
     mgr = InputSourceManager.__new__(InputSourceManager)
     newer = FLEXTOOL_DB_VERSION + 1
     mgr.newer_databases = [NewerDatabase("newer.sqlite", Path("newer.sqlite"), newer)]
-    mgr._newer_warned = set()
-    host = SimpleNamespace(input_source_mgr=mgr)
+    host = SimpleNamespace(input_source_mgr=mgr, _newer_warned=set())
     MainWindow._warn_newer_databases(host)
     MainWindow._warn_newer_databases(host)
     assert shown == [("This database is newer than this FlexTool",
@@ -544,11 +549,11 @@ def test_migrate_hints_quote_a_path_with_spaces(tmp_path: Path, old_db_template:
 
     db = _copy(old_db_template, tmp_path / "my models")
     _mark_frozen(db)
-    with pytest.raises(fz.FrozenDatabaseError, match=re.escape(f'flextool-migrate-database "{db}" --copy-to')):
+    with pytest.raises(fz.FrozenDatabaseError, match=re.escape(f"flextool-migrate-database '{db}' --copy-to")):
         fz.frozen_guard(db)
     plain = _copy(old_db_template, tmp_path / "my models", "plain.sqlite")
     with open_database_mapping(f"sqlite:///{plain}") as mapping:
-        with pytest.raises(FlexToolConfigError, match=re.escape(f'flextool-migrate-database "{plain}"')):
+        with pytest.raises(FlexToolConfigError, match=re.escape(f"flextool-migrate-database '{plain}'")):
             check_version(mapping, logging.getLogger(__name__))
 
 

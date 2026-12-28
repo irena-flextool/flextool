@@ -3,9 +3,10 @@
 Hand-derived expectations:
 - ``tests.json`` holds 11 ``node.penalty_up`` values (battery, csp_heat, desal_heat and eight more nodes, one each).
   Exported, with the header ``penalty_up`` renamed ``penalty_upp`` on the node sheet, the self-describing import
-  writes everything else and then raises :class:`IncompleteImport` listing those 11 values, each as
-  ``node.penalty_upp`` (the schema has no such parameter); the command exits with that message, and
-  ``flextool-read-tabular-input`` leaves its target unchanged.  The unchanged export imports without a problem.
+  writes everything else and then raises :class:`IncompleteImport` with one line for that column (the schema has
+  no such parameter of ``node``; the closest is ``penalty_up``): "sheet 'node_c' column 'penalty_upp' is not a
+  parameter of node (did you mean 'penalty_up'?); 11 values not imported"; the command exits with that message,
+  and ``flextool-read-tabular-input`` leaves its target unchanged.  The unchanged export imports without a problem.
 - A second import of the same workbook with ``purge_first=False`` (``--no-purge``) finds every item already
   there: kept, no problem (``docs/how_to/outputs.md``).
 - A sheet ``notes`` with a text cell is no FlexTool sheet (a user's own sheet): the reader leaves it out and prints
@@ -27,8 +28,6 @@ from pathlib import Path
 import openpyxl
 import pytest
 
-from db_utils import json_to_db
-from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
@@ -40,10 +39,10 @@ from flextool.process_inputs.write_to_input_db import (
 )
 from flextool.update_flextool.initialize_database import initialize_database
 from tests._support.ods import xlsx_as_ods
+from tests.db_utils import new_db
 from tests.test_specification_excel_import import _SPEC, _V25_TEMPLATE, _current_layout_workbook, _import, _values
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
 
 @pytest.fixture(scope="module")
@@ -51,7 +50,7 @@ def exported(tmp_path_factory) -> Path:
     """``tests.json`` exported to a self-describing workbook."""
     work = tmp_path_factory.mktemp("export")
     src = work / "tests.sqlite"
-    json_to_db(FIXTURES / "tests.json", src)
+    new_db(src, FIXTURES / "tests.json")
     xlsx = work / "tests.xlsx"
     export_to_excel(f"sqlite:///{src.as_posix()}", str(xlsx), include_advanced=True, verbose=False)
     return xlsx
@@ -60,7 +59,7 @@ def exported(tmp_path_factory) -> Path:
 @pytest.fixture(scope="module")
 def template_db(tmp_path_factory) -> Path:
     db = tmp_path_factory.mktemp("template") / "template.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(db))
+    new_db(db)
     return db
 
 
@@ -80,16 +79,20 @@ def _write(xlsx: Path, target: Path, *, purge: bool = True) -> None:
     write_sheet_data_to_db(sheets, f"sqlite:///{target.as_posix()}", purge_first=purge, keep_entities=True)
 
 
-def test_a_renamed_parameter_header_fails_the_import_naming_each_value(exported, template_db, tmp_path):
+#: The one line of the misspelled column (the module docstring).
+TYPO_LINE = ("sheet 'node_c' column 'penalty_upp' is not a parameter of node (did you mean 'penalty_up'?); "
+             "11 values not imported")
+
+
+def test_a_renamed_parameter_header_fails_the_import_with_one_line_for_the_column(exported, template_db, tmp_path):
     typo = _renamed_header(exported, tmp_path / "typo.xlsx")
     target = tmp_path / "typo.sqlite"
     shutil.copyfile(template_db, target)
     with pytest.raises(IncompleteImport) as raised:
         _write(typo, target)
     lines = [line for line in str(raised.value).splitlines() if line.startswith("  - ")]
-    assert len(lines) == 11
-    assert all(line.startswith("  - node.penalty_upp of ") for line in lines)
-    assert str(raised.value).startswith("11 item(s) of the input could not be written to the database")
+    assert lines == [f"  - {TYPO_LINE}"]
+    assert str(raised.value).startswith("1 item(s) of the input could not be written to the database")
 
 
 def test_the_unchanged_export_imports_and_reimports_without_a_problem(exported, template_db, tmp_path):
@@ -108,7 +111,7 @@ def test_the_command_exits_with_the_list(exported, template_db, tmp_path, monkey
     monkeypatch.setattr(sys, "argv", ["import", str(typo), f"sqlite:///{target.as_posix()}", "--keep-entities"])
     with pytest.raises(SystemExit) as exited:
         cmd_read_self_describing_tabular_input.main()
-    assert "node.penalty_upp of battery in alternative 'battery'" in str(exited.value.code)
+    assert TYPO_LINE in str(exited.value.code)
 
 
 def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, monkeypatch):
@@ -116,7 +119,7 @@ def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, mon
 
     typo = _renamed_header(exported, tmp_path / "typo.xlsx")
     target = tmp_path / "target.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(target))
+    new_db(target)
     before = target.read_bytes()
     monkeypatch.setattr(sys, "argv", ["flextool-read-tabular-input", f"sqlite:///{target.as_posix()}",
                                       "--tabular-file-path", str(typo)])

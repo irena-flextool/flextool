@@ -7,7 +7,8 @@ Pattern:
   3. Build a perturbed ``FlexData`` by scaling exactly one parameter.
   4. Solve perturbed.
   5. Predict ``expected_delta`` analytically (the term-by-term
-     factors are in ``decomposition/_components.py``).
+     formulas are under the ``OBJ.`` headers of
+     ``flextool/engine/model/core/_objective.py``).
   6. Assert actual delta == expected delta within ``1e-6`` rel.
 
 A failing test names the exact missing/wrong factor.
@@ -69,21 +70,19 @@ def scale_param_filtered(data, field: str, factor: float, **filters: Any):
 # ---------------------------------------------------------------------------
 # Solve helpers
 
-def solve_obj(data, *, include_existing_fixed_cost: bool = False) -> float:
+def solve_obj(data) -> float:
     """Build, solve, return the objective value (raises if non-optimal)."""
     pb = Problem()
-    build_flextool(pb, data,
-                    include_existing_fixed_cost=include_existing_fixed_cost)
+    build_flextool(pb, data)
     sol = pb.solve()
     assert sol.optimal, "LP did not solve to optimality"
     return float(sol.obj)
 
 
-def solve_full(data, *, include_existing_fixed_cost: bool = False):
+def solve_full(data):
     """Build & solve; return ``(Problem, Solution)``."""
     pb = Problem()
-    build_flextool(pb, data,
-                    include_existing_fixed_cost=include_existing_fixed_cost)
+    build_flextool(pb, data)
     sol = pb.solve()
     return pb, sol
 

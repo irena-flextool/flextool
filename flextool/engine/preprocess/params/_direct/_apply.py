@@ -6,8 +6,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from polar_high import Param
+
 from flextool.engine.input._limit_coverage import without_no_limit_rows, PeriodNeed
-from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_TOTAL_METHOD
+from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_CUMULATIVE_METHOD
 from flextool.engine.preprocess.params._existing import _construction_lag_configured
 from flextool.engine.preprocess.params._projection import p_ramp_cost_arc_from_source
 from flextool.engine.preprocess.params._direct._common import _periods_of, _filter_param_by_periods
@@ -72,8 +74,8 @@ from flextool.engine.preprocess.params._direct._process import (
     p_ramp_speed_down_sink_from_source,
     p_ramp_speed_up_source_from_source,
     p_ramp_speed_down_source_from_source,
-    p_process_sink_min_capacity_coef_from_source,
-    p_process_sink_max_capacity_coef_from_source,
+    p_process_sink_min_share_of_min_load_from_source,
+    p_process_sink_max_share_of_capacity_from_source,
     p_process_source_input_share_max_from_source,
     p_process_source_input_share_min_from_source,
     p_process_sink_inertia_constant_from_source,
@@ -99,7 +101,7 @@ from flextool.engine.preprocess.params._direct._commodity_co2 import (
     p_co2_content_from_source,
     p_commodity_unitsize_from_source,
     p_co2_price_from_source,
-    p_co2_max_period_from_source,
+    p_co2_max_annual_from_source,
     require_co2_cap_values,
     p_commodity_price_from_source,
     _ladder_split,
@@ -200,17 +202,17 @@ def apply_direct_params_a(source: "InputSource",
     # per-unit floor — the ``minFlow_minload`` constraint (``model/core/``) sums
     # flow over all of a unit's outputs — and the (p, d, t) shape lets that
     # per-unit floor vary over time; the two compose.
-    # Per-output ``capacity_min_coeff`` — the optional per-output floor of
+    # Per-output ``min_share_of_min_load`` — the optional per-output floor of
     # multi-output units (minFlow_output_floor).  Assigned in pass 1a so it is
     # present on the synthetic / rolling
     # sub-solve path too (passes 3-10 are skipped there).
-    flex_data.p_process_sink_min_capacity_coef = (
-        p_process_sink_min_capacity_coef_from_source(source))
-    # Per-edge capacity factors (output capacity_max_coeff, input
+    flex_data.p_process_sink_min_share_of_min_load = (
+        p_process_sink_min_share_of_min_load_from_source(source))
+    # Per-edge capacity factors (output max_share_of_capacity, input
     # input_share_max) — scale the ramp limits.  Pass 1a for the same
     # reason as the min coefficient.
-    flex_data.p_process_sink_max_capacity_coef = (
-        p_process_sink_max_capacity_coef_from_source(source))
+    flex_data.p_process_sink_max_share_of_capacity = (
+        p_process_sink_max_share_of_capacity_from_source(source))
     flex_data.p_process_source_input_share_max = (
         p_process_source_input_share_max_from_source(source))
     # input_share_min — the minInputShare mixing minimum.  Pass 1a so the
@@ -433,17 +435,17 @@ def apply_direct_params_b(source: "InputSource",
     if v is not None:
         flex_data.p_co2_price = v
     v = _filter_param_by_periods(
-        p_co2_max_period_from_source(source, period_filter=dt, need_periods=need_dispatch), dt)
+        p_co2_max_annual_from_source(source, period_filter=dt, need_periods=need_dispatch), dt)
     if v is not None:
-        flex_data.p_co2_max_period = v
-        # A period with co2_max_period = inf has no cap: its (g, d) leaves the cap's row domain, so neither the
+        flex_data.p_co2_max_annual = v
+        # A period with co2_max_annual = inf has no cap: its (g, d) leaves the cap's row domain, so neither the
         # row nor the rolling carry of that period is built.
         capped = getattr(flex_data, "group_d_co2_capped", None)
         if capped is not None:
             flex_data.group_d_co2_capped = without_no_limit_rows(capped, v, "upper")
-    # co2_max_total has no period axis (read from the emitted pdGroup slice); a total method without a value
-    # would leave the group without its cap.
-    require_co2_cap_values(source, "co2_max_total", _CO2_MAX_TOTAL_METHOD)
+    # co2_max_cumulative: _co2_carry.co2_totals_over_run (over the periods of the run, not of the solve); a cumulative method without
+    # a value would leave the group without its cap.
+    require_co2_cap_values(source, "co2_max_cumulative", _CO2_MAX_CUMULATIVE_METHOD)
 
     # ─── variable cost (Map period→time) ────────────────────────────────
     # The three per-side helpers below route through the resolver
@@ -463,11 +465,8 @@ def apply_direct_params_b(source: "InputSource",
     if v is not None:
         flex_data.p_pdt_varCost_process = v
     # The four index sets and p_pssdt_varCost the objective's variable-cost terms join on (#74); the cost of a
-    # one-variable connection is ignored (W-0590, once per solve).
-    dropped = apply_varcost_params(flex_data)
-    if dropped:
-        from flextool import run_warnings
-        run_warnings.warn_grouped("W-0590", dropped, solve=active_solve)
+    # one-variable connection is not used (its methods take none).
+    apply_varcost_params(flex_data)
 
     # ─── reserves ───────────────────────────────────────────────────────
     # pdtReserve_upDown_group_reservation routes through
@@ -513,17 +512,15 @@ def apply_direct_params_b(source: "InputSource",
 
     # ─── commodity ladder split (price / quantity) ──────────────────────
     # _ladder_split returns (price, quantity) — both can be None.
-    # The annual ladder is authored per period: a period label keeps its curve so that the forecast branch periods
+    # A period label keeps its curve so that the forecast branch periods
     # inherit it (_commodity_ladder.inherit_branch_periods); the label itself buys nothing (no dispatch).
-    p_ann_price, p_ann_qty = _ladder_split(source, "price_ladder_annual",
-                                              period_filter=dt_invest)
-    if p_ann_price is not None:
-        flex_data.p_ladder_ann_price = _filter_param_by_periods(p_ann_price, dt_invest)
-    if p_ann_qty is not None:
-        flex_data.p_ladder_ann_quantity = _filter_param_by_periods(p_ann_qty, dt_invest)
-    p_cum_price, p_cum_qty = _ladder_split(source, "price_ladder_cumulative",
-                                              period_filter=None)
-    if p_cum_price is not None:
-        flex_data.p_ladder_cum_price = p_cum_price
-    if p_cum_qty is not None:
-        flex_data.p_ladder_cum_quantity = p_cum_qty
+    ann_price, ann_qty = _ladder_split(source, "price_ladder_annual", period_filter=dt_invest)
+    if ann_price is not None:
+        flex_data.p_ladder_ann_price = _filter_param_by_periods(Param(("c", "i", "d"), ann_price), dt_invest)
+    if ann_qty is not None:
+        flex_data.p_ladder_ann_quantity = _filter_param_by_periods(Param(("c", "i", "d"), ann_qty), dt_invest)
+    # A cumulative ladder without a period keeps a null d until _commodity_ladder.over_run_periods.
+    cum_price, cum_qty = _ladder_split(source, "price_ladder_cumulative", period_filter=None)
+    if cum_price is not None:
+        flex_data.p_ladder_cum_price = Param(("c", "i", "d"), cum_price)
+        flex_data.p_ladder_cum_quantity = Param(("c", "i", "d"), cum_qty) if cum_qty is not None else None

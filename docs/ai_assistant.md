@@ -225,15 +225,16 @@ this computer or your local network needs no notice.
 flextool-assistant --project-path /home/me/flextool/projects/MyProject -q "Which runs failed, and why?"
 ```
 
-With `-q` the chat asks nothing: only the answer goes to the standard output; tool lines, notices, the token line
-and errors go to the standard error. It needs a service set up before (run the chat once without `-q`, or give
-`--provider` and `--model`) and an accepted data notice: `--accept-data-notice` accepts it for good (it prints the
-notice on the standard error). The exit code says what happened:
+With `-q` the chat asks nothing: only the answer goes to the standard output (with exit code 1, what the model wrote
+before it stopped, if anything); tool lines, notices, the token line and errors go to the standard error. It needs a
+service set up before (run the chat once without `-q`, or give `--provider` and `--model`) and an accepted data
+notice: `--accept-data-notice` accepts it for good (it prints the notice on the standard error). The exit code says
+what happened:
 
 | Exit code | Meaning |
 |---|---|
 | 0 | answered |
-| 1 | the AI service gave an error (the message says which) |
+| 1 | not answered: the AI service gave an error, or the model reached the tool limit without an answer (the message says which) |
 | 2 | something is not set up: no service, no model, no key, a chat without a terminal, or a `--tier` above the levels the model allows |
 | 3 | the data notice for this service has not been accepted; nothing was sent |
 | 130 | stopped with Ctrl-C |
@@ -575,7 +576,10 @@ assistant stops there: the model answers with what it has, and the chat ends wit
 same steps, so it stopped. A higher assistant level or a more capable model may get further." The chat shows
 one line, for example "Continuing with a fresh context (part 2 of 3)…"; Stop works as at any other time. Every
 request is counted in the usage. When no continuation is left, the model is asked to answer with what it has and to
-say what is still unknown.
+say what is still unknown. A model that asks for another tool instead, or replies with nothing, has not answered: the
+chat shows what it wrote before, if anything, and then "The tool limit for this question was reached before the model
+gave an answer." (or "The model returned an empty answer."). A higher level, a more capable model or a narrower
+question may help.
 
 What each request carries of the earlier questions depends on the level, which keeps the requests of smaller models
 short and focused. The saved conversation keeps everything.

@@ -27,7 +27,6 @@ computer allows unlisted names) and ``iterlimit_xpress`` (``LPITERLIMIT``
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -57,17 +56,6 @@ def path_option_target(folder: Path, solver: str) -> Path:
     return Path(folder) / f"path_option_{solver}"
 
 
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _arguments(pairs: list[list]) -> dict:
     return {"index_type": "str", "index_name": "x", "data": pairs}
 
@@ -87,8 +75,9 @@ def build(folder: Path) -> str:
         sys.path.insert(0, str(REPO))
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
+    from tests.engine._lp_rows import lp_snapshot
 
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     folder = Path(folder)
     data = json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text(encoding="utf-8"))
     for s in SOLVERS:

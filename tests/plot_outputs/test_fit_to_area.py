@@ -25,6 +25,7 @@ import types
 
 import pytest
 
+from flextool.plot_outputs.plan import Subplot
 from flextool.plot_outputs.fit_area import MIN_FREE_LENGTH_IN, fit_to_area, fitted_length, page_to_area
 from flextool.plot_outputs.plot_bars import (
     _horizontal_bar_figure_height, _horizontal_bar_figure_width, _vertical_bar_figure_height,
@@ -44,10 +45,10 @@ def _plan(chart_type: str = "lines", spr: int = 3, n_subs: int = 4, orientation:
     return types.SimpleNamespace(
         subplots_per_row=spr, chart_type=chart_type, layout_type="bar" if bar else "line",
         file_batches=[list(range(n_subs))], total_file_count=1,
-        effective_plot_specs=[(f"s{i}" if titles else None, []) for i in range(n_subs)],
+        subplots=[Subplot(f"s{i}" if titles else None, [], []) for i in range(n_subs)],
         layout_params=layout or (BAR if bar else LINE),
         batch_xlabels=None, batch_ylabels=None, xlabel=xlabel, ylabel="MW", legend_position="right",
-        bar_orientation=orientation, page_offsets=None,
+        bar_orientation=orientation, page_offsets=None, legend_entries=[("the same",)] * n_subs,
     )
 
 
@@ -288,20 +289,18 @@ def test_built_line_figure_is_the_size_of_the_fit(builder_name, spr, max_width_i
     from dataclasses import replace
 
     import numpy as np
-    import pandas as pd
 
     from flextool.plot_outputs import plot_lines
-    from flextool.plot_outputs.plot_lines import _compute_line_layout
+    from flextool.plot_outputs.plot_lines import SubplotData, _compute_line_layout
 
-    times = [f"t{i}" for i in range(24)]
-    frames = [(f"node{k}", pd.DataFrame({"u1": np.arange(24.0) + k, "u2": np.arange(24.0)}, index=times))
-              for k in range(3)]
-    layout = _compute_line_layout(frames, [], "right", spr, 6.0, 3.0, "1,.0f")
+    subplots = [SubplotData(f"node{k}", [("u1",), ("u2",)], np.column_stack([np.arange(24.0) + k, np.arange(24.0)]))
+                for k in range(3)]
+    layout = _compute_line_layout(subplots, "right", 6.0, 3.0, "1,.0f")
     plan = types.SimpleNamespace(
         subplots_per_row=spr, chart_type="lines" if "lines" in builder_name else "stack", layout_type="line",
-        file_batches=[[0, 1, 2]], total_file_count=1, effective_plot_specs=[(t, []) for t, _ in frames],
+        file_batches=[[0, 1, 2]], total_file_count=1, subplots=subplots,
         layout_params=vars(layout), batch_xlabels=None, batch_ylabels=None, xlabel=None, ylabel="MW",
-        legend_position="right", page_offsets=None,
+        legend_position="right", page_offsets=None, legend_entries=[sub.legend_entries() for sub in subplots],
     )
     cols, drawing, height = fit_to_area(plan, 0, max_width_in, max_height_in)
     if drawing is not None:
@@ -309,7 +308,7 @@ def test_built_line_figure_is_the_size_of_the_fit(builder_name, spr, max_width_i
     if height is not None:
         layout = replace(layout, subplot_height=height)
     fig = getattr(plot_lines, builder_name)(
-        frames, "test", [], [], pd.Index(times),
+        subplots, "test", [f"t{i}" for i in range(24)],
         subplots_per_row=cols, legend_position="right", xlabel=None, ylabel="MW",
         axis_bounds=None, axis_tick_format="1,.0f", always_include_zero_in_axis=True,
         layout=layout, shared_color_map=None, period_labels=None,
@@ -330,7 +329,7 @@ def _vertical_bar_plan(n_periods: int, base_length: float = 6.0):
     import pandas as pd
 
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import compute_live_plan
+    from tests._support.plot_figures import live_plan
 
     index = pd.MultiIndex.from_tuples([(u, f"p{k}") for u in ("A", "B", "C") for k in range(n_periods)],
                                       names=["unit", "period"])
@@ -338,7 +337,7 @@ def _vertical_bar_plan(n_periods: int, base_length: float = 6.0):
     df.columns.name = "parameter"
     cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_s"], bar_orientation="vertical",
                      base_length=base_length, subplots_per_row=1, xlabel="M CUR")
-    return compute_live_plan(df, cfg, "Costs")
+    return live_plan(df, cfg, "Costs")
 
 
 @pytest.mark.parametrize(("n_periods", "max_height_in"), [(1, None), (1, 7.0), (1, 4.0), (2, 12.0), (2, 9.0), (2, 7.0)])
@@ -371,7 +370,7 @@ def _horizontal_bar_plan(n_periods: int = 4, n_units: int = 10):
     import pandas as pd
 
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import compute_live_plan
+    from tests._support.plot_figures import live_plan
 
     index = pd.MultiIndex.from_tuples([(f"unit{u:02d}", f"p{k}") for u in range(n_units) for k in range(n_periods)],
                                       names=["unit", "period"])
@@ -379,7 +378,7 @@ def _horizontal_bar_plan(n_periods: int = 4, n_units: int = 10):
     df.columns.name = "parameter"
     cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_s"], bar_orientation="horizontal", base_length=4.0,
                      subplots_per_row=2, ylabel="unit")
-    return compute_live_plan(df, cfg, "Capacity")
+    return live_plan(df, cfg, "Capacity")
 
 
 @pytest.mark.parametrize(("max_width_in", "max_height_in"), [(None, None), (30.0, 30.0), (10.0, 6.0), (6.0, 3.0)])

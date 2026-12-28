@@ -113,15 +113,19 @@ pip install --pre \
 
 A test build uses a copy `<name>.<tag>.sqlite` (e.g. `input.v85test.sqlite`) of each input source of a project, made once next to it, so the released FlexTool keeps working on the original. A copy that an earlier test build upgraded to the current data version, with parameters that differ from this build's, is copied again from its original when the input sources are refreshed; the old copy is kept as `<copy>.v<version>.bak`. When the original itself was upgraded by an earlier test build, the message list says so: rebuild the original, or restore it from the copy its upgrade kept (`<name>.sqlite.v84.bak`).
 
-The PyPI install does not include the `update_flextool.py` initialization script or the example databases that live alongside it. If you need those — or want the `update_flextool.py` migration workflow described below — install from a clone instead.
+The PyPI install does not include the `update_flextool.py` script of a clone (the installed command `flextool-update` is the same program), nor the example databases: the GUI makes them at its first start (next step).
 
 ### 7. Initialize FlexTool
 
-Create the necessary database files and templates:
+Nothing to do for the GUI: at its first start in a folder, it makes there what it needs that is not yet there — the `templates/` folder (with `time_settings_only.sqlite`, the seed of the [tutorial](tutorial.md), and `examples.sqlite`), the `how to example databases/` folder, `solver_config/`, `projects/` and the settings and results databases. While it works, a line at the bottom of the window says "Setting up FlexTool's files in this folder (first start): …"; the window can be used meanwhile. With no project yet, the project dialog opens: create one there (see the [tutorial](tutorial.md#setting-up-the-project)).
+
+To make the same files from a terminal, e.g. for the [Terminal CLI](terminal_workflow.md) or Spine Toolbox, run in the FlexTool folder:
 
 ```bash
 python update_flextool.py --skip-git
 ```
+
+(`flextool-update --skip-git` in a PyPI install.)
 
 ### 8. Verify the install
 
@@ -179,6 +183,8 @@ The dialog has an **Install Spine Toolbox** checkbox. Spine Toolbox is a large, 
 ### Update notifications
 
 By default FlexTool makes one lightweight check at startup — against PyPI, or your git remote for a git checkout — for a newer version. When one is available the **Update FlexTool…** button is highlighted. For a FlexTool installed from PyPI, the [message list](flextool_gui_interface.md#messages) also shows "A newer FlexTool is available" until you update or dismiss it. The check fails silently if you are offline or the network is restricted.
+
+The dialog's **Check** button asks again.  Its **Update** button is on when a newer version is known or nothing was checked yet, and off when FlexTool is up to date or a check could not tell (offline, or no answer): then the status says so, and **Update** stays off until a check finds a newer version.
 
 To disable it, untick **Check for updates on startup** in the Update FlexTool dialog (the choice is remembered), or set the environment variable `FLEXTOOL_NO_UPDATE_CHECK=1` to suppress the check entirely.
 

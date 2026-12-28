@@ -21,6 +21,7 @@ from typing import Sequence
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.hover_tooltip import attach_tooltip
+from flextool.gui.ui_metrics import fit_to_screen
 
 
 _REQUIRED_TOOLTIP = (
@@ -94,7 +95,7 @@ class GroupPickerDialog(tk.Toplevel):
         self._build_ui(ordered, required_set)
 
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        self._center_on_parent(parent)
+        fit_to_screen(self, near=parent)
         parent.wait_window(self)
 
     # ------------------------------------------------------------------
@@ -249,23 +250,6 @@ class GroupPickerDialog(tk.Toplevel):
     def _on_cancel(self) -> None:
         self.result = None
         self.destroy()
-
-    # ------------------------------------------------------------------
-    # Layout helpers
-    # ------------------------------------------------------------------
-
-    def _center_on_parent(self, parent: tk.Misc) -> None:
-        self.update_idletasks()
-        try:
-            pw = parent.winfo_width()
-            ph = parent.winfo_height()
-            px = parent.winfo_rootx()
-            py = parent.winfo_rooty()
-        except tk.TclError:
-            return
-        dw = self.winfo_width()
-        dh = self.winfo_height()
-        self.geometry(f"+{px + (pw - dw) // 2}+{py + (ph - dh) // 2}")
 
 
 def _normalise_color(value: str | None) -> str | None:

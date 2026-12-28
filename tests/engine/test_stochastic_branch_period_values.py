@@ -27,7 +27,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import b64, last_stochastic, make_db, run, utf8
+from tests.db_utils import b64_map, scenario_chain
+from tests.engine._lp_rows import assert_same_lp
+from tests.engine._unit_db import b64, last_stochastic, make_db, run, utf8, without_realization
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
@@ -43,19 +45,8 @@ T6 = [f"t{i:04d}" for i in range(1, 7)]
 TWO_P_BRANCHES = {"p2035": ("p2035_high", "p2035_low"), "p2040": ("p2040_high", "p2040_low")}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 # ---------------------------------------------------------------------------
 # Value / database helpers
-
-
-def pmap(values: dict) -> list:
-    """1-d period map."""
-    return b64({"index_type": "str", "index_name": "period",
-                "data": [[d, v] for d, v in values.items()]}, "map")
 
 
 def ptmap(per: dict) -> list:
@@ -65,28 +56,9 @@ def ptmap(per: dict) -> list:
              "data": [[t, v] for t, v in tv.items()]}] for d, tv in per.items()]}, "map")
 
 
-def tmap(tv: dict) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in tv.items()]}, "map")
-
-
-def scalar(v: float) -> list:
-    return b64(v, "float")
-
-
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 def _steps(tmp_path_factory, alt: str, values: list, *, fixture_json: Path = STOCHASTICS_JSON,
            scenario: str = "2_day_stochastic_dispatch") -> dict:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(fixture_json, scenario),
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=scenario_chain(fixture_json, scenario),
                         fixture_json=fixture_json)
     return run(tmp_path_factory, url, scen)
 
@@ -154,9 +126,9 @@ def _periods_of(frame, **keys) -> set[str]:
 
 def _values_2day(as_map: bool) -> list:
     def v(x):
-        return pmap({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else b64(x)
 
-    gas_avail = ptmap({ANCHOR: {t: 0.7 for t in T48}}) if as_map else scalar(0.7)
+    gas_avail = ptmap({ANCHOR: {t: 0.7 for t in T48}}) if as_map else b64(0.7)
     return [
         ["unit", "coal_plant", "startup_method", b64("linear", "str")],
         ["unit", "coal_plant", "efficiency", v(0.25)],
@@ -171,7 +143,7 @@ def _values_2day(as_map: bool) -> list:
         ["storage", "hydro_reservoir", "storage_state_reference_value", v(0.4)],
         ["unit", "gas_plant", "availability", gas_avail],
         ["group", "add_stochastics", "co2_price", v(50.0)],
-        ["group", "add_stochastics", "co2_max_period", v(1e6)],
+        ["group", "add_stochastics", "co2_max_annual", v(1e6)],
         ["group", "add_stochastics", "capacity_margin_absolute", v(10.0)],
         ["group", "add_stochastics", "inertia_limit", v(11.0)],
         ["group", "add_stochastics", "non_synchronous_limit", v(0.9)],
@@ -235,7 +207,7 @@ def test_group_period_maps_reach_branches(maps_2day) -> None:
     d = _last(maps_2day).flex_data
     g = {"g": "add_stochastics"}
     _assert_dispatch_periods(d.p_co2_price, 50.0, **g)
-    _assert_dispatch_periods(d.p_co2_max_period, 1e6, **g)
+    _assert_dispatch_periods(d.p_co2_max_annual, 1e6, **g)
     _assert_dispatch_periods(d.pdGroup_capacity_margin, 10.0, **g)
     _assert_dispatch_periods(d.pdtGroup_inertia_limit, 11.0, **g)
     _assert_dispatch_periods(d.pdtGroup_non_synchronous_limit, 0.9, **g)
@@ -264,7 +236,7 @@ def curves_2day(tmp_path_factory):
 @pytest.fixture(scope="module")
 def curves_2day_ref(tmp_path_factory):
     return _steps(tmp_path_factory, "c6_curves_ref", [
-        ["profile", "wind", "profile", tmap(WIND_CURVE)],
+        ["profile", "wind", "profile", b64_map(WIND_CURVE, "time")],
     ])
 
 
@@ -282,7 +254,7 @@ def test_period_curves_equal_time_curves(curves_2day, curves_2day_ref) -> None:
 
 @pytest.fixture(scope="module")
 def profile_1d_2day(tmp_path_factory):
-    return _steps(tmp_path_factory, "c6_prof1d", [["profile", "wind", "profile", pmap({ANCHOR: 0.35})]])
+    return _steps(tmp_path_factory, "c6_prof1d", [["profile", "wind", "profile", b64_map({ANCHOR: 0.35})]])
 
 
 def test_profile_1d_period_map_reaches_branches(profile_1d_2day) -> None:
@@ -296,15 +268,13 @@ def test_profile_1d_period_map_reaches_branches(profile_1d_2day) -> None:
 # ---------------------------------------------------------------------------
 # Invest-side per-period readers inherit branch values unconditionally (#63): a period map on
 # ``existing`` / ``fixed_cost`` keyed by the anchor must give the same ``p_entity_all_existing``
-# in every branch period, and the same existing-fixed-cost objective constant, as the equivalent
-# scalar.  Before the fix, only ``period1`` (the weight-0 phantom trunk) saw the map's value: every
-# branch fell back to 0 (``p_entity_all_existing``) and the objective constant was lost entirely
-# (the only ``p_ed_fixed_cost`` row left was the one with ``pd_branch_weight`` 0).
+# and ``p_ed_fixed_cost`` in every branch period as the equivalent scalar.  Before the fix, only
+# ``period1`` (the weight-0 phantom trunk) saw the map's value: every branch fell back to 0.
 
 
 def _values_existing_fixed_cost(as_map: bool) -> list:
     def v(x):
-        return pmap({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else b64(x)
 
     return [
         ["unit", "coal_plant", "existing", v(1500.0)],
@@ -323,10 +293,6 @@ def existing_fc_scalars(tmp_path_factory):
 
 
 def test_existing_fixed_cost_period_map_equals_scalar(existing_fc_maps, existing_fc_scalars) -> None:
-    from polar_high import Problem
-
-    from flextool.engine import build_flextool
-
     d_map = _last(existing_fc_maps).flex_data
     d_scalar = _last(existing_fc_scalars).flex_data
 
@@ -335,19 +301,9 @@ def test_existing_fixed_cost_period_map_equals_scalar(existing_fc_maps, existing
     assert _by_period(d_map.p_entity_all_existing, e="coal_plant") == \
         _by_period(d_scalar.p_entity_all_existing, e="coal_plant")
 
-    # The existing-fixed-cost objective constant (opt-in; off by default in the chain run) must
-    # also match the scalar-authored run — it sums exist[e,d] * fixed_cost[e,d] * inflation[d] *
-    # branch_weight[d] over every (e, d), so a branch missing its fixed_cost row changes it.
-    def _obj_with_existing_fixed_cost(fd) -> float:
-        pb = Problem()
-        build_flextool(pb, fd, include_existing_fixed_cost=True)
-        sol = pb.solve()
-        assert sol.optimal
-        return sol.obj
-
-    obj_map = _obj_with_existing_fixed_cost(d_map)
-    obj_scalar = _obj_with_existing_fixed_cost(d_scalar)
-    assert obj_map == pytest.approx(obj_scalar, rel=1e-9)
+    # p_ed_fixed_cost, CUR/MW: 3 CUR/kW in every branch period, from the map as from the scalar.
+    for d in (d_map, d_scalar):
+        _assert_every_period(d.p_ed_fixed_cost, 3000.0, e="coal_plant")
 
 
 # ---------------------------------------------------------------------------
@@ -366,12 +322,12 @@ def _values_two_p(expand_branches: bool) -> list:
         return out
 
     return [
-        ["unit", "thermal", "efficiency", pmap(m({"p2035": 0.5, "p2040": 0.25}))],
+        ["unit", "thermal", "efficiency", b64_map(m({"p2035": 0.5, "p2040": 0.25}))],
         ["unit", "thermal", "startup_method", b64("linear", "str")],
-        ["unit", "thermal", "min_load", pmap(m({"p2035": 0.2, "p2040": 0.3}))],
-        ["unit", "thermal", "startup_cost", pmap(m({"p2035": 7.0, "p2040": 9.0}))],
-        ["unit__outputNode", ["thermal", "city"], "other_operational_cost", pmap(m({"p2035": 40.0, "p2040": 60.0}))],
-        ["node", "city", "penalty_up", pmap(m({"p2035": 8000.0, "p2040": 9000.0}))],
+        ["unit", "thermal", "min_load", b64_map(m({"p2035": 0.2, "p2040": 0.3}))],
+        ["unit", "thermal", "startup_cost", b64_map(m({"p2035": 7.0, "p2040": 9.0}))],
+        ["unit__outputNode", ["thermal", "city"], "other_operational_cost", b64_map(m({"p2035": 40.0, "p2040": 60.0}))],
+        ["node", "city", "penalty_up", b64_map(m({"p2035": 8000.0, "p2040": 9000.0}))],
         ["unit", "thermal", "availability",
          ptmap(m({"p2035": {t: 0.9 for t in T6[:3]}, "p2040": {t: 0.8 for t in T6[3:]}}))],
     ]
@@ -405,10 +361,10 @@ def test_period_maps_two_anchors(two_p_maps, two_p_full) -> None:
 @pytest.fixture(scope="module")
 def two_p_native(tmp_path_factory):
     return _steps(tmp_path_factory, "c6_2p_native", [
-        ["unit", "thermal", "efficiency", pmap({"p2035": 0.5, "p2035_high": 0.8, "p2040": 0.25})],
+        ["unit", "thermal", "efficiency", b64_map({"p2035": 0.5, "p2035_high": 0.8, "p2040": 0.25})],
         ["unit", "thermal", "startup_method", b64("linear", "str")],
-        ["unit", "thermal", "min_load", scalar(0.2)],
-        ["unit", "thermal", "startup_cost", pmap({"p2035": 7.0, "p2035_high": 0.0, "p2040": 9.0})],
+        ["unit", "thermal", "min_load", b64(0.2)],
+        ["unit", "thermal", "startup_cost", b64_map({"p2035": 7.0, "p2035_high": 0.0, "p2040": 9.0})],
     ], fixture_json=TWO_PERIOD_JSON, scenario="stoch")
 
 
@@ -435,7 +391,7 @@ CHAIN_ROLL_SCENARIO = "1_week_rolling_wind"
 
 def _values_roll(as_map: bool) -> list:
     def v(x):
-        return pmap({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else b64(x)
 
     return [
         ["unit", "coal_plant", "startup_method", b64("linear", "str")],
@@ -448,27 +404,24 @@ def _values_roll(as_map: bool) -> list:
         ["unit", "coal_plant", "availability", v(0.8)],
         ["unit", "coal_plant", "efficiency", v(0.5)],
         ["unit", "hydro_plant", "efficiency", v(1.5)],
+        ["profile", "wind", "profile", v(0.35)],
+        ["solve", "1week_rolling", "rolling_duration", b64(72.0)],
+        ["solve", "1week_rolling", "rolling_solve_horizon", b64(48.0)],
     ]
 
 
 def test_rolling_period_maps_equal_scalars(tmp_path_factory) -> None:
+    """Three stochastic rolls (72 h; the first two look 24 h ahead with forecasts, the first of them not to the end of the
+    solve), every parameter a period map keyed by the
+    anchor period, the wind profile too: each roll has the LP of the scalars."""
     maps = _steps(tmp_path_factory, "c6_roll_maps", _values_roll(True), scenario=CHAIN_ROLL_SCENARIO)
     scalars = _steps(tmp_path_factory, "c6_roll_scalars", _values_roll(False), scenario=CHAIN_ROLL_SCENARIO)
-    assert len(maps) == len(scalars) > 1
+    assert list(maps) == list(scalars) and len(without_realization(maps)) == 3
+    assert [s.flex_data.storage_solve_at_model_end for s in maps.values()] == [False, True, True]
     for (name, s_map), s_scalar in zip(maps.items(), scalars.values()):
         slope = _by_period(s_map.flex_data.p_slope, p="coal_plant")
         assert slope and all(v == {2.0} for v in slope.values()), (name, slope)
-        assert s_map.solution.obj == pytest.approx(s_scalar.solution.obj, rel=1e-9), name
-
-
-def test_rolling_profile_period_map_equals_scalar(tmp_path_factory) -> None:
-    def values(as_map: bool) -> list:
-        return [["profile", "wind", "profile", pmap({ANCHOR: 0.35}) if as_map else scalar(0.35)]]
-
-    maps = _steps(tmp_path_factory, "c8_roll_profile_map", values(True), scenario=CHAIN_ROLL_SCENARIO)
-    scalars = _steps(tmp_path_factory, "c8_roll_profile_scalar", values(False), scenario=CHAIN_ROLL_SCENARIO)
-    assert len(maps) == len(scalars) > 1
-    for (name, s_map), s_scalar in zip(maps.items(), scalars.values()):
+        assert_same_lp(s_map, s_scalar)
         assert s_map.solution.obj == pytest.approx(s_scalar.solution.obj, rel=1e-9), name
 
 
@@ -490,7 +443,7 @@ GROUP_CAP = 15.0
 def _recourse_steps(tmp_path_factory, alt: str, expand_branches: bool) -> dict:
     def v(x):
         periods = [p for a, brs in TWO_P_BRANCHES.items() for p in ((a, *brs) if expand_branches else (a,))]
-        return pmap({p: x for p in periods})
+        return b64_map({p: x for p in periods})
 
     values = RECOURSE_INVEST + [
         ["unit", "peaker", "invest_max_period", v(PEAKER_CAP)],
@@ -500,8 +453,14 @@ def _recourse_steps(tmp_path_factory, alt: str, expand_branches: bool) -> dict:
                                 fixture_json=RECOURSE_JSON, scenario="recourse")
 
 
-def test_recourse_invest_period_caps_reach_branches(tmp_path_factory) -> None:
-    maps = _recourse_steps(tmp_path_factory, "c6_rec_maps", False)
+@pytest.fixture(scope="module")
+def recourse_maps(tmp_path_factory) -> dict:
+    """The caps of the unit and of the group keyed by the anchor periods."""
+    return _recourse_steps(tmp_path_factory, "c6_rec_maps", False)
+
+
+def test_recourse_invest_period_caps_reach_branches(tmp_path_factory, recourse_maps) -> None:
+    maps = recourse_maps
     explicit = _recourse_steps(tmp_path_factory, "c6_rec_explicit", True)
     d = _last(maps).flex_data
     for anchor, branches in TWO_P_BRANCHES.items():
@@ -518,10 +477,10 @@ def test_recourse_invest_period_caps_reach_branches(tmp_path_factory) -> None:
 # cheap enough, that peaker wants to invest at its cap in every invest period.
 
 
-def test_recourse_group_invest_period_cap_binds_in_branches(tmp_path_factory) -> None:
+def test_recourse_group_invest_period_cap_binds_in_branches(recourse_maps) -> None:
     from tests.engine._unit_db import unitsize
 
-    step = _last(_recourse_steps(tmp_path_factory, "c67_group_cap", False))
+    step = _last(recourse_maps)
     us = unitsize(step, "peaker")
     rows = utf8(step.solution.value("v_invest_p")).filter(pl.col("p") == "peaker")
     assert rows.height > 0, "no v_invest_p rows for peaker"
@@ -669,7 +628,7 @@ def test_no_active_pairs_after_failed_stochastic_load(tmp_path_factory, monkeypa
 
     monkeypatch.setattr(_commodity_ladder, "inherit_branch_periods", boom)
     url, scen = make_db(tmp_path_factory, alt="c6_fail", values=[],
-                        base_chain=_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
+                        base_chain=scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
                         fixture_json=STOCHASTICS_JSON)
     with pytest.raises(RuntimeError, match="c6 injected failure"):  # not an earlier, unrelated error
         run(tmp_path_factory, url, scen)

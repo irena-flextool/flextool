@@ -50,6 +50,7 @@ from flextool.engine.input._piecewise_curve import curves_by_unit, rises_first, 
 from flextool.input_derivation._method_constants import MIN_TIME_ENABLES, STARTUP_CLASSES, startup_class
 from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._specs import METHODS_MAPPING
+from flextool.input_derivation._validators._common import delayed_units
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -205,14 +206,7 @@ def derive_process_method(
     # Units only: a connection ``delay`` is not implemented and is ignored
     # (``_validators.validate_connection_delay`` warns about it); it must
     # not make the connection ``fork_yes``.
-    delayed_processes: set[str] = set()
-    for cl in ["unit"]:
-        for pv in backend.find_parameter_values(
-            entity_class_name=cl, parameter_definition_name="delay",
-        ):
-            if pv["type"] is None:
-                continue
-            delayed_processes.add(pv["entity_byname"][0])
+    delayed_processes = delayed_units(backend)
 
     # --- Collect all processes and which class they belong to ---
     all_processes: dict[str, str] = {}  # process_name -> "unit" or "connection"
@@ -338,8 +332,8 @@ def _list_lacks_min_uptime(backend) -> bool:
 
 def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gated: dict[str, list[str]],
                                methods: dict[str, str], explicit: set[str], online: set[str]) -> None:
-    """W-0231: the units with a minimum time above 0 that their ``minimum_time_method`` does not enable.  An
-    explicit ``none`` is a deliberate switch-off and gives no warning, except on a corrupted list or for a unit
+    """W-0231: the units with a minimum time above 0 and no ``minimum_time_method`` value (a forgotten switch).  An
+    explicit ``minimum_time_method`` is a choice and gives no warning, except on a corrupted list or for a unit
     the database upgrade could not decide (the marker ``minimum_time_method_written``)."""
     missing = {name: [u for u in times[name] if u not in gated[name]] for name in times}
     if not any(missing.values()):
@@ -350,10 +344,9 @@ def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gate
     corrupted = _list_lacks_min_uptime(backend)
     details: dict[str, str] = {}
     for unit in dict.fromkeys(u for name in times for u in missing[name]):
-        if methods[unit] == "none" and unit in explicit and not corrupted and unit not in undecided:
+        if unit in explicit and not corrupted and unit not in undecided:
             continue
-        method = (methods[unit] if unit in explicit else "none (not set)" if methods[unit] == "none"
-                  else f"{methods[unit]} (default)")
+        method = methods[unit] if unit in explicit else "none (not set)"
         lost = [name for name in times if unit in missing[name]]
         text = ", ".join(f"{name} {times[name][unit]:g} h" for name in lost) + f", minimum_time_method {method}; "
         text += ("; ".join(_TIME_ROWS[name] for name in lost) if unit in online

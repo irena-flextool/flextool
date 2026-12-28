@@ -14,13 +14,14 @@ Every database is a JSON fixture plus an override alternative (canonical how-to 
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from tests._support.coded_warnings import capture_coded
-from tests.engine._lp_rows import coef, row_terms
+from tests.engine._lp_rows import coef, row_bounds, row_terms
 from tests.engine._unit_db import b64, build, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
@@ -79,10 +80,16 @@ def test_internal_line_not_counted_single_solve(tmp_path_factory) -> None:
     assert step.solution.obj == pytest.approx(1_588_494_588.0718954, rel=1e-8)
 
 
-def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
+@pytest.fixture(scope="module")
+def dc_step(tmp_path_factory):
+    """The single solve with west_north is_DC and wind flagged (read only)."""
+    return list(_gwe(tmp_path_factory, "ns_dc", DC_WN).values())[-1]
+
+
+def test_dc_connection_counts_with_flagged_unit(dc_step) -> None:
     """west_north is_DC with wind flagged: process_sink_nonSync holds both of its nodes and
     its flow north → west is non-synchronous infeed (+unitsize · Δt = 100) in every row."""
-    step = list(_gwe(tmp_path_factory, "ns_dc", DC_WN).values())[-1]
+    step = dc_step
     fd = step.flex_data
     sink_ns = _pairs(fd.process_sink_nonSync)
     # The flagged wind arc and both nodes of the DC connection (tests.json flags no other arc).
@@ -95,21 +102,29 @@ def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
     assert step.solution.obj == pytest.approx(1_590_055_502.7108438, rel=1e-8)
 
 
-@pytest.mark.parametrize("variant", ["net", "dc"])
-def test_rolling_rows_equal_single_solve(tmp_path_factory, variant: str) -> None:
-    """Rolling dispatch (36 h / 24 h) of the same model: every roll has the single solve's inside set and
-    non-sync row coefficients at its steps (the synthetic-solve path follows the same rule)."""
-    extra = DC_WN if variant == "dc" else []
-    single = list(_gwe(tmp_path_factory, f"ns_{variant}_1", extra).values())[-1]
-    ref = row_terms(build(single.flex_data), "non_sync_constraint", "gwe,")
-    rolls = _gwe(tmp_path_factory, f"ns_{variant}_r", extra + ROLLING)
+def test_rolling_rows_equal_single_solve(tmp_path_factory, dc_step) -> None:
+    """Rolling dispatch (36 h / 24 h) of the same model, a flagged unit and an is_DC line: every roll has the single
+    solve's inside set and its non-sync rows, coefficients and bounds, at its steps (the synthetic-solve path follows
+    the same rule).
+
+    The upper bound is the demand's share of the limit: 0.3 x (589 west + 300 east) = 266.7 MWh at t0001.  A roll
+    that loses its demand has the bound 0 and the same coefficients, so the wind it may use drops to nothing."""
+    single = dc_step
+    single_pb = build(single.flex_data)
+    ref = row_terms(single_pb, "non_sync_constraint", "gwe,")
+    ref_bounds = row_bounds(single_pb, "non_sync_constraint", "gwe,")
+    assert ref_bounds["non_sync_constraint[gwe,p2020,t0001]"] == pytest.approx((-math.inf, 266.7))
+    rolls = _gwe(tmp_path_factory, "ns_dc_r", DC_WN + ROLLING)
     assert len(rolls) >= 2, list(rolls)
     for name, step in rolls.items():
         fd = step.flex_data
         assert _pairs(fd.process_group_inside_nonSync) == {("west_east", "gwe")}, name
         assert _pairs(fd.process_sink_nonSync) == _pairs(single.flex_data.process_sink_nonSync), name
-        rows = row_terms(build(fd), "non_sync_constraint", "gwe,")
+        pb = build(fd)
+        rows = row_terms(pb, "non_sync_constraint", "gwe,")
         assert rows, name
+        for row, bounds in row_bounds(pb, "non_sync_constraint", "gwe,").items():
+            assert bounds == pytest.approx(ref_bounds[row], rel=1e-12), (name, row)
         for row, terms in rows.items():
             assert terms.keys() == ref[row].keys(), (name, row)
             for col, v in terms.items():
@@ -186,34 +201,33 @@ def test_howto_battery_connection_inside(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# one-variable connection across the boundary (owner question Q-c15d-B: warning by default)
+# one-variable connection across the boundary
 
 
+def test_one_variable_crossing_warning(tmp_path_factory) -> None:
+    """One warning, for the one-variable line that leaves a non-synchronous group, with the connection, the group and
+    the advice exclusive_mip.  Groups gw = {west} and gwn = {west, north}; four lines, by hand:
 
-
-@pytest.mark.parametrize("case,expect", [
-    ("1var_crossing", True), ("regular_crossing", False), ("exact_crossing", False),
-    ("1var_inside", False), ("1var_dc_crossing", False)])
-def test_one_variable_crossing_warning(tmp_path_factory, case: str, expect: bool) -> None:
-    """A one-variable west_north with one end in {west, east} warns once (naming the connection and the group,
-    recommending exclusive_mip); a regular or exclusive_mip line, a one-variable line with both ends in the group and an is_DC
-    one-variable line (its two-way flow tightens the limit) do not."""
-    nodes = ["west", "east", "north"] if case == "1var_inside" else ["west", "east"]
-    ents, vals = _ns_group("gwe", nodes, 0.3)
-    method = {"1var": "no_losses_no_variable_cost", "regular": "regular", "exact": "exclusive_mip"}[case.split("_")[0]]
-    vals = vals + WIND + [["connection", "west_north", "transfer_method", b64(method, "str")]]
-    if method == "no_losses_no_variable_cost":
-        vals.append(["connection", "west_north", "efficiency", b64(1.0, "float")])
-    if case == "1var_dc_crossing":
-        vals += DC_WN
+    * west_north, one-variable: leaves gw (warned), inside gwn (not);
+    * west_east, one-variable and is_DC: leaves both, but its two-way flow tightens the limit (not);
+    * east_north, exclusive_mip: leaves gwn (not);
+    * a new regular line west - east: leaves both (not)."""
+    e1, v1 = _ns_group("gw", ["west"], 0.3)
+    e2, v2 = _ns_group("gwn", ["west", "north"], 0.3)
+    line = "west_east_regular"
+    ents = [["connection", line, None], ["connection__node__node", [line, "west", "east"], None]]
+    methods = {"west_north": "no_losses_no_variable_cost", "west_east": "no_losses_no_variable_cost",
+               "east_north": "exclusive_mip", line: "regular"}
+    vals = [["connection", c, "transfer_method", b64(m, "str")] for c, m in methods.items()] + [
+        ["connection", "west_north", "efficiency", b64(1.0, "float")],
+        ["connection", "west_east", "efficiency", b64(1.0, "float")],
+        ["connection", "west_east", "is_DC", b64("yes", "str")],
+        ["connection", line, "efficiency", b64(0.9, "float")], ["connection", line, "existing", b64(100.0, "float")]]
     with capture_coded() as got:
-        _steps(tmp_path_factory, f"ns_w_{case}", ents, vals, NET)
+        _steps(tmp_path_factory, "ns_warn", e1 + e2 + ents, v1 + v2 + WIND + vals, NET)
     hits = [n for call in got.calls if call.code == "W-0104" for n in call.names]
-    if expect:
-        assert hits == ["west_north, gwe"], hits
-        assert got.detail("W-0104", "west_north, gwe") == "use transfer_method exclusive_mip"
-    else:
-        assert not hits, hits
+    assert hits == ["west_north, gw"], hits
+    assert got.detail("W-0104", "west_north, gw") == "use transfer_method exclusive_mip"
 
 
 # ---------------------------------------------------------------------------

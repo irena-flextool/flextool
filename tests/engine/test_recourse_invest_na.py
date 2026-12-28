@@ -10,7 +10,6 @@ investment solve: its forecasts operate on their own from the reveal.
 """
 from __future__ import annotations
 
-import os
 
 import pytest
 
@@ -21,16 +20,8 @@ SOLVE = "2day_dispatch"
 
 @pytest.fixture(scope="module")
 def na_run(scenario_run):
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        return scenario_run("recourse_na",
-                            db_fixture="stoch_two_period_invest_na")
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    return scenario_run("recourse_na",
+                        db_fixture="stoch_two_period_invest_na")
 
 
 @pytest.fixture(scope="module")

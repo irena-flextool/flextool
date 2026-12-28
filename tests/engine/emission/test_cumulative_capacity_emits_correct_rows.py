@@ -33,7 +33,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_cumulative_capacity_emits_correct_rows(scenario_run)-> None:
     pb, data = build(
         scenario_run("network_coal_wind_battery_invest_cumulative")

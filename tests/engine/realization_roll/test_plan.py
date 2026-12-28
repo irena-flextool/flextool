@@ -22,6 +22,8 @@ from flextool.engine.preprocess.emit._solve_writers import derive_solve_branch_w
 from flextool.engine.solve import _realization_tail as rt
 from flextool.engine.solve._realization_tail import RollTail, RollWindow
 
+from tests.db_utils import new_db
+
 S = "s"
 
 
@@ -325,13 +327,10 @@ def _seam_input(tmp_path, monkeypatch, fixture: str, scenario: str):
     tests_dir = str(Path(__file__).resolve().parents[2])
     if tests_dir not in sys.path:
         sys.path.insert(0, tests_dir)
-    from db_utils import json_to_db
     from flextool.engine import run_chain_from_db
     from flextool.engine.solve._run_model import _native_run_model
-    from flextool.update_flextool.db_migration import migrate_database
 
-    url = json_to_db(FIXTURES / fixture, tmp_path / "db.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "db.sqlite", FIXTURES / fixture)
     seen: dict = {}
 
     def capture(solve_cfg, rolls, timelines):
@@ -341,7 +340,6 @@ def _seam_input(tmp_path, monkeypatch, fixture: str, scenario: str):
 
     default = _native_run_model._roll_tail_plans
     monkeypatch.setattr(_native_run_model, "_roll_tail_plans", capture)
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     work = tmp_path / "work"
     work.mkdir()
     with pytest.raises(_Stop):

@@ -37,6 +37,9 @@ import polars as pl
 import pytest
 from polar_high import Param, Problem, Sum
 
+from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
+
 
 SHIMS = Path(__file__).resolve().parent / "shims"
 SOLVE = "y2020_2day_dispatch"
@@ -352,18 +355,13 @@ def test_market_stage_rolls_run_on_their_solves_solver(solver, shim, tmp_path) -
     hand-computed 4 380 000 of ``tests/engine/test_separate_dispatch_noinvest_capacity.py``.  Xpress is left out:
     the model has integers."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     check_db = _check_db_module()
     data = json.loads((check_db.REPO / "tests" / "fixtures" / "separate_dispatch_noinvest.json").read_text(encoding="utf-8"))
-    data = check_db._lp_snapshot()._overlay(data, name="on_solver", base="separate_dispatch_noinvest", values=[
+    data = lp_snapshot()._overlay(data, name="on_solver", base="separate_dispatch_noinvest", values=[
         ["solve", "stoch_rd_uc", "solver", solver], ["solve", "stoch_rd_uc", "solver_mip_gap", 0.2],
         ["solve", "stoch_rd_dispatch", "solver", solver], ["solve", "stoch_rd_dispatch", "solver_mip_gap", 0.2]])
-    json_path = tmp_path / "rd.json"
-    json_path.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(json_path, tmp_path / "rd.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "rd.sqlite", data)
     steps = run_chain_from_db(input_db_url=url, scenario_name="on_solver", work_folder=tmp_path / "w",
                               solver_config_dir=_cfg(tmp_path, solver, f"{THREADS[solver]} 1\n"),
                               run_options=_run_options(url))

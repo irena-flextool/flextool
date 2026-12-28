@@ -43,6 +43,7 @@ if str(TEST_DIR) not in sys.path:
 
 from flextool.engine import run_chain_from_db  # noqa: E402
 from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402
+from tests.db_utils import scenario_chain  # noqa: E402
 from tests.engine._unit_db import b64, make_db  # noqa: E402
 
 pytestmark = pytest.mark.solver
@@ -82,21 +83,6 @@ _MULTISOLVE_DISPATCH_36_24 = [
     ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
     ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
 ]
-
-
-def _scenario_chain(scenario: str) -> list[str]:
-    """The alternative chain of ``scenario`` in tests.json (first alternative first)."""
-    import json
-
-    rows = [r for r in json.loads((TEST_DIR / "fixtures" / "tests.json").read_text())["scenario_alternatives"]
-            if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
 
 
 # The bidirectional connection of the multi-solve scenario, as the input names it (first node ``west``, second
@@ -286,7 +272,7 @@ def test_spinedb_parquet_replay_matches_native_multisolve(
     """
     # --- 1. run the (multi-solve) cascade ----------------------------------
     url, scenario = make_db(tmp_path_factory, alt="spinedb_multisolve", values=_MULTISOLVE_DISPATCH_36_24,
-                            base_chain=_scenario_chain(MULTISOLVE_SCENARIO))
+                            base_chain=scenario_chain(TEST_DIR / "fixtures" / "tests.json", MULTISOLVE_SCENARIO))
     steps = run_chain_from_db(
         input_db_url=url,
         scenario_name=scenario,

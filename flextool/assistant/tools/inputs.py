@@ -231,6 +231,15 @@ def _check_parameter(db: _db.InputDB, entity_class: str, parameter: str) -> None
 # Value records
 
 
+def _changed_default_note(db: _db.InputDB, entity_class: str, parameter: str) -> list[str]:
+    """The note on a value that comes from a default which is not FlexTool's."""
+    found = db.changed_defaults.get((entity_class, parameter))
+    if found is None:
+        return []
+    return [render("changed_default", {"entity_class": entity_class, "parameter": parameter,
+                                       "shipped": "empty" if found.shipped is None else found.shipped})]
+
+
 def value_record(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView, entity_class: str,
                  byname: tuple[str, ...], parameter: str, *, max_rows: int,
                  time_range: tuple[str, str] | None = None) -> dict:
@@ -275,9 +284,10 @@ def value_record(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView,
             value = default
             record.update(stored=False, is_default=True, **_values.summarize(default, max_rows=max_rows,
                                                                               time_range=time_range))
+            notes += _changed_default_note(db, entity_class, parameter)
         else:
             record.update(stored=False, is_default=False, value=None)
-            notes.append(render("no_value", {}))
+            notes += _changed_default_note(db, entity_class, parameter) or [render("no_value", {})]
         record["provenance"] = {"from_alternative": None, "alternatives_highest_first": list(reversed(view.ranked)),
                                 "overridden": []}
         outside = view.outside(entity_class, byname, parameter)
@@ -558,8 +568,8 @@ def _cell(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView, entity
         definition = db.definition(entity_class, parameter)
         value = definition.default() if definition is not None else None
         is_default = value is not None
-        if value is None:
-            notes.append(render("no_value", {}))
+        notes += _changed_default_note(db, entity_class, parameter) or (
+            [render("no_value", {})] if value is None else [])
     shape = None
     if value is not None:
         shape, shape_note = _values.shape_of(entity_class, parameter, ", ".join(byname), value)

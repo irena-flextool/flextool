@@ -108,8 +108,11 @@ class TestRunProjectRooting(unittest.TestCase):
     def _run(self, scenario_folders, *, plot_dir, plot_dir_is_default):
         captured: dict = {}
 
-        def _capture_plot(*args, **kwargs):
+        def _capture_plans(*args, **kwargs):
             captured["color_path"] = kwargs.get("color_path")
+            return []
+
+        def _capture_plot(*args, **kwargs):
             captured["write_plot_data"] = kwargs.get("write_plot_data")
 
         with (
@@ -121,7 +124,11 @@ class TestRunProjectRooting(unittest.TestCase):
                 "flextool.scenario_comparison.orchestrator.combine_dispatch_mappings",
             ),
             patch(
-                "flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes",
+                "flextool.scenario_comparison.orchestrator.compute_all_plot_plans",
+                side_effect=_capture_plans,
+            ),
+            patch(
+                "flextool.scenario_comparison.orchestrator.write_plot_files",
                 side_effect=_capture_plot,
             ),
         ):

@@ -16,9 +16,10 @@ deviation, the fee and its cost.  This module writes the fee tables and the cost
 * ``profile_fee_dt_eefstp`` / ``profile_fee_d_eefstp``: the same for the profiles, with the columns (entity, node,
   profile, side, tier, quantity): the unit, connection or storage, the node of the profiled flow (a storage state:
   its node) and the profile; ``deviation`` in MW (MWh of storage level on a state profile), per year Σ_t deviation ·
-  step_duration · weight / period share (MWh/a; MWh·h/a on a state);
+  step_duration · weight / period share (MWh/a; MWh·h/a on a state).  Where the fee also counts the reserve of the flow, two
+  more quantities, ``reserve_deviation`` and ``reserve_cost``: the parts of the two that are reserve beyond the profile;
 * ``group_fee_d_glstp`` period × (group, limit, side, tier, quantity), per year: the CO2 caps' settled excess
-  ``deviation`` [t/a] (``period``: the excess over the realized part of the period / period share; ``total``: the
+  ``deviation`` [t/a] (``annual``: the excess over the realized part of the period / period share; ``cumulative``: the
   excess over the horizon spread over the realized periods by their represented years, / years_represented) and
   ``cost`` [CUR/a], likewise.
 
@@ -26,7 +27,7 @@ Cost lines (:func:`fee_cost_lines`), each only in a run that has its fee: per st
 ``instant flow fee`` and ``profile fee`` (``costs_dt_p``, then annualised and discounted like the other operating
 costs), per period ``user constraint period fee`` (a year's cost), ``cumulative flow fee`` (the settled fee of the
 period, annualised by the period share like an operating cost) and ``CO2 fee`` (the settled fees of the CO2 caps:
-a period cap's annualised by the period share, a total cap's by years_represented), discounted with the operations
+an annual cap's annualised by the period share, a cumulative cap's by years_represented), discounted with the operations
 factor.
 """
 from __future__ import annotations
@@ -45,8 +46,8 @@ PROFILE_LINE = "profile fee"
 #: The cost line of the settled fees of the CO2 caps (both families) and their report families
 #: (``engine.output._co2_fee_settlement``; this module does not import the engine).
 CO2_LINE = "CO2 fee"
-CO2_PERIOD_CAP = "CO2 period cap"
-CO2_TOTAL_CAP = "CO2 total cap"
+CO2_ANNUAL_CAP = "annual CO2 cap"
+CO2_CUMULATIVE_CAP = "cumulative CO2 cap"
 #: ``line -> (family, level)`` of the per-step cost lines and ``line -> ((family, level), ...)`` of the per-period
 #: ones (report rows ``family`` / ``level``).
 STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step"),
@@ -55,7 +56,7 @@ STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step")
 PERIOD_LINES: dict[str, tuple[tuple[str, str], ...]] = {
     PERIOD_LINE: (("user constraint", "period"),),
     CUMULATIVE_FLOW_LINE: (("cumulative flow", "settled"),),
-    CO2_LINE: ((CO2_PERIOD_CAP, "settled"), (CO2_TOTAL_CAP, "settled")),
+    CO2_LINE: ((CO2_ANNUAL_CAP, "settled"), (CO2_CUMULATIVE_CAP, "settled")),
 }
 _FAMILY = "user constraint"
 _PROFILE_FAMILY = "profile"
@@ -65,6 +66,8 @@ _FLOWGROUP_LIMIT = {"instant flow": "instant", "cumulative flow": "cumulative"}
 _FLOWGROUP_COLUMNS = ["flowGroup", "limit", "side", "tier", "quantity"]
 _PROFILE_COLUMNS = ["entity", "node", "profile", "side", "tier", "quantity"]
 _GROUP_COLUMNS = ["group", "limit", "side", "tier", "quantity"]
+#: The parts of a profile's deviation and cost that are reserve.
+_RESERVE_PART = ("reserve_deviation", "reserve_cost")
 
 
 def _rows(v, level: str, family: str = _FAMILY) -> "pl.DataFrame | None":
@@ -76,14 +79,20 @@ def _rows(v, level: str, family: str = _FAMILY) -> "pl.DataFrame | None":
 
 
 def _wide(frame: pd.DataFrame, index: list[str], columns: "list[str]" = _COLUMNS) -> pd.DataFrame:
-    """``frame`` (index columns, the entity columns of ``columns``, deviation, cost) as index × ``columns`` (the
-    last one ``quantity``), the column entities in first-appearance order."""
+    """``frame`` (index columns, the entity columns of ``columns``, deviation, cost and, for the profiles, the reserve's part
+    of both, empty where the fee counts no reserve) as index × ``columns`` (the last one ``quantity``), the column entities in
+    first-appearance order."""
     keys = columns[:-1]
-    long = frame.melt(id_vars=[*index, *keys], value_vars=["deviation", "cost"],
+    reserve = [q for q in _RESERVE_PART if q in frame.columns]
+    long = frame.melt(id_vars=[*index, *keys], value_vars=["deviation", "cost", *reserve],
                       var_name="quantity", value_name="value")
     wide = long.pivot_table(index=index, columns=columns, values="value", aggfunc="sum", sort=False)
     order = (frame[keys].drop_duplicates()
-             .merge(pd.DataFrame({"quantity": ["deviation", "cost"]}), how="cross"))
+             .merge(pd.DataFrame({"quantity": ["deviation", "cost", *reserve]}), how="cross"))
+    if reserve:
+        with_reserve = frame.loc[frame[reserve[0]].notna(), keys].drop_duplicates().assign(__reserve=True)
+        order = order.merge(with_reserve, on=keys, how="left")
+        order = order[~order["quantity"].isin(reserve) | order["__reserve"].notna()]
     return wide.reindex(columns=pd.MultiIndex.from_frame(order[columns]))
 
 
@@ -93,7 +102,8 @@ def _annual_steps(dt: pd.DataFrame, par) -> pd.DataFrame:
     weights = (par.step_duration.reindex(dt.index) * par.timestep_weight.reindex(dt.index))
     quantity = dt.columns.get_level_values("quantity")
     annual = dt.copy()
-    annual.loc[:, quantity == "deviation"] = dt.loc[:, quantity == "deviation"].mul(weights, axis=0)
+    level = quantity.isin(["deviation", _RESERVE_PART[0]])
+    annual.loc[:, level] = dt.loc[:, level].mul(weights, axis=0)
     annual = annual.groupby(level="period", sort=False).sum(min_count=1)
     return annual.div(par.complete_period_share_of_year.reindex(annual.index), axis=0)
 
@@ -135,7 +145,10 @@ def profile_fees(par, s, v, r, debug):
         return []
     parts = pl.col("entity").str.split(ENTITY_SEPARATOR)
     frame = (step.select(parts.list.get(0).alias("entity"), parts.list.get(1).alias("node"),
-                         parts.list.get(2).alias("profile"), "side", "tier", "period", "time", "deviation", "cost")
+                         parts.list.get(2).alias("profile"), "side", "tier", "period", "time", "deviation", "cost",
+                         pl.col("reserve").alias(_RESERVE_PART[0]),
+                         (pl.when(pl.col("deviation") == 0.0).then(pl.col("reserve"))
+                          .otherwise(pl.col("cost") * pl.col("reserve") / pl.col("deviation"))).alias(_RESERVE_PART[1]))
              .to_pandas())
     dt = _wide(frame, ["period", "time"], _PROFILE_COLUMNS).reindex(s.dt_realize_dispatch)
     d = _annual_steps(dt, par)
@@ -166,10 +179,10 @@ def flowgroup_fees(par, s, v, r, debug):
 
 
 def _annual_settled(frame: pd.DataFrame, family: str, par) -> pd.DataFrame:
-    """A settled table (index period) per year: a CO2 total cap's rows (represented tonnes over the period's
+    """A settled table (index period) per year: a cumulative CO2 cap's rows (represented tonnes over the period's
     years) over years_represented, the other families' (the amount over the realized part of the period) over the
     period share."""
-    if family == CO2_TOTAL_CAP:
+    if family == CO2_CUMULATIVE_CAP:
         return frame.div(par.years_represented_d.reindex(frame.index), axis=0)
     return frame.div(par.complete_period_share_of_year.reindex(frame.index), axis=0)
 
@@ -177,7 +190,7 @@ def _annual_settled(frame: pd.DataFrame, family: str, par) -> pd.DataFrame:
 def co2_fees(par, s, v, r, debug):
     """``group_fee_d_glstp`` (module docstring); none without a fee."""
     parts = []
-    for family, limit in ((CO2_PERIOD_CAP, "period"), (CO2_TOTAL_CAP, "total")):
+    for family, limit in ((CO2_ANNUAL_CAP, "annual"), (CO2_CUMULATIVE_CAP, "cumulative")):
         settled = _rows(v, "settled", family)
         if settled is None:
             continue
