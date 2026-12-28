@@ -13,17 +13,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.data_models import TimeSeriesResults
+from flextool.scenario_comparison import ramp_plots
 from flextool.scenario_comparison.ramp_plots import (
     RAMP_BAND_KEYS,
-    build_ramp_envelope_figure,
     create_ramp_plots,
-    histogram_data,
     ramp_band_colors,
     ramp_histogram,
     ramp_histogram_bins,
-    room_lines,
 )
+from tests._support.result_frames import table
 
 matplotlib.use("Agg")
 
@@ -47,6 +47,14 @@ def _entity_b(net_t3: float) -> pd.DataFrame:
     frame.loc[("p", "t1"), ["ramp_net_load", "ramp_demand"]] = [-8.0, 6.0]
     frame.loc[("p", "t3"), ["ramp_net_load", "ramp_demand"]] = [net_t3, 12.0]
     return frame
+
+
+def histogram_data(*by_scenario: dict) -> dict:
+    return ramp_plots.histogram_data(*({s: table(of) for s, of in given.items()} for given in by_scenario))
+
+
+def room_lines(envelopes: list, transitions: list) -> tuple[float, float]:
+    return ramp_plots.room_lines([table(of) for of in envelopes], [table(of) for of in transitions])
 
 
 def _hist(envelopes: dict) -> dict:
@@ -141,18 +149,18 @@ def test_band_colors_from_the_template_and_the_default() -> None:
 
 def _results() -> TimeSeriesResults:
     """Combined comparison frames of one scenario: node n (entity A of Case 6) and group G (the same rows)."""
-    def wide(frame: pd.DataFrame, entity: str, level: str) -> pd.DataFrame:
+    def wide(frame: pd.DataFrame, entity: str, level: str) -> ResultTable:
         out = frame.copy()
         out.columns = pd.MultiIndex.from_product([["S"], [entity], BANDS], names=["scenario", level, "band"])
-        return out
+        return table(out)
 
     res = TimeSeriesResults()
     res.node_ramp_envelope_dt_ep = wide(ENTITY_A, "n", "node")
     res.nodeGroup_ramp_envelope_dt_gp = wide(ENTITY_A, "G", "group")
-    res.timestep_hours_dt = pd.DataFrame(
-        {("S", "timestep_hours"): WEIGHTS}).rename_axis(columns=["scenario", "param"])
-    res.transition_hours_dt = pd.DataFrame(
-        {("S", "transition_hours"): TRANS}).rename_axis(columns=["scenario", "param"])
+    res.timestep_hours_dt = table(pd.DataFrame(
+        {("S", "timestep_hours"): WEIGHTS}).rename_axis(columns=["scenario", "param"]))
+    res.transition_hours_dt = table(pd.DataFrame(
+        {("S", "transition_hours"): TRANS}).rename_axis(columns=["scenario", "param"]))
     return res
 
 
@@ -160,7 +168,7 @@ def test_envelope_figure_draws_the_bands_and_lines() -> None:
     """The envelope of Case 1's node: one legend entry per band, outermost first, then the demand (solid gold) and
     the net-load (dotted black) line, not stacked; a band's up and down part share its colour; empty rows are
     gaps."""
-    fig = build_ramp_envelope_figure(ENTITY_A, "n", timeline=(0, 4), keep_plot_data=True)
+    fig = ramp_plots.build_ramp_envelope_figure(table(ENTITY_A), "n", timeline=(0, 4), keep_plot_data=True)
     ax = fig.axes[0]
     labels = ax.get_legend().get_texts()
     assert [t.get_text() for t in labels] == ["Connections", "VRE", "Storage", "Units", "Demand ramp",
@@ -181,8 +189,8 @@ def test_envelope_figure_draws_the_bands_and_lines() -> None:
     net = net_line.get_ydata()
     assert net[0] == 35.0 and math.isnan(net[1]) and net[2] == -50.0
     assert "change toward the next step" in ax.get_ylabel()
-    table = fig.flextool_plot_batch[0]
-    assert (len(table.rows), len(table.series)) == (4, 10)
+    drawn = fig.flextool_plot_batch[0]
+    assert (len(drawn.rows), len(drawn.series)) == (4, 10)
 
 
 def test_comparison_run_writes_png_and_csv(tmp_path) -> None:
@@ -223,7 +231,6 @@ def test_histogram_periods_in_first_seen_order() -> None:
 def test_a_ramp_plot_that_fails_costs_itself_only(tmp_path, monkeypatch) -> None:
     """The envelope fails while it is drawn: it is named, and the frequency plot of the same nodeGroup is written."""
     from flextool.common_utils.viewer_failures import ViewerFailures
-    from flextool.scenario_comparison import ramp_plots
 
     def fail(*_args, **_kwargs):
         raise ValueError("cannot draw")

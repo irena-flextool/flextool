@@ -15,7 +15,7 @@ from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
 from flextool.plot_outputs.plan import build_figure_from_plan
 from tests._support.plot_figures import live_plan
-from tests._support.result_frames import long_table
+from tests._support.result_frames import long_table, table
 
 #: Rows 0-5 of one period; row 2 is empty in every column; a timeline break at t5.
 _TIMES = [f"t{i}" for i in range(6)]
@@ -88,7 +88,7 @@ def test_comparison_dispatch_plot_draws_nothing_at_gap_rows() -> None:
     index = pd.MultiIndex.from_tuples([("p1", t) for t in _TIMES], names=["period", "time"])
     df = pd.DataFrame({"coal": np.arange(6, dtype=float) + 1.0, "wind": np.full(6, 2.0)}, index=index)
     breaks = [("p1", "t3")]
-    fig = _build_dispatch_figure(df, None, title="gaps", timeline=(0, len(df)), break_times=breaks)
+    fig = _build_dispatch_figure(table(df), None, title="gaps", timeline=(0, len(df)), break_times=breaks)
     ax = fig.axes[0]
     assert len(ax.collections) == 2
     covered: set[int] = set()

@@ -303,6 +303,18 @@ def _write_list_sheet(book, sheet_name: str, columns: list[str], rows: list[dict
     return worksheet
 
 
+def write_plain_sheet(worksheet, table: ResultTable) -> None:
+    """*table* (one column level) below one header row, with the row labels repeated in every row and no units."""
+    row_levels = table.rows.columns
+    _refuse_too_large(worksheet, table.rows.height + 1, len(row_levels) + table.values.width)
+    for column, header in enumerate(table.columns.to_series(), len(row_levels)):
+        _write_texts(worksheet, 0, column, [header])
+    _write_header(worksheet, row_levels)
+    for column, labels in enumerate(table.rows.iter_columns()):
+        _write_texts(worksheet, 1, column, labels.to_list())
+    _write_values(worksheet, table, 1, len(row_levels))
+
+
 # -- the lists of units --------------------------------------------------------------------------------------------
 
 def units_sheet_row(sheet_name: str, raw_key: str, measures: list[ColumnMeta | None]) -> dict[str, str]:
@@ -336,7 +348,7 @@ def _metadata_rows(sheet_name: str, raw_key: str, table: ResultTable, ctx=None) 
     return out
 
 
-#: The arguments of ``xlsxwriter.Workbook`` (and ``engine_kwargs`` of a ``pd.ExcelWriter``) with which every string is
+#: The arguments of ``xlsxwriter.Workbook`` with which every string is
 #: written as text.  xlsxwriter would otherwise turn a string that starts with ``=`` into a formula and a URL-like one
 #: into a link, and names from the input data (entities, scenarios, alternatives) are row and column labels.
 XLSX_TEXT_OPTIONS = {"options": {"strings_to_formulas": False, "strings_to_urls": False}}

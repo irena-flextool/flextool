@@ -21,7 +21,7 @@ from flextool.plot_outputs.format_helpers import (
 )
 from flextool.process_outputs._timeline_breaks import timeline_breaks
 from flextool.scenario_comparison.step_frames import insert_timeline_breaks
-from tests._support.result_frames import labels
+from tests._support.result_frames import frame, labels, table
 
 LINK = ["period", "time", "period_previous", "time_previous"]
 
@@ -127,7 +127,7 @@ def test_insert_puts_gap_rows_at_the_breaks_and_keeps_values():
     rows equal the input row for row."""
     df = _frame(TWO_PERIODS)
     breaks = [("p2", "t0047"), ("p2", "t0049")]
-    out = insert_timeline_breaks(df, breaks)
+    out = frame(insert_timeline_breaks(table(df), breaks))
     assert len(out) == len(df) + 3 * 2
     gap = out.isna().all(axis=1).to_numpy()
     assert np.flatnonzero(gap).tolist() == [5, 6, 7, 10, 11, 12]
@@ -137,7 +137,7 @@ def test_insert_puts_gap_rows_at_the_breaks_and_keeps_values():
 
 
 def test_insert_without_matching_breaks_returns_the_frame():
-    df = _frame(TWO_PERIODS)
+    df = table(_frame(TWO_PERIODS))
     assert insert_timeline_breaks(df, [("p3", "t0049")]) is df
     assert insert_timeline_breaks(df, None) is df
 
@@ -184,7 +184,7 @@ def test_write_and_load_round_trip_with_union(tmp_path):
 def test_earlier_formats_are_ignored(tmp_path, old):
     """GMPL-era files (period in the first column), comparison files (``break_time``) and time-only files give no
     breaks: they are not read from their first column."""
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
 
     write_lean_parquet(old, tmp_path / "timeline_breaks.parquet", index=False)
     assert len(load_timeline_breaks(tmp_path)) == 0

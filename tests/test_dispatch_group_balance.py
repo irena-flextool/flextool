@@ -30,19 +30,32 @@ Node ev_battery alone: charger 42 / 9, charge -42 / discharge 11: stack 0 / 20 =
 Node west alone: 553.667 - 46.667 = 507; 405 + 100 - 10 - 5 = 490 = demand.
 """
 import pandas as pd
+import polars as pl
 import pytest
 
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
-from flextool.scenario_comparison.dispatch_data import prepare_dispatch_data, prepare_node_dispatch_data
+from flextool.scenario_comparison import dispatch_data
+from tests._support.result_frames import frame, members, table
 
 SCEN = "s"
 GROUP = "g"
 STEPS = pd.MultiIndex.from_tuples([("p", "t1"), ("p", "t2")], names=["period", "time"])
 
 
-def _frame(columns: dict[tuple, list[float]], names: list[str]) -> pd.DataFrame:
+def prepare_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_dispatch_data(*args, **kwargs))
+
+
+def prepare_node_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_node_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_node_dispatch_data(*args, **kwargs))
+
+
+def _frame(columns: dict[tuple, list[float]], names: list[str]) -> ResultTable:
     cols = pd.MultiIndex.from_tuples([(SCEN, *k) for k in columns], names=["scenario", *names])
-    return pd.DataFrame(list(zip(*columns.values())), index=STEPS, columns=cols)
+    return table(pd.DataFrame(list(zip(*columns.values())), index=STEPS, columns=cols))
 
 
 def _results() -> TimeSeriesResults:
@@ -60,8 +73,8 @@ def _results() -> TimeSeriesResults:
     return res
 
 
-def _rows(rows: list[dict]) -> pd.DataFrame:
-    return pd.DataFrame([{**r, "scenario": SCEN} for r in rows]).set_index("scenario")
+def _rows(rows: list[dict]) -> pl.DataFrame:
+    return members(pd.DataFrame([{**r, "scenario": SCEN} for r in rows]))
 
 
 def _mappings() -> DispatchMappings:

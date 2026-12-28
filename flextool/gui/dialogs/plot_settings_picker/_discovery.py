@@ -185,31 +185,24 @@ class _PickerDiscovery:
         """Fold per-entity dispatch std devs from one scenario into the map.
 
         For each dispatch node_group (the ``group`` values of
-        ``mappings.dispatch_groups``) the scenario's dispatch DataFrame is
+        ``mappings.dispatch_groups``) the scenario's dispatch table is
         prepared exactly as the plots build it (``config_order=None``).  Each
         column's std dev (``series.std()``) is attributed to the base entity
         name — any ``_pos`` / ``_neg`` split suffix stripped — and accumulated
         as the MAX across occurrences (node_groups / scenarios) so a per-entity
-        value is stable.  ``NaN`` std devs (degenerate single-point series) and
+        value is stable.  The columns of a table with a single step (no std dev) and
         any prepare failure are skipped, never raising.
         """
-        dispatch_groups = getattr(mappings, "dispatch_groups", None)
-        if (
-            dispatch_groups is None
-            or dispatch_groups.empty
-            or "group" not in dispatch_groups.columns
-        ):
+        if mappings.dispatch_groups is None:
             return
 
         from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
-        from flextool.scenario_comparison.dispatch_data import (
-            prepare_dispatch_data,
-        )
+        from flextool.scenario_comparison.dispatch_data import FLOW, prepare_dispatch_data
 
-        for node_group in dispatch_groups["group"].unique():
+        for node_group in mappings.dispatch_groups["group"].unique(maintain_order=True):
             try:
-                df_dispatch, _ = prepare_dispatch_data(
-                    results, mappings, scenario, str(node_group),
+                flows, _ = prepare_dispatch_data(
+                    results, mappings, scenario, node_group,
                     config_order=None,
                 )
             except Exception as exc:  # the order of new names only: logged with its traceback, the window opens
@@ -218,20 +211,14 @@ class _PickerDiscovery:
                     scenario, node_group, exc, exc_info=True,
                 )
                 continue
-            if df_dispatch is None or df_dispatch.empty:
+            if flows is None:
                 continue
-            for col in df_dispatch.columns:
-                # The entity of the column (without its _pos / _neg split and its flow suffix, e.g. "line import").
-                base = _extract_dispatch_entity_name(str(col)) or str(col)
-                try:
-                    std = float(df_dispatch[col].std())
-                except (TypeError, ValueError):
-                    continue
-                if std != std:  # NaN
-                    continue
-                prev = std_by_entity.get(base)
-                if prev is None or std > prev:
-                    std_by_entity[base] = std
+            for col, values in zip(flows.columns[FLOW], flows.values.iter_columns()):
+                std = values.std()
+                if std is not None:
+                    # The entity of the column (without its _pos / _neg split and its flow suffix, e.g. "line import").
+                    base = _extract_dispatch_entity_name(col) or col
+                    std_by_entity[base] = max(std, std_by_entity.get(base, std))
 
     def _order_new_names_by_std(
         self, new_names, std_by_entity: dict[str, float],

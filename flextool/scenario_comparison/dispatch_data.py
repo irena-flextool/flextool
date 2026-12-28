@@ -1,297 +1,214 @@
-"""Prepare per-scenario dispatch DataFrames for plotting.
+"""What a dispatch plot stacks, for one nodeGroup or node in one scenario.
 
 Public API:
 - prepare_dispatch_data      — group-level dispatch (uses DispatchMappings)
 - prepare_node_dispatch_data — single-node dispatch
 
+Both return ``(flows, demand)``: the table of the stacked columns (one column level, :data:`FLOW`: the name of what is drawn) and
+the demand line, one number per step, on the same rows, the scenario's own steps.
+
 Internal helpers:
-- _get_time_index         — find time index from results (S5)
-- _slice_scenario_df      — extract scenario columns and sum over time (S4)
+- _ScenarioTables         — the result tables of the scenario as series on its steps
 - _order_dispatch_columns — validate signs, sort by std dev, reorder (S6)
 """
 
 from __future__ import annotations
 
-import pandas as pd
+from collections.abc import Collection, Iterable
+from pathlib import Path
 
+import polars as pl
+
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.constants import (
     LINE_COLUMNS,
     NEGATIVE_SPECIAL,
     POSITIVE_SPECIAL,
 )
 from flextool.scenario_comparison.data_models import (
+    DISPATCH_TABLES,
     DispatchMappings,
     TimeSeriesResults,
 )
 
+#: The column level of a dispatch table: the names of the stacked columns.
+FLOW = 'flow'
+
 
 # ---------------------------------------------------------------------------
-# Shared dispatch-bundle loader
+# Loading one scenario
 # ---------------------------------------------------------------------------
 
-def load_scenario_dispatch_mappings(parquet_base: "object", scenario: str) -> DispatchMappings | None:
-    """One scenario's dispatch mappings, from the mapping files of ``<parquet_base>/<scenario>/`` only.
-
-    :func:`~flextool.scenario_comparison.dispatch_mappings.load_dispatch_mappings`, each non-empty mapping tagged
-    with the folder identity (*scenario*) in its row index (overwriting any model-scenario tag baked in at write
-    time, as ``ResultViewer._load_dispatch_data`` does).  ``None`` when the scenario folder does not exist.
+def load_scenario_dispatch_mappings(parquet_base: str | Path, scenario: str) -> DispatchMappings | None:
+    """One scenario's dispatch mappings, from the mapping files of ``<parquet_base>/<scenario>/`` only
+    (:func:`~flextool.scenario_comparison.dispatch_mappings.combine_dispatch_mappings`: their scenario is the name of the
+    folder).  ``None`` when the folder does not exist.
     """
-    from pathlib import Path
+    from flextool.scenario_comparison.dispatch_mappings import combine_dispatch_mappings
 
-    from flextool.scenario_comparison.dispatch_mappings import load_dispatch_mappings
-
-    scenario_dir = Path(parquet_base) / scenario
-    if not scenario_dir.is_dir():
+    if not (Path(parquet_base) / scenario).is_dir():
         return None
-    mapping_fields: dict[str, pd.DataFrame | None] = {}
-    for key, df in load_dispatch_mappings(scenario_dir).items():
-        if df is not None and not df.empty:
-            df_copy = df.copy()
-            df_copy["scenario"] = scenario
-            df_copy = df_copy.set_index("scenario")
-            mapping_fields[key] = df_copy
-        else:
-            mapping_fields[key] = df
-    return DispatchMappings(**mapping_fields)
+    return combine_dispatch_mappings({scenario: str(parquet_base)}, "")
 
 
-def load_dispatch_bundle(
-    parquet_base: "object", scenario: str,
-) -> tuple[DispatchMappings, TimeSeriesResults] | None:
-    """Load one scenario's dispatch mappings + time-series bundle from disk.
-
-    The same ``(DispatchMappings, TimeSeriesResults)`` pair the result viewer builds, without its caching / tagging
-    state: :func:`load_scenario_dispatch_mappings`, then ``build_scenario_folders_from_dir`` →
-    ``collect_parquet_files`` → ``combine_parquet_files`` → :meth:`TimeSeriesResults.from_dict`.
-
-    Returns ``(mappings, results)``, or ``None`` when the scenario folder does not exist.
-    """
-    from flextool.scenario_comparison.db_reader import (
-        build_scenario_folders_from_dir,
-        collect_parquet_files,
-        combine_parquet_files,
-    )
+def load_dispatch_bundle(parquet_base: str | Path, scenario: str) -> tuple[DispatchMappings, TimeSeriesResults] | None:
+    """The dispatch mappings and the :data:`DISPATCH_TABLES` of the scenario in ``<parquet_base>/<scenario>/``; ``None`` when the folder
+    does not exist."""
+    from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
 
     mappings = load_scenario_dispatch_mappings(parquet_base, scenario)
     if mappings is None:
         return None
-    scenario_folders = build_scenario_folders_from_dir(parquet_base, [scenario])
-    files_by_name = collect_parquet_files(scenario_folders, output_subdir="")
-    combined = combine_parquet_files(files_by_name, num_scenarios=1)
-    results = TimeSeriesResults.from_dict(combined)
-    return mappings, results
+    files_by_name = {name: files for name, files in collect_parquet_files({scenario: str(parquet_base)}, output_subdir="").items()
+                     if name.removesuffix(".parquet") in DISPATCH_TABLES}
+    rows: dict[str, dict[str, pl.DataFrame]] = {}
+    tables = combine_parquet_files(files_by_name, num_scenarios=1, row_order=rows)
+    return mappings, TimeSeriesResults.from_dict(tables, scenario_rows=rows)
 
 
 # ---------------------------------------------------------------------------
-# Shared helpers (S4, S5, S6)
+# The tables of one scenario, step by step
 # ---------------------------------------------------------------------------
 
-def _scenario_rows(
-    df: pd.DataFrame, scenario: str | None = None, own: pd.Index | None = None,
-) -> pd.DataFrame:
-    """The rows of one scenario: its column slice on its own ``(period, time)`` steps, in its own order.
-
-    The combined comparison frames concatenate the scenarios side by side, so
-    the row index is the union of all scenarios' steps in first-seen order: a
-    step that only a later scenario has comes after all of the first
-    scenario's steps.  *own* is the scenario's row index in its file
-    (``TimeSeriesResults.own_rows``); the slice is reindexed to it, so it holds
-    the scenario's steps in the scenario's order, also a step whose cells are
-    all empty.  Without *own* (frames combined by hand), a frame of one
-    scenario keeps all its rows, and a frame of several drops the all-empty
-    rows (the other scenarios' steps).  ``scenario=None`` is for a frame
-    without a scenario column level.
-    """
-    several = (
-        scenario is not None
-        and df.columns.get_level_values('scenario').nunique() > 1
-    )
-    if scenario is not None:
-        df = df.xs(scenario, axis=1, level='scenario')
-    if own is not None:
-        return df.reindex(own[own.isin(df.index)])
-    return df.dropna(how='all') if several else df
+#: The first of these that the scenario has gives its steps: unit and connection flows, then slack and inflow, so that a
+#: nodeGroup with only demand or loss of load has steps too.
+_STEPS_FROM = ('unit_outputNode_dt_ee', 'connection_leftward_dt_eee', 'node_slack_up_dt_e', 'node_inflow__dt')
+#: The tables whose flows enter or leave a node, by ``(entity, node)``, signed (into the node positive).
+_FLOWS_AT_NODES = ('unit_outputNode_dt_ee', 'unit_inputNode_dt_ee', 'connection_leftward_dt_eee', 'connection_rightward_dt_eee',
+                   'storage_node_flow_dt_ee')
 
 
-def _per_step(data: pd.DataFrame | pd.Series) -> pd.DataFrame | pd.Series:
-    """Sum the rows of each step, keeping every row-index level and the order.
+class _ScenarioTables:
+    """The result tables of one scenario, each as ``{column label: its values at the steps}``, read when first asked for; a table
+    that the scenario does not have is empty.  An empty cell counts as 0.  *steps*: the scenario's own steps in its order, ``None``
+    without any."""
 
-    The row index is ``(period, time)`` (or ``time`` alone in old outputs), so
-    steps of the same name in different periods stay apart, and
-    ``sort=False`` keeps the realized order of the file.
-    """
-    return data.groupby(level=list(data.index.names), sort=False).sum()
+    def __init__(self, results: TimeSeriesResults, scenario: str) -> None:
+        self._results, self._scenario = results, scenario
+        self._read: dict[str, dict[tuple, pl.Series]] = {}
+        found = (results.of_scenario(name, scenario) for name in _STEPS_FROM)
+        self.steps: pl.DataFrame | None = next((table.rows for table in found if table is not None), None)
 
+    def __getitem__(self, name: str) -> dict[tuple, pl.Series]:
+        if name not in self._read:
+            table = self._results.of_scenario(name, self._scenario)
+            self._read[name] = {} if table is None else self._columns(table)
+        return self._read[name]
 
-def _get_time_index(results: TimeSeriesResults, scenario: str) -> pd.Index | None:
-    """Find the scenario's own ``(period, time)`` steps from the first available result DataFrame.
+    def _columns(self, table: ResultTable) -> dict[tuple, pl.Series]:
+        values = table.on_rows(self.steps, missing="empty").values.select(pl.all().fill_null(0.0))
+        return dict(zip(table.columns.rows(), values.iter_columns(), strict=True))
 
-    Tries unit flows and connection flows first, then falls back to
-    slack and inflow data so that nodeGroups with only demand / loss-of-load
-    still get a valid time index.
-    """
-    candidates = [
-        'unit_outputNode_dt_ee',
-        'connection_leftward_dt_eee',
-        'node_slack_up_dt_e',
-        'node_inflow__dt',
-    ]
-    for name in candidates:
-        df = getattr(results, name)
-        if df is None:
-            continue
-        if isinstance(df.columns, pd.MultiIndex) and 'scenario' in df.columns.names:
-            if scenario in df.columns.get_level_values('scenario'):
-                return _per_step(_scenario_rows(df, scenario, results.own_rows(name, scenario))).index
-        elif df.index.nlevels >= 2:
-            # node_inflow__dt may not have a scenario column level
-            return _per_step(_scenario_rows(df)).index
-    return None
+    def level(self, name: str, level: str) -> list[str]:
+        """The labels of the column level *level* of the table *name*, one per column in the order of :meth:`__getitem__`."""
+        table = self._results.of_scenario(name, self._scenario)
+        return [] if table is None else table.columns[level].to_list()
 
+    def total(self, series: Iterable[pl.Series]) -> pl.Series:
+        """The sum of *series* at each step, 0 without any."""
+        out = pl.repeat(0.0, self.steps.height, eager=True)
+        for values in series:
+            out = out + values
+        return out
 
-def _slice_scenario_df(
-    results: TimeSeriesResults, name: str, scenario: str,
-) -> pd.DataFrame | None:
-    """Extract the scenario's columns and rows of frame *name*, one row per step.  Returns None if scenario absent."""
-    df = getattr(results, name)
-    if df is None:
-        return None
-    if scenario not in df.columns.get_level_values('scenario'):
-        return None
-    return _per_step(_scenario_rows(df, scenario, results.own_rows(name, scenario)))
+    def demand(self, nodes: Collection[str]) -> ResultTable | None:
+        """The demand of *nodes* (their inflow, negated) at each step, ``None`` when none of them has an inflow table column."""
+        inflows = [values for (node,), values in self['node_inflow__dt'].items() if node in nodes]
+        return ResultTable.total(self.steps, -self.total(inflows)) if inflows else None
 
 
-def _connection_series_at_node(
-    conn_left: pd.DataFrame | None,
-    conn_right: pd.DataFrame | None,
-    process: str,
-    node: str,
-    storage_flow: pd.DataFrame | None = None,
-) -> pd.Series | None:
-    """Signed net connection flow at *node*, from the correct ward frame.
+def _connection_series_at_node(tables: _ScenarioTables, process: str, node: str, storages: bool = False) -> pl.Series | None:
+    """Signed net connection flow at *node*, from the correct ward table.
 
-    A built-in storage in a flow group is listed under its own name (the results name its internal connection by
-    it): its net flow at *node* is the column ``(storage, node)`` of *storage_flow* (``storage_node_flow_dt_ee``),
+    With *storages*, also a built-in storage in a flow group, which is listed under its own name (the results name its
+    internal connection by it): its net flow at *node* is the column ``(storage, node)`` of ``storage_node_flow_dt_ee``,
     with the connection's signs (discharge into the node positive).
 
     ``connection_leftward`` / ``connection_rightward`` are keyed by the
     connection's left / right end node respectively (see
     ``calc_connections.py``), each carrying the full signed net flow at that
     end.  A node is the left XOR right end of a given connection, so pick
-    whichever frame holds it.  The dispatch mapping tables are keyed by flow
+    whichever table holds it.  The dispatch mapping tables are keyed by flow
     DIRECTION (connection→node / node→connection), which is independent of
-    which physical end the node is, so the frame must be chosen by the node's
+    which physical end the node is, so the table must be chosen by the node's
     end — not by the direction table the pair came from — or unidirectional
     connections whose end and direction don't coincide get silently dropped.
 
     A self-loop connection (same node on both ends) is not a valid topology;
-    it would resolve to the left frame only.
+    it would resolve to the left table only.
     """
-    col_key = (process, node)
-    for frame in (conn_left, conn_right, storage_flow):
-        if frame is not None and col_key in frame.columns:
-            return frame[col_key]
-    return None
+    names = ('connection_leftward_dt_eee', 'connection_rightward_dt_eee', *(('storage_node_flow_dt_ee',) if storages else ()))
+    return next((tables[name][process, node] for name in names if (process, node) in tables[name]), None)
 
 
-def _add_split(columns: dict[str, pd.Series], series: pd.Series, positive: str, negative: str) -> None:
-    """Add the positive part of *series* to column *positive* and its negative part to *negative* of *columns*
-    (each only when it is not all zero; added to a column already there)."""
-    for name, part in ((positive, series.clip(lower=0)), (negative, series.clip(upper=0))):
-        if part.abs().sum() > 0:
-            columns[name] = columns[name].add(part, fill_value=0) if name in columns else part
+def _is_zero(series: pl.Series) -> bool:
+    return not (series != 0).any()
 
 
-def _add_storages(columns: dict[str, pd.Series], storage_flow: pd.DataFrame | None, nodes,
-                  skip=frozenset()) -> None:
+def _add(columns: dict[str, pl.Series], name: str, series: pl.Series) -> None:
+    """Add *series* to the column *name* of *columns* when it is not all zero."""
+    if not _is_zero(series):
+        columns[name] = columns[name] + series if name in columns else series
+
+
+def _add_split(columns: dict[str, pl.Series], series: pl.Series, positive: str, negative: str) -> None:
+    """Add the positive part of *series* to column *positive* and its negative part to *negative* of *columns*."""
+    _add(columns, positive, series.clip(lower_bound=0.0))
+    _add(columns, negative, series.clip(upper_bound=0.0))
+
+
+def _add_storages(columns: dict[str, pl.Series], tables: _ScenarioTables, nodes: Collection[str],
+                  skip: Collection[tuple] = frozenset()) -> None:
     """The built-in storages at *nodes* (``storage_node_flow_dt_ee``: their net flow at their node, columns
     ``(storage, node)``) as ``<storage> discharge`` (into the node) and ``<storage> charge`` (the draw from it),
     except the ``(storage, node)`` pairs in *skip* (in a flow group's band)."""
-    if storage_flow is None:
-        return
-    for col in storage_flow.columns:
-        if isinstance(col, tuple) and len(col) == 2 and col[1] in nodes and col not in skip:
-            _add_split(columns, storage_flow[col], f"{col[0]} discharge", f"{col[0]} charge")
+    for (storage, node), series in tables['storage_node_flow_dt_ee'].items():
+        if node in nodes and (storage, node) not in skip:
+            _add_split(columns, series, f"{storage} discharge", f"{storage} charge")
 
 
-def _storage_nodes(results: TimeSeriesResults, scenario: str, nodes) -> list[str]:
-    """The nodes of *nodes* that are storages themselves (``node_is_the_storage``): their state is in
-    ``storage_state_dt_e`` under the node's name.  A built-in storage (its flows at its node in
-    ``storage_node_flow_dt_ee``) is not one: its state node is internal, and its charge and discharge are drawn by
-    :func:`_add_storages`."""
-    state = results.storage_state_dt_e
-    if state is None or scenario not in state.columns.get_level_values('scenario'):
-        return []
-    storages = set(state.xs(scenario, axis=1, level='scenario').columns.get_level_values(0))
-    flows = results.storage_node_flow_dt_ee
-    if flows is not None and scenario in flows.columns.get_level_values('scenario'):
-        storages -= set(flows.xs(scenario, axis=1, level='scenario').columns.get_level_values(0))
-    return [n for n in nodes if n in storages]
+def _add_storage_nodes(columns: dict[str, pl.Series], tables: _ScenarioTables, nodes: Collection[str]) -> None:
+    """Each of *nodes* that is a storage itself (``node_is_the_storage``) as ``<storage> discharge`` (what it gives to the rest of
+    the model) and ``<storage> charge`` (what it takes in: its state change and self-discharge), so a stack that holds the
+    node meets the demand line (:func:`_net_flow_into`).
+
+    The state of such a node is in ``storage_state_dt_e`` under the node's name.  A built-in storage (its flows at its node in
+    ``storage_node_flow_dt_ee``) is not one: its state node is internal, and :func:`_add_storages` draws its charge and discharge."""
+    storages = {label[0] for label in tables['storage_state_dt_e']} - {label[0] for label in tables['storage_node_flow_dt_ee']}
+    for node in nodes:
+        if node in storages:
+            _add_split(columns, -_net_flow_into(node, tables), f"{node} discharge", f"{node} charge")
 
 
-def _net_flow_into(node: str, frames: dict[str, pd.DataFrame | None], time_index: pd.Index) -> pd.Series:
+def _net_flow_into(node: str, tables: _ScenarioTables) -> pl.Series:
     """Everything that enters *node* per step from the rest of the model: the unit outputs into it, the unit inputs
     from it (stored negative), the connections and built-in storages at it (into the node positive), its inflow
     (demand negative), its upward slack and less its downward slack.  At a storage node this is what its storage
-    takes in: the change of its state plus its self-discharge (the node's balance).  *frames* holds the scenario's
-    slices of ``unit_outputNode_dt_ee``, ``unit_inputNode_dt_ee``, ``connection_leftward_dt_eee``,
-    ``connection_rightward_dt_eee``, ``storage_node_flow_dt_ee`` (columns ``(entity, node)``) and
-    ``node_inflow__dt``, ``node_slack_up_dt_e``, ``node_slack_down_dt_e`` (columns ``node``)."""
-    total = pd.Series(0.0, index=time_index)
-    for name in ('unit_outputNode_dt_ee', 'unit_inputNode_dt_ee', 'connection_leftward_dt_eee',
-                 'connection_rightward_dt_eee', 'storage_node_flow_dt_ee'):
-        frame = frames.get(name)
-        if frame is None:
-            continue
-        for col in frame.columns:
-            if isinstance(col, tuple) and len(col) == 2 and col[1] == node:
-                total = total.add(frame[col], fill_value=0)
+    takes in: the change of its state plus its self-discharge (the node's balance)."""
+    parts = [series for name in _FLOWS_AT_NODES for (_, at), series in tables[name].items() if at == node]
     for name, sign in (('node_inflow__dt', 1.0), ('node_slack_up_dt_e', 1.0), ('node_slack_down_dt_e', -1.0)):
-        frame = frames.get(name)
-        if frame is not None and node in frame.columns:
-            total = total.add(sign * frame[node], fill_value=0)
-    return total.reindex(time_index, fill_value=0.0)
+        if (node,) in tables[name]:
+            parts.append(sign * tables[name][node,])
+    return tables.total(parts)
 
 
-def _node_frames(results: TimeSeriesResults, scenario: str) -> dict[str, pd.DataFrame | None]:
-    """The scenario's slices of the frames :func:`_net_flow_into` reads, one row per step."""
-    frames: dict[str, pd.DataFrame | None] = {
-        name: _slice_scenario_df(results, name, scenario)
-        for name in ('unit_outputNode_dt_ee', 'unit_inputNode_dt_ee', 'connection_leftward_dt_eee',
-                     'connection_rightward_dt_eee', 'storage_node_flow_dt_ee', 'node_slack_up_dt_e',
-                     'node_slack_down_dt_e')
-    }
-    inflow = results.node_inflow__dt
-    if inflow is not None and not inflow.empty:
-        if isinstance(inflow.columns, pd.MultiIndex):
-            frames['node_inflow__dt'] = (
-                _per_step(_scenario_rows(inflow, scenario, results.own_rows('node_inflow__dt', scenario)))
-                if scenario in inflow.columns.get_level_values('scenario') else None)
-        else:
-            frames['node_inflow__dt'] = _per_step(_scenario_rows(inflow))
-    return frames
+def _add_slacks(columns: dict[str, pl.Series], tables: _ScenarioTables, nodes: Collection[str]) -> None:
+    """The loss of load of *nodes* (their upward slack) and their excess load (the downward slack, negative: energy that the
+    balance throws away)."""
+    for column, name, sign in (('LossOfLoad', 'node_slack_up_dt_e', 1.0), ('ExcessLoad', 'node_slack_down_dt_e', -1.0)):
+        slacks = [series for (node,), series in tables[name].items() if node in nodes]
+        if slacks:
+            _add(columns, column, sign * tables.total(slacks))
 
 
-def _add_storage_nodes(columns: dict[str, pd.Series], frames: dict[str, pd.DataFrame | None], storage_nodes,
-                       time_index: pd.Index) -> None:
-    """Each storage node of *storage_nodes* as ``<storage> discharge`` (what it gives to the rest of the model) and
-    ``<storage> charge`` (what it takes in: its state change and self-discharge), so a stack that holds the node
-    meets the demand line (:func:`_net_flow_into`)."""
-    for node in storage_nodes:
-        _add_split(columns, -_net_flow_into(node, frames, time_index), f"{node} discharge", f"{node} charge")
+def _dispatch_table(columns: dict[str, pl.Series], tables: _ScenarioTables) -> ResultTable:
+    return _table_of(columns, tables.steps, FLOW)
 
 
-def _excess_load(frames: dict[str, pd.DataFrame | None], nodes) -> pd.Series | None:
-    """The downward slack (excess load) of *nodes* per step, negative (energy the balance throws away), or None
-    when there is none."""
-    slack = frames.get('node_slack_down_dt_e')
-    if slack is None:
-        return None
-    kept = slack.loc[:, slack.columns.isin(list(nodes))]
-    if kept.empty:
-        return None
-    excess = -kept.sum(axis=1)
-    return excess if excess.abs().sum() > 0 else None
+def _table_of(columns: dict[str, pl.Series], rows: pl.DataFrame, level: str) -> ResultTable:
+    """The table of the series *columns* on *rows*, their names in the column level *level*."""
+    return ResultTable(rows, pl.DataFrame({level: list(columns)}, schema={level: pl.String}),
+                       pl.DataFrame([series.alias(f"c{i}") for i, series in enumerate(columns.values())]))
 
 
 def _resolve_special_slots(
@@ -302,9 +219,8 @@ def _resolve_special_slots(
     *special_order* is the dispatch specials' file order — i.e. the picker
     dialog's top-to-bottom order of ``categories.dispatch`` keys, which is
     **visual top-to-bottom** in the rendered stack.  The two returned lists are
-    in the order columns must be appended to ``ordered_cols`` (the pandas
-    ``plot.area(stacked=True)`` LIST order), which is NOT the same as visual
-    order for both signs:
+    in the order in which the columns are stacked (``ordered_cols``, the LIST
+    order), which is NOT the same as visual order for both signs:
 
     * Negatives stack DOWN from 0 in list order, so the FIRST list entry sits
       nearest the axis (visual TOP of the negative block).  List order therefore
@@ -344,12 +260,12 @@ def _resolve_special_slots(
 
 
 def _order_dispatch_columns(
-    df: pd.DataFrame,
+    df: ResultTable,
     plot_name: str = "",
     config_order: list[str] | None = None,
     special_order: list[str] | None = None,
-) -> pd.DataFrame:
-    """Validate signs, sort columns, return reordered DataFrame.
+) -> ResultTable:
+    """Validate signs, sort columns, return the reordered table.
 
     Mixed-sign columns are split into ``<col>_pos`` / ``<col>_neg`` parts
     so they can be stacked correctly in area plots.
@@ -382,6 +298,15 @@ def _order_dispatch_columns(
         """
         return _extract_dispatch_entity_name(col) or col
 
+    level = df.columns.columns[0]
+    columns: dict[str, pl.Series] = dict(zip(df.columns[level], df.values.iter_columns(), strict=True))
+
+    def _spread(col: str, name: str) -> tuple[float, str]:
+        """The sort key of a column whose place no list gives: its std dev, then *name*, so that columns with the same std
+        dev have one order.  A single step has no std dev: the columns stay as they are."""
+        std = columns[col].std()
+        return (0.0, "") if std is None else (std, name)
+
     positive_cols: list[str] = []
     negative_cols: list[str] = []
     # Entities split into BOTH a ``_pos`` and a ``_neg`` half (bidirectional
@@ -390,29 +315,21 @@ def _order_dispatch_columns(
     mixed_bases: list[str] = []
     plot_label = f" in '{plot_name}'" if plot_name else ""
 
-    for col in list(df.columns):
+    for col, series in list(columns.items()):
         if col in LINE_COLUMNS:
             continue
-        series = df[col]
         has_pos = (series > 0).any()
         has_neg = (series < 0).any()
 
         if has_pos and has_neg:
             print(f"  Note: Column '{col}' has mixed positive/negative values{plot_label}"
                   f" - splitting into {col}_pos and {col}_neg")
-            pos_part = series.clip(lower=0)
-            neg_part = series.clip(upper=0)
-            added_pos = pos_part.abs().sum() > 0
-            added_neg = neg_part.abs().sum() > 0
-            if added_pos:
-                df[f"{col}_pos"] = pos_part
-                positive_cols.append(f"{col}_pos")
-            if added_neg:
-                df[f"{col}_neg"] = neg_part
-                negative_cols.append(f"{col}_neg")
-            if added_pos and added_neg:
-                mixed_bases.append(col)
-            df = df.drop(columns=[col])
+            columns[f"{col}_pos"] = series.clip(lower_bound=0.0)
+            columns[f"{col}_neg"] = series.clip(upper_bound=0.0)
+            positive_cols.append(f"{col}_pos")
+            negative_cols.append(f"{col}_neg")
+            mixed_bases.append(col)
+            del columns[col]
         elif has_neg:
             negative_cols.append(col)
         elif has_pos:
@@ -429,8 +346,7 @@ def _order_dispatch_columns(
     # --- Mixed-sign entities hug the zero axis ---
     # An entity split into BOTH ``<base>_pos`` and ``<base>_neg`` has its two
     # halves placed at the FRONT of their respective blocks (nearest the zero
-    # axis in pandas' stacked area: the first column of each sign sits against
-    # 0).  This overrides config/std ordering for the split halves so the
+    # axis: the first column of each sign sits against 0).  This overrides config/std ordering for the split halves so the
     # band straddles zero and both excursions read clearly.  Multiple mixed
     # entities are ordered among themselves deterministically — config-order
     # position if listed, else std-dev then name (same key style as the
@@ -443,7 +359,7 @@ def _order_dispatch_columns(
         entity = _entity_base(base)
         if config_order and entity in set(config_order):
             return (0, config_order.index(entity), 0.0, base)
-        return (1, 0, float(df[f"{base}_pos"].std()), base)
+        return (1, 0, *_spread(f"{base}_pos", base))
 
     mixed_bases_sorted = sorted(mixed_bases, key=_mixed_sort_key)
     mixed_pos = [f"{b}_pos" for b in mixed_bases_sorted]
@@ -506,16 +422,9 @@ def _order_dispatch_columns(
         ordered_from_config_pos.sort(key=_config_key)
         ordered_from_config_neg.sort(key=_config_key, reverse=True)
         # Sort remaining by std dev, with column name as a deterministic
-        # secondary key so equal-std-dev ties resolve stably (otherwise an
-        # unlisted column's stacking slot is arbitrary).  This only changes
-        # ordering when std devs are exactly equal — distinct std devs keep
-        # their std-dev order.
-        if remaining_neg:
-            col_std = {col: df[col].abs().std() for col in remaining_neg}
-            remaining_neg.sort(key=lambda c: (col_std.get(c, 0), c))
-        if remaining_pos:
-            col_std = {col: df[col].std() for col in remaining_pos}
-            remaining_pos.sort(key=lambda c: (col_std.get(c, 0), c))
+        # secondary key (_spread).
+        remaining_neg.sort(key=lambda c: _spread(c, c))
+        remaining_pos.sort(key=lambda c: _spread(c, c))
         # Re-insert special tokens at their fixed slots: negatives at the
         # very bottom, positives at the very top, in the order resolved from
         # *special_order* (default preserves the historical hardcoded order),
@@ -547,15 +456,8 @@ def _order_dispatch_columns(
             if c not in NEGATIVE_SPECIAL and c not in mixed_neg_set
         ]
 
-        # Column name is a deterministic secondary key so equal-std-dev ties
-        # resolve stably (mirrors the config_order "remaining" buckets above);
-        # only affects ordering when std devs are exactly equal.
-        if pos_regular:
-            col_std = {col: df[col].std() for col in pos_regular}
-            pos_regular = sorted(pos_regular, key=lambda c: (col_std.get(c, 0), c))
-        if neg_regular:
-            col_std = {col: df[col].abs().std() for col in neg_regular}
-            neg_regular = sorted(neg_regular, key=lambda c: (col_std.get(c, 0), c))
+        pos_regular.sort(key=lambda c: _spread(c, c))
+        neg_regular.sort(key=lambda c: _spread(c, c))
 
         ordered_cols: list[str] = []
         ordered_cols.extend(mixed_neg)
@@ -570,13 +472,10 @@ def _order_dispatch_columns(
                 ordered_cols.append(col)
 
     # Line overlay
-    if 'Curtailed' in df.columns:
+    if 'Curtailed' in columns:
         ordered_cols.append('Curtailed')
 
-    if ordered_cols:
-        df = df[ordered_cols]
-
-    return df
+    return _table_of({col: columns[col] for col in ordered_cols or columns}, df.rows, level)
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +489,7 @@ def prepare_dispatch_data(
     output_node_group: str,
     config_order: list[str] | None = None,
     special_order: list[str] | None = None,
-) -> tuple[pd.DataFrame | None, pd.Series | None]:
+) -> tuple[ResultTable | None, ResultTable | None]:
     """Prepare dispatch data for a specific nodeGroupDispatch: ``(stacked columns, demand line)``.
 
     The stacked columns meet the demand line (the group's inflow, negated) at every step: the flows across the
@@ -606,214 +505,79 @@ def prepare_dispatch_data(
 
     ``(None, None)`` when the group has no dispatch in the scenario; an error in the data raises.
     """
-    # Validate that this group should have dispatch plots
-    dispatch_groups_df = mappings.get_for_scenario('dispatch_groups', scenario)
-    if dispatch_groups_df is None or dispatch_groups_df.empty:
+    def members(field: str, *levels: str) -> list[tuple[str, ...]]:
+        """The members of the mapping *field* that the group has in the scenario, by their *levels*."""
+        labels = mappings.get_for_scenario(field, scenario)
+        if labels is None:
+            return []
+        absent = [level for level in ('group', *levels) if level not in labels.columns]
+        if absent:
+            raise KeyError(f"the dispatch mapping '{field}' of {scenario} has no level {absent[0]!r}, but {labels.columns}")
+        return labels.filter(pl.col('group') == output_node_group).select(levels or 'group').rows()
+
+    nodes_in_group = [node for node, in members('group_node', 'node')]
+    if not members('dispatch_groups') or not nodes_in_group:
+        return None, None
+    tables = _ScenarioTables(results, scenario)
+    if tables.steps is None:
         return None, None
 
-    if output_node_group not in dispatch_groups_df['group'].values:
-        return None, None
+    columns: dict[str, pl.Series] = {}
+    bands_of = {field: list(dict.fromkeys(band for band, in members(field, 'group_aggregate'))) for field in (
+        'processGroup_Unit_to_group', 'processGroup_Group_to_unit', 'processGroup_Connection')}
 
-    # Get nodes in this group
-    group_node_df = mappings.get_for_scenario('group_node', scenario)
-    if group_node_df is None or group_node_df.empty:
-        return None, None
+    # --- The bands of units: their outputs to the nodes in the group, then their inputs from them (stored negative) ---
+    for bands, field, name in (('processGroup_Unit_to_group', 'processGroup_unit_to_node_members', 'unit_outputNode_dt_ee'),
+                               ('processGroup_Group_to_unit', 'processGroup_node_to_unit_members', 'unit_inputNode_dt_ee')):
+        flows = tables[name]
+        of_bands = members(field, 'group_aggregate', 'unit', 'node') if bands_of[bands] and flows else []
+        outputs = set(columns)
+        for band in bands_of[bands]:
+            flow = tables.total(flows[unit, node] for of, unit, node in of_bands if of == band and (unit, node) in flows)
+            # A band that already has its outputs keeps them: what its units take is "Charge", so that both are visible.
+            _add(columns, 'Charge' if band in outputs else band, flow)
 
-    nodes_in_group = group_node_df[group_node_df['group'] == output_node_group]['node'].tolist()
-    if not nodes_in_group:
-        return None, None
-
-    # Initialize dispatch dataframe with time index
-    time_index = _get_time_index(results, scenario)
-    if time_index is None:
-        return None, None
-
-    # Accumulate columns in a dict and build the DataFrame once at the end.
-    # Inserting columns one-by-one into a DataFrame in these loops fragments
-    # the block manager and triggers pandas PerformanceWarnings.
-    df_dispatch: dict[str, pd.Series] = {}
-
-    # --- Process Unit_to_group (unit outputs to nodes in group) ---
-    unit_to_group_df = mappings.get_for_scenario('processGroup_Unit_to_group', scenario)
-    unit_to_group_members = mappings.get_for_scenario('processGroup_unit_to_node_members', scenario)
-
-    if unit_to_group_df is not None and not unit_to_group_df.empty:
-        group_aggregates = unit_to_group_df[unit_to_group_df['group'] == output_node_group]['group_aggregate'].unique()
-
-        unit_output = _slice_scenario_df(results, 'unit_outputNode_dt_ee', scenario)
-
-        if unit_output is not None:
-            for group_agg in group_aggregates:
-                if unit_to_group_members is not None and not unit_to_group_members.empty:
-                    members = unit_to_group_members[
-                        (unit_to_group_members['group'] == output_node_group) &
-                        (unit_to_group_members['group_aggregate'] == group_agg)
-                    ]
-
-                    flow_sum = pd.Series(0.0, index=time_index)
-                    for _, row in members.iterrows():
-                        unit = row['unit']
-                        node = row['node']
-                        col_key = (unit, node)
-                        if col_key in unit_output.columns:
-                            flow_sum = flow_sum.add(unit_output[col_key], fill_value=0)
-
-                    if flow_sum.abs().sum() > 0:
-                        df_dispatch[group_agg] = flow_sum
-
-    # --- Process Group_to_unit (node inputs to units, negative values) ---
-    group_to_unit_df = mappings.get_for_scenario('processGroup_Group_to_unit', scenario)
-    group_to_unit_members = mappings.get_for_scenario('processGroup_node_to_unit_members', scenario)
-
-    if group_to_unit_df is not None and not group_to_unit_df.empty:
-        group_aggregates = group_to_unit_df[group_to_unit_df['group'] == output_node_group]['group_aggregate'].unique()
-
-        unit_input = _slice_scenario_df(results, 'unit_inputNode_dt_ee', scenario)
-
-        if unit_input is not None:
-            for group_agg in group_aggregates:
-                if group_to_unit_members is not None and not group_to_unit_members.empty:
-                    members = group_to_unit_members[
-                        (group_to_unit_members['group'] == output_node_group) &
-                        (group_to_unit_members['group_aggregate'] == group_agg)
-                    ]
-
-                    flow_sum = pd.Series(0.0, index=time_index)
-                    for _, row in members.iterrows():
-                        unit = row['unit']
-                        node = row['node']
-                        col_key = (unit, node)
-                        if col_key in unit_input.columns:
-                            flow_sum = flow_sum.add(unit_input[col_key], fill_value=0)
-
-                    if flow_sum.abs().sum() > 0:
-                        # If this group already has a positive (Unit_to_group)
-                        # column, keep charge as "Charge" so both discharge
-                        # and charge are separately visible in the dispatch.
-                        if group_agg in df_dispatch:
-                            if 'Charge' in df_dispatch:
-                                df_dispatch['Charge'] = df_dispatch['Charge'].add(flow_sum, fill_value=0)
-                            else:
-                                df_dispatch['Charge'] = flow_sum
-                        else:
-                            df_dispatch[group_agg] = flow_sum
-
-    # --- Process Connection flows ---
-    connection_df = mappings.get_for_scenario('processGroup_Connection', scenario)
-    conn_to_node_members = mappings.get_for_scenario('processGroup_connection_to_node_members', scenario)
-    conn_from_node_members = mappings.get_for_scenario('processGroup_node_to_connection_members', scenario)
-
-    # Connection flow frames feed both the aggregate path below and the
-    # not-in-aggregate paths further down, so load them unconditionally.
-    # Previously they were loaded only inside the ``processGroup_Connection``
-    # guard; when a model has no aggregated connections (empty
-    # ``processGroup_Connection``) they stayed ``None`` and every
-    # non-aggregated connection (batteries, transport links) was silently
-    # dropped from the dispatch.
-    conn_left = _slice_scenario_df(results, 'connection_leftward_dt_eee', scenario)
-    conn_right = _slice_scenario_df(results, 'connection_rightward_dt_eee', scenario)
-    storage_flow = _slice_scenario_df(results, 'storage_node_flow_dt_ee', scenario)
-    # The (connection or storage, node) pairs in a flow group's band: a storage among them has no columns of
-    # its own.
+    # --- The bands of connections: each (connection or storage, node) pair once, whichever of the two directions lists it (one
+    # listed in both would count twice), from the table that holds its node (_connection_series_at_node) ---
+    by_direction = [members(field, 'group_aggregate', 'process', 'node') if bands_of['processGroup_Connection'] else []
+                    for field in ('processGroup_connection_to_node_members', 'processGroup_node_to_connection_members')]
+    # A storage among the pairs of the bands has no columns of its own.
     in_aggregate: set[tuple] = set()
-    if connection_df is not None and not connection_df.empty:
-        group_aggregates = connection_df[connection_df['group'] == output_node_group]['group_aggregate'].unique()
+    for band in bands_of['processGroup_Connection']:
+        pairs = dict.fromkeys((process, node) for listed in by_direction for of, process, node in listed if of == band)
+        in_aggregate.update(pairs)
+        flows = [_connection_series_at_node(tables, process, node, storages=True) for process, node in pairs]
+        # The band's net flow into the group, as its import and export (the PNG plot's wording).
+        _add_split(columns, tables.total(flow for flow in flows if flow is not None), f"{band} import", f"{band} export")
 
-        for group_agg in group_aggregates:
-            flow_sum = pd.Series(0.0, index=time_index)
-
-            # Collect the unique (connection, node) pairs for this aggregate
-            # across BOTH direction member tables, then read each from the
-            # ward frame that actually holds its node (see
-            # _connection_series_at_node).  Dedup prevents a bidirectional
-            # connection — listed in both tables — being summed twice.
-            agg_pairs: dict[tuple, None] = {}
-            for members_df in (conn_to_node_members, conn_from_node_members):
-                if members_df is not None and not members_df.empty:
-                    members = members_df[
-                        (members_df['group'] == output_node_group) &
-                        (members_df['group_aggregate'] == group_agg)
-                    ]
-                    for _, row in members.iterrows():
-                        agg_pairs[(row['process'], row['node'])] = None
-            in_aggregate.update(agg_pairs)
-            for process, node in agg_pairs:
-                series = _connection_series_at_node(
-                    conn_left, conn_right, process, node, storage_flow,
-                )
-                if series is not None:
-                    flow_sum = flow_sum.add(series, fill_value=0)
-            # The band's net flow into the group, as its import and export (the PNG plot's wording).
-            _add_split(df_dispatch, flow_sum, f"{group_agg} import", f"{group_agg} export")
-
-    # --- Process Not_in_aggregate entries (individual columns) ---
+    # --- Flows outside the bands (individual columns) ---
     # A flow outside the bands whose name is a band's (a unit named as a flow group) gets its kind added, so
     # that the two stay apart.
-    bands = {str(a) for frame in (unit_to_group_df, group_to_unit_df, connection_df)
-             if frame is not None and not frame.empty
-             for a in frame[frame['group'] == output_node_group]['group_aggregate'].unique()}
+    all_bands = {band for bands in bands_of.values() for band in bands}
 
-    def own(name, kind: str) -> str:
-        return f"{name} ({kind})" if str(name) in bands else str(name)
+    def own(name: str, kind: str) -> str:
+        return f"{name} ({kind})" if name in all_bands else name
 
-    # Unit to node not in aggregate
-    not_agg_unit_to_node = mappings.get_for_scenario('not_in_aggregate_unit_to_node', scenario)
-    if not_agg_unit_to_node is not None and not not_agg_unit_to_node.empty:
-        entries = not_agg_unit_to_node[not_agg_unit_to_node['group'] == output_node_group]
-        unit_output = _slice_scenario_df(results, 'unit_outputNode_dt_ee', scenario)
+    # What a unit gives to a node, then what it takes (stored negative): a unit that does both at a node keeps both columns.
+    for field, name in (('not_in_aggregate_unit_to_node', 'unit_outputNode_dt_ee'),
+                        ('not_in_aggregate_node_to_unit', 'unit_inputNode_dt_ee')):
+        for process, unit, node in members(field, 'process', 'unit', 'node'):
+            if (unit, node) in tables[name]:
+                column = own(process, 'unit')
+                _add_split(columns, tables[name][unit, node], column, f"{column} consumption")
 
-        if unit_output is not None:
-            for _, row in entries.iterrows():
-                col_key = (row['unit'], row['node'])
-                if col_key in unit_output.columns:
-                    unit = own(row['process'], 'unit')
-                    _add_split(df_dispatch, unit_output[col_key], unit, f"{unit} consumption")
-
-    # Node to unit not in aggregate
-    not_agg_node_to_unit = mappings.get_for_scenario('not_in_aggregate_node_to_unit', scenario)
-    if not_agg_node_to_unit is not None and not not_agg_node_to_unit.empty:
-        entries = not_agg_node_to_unit[not_agg_node_to_unit['group'] == output_node_group]
-        unit_input = _slice_scenario_df(results, 'unit_inputNode_dt_ee', scenario)
-
-        if unit_input is not None:
-            for _, row in entries.iterrows():
-                col_key = (row['unit'], row['node'])
-                if col_key in unit_input.columns:
-                    # ``unit_inputNode_dt_ee`` is already stored negated (consumption = negative; see
-                    # out_flows.py): its negative part is the consumption.  A unit that also produces to the
-                    # node keeps both columns (its output above, its consumption here).
-                    unit = own(row['process'], 'unit')
-                    _add_split(df_dispatch, unit_input[col_key], unit, f"{unit} consumption")
-
-    # Connections not in an aggregate (individual columns).  As with the
-    # aggregate path, the two mapping tables are keyed by flow direction
-    # while the ward frames are keyed by physical end, so build the unique
-    # (connection, node) set across both tables and read each from the frame
-    # that holds its node (see _connection_series_at_node).  Dedup prevents
-    # double-counting a bidirectional connection (listed in both tables);
-    # reading by direction would drop a unidirectional connection whose end
-    # and direction don't line up.
-    conn_pairs: dict[tuple, None] = {}
-    for _key in (
-        'not_in_aggregate_connection_to_node',
-        'not_in_aggregate_node_to_connection',
-    ):
-        tbl = mappings.get_for_scenario(_key, scenario)
-        if tbl is not None and not tbl.empty:
-            for _, row in tbl[tbl['group'] == output_node_group].iterrows():
-                conn_pairs[(row['process'], row['node'])] = None
-    for process, node in conn_pairs:
-        series = _connection_series_at_node(
-            conn_left, conn_right, process, node,
-        )
-        if series is None:
-            continue
-        connection = own(process, 'connection')
-        _add_split(df_dispatch, series, f"{connection} import", f"{connection} export")
+    # Connections, each (connection, node) pair once, as in the bands.
+    pairs = dict.fromkeys(pair for field in ('not_in_aggregate_connection_to_node', 'not_in_aggregate_node_to_connection')
+                          for pair in members(field, 'process', 'node'))
+    for process, node in pairs:
+        series = _connection_series_at_node(tables, process, node)
+        if series is not None:
+            column = own(process, 'connection')
+            _add_split(columns, series, f"{column} import", f"{column} export")
 
     # Built-in storages at the group's nodes (their internal connections are not in the result tables), each
     # by its charge and discharge, unless in a flow group's band.
-    _add_storages(df_dispatch, storage_flow, set(nodes_in_group), skip=in_aggregate)
+    _add_storages(columns, tables, nodes_in_group, skip=in_aggregate)
 
     # NOTE: the ``not_in_aggregate_connection`` ("connection total") table
     # is intentionally NOT rendered here.  It is, by construction, the
@@ -826,81 +590,27 @@ def prepare_dispatch_data(
     # consumes only the directional sets, never this total.
 
     # --- Wholly inside the group: the losses of its connections and units (internal_losses) ---
-    frames = _node_frames(results, scenario)
-    process_fully_inside = mappings.get_for_scenario('process_fully_inside', scenario)
-    if process_fully_inside is not None and not process_fully_inside.empty:
-        inside = set(process_fully_inside[process_fully_inside['group'] == output_node_group]['process'])
-        loss_sum = pd.Series(0.0, index=time_index)
-        conn_losses = _slice_scenario_df(results, 'connection_losses_dt_eee', scenario)
-        if conn_losses is not None:
-            for col in conn_losses.columns:
-                if (col[0] if isinstance(col, tuple) else col) in inside:
-                    loss_sum = loss_sum.add(conn_losses[col], fill_value=0)
+    inside = {process for process, in members('process_fully_inside', 'process')}
+    if inside:
+        losses = [series for label, series in tables['connection_losses_dt_eee'].items() if label[0] in inside]
         # A unit wholly inside: its outputs less its inputs (stored negative) at the group's nodes.
-        for name in ('unit_outputNode_dt_ee', 'unit_inputNode_dt_ee'):
-            frame = frames.get(name)
-            if frame is None:
-                continue
-            for col in frame.columns:
-                if isinstance(col, tuple) and col[0] in inside and col[1] in nodes_in_group:
-                    loss_sum = loss_sum.add(frame[col], fill_value=0)
-        if loss_sum.abs().sum() > 0:
-            df_dispatch['internal_losses'] = loss_sum.reindex(time_index, fill_value=0.0)
+        losses += [series for name in ('unit_outputNode_dt_ee', 'unit_inputNode_dt_ee')
+                   for (unit, node), series in tables[name].items() if unit in inside and node in nodes_in_group]
+        _add(columns, 'internal_losses', tables.total(losses))
 
     # --- The storage nodes in the group: what they take in and give ---
-    _add_storage_nodes(df_dispatch, frames, _storage_nodes(results, scenario, nodes_in_group), time_index)
+    _add_storage_nodes(columns, tables, nodes_in_group)
+    _add_slacks(columns, tables, nodes_in_group)
 
-    # --- Loss of load (upward slack) and excess load (downward slack) ---
-    slack_up = frames.get('node_slack_up_dt_e')
-    if slack_up is not None:
-        slack_filtered = slack_up.loc[:, slack_up.columns.isin(nodes_in_group)]
-        if not slack_filtered.empty:
-            lol = slack_filtered.sum(axis=1)
-            if lol.abs().sum() > 0:
-                df_dispatch['LossOfLoad'] = lol
-    excess = _excess_load(frames, nodes_in_group)
-    if excess is not None:
-        df_dispatch['ExcessLoad'] = excess
+    # --- Curtailment ---
+    curtailments = tables['unit_curtailment_outputNode_dt_ee'].values()
+    curtailed = [series for node, series in zip(tables.level('unit_curtailment_outputNode_dt_ee', 'sink'), curtailments)
+                 if node in nodes_in_group]
+    _add(columns, 'Curtailed', tables.total(curtailed).clip(lower_bound=0.0))
 
-    # --- Get curtailment ---
-    if results.unit_curtailment_outputNode_dt_ee is not None:
-        curtail = results.unit_curtailment_outputNode_dt_ee
-        if scenario in curtail.columns.get_level_values('scenario'):
-            curtail = _scenario_rows(curtail, scenario, results.own_rows('unit_curtailment_outputNode_dt_ee', scenario))
-            node_level = 'sink' if 'sink' in curtail.columns.names else 'node'
-            curtail_filtered = curtail.loc[:, curtail.columns.get_level_values(node_level).isin(nodes_in_group)]
-            if not curtail_filtered.empty:
-                curtailed = _per_step(curtail_filtered).sum(axis=1).clip(lower=0)
-                if curtailed.abs().sum() > 0:
-                    df_dispatch['Curtailed'] = curtailed
-
-    # Build the DataFrame once from the accumulated columns.
-    df_dispatch = pd.DataFrame(df_dispatch, index=time_index)
-
-    # --- Order columns (S6) ---
-    df_dispatch = _order_dispatch_columns(df_dispatch, plot_name=f"{output_node_group} ({scenario})", config_order=config_order, special_order=special_order)
-
-    # --- Get demand from node_inflow__dt ---
-    inflow_series = None
-    node_inflow = results.node_inflow__dt
-
-    if node_inflow is not None and not node_inflow.empty:
-        if isinstance(node_inflow.columns, pd.MultiIndex):
-            if scenario in node_inflow.columns.get_level_values('scenario'):
-                inflow_data = _scenario_rows(node_inflow, scenario, results.own_rows('node_inflow__dt', scenario))
-                inflow_filtered = inflow_data.loc[:, inflow_data.columns.isin(nodes_in_group)]
-                if not inflow_filtered.empty:
-                    inflow_series = -_per_step(inflow_filtered).sum(axis=1)
-        else:
-            inflow_rows = _scenario_rows(node_inflow)
-            inflow_filtered = inflow_rows.loc[:, inflow_rows.columns.isin(nodes_in_group)]
-            if not inflow_filtered.empty:
-                inflow_series = -_per_step(inflow_filtered).sum(axis=1)
-    if inflow_series is not None:
-        # The demand line is drawn by row position: on the dispatch steps
-        inflow_series = inflow_series.reindex(df_dispatch.index)
-
-    return df_dispatch, inflow_series
+    flows = _order_dispatch_columns(_dispatch_table(columns, tables), plot_name=f"{output_node_group} ({scenario})",
+                                    config_order=config_order, special_order=special_order)
+    return flows, tables.demand(nodes_in_group)
 
 
 def prepare_node_dispatch_data(
@@ -909,7 +619,7 @@ def prepare_node_dispatch_data(
     node: str,
     config_order: list[str] | None = None,
     special_order: list[str] | None = None,
-) -> tuple[pd.DataFrame | None, pd.Series | None]:
+) -> tuple[ResultTable | None, ResultTable | None]:
     """Prepare dispatch data for a single node (not a nodeGroup).
 
     Collects unit outputs/inputs, connection flows, slack (LossOfLoad),
@@ -929,80 +639,35 @@ def prepare_node_dispatch_data(
     The stacked columns meet the demand line at every step, as in :func:`prepare_dispatch_data`.  ``(None, None)``
     when the scenario has no time steps; an error in the data raises.
     """
-    # Get time index (S5)
-    time_index = _get_time_index(results, scenario)
-    if time_index is None:
+    tables = _ScenarioTables(results, scenario)
+    if tables.steps is None:
         return None, None
 
-    # Accumulate columns in a dict and build the DataFrame once at the end
-    # (avoids pandas fragmentation PerformanceWarnings from per-column inserts).
-    df_dispatch: dict[str, pd.Series] = {}
+    columns: dict[str, pl.Series] = {}
+    # --- Unit outputs to this node (positive) and inputs from it (negative: ``unit_inputNode_dt_ee`` is stored negated, see
+    # out_flows.py) ---
+    for (unit, at), series in tables['unit_outputNode_dt_ee'].items():
+        if at == node:
+            _add(columns, unit, series.clip(lower_bound=0.0))
+    for (unit, at), series in tables['unit_inputNode_dt_ee'].items():
+        if at == node:
+            _add(columns, f"{unit} consumption", series.clip(upper_bound=0.0))
 
-    # --- Unit outputs to this node (positive) and inputs from it (negative) ---
-    unit_output = _slice_scenario_df(results, 'unit_outputNode_dt_ee', scenario)
-    if unit_output is not None:
-        for col in unit_output.columns:
-            if isinstance(col, tuple) and col[1] == node:
-                _add_split(df_dispatch, unit_output[col].clip(lower=0), str(col[0]), f"{col[0]} consumption")
-    unit_input = _slice_scenario_df(results, 'unit_inputNode_dt_ee', scenario)
-    if unit_input is not None:
-        for col in unit_input.columns:
-            if isinstance(col, tuple) and col[1] == node:
-                # ``unit_inputNode_dt_ee`` is already negated (consumption = negative; see out_flows.py).
-                _add_split(df_dispatch, unit_input[col].clip(upper=0), str(col[0]), f"{col[0]} consumption")
+    # --- Connections at this node: the leftward table holds the flow at a connection's left end, the rightward
+    # table at its right end, each signed (into the node positive) ---
+    for name in ('connection_leftward_dt_eee', 'connection_rightward_dt_eee'):
+        for (connection, at), series in tables[name].items():
+            if at == node:
+                _add_split(columns, series, f"{connection} import", f"{connection} export")
 
-    # --- Connections at this node: the leftward frame holds the flow at a connection's left end, the rightward
-    # frame at its right end, each signed (into the node positive) ---
-    for frame_name in ('connection_leftward_dt_eee', 'connection_rightward_dt_eee'):
-        frame = _slice_scenario_df(results, frame_name, scenario)
-        if frame is None:
-            continue
-        for col in frame.columns:
-            if isinstance(col, tuple) and col[1] == node:
-                _add_split(df_dispatch, frame[col], f"{col[0]} import", f"{col[0]} export")
+    # --- Built-in storages on this node, and the node's own storage (node_is_the_storage) ---
+    _add_storages(columns, tables, [node])
+    _add_storage_nodes(columns, tables, [node])
+    _add_slacks(columns, tables, [node])
 
-    frames = _node_frames(results, scenario)
-    # --- Built-in storages on this node (charge and discharge) ---
-    _add_storages(df_dispatch, frames['storage_node_flow_dt_ee'], {node})
-    # --- The node's own storage (node_is_the_storage): what it takes in and gives ---
-    _add_storage_nodes(df_dispatch, frames, _storage_nodes(results, scenario, [node]), time_index)
-
-    # --- Loss of load (upward slack) and excess load (downward slack) ---
-    slack_up = frames.get('node_slack_up_dt_e')
-    if slack_up is not None and node in slack_up.columns:
-        lol = slack_up[node]
-        if lol.abs().sum() > 0:
-            df_dispatch['LossOfLoad'] = lol
-    excess = _excess_load(frames, [node])
-    if excess is not None:
-        df_dispatch['ExcessLoad'] = excess
-
-    # Build the DataFrame once from the accumulated columns.
-    df_dispatch = pd.DataFrame(df_dispatch, index=time_index)
-
-    # --- Order columns (S6) ---
-    df_dispatch = _order_dispatch_columns(
-        df_dispatch, plot_name=f"{node} ({scenario})",
-        config_order=config_order, special_order=special_order,
-    )
-
-    # --- Get demand from node_inflow__dt ---
-    inflow_series = None
-    node_inflow = results.node_inflow__dt
-    if node_inflow is not None and not node_inflow.empty:
-        if isinstance(node_inflow.columns, pd.MultiIndex):
-            if scenario in node_inflow.columns.get_level_values('scenario'):
-                inflow_data = _scenario_rows(node_inflow, scenario, results.own_rows('node_inflow__dt', scenario))
-                if node in inflow_data.columns:
-                    inflow_series = -_per_step(inflow_data[node])
-        else:
-            if node in node_inflow.columns:
-                inflow_series = -_per_step(_scenario_rows(node_inflow)[node])
-    if inflow_series is not None:
-        # The demand line is drawn by row position: on the dispatch steps
-        inflow_series = inflow_series.reindex(df_dispatch.index)
-
-    return df_dispatch, inflow_series
+    flows = _order_dispatch_columns(_dispatch_table(columns, tables), plot_name=f"{node} ({scenario})",
+                                    config_order=config_order, special_order=special_order)
+    return flows, tables.demand([node])
 
 
 # ---------------------------------------------------------------------------
@@ -1010,29 +675,13 @@ def prepare_node_dispatch_data(
 # ---------------------------------------------------------------------------
 
 def available_dispatch_nodes(results: TimeSeriesResults) -> list[str]:
-    """Return the sorted set of nodes that have dispatch (node-balance) data.
-
-    Mirrors the node universe ``config_builder`` used for ``available_nodes``:
-    the ``node`` level of the ``node_d_ep`` (node energy/period balance)
-    MultiIndex columns.  This is the same data ``prepare_node_dispatch_data``
-    operates on, so every returned node can render an individual node
-    dispatch plot.
-    """
-    node_d_ep = results.node_d_ep
-    if node_d_ep is None:
-        return []
-    cols = node_d_ep.columns
-    if isinstance(cols, pd.MultiIndex):
-        if 'node' in (cols.names or []):
-            return sorted(set(cols.get_level_values('node')))
-        # Fall back to positional level 1 ((scenario, node, measure)).
-        if cols.nlevels >= 2:
-            return sorted(set(cols.get_level_values(1)))
-    return []
+    """The nodes that have dispatch (node-balance) data, sorted: those of ``node_d_ep`` (the energy balance per period).  Every one
+    can be drawn by :func:`prepare_node_dispatch_data`."""
+    return [] if results.node_d_ep is None else sorted(set(results.node_d_ep.columns['node']))
 
 
 def build_dispatch_tree(
-    group_node_df: pd.DataFrame | None,
+    group_node_df: pl.DataFrame | None,
     node_groups: list[str],
     available_nodes: list[str],
     ungrouped_label: str = "Ungrouped nodes",
@@ -1069,12 +718,7 @@ def build_dispatch_tree(
     # that actually have dispatch data).
     group_members: dict[str, set[str]] = {ng: set() for ng in node_groups}
     grouped_nodes: set[str] = set()
-    if (
-        group_node_df is not None
-        and not group_node_df.empty
-        and 'group' in group_node_df.columns
-        and 'node' in group_node_df.columns
-    ):
+    if group_node_df is not None:
         for grp, nd in zip(group_node_df['group'], group_node_df['node']):
             if nd not in available_set:
                 continue

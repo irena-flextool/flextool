@@ -23,6 +23,7 @@ from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.result_viewer import ResultViewer
 from flextool.gui.result_viewer._helpers import merge_order
 from flextool.run_record import write_status_atomic
+from tests._support.result_frames import frame, table
 
 pytestmark = pytest.mark.gui
 
@@ -100,18 +101,23 @@ def test_dispatch_axis_is_per_scenario_and_the_columns_are_unioned() -> None:
     pv 1 and 0.5 → its own (0, 1) → (−0.05, 1.05), not big's; its columns are the union [coal, pv] with coal zero.
     ``small`` again over the second step only (pv 0.5): the range seen of it stays (0, 1).  ``big`` again: its own."""
     stub = types.SimpleNamespace(_dispatch_ylims={}, _dispatch_columns={})
-    axes = types.MethodType(ResultViewer._stable_dispatch_axes, stub)
+
+    def axes(scenario, key, df, demand, timeline) -> tuple:
+        flows = table(df.rename_axis(columns="flow"))
+        flows, ylim = ResultViewer._stable_dispatch_axes(stub, scenario, key, flows, demand, timeline)
+        return frame(flows), ylim
+
     big = pd.DataFrame({"coal": [1000.0, 400.0]})
     small = pd.DataFrame({"pv": [1.0, 0.5]})
 
     _df, ylim = axes("big", "G", big, None, (0, 2))
     assert ylim == pytest.approx((-50.0, 1050.0))
-    df, ylim = axes("small", "G", small.copy(), None, (0, 2))
+    df, ylim = axes("small", "G", small, None, (0, 2))
     assert ylim == pytest.approx((-0.05, 1.05))
     assert list(df.columns) == ["coal", "pv"] and df["coal"].tolist() == [0.0, 0.0]
-    _df, ylim = axes("small", "G", small.copy(), None, (1, 2))
+    _df, ylim = axes("small", "G", small, None, (1, 2))
     assert ylim == pytest.approx((-0.05, 1.05))
-    _df, ylim = axes("big", "G", big.copy(), None, (0, 2))
+    _df, ylim = axes("big", "G", big, None, (0, 2))
     assert ylim == pytest.approx((-50.0, 1050.0))
 
 

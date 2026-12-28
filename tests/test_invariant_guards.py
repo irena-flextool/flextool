@@ -31,8 +31,8 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
   upgrade that starts at the current version, a comparison with the newest version number, a skip where a file of the
   repository is missing, and an absent constraint under a name that no constraint of the model has.
-* pandas in ``flextool/plot_outputs/``: the package plots from polars tables (``long_table``), which it makes from the
-  result tables of a run or of a file (``flextool.result_table``).
+* pandas or pyarrow in the plots, the comparison, the window, the assistant and the calibration: they work on polars, from
+  the result tables of a run or of a file (``flextool.result_table``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
 """
@@ -540,19 +540,24 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
-def test_plot_outputs_does_not_import_pandas():
-    """Checks the import statements of the package, also those inside functions.  It does not prove that pandas stays
-    unloaded: ``flextool.lean_parquet``, which reads the result tables, still imports it at module level."""
+#: The parts of the program that work on polars only; the other modules of ``process_outputs`` are converted one by one.
+_ON_POLARS = ("flextool/plot_outputs", "flextool/scenario_comparison", "flextool/calibrate", "flextool/assistant", "flextool/gui",
+              "flextool/lean_parquet.py", "flextool/result_table.py")
+
+
+def test_plots_comparison_and_readers_do_not_import_pandas():
+    """Checks the import statements, also those inside functions.  It does not prove that pandas stays unloaded: a module they
+    import may still import it."""
     hits = []
-    for path in _tracked_python("flextool/plot_outputs"):
+    for path in _tracked_python(*_ON_POLARS):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
                      else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
-            if any(name.split(".")[0] == "pandas" for name in names):
+            if any(name.split(".")[0] in ("pandas", "pyarrow") for name in names):
                 hits.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
     assert not hits, (
-        f"pandas imported in flextool/plot_outputs/ at {hits}.  The package works on polars: read a result with "
-        "long_table.read_wide_table, or take the ResultTable of the run (long_table.plot_tables).")
+        f"pandas or pyarrow imported at {hits}.  These parts work on polars: read a result with "
+        "lean_parquet.read_lean_parquet, which gives a ResultTable (flextool/result_table.py).")
 
 
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)

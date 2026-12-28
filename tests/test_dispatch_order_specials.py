@@ -17,7 +17,12 @@ from __future__ import annotations
 
 import pandas as pd
 
-from flextool.scenario_comparison.dispatch_data import _order_dispatch_columns
+from flextool.scenario_comparison import dispatch_data
+from tests._support.result_frames import frame, table
+
+
+def _order_dispatch_columns(df: pd.DataFrame, **kwargs) -> pd.DataFrame:
+    return frame(dispatch_data._order_dispatch_columns(table(df), **kwargs))
 
 
 def _make_df() -> pd.DataFrame:
@@ -267,7 +272,7 @@ def _visual_top_to_bottom(out: pd.DataFrame) -> tuple[list[str], list[str]]:
 
     cols = [c for c in out.columns if c != "Curtailed"]
     fig = _build_dispatch_figure(
-        out[cols], None, title="probe", timeline=(0, len(out)),
+        table(out[cols]), None, title="probe", timeline=(0, len(out)),
     )
     ax = fig.axes[0]
     extents = []
@@ -441,7 +446,7 @@ def test_legend_order_matches_visual_stack_both_signs():
     df = _order_dispatch_columns(df, config_order=cfg)
     colors = {c: tmpl["entities"]["flowGroup"].get(c, "#999999")
               for c in df.columns}
-    fig = _build_dispatch_figure(df, None, "p", colors=colors)
+    fig = _build_dispatch_figure(table(df), None, "p", colors=colors)
     ax = fig.axes[0]
     legend_order = [t.get_text() for t in ax.get_legend().get_texts()]
     # Visual top-to-bottom from each band's highest y.
