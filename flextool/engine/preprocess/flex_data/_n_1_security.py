@@ -157,7 +157,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
             if names:
                 pairs.append(_pairs([lines[r][0] for r in protected], names, d, c, columns))
     if split:
-        run_warnings.note("W-0410", sorted(split))
+        run_warnings.note("W-0410", sorted(split), per_run=True)
     if not pairs:
         return
     frame = pl.concat(pairs).unique(subset=["p", "o", "d", "c"], maintain_order=True)

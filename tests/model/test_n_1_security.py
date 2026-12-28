@@ -399,6 +399,23 @@ def test_every_outage_of_a_meshed_network_against_its_own_power_flow(tmp_path_fa
     assert expected and found == {key: pytest.approx(over, abs=1e-4) for key, over in expected.items()}
 
 
+def test_the_run_log_has_the_size_of_the_problem(tmp_path_factory, coded_log, monkeypatch) -> None:
+    """3 lines × 3 outages × 2 steps; each line has rows for the 2 other outages, in 2 directions: 24 rows."""
+    from flextool.engine.model import _n_1_security
+    from flextool.run_record import set_log_only_sink
+
+    log: list[str] = []
+    set_log_only_sink(log.append)
+    monkeypatch.setattr(_n_1_security, "MANY_ROWS", 23)
+    try:
+        _solve(tmp_path_factory, "n1_size", _triangle(179.0))
+    finally:
+        set_log_only_sink(None)
+    [line] = [x for x in log if x.startswith("N-1 security")]
+    assert "3 lines x 3 outages x 2 steps, 24 rows" in line
+    assert "many rows of N-1 security: 24 (3 lines, 3 outages, 2 steps)" in coded_log()
+
+
 @pytest.mark.parametrize("first, second, same", [
     (_map("period", {"p2020": 3000.0}), _map("period", {"p2020": 3000.0}), True),
     (None, b64(5000.0), True),

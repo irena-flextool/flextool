@@ -55,7 +55,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 - plan the investments without it (`reduce_network_detail_method` *n_1* in the investment solve) and check them in a dispatch solve with it, or
 - keep it in both, so that the lines are reinforced for N-1.
 
-**Size.** Each protected line has two rows per outage and time step: 177 lines with 177 outages have 1.3 million rows in a day. Rows that cannot matter are left out, which happens more with ratios above 1. For long solves, roll through the year, protect fewer lines or list fewer outages (note W-0409 tells when there are more than 5 million rows).
+**Size.** Each protected line has two rows per outage and time step: 177 lines with 177 outages have 1.3 million rows in a day. The run log gives the number for each solve. Rows that cannot matter are left out, which happens more with ratios above 1. For long solves, roll through the year, protect fewer lines or list fewer outages (note W-0409 tells when there are more than 5 million rows).
 
 ## Limits for nodes
 

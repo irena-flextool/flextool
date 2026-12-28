@@ -24,6 +24,7 @@ from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess.flex_data._line_capacity import from_zero, line_capacity
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
+from flextool.run_record import write_log_only
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -125,8 +126,11 @@ def add_variables(b: "_Build") -> None:
         return
     b.n_1_rows = rows
     size = dict(rows=2 * rows.height, lines=rows["p"].n_unique(), outages=rows["o"].n_unique(), steps=d.dt.height)
+    solve = run_warnings.complete_solve(b.solve_name)
+    write_log_only("N-1 security of solve {solve}: {lines} lines x {outages} outages x {steps} steps, {rows} rows (two "
+                   "directions, without the rows that cannot matter)".format(solve=b.solve_name, **size))
     if size["rows"] > MANY_ROWS:
-        run_warnings.note("W-0409", **size)
+        run_warnings.note("W-0409", [solve], per_run=True, **size)
     index = rows.select("p", "d", "t").unique().sort("p", "d", "t")
     b.n_1_partition = _partition(b, rows)
 
