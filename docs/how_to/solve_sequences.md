@@ -78,6 +78,22 @@ limit.
 **The way out: let each solve start at the first hour that it realizes.** A storage that is bound over the periods then
 starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.
 
+### Solves that share a period
+
+Several solves of a sequence can realize parts of the same period. The later solve keeps the time that both realize (warning
+W-0500), and the period is as long as the time that they realize together. With unequal `timeset_weights` the solves use
+one set of weights for the period:
+
+- A time step has the weight that it has in the first of these solves that holds it, whichever solve realizes it. The `timeset_weights` of
+  a later solve have no effect on such a time step. Example: solve A holds and realizes t1-t8 with weight 1 for t1-t4 and 3 for t5-t8, so
+  that they count 0.5 and 1.5. Solve B realizes t5-t8 again: they count 1.5 in B too, and A's t1-t4 (2 h) and B's
+  t5-t8 (6 h) add up to the 8 h of the period.
+- Time steps that a later solve adds to the period stand for their own hours, divided between them by the weights of that solve.
+- Steps of different length (`new_stepduration`) are compared by time: a longer step has the mean weight of the time it covers.
+- A solve that only plans the period and realizes nothing of it (an investment solve before a dispatch solve) keeps its own weights.
+- If one of the solves has `representative_period_weights` and another has unequal `timeset_weights` for the same time steps,
+  the run stops with an error, because these time steps have no common weight.
+
 ## How to make an LP investment and a detailed dispatch check
 
 Representative periods (`representative_period_weights`, the `*_blended_weights` storage binding methods,

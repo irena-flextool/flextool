@@ -40,6 +40,7 @@ from flextool.engine.solve._realized_overlap import (
     resolve_realized_dispatch_overlap,
     spans_of_time_index,
     run_solve_periods,
+    realized_period_hours,
     split_period_hours,
     unrealized_steps,
     warn_realized_dispatch_overlaps,
@@ -414,6 +415,14 @@ def native_run_model(state, solver) -> int:
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
     _step_weights = StepWeights(state.solve, state.timeline, state.logger)
+    _realizers: dict[str, list[str]] = {}
+    for _cs, _periods in realized_period_hours(realized_time_lists, complete_solve, _realized_period_names).items():
+        for _p in _periods:
+            _realizers.setdefault(_p, []).append(_cs)
+    # A stochastic solve weighs a shared period as the realization solve that realizes it.
+    _planner = {complete_solve[_sib]: complete_solve[_par] for _sib, _par in realization_parent.items()}
+    _step_weights.share({_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)))
+                         for _p, _by in _realizers.items() if len(_by) > 1}, spans_of_time_index(_time_index))
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names, _step_weights.hours)
     # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
     # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
@@ -947,7 +956,10 @@ def native_run_model(state, solver) -> int:
                                pl.DataFrame({"value": [bool(storage_solve_at_solve_end[i])]
                                              if state.solve.solve_modes.get(cs) == "rolling_window" else []},
                                             schema={"value": pl.Boolean}))
-        _split = _split_hours.get(cs, {})
+        # A forecast of such a period, and a stochastic solve that plans it, keep the solve's own hours of it, as they count.
+        _own_hours = _step_weights.period_hours(cs)
+        _split = {**_own_hours, **{pair[1]: _own_hours[pair[0]] for pair in period__branch_lists.get(solve, []) if pair[0] in _own_hours},
+                  **_split_hours.get(cs, {})}
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_SPLIT_PERIOD_HOURS,
                                pl.DataFrame({"period": list(_split), "value": list(_split.values())},
                                             schema={"period": pl.Utf8, "value": pl.Float64}))

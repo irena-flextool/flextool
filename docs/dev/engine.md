@@ -1143,7 +1143,8 @@ realization solve: the solve it realizes, which runs right before it).
 | `fix_storage_price` | `[node, period, step, p_fix_storage_price]` | Parent's storage dual fed into `p_storage_state_reference_price`. |
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
 
-**A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
+**A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one set of
+`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`) and one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
 `solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
 `complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's

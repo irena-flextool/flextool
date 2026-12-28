@@ -138,7 +138,7 @@ def test_model_without_timeset_builds_the_explicit_whole_timeline_lp(tmp_path_fa
 # ---------------------------------------------------------------------------
 
 _ABLATED_FIELDS = (
-    "dt", "p_step_duration", "p_period_share", "p_inflation_op", "p_timestep_weight",
+    "dt", "p_step_duration", "p_period_share", "p_inflation_op",
     "pd_branch_weight", "pdt_branch_weight", "p_process_existing_count", "p_profile_value",
 )
 
@@ -267,7 +267,6 @@ def test_db_producers_match_the_authored_twin(tmp_path_factory, patch, case) -> 
     from flextool.engine.preprocess.params._derived import (
         dt_and_step_duration_from_source,
         p_timestep_weight_from_source,
-        solve_has_rp_timeset,
     )
     from flextool.engine.preprocess.params._per_solve_sets import derive_per_solve_aggregates
     from tests._support.fields import field_diff
@@ -291,11 +290,10 @@ def test_db_producers_match_the_authored_twin(tmp_path_factory, patch, case) -> 
 
     assert field_diff(p_timestep_weight_from_source(case_src, case_r[0], ACTIVE_SOLVE),
                       p_timestep_weight_from_source(twin_src, twin_r[0], ACTIVE_SOLVE)) is None
-    assert solve_has_rp_timeset(case_src, ACTIVE_SOLVE) is solve_has_rp_timeset(twin_src, ACTIVE_SOLVE)
 
 
 def _run_ablated(url: str, scenario: str, work_folder):
-    """Run *scenario* with the nine ``apply_derived_a`` fields nulled right before every ``_apply_db_overrides``
+    """Run *scenario* with the eight ``apply_derived_a`` fields nulled right before every ``_apply_db_overrides``
     call, so they can only come from the DB-side readers (no CSV seed).  Returns (last FlexData, objectives)."""
     from flextool.engine.preprocess.flex_data import _load as _fd
     from flextool.engine.solve._orchestration import run_chain_from_db
@@ -330,7 +328,7 @@ def _weighted(data: dict) -> dict:
 
 
 def test_flexdata_fields_match_the_twin_without_any_seed(tmp_path_factory) -> None:
-    """With the nine fields nulled before ``_apply_db_overrides``, the case fills each of them like its twin
+    """With the eight fields nulled before ``_apply_db_overrides``, the case fills each of them like its twin
     with an authored ``period_timeset`` (the sole timeset's ``timeset_weights`` included), and solves to the
     same objective.  Before the fix the case's fields stayed ``None``.  (Rules 1 and 5b without weights:
     ``test_db_producers_match_the_authored_twin``; a whole timeline as the default:

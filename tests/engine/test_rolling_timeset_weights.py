@@ -27,9 +27,11 @@ def _map(rows: dict, name: str) -> api.Map:
 
 
 def _run(tmp_path_factory, *, first: float, solve: dict = ROLLS, entities: list = (), values: list = (),
-         solves: "dict | None" = None, light_hours: "int | None" = None) -> dict:
+         solves: "dict | None" = None, light_hours: "int | None" = None,
+         timesets: "dict | None" = None, just_db: bool = False) -> "dict | str":
     """The toy with weight *first* in t1-t4 and 4 - *first* in t5-t8, *solve* as its one solve or *solves*.  With
-    *light_hours*, 10 steps: that many of weight *first*, then 4 - *first*."""
+    *light_hours*, 10 steps: that many of weight *first*, then 4 - *first*.  *timesets* ``{name: (first step, hours, {step:
+    weight} or None)}`` are added; then every solve is in ``model.solves``.  *just_db*: the database's URL, without a run."""
     n, change = (8, 4) if light_hours is None else (10, light_hours)
     steps = [f"t{i}" for i in range(1, n + 1)]
     common = {"solve_mode": "single_solve", "period_timeset": _map({"p1": "ts"}, "period"),
@@ -39,7 +41,7 @@ def _run(tmp_path_factory, *, first: float, solve: dict = ROLLS, entities: list 
                 ("commodity", "fuel"), ("commodity__node", ("fuel", "mine")), ("unit", "coal"), ("unit", "clean"),
                 ("unit__inputNode", ("coal", "mine")), ("unit__outputNode", ("coal", "e")),
                 ("unit__outputNode", ("clean", "e")), *(("solve", s) for s in solves), *entities]
-    values = [("model", "flextool", "solves", api.Array([next(iter(solves))])),
+    values = [("model", "flextool", "solves", api.Array(list(solves) if timesets else [next(iter(solves))])),
               ("timeline", "tl", "timestep_duration", _map(dict.fromkeys(steps, 1.0), "time")),
               *((("timeset", ts, name, value)) for ts in ("ts", "ts_up") for name, value in (
                   ("timeline", "tl"), ("timeset_duration", _map({"t1": float(n)}, "time")),
@@ -51,13 +53,18 @@ def _run(tmp_path_factory, *, first: float, solve: dict = ROLLS, entities: list 
               *((("unit", u, "efficiency", 1.0)) for u in ("coal", "clean")),
               ("unit__outputNode", ("clean", "e"), "other_operational_cost", 100.0),
               *(("solve", s, k, v) for s, own in solves.items() for k, v in own.items()), *values]
+    for name, (start, hours, weights) in (timesets or {}).items():
+        entities.append(("timeset", name))
+        values += [("timeset", name, "timeline", "tl"), ("timeset", name, "timeset_duration", _map({start: float(hours)}, "time"))]
+        if weights:
+            values.append(("timeset", name, "timeset_weights", _map(weights, "time")))
     if not any(v[:2] == ("commodity", "fuel") and v[2] == "price_method" for v in values):
         values.append(("unit__outputNode", ("coal", "e"), "other_operational_cost", 10.0))
     url = new_db(tmp_path_factory.mktemp("weights") / "db.sqlite", alternatives=["a"], scenarios=[("s", True)],
                  scenario_alternatives=[("s", "a")], entities=entities,
                  entity_alternatives=[(c, e if isinstance(e, tuple) else (e,), "a", True) for c, e in entities],
                  parameter_values=[(*v, "a") for v in values])
-    return run(tmp_path_factory, url, "s")
+    return url if just_db else run(tmp_path_factory, url, "s")
 
 
 def _coal(step) -> float:

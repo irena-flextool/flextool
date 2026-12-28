@@ -9,6 +9,8 @@
     scenarios again.
   - Annual limits (`co2_max_annual`, `price_ladder_annual`, *period_total* constraints) and limits over several periods are shared
     between the rolls by the weighted hours, so each roll may use as large a part of a limit as before.
+  - Where several solves of a sequence realize parts of one period, a time step has the weight of the first of these solves that holds
+    it, whichever solve realizes it, so the parts add up to the period; before, each solve used its own weights.
 
 ### Improvements
 - **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for one of 286,000 × 243,000.  The

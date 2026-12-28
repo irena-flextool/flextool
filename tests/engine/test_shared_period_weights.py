@@ -1,0 +1,293 @@
+"""A period that several solves realize parts of has one set of ``timeset_weights`` (``_step_weights.StepWeights.share``): a step
+has the weight it has in the first of these solves that holds it, whichever solve realizes it.
+
+The toy of ``test_rolling_timeset_weights``: 10 MW of demand, coal at 10 CUR/MWh, a clean unit at 100.  Solve A holds t1-t8 with weight
+1, then 3 (mean 1: 0.5 and 1.5); solve B holds and keeps t5-t8.  One MWh of weight 1 is 8760 / 8 = 1095 MWh a year.  The period is
+2 + 6 = 8 h in both.  A plans 80 weighted MWh, 876,000 CUR; B 40 * 1.5 = 60, 657,000 (of the year: 3/4).
+"""
+from __future__ import annotations
+
+import polars as pl
+import pytest
+import spinedb_api as api
+
+from flextool.engine.input._solve_state import ActiveTimeEntry, FlexToolConfigError
+from flextool.engine.solve._run_model._step_weights import StepWeights
+from tests.engine._unit_db import unitsize, utf8, write_run_outputs
+from tests.engine.test_rolling_timeset_weights import HALF, _coal, _map, _run
+
+MWH = 8760 / 8
+#: Clean power only in t5-t8.
+CLEAN_LATE = ("unit", "clean", "availability", _map({f"t{i}": 0.0 if i < 5 else 1.0 for i in range(1, 9)}, "time"))
+
+
+def _solve(timeset: str, **own) -> dict:
+    return {"period_timeset": _map({"p1": timeset}, "period"), **own}
+
+
+def _chain(tmp_path_factory, *, first: float = 1.0, a: "dict | None" = None, b: "dict | None" = None, more: "dict | None" = None,
+           timesets: "dict | None" = None, **kwargs):
+    """A on timeset ts (t1-t8, *first* then 4 - *first*) and B on late (t5-t8), with the parameters *a* and *b*; *more* solves."""
+    solves = {"A": _solve("ts", **(a or {})), "B": _solve("late", **(b or {})), **(more or {})}
+    return _run(tmp_path_factory, first=first, solves=solves, timesets={"late": ("t5", 4, None), **(timesets or {})}, **kwargs)
+
+
+def _values(step, field: str) -> dict:
+    return {t: v for t, v in utf8(getattr(step.flex_data, field).frame).select("t", "value").iter_rows()}
+
+
+def _reached(step) -> float:
+    return dict(utf8(step.flex_data.p_co2_f_d_k.frame).select("d", "value").iter_rows())["p1"]
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("first, late", [(1.0, 1.5), (3.0, 0.5)], ids=["light_first", "heavy_first"])
+@pytest.mark.parametrize("scaled", [None, "scale_to_annual_flow", "scale_in_proportion"])
+def test_the_later_solve_has_the_weights_of_the_first(tmp_path_factory, first, late, scaled):
+    """B weighs t5-t8 as A does.  87,600 MWh a year scaled to a flat profile are the same 10 MW in both.  A loose *period_total*
+    limit is there because it refuses a solve that counts more than its period."""
+    values = [("node", "e", "inflow_method", scaled), ("node", "e", "annual_flow", 87_600.0)] if scaled else []
+    a, b = _chain(tmp_path_factory, first=first, entities=[("constraint", "c")], values=[
+        *values, ("constraint", "c", "sense", "less_than"), ("constraint", "c", "constant", 1e6),
+        ("constraint", "c", "constraint_period_method", "period_total"),
+        ("unit__outputNode", ("coal", "e"), "constraint_flow_coeff", _map({"c": 1.0}, "constraint"))]).values()
+    assert list(_values(b, "p_timestep_weight").values()) == pytest.approx([late] * 4)
+    assert [_coal(a), _coal(b)] == pytest.approx([80.0, 40.0], rel=1e-6)
+    assert [a.obj, b.obj] == pytest.approx([876_000.0, 40 * late * 10 * MWH], rel=1e-6)
+    assert [_reached(a), _reached(b)] == [1.0, pytest.approx(1.0)]
+
+
+def _limit(kind: str, amount: float) -> dict:
+    """Coal limited to *amount* MWh a year, by each kind of limit; on a ladder more of it costs 200."""
+    if kind.startswith("co2"):
+        return {"entities": [("group", "g"), ("group__node", ("g", "mine"))],
+                "values": [("group", "g", "co2_method", kind[4:]), ("group", "g", f"co2_max_{kind[4:]}", amount)]}
+    if kind.startswith("price"):
+        ladder = _map({"1": _map({"price": 10.0, "quantity": amount}, "parameter"),
+                       "2": _map({"price": 200.0, "quantity": float("inf")}, "parameter")}, "tier")
+        return {"values": [("commodity", "fuel", "price_method", kind), ("commodity", "fuel", kind, ladder)]}
+    return {"entities": [("constraint", "c")], "values": [
+        ("constraint", "c", "sense", "less_than"), ("constraint", "c", "constant", amount),
+        ("constraint", "c", "constraint_period_method", "period_total"),
+        ("unit__outputNode", ("coal", "e"), "constraint_flow_coeff", _map({"c": 1.0}, "constraint"))]}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("kind", ["co2_annual", "co2_cumulative", "price_ladder_annual", "price_ladder_cumulative", "period_total"])
+@pytest.mark.parametrize("first, early, late", [(1.0, 20.0, 60.0), (3.0, 60.0, 20.0)], ids=["light_first", "heavy_first"])
+def test_a_limit_holds_over_what_the_solves_realize(tmp_path_factory, kind, first, early, late):
+    """Only coal runs in t1-t4, which count *early* weighted MWh of the 80, and the limit allows just these.  A burns them there and
+    nothing later; B has nothing left, and the run does not stop.  A: early * 10 + late * 100; B: late * 100."""
+    limit = _limit(kind, early * MWH)
+    limit["values"].append(CLEAN_LATE)
+    a, b = _chain(tmp_path_factory, first=first, **limit).values()
+    assert [_coal(a), _coal(b)] == pytest.approx([40.0, 0.0], abs=1e-6)
+    assert [a.obj, b.obj] == pytest.approx([(early * 10 + late * 100) * MWH, late * 100 * MWH], rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("weights", [{"first": 1.0}, {"first": 2.0}], ids=["unequal", "equal"])
+def test_a_shared_period_is_worth_one_period_to_an_investment(tmp_path_factory, weights):
+    """10 MW of a free unit would save the coal of the year, 80 * 1095 * 10 = 876,000, but cost 10,000 kW * 100 = 1,000,000 a year.  So
+    A builds nothing, as a single solve over p1.  (With a period of 2 + 4 = 6 h A saw 8/6 of the coal, 1,168,000, and built.)"""
+    invest = {"invest_periods": api.Array(["p1"]), "realized_invest_periods": api.Array(["p1"])}
+    unit = dict(entities=[("unit", "new"), ("unit__outputNode", ("new", "e"))], values=[
+        ("unit", "new", key, value) for key, value in {
+            "invest_method": "invest_no_limit", "efficiency": 1.0, "fixed_cost": 100.0, "lifetime_technical": 20.0,
+            "virtual_unitsize": 1.0, "discount_rate": 0.05}.items()])
+    a, b = _chain(tmp_path_factory, **weights, a=invest, **unit).values()
+    single, = _run(tmp_path_factory, **weights, solve=invest, **unit).values()
+    for step in (a, single):
+        assert step.obj == pytest.approx(876_000.0, rel=1e-6) and _coal(step) == pytest.approx(80.0, rel=1e-6)
+        assert float(step.solution.value("v_invest_p")["value"].sum()) == pytest.approx(0.0, abs=1e-9)
+    assert b.obj == pytest.approx(657_000.0 if weights["first"] == 1.0 else 438_000.0, rel=1e-6)
+
+
+@pytest.mark.solver
+def test_three_solves_share_a_period(tmp_path_factory):
+    """C takes t7-t8 from B: 2 h (t1-t4) + 3 h + 3 h.  Its 20 MWh of coal weigh 1.5: 328,500."""
+    steps = _chain(tmp_path_factory, more={"C": _solve("last")}, timesets={"last": ("t7", 2, None)}).values()
+    assert [s.obj for s in steps] == pytest.approx([876_000.0, 657_000.0, 328_500.0], rel=1e-6)
+    assert [_reached(s) for s in steps] == pytest.approx([1.0, 1.0, 1.0])
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("a, b, weights", [
+    ({}, {"new_stepduration": 2.0}, {"t5": 1.0, "t7": 2.0}),
+    ({"new_stepduration": 2.0}, {}, {"t5": 1.0, "t6": 1.0, "t7": 2.0, "t8": 2.0}),
+    ({"new_stepduration": 4.0}, {"new_stepduration": 2.0}, {"t5": 1.0, "t7": 2.0})], ids=["1h_2h", "2h_1h", "4h_2h"])
+def test_solves_with_steps_of_different_length(tmp_path_factory, a, b, weights):
+    """A weighs t1-t4 1, t5-t6 2 and t7-t8 4 (mean 2: 0.5, 1, 2).  B has the weights of the hours that its steps cover, also inside a
+    step of A: 20 * 1 + 20 * 2 = 60 weighted MWh."""
+    given = {f"t{i}": 1.0 if i < 5 else 2.0 if i < 7 else 4.0 for i in range(1, 9)}
+    solves = {"A": _solve("steep", **a), "B": _solve("late", **b)}
+    first, second = _run(tmp_path_factory, first=1.0, solves=solves,
+                         timesets={"steep": ("t1", 8, given), "late": ("t5", 4, None)}).values()
+    assert _values(second, "p_timestep_weight") == pytest.approx(weights)
+    assert [first.obj, second.obj] == pytest.approx([876_000.0, 657_000.0], rel=1e-6)
+
+
+#: t1-t4 weigh 1, t5-t6 3: mean 10 / 6, so 0.6 and 1.8.
+SHORT = {f"t{i}": 1.0 if i < 5 else 3.0 for i in range(1, 7)}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("b, own, weights", [
+    ({}, None, [1.8, 1.8, 1.0, 1.0]),
+    ({}, {"t5": 1.0, "t6": 1.0, "t7": 1.0, "t8": 3.0}, [1.8, 1.8, 0.5, 1.5]),
+    ({"new_stepduration": 4.0}, None, [1.4])], ids=["no_weights", "own_weights", "one_step_over_both"])
+def test_steps_that_the_first_solve_does_not_have(tmp_path_factory, b, own, weights):
+    """A holds t1-t6, 6 h.  B adds t7-t8, which stand for their own 2 h, divided by B's own weights: 8 h in all.  A realizes t1-t4,
+    24 weighted MWh, 262,800; B 56, 613,200; together the 876,000 of the year.  A's LP holds 6 of the 8 h: 657,000."""
+    first, second = _run(tmp_path_factory, first=1.0, solves={"A": _solve("short"), "B": _solve("late", **b)},
+                         timesets={"short": ("t1", 6, SHORT), "late": ("t5", 4, own)}).values()
+    assert list(_values(first, "p_timestep_weight").values()) == pytest.approx([0.6] * 4 + [1.8] * 2)
+    assert list(_values(second, "p_timestep_weight").values()) == pytest.approx(weights)
+    assert [first.obj, second.obj] == pytest.approx([657_000.0, 613_200.0], rel=1e-6)
+    assert _reached(first) == pytest.approx(6 / 8) and _reached(second) == pytest.approx(1.0)
+
+
+LOOK_AHEAD = {"solve_mode": "rolling_window", "rolling_solve_jump": 2.0, "rolling_solve_horizon": 4.0}
+
+
+@pytest.mark.solver
+def test_rolls_with_look_ahead_share_a_period(tmp_path_factory):
+    """A in rolls of 2 h that look 2 h ahead, B too.  Weighted hours of A's rolls 2, 4, 6, 3 and of B's 6, 3, each 10 MW * 10 CUR *
+    1095.  Reached by A: 2, 1 + 4, 2 + 6 and (nothing of t5-t6 is realized) 2 + 3 of 8; by B 2 + 6 and 2 + 3 + 3."""
+    steps = list(_chain(tmp_path_factory, a=LOOK_AHEAD, b=LOOK_AHEAD).values())
+    assert [s.obj for s in steps] == pytest.approx([h * 100 * MWH for h in (2, 4, 6, 3, 6, 3)], rel=1e-6)
+    assert [_reached(s) for s in steps] == pytest.approx([2 / 8, 5 / 8, 1.0, 5 / 8, 1.0, 1.0])
+
+
+@pytest.mark.solver
+def test_rolls_with_look_ahead_hold_a_limit_over_a_shared_period(tmp_path_factory):
+    """Half the coal of the year, 40 weighted MWh, as an annual cap: A's rolls realize some of t1-t4, and B burns the rest."""
+    steps = list(_chain(tmp_path_factory, a=LOOK_AHEAD, **_limit("co2_annual", HALF)).values())
+    total = 0.0
+    for step in steps:
+        if step.flex_data.realized_dispatch is None:     # the last two rolls of A: B realizes t5-t8
+            continue
+        flow = utf8(step.solution.value("v_flow")).filter((pl.col("p") == "coal") & (pl.col("sink") == "e"))
+        realized = utf8(step.flex_data.realized_dispatch).select(d="period", t="step")
+        weight = utf8(step.flex_data.p_timestep_weight.frame).rename({"value": "w"})
+        rows = flow.join(weight, on=["d", "t"]).join(realized, on=["d", "t"], how="semi")
+        total += float((rows["value"] * rows["w"]).sum())
+    assert total * unitsize(steps[-1], "coal") == pytest.approx(40.0, rel=1e-6)
+
+
+@pytest.mark.solver
+def test_a_forecast_of_a_shared_period_counts_once(tmp_path_factory):
+    """B plans two equal forecasts of t5-t8 and then realizes them.  The forecast periods stand for B's own hours, as with equal
+    weights: 40 MWh * 10 CUR * 8760 / 4 = 876,000 (6 of 6 weighted hours).  The realization is that of B without forecasts."""
+    branches = _map({"p1": _map({name: _map({"t5": _map({realized: 0.5}, "realized")}, "time")
+                                 for name, realized in (("f1", "yes"), ("f2", "no"))}, "branch")}, "period")
+    stochastic = {"stochastic_branches": branches, "dispatch_realization_method": "within_solve"}
+    equal, unequal = ([s.obj for s in _chain(tmp_path_factory, first=first, b=stochastic, **_limit("period_total", 1e6)).values()] for first in (2.0, 1.0))
+    assert equal == pytest.approx([876_000.0, 876_000.0, 438_000.0], rel=1e-6)
+    assert unequal == pytest.approx([876_000.0, 876_000.0, 657_000.0], rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("first", [1.0, 3.0], ids=["light_first", "heavy_first"])
+def test_the_results_of_a_shared_period(tmp_path_factory, first):
+    """The realized parts make the year of a single solve: 876,000 CUR (0.876 M in summary_solve.csv, where the objectives of A and B
+    are 0.876 and 0.657 or 0.219), 87,600 MWh and t of CO2; coal sets the price of 10 in every step."""
+    from flextool.engine import run_chain_from_db
+
+    url = _chain(tmp_path_factory, first=first, just_db=True, entities=[("group", "g"), ("group__node", ("g", "mine"))],
+                 values=[("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", 1e6)])
+    work, out = tmp_path_factory.mktemp("work"), tmp_path_factory.mktemp("out")
+    steps = run_chain_from_db(url, "s", work_folder=work, keep_solutions=True)
+    folder = write_run_outputs(steps, work, "s", out, write_methods=("parquet", "csv"))
+
+    def table(name: str) -> pl.DataFrame:
+        return pl.read_parquet(folder / f"{name}.parquet")
+
+    assert table("CO2_d_g")["('s', 'g')"].to_list() == pytest.approx([87_600.0], rel=1e-6)
+    assert table("unit_outputNode_d_ee")["('s', 'coal', 'e')"].to_list() == pytest.approx([87_600.0], rel=1e-6)
+    prices = table("node_prices_dt_e")
+    assert prices["solve"].to_list() == ["A"] * 4 + ["B"] * 4
+    assert prices["('s', 'e')"].to_list() == pytest.approx([10.0] * 8, rel=1e-6)
+    summary = next(out.rglob("summary_solve.csv")).read_text(encoding="utf-8").splitlines()
+    given = {line.split(",")[0].strip('"'): line.split(",")[1] for line in summary if "," in line}
+    assert [float(given[s]) for s in ("A", "B")] == pytest.approx([0.876, 0.657 if first == 1.0 else 0.219], rel=1e-6)
+    assert float(given["Operational costs for realized periods (M CUR)"]) == pytest.approx(0.876, rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("investor", ["A", "B"])
+def test_the_calibrator_sizes_an_adder_for_the_year(tmp_path_factory, investor):
+    """The annual energy of 1 MW in every step (``invest_weight_W``) is 8760 MWh: the realized steps of A and B, w * h / share, are 2 h
+    and 6 h of 8.  The calibrator takes it from the investment solve's own steps, whose weights are relative to each other."""
+    from flextool.calibrate._sizing import invest_weight_W
+
+    invest = {"invest_periods": api.Array(["p1"]), "realized_invest_periods": api.Array(["p1"])}
+    url = _chain(tmp_path_factory, just_db=True, **{investor.lower(): invest})
+    assert invest_weight_W(url, "s") == pytest.approx(8760.0, rel=1e-9)
+    a, b = _chain(tmp_path_factory).values()
+    weights = {**_values(a, "p_timestep_weight"), **_values(b, "p_timestep_weight")}
+    assert sum(weights.values()) * MWH == pytest.approx(8760.0, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# StepWeights on its own
+
+
+def _weights(timesets: dict, rp: tuple = ()) -> StepWeights:
+    """``{solve: (steps, weights or None)}``, each on a timeset of its name; *rp*: with representative periods."""
+    class Timeline:
+        timeset_weights = {s: w for s, (_steps, w) in timesets.items() if w}
+        new_step_durations: dict = {}
+        timeset_durations = {s: [(steps[0], len(steps))] for s, (steps, _w) in timesets.items()}
+        timelines = {"tl": [(f"t{i}", "1.0") for i in range(1, 9)]}
+        timesets__timeline = dict.fromkeys(timesets, "tl")
+        rp_weights = {s: {"t1": {"t1": 1.0}} for s in rp}
+
+    class Solves:
+        timesets_used_by_solves = {s: [("p", s)] for s in timesets}
+    return StepWeights(Solves, Timeline, None)
+
+
+def _step(t: str) -> ActiveTimeEntry:
+    return ActiveTimeEntry(timestep=t, index=int(t[1:]) - 1, duration="1.0")
+
+
+def _span(_period, step, _duration):
+    return "tl", int(step[1:]) - 1, int(step[1:])
+
+
+T = [f"t{i}" for i in range(1, 9)]
+
+
+@pytest.mark.parametrize("span", [_span, lambda *_at: None], ids=["by_time", "by_name"])
+def test_each_solve_adds_the_hours_that_no_earlier_one_holds(span):
+    """A t1-t4 (1, 1, 1, 5: mean 2), B t3-t6 (weights 1, 1, 1, 3), C t5-t8 (none).  B adds t5-t6 as 0.5 and 1.5 (2 h), C t7-t8 as 1
+    and 1.  The period is 4 + 2 + 2 = 8 h.  The inflow scaling reads weights of mean 1 over each solve's own steps."""
+    weights = _weights({"A": (T[:4], {"t1": 1.0, "t2": 1.0, "t3": 1.0, "t4": 5.0}),
+                        "B": (T[2:6], {"t3": 1.0, "t4": 1.0, "t5": 1.0, "t6": 3.0}), "C": (T[4:], None)})
+    weights.share({"p": ["A", "B", "C"]}, span)
+    hours = {s: [weights.hours(s, "p", _step(t)) for t in steps] for s, steps in (("A", T[:4]), ("B", T[2:6]), ("C", T[4:]))}
+    assert hours == {"A": [0.5, 0.5, 0.5, 2.5], "B": [0.5, 2.5, 0.5, 1.5], "C": [0.5, 1.5, 1.0, 1.0]}
+    assert [float(w) for w in weights.complete_frame("B")["weight"]] == pytest.approx([0.4, 2.0, 0.4, 1.2])
+    assert weights.period_hours("A") == {} and weights.period_hours("B") == {"p": 5.0}
+
+
+def test_solves_that_share_no_step_and_equal_weights_keep_their_own():
+    """A t1-t4 and B t5-t8 (1, 1, 1, 5) hold no step in common; in the second case every weight is the same."""
+    late = dict(zip(T[4:], (1.0, 1.0, 1.0, 5.0)))
+    weights = _weights({"A": (T[:4], None), "B": (T[4:], late)})
+    weights.share({"p": ["A", "B"]}, _span)
+    assert [weights.hours("B", "p", _step(t)) for t in T[4:]] == [0.5, 0.5, 0.5, 2.5] and weights.period_hours("B") == {}
+    weights = _weights({"A": (T, dict.fromkeys(T, 3.0)), "B": (T[4:], dict.fromkeys(T[4:], 7.0))})
+    weights.share({"p": ["A", "B"]}, _span)
+    assert weights.period_hours("B") == {}
+    assert weights.roll_frames("B", {"p": [_step("t5")]}, [])[1].height == 0
+
+
+@pytest.mark.parametrize("rp", ["A", "B"])
+def test_representative_periods_and_unequal_weights_have_no_common_weight(rp):
+    other = "B" if rp == "A" else "A"
+    steps = {"A": T, "B": T[4:]}
+    of = {s: (steps[s], dict(zip(steps[s], (1.0, 1.0, 1.0, 5.0))) if s == other else None) for s in ("A", "B")}
+    with pytest.raises(FlexToolConfigError, match=f"period 'p'.*timeset '{rp}' of solve '{rp}' has representative_period_weights"):
+        _weights(of, rp=(rp,)).share({"p": ["A", "B"]}, _span)
