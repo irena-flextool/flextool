@@ -521,8 +521,8 @@ def _tracked_python(*folders: str) -> list[Path]:
 def test_no_database_mapping_is_opened_as_a_bare_context():
     hits = []
     for path in _tracked_python("flextool", "tests", "tools"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
+        text = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(text)) if "DatabaseMapping" in text else ():
             if not isinstance(node, (ast.With, ast.AsyncWith)):
                 continue
             for item in node.items:
@@ -561,9 +561,10 @@ def test_flextool_version_is_read_only_through_the_helper():
     hits = []
     for path in _tracked_python("flextool", "tests", "tools"):
         rel = path.relative_to(ROOT).as_posix()
-        if rel == _VERSION_HELPER:
+        text = path.read_text(encoding="utf-8")
+        if rel == _VERSION_HELPER or "flextool" not in text or not re.search(r"\bversion\s*\(", text):
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for node in ast.walk(ast.parse(text)):
             if not isinstance(node, ast.Call) or not node.args:
                 continue
             func = node.func

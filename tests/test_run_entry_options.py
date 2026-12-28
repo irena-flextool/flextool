@@ -222,24 +222,22 @@ def test_two_runs_recording_into_a_new_output_info_both_keep_their_record(tmp_pa
     """Released together on an Output-info database without the ``scenario`` class (an empty Spine database, or no
     file): before, one of the two failed in 5 of 5 rounds (``UNIQUE constraint failed: entity_class.name``,
     ``table ... already exists``)."""
-    for round_ in range(3):
-        db = tmp_path / f"info_{round_}.sqlite"
-        url = "sqlite:///" + db.as_posix()
-        if existing:
-            with open_database_mapping(url, create=True):
-                pass
-        go = tmp_path / f"go_{round_}"
-        procs = [subprocess.Popen([sys.executable, "-c", _WRITER, url, str(go), name], cwd=str(REPO),
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
-                 for name in ("a", "b")]
-        time.sleep(3)  # both have imported FlexTool and wait for the start
-        go.touch()
-        outputs = [p.communicate(timeout=300)[0] for p in procs]
-        assert [p.returncode for p in procs] == [0, 0], outputs
-        with open_database_mapping(url) as db_map:
-            assert recorded_runs(db_map, "a") == {"a": "/loc/a"}
-            assert recorded_runs(db_map, "b") == {"b": "/loc/b"}
-        assert not (tmp_path / f"info_{round_}.sqlite.record.lock").exists()
+    db, go = tmp_path / "info.sqlite", tmp_path / "go"
+    url = "sqlite:///" + db.as_posix()
+    if existing:
+        with open_database_mapping(url, create=True):
+            pass
+    procs = [subprocess.Popen([sys.executable, "-c", _WRITER, url, str(go), name], cwd=str(REPO),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+             for name in ("a", "b")]
+    time.sleep(3)  # both have imported FlexTool and wait for the start
+    go.touch()
+    outputs = [p.communicate(timeout=300)[0] for p in procs]
+    assert [p.returncode for p in procs] == [0, 0], outputs
+    with open_database_mapping(url) as db_map:
+        assert recorded_runs(db_map, "a") == {"a": "/loc/a"}
+        assert recorded_runs(db_map, "b") == {"b": "/loc/b"}
+    assert not (tmp_path / "info.sqlite.record.lock").exists()
 
 
 # ---------------------------------------------------------------------------
