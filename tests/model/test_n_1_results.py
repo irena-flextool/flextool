@@ -263,6 +263,48 @@ def test_a_link_out_of_service_is_no_outage(tmp_path_factory, link, loading) -> 
     assert _cells(folder, "n_1_lost_dt_e")["ab"]["t0001"] == pytest.approx(100.0, abs=1e-4)
 
 
+def test_the_names_of_the_outages_in_a_workbook_and_a_database(tmp_path_factory, monkeypatch) -> None:
+    """gA alone, demand 150, ratings after an outage 200 in the first hour and 100 in the second: an overload, and the name of its outage,
+    only in the second; its cell in the first hour is empty in a workbook and has no key in the map of a results database.  The results
+    database of FlexTool has no parameter for these tables: here two others of the connection take them."""
+    import openpyxl
+
+    from flextool.process_outputs.write_spinedb import SPINEDB_OUTPUT_SPEC
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    taken = {"n_1_worst_outage_dt_e": "online_t", "n_1_worst_outage_d_e": "online_average"}
+    for table, parameter in taken.items():
+        monkeypatch.setitem(SPINEDB_OUTPUT_SPEC, table,
+                            dict(ec="connection", param=parameter, entity_dims=1, has_time=table.endswith("dt_e"), category="header"))
+    model = _overloaded(ratio=by_index("time", dict(zip(STEPS, (2.0, 1.0)))))
+    steps, work, scenario = _RUNS.get(tmp_path_factory, alt="n1r_names", base_chain=["init"], entities=model[0], values=model[1], results=True)
+    out = tmp_path_factory.mktemp("n1r_names_out")
+    url = "sqlite:///" + (out / "results.sqlite").as_posix()
+    write_run_outputs(steps, work, scenario, out, write_methods=("parquet", "excel", "spinedb"), results_db_url=url)
+
+    [path] = out.rglob("*.xlsx")
+    book = openpyxl.load_workbook(path)
+    by_step, by_period = ([[cell.value for cell in row] for row in book[name].iter_rows()] for name in taken)
+    book.close()
+    assert by_step[0] == [None, "connection", "ab", None, "ac", None, "cb", None]
+    assert by_step[1] == [None, "parameter", *["outage", "overload_outage"] * 3]
+    assert by_step[-2:] == [["p2020", "t0001", "ac", None, "ab", None, "ab", None], [None, "t0002", "ac", "ac", "ab", "ab", "ab", "ab"]]
+    names = ["outage", "outage_kind", "time", "overload_outage", "overload_outage_kind", "overload_time"]
+    assert by_period[1] == ["parameter", *names * 3]
+    assert by_period[-1] == ["p2020", *["ac", "line", "t0002"] * 2, *["ab", "line", "t0002"] * 4]
+
+    def plain(value):
+        return {str(i): plain(v) for i, v in zip(value.indexes, value.values)} if hasattr(value, "indexes") else value
+
+    with open_database_mapping(url) as db:
+        held = {(pv["entity_byname"][0], pv["parameter_definition_name"]): plain(pv["parsed_value"])
+                for pv in db.find_parameter_values(entity_class_name="connection") if pv["parameter_definition_name"] in taken.values()}
+    assert len(held) == 6
+    assert held["ab", "online_t"] == {"outage": {SOLVE: {"p2020": {"t0001": "ac", "t0002": "ac"}}},
+                                      "overload_outage": {SOLVE: {"p2020": {"t0002": "ac"}}}}
+    assert held["cb", "online_average"] == {name: {SOLVE: {"p2020": value}} for name, value in zip(names, ("ab", "line", "t0002") * 2)}
+
+
 @pytest.mark.parametrize("left_out", ["n_1", "dc_power_flow"])
 def test_a_solve_without_n_1_has_empty_cells(tmp_path_factory, left_out) -> None:
     """s1 (p2020) leaves N-1 security out, s2 (p2025) has it: no number in p2020, not 0."""
