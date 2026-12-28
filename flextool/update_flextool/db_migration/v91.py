@@ -126,13 +126,15 @@ V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
 }
 
 
-def _failure_text(what: str, unit: str, detail: str = "") -> tuple[str, str]:
-    """The description of ``large_failure_ratio`` for *what* before and after version 91; *unit* is what fails."""
+def _failure_text(what: str, unit: str, detail: str = "", integer: bool = True) -> tuple[str, str]:
+    """The description of ``large_failure_ratio`` for *what* before and after version 91; *unit* is what fails, *integer*: it can have
+    *integer* start-ups."""
     head = (f"[-] Share of the {what}'s flow whose loss the reserve must cover, e.g. 1.\n"
             f"- **Works only** with a `reserve_method` that has `large_failure`.\n{detail}")
     return (head + "- Its **own reserve** does not count.\n- Constant.",
             head + f"- {unit}: flow / units available.\n"
             "- That is too low at **part load**. A higher ratio gives a margin.\n"
+            + ("- With `integer` start-ups: the flow, but at most **one full unit**, exact at part load too.\n" if integer else "") +
             "- The own reserve of the **failing unit** does not count.\n- Constant.")
 
 
@@ -143,41 +145,44 @@ V91_TEXTS.update({
         "connection", "With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit"),
     ("reserve__upDown__storage", "large_failure_ratio"): _failure_text(
         "storage", "**One** of several storages fails",
-        "- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n"),
+        "- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n", integer=False),
 })
 
 
 def _v91_failing_units(db) -> None:
-    """Print the plants whose large-failure reserve requirement is smaller from this version on: units and connections with a
-    ``large_failure_ratio`` and a ``virtual_unitsize`` (all with *integer* start-ups in every alternative excepted: they still fail
-    whole) and storages with more than one unit.  Only where some reserve group has a large-failure method."""
+    """Print the plants whose large-failure reserve requirement can be smaller from this version on: units and connections with a
+    ``large_failure_ratio``, a ``virtual_unitsize`` and more than one unit, and storages with more than one, in some alternative; a plant that
+    can invest counts as more than one.  Only ratios of a reserve and direction with a large-failure method in some group."""
     def values(cls: str, name: str) -> list:
         return db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name) if _pdef_or_none(db, cls, name) else []
 
     def above(cls: str, name: str, limit: float) -> set[str]:
-        """The units, connections or storages of the rows of *cls* with a number above *limit* in some alternative."""
-        at = -1 if cls in ("unit", "connection", "storage", "reserve__upDown__storage") else -2
-        return {pv["entity_byname"][at] for pv in values(cls, name) if any(v > limit for v in numeric_leaves(pv["parsed_value"]))}
+        """The entities of *cls* with a number above *limit* in some alternative."""
+        return {pv["entity_byname"][0] for pv in values(cls, name) if any(v > limit for v in numeric_leaves(pv["parsed_value"]))}
 
-    methods = {pv["parsed_value"] for pv in values("reserve__upDown__group", "reserve_method")}
-    if not any(isinstance(m, str) and (m == "all" or "large_failure" in m) for m in methods):
-        return
+    def can_invest(cls: str) -> set[str]:
+        return {pv["entity_byname"][0] for pv in values(cls, "invest_method") if isinstance(pv["parsed_value"], str)
+                and pv["parsed_value"].startswith(("invest", "cumulative"))}
+
+    required = {pv["entity_byname"][:2] for pv in values("reserve__upDown__group", "reserve_method")
+                if isinstance(pv["parsed_value"], str) and (pv["parsed_value"] == "all" or "large_failure" in pv["parsed_value"])}
     lines = []
-    for cls in ("unit", "connection"):
-        startup: dict[str, set] = {}
-        for pv in values(cls, "startup_method"):
-            startup.setdefault(pv["entity_byname"][0], set()).add(pv["parsed_value"])
-        failing = above(f"reserve__upDown__{cls}__node", "large_failure_ratio", 0.0) & above(cls, "virtual_unitsize", 0.0)
-        lines += [f"  {cls} {name}" for name in sorted(failing) if startup.get(name) != {"integer"}]
-    lines += [f"  storage {name}" for name in sorted(above("reserve__upDown__storage", "large_failure_ratio", 0.0)
-                                                     & above("storage", "number_of_existing_storages", 1.0))]
+    for cls, link, count in (("unit", "reserve__upDown__unit__node", "existing"), ("connection", "reserve__upDown__connection__node", "existing"),
+                             ("storage", "reserve__upDown__storage", "number_of_existing_storages")):
+        failing = {pv["entity_byname"][2] for pv in values(link, "large_failure_ratio")
+                   if pv["entity_byname"][:2] in required and any(v > 0.0 for v in numeric_leaves(pv["parsed_value"]))}
+        failing &= above(cls, count, 1.0) | can_invest(cls)
+        if cls != "storage":
+            failing &= above(cls, "virtual_unitsize", 0.0)
+        lines += [f"  {cls} {name}" for name in sorted(failing)]
     if lines:
         print("v91: a large_failure_ratio now covers the failure of one unit (virtual_unitsize, one of several storages), before of the "
               "whole plant.  The reserve requirement of these is smaller than before:")
         print("\n".join(lines))
         print("  It is the flow divided by the units available in the time step.  That is right at full output and too low at part load, "
               "when one unit can run at full output beside others that stand still.  A higher large_failure_ratio gives a margin: "
-              "1.2 asks for 20 % more.")
+              "1.2 asks for 20 % more.  With integer start-ups it is the flow, but at most one full unit, which is right at part load too; "
+              "a solve that leaves out the integers (reduce_unit_detail_method) divides by the units and asks for less.")
 
 
 def _v91_n_1_definitions(db) -> None:
