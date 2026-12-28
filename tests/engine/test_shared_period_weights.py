@@ -202,6 +202,50 @@ def test_a_forecast_of_a_shared_period_counts_once(tmp_path_factory):
     assert unequal == pytest.approx([876_000.0, 876_000.0, 657_000.0], rel=1e-6)
 
 
+def _forecasts(*starts: str) -> dict:
+    """Two equal forecasts from each of *starts*, none of them realized."""
+    fan = _map({f: _map({t: _map({"no": 0.5}, "realized") for t in starts}, "time") for f in ("f1", "f2")}, "branch")
+    return {"stochastic_branches": _map({"p1": fan}, "period"), "dispatch_realization_method": "within_solve"}
+
+
+def _rolls(hours: float) -> dict:
+    return {"solve_mode": "rolling_window", "rolling_solve_jump": hours, "rolling_solve_horizon": hours}
+
+
+def _weights_by_solve(steps: dict) -> dict:
+    return {name: sorted(set(_values(step, "p_timestep_weight").values())) for name, step in steps.items()}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("first, light, heavy", [(1.0, 0.5, 1.5), (2.0, 1.0, 1.0)], ids=["unequal", "equal"])
+def test_a_declared_realization_solve_that_rolls_with_its_stochastic_solve(tmp_path_factory, first, light, heavy):
+    """S plans forecasts in rolls of 4 h, R realizes each roll after it.  No other solve shares the period: both have the weights of
+    their timeset, 40 MWh * 10 CUR * 1095 * the weight of the half in each of the four LPs."""
+    steps = _run(tmp_path_factory, first=first, timesets={"late": ("t5", 4, None)}, solves={
+        "S": _solve("ts", **_rolls(4.0), **_forecasts("t1", "t5")), "R": _solve("ts", **_rolls(4.0))})
+    assert _weights_by_solve(steps) == {"S_roll_0": [light], "R_roll_0": [light], "S_roll_1": [heavy], "R_roll_1": [heavy]}
+    assert [s.obj for s in steps.values()] == pytest.approx([400 * MWH * w for w in (light, light, heavy, heavy)], rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("first, late", [(1.0, 1.5), (2.0, 1.0)], ids=["unequal", "equal"])
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolls"])
+def test_a_declared_realization_solve_in_a_shared_period(tmp_path_factory, first, late, rolling):
+    """A holds t1-t8 (0.5 and 1.5); S plans t5-t8 and R realizes them, in one solve or in rolls of 2 h.  Both have A's weights.  R
+    realizes 40 MWh * 10 CUR * 1095 * the weight.  A forecast stands for S's own hours (all of t5-t8: 876,000, in halves for
+    the rolls), with any weights."""
+    mode = _rolls(2.0) if rolling else {}
+    solves = {"A": _solve("ts"), "S": _solve("late", **mode, **_forecasts(*(("t5", "t7") if rolling else ("t5",)))),
+              "R": _solve("late", **mode)}
+    steps = _run(tmp_path_factory, first=first, solves=solves, timesets={"late": ("t5", 4, None)})
+    weights = _weights_by_solve(steps)
+    assert weights.pop("A") == sorted({first / 2, late})
+    assert set(map(tuple, weights.values())) == {(late,)} and len(weights) == (4 if rolling else 2)
+    part = 2 if rolling else 1
+    expected = [876_000.0 / part, 400 * MWH * late / part] * part
+    assert [s.obj for name, s in steps.items() if name != "A"] == pytest.approx(expected, rel=1e-6)
+
+
 @pytest.mark.solver
 @pytest.mark.parametrize("first", [1.0, 3.0], ids=["light_first", "heavy_first"])
 def test_the_results_of_a_shared_period(tmp_path_factory, first):
