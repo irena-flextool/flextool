@@ -193,6 +193,18 @@ class InMemoryReader:
         params[(entity_class, parameter_name)] = kept.drop(empty)
         return InMemoryReader(self._entities, params, startup_arcs=self._startup_arcs)
 
+    def outer_keys(self, entity_class: str, parameter_name: str, entities):
+        """Mirror of :meth:`SpineDbReader.outer_keys`: the values of each entity's first index column."""
+        df = self.parameter(entity_class, parameter_name)
+        ent_cols = [c for c in self._entity_columns(entity_class) if c in df.columns]
+        paths = self.parameter_entity_label_paths(entity_class, parameter_name)
+        keys: "dict[tuple[str, ...], list[str]]" = {tuple(e): [] for e in entities}
+        for row in df.iter_rows(named=True):
+            ent = tuple(str(row[c]) for c in ent_cols)
+            if ent in keys and row[paths[ent][0]] is not None:
+                keys[ent].append(str(row[paths[ent][0]]))
+        return (([ent], ks) for ent, ks in keys.items())
+
     def with_index_names(self, entity_class: str, parameter_name: str,
                          names: "dict[tuple[str, ...], tuple[str, ...]]") -> "InMemoryReader":
         """Mirror of :meth:`SpineDbReader.with_index_names`: a copy whose ``(entity_class, parameter_name)`` frame has the

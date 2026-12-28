@@ -23,14 +23,16 @@ from __future__ import annotations
 import copy
 import weakref
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import polars as pl
 
 from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll, first_branch, holds_nothing, renamed_levels
+from flextool.engine.input._spinedb_reader._unroll import (
+    _ValueUnroll, first_branch, holds_nothing, keys_digest, level_keys, renamed_levels, same_keys,
+)
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     load_axis_contract,
@@ -713,6 +715,22 @@ class SpineDbReader(_ValueUnroll):
         key = (cls_id, pdef["id"])
         return self._view_with_rows(key, [(eid, v) for eid, v in self._param_rows.get(key, [])
                                           if dims_of.get(eid) not in drop])
+
+    def outer_keys(self, entity_class: str, parameter_name: str,
+                   entities: "Iterable[tuple[str, ...]]") -> "Iterator[tuple[list[tuple[str, ...]], list[str]]]":
+        """``(entities, keys)`` for each distinct key list among the maps of *entities* (class-dim value tuples): the keys of
+        the first level as text, straight from the values, with no frame.  One list exists at a time."""
+        cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
+        dims_of, wanted = self._dims_by_entity_id(cls_id), set(entities)
+        alike: "dict[Any, tuple[list[tuple[str, ...]], Any]]" = {}
+        digest = last = None
+        for eid, v in self._param_rows.get((cls_id, pdef["id"]), []):
+            if dims_of.get(eid) in wanted:
+                if last is None or not same_keys(v, last):
+                    digest = keys_digest(v)
+                alike.setdefault(digest, ([], v))[0].append(dims_of[eid])
+                last = v
+        return ((same, level_keys(v)) for same, v in alike.values())
 
     def with_index_names(self, entity_class: str, parameter_name: str,
                          names: "dict[tuple[str, ...], tuple[str, ...]]") -> "SpineDbReader":

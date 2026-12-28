@@ -14,7 +14,6 @@ from flextool.engine.input._param_shapes._labels import (
     _UnrecognisedIndex,
     _allowed_shape_names,
     _check_entity_label_paths,
-    _entity_text,
     _infer_silent_default_labels,
     _normalise_label,
     _read_index_names_from_source,
@@ -199,61 +198,6 @@ def _validate_shape_variants(
         )
 
 
-_AXIS_WORDS: "dict[tuple[bool, bool], str]" = {
-    (True, True): "periods and time", (True, False): "periods", (False, True): "time",
-}
-
-
-def _shape_read_notice(source: "InputSource", entity_class: str, parameter_name: str,
-                       resolved: "ResolvedShape") -> None:
-    """Print once per (class, parameter) and run which axes the unnamed maps of the parameter were read
-    over (their shape was taken from their depth or keys).  Price ladders are left out: their levels are
-    placed by depth by definition."""
-    if resolved.shape in _FACET_SHAPES or resolved.frame is None:
-        return
-    from flextool.engine import _behaviour_changes
-    key = ("shape_read_from_depth", entity_class, parameter_name)
-    if _behaviour_changes.already_warned(key):
-        return
-    fn = getattr(source, "parameter_entity_label_paths", None)
-    if fn is None:
-        return
-    try:
-        paths = fn(entity_class, parameter_name)
-    except KeyError:
-        return
-    unnamed = [e for e, p in paths.items() if p and any(_normalise_label(lbl) is None for lbl in p)]
-    if not unnamed:
-        return
-    ent_cols = list(resolved.entity_dim_columns)
-    frame = resolved.frame
-    has_p = (pl.col(resolved.period_index_column).is_not_null().any() if resolved.period_index_column
-             else pl.lit(False))
-    has_t = (pl.col(resolved.time_index_column).is_not_null().any() if resolved.time_index_column
-             else pl.lit(False))
-    wanted = pl.DataFrame([list(e) for e in unnamed], schema={c: pl.Utf8 for c in ent_cols}, orient="row")
-    axes = (frame.lazy()
-                 .with_columns(pl.col(c).cast(pl.Utf8) for c in ent_cols)
-                 .join(wanted.lazy(), on=ent_cols, how="semi")
-                 .group_by(ent_cols).agg(has_p.alias("p"), has_t.alias("t"))
-                 .sort(ent_cols).collect())
-    groups: "dict[str, list[str]]" = {}
-    for row in axes.iter_rows(named=True):
-        words = _AXIS_WORDS.get((bool(row["p"]), bool(row["t"])))
-        if words is not None:
-            groups.setdefault(words, []).append(_entity_text(tuple(row[c] for c in ent_cols)))
-    if not groups:
-        return
-    from flextool import run_warnings
-    read = []
-    for words, names in groups.items():
-        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
-        read.append(f"{', '.join(repr(n) for n in names[:3])}{more} over {words}")
-    if _behaviour_changes.mark_once(key):
-        name = f"{entity_class}.{parameter_name}"
-        run_warnings.note("W-0515", [name], details={name: "read " + "; ".join(read)})
-
-
 def resolve_param_shape(
     source: "InputSource",
     entity_class: str,
@@ -300,10 +244,8 @@ def resolve_param_shape(
     axes they were read (once per parameter and run).
     """
     resolved = _resolve_param_shape(source, entity_class, parameter_name, period_filter, shapes)
-    if resolved is not None:
-        _shape_read_notice(source, entity_class, parameter_name, resolved)
-        if resolved.key != (entity_class, parameter_name):
-            resolved = dataclasses.replace(resolved, key=(entity_class, parameter_name))
+    if resolved is not None and resolved.key != (entity_class, parameter_name):
+        resolved = dataclasses.replace(resolved, key=(entity_class, parameter_name))
     return resolved
 
 
@@ -314,7 +256,7 @@ def _resolve_param_shape(
     period_filter: "pl.DataFrame | None",
     shapes: "frozenset[Shape] | None" = None,
 ) -> "ResolvedShape | None":
-    """:func:`resolve_param_shape` without the note.  *shapes* narrows the allow-list (a subset of it); a
+    """:func:`resolve_param_shape` without the key.  *shapes* narrows the allow-list (a subset of it); a
     :data:`LADDER_PARAMS` parameter without it is read as a number / period / time value (its ladders are read by
     :func:`resolve_ladder_param`)."""
     key = (entity_class, parameter_name)

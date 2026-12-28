@@ -15,7 +15,6 @@ from flextool.engine.input._param_shapes._labels import (
     _period_time_vocab,
 )
 from flextool.engine.input._param_shapes._source import (
-    _entity_dim_columns_for_frame,
     _run_memo,
     _try_parameter_frame,
     _view_without,
@@ -59,7 +58,8 @@ def _run_vocabulary(source: "InputSource") -> "tuple[frozenset[str], frozenset[s
 
 def _axis_by_keys(source: "InputSource", entity_class: str, parameter_name: str, entities: "list[tuple[str, ...]]",
                   period_filter: "pl.DataFrame | None") -> "dict[tuple[str, ...], str | None]":
-    """``period`` or ``time`` for the one-level map of each of *entities*, from its own keys: ``time`` when one is a
+    """``period`` or ``time`` for the one-level map of each of *entities*, from its own keys (read from the value, not from
+    an unrolled frame): ``time`` when one is a
     time step of a timeline, else ``period``.  The other entities and the roll do not count, so a map is the same in every
     roll and solve.  A source without a timeline (readers made of frames) has the active solve's steps and periods only:
     there a map without a key in the solve gets None.
@@ -73,23 +73,14 @@ def _axis_by_keys(source: "InputSource", entity_class: str, parameter_name: str,
     memo_key = ("axis_by_keys", entity_class, parameter_name, periods, steps)
 
     def judge():
-        wanted = _view_without(source, entity_class, parameter_name, frozenset(
-            e for e in source.parameter_entity_label_paths(entity_class, parameter_name) if e not in set(entities)),
-            "unnamed_maps")
-        df = _try_parameter_frame(wanted, entity_class, parameter_name)
-        ent_cols = _entity_dim_columns_for_frame(df, wanted, entity_class)
-        key = pl.coalesce([pl.col(c).cast(pl.Utf8) for c in df.columns if c not in ent_cols and c != "value"])
-        hits = (df.select(*(pl.col(c).cast(pl.Utf8) for c in ent_cols), key.alias("__key"))
-                  .group_by(ent_cols, maintain_order=True)
-                  .agg(pl.col("__key").is_in(sorted(periods)).any().alias("__d"),
-                       pl.col("__key").is_in(sorted(steps)).any().alias("__t")))
         out: "dict[tuple[str, ...], str | None]" = {}
-        for *entity, on_periods, on_steps in hits.iter_rows():
+        for alike, keys in source.outer_keys(entity_class, parameter_name, entities):
+            on_periods, on_steps = not periods.isdisjoint(keys), not steps.isdisjoint(keys)
             if on_periods and on_steps:
                 raise FlexToolConfigError(
-                    f"{entity_class} {_entity_text(tuple(entity))!r}, parameter {parameter_name!r}: the map keys match "
+                    f"{entity_class} {_entity_text(min(alike))!r}, parameter {parameter_name!r}: the map keys match "
                     "both periods and time steps; set the map's index name to 'period' or 'time'.")
-            out[tuple(entity)] = "time" if on_steps else "period" if on_periods or whole else None
+            out |= dict.fromkeys(alike, "time" if on_steps else "period" if on_periods or whole else None)
         return out
     return _run_memo(source, memo_key, judge)
 
@@ -98,8 +89,8 @@ def named_view(source: "InputSource", entity_class: str, parameter_name: str, al
                period_filter: "pl.DataFrame | None") -> "InputSource | None":
     """*source* with every unnamed map level of the parameter named, so that the reader places each value by its names and
     none by its position or its neighbours; *source* itself when no level is unnamed, or when all maps have one depth and
-    *allowed* one shape for it (position is then right).  None when an unnamed map cannot be
-    told apart for want of any period or time step (no timeline and no *period_filter*).
+    *allowed* one shape for it (position is then right).  None when an unnamed map cannot be told apart for want of any
+    period or time step (no timeline and no *period_filter*).  The run's note W-0515 says how the maps were read.
 
     A level takes the only name that *allowed* has for it at its value's depth (:func:`_infer_silent_default_labels`); the
     one level of a map that may be over periods or over time is named by its keys (:func:`_axis_by_keys`)."""
@@ -110,11 +101,10 @@ def named_view(source: "InputSource", entity_class: str, parameter_name: str, al
         paths = fn(entity_class, parameter_name)
     except KeyError:
         return source
-    unnamed = {e: p for e, p in paths.items() if any(_normalise_label(label) is None for label in p)}
-    one_axis = not {Shape.MAP_PERIOD, Shape.MAP_TIME} <= allowed
-    if not unnamed or (one_axis and len({len(p) for p in paths.values() if p}) == 1):
+    names = {e: tuple(_infer_silent_default_labels(list(p), allowed)) for e, p in paths.items()
+             if any(_normalise_label(label) is None for label in p)}
+    if not names:
         return source
-    names = {e: tuple(_infer_silent_default_labels(list(p), allowed)) for e, p in unnamed.items()}
     by_keys = sorted(e for e, n in names.items() if n == (None,))
     if by_keys:
         axes = _axis_by_keys(source, entity_class, parameter_name, by_keys, period_filter)
@@ -123,12 +113,38 @@ def named_view(source: "InputSource", entity_class: str, parameter_name: str, al
         names |= {e: (axes.get(e),) for e in by_keys}
     gone = frozenset(e for e, n in names.items() if None in n)
     named = {e: n for e, n in names.items() if e not in gone}
+    _note_axes(entity_class, parameter_name, named)
+    if not {Shape.MAP_PERIOD, Shape.MAP_TIME} <= allowed and len({len(p) for p in paths.values() if p}) == 1:
+        return source
 
     def view():
         left = _view_without(source, entity_class, parameter_name, gone, "no_key_in_solve") if gone else source
         return left.with_index_names(entity_class, parameter_name, named)
     _note_mixed_depths(entity_class, parameter_name, paths, named)
     return _run_memo(source, ("named_view", entity_class, parameter_name, frozenset(named.items()), gone), view)
+
+
+_AXIS_WORDS: "dict[tuple[str, ...], str]" = {
+    ("period", "time"): "periods and time", ("period",): "periods", ("time",): "time",
+}
+
+
+def _note_axes(entity_class: str, parameter_name: str, named: "dict[tuple[str, ...], tuple[str, ...]]") -> None:
+    """Print once per (class, parameter) and run over which axes the unnamed maps of the parameter were read."""
+    from flextool.engine import _behaviour_changes
+    key = ("shape_read_from_depth", entity_class, parameter_name)
+    if not named or _behaviour_changes.already_warned(key):
+        return
+    groups: "dict[str, list[str]]" = {}
+    for entity, names in sorted(named.items()):
+        if names in _AXIS_WORDS:
+            groups.setdefault(_AXIS_WORDS[names], []).append(_entity_text(entity))
+    if groups and _behaviour_changes.mark_once(key):
+        from flextool import run_warnings
+        read = [f"{', '.join(repr(n) for n in names[:3])}{f' and {len(names) - 3} more' if len(names) > 3 else ''} over "
+                f"{words}" for words, names in groups.items()]
+        name = f"{entity_class}.{parameter_name}"
+        run_warnings.note("W-0515", [name], details={name: "read " + "; ".join(read)})
 
 
 def _note_mixed_depths(entity_class: str, parameter_name: str, paths: dict, named: dict) -> None:
