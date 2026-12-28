@@ -4,17 +4,17 @@ imbalance, and the cost of the fixes' last-resort slacks.
 A planning roll writes no result tables (the run's results are the realization's), so :class:`MarketReport` writes
 its parts to ``output_raw/`` as the run goes (``engine.solve._run_model``), one parquet per roll:
 
-* ``market_schedule__<roll>.parquet`` — a roll of a stage other than the realization: what its ``fixes`` select
+* ``market_schedule`` — a roll of a stage other than the realization: what its ``fixes`` select
   (``solve._fix_ledger.stage_schedule``: units online, flows and reserve awards in MW) as decided, before a later
   stage lowered or released it — what it wrote to the fixes of the run's realized timeline — on each clock step of its
   delivery window (the design's time steps, ``_market_clock.DesignClock``; a stage step covers the clock steps that
   start in it);
-* ``market_prices__<roll>.parquet`` — every roll of a stage: the node prices of its LP (``_prices`` ``price_t``,
+* ``market_prices`` — every roll of a stage: the node prices of its LP (``_prices`` ``price_t``,
   CUR/MWh) on the clock steps of its delivery window (a realization roll: its jump); an LP with integer variables
   (no duals) writes rows without a node and a price over its window, so that its steps have no price rather than an
   earlier roll's.  A stochastic roll's price at a step of a fan is the probability-weighted mean over the forecasts
   (``pdt_branch_weight``);
-* ``market_imbalance__<roll>.parquet`` — a realization roll: at its realized steps, its decision of each decision
+* ``market_imbalance`` — a realization roll: at its realized steps, its decision of each decision
   type a stage fixed minus the last fixed schedule — per clock step the latest write of any stage (by run order),
   as decided: the realized timeline's fixes, ``decided`` — whose duration-weighted mean over the step it takes when
   every clock step of the step has a value (the fixes' read rule).
@@ -24,20 +24,21 @@ of a clock step that several rolls of a stage hold (``fixing_duration`` longer t
 (:func:`read_market_parts`; a price: none when that roll has none).
 
 The write hook of a roll that writes results (``engine.output._writer.write_outputs_for_solve``) writes
-``market_fix_slack__<roll>.parquet`` (:func:`write_fix_slack_report`): the part of each fix the roll's slack broke
+``market_fix_slack`` (:func:`write_fix_slack_report`): the part of each fix the roll's slack broke
 (``vq_flow_fix``, ``vq_reserve_fix``) at its realized steps, in MW, and its cost in the step, MW · penalty · Δt ·
 timestep_weight (OBJ. flow_fix_slack / reserve_fix_slack without the period factors, as the other per-step costs).
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
 
 from flextool.engine.input._axis_enums import keys_utf8
+from flextool.process_outputs.roll_store import RollBlock
 
 if TYPE_CHECKING:
+    from flextool.process_outputs.roll_store import RollStore, StoredRolls
     from flextool.engine.solve._run_model._market_clock import StageRoll
 
 SCHEDULE_PREFIX = "market_schedule"
@@ -97,20 +98,16 @@ def prices_on_timeline(prices: pl.DataFrame, labels: dict[str, str]) -> pl.DataF
 
 
 class MarketReport:
-    """Writes the market parts of a run (module docstring) to *output_dir*; *clocks* ``{design: clock}``
+    """Writes the market parts of a run (module docstring) to *store*; *clocks* ``{design: clock}``
     (``_market_clock.DesignClock``, placed), *timeline* the run's realized timeline, which keeps the fixes as decided
     beside the lowered ones (``RealizedTimeline.fixes(decided=True)``), *run_order* ``{sub-solve: position in the
     run}`` (the ``order`` of the rows)."""
 
-    def __init__(self, clocks: dict, timeline, output_dir: Path, run_order: "dict[str, int] | None" = None):
+    def __init__(self, clocks: dict, timeline, store: "RollStore", run_order: "dict[str, int] | None" = None):
         self._clocks = clocks
         self._timeline = timeline
-        self._dir = Path(output_dir)
+        self._store = store
         self._run_order = dict(run_order or {})
-
-    def _write(self, prefix: str, name: str, frame: pl.DataFrame) -> None:
-        self._dir.mkdir(parents=True, exist_ok=True)
-        frame.write_parquet(self._dir / f"{prefix}__{name}.parquet")
 
     def _slots(self, roll: "StageRoll") -> list[int]:
         """The clock slots of the roll's delivery window."""
@@ -137,25 +134,28 @@ class MarketReport:
         roll's prices (:func:`prices_on_timeline`), a realization roll's imbalance (its *decisions* at its realized
         steps *realized*, an active time list)."""
         order = self._run_order[name]
+        block = RollBlock(name, 0)          # beside the block of the roll's results, which a planning roll does not have
         if written is not None:
-            self.planning_roll(name, order, roll, written)
-        self.prices(name, order, roll, prices)
+            self.planning_roll(block, order, roll, written)
+        self.prices(block, order, roll, prices)
         if roll.realization:
-            self.realization_roll(name, order, roll, decisions, realized or {})
+            self.realization_roll(block, order, roll, decisions, realized or {})
+        if block.names:
+            self._store.append(block)
 
-    def planning_roll(self, name: str, order: int, roll: "StageRoll", written: "dict[str, pl.DataFrame]") -> None:
-        """The schedule of the planning roll *name*: what it wrote to the fixes (``{kind: [keys…, cell, value]}`` on
+    def planning_roll(self, block: RollBlock, order: int, roll: "StageRoll", written: "dict[str, pl.DataFrame]") -> None:
+        """The schedule of the planning roll *block.solve*: what it wrote to the fixes (``{kind: [keys…, cell, value]}`` on
         the cells of its delivery window), as decided."""
         slots = self._slots(roll)
-        parts = [self._on_clock(_long(kind, frame), roll, name, order, slots) for kind, frame in written.items()]
+        parts = [self._on_clock(_long(kind, frame), roll, block.solve, order, slots) for kind, frame in written.items()]
         parts = [p.select("stage", "rank", "order", "roll", "kind", *ENTITY_COLUMNS, "slot", "period", "time",
                           "value") for p in parts if p.height > 0]
         if parts:
-            self._write(SCHEDULE_PREFIX, name, pl.concat(parts))
+            block.report(SCHEDULE_PREFIX, pl.concat(parts))
 
-    def prices(self, name: str, order: int, roll: "StageRoll", prices: "pl.DataFrame | None",
+    def prices(self, block: RollBlock, order: int, roll: "StageRoll", prices: "pl.DataFrame | None",
                steps: "dict | None" = None) -> None:
-        """The node prices of the roll *name* (:func:`prices_on_timeline`, at *steps*; None: the steps the roll read
+        """The node prices of the roll *block.solve* (:func:`prices_on_timeline`, at *steps*; None: the steps the roll read
         its fixes at) over its delivery window; without prices (no duals) one row per clock step without a node and a
         price, which hides an earlier roll's price there (:func:`read_market_parts`)."""
         slots = self._slots(roll)
@@ -168,11 +168,11 @@ class MarketReport:
                                   "value": [None] * len(slots)},
                                  schema={"node": pl.Utf8, "cell": pl.Int64, "value": pl.Float64})
         if frame.height > 0:
-            self._write(PRICES_PREFIX, name, self._on_clock(frame, roll, name, order, slots))
+            block.report(PRICES_PREFIX, self._on_clock(frame, roll, block.solve, order, slots))
 
-    def realization_roll(self, name: str, order: int, roll: "StageRoll",
+    def realization_roll(self, block: RollBlock, order: int, roll: "StageRoll",
                          decisions: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
-        """The imbalance of the realization roll *name*: its *decisions* (``stage_schedule`` of the decision types
+        """The imbalance of the realization roll *block.solve*: its *decisions* (``stage_schedule`` of the decision types
         the design fixes) minus the last fixed schedule (the fixes as decided) at its realized steps *steps*."""
         from flextool.engine.solve._fix_ledger import KEYS
 
@@ -191,7 +191,7 @@ class MarketReport:
             if rows.height > 0:
                 parts.append(_long(kind, rows))
         if parts:
-            self._write(IMBALANCE_PREFIX, name, pl.concat(parts, how="diagonal").select(
+            block.report(IMBALANCE_PREFIX, pl.concat(parts, how="diagonal").select(
                 pl.lit(roll.stage, dtype=pl.Utf8).alias("stage"), pl.lit(order).alias("order"), "kind",
                 *ENTITY_COLUMNS, "period", "time", "realized", "scheduled", "value"))
 
@@ -210,7 +210,7 @@ def _latest(frames: list[pl.DataFrame], keys: list[str], whole: "list[str] | Non
     return frame.unique(subset=keys, keep="last", maintain_order=True)
 
 
-def read_market_parts(output_dir: Path) -> dict[str, "pl.DataFrame | None"]:
+def read_market_parts(rolls: "StoredRolls") -> dict[str, "pl.DataFrame | None"]:
     """``{"schedule", "prices", "imbalance"}``: the parts of a run (module docstring) unioned over its rolls, a key
     and clock step from the latest roll (run order) that has it; None without any."""
     out: dict[str, pl.DataFrame | None] = {}
@@ -218,7 +218,7 @@ def read_market_parts(output_dir: Path) -> dict[str, "pl.DataFrame | None"]:
             ("schedule", SCHEDULE_PREFIX, ["stage", "kind", *ENTITY_COLUMNS, "slot"], ["rank", "kind", "slot"]),
             ("prices", PRICES_PREFIX, ["stage", "node", "slot"], ["rank", "slot"]),
             ("imbalance", IMBALANCE_PREFIX, ["stage", "kind", *ENTITY_COLUMNS, "period", "time"], ["order"])):
-        frame = _latest([pl.read_parquet(p) for p in sorted(Path(output_dir).glob(f"{prefix}__*.parquet"))], keys,
+        frame = _latest(rolls.reports(prefix), keys,
                         ["stage", "slot"] if kind == "prices" else None)
         out[kind] = frame.sort(order, maintain_order=True) if frame is not None else None
     return out
@@ -275,9 +275,9 @@ def fix_slack_rows(sol, flex_data) -> "pl.DataFrame | None":
     return pl.concat(parts, how="diagonal").select("kind", *ENTITY_COLUMNS, "period", "time", "mw", "cost")
 
 
-def write_fix_slack_report(sol, flex_data, *, output_dir: Path, solve_name: str, provider=None
+def write_fix_slack_report(sol, flex_data, *, block: RollBlock, solve_name: str, provider=None
                            ) -> "pl.DataFrame | None":
-    """Write ``market_fix_slack__<solve>.parquet`` (module docstring) with the rows of :func:`fix_slack_rows` at the
+    """Write ``market_fix_slack`` (module docstring) with the rows of :func:`fix_slack_rows` at the
     steps the solve realizes; None (no file) without a slack."""
     from flextool.engine.output._reserve_report import _realized_steps
 
@@ -288,20 +288,15 @@ def write_fix_slack_report(sol, flex_data, *, output_dir: Path, solve_name: str,
     if steps is not None:
         rows = rows.join(steps, on=["period", "time"], how="semi")
     rows = rows.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), *rows.columns)
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    rows.write_parquet(output_dir / f"{SLACK_PREFIX}__{solve_name}.parquet")
+    block.report(SLACK_PREFIX, rows)
     return rows
 
 
-def read_fix_slack_parts(output_dir: Path, solve_order: "dict[str, int] | None" = None) -> "pl.DataFrame | None":
-    """The ``market_fix_slack__<solve>.parquet`` parts unioned over the solves, a row (kind, entity, step) from the
-    last solve (``solve_order``) that has it; None without any row."""
-    frames = [f for f in (pl.read_parquet(p) for p in sorted(Path(output_dir).glob(f"{SLACK_PREFIX}__*.parquet")))
-              if f.height > 0]
+def read_fix_slack_parts(rolls: "StoredRolls") -> "pl.DataFrame | None":
+    """The fix slacks of the solves of *rolls* unioned, a row (kind, entity, step) from the last solve that has it;
+    None without any row."""
+    frames = [f for f in rolls.reports(SLACK_PREFIX) if f.height > 0]
     if not frames:
         return None
-    order = solve_order or {}
-    frames.sort(key=lambda f: order.get(str(f["solve"][0]), -1))
     return (pl.concat(frames, how="vertical_relaxed")
             .unique(subset=["kind", *ENTITY_COLUMNS, "period", "time"], keep="last", maintain_order=True))

@@ -224,6 +224,7 @@ def _drive_cascade(
     # ``--csv-dump``: the per-sub-solve gates (``dump_csvs`` and the handoff writers' dump branch) read
     # ``runner.state``, so the flag must be on the runner's state, not only on the outer one.
     runner.state.csv_dump = bool(getattr(state, "csv_dump", False))  # type: ignore[attr-defined]
+    runner.state.roll_store = state.roll_store
     # The run's operator options (flags / environment variables), resolved once: a RunnerState built without
     # them (a direct ``run_orchestration`` call, a test) reads the environment here.  Both states carry the same
     # object so every reader of the cascade sees one resolution.
@@ -915,8 +916,8 @@ def _drive_cascade(
                      or state.solve.scale_the_objective.get(re.sub(r"_roll_\d+$", "", complete_solve_name)))
             write_benders_invest_slice(
                 bres.invest_solution_vars, bres.total_objective,
-                work_folder=self.state.paths.work_folder, solve_name=complete_solve_name,
-                flex_data=data, provider=getattr(self.state, "current_provider", None),
+                work_folder=self.state.paths.work_folder, store=self.state.roll_store,
+                solve_name=complete_solve_name, flex_data=data, provider=getattr(self.state, "current_provider", None),
                 scale_the_objective=_resolve_effective_obj_scale(_user),
                 noise_floors=bres.invest_noise_floors,
             )
@@ -2587,6 +2588,7 @@ def _drive_cascade(
                 write_outputs_for_solve(
                     sol,
                     work_folder=self.state.paths.work_folder,
+                    store=self.state.roll_store,
                     solve_name=complete_solve_name,
                     prior_handoff=prior,
                     writer_state=writer_state,

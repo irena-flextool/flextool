@@ -19,6 +19,7 @@ from __future__ import annotations
 import pytest
 
 from tests.engine._unit_db import PLANT, b64, fullyear_roll_first_hours, make_db
+from flextool.process_outputs.roll_store import StoredRolls
 
 pytestmark = pytest.mark.solver
 
@@ -64,7 +65,7 @@ def test_info_line_once_per_solve_and_run_status_on_every_roll(tmp_path_factory,
     assert len(solves) == 3, solves
     for k, entry in enumerate(solves):
         assert entry["reduced"] == {"unit": "online", "system": "reserves", "summary": None if k else ROLL_LINE}, entry
-    assert read_reduced_markers(wf / "output_raw") == {name: frozenset({"online", "reserves"}) for name in steps}
+    assert read_reduced_markers(StoredRolls(wf / "output_raw")) == {name: frozenset({"online", "reserves"}) for name in steps}
 
 
 def test_summary_line_names_what_is_left_out_and_the_interactions(tmp_path_factory) -> None:

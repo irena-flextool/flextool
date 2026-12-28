@@ -140,21 +140,15 @@ def _reduce_share_per_period(csoy: pd.Series) -> pd.Series:
     realises the same period over the full year carries ``share = 1``.
 
     BOTH sub-solves persist a row for the realised period, so a plain
-    ``keep='first'/'last'`` dedup is **order-dependent** — and the multi-
-    solve union order is NOT guaranteed: when the ``_solve_order.txt``
-    creation manifest is absent, ``union_realized_slice`` falls back to
-    filesystem glob order, which can place the invest row last and pick
-    the 0.0082 window share, inflating every period total by
-    ``8760/(sampled hours)`` (≈121.7× for a 3-day window).  This was the
-    cause of an intermittent multi-solve period/aggregate over-count that
-    appeared on some scenarios/runs but not others.
+    ``keep='first'/'last'`` dedup is **order-dependent**: with the invest row
+    last it picks the 0.0082 window share, inflating every period total by
+    ``8760/(sampled hours)`` (≈121.7× for a 3-day window).
 
     The dispatch sub-solve covers the full period, so its share is always
     ≥ any sampling sub-solve's for the same period.  Reducing by **max per
     period** therefore deterministically selects the realising-dispatch
-    share regardless of union order, and is byte-identical to the correct
-    (manifest-present) ``keep='last'`` runs.  ``sort=False`` preserves the
-    first-appearance period order those runs produced.
+    share whatever the order of the solves.  ``sort=False`` preserves the
+    first-appearance period order.
     """
     csoy = csoy.droplevel('solve')
     return csoy.groupby(level=0, sort=False).max()

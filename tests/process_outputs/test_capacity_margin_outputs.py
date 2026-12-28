@@ -28,6 +28,7 @@ import polars as pl
 import pytest
 
 from tests.engine._unit_db import b64, make_db
+from flextool.process_outputs.roll_store import StoredRolls
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text())
@@ -146,8 +147,8 @@ def test_the_entity_breakdown_sums_to_the_left_hand_side(chain_run) -> None:
     from flextool.engine.output._capacity_margin import ENTITY_PREFIX, REPORT_PREFIX, read_capacity_margin_parts
 
     work, _, _ = chain_run
-    entity = read_capacity_margin_parts(work / "output_raw", ENTITY_PREFIX)
-    summary = read_capacity_margin_parts(work / "output_raw", REPORT_PREFIX)
+    entity = read_capacity_margin_parts(StoredRolls(work / "output_raw"), ENTITY_PREFIX)
+    summary = read_capacity_margin_parts(StoredRolls(work / "output_raw"), REPORT_PREFIX)
     assert set(entity["solve"].to_list()) == {INVEST}
     assert entity.filter(pl.col("class") == "firm").select("entity", "value").rows() == [("coal_plant", 1000.0)]
     assert entity["value"].sum() == pytest.approx(1000.0)

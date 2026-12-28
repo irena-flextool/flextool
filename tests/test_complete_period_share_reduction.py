@@ -4,11 +4,8 @@ reduction (the intermittent 121× period over-count regression).
 In a nested invest→dispatch run BOTH sub-solves persist a row for the
 realised period: the invest sub-solve a *sampled-window* share
 (e.g. 72 h / 8760 ≈ 0.0082) and the dispatch sub-solve the *full-year*
-share (1.0).  The multi-solve union concatenates the per-sub-solve slices
-in an order that is NOT guaranteed — when the ``_solve_order.txt`` creation
-manifest is absent the union falls back to filesystem glob order.  A plain
-``keep='first'/'last'`` dedup is therefore a coin-flip: on the unlucky
-ordering it keeps the 0.0082 window share and every DISPATCH period total
+share (1.0).  A plain ``keep='first'/'last'`` dedup depends on the order
+of the solves: in the wrong one it keeps the 0.0082 window share and every DISPATCH period total
 (energy/cost = Σ power·dur ÷ share) is inflated by 8760/72 ≈ 121.7×.
 
 ``_reduce_share_per_period`` collapses by MAX per period, which picks the

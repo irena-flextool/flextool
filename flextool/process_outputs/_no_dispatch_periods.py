@@ -15,32 +15,31 @@ dispatch table without a row.
 """
 from __future__ import annotations
 
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import polars as pl
 
+if TYPE_CHECKING:
+    from flextool.process_outputs.roll_store import RollBlock, StoredRolls
+
 #: Input-set tables that only group or describe the dispatch (``out_ancillary.input_sets``).
 DISPATCH_SET_PREFIXES: tuple[str, ...] = ("nodeGroupDispatch", "nodeGroupIndicators", "flowGroupIndicators")
 
-#: The file name stem of the marker of a Benders solve without its final solve result.
+#: The report that marks the periods of a Benders solve without its final solve result.
 BENDERS_MARKER = "benders_no_dispatch"
 
 
-def write_benders_marker(output_raw: Path, solve: str, periods) -> None:
-    """Record that Benders solve *solve* has no final solve result: its realized investment *periods* have no
+def write_benders_marker(block: "RollBlock", periods) -> None:
+    """Record that the Benders solve of *block* has no final solve result: its realized investment *periods* have no
     dispatch from it."""
-    output_raw.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame({"period": sorted(str(p) for p in (periods or ()))}, schema={"period": pl.Utf8}).write_parquet(
-        output_raw / f"{BENDERS_MARKER}__{solve}.parquet")
+    block.report(BENDERS_MARKER, pl.DataFrame({"period": sorted(str(p) for p in (periods or ()))},
+                                              schema={"period": pl.Utf8}))
 
 
-def read_benders_periods(output_raw: Path | str) -> set[str]:
-    """The periods of the Benders solves without a final solve result in *output_raw* (empty without a marker)."""
-    out: set[str] = set()
-    for path in Path(output_raw).glob(f"{BENDERS_MARKER}__*.parquet"):
-        out |= set(pl.read_parquet(path)["period"].to_list())
-    return out
+def read_benders_periods(rolls: "StoredRolls") -> set[str]:
+    """The periods of the Benders solves without a final solve result in *rolls* (empty without a marker)."""
+    return {period for frame in rolls.reports(BENDERS_MARKER) for period in frame["period"].to_list()}
 
 
 def axis_names(table) -> tuple:

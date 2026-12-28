@@ -16,3 +16,6 @@
 - **Plots read polars.** `flextool/plot_outputs/` does not import pandas; `_plot_frames.py` is the one adapter from the
   pandas results of a run.  A change of what a plot shows or of the saved plan raises `PLAN_SCHEMA_VERSION`; prove a
   change of the plot code with `tools/plot_snapshot.py`.
+- **Raw results of a solve go into its block.** A new raw table is added with `RollBlock.variable` / `.slice` / `.report`
+  and read through `StoredRolls` (`roll_store.py`, one file per run), never written to a file of its own.  The files per
+  table and roll exist only with `--csv-dump` and in the tests; no program reads them.

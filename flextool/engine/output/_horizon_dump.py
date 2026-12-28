@@ -141,14 +141,6 @@ def _part_path(work_folder: Path, lp_name: str, seq: int, roll_name: str) -> Pat
     return folder / f"{seq:05d}__{roll_name}.parquet"
 
 
-def _manifest_seq(work_folder: Path) -> int:
-    """The line count of ``output_raw/_solve_order.txt`` (this sub-solve's 1-based position in the run)."""
-    path = work_folder / "output_raw" / "_solve_order.txt"
-    if not path.exists():
-        return 0
-    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-
-
 def write_horizon_parts(
     sol: "Solution",
     cstr_keys: "CstrKeys | None",
@@ -156,12 +148,13 @@ def write_horizon_parts(
     work_folder: "Path | str",
     solve_name: str,
     roll_name: str,
+    number: int,
     scale_the_objective: "float | None",
     provider: "object | None",
 ) -> int:
     """Write this sub-solve's raw parts (one per non-empty family); returns the number of parts written.
 
-    Call after ``append_solve_order`` so the part sequence number is this sub-solve's manifest position.  Each
+    *number* is this sub-solve's position among those that write results (the parts are put together in that order).  Each
     family is built, written and dropped in turn (RAM bounded by one family).  ``cstr_keys`` ``None`` skips the
     constraints (logged at ERROR: the caller did not take the build-time snapshot).
     """
@@ -169,7 +162,6 @@ def write_horizon_parts(
 
     work_folder = Path(work_folder)
     inv_scale = _resolve_inv_scale_the_objective(scale_the_objective)
-    seq = _manifest_seq(work_folder)
     keys = _realized_keys(provider)
     duals_ok = _duals_valid(sol)
     col_value = np.asarray(sol.col_value, dtype=np.float64)
@@ -185,7 +177,7 @@ def write_horizon_parts(
     def _emit(name: str, frame: pl.DataFrame) -> int:
         if frame.height == 0:
             return 0
-        frame.write_parquet(_part_path(work_folder, name, seq, roll_name))
+        frame.write_parquet(_part_path(work_folder, name, number, roll_name))
         return 1
 
     def _tagged(frame: "pl.DataFrame | None", n_rows: int, name: str, dims: list[str]) -> pl.DataFrame:

@@ -10,6 +10,7 @@ import polars as pl
 from polar_high import Problem
 from flextool.engine import build_flextool
 from tests._support.load import load_scenario
+from tests._support.result_files import raw_files
 import pytest
 
 pytestmark = pytest.mark.solver
@@ -63,12 +64,13 @@ def test_coarse_node_dual_broadcast(scenario_run):
     # data)`` built this LP at the default ``scale_the_objective=1.0``
     # (``build_flextool``'s default), so that is the scale to pass explicitly, not the
     # (removed) work-folder read, which only happened to cancel out before.
-    p = write_v_dual_node_balance(
-        sol, solve_name=solve, output_dir=out,
-        realized_dispatch_csv=rd, flex_data=data,
-        scale_the_objective=1.0,
-    )
-    dual = pd.read_parquet(p).set_index(["solve", "period", "time"])
+    with raw_files(out, solve) as block:
+        write_v_dual_node_balance(
+            sol, solve_name=solve, block=block,
+            realized_dispatch_csv=rd, flex_data=data,
+            scale_the_objective=1.0,
+        )
+    dual = pd.read_parquet(out / f"v_dual_node_balance__{solve}.parquet").set_index(["solve", "period", "time"])
     cols = set(dual.columns)
 
     coarse_nodes = sorted(data.nodeCoarse["n"].cast(pl.Utf8).to_list())

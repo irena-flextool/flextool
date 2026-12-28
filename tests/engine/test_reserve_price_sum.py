@@ -21,6 +21,7 @@ import polars as pl
 import pytest
 
 from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, make_db, utf8
+from tests._support.result_files import raw_files
 
 REL = "reserve__upDown__unit__node"
 FAMILIES = ("reserveBalance_timeseries_eq", "reserveBalance_dynamic_eq",
@@ -249,8 +250,9 @@ def _over_all_lp_steps(step, out_dir: Path):
             .unique(maintain_order=True))
     fd = dataclasses.replace(step.flex_data, realized_dispatch=rows)
     out_dir.mkdir(parents=True, exist_ok=True)
-    write_v_dual_reserve_balance(step.solution, solve_name=step.solve_name, output_dir=out_dir,
-                                 flex_data=fd)
+    with raw_files(out_dir, step.solve_name) as block:
+        write_v_dual_reserve_balance(step.solution, solve_name=step.solve_name, block=block,
+                                     flex_data=fd)
     return SimpleNamespace(flex_data=fd, solution=step.solution, solve_name=step.solve_name), out_dir
 
 

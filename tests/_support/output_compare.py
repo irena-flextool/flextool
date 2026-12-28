@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from flextool.lean_parquet import read_lean_parquet
+from flextool.process_outputs.roll_store import STORE_FILE
 
 __all__ = ["diff_output_trees"]
 
@@ -68,7 +69,7 @@ def _diff_tree(a_dir: Path, b_dir: Path) -> list[str]:
             diffs.append(f"{rel}: missing in {a_dir}")
     for rel in sorted(a_files & b_files):
         name = Path(rel).name
-        if _is_skipped_json(name):
+        if _is_skipped_json(name) or name == STORE_FILE:
             continue
         a_path, b_path = a_dir / rel, b_dir / rel
         if name.endswith(".parquet"):
@@ -95,7 +96,7 @@ def diff_output_trees(a_work: "Path | str", b_work: "Path | str", scenario: str)
     ``b_work``.  Every parquet is compared with ``__set_marker__`` dropped and rows/columns sorted
     (F7 — row/column order is not a real difference).  ``manifest.json`` and
     every ``*_plan.json`` (plot-plan metadata — its ``*_plan.parquet`` sibling IS compared) are
-    skipped.
+    skipped, and so is the content of ``rolls.arrows`` (it holds the id of its run; its per-table files are compared).
 
     Returns the sorted list of differing or missing relative paths, each prefixed with the tree it
     came from (``output_raw/...`` or ``out/output_parquet/<scenario>/...``).

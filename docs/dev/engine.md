@@ -108,7 +108,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
 
     The cells of a left-out feature in a reduced solve's steps are emptied after the tables are built
     (`process_outputs.reduced_cells`): the cascade sets `reduced_output_features` on the reduced data, the per-roll
-    writer writes it as `output_raw/reduced_detail__<roll>.parquet`, and `write_outputs` maps the markers onto
+    writer writes it as the report `reduced_detail`, and `write_outputs` maps the markers onto
     the realised steps and periods (from the solve-keyed sets before `drop_levels`) and empties the rows of the
     feature tables (`FEATURE_TABLES`). Unreduced solves write no marker, so their tables are unchanged.
 

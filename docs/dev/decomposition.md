@@ -412,7 +412,7 @@ through to the monolithic path** under the same solve name and the same
 | Value | When | Written under the solve's name |
 |---|---|---|
 | `full` | Final solve accepted | Every table, the full handoff |
-| `invest_slice` | Final solve off (W-0571) or not accepted (W-0572) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through a `SnapshotSolution` of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
+| `invest_slice` | Final solve off (W-0571) or not accepted (W-0572) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `v_obj` = UB, the invest / divest / extend decisions, `cohort_capacity`, the per-solve realized param / set slices, through a `SnapshotSolution` of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
 | `none` | No incumbent (a failed slice write stops the run) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
 
 The slice and, as the last step, the step's `flex_data` realize no dispatch
@@ -422,8 +422,8 @@ investment periods only.  As the last step, an `invest_slice` Benders step
 makes the CLI call `write_outputs(..., last_solve_investment_only=True)`
 (with the final solve off, and for a `none` step too, W-0570).
 The slice also writes a marker of its realized investment periods
-(`_no_dispatch_periods.write_benders_marker`, `benders_no_dispatch__<solve>`
-in `output_raw/`); everything below keys on these Benders periods, never on
+(`_no_dispatch_periods.write_benders_marker`, the report
+`benders_no_dispatch`); everything below keys on these Benders periods, never on
 a missing dispatch (a stochastic fan without a realization solve also
 realizes no dispatch, but its LP computed its investment marginal values,
 capacity-margin penalties and operation and penalty costs, and they are

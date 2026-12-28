@@ -1,5 +1,5 @@
 """Extraction of one :class:`VariableSpec` quantity from a solved LP (:func:`extract_variable`)
-and its parquet (:func:`write_variable_parquet`).
+and its table (:func:`write_variable`).
 
 Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package docstring).
 """
@@ -13,12 +13,12 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from flextool.lean_parquet import write_lean_parquet
 
 if TYPE_CHECKING:
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
+    from flextool.process_outputs.roll_store import RollBlock
 
 from flextool.process_outputs.read_highs_solution._index import (
     _empty_columns,
@@ -325,30 +325,21 @@ def extract_variable(
     return pd.DataFrame(matrix, index=row_idx, columns=col_idx)
 
 
-def write_variable_parquet(
+def write_variable(
     sol: "Solution",
     spec: VariableSpec,
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
-    file_name: str | None = None,
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
     provider: "object | None" = None,
     realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
-) -> Path:
-    """Extract the quantity described by *spec* and write a per-solve parquet.
-
-    File name defaults to ``{spec.output_name or spec.name}__{solve}.parquet``
-    so parallel / rolling / nested solves don't collide.  Merging
-    per-solve files into a single ``{output_name}.parquet`` is a cheap
-    post-processing step (one ``pd.concat``).
-    """
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    # Agent 12: when the spec uses ``_INV_SCALE_THE_OBJECTIVE`` as a
+) -> None:
+    """Extract the quantity described by *spec* and add it to *block* as ``spec.output_name or spec.name``."""
+    # When the spec uses ``_INV_SCALE_THE_OBJECTIVE`` as a
     # sentinel default (value_scale == 1e6, matching the legacy 1e-6
     # hardcoded objective scalar), substitute the live reciprocal of the
     # current solve's ``scale_the_objective``.  Specs with an explicit
@@ -400,15 +391,7 @@ def write_variable_parquet(
         )
     if spec.realized_part and realized_shares is not None and not df.empty:
         df = _realized_part(df, realized_shares)
-    if file_name is None:
-        file_name = f"{spec.output_name or spec.name}__{solve_name}.parquet"
-    path = output_dir / file_name
-    write_lean_parquet(df, path)
-    _logger.debug(
-        "Wrote %s for solve '%s' -> %s (shape %s)",
-        spec.output_name or spec.name, solve_name, path, df.shape,
-    )
-    return path
+    block.variable(spec.output_name or spec.name, df)
 
 
 def _realized_part(df: pd.DataFrame, shares: "Mapping[tuple[str, str, str], float]") -> pd.DataFrame:

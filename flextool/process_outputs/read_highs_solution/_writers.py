@@ -12,12 +12,12 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import polars as pl
 
-from flextool.lean_parquet import write_lean_parquet
 
 if TYPE_CHECKING:
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
+    from flextool.process_outputs.roll_store import RollBlock
 
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
@@ -59,18 +59,18 @@ def write_v_dual_co2_max_cumulative(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
-) -> "Path | None":
-    """Write ``v_dual_co2_max_cumulative__{solve}.parquet``: per realized period (row) and group (column) the dual of one more
+) -> None:
+    """Write ``v_dual_co2_max_cumulative``: per realized period (row) and group (column) the dual of one more
     tonne of ``co2_max_cumulative`` for that period, in the unit of the objective per represented tonne.
 
     The rows of the cap are ``co2_max_cumulative[g, D]`` and, in a stochastic solve with several scenario paths,
     ``co2_max_cumulative_path[g, D, leaf]``: a total from the start of the run to the end of period D; and the same with
     ``_realized`` over the hours that the solve realizes itself.  A tonne emitted (and realized) in period d
     counts in the row of every total that ends at d or later, on every path (each path's dual carries its branch
-    weight), so its dual is the sum of those rows'.  0 for a group without such a row in this solve.  No file without a
+    weight), so its dual is the sum of those rows'.  0 for a group without such a row in this solve.  No table without a
     group with a cumulative cap, or in a solve that realizes no period."""
     capped = getattr(flex_data, "group_co2_max_cumulative", None)
     periods = _load_canonical_d_order(solve_name, flex_data=flex_data)
@@ -89,26 +89,22 @@ def write_v_dual_co2_max_cumulative(
     frame = pd.Series(price).unstack().reindex(periods)
     frame.index = pd.MultiIndex.from_product([[solve_name], periods], names=["solve", "period"])
     frame.columns.name = "group"
-    path = Path(output_dir) / f"v_dual_co2_max_cumulative__{solve_name}.parquet"
-    write_lean_parquet(frame, path)
-    return path
+    block.variable("v_dual_co2_max_cumulative", frame)
 
 
 def write_v_obj(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
-) -> Path:
-    """Write ``v_obj__{solve}.parquet`` — objective value for this solve.
+) -> None:
+    """Write ``v_obj`` — objective value for this solve.
 
     ``Solution.obj``, which has the objective constant (``Problem.add_obj_constant``) in it, divided by the solve's
     ``scale_the_objective`` (``None`` / non-positive: the legacy ``1e-6``).
     """
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
     inv_scale = _resolve_inv_scale_the_objective(
         scale_the_objective=scale_the_objective,
     )
@@ -117,29 +113,26 @@ def write_v_obj(
         {"objective": [obj]},
         index=pd.Index([solve_name], name="solve"),
     )
-    path = output_dir / f"v_obj__{solve_name}.parquet"
-    write_lean_parquet(df, path)
+    block.variable("v_obj", df)
     # The objective of each solve is in the solve summary printed at the end of a run (and summary_solve.csv);
     # the per-solve ``total_cost.val`` line is debug output only.
     _logger.debug("total_cost.val = %.12g", obj)
-    _logger.debug("Wrote v_obj for solve '%s' -> %s (%.10g)", solve_name, path, obj)
-    return path
 
 
 def write_v_dual_invest_by_class(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     provider: "object | None" = None,
     realized_periods_csv: Path | str | None = None,
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
-) -> list[Path]:
+) -> None:
     """Write v_invest reduced costs split by entity class.
 
-    Produces three parquet files — ``v_dual_invest_unit__{solve}``,
-    ``v_dual_invest_connection__{solve}``, ``v_dual_invest_node__{solve}``
+    Produces three tables — ``v_dual_invest_unit``,
+    ``v_dual_invest_connection``, ``v_dual_invest_node``
     — each containing the ``v_invest.dual`` values for entities in the
     corresponding class (``process_unit``, ``process_connection``,
     ``node``).
@@ -160,8 +153,6 @@ def write_v_dual_invest_by_class(
         raise ValueError(
             "write_v_dual_invest_by_class needs the sub-solve's FlexDataProvider (entity classes)"
         )
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     # ``_resolve_inv_scale_the_objective`` returns ``1 / scale_the_objective``
     # (guarding None / non-positive → default 1e-6), exactly as the
@@ -193,21 +184,12 @@ def write_v_dual_invest_by_class(
         "node": "node",
     }
 
-    paths: list[Path] = []
     for cls_name, members in classes.items():
         keep = [c for c in duals.columns if c in members]
         subset = duals[keep].copy() if keep else duals.iloc[:, :0]
         # Preserve the single-level column index name for round-trip
         subset.columns.name = "entity"
-        fname = f"v_dual_invest_{output_suffixes[cls_name]}__{solve_name}.parquet"
-        path = output_dir / fname
-        write_lean_parquet(subset, path)
-        _logger.debug(
-            "Wrote v_dual_invest_%s for solve '%s' -> %s (shape %s)",
-            output_suffixes[cls_name], solve_name, path, subset.shape,
-        )
-        paths.append(path)
-    return paths
+        block.variable(f"v_dual_invest_{output_suffixes[cls_name]}", subset)
 
 
 def _price_weight(flex_data: "FlexData | None", *, per_hour: bool = False) -> pl.DataFrame:
@@ -259,13 +241,13 @@ def write_v_dual_node_balance(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     realized_dispatch_csv: Path | str | None = None,
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
     provider: "object | None" = None,
-) -> Path:
-    """Write ``v_dual_node_balance__{solve}.parquet`` (``price_t``).
+) -> None:
+    """Write ``v_dual_node_balance`` (``price_t``).
 
     # ─── PRICE. ─── price_t (v_dual_node_balance) ──────────────────────────────
     # price[n,d,t] = σ_row · dual[row(n,d,t)] / s / w[d,t]
@@ -285,8 +267,6 @@ def write_v_dual_node_balance(
     """
     from flextool.engine.output._prices import node_prices
 
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
     inv_scale = _resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective)
     kw = dict(solve_name=solve_name, has_time=True, source="row_dual", value_scale=1.0,
               realized_dispatch_csv=realized_dispatch_csv, flex_data=flex_data, provider=provider)
@@ -322,26 +302,20 @@ def write_v_dual_node_balance(
     else:
         out = df
 
-    path = output_dir / f"v_dual_node_balance__{solve_name}.parquet"
-    write_lean_parquet(out, path)
-    _logger.debug(
-        "Wrote v_dual_node_balance for solve '%s' -> %s (shape %s)",
-        solve_name, path, out.shape,
-    )
-    return path
+    block.variable("v_dual_node_balance", out)
 
 
 def write_v_self_discharge(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None",
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-) -> "Path | None":
-    """Write ``v_self_discharge__{solve}.parquet``: the self-discharge of each storage node, MWh per step.
+) -> None:
+    """Write ``v_self_discharge``: the self-discharge of each storage node, MWh per step.
 
     # ─── OUTPUT. ─── v_self_discharge ─────────────────────────────────────────
     # loss[n,d,t] = (α[n,d,t]·v_state[n,d,t] + β[n,d,t]·S⁻[n,d,t])·state_unitsize[n]
@@ -353,7 +327,7 @@ def write_v_self_discharge(
 
     A ``sol`` without a storage capacity decision that the solve makes is an error.
 
-    None (no file) without FlexData or without such a node.
+    No table without FlexData or without such a node.
     """
     from flextool.engine.output._solution_frames import variable_frame
     from flextool.engine.model import _self_discharge as sd
@@ -402,22 +376,20 @@ def write_v_self_discharge(
         wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "t"]), columns=nodes)
         out = pd.DataFrame(wide.to_numpy(dtype=float), index=state_df.index,
                            columns=pd.Index(nodes, name="node")).fillna(0.0)
-    path = Path(output_dir) / f"v_self_discharge__{solve_name}.parquet"
-    write_lean_parquet(out, path)
-    return path
+    block.variable("v_self_discharge", out)
 
 
 def write_v_state_rp_level(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None",
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-) -> "Path | None":
-    """Write ``v_state_rp_level__{solve}.parquet``: the stored level of each blended-weight storage node rebuilt on
+) -> None:
+    """Write ``v_state_rp_level``: the stored level of each blended-weight storage node rebuilt on
     the timeline steps of its base periods (state units, as ``v_state``).
 
     # ─── OUTPUT. ─── v_state_rp_level ─────────────────────────────────────────
@@ -429,7 +401,7 @@ def write_v_state_rp_level(
     # chain level plus the weighted deviation of its blocks from their own ends.  At the last step of b it is the
     # chain level v_state_inter[n,d,b].  Rows (solve, period, time = the base period's timeline step).
 
-    None (no file) without blended-weight storage or base-period steps.
+    No table without blended-weight storage or base-period steps.
     """
     from flextool.engine.output._solution_frames import variable_frame
     from flextool.engine.model._rp_level import rebuild_rp_level
@@ -467,19 +439,17 @@ def write_v_state_rp_level(
     wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "time"]), columns=nodes)
     index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in rows], names=state_df.index.names)
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
-    path = Path(output_dir) / f"v_state_rp_level__{solve_name}.parquet"
-    write_lean_parquet(out, path)
-    return path
+    block.variable("v_state_rp_level", out)
 
 
 def write_v_storage_plan(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None",
-) -> "Path | None":
-    """Write ``v_storage_plan__{solve}.parquet``: what an upper solve's plan set for the storages of this solve at
+) -> None:
+    """Write ``v_storage_plan``: what an upper solve's plan set for the storages of this solve at
     its horizon ends and period ends, and how the solve met it (MWh).
 
     # ─── OUTPUT. ─── v_storage_plan ───────────────────────────────────────────
@@ -493,7 +463,7 @@ def write_v_storage_plan(
     # Rows (solve, period, time) at those steps, which are mostly look-ahead steps of a roll (not realised);
     # columns (node, parameter).
 
-    None (no file) when no plan reaches the solve.
+    No table when no plan reaches the solve.
     """
     from flextool.engine.output._solution_frames import variable_frame
     from flextool.engine.model.core._storage_links import plan_report
@@ -517,22 +487,20 @@ def write_v_storage_plan(
     wide.index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in wide.index],
                                            names=_row_index_names(has_period=True, has_time=True))
     wide.columns = wide.columns.set_names(["node", "parameter"])
-    path = Path(output_dir) / f"v_storage_plan__{solve_name}.parquet"
-    write_lean_parquet(wide, path)
-    return path
+    block.variable("v_storage_plan", wide)
 
 
 def write_v_dual_reserve_balance(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     realized_dispatch_csv: Path | str | None = None,
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
     provider: "object | None" = None,
-) -> Path:
-    """Write ``v_dual_reserve__upDown__group__period__t__{solve}.parquet`` (``reserve_price_t``).
+) -> None:
+    """Write ``v_dual_reserve__upDown__group__period__t`` (``reserve_price_t``).
 
     # ─── PRICE. ─── reserve_price_t ─────────────────────────────────────────────
     # reserve_price[r,ud,g,d,t] = ( dual[reserveBalance_timeseries_eq[r,ud,g,d,t]]
@@ -549,11 +517,7 @@ def write_v_dual_reserve_balance(
     it equals ``−dual[reserve_total_upper]``: the value of one MW from a provider that is not failing.
     The sum does not depend on how a degenerate LP splits the dual between equally large failures.
     """
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    out_path = output_dir / (
-        f"v_dual_reserve__upDown__group__period__t__{solve_name}.parquet"
-    )
+    name = "v_dual_reserve__upDown__group__period__t"
 
     # The requirement rows of a reserve group: reserveBalance_timeseries_eq and reserveBalance_dynamic_eq
     # are indexed (r, ud, g, d, t); reserveBalance_{up,down}_n_1_eq (r, ud, g, p_fail, d, t), one row per
@@ -586,12 +550,8 @@ def write_v_dual_reserve_balance(
         df = df.sort_index(axis=1)
 
     if df.empty:
-        write_lean_parquet(df, out_path)
-        _logger.debug(
-            "Wrote v_dual_reserve_balance for solve '%s' -> %s (empty)",
-            solve_name, out_path,
-        )
-        return out_path
+        block.variable(name, df)
+        return
 
     # Summed raw duals (0.0 where a group has no row of a family) → price per MW held for one hour; a
     # zero-weight step stays empty.
@@ -599,24 +559,19 @@ def write_v_dual_reserve_balance(
     df = _wide_to_price(df, _price_weight(flex_data, per_hour=True), sign=1.0,
                         inv_scale=inv_scale)
 
-    write_lean_parquet(df, out_path)
-    _logger.debug(
-        "Wrote v_dual_reserve_balance for solve '%s' -> %s (shape %s)",
-        solve_name, out_path, df.shape,
-    )
-    return out_path
+    block.variable(name, df)
 
 
 def write_v_invest_fan(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None",
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-) -> list[Path]:
-    """Write ``v_invest_fan__{solve}.parquet`` / ``v_divest_fan__{solve}.parquet``: the investment and the
+) -> None:
+    """Write ``v_invest_fan`` / ``v_divest_fan``: the investment and the
     retirement of existing capacity of a fan's branch periods, weighted to its label.
 
     # ─── OUTPUT. ─── v_invest_fan / v_divest_fan ──────────────────────────────
@@ -629,18 +584,17 @@ def write_v_invest_fan(
     # costs add it to the label's own (shared) decision, which is 0 then.  Rows: the realized labels;
     # columns: the entities with a branch decision.
 
-    No file without FlexData, without a fan or without a decision in a branch period.
+    No table without FlexData, without a fan or without a decision in a branch period.
     """
     from flextool.engine.output._solution_frames import variable_frame
     from flextool.process_outputs._fan_labels import at_fan_labels, fan_branch_labels
 
     branch_of = fan_branch_labels(flex_data) if flex_data is not None else {}
     if not branch_of or flex_data.pd_branch_weight is None:
-        return []
+        return
     labels = set(branch_of.values())
     realized = _load_realized_invest_periods_list(realized_periods_csv, provider=provider)
     rows = [d for d in (realized if realized is not None else sorted(labels)) if d in labels]
-    written: list[Path] = []
     for var, name in (("v_invest", "v_invest_fan"), ("v_divest", "v_divest_fan")):
         chosen = variable_frame(sol, var, ("e", "d")).filter(pl.col("d").is_in(list(branch_of)))
         if chosen.height == 0:
@@ -652,10 +606,7 @@ def write_v_invest_fan(
                            index=pd.MultiIndex.from_tuples([(solve_name, d) for d in rows],
                                                            names=["solve", "period"])).fillna(0.0)
         out += 0.0
-        path = Path(output_dir) / f"{name}__{solve_name}.parquet"
-        write_lean_parquet(out, path)
-        written.append(path)
-    return written
+        block.variable(name, out)
 
 
 #: The parquets of :func:`write_v_divest_built` (output name → the quantity, per realized investment period and
@@ -667,11 +618,11 @@ def write_v_divest_built(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None",
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-) -> list[Path]:
+) -> None:
     """Write the retirements of model-built capacity (:data:`DIVEST_BUILT_OUTPUTS`), one parquet each.
 
     # ─── OUTPUT. ─── v_divest_built / v_divested_built / v_divest_built_lines ───
@@ -686,12 +637,12 @@ def write_v_divest_built(
     # realized investment periods; columns: the entities with a retirable cohort (the lines: (entity, line,
     # period_report)).
 
-    No file without FlexData or without a retirement option of model-built capacity.
+    No table without FlexData or without a retirement option of model-built capacity.
     """
     if flex_data is None or getattr(flex_data, "cd_divest_built", None) is None:
-        return []
-    return _write_cohort_decisions(
-        sol, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
+        return
+    _write_cohort_decisions(
+        sol, solve_name=solve_name, block=block, flex_data=flex_data,
         decision=("v_divest_built_p", "v_divest_built_n"), counted=("v_divested_built_p", "v_divested_built_n"),
         lines=getattr(flex_data, "cdl_divest_built_lines", None),
         outputs=DIVEST_BUILT_OUTPUTS, realized_periods_csv=realized_periods_csv, provider=provider)
@@ -706,11 +657,11 @@ def write_v_extend(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None",
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
-) -> list[Path]:
+) -> None:
     """Write the life extensions (:data:`EXTEND_OUTPUTS`), one parquet each.
 
     # ─── OUTPUT. ─── v_extend / v_extended / v_extend_lines ───
@@ -724,12 +675,12 @@ def write_v_extend(
     # its fixed cost is reported from the capacity in service, calc_costs).  Rows: the realized investment periods;
     # columns: the entities with an extension option (the lines: (entity, line, period_report)).
 
-    No file without FlexData or without an extension option.
+    No table without FlexData or without an extension option.
     """
     if flex_data is None or getattr(flex_data, "cd_extend", None) is None:
-        return []
-    return _write_cohort_decisions(
-        sol, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
+        return
+    _write_cohort_decisions(
+        sol, solve_name=solve_name, block=block, flex_data=flex_data,
         decision=("v_extend_p", "v_extend_n"), counted=("v_extended_p", "v_extended_n"),
         lines=getattr(flex_data, "cdl_extend_lines", None),
         outputs=EXTEND_OUTPUTS, realized_periods_csv=realized_periods_csv, provider=provider)
@@ -739,7 +690,7 @@ def _write_cohort_decisions(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData",
     decision: tuple[str, str],
     counted: tuple[str, str],
@@ -747,7 +698,7 @@ def _write_cohort_decisions(
     outputs: tuple[str, ...],
     realized_periods_csv: Path | str | None,
     provider: "object | None",
-) -> list[Path]:
+) -> None:
     """The parquets ``outputs`` of a per-cohort decision (``decision`` ``[axis, cohort, d]`` of processes and
     storage nodes) and of its per-entity aggregate (``counted`` ``[axis, d]``): the units decided in d (summed over
     the cohorts), the aggregate and the decided MW times the cost lines ``lines`` (``[e, cohort, d, line, d_report,
@@ -759,7 +710,7 @@ def _write_cohort_decisions(
     decided = pl.concat([variable_frame(sol, var, ("e", "cohort", "d")) for var in decision])
     counted_frame = pl.concat([variable_frame(sol, var, ("e", "d")) for var in counted])
     if decided.height == 0:
-        return []
+        return
     sizes = [param.frame.select(pl.col(col).cast(pl.Utf8).alias("e"), pl.col("value").alias("us"))
              for param, col in ((getattr(flex_data, "p_unitsize", None), "p"),
                                 (getattr(flex_data, "p_state_unitsize", None), "n"))
@@ -775,7 +726,6 @@ def _write_cohort_decisions(
     realized = _load_realized_invest_periods_list(realized_periods_csv, provider=provider)
     entities = list(dict.fromkeys(decided["e"].to_list()))
     rows = realized if realized is not None else list(dict.fromkeys(decided["d"].to_list()))
-    written: list[Path] = []
     for name in outputs[:2]:
         frame = long[name]
         wide = (frame.to_pandas().pivot_table(index="d", columns="e", values="value", aggfunc="sum")
@@ -785,9 +735,7 @@ def _write_cohort_decisions(
                            index=pd.MultiIndex.from_tuples([(solve_name, d) for d in rows],
                                                            names=["solve", "period"])).fillna(0.0)
         out += 0.0
-        path = Path(output_dir) / f"{name}__{solve_name}.parquet"
-        write_lean_parquet(out, path)
-        written.append(path)
+        block.variable(name, out)
     if lines is not None and lines.height > 0:
         from flextool.engine.input._axis_enums import keys_utf8
         amounts = (mw.select(*keys, "mw").join(keys_utf8(lines, keys), on=keys, how="inner")
@@ -804,7 +752,4 @@ def _write_cohort_decisions(
                                index=pd.MultiIndex.from_tuples([(solve_name, d) for d in rows],
                                                                names=["solve", "period"])).fillna(0.0)
             out += 0.0
-            path = Path(output_dir) / f"{outputs[2]}__{solve_name}.parquet"
-            write_lean_parquet(out, path)
-            written.append(path)
-    return written
+            block.variable(outputs[2], out)

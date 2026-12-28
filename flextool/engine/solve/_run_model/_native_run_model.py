@@ -6,7 +6,6 @@ import csv
 import os
 import time
 from collections import defaultdict
-from pathlib import Path
 
 import polars as pl
 
@@ -672,7 +671,7 @@ def native_run_model(state, solver) -> int:
     for _clock in market_clocks.values():
         _clock.place(realized_timeline.cell)
     state.market_clocks = market_clocks
-    state.market_report = (MarketReport(market_clocks, realized_timeline, Path(wf) / "output_raw",
+    state.market_report = (MarketReport(market_clocks, realized_timeline, state.roll_store,
                                         {s: i for i, s in enumerate(all_solves)}) if market_clocks else None)
 
     # ------------------------------------------------------------------

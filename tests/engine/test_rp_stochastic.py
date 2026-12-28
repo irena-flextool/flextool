@@ -517,6 +517,7 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     from the solution and reports every step."""
     from flextool.process_outputs import drop_levels as dl
     from flextool.process_outputs.calc_storage_vre import node_state_change_dt
+    from flextool.process_outputs.roll_store import StoredRolls
     from flextool.process_outputs.write_outputs import _read_outputs
 
     K, D = 2.0, 1.0
@@ -535,7 +536,7 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     assert [state[("s", "p1_low", t)] for t in ("t0001", "t0002")] == pytest.approx([0.0, 1.0], abs=TOL)
     assert [state[("s", "p2_low", t)] for t in ("t0003", "t0004")] == pytest.approx([1.0, 0.0], abs=TOL)
     par, sets, v = _read_outputs(
-        str(work / "output_raw"), flex_data=step.flex_data, solution=step.solution, solve_name=step.solve_name,
+        StoredRolls(work / "output_raw"), flex_data=step.flex_data, solution=step.solution, solve_name=step.solve_name,
         flex_data_provider=step.flex_data_provider)
     monkeypatch.setattr(dl, "_drop_unrealized_forecast_periods", lambda *_: None)
     sets.dt_realize_dispatch = sets.dt

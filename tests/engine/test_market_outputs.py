@@ -30,6 +30,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.output._market_report import read_market_parts
+from flextool.process_outputs.roll_store import RollStore, StoredRolls
 from tests.engine.test_market_fixes import STEPS, design, fixes, flow_case, run, series, stage
 
 pytestmark = pytest.mark.solver
@@ -61,7 +62,7 @@ def _solves() -> dict:
 def three_stages(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("three_stages")
     steps = run(tmp, _three_stage_case, _solves(), ["market"])
-    return steps, read_market_parts(tmp / "work" / "output_raw"), tmp / "work"
+    return steps, read_market_parts(StoredRolls(tmp / "work" / "output_raw")), tmp / "work"
 
 
 def _series(frame: pl.DataFrame, **match) -> dict[str, float]:
@@ -263,24 +264,29 @@ def test_overlapping_windows_take_the_latest_roll(tmp_path):
     from tests.engine.test_market_fixes import _flow, _ledger_time, _store, _write
 
     timeline, clock = _store(STEPS)
-    report = MarketReport({"m": clock}, timeline, tmp_path)
+    store = RollStore(tmp_path)
+    report = MarketReport({"m": clock}, timeline, store)
     hourly = [(t, 1.0) for t in STEPS]
     for k, value in enumerate((10.0, 20.0)):
         roll = StageRoll(design="m", stage="id", rank=0, decision=2.0 * k, delivery_start=2.0 * k,
                          delivery_end=2.0 * k + 4.0, realization=False, jump_end=2.0 * k + 2.0)
         steps = _ledger_time(hourly[2 * k:2 * k + 4])
         written = _write(timeline, clock, roll, _flow(dict.fromkeys(STEPS[2 * k:2 * k + 4], value)), steps)
-        report.planning_roll(f"id_roll_{k}", k, roll, written)
+        block = store.begin(f"id_roll_{k}")
+        report.planning_roll(block, k, roll, written)
         prices = pl.DataFrame({"node": "n", "period": "p1", "step": STEPS[2 * k:2 * k + 4], "value": value})
-        report.prices(f"id_roll_{k}", k, roll, prices, steps)
-    parts = read_market_parts(tmp_path)
+        report.prices(block, k, roll, prices, steps)
+        store.append(block)
+    parts = read_market_parts(StoredRolls(tmp_path))
     expected = dict(zip(STEPS[:6], [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]))
     assert _series(parts["schedule"], stage="id") == expected
     assert _series(parts["prices"], stage="id") == expected
     rt = StageRoll(design="m", stage="rt", rank=1, decision=3.0, delivery_start=3.0, delivery_end=4.0,
                    realization=True, jump_end=4.0)
-    report.realization_roll("rt_roll_3", 9, rt, _flow({"t04": 15.0}), _ledger_time([("t04", 1.0)]))
-    assert _series(read_market_parts(tmp_path)["imbalance"], stage="rt") == {"t04": -5.0}
+    block = store.begin("rt_roll_3")
+    report.realization_roll(block, 9, rt, _flow({"t04": 15.0}), _ledger_time([("t04", 1.0)]))
+    store.append(block)
+    assert _series(read_market_parts(StoredRolls(tmp_path))["imbalance"], stage="rt") == {"t04": -5.0}
 
 
 def test_a_roll_without_prices_leaves_its_steps_without_a_price(tmp_path):
@@ -292,13 +298,16 @@ def test_a_roll_without_prices_leaves_its_steps_without_a_price(tmp_path):
     from tests.engine.test_market_fixes import _ledger_time, _store
 
     timeline, clock = _store(STEPS)
-    report = MarketReport({"m": clock}, timeline, tmp_path)
+    store = RollStore(tmp_path)
+    report = MarketReport({"m": clock}, timeline, store)
     hourly = [(t, 1.0) for t in STEPS]
     for k, prices in enumerate((pl.DataFrame({"node": "n", "period": "p1", "step": STEPS[:4], "value": 10.0}), None)):
         roll = StageRoll(design="m", stage="id", rank=0, decision=2.0 * k, delivery_start=2.0 * k,
                          delivery_end=2.0 * k + 4.0, realization=False, jump_end=2.0 * k + 2.0)
-        report.prices(f"id_roll_{k}", k, roll, prices, _ledger_time(hourly[2 * k:2 * k + 4]))
-    assert _series(read_market_parts(tmp_path)["prices"], stage="id") == {"t01": 10.0, "t02": 10.0}
+        block = store.begin(f"id_roll_{k}")
+        report.prices(block, k, roll, prices, _ledger_time(hourly[2 * k:2 * k + 4]))
+        store.append(block)
+    assert _series(read_market_parts(StoredRolls(tmp_path))["prices"], stage="id") == {"t01": 10.0, "t02": 10.0}
 
 
 def test_a_stochastic_stage_price_is_the_probability_weighted_mean_over_its_forecasts():

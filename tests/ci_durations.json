@@ -918,7 +918,6 @@
   "tests/test_split_check.py": {"*": 23.1},
   "tests/test_sqlite_url.py": {"*": 6.6},
   "tests/test_stochastic_co2_cumulative_price.py": {"*": 10.8},
-  "tests/test_stream_concat_temp_cleanup.py": {"*": 4.8},
   "tests/test_support_load.py": {"*": 62.6},
   "tests/test_synthesize_invest_dual.py": {"*": 0.1},
   "tests/test_thread_budget.py": {"*": 23.6},

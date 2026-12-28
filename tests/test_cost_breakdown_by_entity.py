@@ -57,6 +57,7 @@ from flextool.process_outputs.out_costs import (  # noqa: E402
     cost_summaries,
 )
 from flextool.process_outputs.process_results import post_process_results  # noqa: E402
+from flextool.process_outputs.roll_store import StoredRolls  # noqa: E402
 from flextool.process_outputs.write_outputs import _read_outputs  # noqa: E402
 
 
@@ -93,7 +94,7 @@ def _build_namespaces(scenario: str, test_db_url: str, workdir: Path):
         provider.snapshot_processed_inputs(workdir)
 
     par, s, v = _read_outputs(
-        str(workdir / "output_raw"),
+        StoredRolls(workdir / "output_raw"),
         flex_data=last_step.flex_data,
         solution=last_step.solution,
         solve_name=last_step.solve_name,

@@ -1,6 +1,7 @@
 """Which runs of the tests write their result files.
 
-A run writes about 115 files into the ``output_raw/`` of its work folder, up to a fifth of its time, and most tests
+A run writes its results to the ``output_raw/`` of its work folder, in the tests also as about 115 files per solve
+(``roll_store.FILES_IN_EVERY_RUN``, set by ``tests/conftest.py``), up to a fifth of its time, and most tests
 read the solution in memory instead.  So the shared ways to run a model (``tests.engine._unit_db.run`` and
 ``RunCache.get``, the fixtures ``scenario_run`` and ``scenario_workdir``) leave out the three writers that make nearly
 all of them (the variables, the parameter slices, the set slices), unless the test says ``results=True``.
@@ -43,6 +44,18 @@ def result_files(results: bool) -> Iterator[None]:
                                (persist_realized_slice, "write_all_sets_realized_slice")):
             patch.setattr(module, writer, lambda *args, **kwargs: None)
         yield
+
+
+@contextlib.contextmanager
+def raw_files(folder: Path, solve: str) -> Iterator[object]:
+    """The block for a result writer that a test calls itself; its tables are then in *folder* as
+    ``<table>__<solve>.parquet`` (``tests/conftest.py`` has these files written in every run)."""
+    from flextool.process_outputs.roll_store import RollStore
+
+    store = RollStore(folder)
+    block = store.begin(solve)
+    yield block
+    store.append(block)
 
 
 class ResultFilesNotAskedFor(AssertionError):

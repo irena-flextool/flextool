@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
 from flextool import run_record
+from flextool.process_outputs.roll_store import RollStore
 from flextool.run_options import RunOptions
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
@@ -69,10 +70,8 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
     """Create ``solve_data/``, ``output_raw/``, ``output_plots/`` under *work_folder*, clearing
     THIS run's own output set first (item 163 §4, design_163.md).
 
-    A reused work folder's leftover ``output_raw/`` (per-roll parquets, ``_solve_order.txt``,
-    ``manifest.json``) and ``solve_data/`` handoff-mirror files must never leak into this run:
-    ``union_realized_slice.has_persisted_slices`` would union stale per-roll parquets into the fresh
-    run's output, and the mirror writers' own "preserve prior content" checks would mistake a
+    A reused work folder's leftover ``output_raw/`` (``rolls.arrows``, the files of a ``--csv-dump`` run) and ``solve_data/`` handoff-mirror files must never leak into this run:
+    the new results would be added after the old ones (``roll_store.StoredRolls`` refuses that), and the mirror writers' own "preserve prior content" checks would mistake a
     leftover file from an EARLIER run for same-cascade state written by THIS run (design_163.md F6).
 
     Only the run's own output set is cleared:
@@ -238,6 +237,8 @@ def run_orchestration(
     # Stash the ``csv_dump`` flag on the state so per-iter sites in
     # ``_drive_cascade`` can consult it (gates ``data.dump_csvs``).
     state.csv_dump = bool(csv_dump)  # type: ignore[attr-defined]
+    # The solves write their results to one file; under ``csv_dump`` also to one file per table and roll.
+    state.roll_store = RollStore(work_folder / "output_raw", files=state.csv_dump)
 
     # The cascade solver runs polar_high on each solve and captures the
     # handoff.  We use flextool's orchestration loop driver because it

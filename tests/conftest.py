@@ -109,6 +109,11 @@ if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
 from tests.db_utils import b64, new_db, round_for_comparison  # noqa: E402
+from flextool.process_outputs import roll_store  # noqa: E402
+
+# The runs of the tests write the per-roll files of ``--csv-dump`` too: many tests read them in ``output_raw``.  The
+# result tables are made from ``rolls.arrows`` all the same.
+roll_store.FILES_IN_EVERY_RUN = True
 
 __all__ = ["round_for_comparison"]  # re-export for test modules
 

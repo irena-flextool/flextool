@@ -27,9 +27,10 @@ from flextool.process_outputs.read_highs_solution import (
     write_v_dual_invest_by_class,
     write_v_dual_node_balance,
     write_v_obj,
-    write_variable_parquet,
+    write_variable,
 )
 from tests._support.provider import provider_from_csv_dirs
+from tests._support.result_files import raw_files
 from tests._support.solutions import hand_solution
 
 
@@ -281,7 +282,8 @@ def test_the_node_price_and_the_co2_price_of_hand_written_duals(tmp_path, node) 
                          dt=pl.DataFrame({"d": ["d1", "d1"], "t": ["t1", "t2"]}))
     sol = hand_solution(duals={"nodeBalance_eq": (_STATE, [(node, "d1", "t1", 4e-5), (node, "d1", "t2", 0.0)]),
                                "co2_max_annual": (("g", "d"), [("G", "d1", -2e-6)])})
-    write_v_dual_node_balance(sol, solve_name="s1", output_dir=tmp_path, flex_data=fd, scale_the_objective=1e-6)
+    with raw_files(tmp_path, "s1") as block:
+        write_v_dual_node_balance(sol, solve_name="s1", block=block, flex_data=fd, scale_the_objective=1e-6)
     price = read_lean_parquet(tmp_path / "v_dual_node_balance__s1.parquet")
     assert list(price.columns) == [node]
     assert price[node].to_list() == pytest.approx([40.0, 0.0])
@@ -289,8 +291,9 @@ def test_the_node_price_and_the_co2_price_of_hand_written_duals(tmp_path, node) 
     assert handoff.select("n", "d", "t").rows() == [(node, "d1", "t1"), (node, "d1", "t2")]
     assert handoff["price"].to_list() == pytest.approx([40.0, 0.0])
     (spec,) = [s for s in VARIABLE_SPECS if s.name == "co2_max_annual"]
-    path = write_variable_parquet(sol, spec, solve_name="s1", output_dir=tmp_path, flex_data=fd, scale_the_objective=1e-6)
-    assert read_lean_parquet(path).loc[("s1", "d1"), "G"] == pytest.approx(-2.0)
+    with raw_files(tmp_path, "s1") as block:
+        write_variable(sol, spec, solve_name="s1", block=block, flex_data=fd, scale_the_objective=1e-6)
+    assert read_lean_parquet(tmp_path / "v_dual_co2_max_annual__s1.parquet").loc[("s1", "d1"), "G"] == pytest.approx(-2.0)
 
 
 # ---------------------------------------------------------------------------
@@ -347,16 +350,16 @@ def test_realized_periods_filter(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# write_variable_parquet / write_all_variables — file I/O round-trip
+# write_variable / write_all_variables — file I/O round-trip
 # ---------------------------------------------------------------------------
 
 
-def test_write_variable_parquet_round_trip(tmp_path: Path) -> None:
+def test_write_variable_round_trip(tmp_path: Path) -> None:
     sol = hand_solution({"v_state": (_STATE, [("nA", "d1", "t1", 1.5), ("nB", "d1", "t1", 2.5)])})
     spec = VariableSpec("v_state", ("node",))
-    path = write_variable_parquet(sol, spec, solve_name="s1", output_dir=tmp_path)
-    assert path.name == "v_state__s1.parquet"
-    back = read_lean_parquet(path)
+    with raw_files(tmp_path, "s1") as block:
+        write_variable(sol, spec, solve_name="s1", block=block)
+    back = read_lean_parquet(tmp_path / "v_state__s1.parquet")
     assert back.columns.name == "node"
     assert back.index.names == ["solve", "period", "time"]
     assert back.loc[("s1", "d1", "t1"), "nB"] == 2.5
@@ -366,9 +369,9 @@ def test_write_v_obj_scalar(tmp_path: Path) -> None:
     """v_obj file contains the (solve,)-indexed objective in user units: ``Solution.obj``, which has the objective
     constant in it, × 1e6 (the default scale)."""
     sol = hand_solution(obj=1.234)
-    path = write_v_obj(sol, solve_name="s1", output_dir=tmp_path)
-    assert path.name == "v_obj__s1.parquet"
-    df = read_lean_parquet(path)
+    with raw_files(tmp_path, "s1") as block:
+        write_v_obj(sol, solve_name="s1", block=block)
+    df = read_lean_parquet(tmp_path / "v_obj__s1.parquet")
     assert df.index.name == "solve"
     assert df.loc["s1", "objective"] == pytest.approx(1.234e6)
 
@@ -386,7 +389,6 @@ def test_write_v_dual_invest_by_class_splits_entities(tmp_path: Path) -> None:
     ``1 / scale_the_objective``.  With ``scale_the_objective=1e-6`` the
     written values equal the raw col duals × 1e6.
     """
-    (tmp_path / "output_raw").mkdir()
     provider = FlexDataProvider()
     provider.put("input/process_unit", pl.DataFrame({"process_unit": ["u1", "u2"]}))
     provider.put("input/process_connection", pl.DataFrame({"process_connection": ["c1"]}))
@@ -397,13 +399,14 @@ def test_write_v_dual_invest_by_class_splits_entities(tmp_path: Path) -> None:
                         reduced_costs={"v_invest_p": [1.1, 2.2, 3.3], "v_invest_n": [4.4]})
 
     scale = 1e-6
-    paths = write_v_dual_invest_by_class(
-        sol, solve_name="s1",
-        output_dir=tmp_path / "output_raw",
-        provider=provider,
-        scale_the_objective=scale,
-    )
-    assert len(paths) == 3
+    with raw_files(tmp_path / "output_raw", "s1") as block:
+        write_v_dual_invest_by_class(
+            sol, solve_name="s1",
+            block=block,
+            provider=provider,
+            scale_the_objective=scale,
+        )
+    assert len(list((tmp_path / "output_raw").glob("*.parquet"))) == 3
     unit_df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_invest_unit__s1.parquet")
     conn_df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_invest_connection__s1.parquet")
     node_df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_invest_node__s1.parquet")
@@ -420,7 +423,6 @@ def test_write_v_dual_invest_by_class_splits_entities(tmp_path: Path) -> None:
 
 def test_write_v_dual_invest_by_class_honours_custom_scale(tmp_path: Path) -> None:
     """A non-default scale_the_objective scales the reduced cost by 1/scale."""
-    (tmp_path / "output_raw").mkdir()
     provider = FlexDataProvider()
     provider.put("input/process_unit", pl.DataFrame({"process_unit": ["u1"]}))
     provider.put(
@@ -431,12 +433,13 @@ def test_write_v_dual_invest_by_class_honours_custom_scale(tmp_path: Path) -> No
 
     sol = hand_solution({"v_invest_p": (_INVEST, [("u1", "p2020", 0.0)])}, reduced_costs={"v_invest_p": [5.0]})
     scale = 2e-3
-    write_v_dual_invest_by_class(
-        sol, solve_name="s1",
-        output_dir=tmp_path / "output_raw",
-        provider=provider,
-        scale_the_objective=scale,
-    )
+    with raw_files(tmp_path / "output_raw", "s1") as block:
+        write_v_dual_invest_by_class(
+            sol, solve_name="s1",
+            block=block,
+            provider=provider,
+            scale_the_objective=scale,
+        )
     unit_df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_invest_unit__s1.parquet")
     assert unit_df.loc[("s1", "p2020"), "u1"] == pytest.approx(5.0 / scale)
 
@@ -444,7 +447,6 @@ def test_write_v_dual_invest_by_class_honours_custom_scale(tmp_path: Path) -> No
 def test_v_dual_invest_classes_ignore_input_csvs(tmp_path: Path) -> None:
     """A stale ``input/process_connection.csv`` (left by an earlier run / dump) must not override
     the provider's entity-class membership — item 163 T8: the writer never reads the work folder."""
-    (tmp_path / "output_raw").mkdir()
     (tmp_path / "input").mkdir()
     # Stale disk file: claims u1 is a connection. The writer must ignore it.
     (tmp_path / "input" / "process_connection.csv").write_text("process_connection\nu1\n")
@@ -458,12 +460,13 @@ def test_v_dual_invest_classes_ignore_input_csvs(tmp_path: Path) -> None:
     provider.put("input/node", pl.DataFrame({"node": []}, schema={"node": pl.Utf8}))
 
     sol = hand_solution({"v_invest_p": (_INVEST, [("u1", "p2020", 0.0)])}, reduced_costs={"v_invest_p": [1.0]})
-    write_v_dual_invest_by_class(
-        sol, solve_name="s1",
-        output_dir=tmp_path / "output_raw",
-        provider=provider,
-        scale_the_objective=1e-6,
-    )
+    with raw_files(tmp_path / "output_raw", "s1") as block:
+        write_v_dual_invest_by_class(
+            sol, solve_name="s1",
+            block=block,
+            provider=provider,
+            scale_the_objective=1e-6,
+        )
     unit_df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_invest_unit__s1.parquet")
     conn_df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_invest_connection__s1.parquet")
     assert list(unit_df.columns) == ["u1"]
@@ -473,12 +476,12 @@ def test_v_dual_invest_classes_ignore_input_csvs(tmp_path: Path) -> None:
 def test_write_v_dual_invest_by_class_requires_provider(tmp_path: Path) -> None:
     """Item 163: a None provider is a wiring bug, not a tolerated absence — raise, don't silently
     revert to an empty entity-class split."""
-    (tmp_path / "output_raw").mkdir()
     sol = hand_solution({"v_invest_p": (_INVEST, [("u1", "p2020", 0.0)])}, reduced_costs={"v_invest_p": [1.0]})
     with pytest.raises(ValueError, match="FlexDataProvider"):
-        write_v_dual_invest_by_class(
-            sol, solve_name="s1", output_dir=tmp_path / "output_raw", provider=None,
-        )
+        with raw_files(tmp_path / "output_raw", "s1") as block:
+            write_v_dual_invest_by_class(
+                sol, solve_name="s1", block=block, provider=None,
+            )
 
 
 def test_write_v_dual_node_balance_applies_per_period_inflation(tmp_path: Path) -> None:
@@ -487,7 +490,6 @@ def test_write_v_dual_node_balance_applies_per_period_inflation(tmp_path: Path) 
     Item 163: the weights come from ``flex_data`` only (no ``solve_data`` CSV fallback) — a stub carrying
     the values the CSVs used to.  The default scale 1e-6 applies without ``scale_the_objective`` given.
     """
-    (tmp_path / "output_raw").mkdir()
     fd = SimpleNamespace(
         p_timestep_weight=_param("d", "t", d=["p2020"], t=["t0001"], value=[2.0]),
         p_inflation_op=_param("d", d=["p2020", "p2025"], value=[1.0, 2.0]),
@@ -501,11 +503,12 @@ def test_write_v_dual_node_balance_applies_per_period_inflation(tmp_path: Path) 
     )
     sol = hand_solution(duals={"nodeBalance_eq": (_STATE, [("nA", "p2020", "t0001", 3e-6),
                                                            ("nA", "p2025", "t0001", -4e-6)])})     # scaled duals
-    write_v_dual_node_balance(
-        sol, solve_name="s1",
-        output_dir=tmp_path / "output_raw",
-        flex_data=fd,
-    )
+    with raw_files(tmp_path / "output_raw", "s1") as block:
+        write_v_dual_node_balance(
+            sol, solve_name="s1",
+            block=block,
+            flex_data=fd,
+        )
     df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_node_balance__s1.parquet")
     # (s1, p2020, t0001): 3e-6 × 1e6 / (2.0 · 1.0 / 0.5) = 0.75
     # (s1, p2025, t0001): -4e-6 × 1e6 / (1.0 · 2.0 / 0.25) = -0.5   (no timestep weight row → 1)
@@ -523,7 +526,6 @@ def test_write_v_dual_reserve_balance_sums_requirement_rows(tmp_path: Path) -> N
     """
     from flextool.process_outputs.read_highs_solution import write_v_dual_reserve_balance
 
-    (tmp_path / "output_raw").mkdir()
     fd = SimpleNamespace(
         p_timestep_weight=None, p_inflation_op=None, p_period_share=None,
         pdt_branch_weight=None, p_step_duration=None,
@@ -538,7 +540,8 @@ def test_write_v_dual_reserve_balance_sums_requirement_rows(tmp_path: Path) -> N
             ("mix", "up", "g3", "f1", *at, 0.5e-6), ("mix", "up", "g3", "f2", *at, 1.0e-6),
             ("n1", "up", "g4", "f1", *at, 2.0e-6), ("n1", "up", "g4", "f2", *at, 0.25e-6)]),
         "reserveBalance_down_n_1_eq": ((*rug, "p_fail", "d", "t"), [("nd", "down", "g5", "f1", *at, 0.75e-6)])})
-    write_v_dual_reserve_balance(sol, solve_name="s1", output_dir=tmp_path / "output_raw", flex_data=fd)
+    with raw_files(tmp_path / "output_raw", "s1") as block:
+        write_v_dual_reserve_balance(sol, solve_name="s1", block=block, flex_data=fd)
     df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_reserve__upDown__group__period__t__s1.parquet")
     cols = {tuple(str(x) for x in c): c for c in df.columns}
     expected = {("both", "up", "g1"): 8.5, ("dz", "up", "g2"): 2.5, ("mix", "up", "g3"): 5.0,
@@ -554,7 +557,6 @@ def test_write_v_dual_reserve_balance_divides_by_step_and_weights(tmp_path: Path
     Item 163: every weight component is a FlexData stub (no ``solve_data`` CSVs)."""
     from flextool.process_outputs.read_highs_solution import write_v_dual_reserve_balance
 
-    (tmp_path / "output_raw").mkdir()
     fd = SimpleNamespace(
         p_timestep_weight=_param("d", "t", d=["p2020"], t=["t0001"], value=[0.5]),
         p_inflation_op=_param("d", d=["p2020"], value=[3.0]),
@@ -565,7 +567,8 @@ def test_write_v_dual_reserve_balance_divides_by_step_and_weights(tmp_path: Path
     )
     sol = hand_solution(duals={"reserveBalance_timeseries_eq": (("r", "ud", "g", "d", "t"),
                                                                 [("r", "up", "g", "p2020", "t0001", 6e-6)])})
-    write_v_dual_reserve_balance(sol, solve_name="s1", output_dir=tmp_path / "output_raw", flex_data=fd)
+    with raw_files(tmp_path / "output_raw", "s1") as block:
+        write_v_dual_reserve_balance(sol, solve_name="s1", block=block, flex_data=fd)
     df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_reserve__upDown__group__period__t__s1.parquet")
     assert df.iloc[0, 0] == pytest.approx(0.5)
 

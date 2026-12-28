@@ -1,33 +1,13 @@
-"""Per-roll realized-slice persistence (multi-solve output union, stage 2).
+"""The parameters and sets of the solves of a run: each solve's realized slice, and all of them together.
 
-Multi-sub-solve runs (rolling / nested / multi-period) used to write
-outputs covering only the LAST sub-solve's realized window: the
-per-roll ``flex_data`` / ``solution`` are nulled by memory slimming on
-prior steps, so by output time only the last roll survives.
+A run of several solves (rolling, nested, multi-period) keeps the FlexData and the solution of its last solve only.  So
+every solve writes, while its data are live, the realized slice of every parameter
+(:func:`write_all_params_realized_slice`) and set (:func:`write_all_sets_realized_slice`) that varies by solve to its
+:class:`~flextool.process_outputs.roll_store.RollBlock`, beside its variables.  At the end :func:`over_all_solves` puts
+the slices of all solves in the place of the last solve's.  :func:`read_parameters` and :func:`read_sets` run once per
+solve for this; an attribute without a ``solve`` index level is the same in every solve and is not written.
 
-Variables already avoid this: each roll writes a realized-filtered
-per-solve parquet to ``output_raw/`` (``write_variable_parquet``,
-filename ``{name}__{solve}.parquet``) and the reader concatenates every
-roll.  This module extends that exact pattern to **parameters** (stage
-2a) — and, in stage 2b, to **sets** — so the per-roll realized slice is
-persisted off-heap while the data is still live.
-
-Design:
-
-* Each per-roll attribute slice is written as parquet at
-  ``output_raw/<attr>__<solve>.parquet``, byte-for-byte mirroring the
-  variable convention (``read_highs_solution.write_variable_parquet``).
-  No size-based CSV fallback.
-* :func:`read_parameters` is re-run once per roll at the
-  per-roll write hook (it already calls every slice builder, including
-  the live-solution ``entity_all_capacity``); the resulting solve-keyed
-  attributes are realized-filtered and persisted.  We do NOT factor the
-  individual builders out of the monolith.
-* ``entity_all_capacity`` rides the same parquet route via the
-  live-solution builder, filtered to the solve's realized periods.
-
-Realized filter (applied at persist time so the stage-3 union is a clean
-disjoint concat):
+Realized filter (applied here, so that the slices of the solves are disjoint):
 
 * ``(period, time)``-keyed attrs → keep rows whose ``(period, time)`` is
   in the roll's realized dispatch set (``flex_data.realized_dispatch``).
@@ -44,23 +24,18 @@ disjoint concat):
 """
 from __future__ import annotations
 
-import logging
-from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import polars as pl
 
-from flextool.lean_parquet import write_lean_parquet
-
 if TYPE_CHECKING:
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
-
-_logger = logging.getLogger(__name__)
-
+    from flextool.process_outputs.roll_store import RollBlock, StoredRolls
 
 # Attr-specific realized-filter hack families.
 _EXISTING_ATTRS: frozenset[str] = frozenset({"entity_all_existing"})
@@ -87,70 +62,6 @@ _DECISION_PARAMS: dict[str, str] = {
     "entity_invest_lines": "edl_invest_lines_run",
     "entity_divest_lines": "edl_divest_lines",
 }
-
-
-# ---------------------------------------------------------------------------
-# Shared parquet writer helper (reused by the stage-2b set writer)
-# ---------------------------------------------------------------------------
-
-
-_SET_MARKER_COL = "__set_marker__"
-
-
-def write_realized_slice_parquet(
-    frame: "pd.DataFrame | pd.Series | pd.Index | pl.DataFrame",
-    *,
-    attr: str,
-    solve_name: str,
-    output_dir: Path | str,
-) -> Path:
-    """Persist one per-roll realized slice to ``output_dir`` as parquet.
-
-    Filename is ``{attr}__{solve_name}.parquet`` — the same convention
-    :func:`...read_highs_solution.write_variable_parquet` uses for
-    variables, so the stage-3 reader can union params, sets and
-    variables uniformly.  The ``solve`` identity lives only in the
-    filename (the on-disk frame keeps whatever ``solve`` index level it
-    already carries — stage 3 drops it at union time).
-
-    Accepted inputs:
-
-    * ``pd.DataFrame`` — written as-is (params, stage 2a).
-    * ``pd.Series`` — converted to a one-column DataFrame (its ``name``
-      becomes the column label) so the lean-parquet round-trip is well
-      defined; the stage-3 reader restores the Series shape.
-    * ``pd.Index`` / ``pd.MultiIndex`` — set membership (stage 2b).  The
-      index carries all the information (no value columns), so we
-      materialise it as the row index of a single-column marker frame;
-      :func:`write_lean_parquet` records the level names and the stage-3
-      reader rebuilds the (Multi)Index by dropping the marker column.
-    * ``pl.DataFrame`` — converted to pandas first (defensive: no
-      varying set is a polars frame today, but the structural ``solve``
-      tests admit DataFrame/polars sets and schema drift could add one).
-
-    Pandas ``DataFrame`` / ``Series`` behaviour is byte-identical to
-    stage 2a — only the new ``Index`` / polars branches are additive.
-    """
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    if isinstance(frame, pl.DataFrame):
-        frame = frame.to_pandas()
-    if isinstance(frame, pd.Index):
-        # A set's identity lives entirely in its (Multi)Index.  Make it
-        # the row index of a one-column marker frame; the stage-3 reader
-        # drops ``_SET_MARKER_COL`` and keeps the reconstructed index.
-        df = pd.DataFrame({_SET_MARKER_COL: range(len(frame))}, index=frame)
-    elif isinstance(frame, pd.Series):
-        df = frame.to_frame()
-    else:
-        df = frame
-    path = output_dir / f"{attr}__{solve_name}.parquet"
-    write_lean_parquet(df, path)
-    _logger.debug(
-        "Wrote realized slice %s for solve '%s' -> %s (shape %s)",
-        attr, solve_name, path, df.shape,
-    )
-    return path
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +181,7 @@ def _apply_realized_filter(
 
     Dispatches the three preserved attr-specific hacks first, then the
     general realized intersection for every other solve-keyed attr.
-    The frame's ``solve`` index level is left intact (stage 3 drops it).
+    The frame's ``solve`` index level is left intact (``drop_levels`` drops it).
     """
     # Hack 3 — emptiness gate: a dispatch-only step's densified-zero
     # annual frame is cleared so it can't compete with the parent invest
@@ -310,7 +221,7 @@ def _apply_realized_filter(
     # process_startup_cost, …): keep rows whose ``period`` is in the roll's
     # realized DISPATCH ∪ INVEST set.  A dispatch-only roll has NO
     # realized-invest period, so filtering on invest-only would drop its
-    # single realized-dispatch row and the stage-3 union would then have no
+    # single realized-dispatch row and the whole would then have no
     # row for that (solve, period).  ``drop_levels`` dedups by period (no
     # realized intersect), so every realized-dispatch period is kept here.
     if realized_dispatch_periods is None:
@@ -330,9 +241,9 @@ def write_all_params_realized_slice(
     solution: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     realized_invest_periods: "set[str] | None" = None,
-) -> list[Path]:
+) -> None:
     """Persist this roll's realized slice of every per-roll-VARYING param.
 
     Calls :func:`...read_parameters.read_parameters` once, selects
@@ -340,10 +251,10 @@ def write_all_params_realized_slice(
     ``_has_solve_level`` test — minus the 6 output-dead params — applies
     the realized filter + the three preserved hacks (incl. the
     live-solution ``entity_all_capacity``, already built inside
-    ``read_parameters``), and writes each realized slice to parquet.
+    ``read_parameters``), and adds each realized slice to *block*.
 
     Static (solve-invariant) attrs carry no ``solve`` index level and
-    are skipped here — stage 3 takes them once.
+    are skipped here.
 
     Parameters
     ----------
@@ -352,15 +263,11 @@ def write_all_params_realized_slice(
         When ``None``, falls back to the realized-dispatch periods —
         the same fallback the per-solve realized-invest writer uses
         when no explicit invest set exists.
-
-    Returns the list of parquet paths written.
     """
     from flextool.process_outputs.read_parameters import (
         _has_solve_level,
         read_parameters,
     )
-
-    output_dir = Path(output_dir)
 
     par = read_parameters(flex_data, solution, solve_name=solve_name)
 
@@ -369,10 +276,9 @@ def write_all_params_realized_slice(
     if realized_invest_periods is None:
         realized_invest_periods = set(realized_dispatch_periods)
 
-    written: list[Path] = []
     for attr, obj in vars(par).items():
         if not _has_solve_level(obj):
-            # Static / invariant — taken once at union time (stage 3).
+            # Static / invariant — the last solve's is used.
             continue
         sliced = _apply_realized_filter(
             attr, obj, flex_data,
@@ -380,28 +286,17 @@ def write_all_params_realized_slice(
             realized_invest_periods=set(realized_invest_periods),
             realized_dispatch_periods=realized_dispatch_periods,
         )
-        path = write_realized_slice_parquet(
-            sliced, attr=attr, solve_name=solve_name, output_dir=output_dir,
-        )
-        written.append(path)
-
-    _logger.debug(
-        "Persisted %d realized param slices for solve '%s' to %s",
-        len(written), solve_name, output_dir,
-    )
-    return written
+        block.slice(attr, sliced)
 
 
 # ---------------------------------------------------------------------------
-# Per-roll SET realized-slice persistence (stage 2b)
+# Per-roll SET realized-slice persistence
 # ---------------------------------------------------------------------------
 #
-# Sets are persisted with the SAME per-roll realized-slice → parquet →
-# union pattern as variables/params, so the stage-3 reader can union
-# ``v`` / ``par`` / ``s`` uniformly.  Only the per-roll-VARYING sets
+# Only the per-roll-VARYING sets
 # (those carrying a ``solve`` index level) are persisted here; the
 # solve-invariant topology sets (``node``, ``process``, ``upDown``, …)
-# carry no ``solve`` level and are taken once at stage 3.
+# carry no ``solve`` level.
 #
 # The realized filter REPLICATES ``drop_levels.drop_levels`` (the locus
 # where sets are realized-intersected + deduped + solve-dropped today),
@@ -499,7 +394,7 @@ def _apply_set_realized_filter(
 
     Replicates ``drop_levels``' per-set realized intersection (see the
     module-level note above).  The ``solve`` level is left intact —
-    stage 3 drops it at union time, exactly as it does for params.
+    ``drop_levels`` drops it, as for the params.
     """
     # The solve's forecast-branch periods are the very rows ``drop_levels``
     # removes from the outputs, and its fan labels are where the fan's
@@ -539,9 +434,9 @@ def write_all_sets_realized_slice(
     solution: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     realized_invest_periods: "set[str] | None" = None,
-) -> list[Path]:
+) -> None:
     """Persist this roll's realized slice of every per-roll-VARYING set.
 
     Calls :func:`...read_sets.read_sets` once per roll, selects the
@@ -551,10 +446,10 @@ def write_all_sets_realized_slice(
     ``solve`` column), applies the per-set realized filter (replicating
     ``drop_levels``; ``dtt`` / ``dtttdt`` by the resolved current-step
     rule), and writes each realized slice to
-    ``output_raw/<setname>__<solve>.parquet`` via the shared helper.
+    *block*.
 
     Solve-invariant topology sets carry no ``solve`` level and are
-    skipped here — stage 3 takes them once.
+    skipped here.
 
     Parameters
     ----------
@@ -562,16 +457,12 @@ def write_all_sets_realized_slice(
         The roll's realized-invest periods (``ed_*`` invest sets).  When
         ``None``, falls back to the realized-dispatch periods — the same
         fallback the per-roll param writer uses.
-
-    Returns the list of parquet paths written.
     """
     from flextool.process_outputs.read_sets import (
         _multi_index_has_solve,
         _series_or_df_has_solve,
         read_sets,
     )
-
-    output_dir = Path(output_dir)
 
     s = read_sets(flex_data, solution, solve_name=solve_name)
 
@@ -580,13 +471,12 @@ def write_all_sets_realized_slice(
     if realized_invest_periods is None:
         realized_invest_periods = set(realized_dispatch_periods)
 
-    written: list[Path] = []
     for attr, obj in vars(s).items():
         if attr in ("forecast_period", "fan_label_period") and len(obj) == 0:
             continue
         if isinstance(obj, pd.MultiIndex):
             if not _multi_index_has_solve(obj):
-                # Invariant topology — taken once at union time (stage 3).
+                # Invariant topology — the last solve's is used.
                 continue
             sliced = _apply_set_realized_filter(
                 attr, obj,
@@ -608,22 +498,40 @@ def write_all_sets_realized_slice(
                 realized_invest_periods=set(realized_invest_periods),
             )
         else:
-            # No ``solve`` level — invariant; taken once at stage 3.
+            # No ``solve`` level — invariant; the last solve's is used.
             continue
-        path = write_realized_slice_parquet(
-            sliced, attr=attr, solve_name=solve_name, output_dir=output_dir,
-        )
-        written.append(path)
+        block.slice(attr, sliced)
 
-    _logger.debug(
-        "Persisted %d realized set slices for solve '%s' to %s",
-        len(written), solve_name, output_dir,
-    )
-    return written
+
+# ---------------------------------------------------------------------------
+# The parameters / sets of all solves
+# ---------------------------------------------------------------------------
+
+
+def over_all_solves(last: SimpleNamespace, rolls: "StoredRolls") -> SimpleNamespace:
+    """The parameters or sets of a run of several solves: *last*, those of its last solve, with every solve-keyed one
+    replaced by its slices of all solves in *rolls*, one solve after the other.
+
+    The slices are realized already, and each solve has its own ``solve`` label: there is nothing to fill or to
+    deduplicate here (``drop_levels`` cuts, deduplicates and drops the label).  One without a ``solve`` level is the
+    same in every solve and stays; one without a row in any solve stays too (it has the right shape)."""
+    from flextool.process_outputs.read_parameters import _has_solve_level
+    from flextool.process_outputs.read_sets import _multi_index_has_solve
+
+    out = SimpleNamespace(**vars(last))
+    for attr, value in vars(last).items():
+        if _multi_index_has_solve(value) if isinstance(value, pd.Index) else _has_solve_level(value):
+            table = rolls.table(attr)
+            if table is None or len(table) == 0:
+                continue
+            if isinstance(value, pd.Series):
+                table.name = value.name
+            setattr(out, attr, table)
+    return out
 
 
 __all__ = [
+    "over_all_solves",
     "write_all_params_realized_slice",
     "write_all_sets_realized_slice",
-    "write_realized_slice_parquet",
 ]

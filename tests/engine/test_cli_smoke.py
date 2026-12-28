@@ -131,6 +131,23 @@ def test_cli_csv_dump_keeps_output_raw(
         f"output_raw/ should survive --csv-dump but is missing/empty: "
         f"{output_raw}"
     )
+    assert list(output_raw.glob("v_flow__*.parquet")), "the results of the solve are a file per table"
+
+
+@pytest.mark.parametrize("csv_dump, blocks, says", [(False, True, True), (True, True, False), (False, False, False)])
+def test_a_run_that_did_not_finish_says_how_to_look_at_its_results(tmp_path, caplog, csv_dump, blocks, says) -> None:
+    """Without ``--csv-dump`` the finished solves are in one file that only FlexTool reads: one line names it and the
+    option.  Nothing with the option (the files are there), or when no solve finished."""
+    from flextool.cli.cmd_run_flextool import _say_how_to_look_at_raw_results
+
+    (tmp_path / "output_raw").mkdir()
+    if blocks:
+        (tmp_path / "output_raw" / "rolls.arrows").write_bytes(b"x")
+    with caplog.at_level("INFO"):
+        _say_how_to_look_at_raw_results(tmp_path, csv_dump=csv_dump)
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) == int(says)
+    assert all("rolls.arrows" in line and "repeat the run with --csv-dump" in line for line in lines)
 
 
 # ---------------------------------------------------------------------------
