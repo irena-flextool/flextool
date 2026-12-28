@@ -455,7 +455,7 @@ def _config(**over):
         timesets_used_by_solves={"p": [("d1", "ts")]}, solve_period_years_represented={},
         invest_solve_branching_method={}, deterministic_branches={},
         dispatch_realization_method={}, plans_to_lower_solve_periods={}, realized_dispatch_parent={},
-        reduce_unit_detail_method={}, reduce_system_detail_method={},
+        reduce_unit_detail_method={}, reduce_system_detail_method={}, reduce_network_detail_method={},
     )
     for k, v in over.items():
         setattr(cfg, k, v)
@@ -463,7 +463,7 @@ def _config(**over):
                  "register_realization_solve",
                  "spawn_realized_dispatch_sibling", "realization_reader_values", "realization_window",
                  "reduce_detail_overridden", "_reduce_detail_for",
-                 "reduce_unit_detail_for", "reduce_system_detail_for"):
+                 "reduce_unit_detail_for", "reduce_system_detail_for", "reduce_network_detail_for"):
         setattr(cfg, name, getattr(SolveConfig, name).__get__(cfg))
     return cfg
 

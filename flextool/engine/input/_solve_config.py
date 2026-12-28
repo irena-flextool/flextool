@@ -62,6 +62,7 @@ from flextool.engine.input._market_config import (
 )
 from flextool.engine.input._solve_accessors import (
     INVEST_SOLVE_BRANCHING_METHODS as INVEST_SOLVE_BRANCHING_METHODS,
+    REDUCE_NETWORK_DETAIL_METHODS as REDUCE_NETWORK_DETAIL_METHODS,
     REDUCE_SYSTEM_DETAIL_METHODS as REDUCE_SYSTEM_DETAIL_METHODS,
     REDUCE_UNIT_DETAIL_METHODS as REDUCE_UNIT_DETAIL_METHODS,
     _SolveAccessors,
@@ -115,6 +116,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         dispatch_realization_method: dict | None = None,
         reduce_unit_detail_method: dict | None = None,
         reduce_system_detail_method: dict | None = None,
+        reduce_network_detail_method: dict | None = None,
         rp_storage_window: dict | None = None,
     ) -> None:
         # Base fields (read directly from DB in load_from_db).
@@ -184,13 +186,17 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         # such a solve reads its ``realized: yes`` branch only.
         self.deterministic_branches: dict[str, list] = {}
 
-        # v79 per-solve detail reductions (solve-name -> value-list string); only authored solves appear.
-        # Resolved at access time via :meth:`reduce_unit_detail_for` / :meth:`reduce_system_detail_for`.
+        # Per-solve detail reductions (solve-name -> value-list string); only authored solves appear.  Resolved at
+        # access time via :meth:`reduce_unit_detail_for` / :meth:`reduce_system_detail_for` /
+        # :meth:`reduce_network_detail_for`.
         self.reduce_unit_detail_method: dict = (
             reduce_unit_detail_method if reduce_unit_detail_method is not None else {}
         )
         self.reduce_system_detail_method: dict = (
             reduce_system_detail_method if reduce_system_detail_method is not None else {}
+        )
+        self.reduce_network_detail_method: dict = (
+            reduce_network_detail_method if reduce_network_detail_method is not None else {}
         )
         # solve-name → representative_period_storage_window (hours; the window of the representative-period
         # storage bounds), only the solves that author it; resolved by :meth:`rp_storage_window_for`.
@@ -421,13 +427,16 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             mode=DictMode.DICT,
         )
 
-        # v79 per-solve detail reductions.  Only solves that author them appear; absent solves resolve to
-        # "none" via ``reduce_unit_detail_for`` / ``reduce_system_detail_for``.
+        # Per-solve detail reductions.  Only solves that author them appear; absent solves resolve to
+        # "none" via ``reduce_unit_detail_for`` / ``reduce_system_detail_for`` / ``reduce_network_detail_for``.
         reduce_unit_detail_method: dict = params_to_dict(
             db=db, cl="solve", par="reduce_unit_detail_method", mode=DictMode.DICT,
         )
         reduce_system_detail_method: dict = params_to_dict(
             db=db, cl="solve", par="reduce_system_detail_method", mode=DictMode.DICT,
+        )
+        reduce_network_detail_method: dict = params_to_dict(
+            db=db, cl="solve", par="reduce_network_detail_method", mode=DictMode.DICT,
         )
         rp_storage_window: dict = params_to_dict(
             db=db, cl="solve", par="representative_period_storage_window", mode=DictMode.DICT,
@@ -518,6 +527,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             dispatch_realization_method=dispatch_realization_method,
             reduce_unit_detail_method=reduce_unit_detail_method,
             reduce_system_detail_method=reduce_system_detail_method,
+            reduce_network_detail_method=reduce_network_detail_method,
             rp_storage_window=rp_storage_window,
         )
 

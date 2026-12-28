@@ -103,7 +103,8 @@ split_params:
                "decomposition", "benders_tolerance",
                "benders_max_iter", "benders_in_out_weight",
                "invest_solve_branching_method", "dispatch_realization_method",
-               "reduce_unit_detail_method", "reduce_system_detail_method"]
+               "reduce_unit_detail_method", "reduce_system_detail_method",
+               "reduce_network_detail_method"]
     solve_period:
       params: ["period_timeset", "years_represented", "realized_periods",
                "invest_periods", "realized_invest_periods", "plans_to_lower_solve_periods"]

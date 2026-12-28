@@ -139,7 +139,8 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
   - Detail reduction parameters (extension *complex solves*; see [Leaving out detail in a solve](#leaving-out-detail-in-a-solve)):
 
     - *reduce_unit_detail_method*: choice. Detail of units and connections this solve leaves out: integer units online, ramps, min limits or the online variables. Default `none`.
-    - *reduce_system_detail_method*: choice. System detail this solve leaves out: reserves, inertia limits, non-synchronous limits or the angles of DC power flow. Default `none`.
+    - *reduce_system_detail_method*: choice. System detail this solve leaves out: reserves, inertia limits or non-synchronous limits. Default `none`.
+    - *reduce_network_detail_method*: (extension *transfer physics*) choice. Network detail this solve leaves out: the angles of DC power flow. Default `none`.
 
   - For commercial solvers:
 
@@ -160,14 +161,15 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
 ### Leaving out detail in a solve
 
-Two `solve` parameters make one solve faster by leaving out detail: `reduce_unit_detail_method` for units and
+Three `solve` parameters make one solve faster by leaving out detail: `reduce_unit_detail_method` for units and
 connections, `reduce_system_detail_method` for the system (both need the database extension *complex solves*,
-`complex_solves`; its *reserves*, *non_synchronous* and *dc_power_flow* values leave out nothing in a database without
-the extension of that part). The typical use is an investment solve that leaves out
+`complex_solves`; the *reserves* and *non_synchronous* values leave out nothing in a database without the extension
+*reserves*) and `reduce_network_detail_method` for the network (database extension *transfer physics*,
+`transfer_physics`). The typical use is an investment solve that leaves out
 unit commitment and reserves, followed by a dispatch solve with all the detail (see
 [LP investment and a detailed dispatch check](../how_to/solve_sequences.md#how-to-make-an-lp-investment-and-a-detailed-dispatch-check)).
 
-**Only reduces.** Both default to `none`, which keeps everything: the solve is then the same as without the
+**Only reduces.** All three default to `none`, which keeps everything: the solve is then the same as without the
 parameters. A level only leaves out or relaxes detail that the data gives. It never adds any, and an entity without
 the feature is untouched. A level that finds nothing to leave out says so in the run log.
 
@@ -260,16 +262,14 @@ The parts in detail:
 
 **`reduce_system_detail_method`.** Each value leaves out the parts in its name:
 
-| value | reserves | inertia | non-synchronous | DC power flow |
-|---|---|---|---|---|
-| `none` (default) | | | | |
-| `reserves` | left out | | | |
-| `inertia` | | left out | | |
-| `non_synchronous` | | | left out | |
-| `inertia_non_synchronous` | | left out | left out | |
-| `reserves_inertia_non_synchronous` | left out | left out | left out | |
-| `dc_power_flow` | | | | lossless transport |
-| `reserves_inertia_non_synchronous_dc_power_flow` | left out | left out | left out | lossless transport |
+| value | reserves | inertia | non-synchronous |
+|---|---|---|---|
+| `none` (default) | | | |
+| `reserves` | left out | | |
+| `inertia` | | left out | |
+| `non_synchronous` | | | left out |
+| `inertia_non_synchronous` | | left out | left out |
+| `reserves_inertia_non_synchronous` | left out | left out | left out |
 
 What each value removes:
 
@@ -279,8 +279,6 @@ What each value removes:
 - `non_synchronous` removes: the non-synchronous share limits and their shortfall penalty.
 - `inertia_non_synchronous` removes: what `inertia` and `non_synchronous` remove.
 - `reserves_inertia_non_synchronous` removes: what `reserves`, `inertia` and `non_synchronous` remove.
-- `dc_power_flow` removes: the voltage angles of `dc_power_flow_with_angles` groups; their lines become lossless transport limited by capacity.
-- `reserves_inertia_non_synchronous_dc_power_flow` removes: all of the above.
 
 The parts in detail:
 
@@ -291,7 +289,11 @@ The parts in detail:
 
 - **Inertia.** The inertia limits of groups with `has_inertia` and their shortfall penalty.
 - **Non-synchronous.** The non-synchronous share limits of groups with `has_non_synchronous` and their shortfall penalty.
-- **DC power flow.** The angles of `dc_power_flow_with_angles` groups: the lines become lossless transport connections limited by their capacity.
+
+**`reduce_network_detail_method`.** Each value leaves out:
+
+- `none` removes nothing.
+- `dc_power_flow` removes: the voltage angles of `dc_power_flow_n_0` groups. The lines become lossless transport connections limited by their capacity.
 
     Loop flows disappear, so a meshed network can carry more than its physics allows, and an investment solve
     invests less in lines. Links with `is_DC` = *yes* keep their own method.
@@ -324,7 +326,7 @@ without online variables starts its commitment and ramps cold, with an info line
 **Run log and run status.** A solve with a level other than `none` writes one info line to the run log at its
 first roll: what each level left out, for how many units, connections and groups, and the interactions above.
 The line names the entities when there are five or fewer, otherwise it gives their count. The entry of each roll
-in `_run_status.json` records `reduced`: the two levels, and on the solve's first roll that line too.
+in `_run_status.json` records `reduced`: the three levels, and on the solve's first roll that line too.
 
 **Which cells.** The result cells of a feature that a solve left out are empty, not 0, in the time steps that solve
 realized: units online and start-ups, reserves, reserve prices and reserve shortfall, the inertia of groups,

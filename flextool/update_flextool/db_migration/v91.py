@@ -1,0 +1,164 @@
+"""Data version 91 (FlexTool 4.9.0): the DC power flow of a group is called N-0, and leaving it out of a solve is a
+parameter of the extension *transfer physics*.
+
+``group.transfer_method`` *dc_power_flow_with_angles* is *dc_power_flow_n_0* (:data:`V91_TRANSFER_CHOICES`), the same
+model.
+
+The ``dc_power_flow`` part of ``solve.reduce_system_detail_method`` (extension *complex solves*) is the new
+``solve.reduce_network_detail_method`` (extension *transfer physics*), see :func:`_v91_network_detail`.  Every scenario
+leaves out what it left out before.  A database without *transfer physics* has no DC power flow to leave out: there the part
+is dropped, and a printed line names the solve.
+
+One step, :func:`_migrate_v91_schema_batch`, run by ``db_migration``; a further change of the same release is a row in a
+table or a part of its own."""
+from __future__ import annotations
+
+from spinedb_api import to_database
+
+from flextool.update_flextool.db_migration.common import (
+    _append_list_members,
+    _commit_step,
+    _ensure_parameter_group,
+    _pdef_or_none,
+    _rename_choices,
+    _upsert_definition,
+    extension_installed,
+)
+from flextool.update_flextool.db_migration.v88_separate_dispatch import CONNECTION_STARTUP_TEXT
+from flextool.update_flextool.db_migration.v89 import V89_TEXTS
+from flextool.update_flextool.extensions import read_installed, resolve_description
+
+_TRANSFER_METHOD = ("group", "transfer_method")
+V91_TRANSFER_LIST = "transfer_methods_group"
+#: ``{old: new}``: the choice of ``group.transfer_method`` that version 91 renames.
+V91_TRANSFER_CHOICES: dict[str, str] = {"dc_power_flow_with_angles": "dc_power_flow_n_0"}
+
+_SYSTEM = ("solve", "reduce_system_detail_method")
+_SYSTEM_LIST = "reduce_system_detail_methods"
+#: ``{old: new}``: the choices of ``solve.reduce_system_detail_method`` that left DC power flow out, and what is left of
+#: them; the DC part is ``reduce_network_detail_method`` *dc_power_flow*.
+V91_SYSTEM_CHOICES: dict[str, str] = {
+    "dc_power_flow": "none",
+    "reserves_inertia_non_synchronous_dc_power_flow": "reserves_inertia_non_synchronous",
+}
+_NETWORK = ("solve", "reduce_network_detail_method")
+_NETWORK_LIST = "reduce_network_detail_methods"
+V91_NETWORK_METHODS: tuple[str, ...] = ("none", "dc_power_flow")
+_NETWORK_TEXT = (
+    "[choice] Network detail that this solve leaves out, to make it faster.\n"
+    "- `none` (default): the solve keeps **all detail**.\n"
+    "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles.")
+
+_SYSTEM_HEAD = (
+    "[choice] System detail that this solve leaves out, to make it faster.\n"
+    "- `none` (default): the solve keeps **all detail**.\n"
+    "- `reserves`: the solve has **no reserve** requirements.\n"
+    "- `inertia`: the solve has **no inertia** limits.\n"
+    "- `non_synchronous`: the solve has **no non-synchronous** share limits.\n")
+_SYSTEM_TAIL = "- The other members leave out **each named part**, and the capacity margin is always kept."
+
+
+def _renamed(text):
+    """*text* (possibly with extension variants) with the new name of :data:`V91_TRANSFER_CHOICES`."""
+    if isinstance(text, dict):
+        return {"base": _renamed(text["base"]), "variants": {k: _renamed(v) for k, v in text["variants"].items()}}
+    for old, new in V91_TRANSFER_CHOICES.items():
+        text = text.replace(old, new)
+    return text
+
+
+#: ``{(class, name): (old shipped text, new text)}``, each possibly with extension variants (a description the user
+#: edited is kept).
+V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
+    **{key: (old, _renamed(old)) for key, old in (
+        (_TRANSFER_METHOD, V89_TEXTS[_TRANSFER_METHOD][1]),
+        (("connection", "reactance"), V89_TEXTS[("connection", "reactance")][1]),
+        (("connection", "startup_method"), CONNECTION_STARTUP_TEXT))},
+    _SYSTEM: (
+        _SYSTEM_HEAD + "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity.\n"
+        + _SYSTEM_TAIL,
+        _SYSTEM_HEAD + _SYSTEM_TAIL),
+}
+
+
+def _v91_network_definition(db) -> None:
+    """``solve.reduce_network_detail_method`` with its value list.  Idempotent."""
+    if not db.get_item("parameter_value_list", name=_NETWORK_LIST):
+        db.add_parameter_value_list(name=_NETWORK_LIST)
+    _append_list_members(db, _NETWORK_LIST, V91_NETWORK_METHODS)
+    _ensure_parameter_group(db, "solve_advanced", "b56f6f", 87)
+    default, kind = to_database("none")
+    _upsert_definition(db, 91, *_NETWORK, default_value=default, default_type=kind,
+                       parameter_value_list_name=_NETWORK_LIST, parameter_group_name="solve_advanced",
+                       description=_NETWORK_TEXT, parameter_type_list=("str",))
+
+
+def _v91_network_detail(db, has_network: bool) -> None:
+    """The DC part of ``reduce_system_detail_method`` (:data:`V91_SYSTEM_CHOICES`) into
+    ``reduce_network_detail_method`` (*has_network*: the database has it), and the choices with it out of the list.
+
+    A solve with the DC part in some alternative gets a network value in each alternative where it has a system value:
+    *dc_power_flow* for a choice with the part, a null for a null, *none* for every other choice, because a higher
+    alternative without the part switched it off.  A default with the part (not FlexTool's) is split the same way, and
+    then every solve with a system value gets the network values.  Idempotent: without a choice with the part nothing
+    is done."""
+    pdef = _pdef_or_none(db, *_SYSTEM)
+    if pdef is None:
+        return
+    split_default = pdef["parsed_value"] in V91_SYSTEM_CHOICES
+    by_solve: dict[str, list] = {}
+    for pv in db.find_parameter_values(entity_class_name=_SYSTEM[0], parameter_definition_name=_SYSTEM[1]):
+        by_solve.setdefault(pv["entity_byname"][0], []).append(pv)
+    network, moved = [], []
+    for solve, values in sorted(by_solve.items()):
+        parts = [pv for pv in values if pv["parsed_value"] in V91_SYSTEM_CHOICES]
+        moved += [f"  solve {solve} [{pv['alternative_name']}]: {pv['parsed_value']}"
+                  for pv in sorted(parts, key=lambda pv: pv["alternative_name"])]
+        if not parts and not split_default:
+            continue
+        for pv in values:
+            if pv["parsed_value"] is None:
+                value, kind = pv["value"], pv["type"]
+            else:
+                value, kind = to_database("dc_power_flow" if pv["parsed_value"] in V91_SYSTEM_CHOICES else "none")
+            network.append((solve, pv["alternative_name"], value, kind))
+    if split_default:
+        moved.append(f"  the default: {pdef['parsed_value']}")
+    _rename_choices(db, 91, *_SYSTEM, _SYSTEM_LIST, V91_SYSTEM_CHOICES)
+    if moved:
+        print("v91: the dc_power_flow part of reduce_system_detail_method "
+              + ("is now reduce_network_detail_method dc_power_flow of the same solve and alternative:" if has_network
+                 else "is gone (this database has no transfer physics, so it left nothing out):"))
+        print("\n".join(moved))
+    if not has_network:
+        return
+    if split_default:
+        default, kind = to_database("dc_power_flow")
+        db.update_parameter_definition(id=_pdef_or_none(db, *_NETWORK)["id"], default_value=default, default_type=kind)
+    for solve, alternative, value, kind in network:
+        db.add_or_update_parameter_value(entity_class_name=_NETWORK[0], entity_byname=(solve,),
+                                         parameter_definition_name=_NETWORK[1], alternative_name=alternative,
+                                         value=value, type=kind)
+
+
+def _v91_texts(db) -> None:
+    """The descriptions :data:`V91_TEXTS` where the database has the old text in any of its extension variants, written in
+    the variant of the extensions that it has."""
+    installed = read_installed(db)
+    for key, (old, new) in V91_TEXTS.items():
+        pdef = _pdef_or_none(db, *key)
+        known = [old["base"], *old["variants"].values()] if isinstance(old, dict) else [old]
+        if pdef is not None and pdef["description"] in known:
+            db.update_parameter_definition(id=pdef["id"], description=resolve_description(new, installed))
+
+
+def _migrate_v91_schema_batch(db) -> None:
+    """All schema changes of database version 90 -> 91, committed at the end.  Idempotent."""
+    has_network = extension_installed(db, "transfer_physics", requires=(_TRANSFER_METHOD,))
+    if has_network:
+        _rename_choices(db, 91, *_TRANSFER_METHOD, V91_TRANSFER_LIST, V91_TRANSFER_CHOICES)
+        _v91_network_definition(db)
+    _v91_network_detail(db, has_network)
+    _v91_texts(db)
+    _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
+                     "solve.reduce_network_detail_method")

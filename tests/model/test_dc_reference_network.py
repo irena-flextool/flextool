@@ -58,7 +58,7 @@ def _network(groups: dict[str, tuple[str, ...]]) -> tuple[list, list]:
                    ["connection", line, "reactance", b64(0.1, "float")]]
     for g, members in groups.items():
         entities += [["group", g, None]] + [["group__node", [g, n], None] for n in members]
-        values += [["group", g, "transfer_method", b64("dc_power_flow_with_angles", "str")]]
+        values += [["group", g, "transfer_method", b64("dc_power_flow_n_0", "str")]]
     return entities, values
 
 

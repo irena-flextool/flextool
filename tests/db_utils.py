@@ -268,13 +268,14 @@ def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
     of an edited text), then the v87 layout (``v87_layout.V87_DESCRIPTION_LAYOUT``: the laid-out text in place of
     exactly its old one), then the v88 texts (``v88_separate_dispatch.TEXTS``, the members it removes left out: in
     place of exactly the old text, in a database with every extension), then the v90 texts of its new name
-    (``v90_names.V90_NAME_TEXTS``)."""
+    (``v90_names.V90_NAME_TEXTS``), then the v91 texts (``v91.V91_TEXTS``)."""
     from flextool.update_flextool.db_migration import v86, v87
     from flextool.update_flextool.db_migration.v88_separate_dispatch import TEXTS
     from flextool.update_flextool.extensions import resolve_description
     from flextool.update_flextool.db_migration.common import edited_text
     from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
     from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
+    from flextool.update_flextool.db_migration.v91 import V91_TEXTS
 
     text, then = as_v85_writes(key, text), name_now(key, up_to=89)
     if text is None:
@@ -287,7 +288,9 @@ def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
     old, new = TEXTS.get(then, (None, None))
     text = resolve_description(new) if old is not None and text == resolve_description(old) else text
     old, new = V90_NAME_TEXTS.get(name_now(key), (None, None))
-    return new if text == old else text
+    text = new if text == old else text
+    old, new = V91_TEXTS.get(name_now(key), (None, None))
+    return resolve_description(new) if old is not None and text == resolve_description(old) else text
 
 
 def without_built_in_storages(data: dict) -> dict:
@@ -325,7 +328,7 @@ def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
 
 def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its class and name now) with the changes of v87 and later undone: the texts
-    data versions 90 and 89 rewrote (``V90_TEXTS``, ``V90_NAME_TEXTS``, ``V89_TEXTS``), then the v87 layout
+    data versions 91, 90 and 89 rewrote (``V91_TEXTS``, ``V90_TEXTS``, ``V90_NAME_TEXTS``, ``V89_TEXTS``), then the v87 layout
     (``v87_layout.V87_DESCRIPTION_LAYOUT``, which also names the window user constraints and the max-holding
     baseline), then the commodity price text edits: the description a database at 86 holds, where the shipped schema
     has the one of data version 87."""
@@ -334,11 +337,13 @@ def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
     from flextool.update_flextool.db_migration.v89 import V89_TEXTS
     from flextool.update_flextool.db_migration.v90 import V90_TEXTS
     from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
+    from flextool.update_flextool.db_migration.v91 import V91_TEXTS
+    from flextool.update_flextool.extensions import resolve_description
 
     if text is None:
         return None
-    for texts in (V90_TEXTS, V90_NAME_TEXTS, V89_TEXTS):
-        before, after = texts.get(key, (None, None))
+    for texts in (V91_TEXTS, V90_TEXTS, V90_NAME_TEXTS, V89_TEXTS):
+        before, after = (resolve_description(t) for t in texts.get(key, (None, None)))
         if text == after:
             text = before
     key = name_before_v90(key)

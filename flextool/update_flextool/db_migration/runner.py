@@ -27,6 +27,7 @@ from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
 from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
 from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
 from flextool.update_flextool.db_migration.v90 import _migrate_v90_schema_batch
+from flextool.update_flextool.db_migration.v91 import _migrate_v91_schema_batch
 from flextool.update_flextool.db_migration.v01_v25 import (
     _migrate_v12,
     _migrate_v13,
@@ -562,6 +563,8 @@ def _apply_step(db, next_version: int) -> None:
         _migrate_v89_schema_batch(db)
     elif next_version == 90:
         _migrate_v90_schema_batch(db)
+    elif next_version == 91:
+        _migrate_v91_schema_batch(db)
     else:
         raise FlexToolMigrationError(f"There is no migration step to data version {next_version}.")
 

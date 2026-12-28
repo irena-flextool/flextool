@@ -583,7 +583,9 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('reduce_unit_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
     # Detail of units and connections this solve leaves out (none, integers, ..., online_ramps).
     ('reduce_system_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
-    # System detail this solve leaves out (reserves, inertia, non_synchronous, dc_power_flow, combinations).
+    # System detail this solve leaves out (reserves, inertia, non_synchronous, combinations).
+    ('reduce_network_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
+    # Network detail this solve leaves out (none, dc_power_flow).
     ('storage_binding_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how the storage state will be maintained over discontinuous timelines. Seven cycle-scope methods (the state-continuity family): 'bind...
     ('storage_nested_method', 'node'): QuantityType.DIMENSIONLESS,

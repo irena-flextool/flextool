@@ -34,10 +34,10 @@ from spinedb_api import Array, Map, from_database, to_database
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v88_separate_dispatch import (
-    CONNECTION_STARTUP_TEXT,
     DISPATCH_TEXT,
     UNIT_STARTUP_TEXT,
 )
+from flextool.update_flextool.db_migration.v91 import V91_TEXTS
 from flextool.update_flextool.extensions import resolve_description
 
 
@@ -196,7 +196,7 @@ def test_the_startup_methods_are_plain_and_the_members_gone(migrated) -> None:
         from flextool.update_flextool.extensions import read_installed
         installed = read_installed(db)
         for cls, name, text in (("unit", "startup_method", UNIT_STARTUP_TEXT),
-                                ("connection", "startup_method", CONNECTION_STARTUP_TEXT),
+                                ("connection", "startup_method", V91_TEXTS[("connection", "startup_method")][1]),
                                 ("solve", "dispatch_realization_method", DISPATCH_TEXT)):
             pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
             assert pdef["description"] == resolve_description(text, installed)

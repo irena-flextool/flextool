@@ -85,7 +85,7 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
                  [out, ["g1", "elec"], "is_non_synchronous", b64("yes")]]
     if dc:
         vals += [["node", "elec2", "node_type", b64("balance")], ["node", "elec2", "inflow", b64(-10.0)],
-                 ["group", "ac", "transfer_method", b64("dc_power_flow_with_angles")],
+                 ["group", "ac", "transfer_method", b64("dc_power_flow_n_0")],
                  ["connection", "c", "existing", b64(100.0)], ["connection", "c", "reactance", b64(0.1)],
                  ["node", "elec3", "node_type", b64("balance")], ["node", "elec3", "inflow", b64(-5.0)],
                  ["connection", "c2", "existing", b64(100.0)], ["connection", "c2", "startup_method", b64("integer")]]
@@ -93,9 +93,10 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
         vals += [["solve", solve, "period_timeset", _period_map(ts, periods[solve])],
                  ["solve", solve, "realized_periods", b64({"value_type": "str", "data": [periods[solve]]}, "array")],
                  ["solve", solve, "solve_mode", b64("single_solve")], ["solve", solve, "solver_mip_gap", b64(0.0)]]
-    for solve, (unit, system) in levels.items():
+    for solve, (unit, system, *network) in levels.items():
         vals += [["solve", solve, "reduce_unit_detail_method", b64(unit)],
                  ["solve", solve, "reduce_system_detail_method", b64(system)]]
+        vals += [["solve", solve, "reduce_network_detail_method", b64(value)] for value in network]
     return vals
 
 
@@ -333,10 +334,12 @@ def test_declared_realization_solve_warns_when_its_own_level_is_overridden() -> 
     sc.realized_dispatch_parent = {"real": "stoch", "same": "stoch", "unset": "stoch"}
     sc.reduce_unit_detail_method = {"stoch": "online", "real": "none", "same": "Online"}
     sc.reduce_system_detail_method = {"real": "reserves"}
+    sc.reduce_network_detail_method = {"stoch": "dc_power_flow", "real": "none", "same": "dc_power_flow"}
     lines = sc.reduce_detail_overridden("real")
-    assert len(lines) == 2
+    assert len(lines) == 3
     assert "reduce_unit_detail_method = 'none'" in lines[0] and "'online'" in lines[0] and "'stoch'" in lines[0]
     assert "reduce_system_detail_method = 'reserves'" in lines[1] and "'none'" in lines[1]
+    assert "reduce_network_detail_method = 'none'" in lines[2] and "'dc_power_flow'" in lines[2]
     assert sc.reduce_detail_overridden("same") == []
     assert sc.reduce_detail_overridden("unset") == []
     assert sc.reduce_detail_overridden("stoch") == []
@@ -487,7 +490,7 @@ def test_left_out_connection_online_and_dc_angles(tmp_path_factory) -> None:
     """``dc`` fixture, sA full (p2020), sB online + dc_power_flow (p2025): sA keeps 1 unit of c2 online, 0 start-ups
     (first step linked to the last, 1 unit online throughout), the voltage angle 0 at elec (the reference) and
     −10 MW · 0.1 p.u. / 100 MVA = −0.01 rad at elec2, the angle difference 0.01 rad on c; sB's cells are empty."""
-    steps, wf, scen = _run(tmp_path_factory, "rdc_dc", {"sB": ("online", "dc_power_flow")}, periods=PERIODS2, dc=True)
+    steps, wf, scen = _run(tmp_path_factory, "rdc_dc", {"sB": ("online", "none", "dc_power_flow")}, periods=PERIODS2, dc=True)
     out = _write_outputs(steps, wf, scen)
     _assert_cells(out, "connection_online__dt.csv", "c2", "sA", "sB", 1.0)
     _assert_cells(out, "connection_online__d_average.csv", "c2", "sA", "sB", 1.0, per_period=True)

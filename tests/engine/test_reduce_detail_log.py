@@ -64,7 +64,8 @@ def test_info_line_once_per_solve_and_run_status_on_every_roll(tmp_path_factory,
     solves = rec._status["solves"]
     assert len(solves) == 3, solves
     for k, entry in enumerate(solves):
-        assert entry["reduced"] == {"unit": "online", "system": "reserves", "summary": None if k else ROLL_LINE}, entry
+        assert entry["reduced"] == {"unit": "online", "system": "reserves", "network": "none",
+                                    "summary": None if k else ROLL_LINE}, entry
     assert read_reduced_markers(StoredRolls(wf / "output_raw")) == {name: frozenset({"online", "reserves"}) for name in steps}
 
 
@@ -89,6 +90,6 @@ def test_summary_line_names_what_is_left_out_and_the_interactions(tmp_path_facto
         f"Solve s: {unit} reduce_system_detail_method = reserves_inertia_non_synchronous: reserves left out for 2 "
         "reserve groups (rsv__down__electricity, rsv__up__electricity); inertia limits left out for 1 group "
         "(electricity); non-synchronous limits left out for 1 group (electricity).")
-    assert summary_line(ReduceReport(unit="none", system="dc_power_flow"), fd, "s") == (
-        "Solve s: reduce_system_detail_method = dc_power_flow: nothing to reduce.")
+    assert summary_line(ReduceReport(unit="none", system="none", network="dc_power_flow"), fd, "s") == (
+        "Solve s: reduce_network_detail_method = dc_power_flow: nothing to reduce.")
 

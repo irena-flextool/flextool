@@ -1,4 +1,5 @@
-"""Solve-level detail reduction: ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method``.
+"""Solve-level detail reduction: ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method`` /
+``solve.reduce_network_detail_method``.
 
 :func:`apply_reduce_detail` takes the :class:`FlexData` that ``load_flextool`` built for a sub-solve and returns the
 reduced data the rest of the cascade sees (the build, warm-start reuse, Benders, the handoff and the per-roll
@@ -78,11 +79,14 @@ System detail (``reduce_system_detail_method``; the value is its parts joined in
   on the reserve variables and drops out.
 * ``inertia`` — the inertia groups, arcs, constants, limits and penalties (:data:`INERTIA_FIELDS`).
 * ``non_synchronous`` — the non-synchronous groups, arcs, limits and penalties (:data:`NON_SYNC_FIELDS`).
-* ``dc_power_flow`` — the angle model (:data:`DC_FIELDS`).  The lines of a ``dc_power_flow_with_angles`` group were
+
+Network detail (``reduce_network_detail_method``; the fields each value clears are in :data:`NETWORK_FIELDS`):
+
+* ``dc_power_flow`` — the angle model (:data:`DC_FIELDS`).  The lines of a ``dc_power_flow_n_0`` group were
   given ``no_losses_no_variable_cost`` by the input derivation, so they keep their two-way flow, capacity and
   node-balance terms: lossless transport limited by their capacity.
 
-The capacity margin is never reduced.  The report's ``notes`` name the interactions of the two levels (units whose
+The capacity margin is never reduced.  The report's ``notes`` name the interactions of the levels (units whose
 reserve now comes from built capacity, inertia groups counted from flows, downward reserve reaching down to zero
 flow).
 """
@@ -97,7 +101,9 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import frame_of
-from flextool.engine.input._solve_config import REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS
+from flextool.engine.input._solve_config import (
+    REDUCE_NETWORK_DETAIL_METHODS, REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS,
+)
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 if TYPE_CHECKING:
@@ -118,7 +124,7 @@ UNIT_PARTS: dict[str, frozenset[str]] = {
 }
 
 #: The system parts, in the fixed word order of the value names.
-SYSTEM_TOKENS: tuple[str, ...] = ("reserves", "inertia", "non_synchronous", "dc_power_flow")
+SYSTEM_TOKENS: tuple[str, ...] = ("reserves", "inertia", "non_synchronous")
 
 #: FlexData fields cleared (set to None) by each unit part.
 RAMP_FIELDS: tuple[str, ...] = (
@@ -196,8 +202,9 @@ DC_FIELDS: tuple[str, ...] = (
 )
 SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,
-    "dc_power_flow": DC_FIELDS,
 }
+#: FlexData fields cleared (set to None) by each ``reduce_network_detail_method`` value.
+NETWORK_FIELDS: dict[str, tuple[str, ...]] = {"none": (), "dc_power_flow": DC_FIELDS}
 
 
 @dataclasses.dataclass
@@ -213,7 +220,7 @@ class ReduceReport:
     ``min_load_efficiency`` (run at their full-load efficiency: every one under ``online*``, those more efficient
     at min load under ``*_min_limits``), ``piecewise_linear`` (multi-line curves run at their full-load
     efficiency), ``piecewise_capacity_form`` (under ``integers*``: curves rebuilt without online variables),
-    ``user_constraints`` (left out whole); system keys ``reserves`` (the reserve
+    ``user_constraints`` (left out whole); system and network keys ``reserves`` (the reserve
     groups with a requirement as ``reserve__upDown__group``, or every reserve group when none has one),
     ``inertia`` / ``non_synchronous`` (the groups), ``dc_power_flow`` (the connections now lossless transport).
     ``notes``: interaction facts for the run log, each present only when both
@@ -228,6 +235,7 @@ class ReduceReport:
 
     unit: str = "none"
     system: str = "none"
+    network: str = "none"
     removed: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     notes: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     warnings: list[str] = dataclasses.field(default_factory=list)
@@ -270,6 +278,15 @@ def system_parts(value: str) -> frozenset[str]:
     if rest:
         raise FlexToolConfigError(f"reduce_system_detail_method = '{value}': cannot read the part '{rest}'.")
     return frozenset(parts)
+
+
+def network_fields(value: str) -> tuple[str, ...]:
+    """The FlexData fields that a resolved ``reduce_network_detail_method`` value clears; an unknown value raises."""
+    fields = NETWORK_FIELDS.get(value)
+    if fields is None:
+        raise FlexToolConfigError(
+            f"reduce_network_detail_method = '{value}' is not one of {', '.join(REDUCE_NETWORK_DETAIL_METHODS)}.")
+    return fields
 
 
 # ---------------------------------------------------------------------------
@@ -734,10 +751,15 @@ def _reduce_system(d: "FlexData", parts: frozenset[str], report: ReduceReport) -
         removed["inertia"] = sorted(_names(d.groupInertia, "g"))
     if "non_synchronous" in parts and _names(d.groupNonSync, "g"):
         removed["non_synchronous"] = sorted(_names(d.groupNonSync, "g"))
-    if "dc_power_flow" in parts and _has_rows(d.node_dc_power_flow) and _names(d.connection_dc_power_flow):
-        removed["dc_power_flow"] = sorted(_names(d.connection_dc_power_flow))
     return {f: None for part in SYSTEM_TOKENS if part in parts for f in SYSTEM_FIELDS[part]
             if getattr(d, f) is not None}
+
+
+def _reduce_network(d: "FlexData", fields: tuple[str, ...], report: ReduceReport) -> dict:
+    """The changed fields of the network level that clears ``fields`` (field -> None); fills ``report.removed``."""
+    if "connection_dc_power_flow" in fields and _has_rows(d.node_dc_power_flow) and _names(d.connection_dc_power_flow):
+        report.removed["dc_power_flow"] = sorted(_names(d.connection_dc_power_flow))
+    return {f: None for f in fields if getattr(d, f) is not None}
 
 
 def _interaction_notes(d: "FlexData", uparts: frozenset[str], sparts: frozenset[str],
@@ -762,21 +784,24 @@ def _interaction_notes(d: "FlexData", uparts: frozenset[str], sparts: frozenset[
             report.notes["inertia_from_flows"] = hit
 
 
-def apply_reduce_detail(d: "FlexData", unit: str = "none", system: str = "none") -> tuple["FlexData", ReduceReport]:
+def apply_reduce_detail(d: "FlexData", unit: str = "none", system: str = "none", network: str = "none"
+                        ) -> tuple["FlexData", ReduceReport]:
     """The reduced data of one sub-solve and what was left out.
 
-    ``unit`` / ``system`` are the resolved values (``SolveConfig.reduce_unit_detail_for`` /
-    ``reduce_system_detail_for``).  Returns ``d`` itself when nothing is reduced; otherwise a shallow copy (frames
-    not changed are shared, extra attributes such as the axis vocabulary are kept) with the changed fields replaced.
-    An unknown value raises :class:`FlexToolConfigError`.
+    ``unit`` / ``system`` / ``network`` are the resolved values (``SolveConfig.reduce_unit_detail_for`` /
+    ``reduce_system_detail_for`` / ``reduce_network_detail_for``).  Returns ``d`` itself when nothing is reduced;
+    otherwise a shallow copy (frames not changed are shared, extra attributes such as the axis vocabulary are kept)
+    with the changed fields replaced.  An unknown value raises :class:`FlexToolConfigError`.
     """
-    report = ReduceReport(unit=unit, system=system)
+    report = ReduceReport(unit=unit, system=system, network=network)
     uparts = unit_parts(unit)
     sparts = system_parts(system)
-    if not uparts and not sparts:
+    nfields = network_fields(network)
+    if not uparts and not sparts and not nfields:
         return d, report
     new = _reduce_unit(d, uparts, report, sparts) if uparts else {}
     new.update(_reduce_system(d, sparts, report))
+    new.update(_reduce_network(d, nfields, report))
     _interaction_notes(d, uparts, sparts, report)
     if not new:
         return d, report
@@ -792,7 +817,7 @@ def apply_reduce_detail(d: "FlexData", unit: str = "none", system: str = "none")
 # the run-log line
 
 
-#: How :func:`summary_line` words each key of ``ReduceReport.removed`` (unit keys, then system keys) and of
+#: How :func:`summary_line` words each key of ``ReduceReport.removed`` (unit keys, then system and network keys) and of
 #: ``ReduceReport.notes``; a ``{}`` takes the entities.  Kept in this order in the line.
 _REMOVED_TEXT: dict[str, str] = {
     "online": "online variables and start-up costs left out for {}",
@@ -815,7 +840,8 @@ _REMOVED_TEXT: dict[str, str] = {
 }
 _UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs",
               "min_load", "min_share_of_min_load", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
-_SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous", "dc_power_flow")
+_SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous")
+_NETWORK_KEYS = ("dc_power_flow",)
 _NOTE_TEXT: dict[str, str] = {
     "reserves_from_capacity": "the reserves of {} now come from built capacity, not online capacity",
     "inertia_from_flows": "inertia of {} is now counted from flows, not from units online",
@@ -880,6 +906,8 @@ def summary_line(report: ReduceReport, d: "FlexData", solve: str) -> str:
         out.append(level("reduce_unit_detail_method", report.unit, _UNIT_KEYS))
     if report.system != "none":
         out.append(level("reduce_system_detail_method", report.system, _SYSTEM_KEYS))
+    if report.network != "none":
+        out.append(level("reduce_network_detail_method", report.network, _NETWORK_KEYS))
     notes = [_NOTE_TEXT[k].format(_note_entities(k, v, units)) for k, v in report.notes.items() if v]
     if notes:
         text = "; ".join(notes)

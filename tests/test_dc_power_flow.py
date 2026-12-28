@@ -177,7 +177,7 @@ def triangle_db(tmp_path: Path) -> str:
               --- bus_C ---
 
     All connections have reactance=0.1, existing=100.
-    Group ``ac_network`` has transfer_method=dc_power_flow_with_angles, base_MVA=100.
+    Group ``ac_network`` has transfer_method=dc_power_flow_n_0, base_MVA=100.
     """
     db_path = str(tmp_path / "triangle.sqlite")
     url = _create_test_db(db_path)
@@ -208,7 +208,7 @@ def triangle_db(tmp_path: Path) -> str:
         ("connection", "conn_AB", "existing", 100.0),
         ("connection", "conn_BC", "existing", 100.0),
         ("connection", "conn_AC", "existing", 100.0),
-        ("group", "ac_network", "transfer_method", "dc_power_flow_with_angles"),
+        ("group", "ac_network", "transfer_method", "dc_power_flow_n_0"),
         ("group", "ac_network", "base_MVA", 100.0),
         ("node", "bus_A", "existing", 200.0),
         ("node", "bus_B", "existing", 0.0),
@@ -320,7 +320,7 @@ class TestReferenceNodeSelection:
             parameter_values=[
                 ("connection", "c12", "reactance", 0.2),
                 ("connection", "c12", "existing", 50.0),
-                ("group", "g1", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g1", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g1", "base_MVA", 100.0),
                 ("group", "g1", "reference_node", "n2"),
                 # n1 has larger capacity, but explicit ref overrides
@@ -358,7 +358,7 @@ class TestReferenceNodeSelection:
                 ("connection", "c_bg", "reactance", 0.5),
                 ("connection", "c_ab", "existing", 10.0),
                 ("connection", "c_bg", "existing", 10.0),
-                ("group", "net", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "net", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "net", "base_MVA", 100.0),
                 ("node", "alpha", "existing", 10.0),
                 ("node", "beta", "existing", 500.0),  # largest
@@ -398,7 +398,7 @@ class TestSusceptanceComputation:
             parameter_values=[
                 ("connection", "line", "reactance", 0.05),
                 ("connection", "line", "existing", 200.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g", "base_MVA", 200.0),  # non-default
             ],
         )
@@ -423,7 +423,7 @@ class TestSusceptanceComputation:
                     ("group", "g1"), ("group", "g2"), ("group__node", ("g1", "n1")), ("group__node", ("g1", "n2")),
                     ("group__node", ("g2", "n1")), ("group__node", ("g2", "n2")), ("group__node", ("g2", "n3"))]
         values = [("connection", c, p, v) for c in ("c12", "c23") for p, v in (("reactance", 0.1), ("existing", 100.0))]
-        values += [("group", g, "transfer_method", "dc_power_flow_with_angles") for g in ("g1", "g2")]
+        values += [("group", g, "transfer_method", "dc_power_flow_n_0") for g in ("g1", "g2")]
         values += [("group", "g1", "base_MVA", 100.0), ("group", "g2", "base_MVA", base_g2)]
         _add_data(url, entities=entities, parameter_values=values)
         with open_database_mapping(url) as db:
@@ -440,14 +440,14 @@ class TestSusceptanceComputation:
 
     @pytest.mark.parametrize("reactance", [0.0, -0.1, None], ids=["zero", "negative", "missing"])
     def test_line_without_positive_reactance_is_an_error(self, tmp_path: Path, reactance) -> None:
-        """``groups.md``: dc_power_flow_with_angles requires each member line to have a reactance.  A line without a
+        """``groups.md``: dc_power_flow_n_0 requires each member line to have a reactance.  A line without a
         positive one has no susceptance, so its power-flow row would hold its flow at 0: an input error naming it."""
         url = _create_test_db(str(tmp_path / "react.sqlite"))
         values = [
             ("connection", "line", "existing", 100.0),
             ("connection", "ok", "existing", 100.0),
             ("connection", "ok", "reactance", 0.1),
-            ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+            ("group", "g", "transfer_method", "dc_power_flow_n_0"),
         ]
         if reactance is not None:
             values.append(("connection", "line", "reactance", reactance))
@@ -503,7 +503,7 @@ class TestIsDCExclusion:
                 ("connection", "dc_link", "reactance", 0.1),
                 ("connection", "dc_link", "existing", 100.0),
                 ("connection", "dc_link", "is_DC", "yes"),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g", "base_MVA", 100.0),
             ],
         )
@@ -754,7 +754,7 @@ class TestConnectionOutsideGroup:
             parameter_values=[
                 ("connection", "cross_border", "reactance", 0.1),
                 ("connection", "cross_border", "existing", 100.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "g", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "g", "base_MVA", 100.0),
             ],
         )
@@ -770,7 +770,7 @@ class TestConnectionOutsideGroup:
 
 
 # ===================================================================
-# Test 8: Empty DC PF (no groups with dc_power_flow_with_angles)
+# Test 8: Empty DC PF (no groups with dc_power_flow_n_0)
 # ===================================================================
 
 class TestNoDCPowerFlow:
@@ -856,9 +856,9 @@ class TestMultipleDCPFGroups:
                 ("connection", "line_a", "existing", 100.0),
                 ("connection", "line_b", "reactance", 0.2),
                 ("connection", "line_b", "existing", 100.0),
-                ("group", "grp_a", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "grp_a", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "grp_a", "base_MVA", 100.0),
-                ("group", "grp_b", "transfer_method", "dc_power_flow_with_angles"),
+                ("group", "grp_b", "transfer_method", "dc_power_flow_n_0"),
                 ("group", "grp_b", "base_MVA", 200.0),
                 # Different existing capacities for each group's auto-ref detection
                 ("node", "a1", "existing", 50.0),
@@ -914,7 +914,7 @@ class TestReferencePerNetwork:
             values += [("connection", c, "reactance", 0.1), ("connection", c, "existing", 100.0)]
         for g, members in groups.items():
             entities += [("group", g)] + [("group__node", (g, n)) for n in members]
-            values.append(("group", g, "transfer_method", "dc_power_flow_with_angles"))
+            values.append(("group", g, "transfer_method", "dc_power_flow_n_0"))
         values += [("group", g, "reference_node", n) for g, n in refs.items()]
         values += [("node", n, "existing", v) for n, v in (existing or {}).items()]
         _add_data(url, entities=entities, parameter_values=values)

@@ -124,8 +124,8 @@ def test_price(tmp_path_factory, line: str) -> None:
 
 @pytest.mark.parametrize("line", ["lossless", "lossless_from_market"])
 def test_price_over_a_dc_power_flow_line(tmp_path_factory, line: str) -> None:
-    """:func:`test_price` over a line of a ``dc_power_flow_with_angles`` group."""
-    dc = [["group", "dcnet", "transfer_method", b64("dc_power_flow_with_angles")], ["group", "dcnet", "reference_node", b64("lw")],
+    """:func:`test_price` over a line of a ``dc_power_flow_n_0`` group."""
+    dc = [["group", "dcnet", "transfer_method", b64("dc_power_flow_n_0")], ["group", "dcnet", "reference_node", b64("lw")],
           ["group", "dcnet", "base_MVA", b64(100.0)], ["connection", "line", "reactance", b64(0.1)],
           ["connection", "line", "transfer_method", b64("regular")]]
     steps, _out = solved(

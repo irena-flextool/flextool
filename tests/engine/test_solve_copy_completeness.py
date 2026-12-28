@@ -36,6 +36,7 @@ SCHEMA_FIELDS: dict[str, tuple[str, ...]] = {
     "period_timeset": ("timesets_used_by_solves",),
     "realized_invest_periods": ("realized_invest_periods",),
     "realized_periods": ("realized_periods",),
+    "reduce_network_detail_method": ("reduce_network_detail_method",),
     "reduce_system_detail_method": ("reduce_system_detail_method",),
     "reduce_unit_detail_method": ("reduce_unit_detail_method",),
     "representative_period_storage_window": ("rp_storage_window",),
@@ -102,6 +103,7 @@ def _all_parameters() -> list:
         # On a solve that is no market design: read (and copied), not used.
         ["market_stages", b64(["child"])],
         ["new_stepduration", b64(2.0, "float")],
+        ["reduce_network_detail_method", b64("dc_power_flow", "str")],
         ["reduce_system_detail_method", b64("reserves", "str")],
         ["reduce_unit_detail_method", b64("integers", "str")],
         ["representative_period_storage_window", b64(24.0, "float")],

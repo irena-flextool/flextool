@@ -360,6 +360,28 @@ def _rename_values(db, cls: str, name: str, renames: dict[str, str]) -> None:
             db.update_parameter_value(id=pv["id"], value=val, type=typ)
 
 
+def _rename_choices(db, version: int, cls: str, name: str, list_name: str, renames: dict[str, str]) -> None:
+    """The choices *renames* ``{old: new}`` of definition *cls*.*name*: in its shipped value list *list_name* and in the
+    list that it uses when that is the user's own, and in its values and its default (:func:`_rename_list_members`).  A
+    list of the user's own that another parameter uses too gets the new names beside the old ones, which that parameter
+    may hold.  Idempotent."""
+    _rename_list_members(db, version, list_name, renames)
+    pdef = _pdef_or_none(db, cls, name)
+    if pdef is None or pdef["parameter_value_list_name"] == list_name:
+        return
+    own = pdef["parameter_value_list_name"]
+    if own is not None:
+        if [d["id"] for d in db.get_items("parameter_definition") if d["parameter_value_list_name"] == own] == [pdef["id"]]:
+            _rename_list_members(db, version, own, renames)
+            return
+        members = {lv["parsed_value"] for lv in db.find_list_values(parameter_value_list_name=own)}
+        _append_list_members(db, own, [new for old, new in renames.items() if old in members])
+    _rename_values(db, cls, name, renames)
+    if pdef["parsed_value"] in renames:
+        value, kind = to_database(renames[pdef["parsed_value"]])
+        db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=kind)
+
+
 def remove_parameters_manual(db,obj_param_names):
     sq_def = db.object_parameter_definition_sq
     id_list = []
@@ -397,13 +419,14 @@ def _list_members(db, names) -> dict:
 
 def _renamed_later_members(db, lists) -> list:
     """*lists* without the members that a later step renames (v81 ``V81_LIST_MEMBER_RENAMES``, v85
-    ``V85_TRANSFER_RENAME``) where the list already has the new name, and without the rows of a list that a later
+    ``V85_TRANSFER_RENAME``, v91 ``V91_TRANSFER_CHOICES``) where the list already has the new name, and without the rows of a list that a later
     step renames (v86 ``storage_nested_fix_method``) where only the new list is there: a step rerun over later content
     (a database stamped older than its content) does not bring the old name back, which would move the members after
     it to the end of the list when the later step removes it again."""
     from flextool.update_flextool.db_migration.v81 import V81_LIST_MEMBER_RENAMES
     from flextool.update_flextool.db_migration.v85 import V85_TRANSFER_LISTS, V85_TRANSFER_RENAME
     from flextool.update_flextool.db_migration.v86 import V86_NESTED_LIST, V86_OLD_NESTED_LIST
+    from flextool.update_flextool.db_migration.v91 import V91_TRANSFER_CHOICES, V91_TRANSFER_LIST
 
     if (db.get_item("parameter_value_list", name=V86_NESTED_LIST)
             and not db.get_item("parameter_value_list", name=V86_OLD_NESTED_LIST)):
@@ -412,6 +435,7 @@ def _renamed_later_members(db, lists) -> list:
         lists = [row for row in lists if row[0] != V86_OLD_NESTED_LIST]
 
     renames = {**V81_LIST_MEMBER_RENAMES, **{name: V85_TRANSFER_RENAME for name in V85_TRANSFER_LISTS}}
+    renames[V91_TRANSFER_LIST] = {**renames.get(V91_TRANSFER_LIST, {}), **V91_TRANSFER_CHOICES}
     present: dict[str, set] = {}
 
     def later(name: str, member) -> bool:
@@ -730,7 +754,8 @@ def _replace_text_pairs(db, texts: dict[tuple[str, str], tuple[str, str]]) -> No
 
 def is_laid_out(text: str) -> bool:
     """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`) or
-    a later step rewrites it (:data:`.v89.V89_TEXTS`, :data:`.v90_names.V90_NAME_TEXTS`, :data:`.v90.V90_TEXTS`): the text edits of the earlier steps
+    a later step rewrites it (:data:`.v89.V89_TEXTS`, :data:`.v90_names.V90_NAME_TEXTS`, :data:`.v90.V90_TEXTS`,
+    :data:`.v91.V91_TEXTS`): the text edits of the earlier steps
     leave it alone, so an earlier step run again on a database at 87 or later (a stamp below its content) changes
     nothing that the walk on would not restore."""
     return text in _laid_out_texts()
@@ -742,8 +767,12 @@ def _laid_out_texts() -> frozenset[str]:
     from flextool.update_flextool.db_migration.v89 import V89_TEXTS
     from flextool.update_flextool.db_migration.v90 import V90_TEXTS
     from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
+    from flextool.update_flextool.db_migration.v91 import V91_TEXTS
 
-    return LAID_OUT_TEXTS | {new for texts in (V89_TEXTS, V90_NAME_TEXTS, V90_TEXTS) for _old, new in texts.values()}
+    return (LAID_OUT_TEXTS
+            | {new for texts in (V89_TEXTS, V90_NAME_TEXTS, V90_TEXTS) for _old, new in texts.values()}
+            | {text for _old, new in V91_TEXTS.values()
+               for text in ([new["base"], *new["variants"].values()] if isinstance(new, dict) else [new])})
 
 
 def edited_text(edits, text: str) -> str:

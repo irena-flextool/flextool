@@ -103,12 +103,14 @@ def test_transfer_physics_items_are_tagged() -> None:
     tags = shipped_tags()
     assert {d for d, ext in tags.definitions.items() if ext == TP} == {
         ("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
-        ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m")}
+        ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m"),
+        ("solve", "reduce_network_detail_method")}
     # is_DC is core (owner decision): it feeds the non-synchronous limit (reserves) as well as the group override
     assert ("connection", "is_DC") not in tags.definitions
     assert TP not in tags.classes.values()
     assert ("connection", "transfer_method") not in tags.definitions
-    assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_with_angles")] == TP
+    assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_n_0")] == TP
+    assert tags.value_list_entries[("reduce_network_detail_methods", "dc_power_flow")] == TP
     assert tags.value_list_entries[("transfer_methods_group", "regular")] == TP
     assert ("transfer_methods", "regular") not in tags.value_list_entries
 
@@ -192,7 +194,7 @@ def test_stochastic_and_complex_solve_items_are_tagged() -> None:
                      ("reduce_system_detail_methods", CS), ("reduce_unit_detail_methods", CS)):
         assert {e for (name, _), e in tags.value_list_entries.items() if name == lst} == {ext}, lst
     assert tags.value_list_entries[("reduce_system_detail_methods", "reserves")] == CS
-    assert tags.value_list_entries[("reduce_system_detail_methods", "dc_power_flow")] == CS
+    assert ("reduce_system_detail_methods", "dc_power_flow") not in tags.value_list_entries
     binding = {v: e for (name, v), e in tags.value_list_entries.items() if name == "storage_binding_methods"}
     assert binding == {v: CS for v in ("bind_forward_only_blended_weights", "bind_within_period_blended_weights",
                                        "bind_within_solve_blended_weights")}

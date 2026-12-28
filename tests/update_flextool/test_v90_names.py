@@ -250,7 +250,7 @@ def test_nothing_else_changes_and_a_second_run_changes_nothing(path) -> None:
     from flextool.update_flextool.db_migration.v90 import _migrate_v90_schema_batch
 
     before = snapshot(path)
-    _upgrade(path)
+    migrate(path, up_to=90)
     after = snapshot(path)
     changed = {key for part, key, _old, _new in diff(before, after) if part == "values"}
     assert {key[2] for key in changed} == {"co2_method", *(name for old, new, _values in (*_LIMITS, *_SHARES) for name in (old, new))}
@@ -261,7 +261,7 @@ def test_nothing_else_changes_and_a_second_run_changes_nothing(path) -> None:
         _migrate_v90_schema_batch(db)
     assert diff(after, snapshot(path)) == []
     restamp_file(path, 89)  # the step was committed and the migration killed before the stamp
-    migrate(path)
+    migrate(path, up_to=90)
     assert diff(after, snapshot(path)) == []
 
 

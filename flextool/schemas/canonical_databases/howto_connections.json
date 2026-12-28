@@ -878,7 +878,7 @@
       "reactance",
       null,
       null,
-      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_with_angles`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n- Constant.",
+      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_n_0`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n- Constant.",
       "network"
     ],
     [
@@ -929,7 +929,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_n_0` group.",
       "tech_advanced"
     ],
     [
@@ -1495,7 +1495,7 @@
         "str"
       ],
       "transfer_methods_group",
-      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_with_angles`: the members use **DC power flow**, each with a `reactance` above 0.\n- `is_DC` connections keep their own method.\n- Groups that set different overrides for one connection are an input error.",
+      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_n_0`: the members use **DC power flow**, each with a `reactance` above 0.\n- `is_DC` connections keep their own method.\n- Groups that set different overrides for one connection are an input error.",
       "network"
     ],
     [
@@ -1600,7 +1600,7 @@
       "model",
       "version",
       [
-        "90.0",
+        "91.0",
         "float"
       ],
       null,
@@ -2073,13 +2073,24 @@
     ],
     [
       "solve",
+      "reduce_network_detail_method",
+      [
+        "\"none\"",
+        "str"
+      ],
+      "reduce_network_detail_methods",
+      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "reduce_system_detail_method",
       [
         "\"none\"",
         "str"
       ],
       "reduce_system_detail_methods",
-      "[choice] System detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `reserves`: the solve has **no reserve** requirements.\n- `inertia`: the solve has **no inertia** limits.\n- `non_synchronous`: the solve has **no non-synchronous** share limits.\n- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity.\n- The other members leave out **each named part**, and the capacity margin is always kept.",
+      "[choice] System detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `reserves`: the solve has **no reserve** requirements.\n- `inertia`: the solve has **no inertia** limits.\n- `non_synchronous`: the solve has **no non-synchronous** share limits.\n- The other members leave out **each named part**, and the capacity margin is always kept.",
       "solve_advanced"
     ],
     [
@@ -5268,6 +5279,12 @@
     ],
     [
       "solve",
+      "reduce_network_detail_method",
+      "str",
+      0
+    ],
+    [
+      "solve",
       "reduce_system_detail_method",
       "str",
       0
@@ -7531,6 +7548,20 @@
       ]
     ],
     [
+      "reduce_network_detail_methods",
+      [
+        "\"none\"",
+        "str"
+      ]
+    ],
+    [
+      "reduce_network_detail_methods",
+      [
+        "\"dc_power_flow\"",
+        "str"
+      ]
+    ],
+    [
       "reduce_system_detail_methods",
       [
         "\"none\"",
@@ -7569,20 +7600,6 @@
       "reduce_system_detail_methods",
       [
         "\"reserves_inertia_non_synchronous\"",
-        "str"
-      ]
-    ],
-    [
-      "reduce_system_detail_methods",
-      [
-        "\"dc_power_flow\"",
-        "str"
-      ]
-    ],
-    [
-      "reduce_system_detail_methods",
-      [
-        "\"reserves_inertia_non_synchronous_dc_power_flow\"",
         "str"
       ]
     ],
@@ -8107,7 +8124,7 @@
     [
       "transfer_methods_group",
       [
-        "\"dc_power_flow_with_angles\"",
+        "\"dc_power_flow_n_0\"",
         "str"
       ]
     ],

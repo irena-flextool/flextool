@@ -19,7 +19,7 @@ The converter creates a DC-OPF-ready FlexTool database with:
   ``existing`` = rateA, or for rateA 0 (MATPOWER: unlimited) the total of the generators' Pmax and the absolute
   demands, which no flow can reach; ``reactance`` = x times the tap ratio (MATPOWER's DC model, ratio 0 = 1).
   FlexTool has no phase shifter: a branch with a phase shift angle is imported without it (a warning).
-- A single AC network group with dc_power_flow_with_angles
+- A single AC network group with dc_power_flow_n_0
 - A minimal single-timestep timeline for dispatch
 """
 from __future__ import annotations
@@ -505,7 +505,7 @@ def _add_matpower_data(
     for bus in case.buses:
         add_entity("group__node", (group_name, f"bus_{bus.bus_id}"))
 
-    parameter_values.append(("group", group_name, "transfer_method", "dc_power_flow_with_angles", alternative))
+    parameter_values.append(("group", group_name, "transfer_method", "dc_power_flow_n_0", alternative))
     parameter_values.append(("group", group_name, "base_MVA", case.base_mva, alternative))
     parameter_values.append(("group", group_name, "reference_node", f"bus_{ref_bus_id}", alternative))
 

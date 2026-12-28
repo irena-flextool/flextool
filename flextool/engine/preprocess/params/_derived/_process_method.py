@@ -94,7 +94,7 @@ def process_methods() -> pl.DataFrame:
 
 
 def dc_power_flow_lines() -> frozenset[str]:
-    """The lines of the ``dc_power_flow_with_angles`` groups (``input/connection_dc_power_flow``)."""
+    """The lines of the ``dc_power_flow_n_0`` groups (``input/connection_dc_power_flow``)."""
     return _active().dc_lines()
 
 
@@ -238,7 +238,7 @@ def one_variable_efficiency_ignored(source: "InputSource", classified: pl.DataFr
     """The one-variable connections (``method_2way_1var_off``) whose ``efficiency`` is not used.
 
     One signed flow cannot model losses: a loss one way would be a gain the other way.  So the efficiency is
-    ignored on a line of a ``dc_power_flow_with_angles`` group, and on a ``no_losses_no_variable_cost``
+    ignored on a line of a ``dc_power_flow_n_0`` group, and on a ``no_losses_no_variable_cost``
     connection unless both its nodes have an explicit ``unit_of_measure`` and the two differ (then it is a unit
     conversion, the same both ways).
     """

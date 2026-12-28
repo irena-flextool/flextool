@@ -1,7 +1,7 @@
 """A group's ``transfer_method`` overrides the transfer method of its connections on every path.
 
 docs/reference/groups.md: a group ``transfer_method`` other than ``use_connection_transfer_methods`` applies to the
-connections with both endpoints in the group (``dc_power_flow_with_angles``: the DC power-flow lines, one
+connections with both endpoints in the group (``dc_power_flow_n_0``: the DC power-flow lines, one
 signed flow each).  The input derivation applies it (the ct_method overrides → ``input/process_method``), and the
 engine reads that classification (``_derived._process_method.process_methods``), so the DB-path topology follows
 it: a case14 DC line has no second ``v_flow`` arc in the reverse direction (which would be in ``nodeBalance_eq``

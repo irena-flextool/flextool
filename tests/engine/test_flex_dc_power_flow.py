@@ -42,7 +42,7 @@ def _names(df, col):
 
 
 def test_is_dc_connection_inside_dc_power_flow_group_keeps_the_group_lines(tmp_path_factory, coded_log):
-    """An is_DC connection inside a dc_power_flow_with_angles group is not a DC power-flow line; the group's
+    """An is_DC connection inside a dc_power_flow_n_0 group is not a DC power-flow line; the group's
     other lines and its reference_node stay as they are.
 
     Hand derivation: case14 has 20 lines in group ac_network with reference_node bus_1.  Marking line_12_13 is_DC
@@ -60,7 +60,7 @@ def test_is_dc_connection_inside_dc_power_flow_group_keeps_the_group_lines(tmp_p
     _add_marker(url1)
 
     base = _run_one(tmp_path_factory, url0, scen0).flex_data
-    assert "dc_power_flow_with_angles groups" not in coded_log()
+    assert "dc_power_flow_n_0 groups" not in coded_log()
     hvdc = _run_one(tmp_path_factory, url1, scen1).flex_data
     out = coded_log()
 
@@ -72,7 +72,7 @@ def test_is_dc_connection_inside_dc_power_flow_group_keeps_the_group_lines(tmp_p
     assert cstr_over(build(base), "dc_flow_eq").height == 20 * n_dt
     assert cstr_over(build(hvdc), "dc_flow_eq").height == 19 * n_dt
 
-    notices = [ln for ln in out.splitlines() if "dc_power_flow_with_angles groups" in ln]
+    notices = [ln for ln in out.splitlines() if "dc_power_flow_n_0 groups" in ln]
     assert len(notices) == 1, notices
     assert "Affected groups: ac_network." in notices[0]
 
@@ -93,7 +93,7 @@ def test_hvdc_link_with_startup_method_outside_dc_power_flow(tmp_path_factory, c
     assert fd.connection_dc_power_flow is None
     assert fd.process_online_linear is not None
     assert "west_north" in _names(fd.process_online_linear, "p")
-    assert "dc_power_flow_with_angles groups" not in capsys.readouterr().out
+    assert "dc_power_flow_n_0 groups" not in capsys.readouterr().out
 
 
 def test_the_dump_holds_the_dc_power_flow_sets(tmp_path_factory):

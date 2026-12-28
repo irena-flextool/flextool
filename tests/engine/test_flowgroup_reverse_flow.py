@@ -61,11 +61,11 @@ def _method(method: str, conn: str = "ll") -> list:
 
 
 def _dc_values() -> tuple[list, list]:
-    """lw and le in a dc_power_flow_with_angles group (reference lw, base 100 MVA); ll reactance 0.1 p.u.: a
+    """lw and le in a dc_power_flow_n_0 group (reference lw, base 100 MVA); ll reactance 0.1 p.u.: a
     susceptance of 1000 MW/rad, so 100 MW is a 0.1 rad angle difference, far inside the ±π angle bounds."""
     ents = [["group", "dcnet", None], ["group__node", ["dcnet", "lw"], None],
             ["group__node", ["dcnet", "le"], None]]
-    vals = [["group", "dcnet", "transfer_method", b64("dc_power_flow_with_angles", "str")],
+    vals = [["group", "dcnet", "transfer_method", b64("dc_power_flow_n_0", "str")],
             ["group", "dcnet", "reference_node", b64("lw", "str")],
             ["group", "dcnet", "base_MVA", b64(100.0, "float")],
             ["connection", "ll", "reactance", b64(0.1, "float")]]

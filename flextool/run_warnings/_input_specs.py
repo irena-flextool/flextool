@@ -64,7 +64,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "One-variable connection at the edge of a non-synchronous group", _GROUPS,
        "The non-synchronous limit counts the flows of a connection with one node in the group both ways: the "
        "flow into the group as infeed, the flow out of it as supply. A one-variable connection "
-       "(`no_losses_no_variable_cost`, and the lines of a `dc_power_flow_with_angles` group, which use it "
+       "(`no_losses_no_variable_cost`, and the lines of a `dc_power_flow_n_0` group, which use it "
        "internally) can flow both ways at once at no cost, so the optimiser can loosen the limit by up to the "
        "line capacity. The case is named as (connection, group). `is_DC` connections are not reported.\n\n"
        "**How to fix:** use `transfer_method: exclusive_mip` for the connection (a DC power-flow line: check the results "
@@ -411,7 +411,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0403", "reference node of a DC power-flow network chosen automatically",
        "DC power flow reference node chosen automatically", _DC,
        "No DC power-flow group of the network names a `reference_node`, so the connected network (the lines of "
-       "every `dc_power_flow_with_angles` group: groups that share a node are one network) gets the node with "
+       "every `dc_power_flow_n_0` group: groups that share a node are one network) gets the node with "
        "the largest existing capacity as its reference (voltage angle 0; on a tie the first by name). The case "
        "is named as (the network's groups, node).\n\n"
        "**How to fix:** nothing; set `reference_node` to choose it yourself.",

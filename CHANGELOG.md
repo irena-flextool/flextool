@@ -1,3 +1,17 @@
+## Unreleased (4.9.0) (data version 91)
+
+**Data version 91.**  The upgrade renames two choices; the results do not change.
+
+### Improvements
+- **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
+  The upgrade renames the values of a database.  An Excel workbook that an earlier FlexTool exported can still be imported.
+- **Leaving DC power flow out of a solve has a parameter of its own**, `solve.reduce_network_detail_method` (*none* or
+  *dc_power_flow*), in the extension *transfer physics*.  Before, it was a part of `reduce_system_detail_method`, whose values
+  *dc_power_flow* and *reserves_inertia_non_synchronous_dc_power_flow* are gone.  Any system detail can now be left out with or
+  without the DC power flow.
+  - The upgrade moves the values, and each scenario leaves out what it left out before.  The upgrade prints the solves.
+  - In a database without *transfer physics* the *dc_power_flow* part had no effect; the upgrade drops it and says so.
+
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
 
 Data version 90, as in 4.8.2 and 4.8.3: databases of these need no upgrade.  Costs, energies, investments and dispatch do not

@@ -25,7 +25,7 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * FlexTool's own version read with ``importlib.metadata.version("flextool")``: in an editable install the metadata is
   frozen at the last ``pip install -e .``.  ``flextool.update_flextool.install_info.flextool_version`` reads the
   checkout's ``pyproject.toml`` there, and ``flextool_version_label`` adds the test-build tag for people to read.
-* Names that data version 90 replaced (``co2_max_period`` is ``co2_max_annual``, ...): every run upgrades its database
+* Names that data versions 90 and 91 replaced (``co2_max_period`` is ``co2_max_annual``, ...): every run upgrades its database
   first, so an old name in the engine, a plot setting, a document or a fixture matches nothing.  It lives in the steps
   that wrote it, in the step that renames it and its tests, and in the inputs of an older data version.
 * Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
@@ -708,6 +708,8 @@ _NAMES_BEFORE_V90 = re.compile(
     r"co2_max_(?:period|total)|co2_fee_above_max_(?:period|total)|\bprice_(?:period_)?total\b|co2_capped_total"
     r"|(?:co2|CO2)_price_(?:period|total)_d_g|group_CO2_price_(?:period|total)|\blimit_total\b"
     r"|capacity_(?:max|min)_coeff")
+#: Choices of data version 90 and before (``db_migration/v91.py``).
+_NAMES_BEFORE_V91 = re.compile(r"dc_power_flow_with_angles|non_synchronous_dc_power_flow")
 #: Where they may stand: the migration and its tests, the release history, inputs of an older data version (upgraded
 #: after they are read) with their importers, and this guard.
 _MAY_NAME_THEM = (
@@ -734,10 +736,11 @@ def _tracked_text_files() -> dict[str, str]:
     return texts
 
 
-def test_no_name_that_version_90_replaced_is_left():
+@pytest.mark.parametrize("names, module", [(_NAMES_BEFORE_V90, "v90_names"), (_NAMES_BEFORE_V91, "v91")])
+def test_no_name_that_an_upgrade_replaced_is_left(names, module):
     left = {}
     for name, text in _tracked_text_files().items():
-        if not name.startswith(_MAY_NAME_THEM) and (found := {*_NAMES_BEFORE_V90.findall(name + "\n" + text)}):
+        if not name.startswith(_MAY_NAME_THEM) and (found := {*names.findall(name + "\n" + text)}):
             left[name] = sorted(found)
-    assert left == {}, ("these files have names from before data version 90; the new ones are in "
-                        f"flextool/update_flextool/db_migration/v90_names.py: {left}")
+    assert left == {}, ("these files have names that an upgrade step replaced; the new ones are in "
+                        f"flextool/update_flextool/db_migration/{module}.py: {left}")

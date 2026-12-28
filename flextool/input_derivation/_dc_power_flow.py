@@ -130,14 +130,14 @@ def derive_dc_power_flow(
         if not nodes_in_group:
             continue
 
-        is_dc_pf = method == "dc_power_flow_with_angles"
+        is_dc_pf = method == "dc_power_flow_n_0"
         if is_dc_pf:
             dc_pf_groups.append(group_name)
 
         # Find connections where BOTH endpoints are in the group's node set
         for conn_name, pairs in connection_endpoints.items():
             if any(n1 in nodes_in_group and n2 in nodes_in_group for n1, n2 in pairs):
-                # For dc_power_flow_with_angles: exclude is_DC=yes connections
+                # For dc_power_flow_n_0: exclude is_DC=yes connections
                 if is_dc_pf and conn_name in is_dc_connections:
                     continue
                 override_sources.setdefault(conn_name, {})[group_name] = method
@@ -260,19 +260,19 @@ def derive_dc_power_flow(
     errors: list[str] = []
     if outside_refs:
         errors.append(
-            "The reference_node of a dc_power_flow_with_angles group must be one of its member nodes: "
+            "The reference_node of a dc_power_flow_n_0 group must be one of its member nodes: "
             + ", ".join(f"group '{g}' has reference_node '{n}'" for g, n in sorted(outside_refs.items()))
             + ".  Choose a member node (group__node) of the group, or leave reference_node out (FlexTool then "
             "picks one).")
     if no_reactance:
         errors.append(
-            "Lines of a dc_power_flow_with_angles group need a reactance above 0 (their susceptance is base_MVA / "
+            "Lines of a dc_power_flow_n_0 group need a reactance above 0 (their susceptance is base_MVA / "
             "reactance): " + ", ".join(f"'{c}' ({why})" for c, why in sorted(no_reactance.items()))
             + ".  Give these connections a positive reactance, or take their nodes out of the group.")
     mixed_base = {c: g for c, g in sorted(line_base_mva.items()) if len(set(g.values())) > 1}
     if mixed_base:
         errors.append(
-            "Lines in several dc_power_flow_with_angles groups with different base_MVA (their susceptance is "
+            "Lines in several dc_power_flow_n_0 groups with different base_MVA (their susceptance is "
             "base_MVA / reactance): " + "; ".join(
                 f"'{c}' (" + ", ".join(f"{g}: {v:g}" for g, v in sorted(gm.items())) + ")"
                 for c, gm in mixed_base.items())

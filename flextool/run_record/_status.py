@@ -671,16 +671,16 @@ class RunRecorder:
             self._write()  # throttled: the heartbeat writes it within a second
 
     @_flushing
-    def solve_reduced(self, unit: str, system: str, summary: str | None) -> None:
-        """The running solve left out detail (``solve.reduce_unit_detail_method`` / ``reduce_system_detail_method``):
-        ``reduced`` = the two levels and the run-log line that says what was left out.  Every roll of a reduced
-        solve carries the levels; only its first roll carries the line (``summary`` None on the later rolls), so
-        a long rolling run does not repeat it."""
+    def solve_reduced(self, unit: str, system: str, network: str, summary: str | None) -> None:
+        """The running solve left out detail (``solve.reduce_unit_detail_method`` / ``reduce_system_detail_method`` /
+        ``reduce_network_detail_method``): ``reduced`` = the three levels and the run-log line that says what was left
+        out.  Every roll of a reduced solve carries the levels; only its first roll carries the line (``summary`` None
+        on the later rolls), so a long rolling run does not repeat it."""
         with self._lock:
             entry = self._current
             if entry is None:
                 return
-            entry["reduced"] = {"unit": str(unit), "system": str(system),
+            entry["reduced"] = {"unit": str(unit), "system": str(system), "network": str(network),
                                 "summary": None if summary is None else str(summary)[:_MESSAGE_LIMIT]}
             self._write()
 

@@ -91,7 +91,7 @@ FlexTool is a linear (or mixed-integer) optimisation model of an energy system. 
 
 ## Networks
 
-- **No AC power flow.** A connection moves energy with losses as a share of the flow, or the network uses a linear DC power flow (`dc_power_flow_with_angles`). Voltages, reactive power and AC losses are not modelled.
+- **No AC power flow.** A connection moves energy with losses as a share of the flow, or the network uses a linear DC power flow (`dc_power_flow_n_0`). Voltages, reactive power and AC losses are not modelled.
 
 ## Time, foresight and uncertainty
 

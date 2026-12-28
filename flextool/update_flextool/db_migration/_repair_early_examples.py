@@ -20,6 +20,7 @@ from spinedb_api import from_database, to_database
 from flextool.update_flextool.db_migration.common import (
     _append_list_members,
     _pdef_or_none,
+    _renamed_later_members,
     write_former_default,
 )
 
@@ -80,7 +81,8 @@ def repair_early_examples(db) -> None:
     Idempotent."""
     for list_name, members in MEMBERS.items():
         if db.get_item("parameter_value_list", name=list_name):
-            _append_list_members(db, list_name, members)
+            rows = _renamed_later_members(db, [(list_name, member) for member in members])
+            _append_list_members(db, list_name, [member for _list, member in rows])
     for (cls, name), list_name in LISTS.items():
         pdef = _pdef_or_none(db, cls, name)
         if pdef is not None and pdef["parameter_value_list_name"] is None \

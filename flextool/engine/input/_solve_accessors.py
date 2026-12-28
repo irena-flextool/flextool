@@ -8,15 +8,17 @@ import re
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 
-#: The values of ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method`` the engine accepts:
-#: the v79 value lists ``reduce_unit_detail_methods`` / ``reduce_system_detail_methods`` (pinned against the schema
-#: by tests/engine/test_reduce_detail.py).
+#: The values of ``solve.reduce_unit_detail_method`` / ``solve.reduce_system_detail_method`` /
+#: ``solve.reduce_network_detail_method`` the engine accepts: the value lists ``reduce_unit_detail_methods`` /
+#: ``reduce_system_detail_methods`` / ``reduce_network_detail_methods`` (pinned against the schema by
+#: tests/engine/test_reduce_detail.py).
 REDUCE_UNIT_DETAIL_METHODS: tuple[str, ...] = (
     "none", "integers", "integers_ramps", "integers_min_limits", "integers_ramps_min_limits", "online",
     "online_ramps")
 REDUCE_SYSTEM_DETAIL_METHODS: tuple[str, ...] = (
     "none", "reserves", "inertia", "non_synchronous", "inertia_non_synchronous",
-    "reserves_inertia_non_synchronous", "dc_power_flow", "reserves_inertia_non_synchronous_dc_power_flow")
+    "reserves_inertia_non_synchronous")
+REDUCE_NETWORK_DETAIL_METHODS: tuple[str, ...] = ("none", "dc_power_flow")
 
 #: The members of ``solve.invest_solve_branching_method`` (value list ``invest_solve_branching_methods``, data version
 #: 84), the default first: which decisions of an investment solve are shared across its forecasts.
@@ -259,7 +261,9 @@ class _SolveAccessors:
         out = []
         for param, values, resolve in (
                 ("reduce_unit_detail_method", self.reduce_unit_detail_method, self.reduce_unit_detail_for),
-                ("reduce_system_detail_method", self.reduce_system_detail_method, self.reduce_system_detail_for)):
+                ("reduce_system_detail_method", self.reduce_system_detail_method, self.reduce_system_detail_for),
+                ("reduce_network_detail_method", self.reduce_network_detail_method,
+                 self.reduce_network_detail_for)):
             raw = values.get(realization_solve)
             if raw is None or str(raw).strip() == "":
                 continue
@@ -280,6 +284,11 @@ class _SolveAccessors:
         """Resolve ``solve.reduce_system_detail_method`` for *solve_name*, as :meth:`reduce_unit_detail_for`."""
         return self._reduce_detail_for(solve_name, self.reduce_system_detail_method,
                                        "reduce_system_detail_method", REDUCE_SYSTEM_DETAIL_METHODS)
+
+    def reduce_network_detail_for(self, solve_name: str) -> str:
+        """Resolve ``solve.reduce_network_detail_method`` for *solve_name*, as :meth:`reduce_unit_detail_for`."""
+        return self._reduce_detail_for(solve_name, self.reduce_network_detail_method,
+                                       "reduce_network_detail_method", REDUCE_NETWORK_DETAIL_METHODS)
 
     def rp_storage_window_for(self, solve_name: str) -> "float | None":
         """``solve.representative_period_storage_window`` of *solve_name* (hours), None when not authored (the

@@ -160,7 +160,7 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
 
     The non-synchronous limit counts the flows of a connection with one node in the group both ways: the
     flow into the group as infeed, the flow out of it as supply.  A one-variable connection
-    (``no_losses_no_variable_cost``, and the lines of a ``dc_power_flow_with_angles`` group, which use it
+    (``no_losses_no_variable_cost``, and the lines of a ``dc_power_flow_n_0`` group, which use it
     internally) can flow both ways at once at no cost, so the optimiser can raise the group's supply side by
     up to the line capacity and loosen the limit.  Warnings (``db`` is scenario-filtered), one per connection
     and group, for groups with ``has_non_synchronous = yes``: the connection is classified ``2way_1var`` and
@@ -703,7 +703,7 @@ def validate_connection_delay(db, logger: logging.Logger) -> None:
 
 
 def validate_connection_startup(db, provider) -> None:
-    """Raise when a connection in a ``dc_power_flow_with_angles`` group has a ``startup_method``.
+    """Raise when a connection in a ``dc_power_flow_n_0`` group has a ``startup_method``.
 
     A DC power-flow line's flow is set by the voltage angles (``dc_flow_eq``); an offline line would still tie
     the angles, and switching it needs line-switching constraints FlexTool does not have.  Reads the DC line

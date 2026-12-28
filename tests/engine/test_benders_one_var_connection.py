@@ -217,7 +217,7 @@ def _benders_input(tmp_path_factory, alt: str, extra_entities=(), extra_values=(
 
 def _dc_group(nodes: list[str], lines: list[str]) -> tuple[list, list]:
     ents = [["group", "dc_net", None]] + [["group__node", ["dc_net", n], None] for n in nodes]
-    vals = ([["group", "dc_net", "transfer_method", b64("dc_power_flow_with_angles", "str")]]
+    vals = ([["group", "dc_net", "transfer_method", b64("dc_power_flow_n_0", "str")]]
             + [["connection", c, "reactance", b64(0.1, "float")] for c in lines])
     return ents, vals
 
@@ -275,7 +275,7 @@ def test_dc_line_between_regions_is_refused(tmp_path_factory):
     data, regions = _benders_input(tmp_path_factory, "one_var_dc_cross", ents, vals)
     with pytest.raises(FlexToolConfigError, match=r"DC power-flow line\(s\) between regions.*: link\..*"
                                                   r"Put both nodes of the line in one region, or take the "
-                                                  r"nodes out of the dc_power_flow_with_angles group"):
+                                                  r"nodes out of the dc_power_flow_n_0 group"):
         _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)
 
 

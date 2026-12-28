@@ -337,7 +337,7 @@ def drop_one_variable_connection_cost(flex_data: object) -> None:
     """Drop ``p_pdt_varCost_process`` (``connection.other_operational_cost``) of the one-variable connections.
 
     A one-variable connection (``process_source_sink_2way_1var``: ``no_losses_no_variable_cost`` without a fork,
-    and the lines of a ``dc_power_flow_with_angles`` group) carries both directions in one signed flow, so a
+    and the lines of a ``dc_power_flow_n_0`` group) carries both directions in one signed flow, so a
     cost on it would be positive one way and negative (a revenue) the other: the cost is treated as zero.
     """
     cost = getattr(flex_data, "p_pdt_varCost_process", None)

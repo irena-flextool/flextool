@@ -1103,7 +1103,7 @@ def _drive_cascade(
                 )
 
             # Solve-level detail reduction (solve.reduce_unit_detail_method /
-            # reduce_system_detail_method): every consumer below — the
+            # reduce_system_detail_method / reduce_network_detail_method): every consumer below — the
             # realization checks, Benders, the cold / warm build, the handoff
             # and the outputs — reads the reduced data.  A roll and a
             # realization solve take their base / parent solve's levels.
@@ -1120,6 +1120,7 @@ def _drive_cascade(
                 data,
                 _unit_level,
                 self.state.solve.reduce_system_detail_for(complete_solve_name),
+                self.state.solve.reduce_network_detail_for(complete_solve_name),
             )
             # The minimum up-time carried in from an earlier solve yields to an outage that solve did not see
             # (W-0592), judged on the reduced data and after the coarse frames.  A
@@ -1151,10 +1152,10 @@ def _drive_cascade(
                         print(f"Warning: solve {_reduce_base}: {_line}", flush=True)
             # One info line per solve (at its first roll) says what was left
             # out and how the levels interact; the run status of every roll
-            # records both levels, and the first roll's entry the line too; the
+            # records the levels, and the first roll's entry the line too; the
             # outputs leave the cells of the left-out features empty for this
             # sub-solve (process_outputs.reduced_cells).
-            if _reduce_report.unit != "none" or _reduce_report.system != "none":
+            if {_reduce_report.unit, _reduce_report.system, _reduce_report.network} != {"none"}:
                 from flextool.engine.preprocess._reduce_detail import (
                     output_entities,
                     output_features,
@@ -1167,7 +1168,8 @@ def _drive_cascade(
                     _summary = summary_line(_reduce_report, _unreduced, _reduce_base)
                     self.state.logger.info(_summary)
                     print(_summary, flush=True)
-                run_record.active().solve_reduced(_reduce_report.unit, _reduce_report.system, _summary)
+                run_record.active().solve_reduced(_reduce_report.unit, _reduce_report.system, _reduce_report.network,
+                                                  _summary)
                 if data is not _unreduced:
                     # Written with this sub-solve's outputs (output._writer).
                     data.reduced_output_features = output_features(_reduce_report, _unreduced)
