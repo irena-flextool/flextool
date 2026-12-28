@@ -42,6 +42,11 @@ _DISPATCH_MAPPING_FILENAMES: frozenset[str] = frozenset({
 })
 
 
+#: Tables of a result folder that the comparison leaves out on purpose: neither a result nor a mapping.  Every other table that
+#: ``write_outputs`` writes has a field in :class:`TimeSeriesResults` (tests/test_comparison_results_registry.py).
+TABLES_LEFT_OUT: frozenset[str] = frozenset({'timeline_breaks'})
+
+
 @dataclass
 class TimeSeriesResults:
     """Combined time-series result DataFrames (scenario in column MultiIndex).
@@ -49,9 +54,8 @@ class TimeSeriesResults:
     To add a new FlexTool output variable:
       1. Add a field below with type ``pd.DataFrame | None = None``
       2. The field name must exactly match the parquet filename (without .parquet)
-      3. from_dict() will populate it automatically; a warning flags unknown files
-         (tests/scenario_comparison/test_data_models_registry.py checks every processed parquet table of
-         ``engine.output._parquet_bundle.REGISTRY`` has a field)
+      3. from_dict() will populate it automatically.  A table without a field is in no comparison parquet, plot or
+         workbook (from_dict only prints a warning), so tests/test_comparison_results_registry.py fails for it
     """
 
     # --- Unit outputs ---
@@ -246,7 +250,7 @@ class TimeSeriesResults:
         Dispatch mapping files (loaded separately) are silently excluded.
         """
         known = {f.name for f in fields(cls)} - {'scenario_rows'}
-        unknown = set(d.keys()) - known - _DISPATCH_MAPPING_FILENAMES
+        unknown = set(d.keys()) - known - _DISPATCH_MAPPING_FILENAMES - TABLES_LEFT_OUT
         if unknown:
             print(
                 f"Warning: Result variables not registered in TimeSeriesResults "

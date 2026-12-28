@@ -147,6 +147,8 @@ MESSAGES: dict[str, str] = {
     "bad_sort": "sort.by must be one of the result's columns: {columns} (not {by}).",
     "membership_table": ("{table} is a set of names with no values; it can be listed (with filters) but not "
                          "aggregated."),
+    "text_table": ("{table} holds text (such as names), not numbers; query_result lists it (with filters), but it cannot be "
+                   "aggregated or compared."),
     "mixed_units": ("The values of {table} combined here have different units ({units}). Keep the level {level} "
                     "in group_by or filter one of its values."),
     "sum_rate_over_time": ("This table holds power at each timestep. Its sum over time is not energy unless each "

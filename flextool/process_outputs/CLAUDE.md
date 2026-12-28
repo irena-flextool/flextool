@@ -6,8 +6,11 @@
   which gets no new user); write new code on `ResultTable`.
   - **A new table:** the engine hands `RollBlock.report` a long polars frame; an `out_*` function returns
     `[(ResultTable.from_long(report, rows=["period", "time"], columns=["node"], value="value", name=NAME), NAME)]`.  Then
-    `ALL_OUTPUTS`, `OUTPUT_DIMS` / `OUTPUT_TRANSFORM`, `_output_descriptions`, and `reduced_cells.FEATURE_TABLES` when a solve
-    can leave the feature out.  Text (the name of an outage) goes into a table of its own.
+    `ALL_OUTPUTS`, `OUTPUT_DIMS` / `OUTPUT_TRANSFORM`, `_output_descriptions`, a field of `TimeSeriesResults`
+    (`scenario_comparison/data_models.py`: without it the comparison leaves the table out), and
+    `reduced_cells.FEATURE_TABLES` when a solve can leave the feature out.  Text (the name of an outage) goes into a table
+    of its own.
+  - Labels are never null: a frame with a null label, or with a value outside `all_rows` / `all_columns`, is refused.
   - **Say what a missing partner means:** `missing="error"` (default), `"empty"` or `0`, in `times`, `ratio`, `plus`, `minus`,
     `on_rows`, `times_column`, `pick`.  An empty cell of a partner that is there makes the result empty; sums skip empty cells.
   - polars leaves out `+ 0.0`: use `without_negative_zero()`.  `group_by` and joins need `maintain_order`.

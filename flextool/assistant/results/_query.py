@@ -243,8 +243,8 @@ def row_units_payload(table: Table, keep: list[str], entities: list[str] | None 
 
 
 def read_wide(table: Table, keep: list[str]):
-    """The row levels (as text) and the data columns *keep* (as floats, NaN read as empty) of *table* (from its
-    :func:`preload` frame when it has one)."""
+    """The row levels (as text) and the data columns *keep* (as floats, NaN read as empty, or the text of a text table) of
+    *table* (from its :func:`preload` frame when it has one)."""
     import polars as pl
 
     if table.wide is not None:
@@ -258,7 +258,7 @@ def read_wide(table: Table, keep: list[str]):
             raise _damaged() from None
         raise
     casts = [pl.col(level).cast(pl.String) for level in table.row_levels]
-    if keep:
+    if keep and not table.layout.text:
         casts.append(pl.col(keep).cast(pl.Float64, strict=False).fill_nan(None))
     return wide.with_columns(casts)
 
@@ -398,6 +398,8 @@ def run_query(table: Table, q: Query, *, scenario: str | None = None, value_only
         if q.group_by is not None or q.agg is not None:
             raise ToolError("membership_table", table=table.stem)
         return _membership(table, q)
+    if table.layout.text and (q.group_by is not None or q.agg is not None or value_only):
+        raise ToolError("text_table", table=table.stem)
     for level in q.filters:
         _check_level(table, level, "filters")
     for level in q.group_by or ():
@@ -406,7 +408,7 @@ def run_query(table: Table, q: Query, *, scenario: str | None = None, value_only
     measure_of = table.measure_of()
     semantics = {measure_of[p].semantics for p in keep}
     units = _units(table, keep)
-    if q.group_by is None and q.agg is None and not table.has_time:
+    if q.group_by is None and q.agg is None and (table.layout.text or not table.has_time):
         return _values(table, q, keep, semantics, units)
     if q.group_by is None and q.agg is None and not value_only:
         return _summary(table, q, keep, semantics, units)

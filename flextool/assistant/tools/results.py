@@ -93,7 +93,7 @@ def _with_scaled(payload: dict, value_columns: list[str], scaling: tuple[str, bo
 
 def _scaling_of(result: _query.Result, table: _query.Table) -> tuple[str, bool] | None:
     """The unit *result*'s values may be scaled in: plain values or a sum, mean, minimum or maximum of them."""
-    if result.mode not in ("values", "aggregate") or (result.mode == "aggregate" and result.agg not in _SCALED_AGGS):
+    if table.layout.text or result.mode not in ("values", "aggregate") or (result.mode == "aggregate" and result.agg not in _SCALED_AGGS):
         return None
     return table_scaling(result.units, table.measures, table.row_units)
 
@@ -251,6 +251,8 @@ def describe_result_table(ctx: AssistantContext, args: dict) -> dict:
         payload["unit_by_row"] = {table.row_level: {k: _row_shown(v) for k, v in row_units.items()}}
     if table.membership:
         payload["note"] = "This table is a set of names with no values."
+    elif table.layout.text:
+        payload["note"] = "The values of this table are text, not numbers."
     return _with_units_note(ctx, _verified(payload, rr))
 
 
@@ -521,6 +523,8 @@ def compare_runs(ctx: AssistantContext, args: dict) -> Fit:
         raise ToolError("table_in_no_run", table=stem, runs=[s[0] for s in sources])
     if present[0][1].membership:
         raise ToolError("membership_table", table=stem)
+    if present[0][1].layout.text:
+        raise ToolError("text_table", table=stem)
 
     overview = (q.group_by is None and q.agg is None and q.sort_by is None and q.top_n is None
                 and not args.get("by_difference"))
