@@ -50,7 +50,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 
 **Ratings.** After an outage a line may carry its capacity (× `availability`) × its `post_outage_rating_ratio`.
 
-**Investments.** New capacity raises the rating of a line, so N-1 security can make the model reinforce lines. The reactances and the number of circuits stay those of the existing network. A solve that can build a *new* line (no `existing` capacity) cannot have N-1 security: this is an input error. Two ways to use it:
+**Investments.** New capacity raises the rating of a line, so N-1 security can make the model reinforce lines. The reactances and the number of circuits stay those of the existing network, also when a line is extended beyond its lifetime, built again or partly retired. Where the `existing` of a period is 0, the circuits are those of the last period that has any. A solve that can build a *new* line (no `existing` capacity) cannot have N-1 security: this is an input error. Two ways to use it:
 
 - plan the investments without it (`reduce_network_detail_method` *n_1* in the investment solve) and check them in a dispatch solve with it, or
 - keep it in both, so that the lines are reinforced for N-1.

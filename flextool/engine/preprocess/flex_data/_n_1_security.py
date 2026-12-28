@@ -29,6 +29,8 @@ from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, outage_factors, transfer_factors
+from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
+from flextool.engine.preprocess.params._run_calendar import read_run_calendar
 from flextool.engine.preprocess.params._direct._common import _filter_param_by_periods
 from flextool.engine.preprocess.params._direct._groups import pdGroup_penalty_n_1_overload_from_source
 from flextool.engine.preprocess.params._direct._process import p_post_outage_rating_ratio_from_source
@@ -38,22 +40,44 @@ ALL_CIRCUITS_SUFFIX = "__all_circuits"
 _PAIR = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
 
 
-def _units(flex_data: FlexData, source_field: str) -> dict[tuple[str, str], float]:
-    """``{(process, period): number of units}``: the MW of ``p_entity_pre_existing`` (*source_field* ``input``: the
-    user's own ``existing``) or the units of ``p_process_existing_count`` (with what earlier solves built); at least 1."""
-    if source_field == "input":
-        size = frame_of(flex_data.p_unitsize).select(pl.col("p").cast(pl.Utf8), pl.col("value").alias("size"))
-        frame = frame_of(flex_data.p_entity_pre_existing)
-        if frame is None:
-            return {}
-        frame = (frame.select(pl.col("e").cast(pl.Utf8).alias("p"), pl.col("d").cast(pl.Utf8), "value")
-                 .join(size, on="p", how="inner").with_columns(pl.col("value") / pl.col("size")))
-    else:
-        frame = frame_of(flex_data.p_process_existing_count)
-        if frame is None:
-            return {}
-        frame = frame.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value")
-    return {(p, d): max(1.0, float(n)) for p, d, n in frame.select("p", "d", "value").iter_rows()}
+def _circuits(flex_data: FlexData, provider, source, lines: set[str]) -> dict[tuple[str, str], float]:
+    """``{(line, period): number of circuits}`` of the *lines* (at least 1): the user's ``existing`` of the period, which
+    is what ``reactance`` describes, whatever the solves build or retire and also after the end of its lifetime.  Where
+    it is 0 or missing (the line has capacity by another route) that of the last period before with a count; no entry
+    without one.  A forecast branch period has the count of its period."""
+    given = (_per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0)
+             .select(pl.col("e").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value", "is_scalar")
+             .filter(pl.col("e").is_in(sorted(lines))).collect())
+    constant = {e: v for e, _d, v, scalar in given.iter_rows() if scalar}
+    by_period: dict[str, dict[str, float]] = {}
+    for e, d, v, scalar in given.iter_rows():
+        if not scalar:
+            by_period.setdefault(e, {})[d] = v
+    periods = flex_data.dt["d"].cast(pl.Utf8).unique(maintain_order=True).to_list()
+    calendar = read_run_calendar(provider)
+    order = sorted(calendar.years, key=calendar.years.get) if calendar is not None else periods
+    branches = utf8_select(flex_data.period_branch_full, ("d", "b"))
+    anchor = dict(branches.select("b", "d").iter_rows()) if branches is not None else {}
+    out: dict[tuple[str, str], float] = {}
+    for d in periods:
+        own = d if d in order else anchor.get(d, d)
+        until = order[:order.index(own) + 1] if own in order else [own]
+        for e in lines:
+            counts = by_period.get(e, {})
+            count = constant.get(e) or next((counts[x] for x in reversed(until) if x in counts), None)
+            if count is not None:
+                out[e, d] = max(1.0, float(count))
+    return out
+
+
+def _link_units(flex_data: FlexData) -> dict[tuple[str, str], float]:
+    """``{(process, period): number of units}`` of ``p_process_existing_count`` (what earlier solves built included), at
+    least 1."""
+    frame = frame_of(flex_data.p_process_existing_count)
+    if frame is None:
+        return {}
+    return {(p, d): max(1.0, float(n))
+            for p, d, n in frame.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value").iter_rows()}
 
 
 def _cases(flex_data: FlexData) -> tuple[pl.DataFrame, list[tuple[str, int, frozenset[str]]]]:
@@ -105,7 +129,8 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     link_arcs = _link_arcs(flex_data, links, set(nodes))
     link_ends = {p: (min(s, k), max(s, k)) for p, s, k in link_arcs.select("p", "source", "sink").iter_rows()}
     susceptance = _susceptances(flex_data)
-    circuits, link_units = _units(flex_data, "input"), _units(flex_data, "now")
+    link_units = _link_units(flex_data)
+    circuits = _circuits(flex_data, provider, source, set(arcs["p"].to_list()))
     pairs: list[pl.DataFrame] = []
     split: dict[str, None] = {}
     steps, cases = _cases(flex_data)

@@ -217,6 +217,57 @@ def test_double_line(tmp_path_factory, alt, kwargs, expected) -> None:
     _assert_mw(_solve(tmp_path_factory, alt, _double(**kwargs)), **expected)
 
 
+_TWO_PERIODS = ("p2020", "p2025")
+#: A lifetime of 5 years ends at p2025.
+_ENDS = {"lifetime_method": "reinvest_choice", "lifetime_technical": 5.0}
+
+
+def _two_periods(*solves: str) -> list:
+    out = []
+    for solve in solves:
+        out += [["solve", solve, "period_timeset", _map("period", dict.fromkeys(_TWO_PERIODS, "2day"))],
+                ["solve", solve, "years_represented", _map("period", dict.fromkeys(_TWO_PERIODS, 5.0))]]
+    return out
+
+
+def _by_period(step, unit: str) -> dict[str, float]:
+    size = unitsize(step, unit)
+    rows = utf8(step.solution.value("v_flow")).filter((pl.col("p") == unit) & (pl.col("t") == "t0001"))
+    return {d: v * size for d, v in rows.select("d", "value").iter_rows()}
+
+
+def test_the_circuits_of_a_line_that_is_kept_beyond_its_lifetime(tmp_path_factory) -> None:
+    """The lifetime of the line ends at p2025 and the solve extends it (almost no cost).  Its circuits are those of ``existing`` in
+    both periods.  Alone (2 × 50 MW, demand 80) one circuit must do: 50.  As D beside E (above): 200."""
+    extended = {**_ENDS, "life_extension_cost": 0.01, "life_extension_years": 10.0}
+    invest = [["solve", SOLVE, name, _names(list(_TWO_PERIODS))]
+              for name in ("invest_periods", "realized_invest_periods", "realized_periods")]
+    alone = {"ab": ("A", "B", {"existing": 2.0, "virtual_unitsize": 50.0, "reactance": 0.1, **extended})}
+    step = _solve(tmp_path_factory, "n1_ext_alone", _model(alone, 80.0, extra=_two_periods(SOLVE) + invest))
+    assert _by_period(step, "gA") == {d: pytest.approx(50.0, abs=1e-4) for d in _TWO_PERIODS}
+    beside = {"D": ("A", "B", {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1, **extended}),
+              "E": ("A", "B", {"existing": 100.0, "reactance": 0.2})}
+    step = _solve(tmp_path_factory, "n1_ext_beside", _model(beside, 300.0, extra=_two_periods(SOLVE) + invest))
+    assert _by_period(step, "gA") == {d: pytest.approx(200.0, abs=1e-4) for d in _TWO_PERIODS}
+
+
+@pytest.mark.parametrize("existing", [2.0, _map("period", {"p2020": 2.0, "p2025": 0.0})], ids=["constant", "period_map"])
+def test_the_circuits_of_a_line_that_an_earlier_solve_rebuilt(tmp_path_factory, existing) -> None:
+    """s1 (without N-1) builds the 2 × 50 MW of ab again where they are gone in p2025: at 1 CUR/kW the line is worth it for a demand of
+    100.  s2 dispatches with N-1: one circuit must do in both periods, 50 MW each.  With a period map ``existing`` is 0 in p2025: the
+    circuits are those of the last period that has any."""
+    line = {"existing": existing, "virtual_unitsize": 50.0, "reactance": 0.1, "invest_method": "invest_no_limit",
+            "invest_cost": 1.0, "lifetime_technical": 5.0, "lifetime_method": "reinvest_choice"}
+    extra = [["model", "flexTool", "solves", _names(["s1", "s2"])], ["solve", "s1", "reduce_network_detail_method", b64("n_1")],
+             ["solve", "s1", "invest_periods", _names(list(_TWO_PERIODS))],
+             ["solve", "s1", "realized_invest_periods", _names(list(_TWO_PERIODS))],
+             ["solve", "s2", "realized_periods", _names(list(_TWO_PERIODS))]]
+    extra += [["solve", s, "solve_mode", b64("single_solve")] for s in ("s1", "s2")] + _two_periods("s1", "s2")
+    steps = _solve(tmp_path_factory, "n1_rebuilt", _model({"ab": ("A", "B", line)}, 100.0, extra=extra, entities=[
+        ["solve", "s1", None], ["solve", "s2", None]]), only=False)
+    assert _by_period(steps["s2"], "gA") == {d: pytest.approx(50.0, abs=1e-3) for d in _TWO_PERIODS}
+
+
 def test_a_line_that_is_the_only_path_is_not_checked(tmp_path_factory, coded_log) -> None:
     """One line A-B of 100 MW, demand 80 at B: its outage splits the network, no row, one note that names it.  As two circuits of
     50 MW the outage of one leaves 50 MW: gA = 50, gB = 30."""
