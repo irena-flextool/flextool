@@ -53,6 +53,7 @@ from flextool.engine.preprocess.emit._base_steps import (
     read_new_step_base_steps,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import PdLookup
+from flextool.engine.preprocess.emit._vectorize import _value_lookup
 
 _ANNUAL = "scale_to_annual_flow"
 _PROPORTION = "scale_in_proportion"
@@ -70,17 +71,6 @@ def _col_strings(df: pl.DataFrame | None, idx: int) -> list[str]:
     if df is None:
         return []
     return [str(v) for v in df.get_column(df.columns[idx]).to_list() if v is not None and str(v) != ""]
-
-
-def _keyed_float(df: pl.DataFrame | None, n_keys: int, names: list[str]) -> pl.DataFrame:
-    """``df``'s first ``n_keys`` columns as Utf8 ``names`` plus a Float64 ``value`` (unparsable values dropped)."""
-    schema = {**{n: pl.Utf8 for n in names}, "value": pl.Float64}
-    if df is None:
-        return pl.DataFrame(schema=schema)
-    cols = df.columns
-    return (df.select([pl.col(cols[i]).cast(pl.Utf8).alias(names[i]) for i in range(n_keys)]
-                      + [pl.col(cols[n_keys]).cast(pl.Utf8).cast(pl.Float64, strict=False).alias("value")])
-            .drop_nulls())
 
 
 def _fmt(v: float) -> str:
@@ -114,8 +104,8 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
     times = _col_strings(_frame(provider, solve_data_dir / "time.csv"), 0)
     pn = PdLookup(pd_csv=input_dir / "pd_node.csv", p_csv=input_dir / "p_node.csv",
                   period_branch_csv=solve_data_dir / "period__branch.csv", provider=provider)
-    pd_node = {(r[0], r[1], r[2]): r[3] for r in _keyed_float(
-        _frame(provider, solve_data_dir / "pdNode.csv"), 3, ["node", "param", "period"]).iter_rows()}
+    pd_node = {(r[0], r[1], r[2]): r[3] for r in _value_lookup(
+        _frame(provider, solve_data_dir / "pdNode.csv"), (0, 1, 2), 3, ["node", "param", "period"], "value").iter_rows()}
 
     def _period_value(n: str, param: str, d: str) -> float | None:
         """``pdNode[n, param, d]`` (the value the scaling uses), or None when the input gives none for *d* (a 0
@@ -125,13 +115,14 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
 
     stochastic_nodes = set(_col_strings(_frame(provider, input_dir / "pbt_node_inflow.csv"), 0))
     explicit_nodes = set(_col_strings(_frame(provider, solve_data_dir / "pt_node_inflow.csv"), 0))
-    full_timeline = {r[0]: r[1] for r in _keyed_float(
-        _frame(provider, solve_data_dir / "node_full_timeline_flow.csv"), 1, ["node"]).iter_rows()}
+    full_timeline = {r[0]: r[1] for r in _value_lookup(
+        _frame(provider, solve_data_dir / "node_full_timeline_flow.csv"), (0,), 1, ["node"], "value").iter_rows()}
 
     scaled_nodes = sorted({n for n, _m in pairs})
-    pti = (_keyed_float(frames.get("ptNode_inflow.csv"), 2, ["node", "time"])
+    pti = (_value_lookup(frames.get("ptNode_inflow.csv"), (0, 1), 2, ["node", "time"], "value")
            .filter(pl.col("node").is_in(scaled_nodes)))
-    weights = _keyed_float(_frame(provider, solve_data_dir / "timestep_weight.csv"), 2, ["period", "time"])
+    weights = _value_lookup(_frame(provider, solve_data_dir / "timestep_weight.csv"), (0, 1), 2, ["period", "time"],
+                            "value")
     # A stochastic branch period's complete steps are its parent's (the mapping complete_hours_in_period uses).
     dtc_pairs = complete_steps_by_period(solve_data_dir, periods, provider=provider)
     dt_complete = pl.DataFrame({"period": [d for d, _t in dtc_pairs], "time": [t for _d, t in dtc_pairs]},
@@ -153,37 +144,53 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
     # the original series (input/pt_node_inflow, else the p_node constant).
     n_of, _absorbed = read_new_step_base_steps(solve_data_dir, provider=provider)
     base_steps = base_steps_of_solve_steps(solve_data_dir, provider=provider)
-    const = {r[0]: r[2] for r in _keyed_float(_frame(provider, input_dir / "p_node.csv"), 2, ["node", "param"])
-             .filter(pl.col("param") == "inflow").iter_rows()}
-    peak_value = {(r[0], r[1]): r[2] for r in pti.iter_rows()}
+    const = {n: v for n, v in _value_lookup(_frame(provider, input_dir / "p_node.csv"), (0,), 2, ["node"], "value",
+                                            param=(1, "inflow")).iter_rows()}
+    peak_inflow = pti
     if n_of:
-        base = _keyed_float(_frame(provider, input_dir / "pt_node_inflow.csv"), 2, ["node", "time"])
-        explicit_nodes = set(base.get_column("node").to_list())
-        peak_value = {(r[0], r[1]): r[2] for r in base.iter_rows()}
-    hours = {r[0]: r[1] for r in _keyed_float(
-        _frame(provider, solve_data_dir / "complete_hours_in_period.csv"), 1, ["period"]).iter_rows()}
-    share = {r[0]: r[1] for r in _keyed_float(
-        _frame(provider, solve_data_dir / "complete_period_share_of_year_calc.csv"), 1, ["period"]).iter_rows()}
+        peak_inflow = _value_lookup(_frame(provider, input_dir / "pt_node_inflow.csv"), (0, 1), 2, ["node", "time"],
+                                    "value")
+        explicit_nodes = set(peak_inflow.get_column("node").to_list())
+    peak_nodes = sorted({n for n, m in pairs if m == _PEAK})
+    node_const = pl.DataFrame({"node": peak_nodes, "const": [const.get(n, 0.0) for n in peak_nodes]},
+                              schema={"node": pl.Utf8, "const": pl.Float64})
+    original_steps = pl.DataFrame([(d, tb) for d, t in dtc_pairs for tb in base_steps.get(t, (t,))] if peak_nodes else [],
+                                  schema={"period": pl.Utf8, "time": pl.Utf8}, orient="row")
+    # (node, period) -> the highest and the lowest inflow of the period's original steps.
+    extremes = {(n, d): (hi, lo) for n, d, hi, lo in (
+        node_const.filter(pl.col("node").is_in(sorted(explicit_nodes)))
+        .join(original_steps, how="cross")
+        .join(peak_inflow, on=["node", "time"], how="left")
+        .with_columns(pl.col("value").fill_null(pl.col("const")))
+        .group_by("node", "period").agg(pl.col("value").max().alias("hi"), pl.col("value").min().alias("lo"))
+        .iter_rows())}
+    hours = {r[0]: r[1] for r in _value_lookup(
+        _frame(provider, solve_data_dir / "complete_hours_in_period.csv"), (0,), 1, ["period"], "value").iter_rows()}
+    share = {r[0]: r[1] for r in _value_lookup(
+        _frame(provider, solve_data_dir / "complete_period_share_of_year_calc.csv"), (0,), 1, ["period"],
+        "value").iter_rows()}
     w_of = {(r[0], r[1]): r[2] for r in weights.iter_rows()}
 
     def _old_peak(n: str, d: str) -> tuple[float, float]:
         """``(sign, peak)`` of the inflow profile in period *d* as the peak scaling reads them."""
         if n in explicit_nodes:
-            vals = [peak_value.get((n, tb), const.get(n, 0.0))
-                    for t in steps_of.get(d, ()) for tb in base_steps.get(t, (t,))] or [0.0]
-            hi, lo = max(vals), min(vals)
+            hi, lo = extremes.get((n, d), (0.0, 0.0))
             sign = 1.0 if abs(hi) >= abs(lo) else -1.0
         else:
             hi = lo = const.get(n, 0.0)
             sign = 1.0 if hi >= 0 else -1.0
         return sign, hi if sign >= 0 else lo
 
-    slope = {(r[0], r[1]): r[2] for r in _keyed_float(frames.get("new_old_slope.csv"), 2, ["n", "d"]).iter_rows()}
-    section = {(r[0], r[1]): r[2] for r in _keyed_float(frames.get("new_old_section.csv"), 2, ["n", "d"]).iter_rows()}
-    steps_of = {}
+    steps_of: dict[str, list[str]] = {}
     for d, t in dt_complete.iter_rows():
         steps_of.setdefault(d, []).append(t)
-    pti_of = {(r[0], r[1]): r[2] for r in pti.iter_rows()}
+    peaks = [(n, d, v) for n in peak_nodes for d in periods if (v := _period_value(n, "peak_inflow", d))]
+    flips = _direction_changes(
+        pl.DataFrame(peaks, schema={"node": pl.Utf8, "period": pl.Utf8, "peak": pl.Float64}, orient="row"),
+        _value_lookup(frames.get("new_old_slope.csv"), (0, 1), 2, ["node", "period"], "slope"),
+        _value_lookup(frames.get("new_old_section.csv"), (0, 1), 2, ["node", "period"], "section"),
+        dt_complete.with_columns(pl.col("time").replace_strict(n_of, default=1.0, return_dtype=pl.Float64).alias("n")),
+        pti)
 
     def _steps_a_year(d: str) -> float:
         """``8760 · S_d / H_d``: time steps a year as the peak scaling counts them (8760 on 1 h steps)."""
@@ -238,33 +245,44 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
                                   f"{'demand into supply' if sign < 0 else 'supply into demand'}. Give peak_inflow "
                                   "with the sign of the inflow (negative for a demand)")
                     continue
-                _warn_peak(n, d, af, peak, slope.get((n, d)), section.get((n, d)),
-                           [(pti_of.get((n, t), 0.0), n_of.get(t, 1.0)) for t in steps_of.get(d, ())],
-                           _steps_a_year(d))
+                _warn_peak(n, d, af, peak, flips.get((n, d)), _steps_a_year(d))
     if errors:
         raise FlexToolConfigError(
             "Inflow scaling cannot be applied:\n  - " + "\n  - ".join(errors)
             + "\nSee docs/how_to/basics.md 'How to set the demand in a node' for what each inflow_method needs.")
 
 
-def _warn_peak(n: str, d: str, af: float, peak: float, slope: float | None, section: float | None,
-               old: list[tuple[float, float]], steps_a_year: float) -> None:
+def _direction_changes(peaks: pl.DataFrame, slope: pl.DataFrame, section: pl.DataFrame, steps: pl.DataFrame,
+                       inflow: pl.DataFrame) -> dict[tuple[str, str], tuple[int, float]]:
+    """``{(node, period): (number of steps, furthest value)}`` of the scaled inflow ``slope · v − section · n`` that has
+    the opposite direction of ``peak`` where the original inflow ``v`` has not.
+
+    ``peaks`` ``(node, period, peak)``, ``slope`` / ``section`` ``(node, period, …)`` (a pair without them is left out),
+    ``steps`` ``(period, time, n)`` with the ``n`` original steps of a solve step, ``inflow`` ``(node, time, value)``
+    (no row = 0)."""
+    s = pl.when(pl.col("peak") > 0).then(1.0).otherwise(-1.0)
+    old = pl.col("value").fill_null(0.0)
+    scaled = pl.col("slope") * old - pl.col("section") * pl.col("n")
+    return {(n, d): (count, worst) for n, d, count, worst in (
+        peaks.join(slope, on=["node", "period"], how="inner").join(section, on=["node", "period"], how="inner")
+        .join(steps, on="period", how="inner").join(inflow, on=["node", "time"], how="left")
+        .filter((s * old >= 0) & (s * scaled < -1e-9 * pl.col("peak").abs()))
+        .group_by("node", "period").agg(pl.len(), scaled.sort_by(s * scaled).first().alias("worst"))
+        .iter_rows())}
+
+
+def _warn_peak(n: str, d: str, af: float, peak: float, flipped: tuple[int, float] | None, steps_a_year: float) -> None:
     """Warnings of ``scale_to_annual_and_peak_flow`` for a well-defined but likely unintended result.
 
-    ``old`` holds ``(inflow, original steps)`` of each solve step; ``steps_a_year`` is ``8760 · S / H``.
+    ``flipped`` is the entry of :func:`_direction_changes`; ``steps_a_year`` is ``8760 · S / H``.
     """
     reach = abs(peak) * steps_a_year
     if af > reach:
         run_warnings.warn("W-0510", n, per_run=True, details={n: (
             f"period '{d}': annual_flow {_fmt(af)} is above |peak_inflow| x {_fmt(steps_a_year)} time steps a year "
             f"= {_fmt(reach)}; no profile with peak {_fmt(peak)} reaches it")})
-    if slope is None or section is None:
-        return
-    s = 1.0 if peak > 0 else -1.0
-    tol = 1e-9 * abs(peak)
-    flipped = [slope * v - section * k for v, k in old if s * v >= 0 and s * (slope * v - section * k) < -tol]
-    if flipped:
-        worst = min(flipped, key=lambda x: s * x)
+    if flipped is not None:
+        count, worst = flipped
         run_warnings.warn("W-0511", n, per_run=True, details={n: (
-            f"period '{d}': the scaled inflow changes direction at {len(flipped)} timestep(s) (down to "
+            f"period '{d}': the scaled inflow changes direction at {count} timestep(s) (down to "
             f"{_fmt(worst)} against peak_inflow {_fmt(peak)}, annual_flow {_fmt(af)})")})

@@ -25,6 +25,7 @@ import polars as pl
 
 from flextool.engine.preprocess._provider_io import _emit, _provider_key
 from flextool.engine.preprocess.emit._period_params import derive_pdtNodeInflow
+from flextool.engine.preprocess.emit._vectorize import _value_lookup
 
 PEAK_DEMAND = "solve_data/pdGroup_peak_demand.csv"
 
@@ -159,26 +160,13 @@ def derive_capacity_margin_peak(input_dir: Path, solve_data_dir: Path, *, provid
 
     # The raw per-step inflow: the explicit value of a (node, step), else the node's constant inflow.
     nodes = _column(_frame(provider, input_dir / "node.csv"))
-    constant: dict[str, float] = {}
-    p_node = _frame(provider, input_dir / "p_node.csv")
-    if p_node is not None:
-        for n, par, v in p_node.select(p_node.columns[:3]).iter_rows():
-            if par == "inflow" and n is not None:
-                try:
-                    constant[str(n)] = float(v)
-                except (TypeError, ValueError):
-                    continue
-    explicit: dict[tuple[str, str], float] = {}
-    pti = _frame(provider, input_dir / "pt_node_inflow.csv")
-    if pti is not None:
-        for n, t, v in pti.select(pti.columns[:3]).iter_rows():
-            if n is not None and t is not None:
-                try:
-                    explicit[(str(n), str(t))] = float(v)
-                except (TypeError, ValueError):
-                    continue
-    times = sorted({t for _d, t in steps})
-    pt_inflow = {(n, t): explicit.get((n, t), constant.get(n, 0.0)) for n in nodes for t in times}
+    explicit = _value_lookup(_frame(provider, input_dir / "pt_node_inflow.csv"), (0, 1), 2, ["node", "time"], "v_t")
+    constant = _value_lookup(_frame(provider, input_dir / "p_node.csv"), (0,), 2, ["node"], "v_c", param=(1, "inflow"))
+    pt_inflow = (pl.DataFrame({"node": list(dict.fromkeys(nodes))}, schema={"node": pl.Utf8})
+                 .join(pl.DataFrame({"time": sorted({t for _d, t in steps})}, schema={"time": pl.Utf8}), how="cross")
+                 .join(explicit, on=["node", "time"], how="left")
+                 .join(constant, on="node", how="left")
+                 .select("node", "time", pl.coalesce("v_t", "v_c", pl.lit(0.0)).alias("v_pti")))
 
     inflow = derive_pdtNodeInflow(
         input_dir, solve_data_dir, provider=provider, steps=steps, pt_inflow=pt_inflow,

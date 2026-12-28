@@ -62,11 +62,16 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     _check_pre_reveal_reads_have_forecast,
     _check_forecast_covers_horizon,
     _check_ungrouped_reads_have_realized_branch,
-    fold_over_tiers,
     read_fan_for_d,
-    ts_tiers,
 )
-from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
+from flextool.engine.preprocess.emit._vectorize import (
+    _to_utf8_frame,
+    _value_lookup,
+    build_entity_dt_grid,
+    build_fold_frame,
+    coalesce_value,
+    collect_value_frame,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -128,63 +133,13 @@ def _read_pbt_reserve(
     return out
 
 
-# Reserve param table fixed across the writers — flextool_base.dat L183
-# defines only the ``reservation`` reserveTimeParam.  Default per
-# reserveParam_defaults (mod L493) is 0 for reservation.
-_RESERVE_TIME_PARAMS: tuple[str, ...] = ("reservation",)
-_RESERVATION_DEFAULT: float = 0.0
+# The only time parameter of a reserve group (flextool_base.dat L183).
+_RESERVE_TIME_PARAM = "reservation"
 
 
 # ---------------------------------------------------------------------------
 # write_pdtReserve_upDown_group  (mod L1319)
 # ---------------------------------------------------------------------------
-
-
-def _resolve_pdtReserve(
-    r: str, ud: str, g: str, param: str, d: str, t: str,
-    *,
-    pbt: dict[tuple[str, str, str, str, str, str, str], float],
-    pt: dict[tuple[str, str, str, str, str], float],
-    p: dict[tuple[str, str, str, str], float],
-    ts_for_d: dict[str, list[str]],
-    tb_for_d: dict[str, list[str]],
-    pe_for_d: dict[str, list[str]],
-    g_stoch: bool,
-    fan_for_d: "dict[str, list[str]] | None" = None,
-    tiers_by_d: "dict[str, list[list[str]]] | None" = None,
-) -> float:
-    """4-branch fallback mirroring ``pdtReserve_upDown_group``'s mod body.
-
-    Branches mirror ``pdtProcess``'s branches 1, 2, 4, 5 (no period axis,
-    no def1 — and the scalar branch returns the table's default of 0
-    for ``reservation`` when the (r, ud, g) row is missing).  *fan_for_d*
-    (``branch_time_start``) is the fan start of a fold cell's second (in a roll: first) tier; *tiers_by_d* (period ->
-    :func:`ts_tiers`) lets a caller compute the tiers once per period instead of once per cell.
-    """
-    # Branch 1: stochastic + outer-d's tb; ts = d's own first step and the fan start in ts_tiers order
-    # (per value cell).
-    tiers = tiers_by_d.get(d) if tiers_by_d is not None else None
-    if tiers is None:
-        tiers = ts_tiers(d, ts_for_d, fan_for_d if fan_for_d is not None else {})
-    if g_stoch:
-        v = fold_over_tiers(pbt, (r, ud, g, param), [tb_for_d.get(d, ())], tiers, t)
-        if v is not None:
-            return v
-    # Branch 2: parent period pe of d, tb from solve_branch[pe], same ts tiers.
-    pe_list = pe_for_d.get(d, ())
-    if pe_list:
-        v = fold_over_tiers(pbt, (r, ud, g, param), [tb_for_d.get(pe, ()) for pe in pe_list], tiers, t)
-        if v is not None:
-            return v
-    # Branch 3: time axis.
-    v = pt.get((r, ud, g, param, t))
-    if v is not None:
-        return v
-    # Branch 4: scalar (with table default 0 for ``reservation``).
-    v = p.get((r, ud, g, param))
-    if v is not None:
-        return v
-    return _RESERVATION_DEFAULT
 
 
 def derive_pdtReserve_upDown_group(
@@ -193,6 +148,10 @@ def derive_pdtReserve_upDown_group(
 ) -> pl.DataFrame:
     """Build the canonical ``pdtReserve_upDown_group`` frame
     ``(reserve, upDown, group, param, period, time, value)``.
+
+    The value of a cell is the first that exists of: the stochastic fold (a group with ``include_stochastics``), the
+    parent-period fold (the realized branch), the time map, the constant, 0 (``build_fold_frame`` and ``coalesce``, as
+    :func:`~._period_params.derive_pdtProfile`; no period axis).
 
     Value column is pre-rendered with ``repr(float(v))`` for byte
     parity with the legacy emitter.
@@ -204,12 +163,11 @@ def derive_pdtReserve_upDown_group(
     pbt = _read_pbt_reserve(
         solve_data_dir / "pbt_reserve__upDown__group.csv", provider=provider,
     )
-    pt = _read_keyed5_float(
-        solve_data_dir / "pt_reserve__upDown__group.csv", provider=provider,
-    )
-    p = _read_keyed4_float(
-        input_dir / "p_reserve__upDown__group.csv", provider=provider,
-    )
+    key_cols = ["reserve", "upDown", "group", "param"]
+    pt = _value_lookup(provider.get(_provider_key(solve_data_dir / "pt_reserve__upDown__group.csv")),
+                       (0, 1, 2, 3, 4), 5, [*key_cols, "time"], "v_pt", nonempty_keys=True)
+    p = _value_lookup(provider.get(_provider_key(input_dir / "p_reserve__upDown__group.csv")),
+                      (0, 1, 2, 3), 4, key_cols, "v_p", nonempty_keys=True)
 
     ts_for_d = _read_pairs_to_dict(
         solve_data_dir / "first_timesteps.csv", 0, provider=provider,
@@ -251,27 +209,21 @@ def derive_pdtReserve_upDown_group(
     _check_forecast_covers_horizon(pbt_in_use, 3, groups_stoch, tb_for_d, ts_for_d, pe_for_d, fan_for_d,
                                           solve_data_dir, provider=provider, member_pos=2, kind="reserve")
 
-    tiers_by_d = {d: ts_tiers(d, ts_for_d, fan_for_d) for d in dict.fromkeys(d for d, _t in dt)}
-    rows: list[tuple] = []
-    for (r, ud, g) in rug:
-        g_stoch = g in groups_stoch
-        for param in _RESERVE_TIME_PARAMS:
-            for (d, t) in dt:
-                val = _resolve_pdtReserve(
-                    r, ud, g, param, d, t,
-                    pbt=pbt, pt=pt, p=p,
-                    ts_for_d=ts_for_d,
-                    tb_for_d=tb_for_d,
-                    pe_for_d=pe_for_d,
-                    g_stoch=g_stoch,
-                    fan_for_d=fan_for_d,
-                    tiers_by_d=tiers_by_d,
-                )
-                rows.append((r, ud, g, param, d, t, repr(float(val))))
-    return _to_utf8_frame(
-        ("reserve", "upDown", "group", "param", "period", "time", "value"),
-        rows,
+    out_cols = [*key_cols, "period", "time"]
+    fold = build_fold_frame(
+        pbt=pbt_in_use, pbt_key_cols=key_cols, out_key_cols=out_cols, ts_for_d=ts_for_d, tb_for_d=tb_for_d,
+        pe_for_d=pe_for_d, stoch_entities=groups_stoch, stoch_filter_cols=["group"], periods=[d for d, _t in dt],
+        fan_for_d=fan_for_d,
     )
+    out = (build_entity_dt_grid([(*key, _RESERVE_TIME_PARAM) for key in rug], dt, key_cols=key_cols)
+           .join(pt, on=[*key_cols, "time"], how="left")
+           .join(p, on=key_cols, how="left"))
+    out = (out.join(fold, on=out_cols, how="left") if fold is not None
+           else out.with_columns(pl.lit(None, dtype=pl.Float64).alias("v_fold")))
+    # A fold of -0.0 is written as 0.0.
+    v_fold = pl.when(pl.col("v_fold") == 0.0).then(0.0).otherwise(pl.col("v_fold"))
+    return collect_value_frame(
+        out.with_columns(coalesce_value([v_fold, pl.col("v_pt"), pl.col("v_p"), pl.lit(0.0)])), key_cols=out_cols)
 
 
 def emit_pdtReserve_upDown_group(
@@ -302,42 +254,23 @@ def _compute_process_reserve_active(
     (:func:`~flextool.engine.preprocess._reserve_methods.demanded_reserves`);
     ``params/_derived.prundt_from_source`` applies the same rule to the DB.
     """
-    pdt_reserve: dict[tuple[str, str, str, str, str, str], float] = {}
-    pdt_path = solve_data_dir / "pdtReserve_upDown_group.csv"
-    pdt_df = provider.get(_provider_key(pdt_path))
-    if pdt_df is not None:
-        for row in pdt_df.iter_rows():
-            if len(row) < 7:
-                continue
-            c = [_cell_str(row[i]) for i in range(6)]
-            if all(c):
-                try:
-                    pdt_reserve[(c[0], c[1], c[2], c[3], c[4], c[5])] = float(row[6])
-                except (ValueError, TypeError):
-                    continue
-
-    rug_by_ru: dict[tuple[str, str], list[str]] = {}
-    for r, ud, g in _read_n_col(
-        solve_data_dir / "reserve__upDown__group.csv", 3, provider=provider,
-    ):
-        rug_by_ru.setdefault((r, ud), []).append(g)
-
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
     prun = _read_n_col(
         input_dir / "process__reserve__upDown__node.csv", 4, provider=provider,
     )
-
-    reservation_pairs: set[tuple[str, str]] = set()
-    for (p, r, ud, n) in prun:
-        groups = rug_by_ru.get((r, ud), ())
-        total = 0.0
-        for g in groups:
-            for (d, t) in dt:
-                total += pdt_reserve.get(
-                    (r, ud, g, "reservation", d, t), 0.0,
-                )
-        if total != 0.0:
-            reservation_pairs.add((r, ud))
+    # The reserves whose reservation, summed over their groups and the solve's steps, is not 0.
+    reservation = _value_lookup(
+        provider.get(_provider_key(solve_data_dir / "pdtReserve_upDown_group.csv")), (0, 1, 2, 4, 5), 6,
+        ["reserve", "upDown", "group", "period", "time"], "value", param=(3, _RESERVE_TIME_PARAM), nonempty_keys=True)
+    steps = pl.DataFrame(_read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider),
+                         schema={"period": pl.Utf8, "time": pl.Utf8}, orient="row")
+    groups = pl.DataFrame(_read_n_col(solve_data_dir / "reserve__upDown__group.csv", 3, provider=provider),
+                          schema={"reserve": pl.Utf8, "upDown": pl.Utf8, "group": pl.Utf8}, orient="row")
+    reservation_pairs: set[tuple[str, str]] = set(
+        reservation.join(groups, on=["reserve", "upDown", "group"], how="inner")
+        .join(steps, on=["period", "time"], how="inner")
+        .group_by("reserve", "upDown").agg(pl.col("value").sum())
+        .filter(pl.col("value") != 0.0)
+        .select("reserve", "upDown").iter_rows())
 
     # Dynamic / n-1 requirements are reserve demand by themselves
     # (``demanded_reserves``).

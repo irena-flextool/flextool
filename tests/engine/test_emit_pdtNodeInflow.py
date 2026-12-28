@@ -232,3 +232,20 @@ def test_pdtNodeInflow_fan_start_fallback(case, tmp_path):
     for e in ("X", "Y"):
         for d, t in STEPS:
             assert leg[(e, d, t)] == repr(expected_fold(rolling).get((e, d, t), 0.0)), (e, d, t, leg)
+
+
+def test_pdtNodeInflow_last_row_and_missing_values(tmp_path):
+    """``use_original``: the last of two rows of a step counts, and a step without a readable value has no inflow."""
+    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+
+    provider = FlexDataProvider()
+    for key, columns, rows in (
+            ("input/node", ["node"], [("n",)]),
+            ("solve_data/nodeBalance", ["node"], [("n",)]),
+            ("solve_data/node__inflow_method", ["node", "method"], [("n", "use_original")]),
+            ("solve_data/steps_in_use", ["period", "time"], [("p1", "t1"), ("p1", "t2"), ("p1", "t3")]),
+            ("solve_data/ptNode_inflow", ["node", "time", "value"], [("n", "t1", "-5.0"), ("n", "t1", "-6.0"),
+                                                                     ("n", "t3", None)])):
+        provider.put(key, pl.DataFrame(rows, schema=columns, orient="row"))
+    df = derive_pdtNodeInflow(tmp_path / "input", tmp_path / "solve_data", provider=provider)
+    assert df.rows() == [("n", "p1", "t1", "-6.0"), ("n", "p1", "t2", "0.0"), ("n", "p1", "t3", "0.0")]

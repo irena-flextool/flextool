@@ -9,6 +9,7 @@ from flextool.engine.preprocess._provider_io import (
     _cell_str,
     _emit,
     _provider_key,
+    _read_keyed4_float,
     _read_pairs,
     _read_pairs_to_dict,
     _read_singles,
@@ -20,11 +21,11 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     read_fan_for_d,
 )
 from flextool.engine.preprocess.emit._vectorize import (
+    _value_lookup,
     build_entity_dt_grid,
     build_fold_frame,
     coalesce_value,
     collect_value_frame,
-    lift_dict_to_lookup,
 )
 
 
@@ -72,53 +73,18 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
     ``(profile, tb, ts, t)`` (NO param), so the fold key cols are the
     single ``["profile"]`` column.
 
-    The vectorized lookups are lifted from the de-duplicated reader dicts (``pbt`` / ``pt`` / ``p``, the three
-    fold-index dicts and the stochastic-profile union over process / node / process_node bindings).
+    The lookups hold one row per key, the last value (``_value_lookup``).  ``pbt`` stays a dict: the coverage checks
+    read it.
     """
     profiles = _read_singles(input_dir / "profile.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
 
     # pbt / pt / p loaders.
-    pbt_profile: dict[tuple[str, str, str, str], float] = {}
-    pbt_path = solve_data_dir / "pbt_profile.csv"
-    pbt_df = provider.get(_provider_key(pbt_path))
-    if pbt_df is not None:
-        for row in pbt_df.iter_rows():
-            if len(row) < 5:
-                continue
-            c0, c1, c2, c3 = (_cell_str(row[0]), _cell_str(row[1]),
-                              _cell_str(row[2]), _cell_str(row[3]))
-            if c0 and c1 and c2 and c3:
-                try:
-                    pbt_profile[(c0, c1, c2, c3)] = float(row[4])
-                except (ValueError, TypeError):
-                    continue
-    pt_profile: dict[tuple[str, str], float] = {}
-    pt_path = solve_data_dir / "pt_profile.csv"
-    pt_df = provider.get(_provider_key(pt_path))
-    if pt_df is not None:
-        for row in pt_df.iter_rows():
-            if len(row) < 3:
-                continue
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 and c1:
-                try:
-                    pt_profile[(c0, c1)] = float(row[2])
-                except (ValueError, TypeError):
-                    continue
-    p_profile: dict[str, float] = {}
-    p_path = input_dir / "p_profile.csv"
-    p_df = provider.get(_provider_key(p_path))
-    if p_df is not None:
-        for row in p_df.iter_rows():
-            if len(row) < 2:
-                continue
-            c0 = _cell_str(row[0])
-            if c0:
-                try:
-                    p_profile[c0] = float(row[1])
-                except (ValueError, TypeError):
-                    continue
+    pbt_profile = _read_keyed4_float(solve_data_dir / "pbt_profile.csv", provider=provider)
+    pt_lookup = _value_lookup(provider.get(_provider_key(solve_data_dir / "pt_profile.csv")), (0, 1), 2,
+                              ["profile", "time"], "v_pt", nonempty_keys=True)
+    p_lookup = _value_lookup(provider.get(_provider_key(input_dir / "p_profile.csv")), (0,), 1,
+                             ["profile"], "v_p", nonempty_keys=True)
 
     # Branch indices.
     ts_for_d = _read_pairs_to_dict(
@@ -187,9 +153,6 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
     grid = build_entity_dt_grid(
         [(p,) for p in profiles], dt, key_cols=key_cols)
 
-    pt_df_lk = lift_dict_to_lookup(pt_profile, ["profile", "time"], "v_pt")
-    p_df_lk = lift_dict_to_lookup(p_profile, ["profile"], "v_p")
-
     fold = build_fold_frame(
         pbt=pbt_profile,
         pbt_key_cols=["profile"],
@@ -205,8 +168,8 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
 
     out = (
         grid
-        .join(pt_df_lk, on=["profile", "time"], how="left")
-        .join(p_df_lk, on=["profile"], how="left")
+        .join(pt_lookup, on=["profile", "time"], how="left")
+        .join(p_lookup, on=["profile"], how="left")
     )
     if fold is not None:
         out = out.join(fold, on=out_cols, how="left")

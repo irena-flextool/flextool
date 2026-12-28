@@ -3,8 +3,9 @@
 ### Improvements
 - **Writing the variables of a large solve takes less time**: 1.8 s instead of 3.1 s for one of 286,000 × 243,000.  The
   results do not change.
-- **The input data of a solve is prepared faster**: the efficiency curves of the units and connections are calculated once,
-  not twice.  The results do not change.
+- **The input data of a solve is prepared faster**, by 0.8 s for one of 286,000 × 243,000: the efficiency curves of the units and
+  connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
+  are read faster too.  The results do not change.
 
 ## Unreleased
 

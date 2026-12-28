@@ -103,6 +103,12 @@ def test_peak_scaling_beyond_reach_warns(tmp_path_factory, coded_log) -> None:
     assert _west_inflow(step).min() < -1100.0
 
 
+def test_peak_scaling_at_its_reach_does_not_warn(tmp_path_factory, coded_log) -> None:
+    """annual_flow 1100 x 8760 = 9 636 000 MWh is exactly what a flat profile at peak_inflow gives: it can be reached."""
+    _run(tmp_path_factory, "is_peak_at_reach", _west(inflow_method=PEAK, annual_flow=9636000, peak_inflow=-1100))
+    assert "W-0510" not in coded_log()
+
+
 def test_peak_scaling_direction_flip_warns(tmp_path_factory, coded_log) -> None:
     """Hand derivation (docs/how_to/basics.md formula): r = peak/peak_old = 1100/872, the profile scaled to the peak
     annualises to S = r x 29103 x 8760/48 = 6.70e6 MWh, N = 1100 x 8760 = 9.636e6, so for annual_flow 1e6

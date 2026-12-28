@@ -365,18 +365,12 @@ def emit_per_solve_sets(
     ))
     # Online variables live on every step of the solve, like the flows they bound (a unit or connection in a
     # coarse new_stepduration group too: membership has no effect on time resolution).
-    su_df = _read_csv(solve_data_dir / "steps_in_use.csv",
-                      ["period", "time"], provider=provider)
-    steps = [(d, t) for d, t in zip(su_df["period"].to_list(), su_df["time"].to_list()) if d and t]
-    online_rows: list[tuple[str, str, str]] = []
-    for p in proc_online:
-        seen_pdt: set[tuple[str, str]] = set()
-        for d, t in steps:
-            if (d, t) not in seen_pdt:
-                seen_pdt.add((d, t))
-                online_rows.append((p, d, t))
-    _emit_tuples(provider, "solve_data/p_online_dt_set.csv",
-                 ("process", "period", "step"), online_rows)
+    steps = (_read_csv(solve_data_dir / "steps_in_use.csv", ["period", "step"], provider=provider)
+             .select(pl.col("period", "step").cast(pl.Utf8))
+             .filter((pl.col("period") != "") & (pl.col("step") != ""))
+             .unique(maintain_order=True))
+    _emit(provider, "solve_data/p_online_dt_set.csv",
+          pl.DataFrame({"process": proc_online}, schema={"process": pl.Utf8}).join(steps, how="cross"))
 
 
 # ---------------------------------------------------------------------------
