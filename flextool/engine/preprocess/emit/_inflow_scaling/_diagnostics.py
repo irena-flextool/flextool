@@ -12,6 +12,7 @@ from flextool.engine.preprocess._provider_io import (
     _read_singles,
 )
 from flextool.engine.preprocess.emit._base_steps import (
+    complete_step_weights,
     complete_steps_by_period,
 )
 
@@ -95,9 +96,7 @@ def _compute_inflow_scaling_diagnostics(
 
     # Representative weight w[(d, t)] over the complete solve; DEFAULT 1.0
     # for any (d, t) absent → f == 1.0 when weights are uniform/absent.
-    w_dt = _read_keyed2_float(
-        solve_data_dir / "complete_timestep_weight.csv", provider=provider,
-    )
+    w_dt = complete_step_weights(solve_data_dir, period_in_use, provider=provider)
 
     # dt_complete from steps_complete_solve.csv — (period, step) pairs.
     # A stochastic branch period's complete steps are its parent's (the

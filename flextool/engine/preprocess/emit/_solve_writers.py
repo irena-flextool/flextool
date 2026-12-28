@@ -44,6 +44,7 @@ from typing import Any
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._solve_step_aggregation import aggregate_to_solve_steps, kind_of
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess._provider_io import _emit
 from flextool.engine.preprocess.emit._pdt_lookup import READ_FIRST_FAN
@@ -1192,29 +1193,40 @@ def emit_timeset_cost_weight(
     return True
 
 
+def solve_step_timeset_weights(timeset_weights: dict[str, dict[str, float]], base_steps: "pl.DataFrame | None",
+                               notes: "set | None" = None) -> dict[str, dict[str, float]]:
+    """``{timeset: {solve step: weight}}``: with ``new_stepduration`` (*base_steps*, ``solve_data/new_step_base_steps``)
+    the mean weight of the original steps of each solve step, by the rule of every time series
+    (``_solve_step_aggregation``); without it *timeset_weights* as given.  *notes*: the run's warning-dedupe set."""
+    if not timeset_weights or base_steps is None or base_steps.height == 0:
+        return timeset_weights
+    key = ("timeset", "timeset_weights")
+    frame = pl.DataFrame([(ts, t, w) for ts, of_step in timeset_weights.items() for t, w in of_step.items()],
+                         schema={"ts": pl.Utf8, "t": pl.Utf8, "value": pl.Float64}, orient="row")
+    out: dict[str, dict[str, float]] = {ts: {} for ts in timeset_weights}
+    for ts, t, w in aggregate_to_solve_steps(frame, kind_of(key), ["ts"], base_steps, keys=key, notes=notes,
+                                             report_changes=False).iter_rows():
+        out[ts][t] = w
+    return out
+
+
 def complete_timestep_weight(
     complete_active_time_list: dict[str, list],
     timesets_used_by_solve: list[tuple[str, str]],
     timeset_weights: dict[str, dict[str, float]],
     *,
-    period__branch: list[tuple[str, str]],
     timestep_weight: "pl.DataFrame",
     rp_periods: list[str],
 ) -> pl.DataFrame:
     """The ``complete_timestep_weight`` frame: ``(period, time, weight)`` over the steps of the complete solve.
 
     ``timestep_weight`` scales a period's ``timeset_weights`` to mean 1 over the steps of the roll; here they have mean 1
-    over all steps that the complete solve has of the period, so every roll reads the same.  A stochastic branch
-    period has the steps and weights of the period it branches from, as in the complete steps of the inflow scaling
-    (``_base_steps.complete_steps_by_period``).  *rp_periods* keep their *timestep_weight* rows (a solve with
+    over all steps that the complete solve has of the period, so every roll reads the same.  The forecast branch
+    periods, whose names can differ from roll to roll, have no rows: they have the weights of the period they branch
+    from (``_base_steps.complete_step_weights``).  *rp_periods* keep their *timestep_weight* rows (a solve with
     representative periods does not roll)."""
-    timesets = [(p, ts) for p, ts in _with_branch_period_timesets(timesets_used_by_solve, period__branch)
-                if p not in rp_periods]
-    steps = dict(complete_active_time_list)
-    for anchor, branch, *_ in period__branch:
-        if branch not in steps and anchor in steps:
-            steps[branch] = steps[anchor]
-    rows, _any = _compute_timeset_cost_weight_rows(steps, timesets, timeset_weights)
+    timesets = [(p, ts) for p, ts in timesets_used_by_solve if p not in rp_periods]
+    rows, _any = _compute_timeset_cost_weight_rows(complete_active_time_list, timesets, timeset_weights)
     frame = _to_utf8_frame(("period", "time", "weight"), rows)
     if rp_periods:
         frame = pl.concat([timestep_weight.filter(pl.col("period").is_in(rp_periods)), frame], how="vertical")

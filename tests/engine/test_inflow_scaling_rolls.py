@@ -14,7 +14,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import ActiveTimeEntry
-from flextool.engine.preprocess.emit import _solve_writers
+from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.engine.preprocess.emit import _base_steps, _solve_writers
 from flextool.engine.preprocess.emit._inflow_scaling import _frames
 from tests.engine._unit_db import (
     COAL_ROLL_CHAIN, FULLYEAR_DAY_ROLLS, TIMESTEPS, b64, fullyear_first_periods, make_db, run, time_map, utf8)
@@ -90,14 +91,19 @@ def _steps(*names) -> list[ActiveTimeEntry]:
     return [ActiveTimeEntry(timestep=t, index=i, duration="1.0") for i, t in enumerate(names)]
 
 
-def test_the_complete_weights_of_a_forecast_branch_are_its_period_s():
-    """Weights 1, 1, 4 have mean 2 over the three steps of p1: 0.5, 0.5, 2.  Its branch p1_wet has the same; p2 uses a
-    timeset without weights and has no rows."""
+def test_the_complete_weights_have_mean_1_over_the_period():
+    """Weights 1, 1, 4 have mean 2 over the three steps of p1: 0.5, 0.5, 2; p2 uses a timeset without weights and has
+    no rows.  The forecasts p1_a and p1_b read the weights of p1, whatever their names in the roll; p2_a has none."""
     frame = _solve_writers.complete_timestep_weight(
         {"p1": _steps("t1", "t2", "t3"), "p2": _steps("t1", "t2", "t3")}, [("p1", "ts"), ("p2", "plain")],
-        {"ts": {"t1": 1.0, "t2": 1.0, "t3": 4.0}}, period__branch=[("p1", "p1"), ("p1", "p1_wet"), ("p2", "p2")],
-        timestep_weight=pl.DataFrame(), rp_periods=[])
-    assert frame.rows() == [(p, t, w) for p in ("p1", "p1_wet") for t, w in (("t1", "0.5"), ("t2", "0.5"), ("t3", "2"))]
+        {"ts": {"t1": 1.0, "t2": 1.0, "t3": 4.0}}, timestep_weight=pl.DataFrame(), rp_periods=[])
+    assert frame.rows() == [("p1", "t1", "0.5"), ("p1", "t2", "0.5"), ("p1", "t3", "2")]
+    provider = FlexDataProvider()
+    provider.put("solve_data/complete_timestep_weight", frame)
+    provider.put("solve_data/period__branch", pl.DataFrame(
+        {"period": ["p1", "p1", "p1", "p2", "p2"], "branch": ["p1", "p1_a", "p1_b", "p2", "p2_a"]}))
+    weights = _base_steps.complete_step_weights(SDD, ["p1_a", "p1_b", "p2_a"], provider=provider)
+    assert weights == {(p, t): w for p in ("p1_a", "p1_b") for t, w in (("t1", 0.5), ("t2", 0.5), ("t3", 2.0))}
 
 
 def test_the_complete_weights_of_representative_periods_are_the_solve_s():
@@ -105,7 +111,7 @@ def test_the_complete_weights_of_representative_periods_are_the_solve_s():
     solve = pl.DataFrame({"period": ["p1", "p2"], "time": ["t1", "t1"], "weight": ["7", "9"]})
     frame = _solve_writers.complete_timestep_weight(
         {"p1": _steps("t1"), "p2": _steps("t1", "t2")}, [("p1", "rp"), ("p2", "ts")], {"ts": {"t1": 1.0, "t2": 3.0}},
-        period__branch=[("p1", "p1"), ("p2", "p2")], timestep_weight=solve, rp_periods=["p1"])
+        timestep_weight=solve, rp_periods=["p1"])
     assert frame.rows() == [("p1", "t1", "7"), ("p2", "t1", "0.5"), ("p2", "t2", "1.5")]
 
 
@@ -183,3 +189,54 @@ def test_the_kept_scaling_goes_with_its_provider():
     del provider
     gc.collect()
     assert out() is None
+
+
+DISPATCH = "dispatch_fullYear_roll"
+#: 72 h in solve steps of 6 h.  The first hour of each step weighs 10 and the others 1 in the first 36 h (mean 2.5), all 1
+#: in the last 36 h: over the 12 steps (mean 1.75) the weights are 10/7 and 4/7.  The inflow is -100 an hour, then -200:
+#: -600 and -1200 a step.  Weighted sum: 6 * 600 * 10/7 + 6 * 1200 * 4/7 = 64800/7.
+HOUR_WEIGHTS = {t: 10.0 if i % 6 == 0 else 1.0 for i, t in enumerate(TIMESTEPS[:36])}
+FIRST, LAST = TIMESTEPS[:36:6], TIMESTEPS[36::6]
+#: method: (annual_flow * 72 / 8760, inflow of a step in the first and in the last 36 h)
+COARSE = {
+    # twice the weighted sum
+    "scale_to_annual_flow": (2 * 64800 / 7, -1200.0, -2400.0),
+    # the timeset is the whole timeline, so the same
+    "scale_in_proportion": (2 * 64800 / 7, -1200.0, -2400.0),
+    # peak -500 an hour against -200: 2.5 (1 + c) v + 500 c * 6; with c = 0.5 a step has 3.75 * -600 + 1500 = -750 and
+    # 3.75 * -1200 + 1500 = -3000 (the peak), weighted 6 * 750 * 10/7 + 6 * 3000 * 4/7 = 117000/7
+    "scale_to_annual_and_peak_flow": (117000 / 7, -750.0, -3000.0),
+}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("rolling", [False, True], ids=["single_solve", "rolls"])
+@pytest.mark.parametrize("method", COARSE)
+def test_coarse_steps_weigh_the_mean_of_their_hours(tmp_path_factory, method, rolling):
+    """The scaling, the costs and the results use the mean weight of the hours of a solve step, not the first one's (10
+    of 5.5: 20/11 and 2/11), and *scale_to_annual_flow* divides by the weighted flow."""
+    energy, early, late = COARSE[method]
+    values = [["node", "west", "inflow_method", b64(method)],
+              ["node", "west", "annual_flow", b64(energy * 8760 / 72)], ["node", "west", "peak_inflow", b64(-500.0)],
+              ["node", "west", "inflow", time_map(dict.fromkeys(TIMESTEPS[:36], -100.0), -200.0)],
+              ["timeset", "fullYear", "timeset_weights", time_map(HOUR_WEIGHTS, 1.0)],
+              *fullyear_first_periods(1, (DISPATCH,)), ["solve", DISPATCH, "new_stepduration", b64(6.0)],
+              *([["solve", DISPATCH, "rolling_solve_jump", b64(24.0)],
+                 ["solve", DISPATCH, "rolling_solve_horizon", b64(24.0)]] if rolling else
+                [["solve", DISPATCH, "solve_mode", b64("single_solve")]])]
+    url, scenario = make_db(tmp_path_factory, alt="isr_coarse", base_chain=COAL_ROLL_CHAIN, values=values)
+    steps = run(tmp_path_factory, url, scenario)
+    assert len(steps) == (3 if rolling else 1)
+    inflow, weight = {}, []
+    for step in steps.values():
+        inflow |= {t: v for n, t, v in utf8(step.flex_data.p_inflow.frame).select("n", "t", "value").iter_rows()
+                   if n == "west"}
+        weight.append({t: v for t, v in utf8(step.flex_data.p_timestep_weight.frame).select("t", "value").iter_rows()})
+    assert inflow == pytest.approx({**dict.fromkeys(FIRST, early), **dict.fromkeys(LAST, late)}, rel=1e-9)
+    if rolling:     # mean 1 in each roll: the second has two steps of each weight
+        assert weight == [pytest.approx(w, rel=1e-9) for w in (
+            dict.fromkeys(FIRST[:4], 1.0),
+            {**dict.fromkeys(FIRST[4:], 10 / 7), **dict.fromkeys(LAST[:2], 4 / 7)}, dict.fromkeys(LAST[2:], 1.0))]
+    else:
+        assert weight == [pytest.approx({**dict.fromkeys(FIRST, 10 / 7), **dict.fromkeys(LAST, 4 / 7)}, rel=1e-9)]
+        assert sum(inflow[t] * weight[0][t] for t in inflow) == pytest.approx(-energy, rel=1e-9)

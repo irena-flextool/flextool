@@ -16,7 +16,7 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _provider_key, _read_keyed2_float
 
 NEW_STEP_BASE_STEPS = "new_step_base_steps.csv"
 NEW_STEP_BASE_STEPS_SCHEMA = {"time": pl.Utf8, "new_step": pl.Utf8, "value": pl.Float64, "duration": pl.Float64,
@@ -51,23 +51,55 @@ def base_steps_of_solve_steps(solve_data_dir: Path, *, provider) -> dict[str, tu
     return {s: tuple(ts) for s, ts in out.items()}
 
 
+def _period_parents(solve_data_dir: Path, *, provider) -> dict[str, list[str]]:
+    """``{period: the periods it is a branch of}`` of ``period__branch`` (a period without forecasts: itself)."""
+    out: dict[str, list[str]] = {}
+    for d2, d in _pairs(solve_data_dir / "period__branch.csv", provider=provider):
+        out.setdefault(d, []).append(d2)
+    return out
+
+
+def complete_step_weights(solve_data_dir: Path, periods: list[str], *, provider) -> dict[tuple[str, str], float]:
+    """``{(period, complete step): weight}`` for the *periods* with weights (``solve_data/complete_timestep_weight``; a
+    step that is not here weighs 1).  A stochastic branch period without rows of its own has those of the period it
+    branches from, as its steps (:func:`complete_steps_by_period`)."""
+    own: dict[str, dict[str, float]] = {}
+    for (d, t), w in _read_keyed2_float(solve_data_dir / "complete_timestep_weight.csv", provider=provider).items():
+        own.setdefault(d, {})[t] = w
+    if not own:
+        return {}
+    parents = _period_parents(solve_data_dir, provider=provider)
+    out: dict[tuple[str, str], float] = {}
+    for d in periods:
+        source = d if d in own else next((p for p in parents.get(d, ()) if p in own), None)
+        if source is not None:
+            out.update({(d, t): w for t, w in own[source].items()})
+    return out
+
+
+def unequal_weight_periods(steps: list[tuple[str, str]], weights: dict[tuple[str, str], float]) -> set[str]:
+    """The periods whose ``(period, step)`` *steps* do not all have the same weight."""
+    first: dict[str, float] = {}
+    return {d for d, t in steps
+            if abs((w := weights.get((d, t), 1.0)) - first.setdefault(d, w)) > 1e-9 * max(abs(w), abs(first[d]))}
+
+
+def _pairs(path: Path, *, provider) -> list[tuple[str, str]]:
+    df = provider.get(_provider_key(path)) if provider is not None else None
+    if df is None or df.height == 0 or df.width < 2:
+        return []
+    return [(str(a), str(b)) for a, b in df.select(df.columns[:2]).iter_rows()
+            if a is not None and b is not None and str(a) and str(b)]
+
+
 def complete_steps_by_period(solve_data_dir: Path, periods: list[str], *, provider) -> list[tuple[str, str]]:
     """``[(period, complete step)]`` for every period in ``periods``: the steps of ``steps_complete_solve`` of the
     periods ``d2`` with ``(d2, period)`` in ``period__branch`` — the mapping ``complete_hours_in_period`` sums the
     hours of.  A stochastic branch period has no complete steps of its own and gets its parent's; a period without a
     ``period__branch`` row keeps its own steps.  When every period maps to itself the ``steps_complete_solve`` rows
     are returned as they are (same order)."""
-    def _pairs(stem: str) -> list[tuple[str, str]]:
-        df = provider.get(_provider_key(solve_data_dir / stem)) if provider is not None else None
-        if df is None or df.height == 0 or df.width < 2:
-            return []
-        return [(str(a), str(b)) for a, b in df.select(df.columns[:2]).iter_rows()
-                if a is not None and b is not None and str(a) and str(b)]
-
-    complete = _pairs("steps_complete_solve.csv")
-    parents_of: dict[str, list[str]] = {}
-    for d2, d in _pairs("period__branch.csv"):
-        parents_of.setdefault(d, []).append(d2)
+    complete = _pairs(solve_data_dir / "steps_complete_solve.csv", provider=provider)
+    parents_of = _period_parents(solve_data_dir, provider=provider)
     if all(parents_of.get(d, [d]) == [d] for d in periods):
         return complete
     steps_of: dict[str, list[str]] = {}

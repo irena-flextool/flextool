@@ -49,8 +49,10 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.emit._base_steps import (
     base_steps_of_solve_steps,
+    complete_step_weights,
     complete_steps_by_period,
     read_new_step_base_steps,
+    unequal_weight_periods,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import PdLookup
 from flextool.engine.preprocess.emit._vectorize import _value_lookup
@@ -121,8 +123,9 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
     scaled_nodes = sorted({n for n, _m in pairs})
     pti = (_value_lookup(frames.get("ptNode_inflow.csv"), (0, 1), 2, ["node", "time"], "value")
            .filter(pl.col("node").is_in(scaled_nodes)))
-    weights = _value_lookup(_frame(provider, solve_data_dir / "complete_timestep_weight.csv"), (0, 1), 2, ["period", "time"],
-                            "value")
+    w_of = complete_step_weights(solve_data_dir, periods, provider=provider)
+    weights = pl.DataFrame([(d, t, w) for (d, t), w in w_of.items()], orient="row",
+                           schema={"period": pl.Utf8, "time": pl.Utf8, "w": pl.Float64})
     # A stochastic branch period's complete steps are its parent's (the mapping complete_hours_in_period uses).
     dtc_pairs = complete_steps_by_period(solve_data_dir, periods, provider=provider)
     dt_complete = pl.DataFrame({"period": [d for d, _t in dtc_pairs], "time": [t for _d, t in dtc_pairs]},
@@ -131,7 +134,7 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
     def _weighted(steps: pl.DataFrame) -> pl.DataFrame:
         """Σ_t inflow[n, t] · w[d, t] over the (period, time) ``steps`` (the sums the methods divide by)."""
         return (pti.join(steps, on="time", how="inner")
-                .join(weights.rename({"value": "w"}), on=["period", "time"], how="left")
+                .join(weights, on=["period", "time"], how="left")
                 .group_by(["node", "period"])
                 .agg((pl.col("value") * pl.col("w").fill_null(1.0)).sum().alias("s")))
 
@@ -169,7 +172,7 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
     share = {r[0]: r[1] for r in _value_lookup(
         _frame(provider, solve_data_dir / "complete_period_share_of_year_calc.csv"), (0,), 1, ["period"],
         "value").iter_rows()}
-    w_of = {(r[0], r[1]): r[2] for r in weights.iter_rows()}
+    unequal = unequal_weight_periods(dtc_pairs, w_of)
 
     def _old_peak(n: str, d: str) -> tuple[float, float]:
         """``(sign, peak)`` of the inflow profile in period *d* as the peak scaling reads them."""
@@ -225,7 +228,7 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
             if n in stochastic_nodes:
                 continue
             if m == _ANNUAL:
-                if full_timeline.get(n, 0.0) == 0 and complete_sum.get((n, d), 0.0) == 0:
+                if (d in unequal or full_timeline.get(n, 0.0) == 0) and complete_sum.get((n, d), 0.0) == 0:
                     errors.append(f"{where}: the inflow sums to 0 over the period's timesteps (no inflow profile?), "
                                   f"so it cannot be scaled to annual_flow {_fmt(af)}; {no_inflow_fix}")
             elif m == _PROPORTION:

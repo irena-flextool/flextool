@@ -19,8 +19,10 @@ from flextool.engine.preprocess._provider_io import (
 )
 from flextool.engine.preprocess.emit._base_steps import (
     base_steps_of_solve_steps,
+    complete_step_weights,
     complete_steps_by_period,
     read_new_step_base_steps,
+    unequal_weight_periods,
 )
 from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
 from flextool.engine.preprocess.emit._vectorize import (
@@ -105,7 +107,8 @@ def _compute_inflow_scaling_frames(
         provider=provider,
     )
     # Full-timeline annualised inflow energy per node — the
-    # timeset-independent ``scale_to_annual_flow`` denominator.  Emitted
+    # timeset-independent ``scale_to_annual_flow`` denominator of the periods
+    # whose steps weigh the same.  Emitted
     # by ``create_averaged_timeseries`` only for coarsened
     # (``new_stepduration``) solves; absent → the per-solve formula.
     ftf = _read_keyed_float(
@@ -119,9 +122,7 @@ def _compute_inflow_scaling_frames(
     # p_timestep_weight, the param of the cost objective.  DEFAULT 1.0 for
     # any (d, t) not present: without timeset_weights the frame is empty
     # (non-RP solve) or all-1.0, so every weighted sum below is unweighted.
-    w_dt = _read_keyed2_float(
-        solve_data_dir / "complete_timestep_weight.csv", provider=provider,
-    )
+    w_dt = complete_step_weights(solve_data_dir, period_in_use, provider=provider)
 
     period_timeline = _read_pairs(solve_data_dir / "period__timeline_set.csv",
                                    provider=provider)
@@ -425,7 +426,10 @@ def _compute_inflow_scaling_frames(
     )
     # Full-timeline energy lookup: when present (coarsened solve) its
     # branch overrides the legacy cpsoy/psaf denominator with the
-    # timeset-independent ``af / abs(full_timeline_flow)``.
+    # timeset-independent ``af / abs(full_timeline_flow)``.  Not in a period
+    # whose steps have unequal weights: the weights say how the steps stand for
+    # the year, so its weighted sum is the annual flow (cpsoy/psaf).
+    unequal = sorted(unequal_weight_periods(dt_complete_pairs, w_dt))
     ftf_lk = pl.DataFrame(
         {"node": list(ftf.keys()), "v_ftf": list(ftf.values())},
         schema={"node": pl.Utf8, "v_ftf": pl.Float64},
@@ -440,6 +444,7 @@ def _compute_inflow_scaling_frames(
         # (c) cpsoy numerator → survive-with-0.
         .join(cpsoy_lk, on="period", how="left")
         .join(ftf_lk, on="node", how="left")
+        .with_columns(pl.when(pl.col("period").is_in(unequal)).then(None).otherwise(pl.col("v_ftf")).alias("v_ftf"))
         # (b) Full-timeline branch (v_ftf != 0) survives regardless of
         # psaf; legacy branch keeps the psaf miss-OR-exact-0 → DROP gate.
         .filter(

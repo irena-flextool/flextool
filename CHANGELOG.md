@@ -43,6 +43,12 @@
   nodes with the `inflow_method` *scale_to_annual_flow* or *scale_to_annual_and_peak_flow*.
   Before, each roll used the weights of its own time steps, so the same demand was scaled differently from roll to roll and
   not as in a single solve.  The inflow, and with it the results, change in these models only.
+- **Unequal `timeset_weights` in a solve with `new_stepduration`: the scaled inflow meets `annual_flow`.**  A coarse step now has the
+  mean weight of its time steps everywhere: in the inflow scaling, the costs and the results, of single and rolling solves.
+  - The inflow scaling, and the costs and results of rolling solves, took the weight of the first time step (since 4.4.0; until then single
+    solves did so everywhere).
+  - *scale_to_annual_flow* did not use the weights at all in such a solve (since 4.2.2 at the latest).  It now scales by the weighted
+    inflow of the period, also with representative periods of unequal weight.  Periods whose steps weigh the same are scaled as before.
 - **`inflow_method` *scale_in_proportion* gave a node no demand in rolling solves, market stages and forecasts.**  The inflow of
   the node was 0 in every roll, without a message, so the results had too little demand and too low costs.  This was so in all
   4.x releases up to 4.8.2.  Now every roll has the inflow of the single solve.

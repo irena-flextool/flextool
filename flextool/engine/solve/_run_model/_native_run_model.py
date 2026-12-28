@@ -690,7 +690,8 @@ def native_run_model(state, solver) -> int:
     previous_complete_solve = None
     last_captured_solve: str | None = None
     cached_complete_active_time_lists: dict = {}
-    cached_complete_weights: dict = {}   # {(complete solve, its roll's branches): complete_timestep_weight}
+    cached_timeset_weights: dict = {}    # {complete solve: the timeset_weights of its steps}
+    cached_complete_weights: dict = {}   # {complete solve: complete_timestep_weight}
     cached_complete_step_jumps: dict = {}
     _warned_rolling_blocks: set = set()
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
@@ -1285,6 +1286,11 @@ def native_run_model(state, solver) -> int:
         # The storage plans this solve hands to the solves it contains, checked before it is solved.
         _check_nested_storage_plan(state=state, complete_solve_name=complete_solve[solve], rp_periods=rp_periods,
                                    provider=sub_solve_provider)
+        if cs not in cached_timeset_weights:
+            cached_timeset_weights[cs] = solve_writers.solve_step_timeset_weights(
+                state.timeline.timeset_weights, sub_solve_provider.get("solve_data/new_step_base_steps"),
+                state.timeline.solve_step_notes)
+        _timeset_weights = cached_timeset_weights[cs]
         if rp_periods:
             _check_rp_solve(
                 complete_solve_name=complete_solve[solve],
@@ -1305,7 +1311,7 @@ def native_run_model(state, solver) -> int:
                 ))
             non_rp_time = {p: active_time_lists[solve][p] for p in _period_order if p not in rp_periods}
             extra_weight_rows, _ = solve_writers._compute_timeset_cost_weight_rows(
-                non_rp_time, timesets_used, state.timeline.timeset_weights,
+                non_rp_time, timesets_used, _timeset_weights,
                 period__branch_lists.get(solve, []),
             )
             solve_writers.emit_rp_data(
@@ -1325,18 +1331,15 @@ def native_run_model(state, solver) -> int:
             solve_writers.emit_timeset_cost_weight(
                 active_time_list=active_time_lists[solve],
                 timesets_used_by_solve=timesets_used,
-                timeset_weights=state.timeline.timeset_weights,
+                timeset_weights=_timeset_weights,
                 provider=sub_solve_provider,
                 period__branch=period__branch_lists.get(solve, []),
             )
-        _branches = tuple(tuple(pair[:2]) for pair in period__branch_lists.get(solve, []))
-        if (cs, _branches) not in cached_complete_weights:
-            cached_complete_weights[cs, _branches] = solve_writers.complete_timestep_weight(
-                complete_active_time_lists, timesets_used, state.timeline.timeset_weights,
-                period__branch=list(_branches),
+        if cs not in cached_complete_weights:
+            cached_complete_weights[cs] = solve_writers.complete_timestep_weight(
+                complete_active_time_lists, timesets_used, _timeset_weights,
                 timestep_weight=sub_solve_provider.get("solve_data/timestep_weight"), rp_periods=rp_periods)
-        sub_solve_provider.put(_provider_keys.SOLVE_DATA_COMPLETE_TIMESTEP_WEIGHT,
-                               cached_complete_weights[cs, _branches])
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_COMPLETE_TIMESTEP_WEIGHT, cached_complete_weights[cs])
 
         state.logger.debug("Starting model creation")
 
