@@ -121,6 +121,9 @@ changes in the results, see the first two sections below.
   - The same with whole periods where the solves do not follow the time, for example first p2 and p3, then p1 and p2.  The
     storage levels then jumped from one period to the next.  Storage solves that overlap in the order of time, p1 and p2, then
     p2 and p3, run as before: the later run of p2 counts (W-0506).
+    The error also stops models in which such an order gave right results before: those without storage, and most of those
+    whose storages close within each period (*bind_within_period*).  Put the solves in the order of time, or let them share
+    no period.
 - **`storage_nested_method` *fix_usage* now holds with a rolling storage solve between an investment solve and the dispatch.**
   Each roll of the storage solve got its cap on the use of the storage as if the rolls before it had used nothing.  So a later
   roll could draw energy that the upper plan keeps for later, or the run stopped as infeasible.  Now the cap counts what the
