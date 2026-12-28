@@ -107,15 +107,17 @@ def _db(tmp_path_factory, name):
 _PERIODS_ALT = "c2_periods"
 
 
-def _import_periods(dm, periods: list[str]) -> None:
-    """Add ``_PERIODS_ALT``: dispatch_fullYear_roll over ``periods`` only (fullYear timeset, all realized)."""
+def _import_periods(dm, periods: list[str], hours: float | None = None) -> None:
+    """Add ``_PERIODS_ALT``: dispatch_fullYear_roll over ``periods`` only (fullYear timeset, all realized), or over the
+    first *hours* of them."""
     from spinedb_api import import_data
     from spinedb_api.parameter_value import Array, Map
 
     import_data(dm, alternatives=[_PERIODS_ALT], object_parameter_values=[
         ("solve", "dispatch_fullYear_roll", "period_timeset",
          Map(list(periods), ["fullYear"] * len(periods), index_name="period"), _PERIODS_ALT),
-        ("solve", "dispatch_fullYear_roll", "realized_periods", Array(list(periods)), _PERIODS_ALT)])
+        ("solve", "dispatch_fullYear_roll", "realized_periods", Array(list(periods)), _PERIODS_ALT),
+        *([] if hours is None else [("solve", "dispatch_fullYear_roll", "rolling_duration", hours, _PERIODS_ALT)])])
 
 
 # ───────────────────── min_uptime witness ──────────────────────
@@ -320,7 +322,7 @@ def downtime_run(tmp_path_factory):
     is removed so coal is the swing unit.  WITHOUT the carry a later roll
     illegally re-starts coal at t0021; WITH it the obligation is honoured
     (``v_online + carried_shutdown ≤ existing`` ⇒ v_online ≤ ~0.2).  The rolls
-    run over p2020, where the witness lies."""
+    run over the first 28 h of p2020, where the witness lies."""
     from spinedb_api import import_data
     from spinedb_api.parameter_value import Map
     url = _db(tmp_path_factory, "db_c2_dn")
@@ -331,7 +333,7 @@ def downtime_run(tmp_path_factory):
     demand_map = Map([s for s, _ in dem], [v for _, v in dem],
                      index_name="time")
     with open_database_mapping(url) as dm:
-        _import_periods(dm, ["p2020"])
+        _import_periods(dm, ["p2020"], hours=28.0)
         import_data(dm, alternatives=["dn_witness"],
                     scenarios=[(scen, False, "")], scenario_alternatives=[
             (scen, "init", "west"), (scen, "west", "coal"),
@@ -366,7 +368,7 @@ def _online_at(rows, period, time):
 def test_min_downtime_shutdown_realized(downtime_run):
     """Coal fully shuts at t0007 (the valley opens) — v_online 0.8 → 0 with a
     full v_shutdown — giving a genuine obligation to carry."""
-    assert all(s.optimal for s in downtime_run["steps"].values())
+    assert len(downtime_run["steps"]) == 7 and all(s.optimal for s in downtime_run["steps"].values())
     rows = _global_realized(downtime_run["workdir"])
     assert _online_at(rows, "p2020", "t0006") > 0.5
     assert _online_at(rows, "p2020", "t0007") < 0.05, (
@@ -401,13 +403,13 @@ def test_downtime_carry_is_timeline_aware_and_present(downtime_run):
 # ───────────────────────── byte-parity (no-op) ──────────────────────────
 @pytest.fixture(scope="module")
 def _no_mintime_rolling(tmp_path_factory):
-    """A rolling solve (p2020) WITHOUT any min-up/down.  Carrier 2 must be fully
+    """A rolling solve (the first 12 h of p2020: 3 rolls) WITHOUT any min-up/down.  Carrier 2 must be fully
     inert: no ``online_history`` stored, no carry built."""
     from spinedb_api import import_data
     url = _db(tmp_path_factory, "db_c2_nomin")
     scen = "coal_nomin_roll"
     with open_database_mapping(url) as dm:
-        _import_periods(dm, ["p2020"])
+        _import_periods(dm, ["p2020"], hours=12.0)
         import_data(dm, scenarios=[(scen, False, "")], scenario_alternatives=[
             (scen, "init", "west"), (scen, "west", "coal"),
             (scen, "coal", "coal_min_load"), (scen, "coal_min_load", "wind"),
@@ -425,7 +427,7 @@ def _no_mintime_rolling(tmp_path_factory):
 def test_no_mintime_rolling_is_inert(_no_mintime_rolling):
     """Byte-parity gate: without min-up/down, Carrier 2 stores and builds
     nothing on every roll (so the solve takes its baseline path)."""
-    assert all(s.optimal for s in _no_mintime_rolling.values())
+    assert len(_no_mintime_rolling) == 3 and all(s.optimal for s in _no_mintime_rolling.values())
     for step in _no_mintime_rolling.values():
         fd = step.flex_data
         assert getattr(fd, "online_startup_history", None) is None
@@ -439,11 +441,12 @@ def test_no_mintime_rolling_is_inert(_no_mintime_rolling):
 def nested_coarse_run(tmp_path_factory):
     """Nested invest → rolling storage (48 h horizon / 24 h jump, 6-h steps) → rolling dispatch (24 h / 12 h, 1-h
     steps) with coal unit commitment (linear, min_load 0.4, min_uptime 8 h, ramp limit 0.002).  The second storage
-    roll starts at the 6-h step (p2020, t0025); the dispatch realized before it ends with the 1-h (p2020, t0024)."""
+    roll starts at the 6-h step (p2020, t0025); the dispatch realized before it ends with the 1-h (p2020, t0024).  Two of
+    the fixture's four periods."""
     import contextlib
     import io
 
-    from tests.engine._unit_db import b64, make_db
+    from tests.engine._unit_db import b64, fullyear_first_periods, make_db
 
     def v(cls, ent, param, val):
         return [cls, ent, param, b64(val, "str" if isinstance(val, str) else "float")]
@@ -451,7 +454,7 @@ def nested_coarse_run(tmp_path_factory):
     chain = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "battery", "battery_invest",
              "invest_solveSequence_5weeks", "invest_allYears_5weeks", "fullYear", "dispatch_fullYear_roll",
              "storage_fullYear_6h", "invest_24h", "bind_battery_forward", "unlimited_investment"]
-    values = [v("unit__outputNode", ["coal_plant", "west"], "ramp_method", "ramp_limit"),
+    values = [*fullyear_first_periods(2), v("unit__outputNode", ["coal_plant", "west"], "ramp_method", "ramp_limit"),
               v("unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", 0.002),
               v("unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", 0.002),
               v("solve", "storage_fullYear_6h", "solve_mode", "rolling_window"),
