@@ -101,6 +101,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "process_source_inertia", "process_sink_nonSync", "p_process_sink_inertia_constant",
     "p_process_source_inertia_constant", "process_delayed", "process_delayed__duration", "process_source_delayed",
     "process_source_undelayed", "p_delay_history_input", "p_process_delay_weight", "connection_dc_power_flow", "dc_line_period",
+    "n_1_pair", "n_1_outage_arc", "n_1_line_group", "p_post_outage_rating_ratio",
     "p_connection_susceptance", "p_pdt_varCost_source", "p_pdt_varCost_sink", "p_pdt_varCost_process",
     # start-up input draws (STARTUP_FIELDS): their nodes are the unit's region's or shared (_validate_startup_nodes)
     "process_startup_node", "p_startup_energy", "startup_to_balance", "startup_from_commodity",
@@ -171,7 +172,7 @@ _BY_NODE_GROUP: tuple[str, ...] = (
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     "pdGroup_capacity_margin", "pdGroup_capacity_margin_relative", "pdGroup_peak_demand",
     "pdGroup_penalty_capacity_margin", "pdtGroup_inertia_limit", "pdGroup_penalty_inertia",
-    "pdtGroup_non_synchronous_limit", "pdGroup_penalty_non_synchronous",
+    "pdtGroup_non_synchronous_limit", "pdGroup_penalty_non_synchronous", "pdGroup_penalty_n_1_overload",
     # reserve requirements (the providers are process / node rows below)
     "reserve_upDown_group", "reserve_upDown_group_method_timeseries", "reserve_upDown_group_method_dynamic",
     "reserve_upDown_group_method_n_1", "pdtReserve_upDown_group_reservation", "p_reserve_upDown_group_penalty_reserve",

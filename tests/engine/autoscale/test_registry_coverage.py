@@ -280,6 +280,8 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "non_anticipativity_online_integer", "non_anticipativity_online_linear",
     "non_anticipativity_invest_p", "non_anticipativity_invest_n",
     "non_anticipativity_divest_p", "non_anticipativity_divest_n",
+    # _n_1_security.py passes the names of its two directions from a table.
+    "n_1_rating_forward", "n_1_rating_forward_coarse", "n_1_rating_back", "n_1_rating_back_coarse",
     # _reserve.py passes the n-1 row names from the _N_1_DIRECTIONS table.
     "reserveBalance_up_n_1_eq", "reserveBalance_down_n_1_eq",
     # _cumulative_invest.py — every family passes its names from a loop table.

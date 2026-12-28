@@ -140,7 +140,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
     - *reduce_unit_detail_method*: choice. Detail of units and connections this solve leaves out: integer units online, ramps, min limits or the online variables. Default `none`.
     - *reduce_system_detail_method*: choice. System detail this solve leaves out: reserves, inertia limits or non-synchronous limits. Default `none`.
-    - *reduce_network_detail_method*: (extension *transfer physics*) choice. Network detail this solve leaves out: the angles of DC power flow. Default `none`.
+    - *reduce_network_detail_method*: (extension *transfer physics*) choice. Network detail this solve leaves out: N-1 security, or the DC power flow. Default `none`.
 
   - For commercial solvers:
 
@@ -293,7 +293,8 @@ The parts in detail:
 **`reduce_network_detail_method`.** Each value leaves out:
 
 - `none` removes nothing.
-- `dc_power_flow` removes: the voltage angles of `dc_power_flow_n_0` groups. The lines become lossless transport connections limited by their capacity.
+- `n_1` removes: the [N-1 security](groups.md#n-1-security) of `dc_power_flow_n_1` groups, which then run as `dc_power_flow_n_0`.
+- `dc_power_flow` removes: the voltage angles of `dc_power_flow_n_0` and `dc_power_flow_n_1` groups, and N-1 security. The lines become lossless transport connections limited by their capacity.
 
     Loop flows disappear, so a meshed network can carry more than its physics allows, and an investment solve
     invests less in lines. Links with `is_DC` = *yes* keep their own method.

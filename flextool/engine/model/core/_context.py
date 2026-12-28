@@ -365,6 +365,10 @@ class _Build:
     vq_non_synchronous: Var | None = None
     v_angle: Var | None = None
     angle_steps: pl.DataFrame | None = None      # (n, d, b_first, t) of the coarse-angle nodes (_dc_power_flow)
+    # N-1 security (_n_1_security): the rows (p, o, d, t) to write, their coarse steps, the overloads (forward, back).
+    n_1_rows: pl.DataFrame | None = None
+    n_1_partition: pl.DataFrame | None = None
+    vq_n_1_overload: "tuple[Var, Var] | None" = None
     group_row_steps: dict = field(default_factory=dict)  # row-rule family -> its coarse steps (_group_slack)
     # (side, level) -> the deviation variable of the user constraints' compliance fees (_user_constraints)
     user_cstr_fee_slacks: dict = field(default_factory=dict)

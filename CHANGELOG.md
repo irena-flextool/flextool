@@ -3,10 +3,18 @@
 **Data version 91.**  The upgrade renames two choices; the results do not change.
 
 ### Improvements
+- **N-1 security of a DC power-flow network**: with the new `transfer_method` *dc_power_flow_n_1* of a group, the flows after the
+  loss of any one line stay within the lines' ratings, without a change of the dispatch.
+  - An outage is one line, one circuit of a line with `virtual_unitsize`, or an `is_DC` connection inside the network.  With
+    `circuits_fail_together` on a connection all its circuits can fail at once.
+  - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
+    what does not fit, and `n_1_monitored_lines` names the lines to protect.
+  - Investments can raise the capacity of the lines for it.  New lines cannot be planned with it yet.
+  - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
   The upgrade renames the values of a database.  An Excel workbook that an earlier FlexTool exported can still be imported.
-- **Leaving DC power flow out of a solve has a parameter of its own**, `solve.reduce_network_detail_method` (*none* or
-  *dc_power_flow*), in the extension *transfer physics*.  Before, it was a part of `reduce_system_detail_method`, whose values
+- **Leaving DC power flow out of a solve has a parameter of its own**, `solve.reduce_network_detail_method` (*none*,
+  *dc_power_flow* or *n_1*, which leaves out only N-1 security), in the extension *transfer physics*.  Before, it was a part of `reduce_system_detail_method`, whose values
   *dc_power_flow* and *reserves_inertia_non_synchronous_dc_power_flow* are gone.  Any system detail can now be left out with or
   without the DC power flow.
   - The upgrade moves the values, and each scenario leaves out what it left out before.  The upgrade prints the solves.

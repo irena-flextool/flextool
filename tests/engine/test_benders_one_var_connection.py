@@ -275,7 +275,7 @@ def test_dc_line_between_regions_is_refused(tmp_path_factory):
     data, regions = _benders_input(tmp_path_factory, "one_var_dc_cross", ents, vals)
     with pytest.raises(FlexToolConfigError, match=r"DC power-flow line\(s\) between regions.*: link\..*"
                                                   r"Put both nodes of the line in one region, or take the "
-                                                  r"nodes out of the dc_power_flow_n_0 group"):
+                                                  r"nodes out of the DC power-flow group"):
         _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)
 
 

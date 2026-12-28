@@ -35,6 +35,11 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import _leaves
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess.params._existing import INVEST_NOT_ALLOWED
+from flextool.input_derivation._n_1_security import DcNetworkInput, derive_n_1_security
+
+
+#: The ``group.transfer_method`` choices with the DC power flow.
+DC_POWER_FLOW_METHODS: tuple[str, ...] = ("dc_power_flow_n_0", "dc_power_flow_n_1")
 
 
 def group_override_conflicts(override_sources: "dict[str, dict[str, str]]") -> "dict[str, dict[str, str]]":
@@ -134,14 +139,14 @@ def derive_dc_power_flow(
         if not nodes_in_group:
             continue
 
-        is_dc_pf = method == "dc_power_flow_n_0"
+        is_dc_pf = method in DC_POWER_FLOW_METHODS
         if is_dc_pf:
             dc_pf_groups.append(group_name)
 
         # Find connections where BOTH endpoints are in the group's node set
         for conn_name, pairs in connection_endpoints.items():
             if any(n1 in nodes_in_group and n2 in nodes_in_group for n1, n2 in pairs):
-                # For dc_power_flow_n_0: exclude is_DC=yes connections
+                # For DC power flow: exclude is_DC=yes connections
                 if is_dc_pf and conn_name in is_dc_connections:
                     continue
                 override_sources.setdefault(conn_name, {})[group_name] = method
@@ -231,19 +236,19 @@ def derive_dc_power_flow(
     errors: list[str] = []
     if outside_refs:
         errors.append(
-            "The reference_node of a dc_power_flow_n_0 group must be one of its member nodes: "
+            "The reference_node of a DC power-flow group must be one of its member nodes: "
             + ", ".join(f"group '{g}' has reference_node '{n}'" for g, n in sorted(outside_refs.items()))
             + ".  Choose a member node (group__node) of the group, or leave reference_node out (FlexTool then "
             "picks one).")
     if no_reactance:
         errors.append(
-            "Lines of a dc_power_flow_n_0 group need a reactance above 0 (their susceptance is base_MVA / "
+            "Lines of a DC power-flow group need a reactance above 0 (their susceptance is base_MVA / "
             "reactance): " + ", ".join(f"'{c}' ({why})" for c, why in sorted(no_reactance.items()))
             + ".  Give these connections a positive reactance, or take their nodes out of the group.")
     mixed_base = {c: g for c, g in sorted(line_base_mva.items()) if len(set(g.values())) > 1}
     if mixed_base:
         errors.append(
-            "Lines in several dc_power_flow_n_0 groups with different base_MVA (their susceptance is "
+            "Lines in several DC power-flow groups with different base_MVA (their susceptance is "
             "base_MVA / reactance): " + "; ".join(
                 f"'{c}' (" + ", ".join(f"{g}: {v:g}" for g, v in sorted(gm.items())) + ")"
                 for c, gm in mixed_base.items())
@@ -259,6 +264,10 @@ def derive_dc_power_flow(
     capacities = _node_capacities(backend, dc_pf_nodes)
     reference_nodes = _network_references(dc_pf_nodes, with_existing | buildable, connection_endpoints, group_nodes,
                                           dc_pf_groups, explicit_refs, capacities)
+
+    derive_n_1_security(backend, provider, DcNetworkInput(
+        n_1_groups=[g for g in dc_pf_groups if group_transfer_methods[g] == "dc_power_flow_n_1"],
+        group_nodes=group_nodes, endpoints=connection_endpoints, lines=dc_pf_connections, dc_links=is_dc_connections))
 
     # --- Build canonical frames and place them on the Provider ---
     # node_dc_power_flow — single-column ``node``, sorted (matches the

@@ -386,7 +386,14 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
             "Benders decomposition: DC power-flow line(s) between regions (or between a region and the master, or held "
             "by the master for a user constraint over regions): "
             + ", ".join(dc_hit) + ".  The split cannot carry the voltage angles across the cut.  Put both nodes "
-            "of the line in one region, or take the nodes out of the dc_power_flow_n_0 group.")
+            "of the line in one region, or take the nodes out of the DC power-flow group.")
+    outages = getattr(data, "n_1_outage_arc", None)
+    failing = sorted(procs & ({str(p) for p in outages["p"].to_list()} if outages is not None else set()))
+    if failing:
+        raise FlexToolConfigError(
+            "Benders decomposition: is_DC connection(s) between regions in the outage list of a dc_power_flow_n_1 group: "
+            + ", ".join(failing) + ".  The flows after the outage need the flow of the whole connection, which the split "
+            "replaces with half-flows.  Put both nodes in one region, or take the connection off the outage list.")
     checks = (("a startup_method (online variables)",
                [getattr(data, "process_online_linear", None), getattr(data, "process_online_integer", None)]),
               ("the exclusive_mip transfer method", [getattr(data, "process_exact", None)]),

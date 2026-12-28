@@ -51,9 +51,9 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 135
-    # 44 dual-axis: 43 with the full 2-D shape (36 of the other classes, incl. node.energy_margin_adder, which has no
+def test_count_is_137_split_45_dual_1_time_only_87_period_only_3_period_ladder_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 137
+    # 45 dual-axis: 44 with the full 2-D shape (37 of the other classes, incl. connection.post_outage_rating_ratio, node.energy_margin_adder, which has no
     # time-only map, the user-constraint fee_above / fee_below and constant (time shapes on window_total), the
     # flow-group max_window_flow / min_window_flow, fee_above_max_instant_flow / fee_below_min_instant_flow and the
     # profile fees of unit__node__profile, connection__profile, storage__profile and
@@ -61,7 +61,7 @@ def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1
     # 1-D).
     dual_2d = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                if Shape.MAP_PERIOD_TIME in v}
-    assert len(dual_2d) == 43
+    assert len(dual_2d) == 44
     assert {("constraint", "constant"), ("flowGroup", "max_window_flow"), ("flowGroup", "min_window_flow")} <= dual_2d
     assert {("constraint", "fee_above"), ("constraint", "fee_below"), ("flowGroup", "fee_above_max_instant_flow"),
             ("flowGroup", "fee_below_min_instant_flow")} <= dual_2d
@@ -77,7 +77,7 @@ def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1
     # 1 time-only: the per-timestep weight map of a timeset.
     time_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_TIME}}
     assert time_only == {("timeset", "timeset_weights")}
-    # 86 period-only: 66 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative,
+    # 87 period-only: 67 of the other classes (incl. group.penalty_n_1_overload, group cumulative_{max,min}_capacity, capacity_margin_relative,
     # co2_max_cumulative,
     # unit__inputNode.startup_energy, node.storage_nested_shortfall_penalty, node / group storage_balance_window,
     # storage_max_advance_time and storage_max_delay_time, flowGroup.flow_window, constraint.constraint_window and the
@@ -85,7 +85,7 @@ def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1
     # 18 + 2 storage ones: exactly {SCALAR, MAP_PERIOD}.
     period_only = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                    if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD}}
-    assert len(period_only) == 86
+    assert len(period_only) == 87
     assert {(c, p) for c in ("node", "group") for p in ("storage_balance_window", "storage_max_advance_time",
                                                        "storage_max_delay_time")} <= period_only
     assert {("flowGroup", "flow_window"), ("constraint", "constraint_window")} <= period_only

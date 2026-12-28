@@ -18,14 +18,37 @@ The group investment limits of this section and the capacity margin need the dat
 
 ## Transfer method override for connections in a group
 
-The group's `transfer_method`, `base_MVA`, `reference_node` and `candidate_precapacity_to_avoid_big_m` need the database extension *transfer physics* (`transfer_physics`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
+The group's `transfer_method`, `base_MVA`, `reference_node`, `candidate_precapacity_to_avoid_big_m`, `n_1_monitored_lines` and `penalty_n_1_overload` need the database extension *transfer physics* (`transfer_physics`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
-- `transfer_method` - Overrides the `transfer_method` chosen on each individual `connection` whose both endpoints belong to this group (`group__node`). Options: *use_connection_transfer_methods* (default, no override), *no_losses_no_variable_cost*, *regular*, *exclusive_mip*, *variable_cost_only*, *unidirectional*, *dc_power_flow_n_0*. The connection-level options work exactly as in the [connection reference](connections.md#defining-how-the-connection-functions); *dc_power_flow_n_0* activates B-theta DC power flow on the subnet and requires each member connection to have a `reactance` above 0 (a member without one is an input error); `is_DC` connections are not overridden and need no `reactance`. A connection with both endpoints in several groups that set different overrides is an error.
-- `base_MVA` - [MVA] Base power for the per-unit system used in DC power flow. Default 100. The susceptance of a line is `base_MVA` divided by its `reactance`. Only relevant when this group's `transfer_method = dc_power_flow_n_0`. A line in several such groups needs the same `base_MVA` in each (else an error names the line and the groups).
+- `transfer_method` - Overrides the `transfer_method` chosen on each individual `connection` whose both endpoints belong to this group (`group__node`). Options: *use_connection_transfer_methods* (default, no override), *no_losses_no_variable_cost*, *regular*, *exclusive_mip*, *variable_cost_only*, *unidirectional*, *dc_power_flow_n_0*, *dc_power_flow_n_1*. The connection-level options work exactly as in the [connection reference](connections.md#defining-how-the-connection-functions); *dc_power_flow_n_1* adds [N-1 security](#n-1-security) to *dc_power_flow_n_0*; *dc_power_flow_n_0* activates B-theta DC power flow on the subnet and requires each member connection to have a `reactance` above 0 (a member without one is an input error); `is_DC` connections are not overridden and need no `reactance`. A connection with both endpoints in several groups that set different overrides is an error.
+- `base_MVA` - [MVA] Base power for the per-unit system used in DC power flow. Default 100. The susceptance of a line is `base_MVA` divided by its `reactance`. Only relevant when this group's `transfer_method` is *dc_power_flow_n_0* or *dc_power_flow_n_1*. A line in several such groups needs the same `base_MVA` in each (else an error names the line and the groups).
 - `reference_node` - Name of the reference bus node (angle fixed to zero) for DC power flow. Optional. Each connected network of DC power-flow lines has one reference; groups that share a node are one network. A group's `reference_node` is the reference of the network it is in; two groups that name different nodes in one network is an input error. A network (or a part of a group not connected to its `reference_node`) without one gets the node with the largest existing capacity as its reference (on a tie the first by name; an info note names it). A node that is not a member of the group is ignored with a warning.
 - `candidate_precapacity_to_avoid_big_m` - [MW] Not applied by the model.
 
 A line of a DC power-flow group is part of the network only where it has capacity. In a period without `existing` capacity (and without capacity that an earlier solve built), a solve that cannot invest in the line leaves it out: the power flows as if the line did not exist, and a part of the network that only this line connects gets a reference node of its own. In a solve that can invest in the line, the line holds the voltage angles of its two nodes equal until it is built, as if they were one node, which can make building it look better than it is; a small `existing` capacity does not avoid this. To judge a new line, compare a scenario with the line as `existing` to one without it. FlexTool warns about a line without `existing` capacity in any period (W-0405).
+
+### N-1 security
+
+With `transfer_method` *dc_power_flow_n_1* the network is operated so that it survives the loss of any one line: in every time step the flows that follow each outage stay within the lines' ratings. The security is *preventive*. The dispatch is not changed after an outage, so units, storages and `is_DC` connections keep their output, and the power of the failed line moves to the other lines by their reactances. What does not fit is an *overload* with a price. **Any overload means that the network is not N-1 secure**; it is not an acceptable overload.
+
+- `n_1_monitored_lines` - *yes* on a group makes its lines (`group__connection`) the protected ones. The default is *no*. Without such a group, every line of the *dc_power_flow_n_1* group is protected. Use a group of its own, not the *dc_power_flow_n_1* group itself.
+- `penalty_n_1_overload` - [CUR/MWh] Price of the overload, on the *dc_power_flow_n_1* group. Each protected line pays for its worst outage in each direction and time step, not for every outage. Default 5000, below the default price of unserved energy. Constant or period.
+
+**Outages.** Without members in the *dc_power_flow_n_1* group, every line between its nodes is an outage, and so is each `is_DC` connection between its nodes that has a `large_failure_ratio` in a large_failure reserve there. With members (`group__connection`), exactly those are. The group is then an outage list, so it cannot also limit investments or be used for another purpose that acts on its members (an input error).
+
+- *Circuits.* With `virtual_unitsize`, a line has `existing` circuits and its `reactance` is that of all of them together. An outage is the loss of **one circuit**: the others carry more, within their part of the rating. With `circuits_fail_together` *yes* on the connection, the loss of all its circuits at once is an outage too.
+- *`is_DC` connections.* The power that the connection delivered moves to the lines of the network. The losses of the connection are left out of this. With `virtual_unitsize` one of its units fails.
+- *Outages that split the network.* When no other line joins the two ends of the failed line, a part of the network is cut off. Such an outage is not checked, and note W-0410 names the line.
+- Outages of units and storages are not supported yet.
+
+**Ratings.** After an outage a line may carry its capacity (× `availability`) × its `post_outage_rating_ratio`.
+
+**Investments.** New capacity raises the rating of a line, so N-1 security can make the model reinforce lines. The reactances and the number of circuits stay those of the existing network. A solve that can build a *new* line (no `existing` capacity) cannot have N-1 security: this is an input error. Two ways to use it:
+
+- plan the investments without it (`reduce_network_detail_method` *n_1* in the investment solve) and check them in a dispatch solve with it, or
+- keep it in both, so that the lines are reinforced for N-1.
+
+**Size.** Each protected line has two rows per outage and time step: 177 lines with 177 outages have 1.3 million rows in a day. Rows that cannot matter are left out, which happens more with ratios above 1. For long solves, roll through the year, protect fewer lines or list fewer outages (note W-0409 tells when there are more than 5 million rows).
 
 ## Limits for nodes
 

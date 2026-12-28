@@ -222,6 +222,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # ``v_angle`` (radians).  Dimensionless in our taxonomy.
     # flextool/engine/model/_dc_power_flow.py add_variables
     "v_angle": VarFamily(QuantityType.DIMENSIONLESS),
+    # flextool/engine/model/_n_1_security.py add_variables: flow of a line after an outage above its rating, MW.
+    "vq_n_1_overload_forward": VarFamily(QuantityType.POWER),
+    "vq_n_1_overload_back": VarFamily(QuantityType.POWER),
     # ``v_flow_back`` mirrors v_flow on the reverse direction.
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_flow_back": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
@@ -680,6 +683,11 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/_dc_power_flow.py _eq_reference_angle — fixed-zero angle
     # at the reference node; RHS=0, skip per-row scaling.
     "dc_reference_angle_eq": CstrFamily(None),
+    # flextool/engine/model/_n_1_security.py add_constraints (and the row rule on coarse steps)
+    "n_1_rating_forward": CstrFamily(QuantityType.POWER),
+    "n_1_rating_forward_coarse": CstrFamily(QuantityType.POWER),
+    "n_1_rating_back": CstrFamily(QuantityType.POWER),
+    "n_1_rating_back_coarse": CstrFamily(QuantityType.POWER),
 
     # ── Reserve.
     # flextool/engine/model/_reserve.py add_constraints

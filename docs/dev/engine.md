@@ -314,7 +314,8 @@ lives in its own module, exposing the parts of the interface it needs —
 reserve headroom), `_reserve`, `_group_slack` (capacity margin, inertia,
 non-synchronous share), `_cumulative_invest` (investment floors and
 group / cumulative / flow-group limits), `_commodity_ladder`,
-`_dc_power_flow`, `_exact` (direction switch of `exclusive_mip` connections),
+`_dc_power_flow`, `_n_1_security` (the flows after each outage; its
+`rows_to_write` alone decides which rows are written), `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
 Small helpers shared by these live in `_common`. A term that asks what a process takes from or gives to a
@@ -379,7 +380,7 @@ required field at `None` raises `ValueError`, never a silent degrade.
 | `has_ladder` | `_commodity_ladder.has_feature` | — | `_commodity_ladder`. |
 
 The DC power-flow, exact-connection, delay and non-anticipativity modules
-gate on their own data (`_dc_power_flow.has_feature`, `_exact.has_feature`
+gate on their own data (`_dc_power_flow.has_feature`, `_n_1_security.has_feature`, `_exact.has_feature`
 (`process_exact`), `_delay.has_feature`, `period_branch_full` /
 `pd_non_anticipativity`).
 
@@ -387,7 +388,7 @@ A solve's `reduce_unit_detail_method` / `reduce_system_detail_method` / `reduce_
 off by clearing their switch fields before the build ([Solve-level detail reduction](#solve-level-detail-reduction)): `online*` clears the
 `has_online_*`, `has_minload_eff` and `has_startup_cost_*` switches, `*ramps` the `has_ramp` switch and the
 ramp-cost set, `*min_limits` the min-load and min-time sets, `reserves` the `has_reserve` gate, `inertia` /
-`non_synchronous` the group sets behind `has_inertia` / `has_non_sync`, and `dc_power_flow` (network) the DC sets.
+`non_synchronous` the group sets behind `has_inertia` / `has_non_sync`, `n_1` (network) the N-1 fields, and `dc_power_flow` (network) those and the DC sets.
 `integers*` keeps the online flags and sets `relax_integrality`, which `_online` and `_exact` read as
 `integer=not d.relax_integrality`. The capacity margin is never cleared.
 

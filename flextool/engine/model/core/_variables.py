@@ -6,6 +6,7 @@ from flextool.engine.model import _capacity
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _commodity_ladder
 from flextool.engine.model import _dc_power_flow
+from flextool.engine.model import _n_1_security
 from flextool.engine.model import _exact
 from flextool.engine.model import _group_slack
 from flextool.engine.model import _online
@@ -151,10 +152,11 @@ def _declare_variables(b: _Build) -> None:
                              lower=0.0),
                 back_idx)
 
-    # Direction switch of exact connections (v_exact_forward), DC power-flow angles (v_angle) and
+    # Direction switch of exact connections (v_exact_forward), DC power-flow angles (v_angle), N-1 overloads and
     # commodity-ladder trades (v_trade): declared by their feature modules.
     _exact.add_variables(b)
     _dc_power_flow.add_variables(b)
+    _n_1_security.add_variables(b)
     _commodity_ladder.add_variables(b)
 
     # Group soft-floor slacks (vq_capacity_margin, vq_inertia, vq_non_synchronous): declared by _group_slack.

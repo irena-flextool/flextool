@@ -820,6 +820,13 @@ class FlexData:
     # node per connected part (flex_data._dc_network).
     dc_line_period: pl.DataFrame | None = None                   # (p, d)
     node_reference_angle: pl.DataFrame | None = None             # (n, d)
+    # N-1 security (flex_data._n_1_security): the flow of line p after outage o, the arcs of what fails, the group of
+    # each monitored line.
+    n_1_pair: pl.DataFrame | None = None                         # (p, o, d, own, factor, share)
+    n_1_outage_arc: pl.DataFrame | None = None                   # (o, p, source, sink, sign)
+    n_1_line_group: pl.DataFrame | None = None                   # (p, g)
+    p_post_outage_rating_ratio: Param | None = None              # (p[, d][, t])
+    pdGroup_penalty_n_1_overload: Param | None = None            # (g, d)
     p_connection_susceptance: Param | None = None                # (p,)
     # Forward-direction (p, source, sink) mirror of process_source_toSink,
     # used to dedupe DC PF arcs.  process_source_sink doubles up 2-way

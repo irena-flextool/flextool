@@ -1,0 +1,162 @@
+"""The N-1 security data of a solve: how the flow of each monitored line changes with each outage, period by period.
+
+The lists of lines and outages come from the input derivation (``input/n_1_monitored``, ``input/n_1_outage``); the factors
+(:mod:`._n_1_factors`) are those of the lines in service in the period (``dc_line_period``).  FlexData fields:
+
+* ``n_1_pair`` ``(p, o, d, own, factor, share)``: the flow of line p after outage o is ``own · f[p] + factor · f[o]`` with the
+  flows f before it, and its limit ``share`` of the line's rating after an outage: ``own`` and ``share`` are 1 for another line,
+  and for the circuits left of a line that lost one of them its μ and the share of circuits left.  Pairs without an effect
+  (``own`` 1, ``factor`` 0) are left out: the rating after an outage is at least the capacity.
+* ``n_1_outage_arc`` ``(o, p, source, sink, sign)``: the flow arcs of what fails; f[o] = Σ sign · flow, from the first node to the
+  second (as a DC power-flow line), of an ``is_DC`` connection the power it delivers.
+* ``n_1_line_group`` ``(p, g)``: the group of each monitored line, whose penalty it has.
+* ``p_post_outage_rating_ratio`` and ``pdGroup_penalty_n_1_overload``, read from the database *source*.
+
+The name of an outage o is the name of what fails, with ``__all_circuits`` when all circuits of the line fail together.
+"""
+from __future__ import annotations
+
+import numpy as np
+import polars as pl
+
+from flextool import run_warnings
+from flextool.engine.input._axis_enums import frame_of, utf8_select
+from flextool.engine.preprocess._line_graph import bridges, network_of
+from flextool.engine.preprocess._provider_io import _provider_get
+from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
+from flextool.engine.preprocess.flex_data._container import FlexData
+from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, outage_factors, transfer_factors
+from flextool.engine.preprocess.params._direct._common import _filter_param_by_periods
+from flextool.engine.preprocess.params._direct._groups import pdGroup_penalty_n_1_overload_from_source
+from flextool.engine.preprocess.params._direct._process import p_post_outage_rating_ratio_from_source
+from flextool.input_derivation._n_1_security import ALL_CIRCUITS, CIRCUIT, LINE, LINK, LINK_UNIT
+
+ALL_CIRCUITS_SUFFIX = "__all_circuits"
+_PAIR = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
+
+
+def _units(flex_data: FlexData, source_field: str) -> dict[tuple[str, str], float]:
+    """``{(process, period): number of units}``: the MW of ``p_entity_pre_existing`` (*source_field* ``input``: the
+    user's own ``existing``) or the units of ``p_process_existing_count`` (with what earlier solves built); at least 1."""
+    if source_field == "input":
+        size = frame_of(flex_data.p_unitsize).select(pl.col("p").cast(pl.Utf8), pl.col("value").alias("size"))
+        frame = frame_of(flex_data.p_entity_pre_existing)
+        if frame is None:
+            return {}
+        frame = (frame.select(pl.col("e").cast(pl.Utf8).alias("p"), pl.col("d").cast(pl.Utf8), "value")
+                 .join(size, on="p", how="inner").with_columns(pl.col("value") / pl.col("size")))
+    else:
+        frame = frame_of(flex_data.p_process_existing_count)
+        if frame is None:
+            return {}
+        frame = frame.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value")
+    return {(p, d): max(1.0, float(n)) for p, d, n in frame.select("p", "d", "value").iter_rows()}
+
+
+def _susceptances(flex_data: FlexData) -> dict[str, float]:
+    return dict(flex_data.p_connection_susceptance.frame.select(pl.col("p").cast(pl.Utf8), "value").iter_rows())
+
+
+def _link_arcs(flex_data: FlexData, links: set[str], nodes: set[str]) -> pl.DataFrame:
+    """``(p, source, sink, sign)`` of the *links* between *nodes*: + from the first node by name to the second."""
+    arcs = utf8_select(flex_data.process_source_sink, ("p", "source", "sink"))
+    return (arcs.filter(pl.col("p").is_in(sorted(links)) & pl.col("source").is_in(sorted(nodes))
+                        & pl.col("sink").is_in(sorted(nodes)))
+            .with_columns(sign=pl.when(pl.col("source") < pl.col("sink")).then(1.0).otherwise(-1.0))
+            .unique().sort("p", "source", "sink"))
+
+
+def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
+    """Set the N-1 fields (module docstring) after :func:`._dc_network.apply_dc_network`.  Nothing without a group with
+    ``transfer_method`` *dc_power_flow_n_1*."""
+    monitored = _provider_get(provider, "input/n_1_monitored", nonempty=True)
+    outages = _provider_get(provider, "input/n_1_outage", nonempty=True)
+    arcs = _dc_arcs_utf8(flex_data)
+    if monitored is None or outages is None or arcs is None or flex_data.dc_line_period is None:
+        return
+    nodes = tuple(sorted(_frame_values(flex_data.node_dc_power_flow, "n")))
+    at = {n: i for i, n in enumerate(nodes)}
+    links = set(outages.filter(pl.col("kind").is_in([LINK, LINK_UNIT]))["process"].to_list())
+    link_arcs = _link_arcs(flex_data, links, set(nodes))
+    link_ends = {p: (min(s, k), max(s, k)) for p, s, k in link_arcs.select("p", "source", "sink").iter_rows()}
+    susceptance = _susceptances(flex_data)
+    circuits, link_units = _units(flex_data, "input"), _units(flex_data, "now")
+    pairs: list[pl.DataFrame] = []
+    split: dict[str, None] = {}
+    lines_in = flex_data.dc_line_period.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8))
+    for d in lines_in["d"].unique().sort().to_list():
+        there = arcs.join(lines_in.filter(pl.col("d") == d), on="p", how="semi").sort("p")
+        lines = tuple((p, s, k, susceptance[p]) for p, s, k in there.select("p", "source", "sink").iter_rows())
+        if not lines:
+            continue
+        row = {name: r for r, (name, *_rest) in enumerate(lines)}
+        phi = transfer_factors(nodes, lines)
+        between = phi[:, [at[s] for _p, s, _k, _b in lines]] - phi[:, [at[k] for _p, _s, k, _b in lines]]
+        whole = np.ones(len(lines))
+        one_circuit = np.array([1.0 / circuits.get((name, d), 1.0) for name, *_rest in lines])
+        # The share that fails, and the factors of it, of one circuit of each line and of each line as a whole.
+        cases = {CIRCUIT: (one_circuit, *outage_factors(between, one_circuit)),
+                 LINE: (whole, *outage_factors(between, whole))}
+        splitting = bridges([(p, s, k) for p, s, k, _b in lines])
+        network = network_of(nodes, [(s, k) for _p, s, k, _b in lines])
+        for (group,), listed in outages.group_by("group", maintain_order=True):
+            protected = [row[p] for p in monitored.filter(pl.col("group") == group)["process"].to_list() if p in row]
+            names, columns = [], []     # one (own, factor, share) of the protected lines per outage
+            for p, kind in listed.select("process", "kind").iter_rows():
+                if kind in (LINK, LINK_UNIT):
+                    ends = link_ends.get(p)
+                    if ends is None or network[ends[0]] != network[ends[1]]:
+                        split[p] = None
+                        continue
+                    # The power is no longer taken at the first node and no longer delivered at the second.
+                    n = link_units.get((p, d), 1.0) if kind == LINK_UNIT else 1.0
+                    ones = np.ones(len(protected))
+                    names.append(p)
+                    columns.append((ones, (phi[protected, at[ends[0]]] - phi[protected, at[ends[1]]]) / n, ones))
+                    continue
+                k = row.get(p)
+                if k is None:                                   # no capacity in the period: nothing fails
+                    continue
+                share, factor, left = cases[CIRCUIT if kind == CIRCUIT else LINE]
+                if kind == ALL_CIRCUITS and one_circuit[k] == 1.0:
+                    continue                                    # one circuit: the outage of the line is there already
+                if share[k] == 1.0 and p in splitting:
+                    split[p] = None
+                    continue
+                itself = np.array(protected) == k
+                names.append(p + ALL_CIRCUITS_SUFFIX if kind == ALL_CIRCUITS else p)
+                columns.append((np.where(itself, left[k], 1.0), factor[protected, k], np.where(itself, 1.0 - share[k], 1.0)))
+            if names:
+                pairs.append(_pairs([lines[r][0] for r in protected], names, d, columns))
+    if split:
+        run_warnings.note("W-0410", sorted(split))
+    if not pairs:
+        return
+    frame = pl.concat(pairs).unique(subset=["p", "o", "d"], maintain_order=True)
+    if frame.height == 0:
+        return
+    flex_data.n_1_pair = frame.sort("p", "o", "d")
+    failing = frame.select("o").unique().sort("o").with_columns(p=pl.col("o").str.strip_suffix(ALL_CIRCUITS_SUFFIX))
+    line_arcs = arcs.select("p", "source", "sink", sign=pl.lit(1.0))
+    flex_data.n_1_outage_arc = (failing.join(pl.concat([line_arcs, link_arcs]), on="p", how="inner")
+                                .select("o", "p", "source", "sink", "sign").sort("o", "source", "sink"))
+    flex_data.n_1_line_group = (monitored.select(pl.col("process").alias("p"), pl.col("group").alias("g"))
+                                .join(frame.select("p").unique(), on="p", how="semi")
+                                .unique(subset=["p"], keep="first", maintain_order=True).sort("p"))
+    flex_data.p_post_outage_rating_ratio = _filter_param_by_periods(
+        p_post_outage_rating_ratio_from_source(source, period_filter=flex_data.dt), flex_data.dt)
+    flex_data.pdGroup_penalty_n_1_overload = _filter_param_by_periods(
+        pdGroup_penalty_n_1_overload_from_source(source, period_filter=flex_data.dt), flex_data.dt)
+
+
+def _pairs(lines: list[str], outages: list[str], d: str, columns: list[tuple]) -> pl.DataFrame:
+    """The pairs of the period *d* with an effect; a line without a circuit left has none."""
+    own, factor, share = (np.column_stack(parts) for parts in zip(*columns))
+    factor = np.where(np.abs(factor) < ZERO, 0.0, factor)
+    at, by = np.nonzero((share > 0.0) & ((own != 1.0) | (factor != 0.0) | (share != 1.0)))
+    return pl.DataFrame({"p": np.array(lines, dtype=object)[at].tolist(), "o": np.array(outages, dtype=object)[by].tolist(),
+                         "d": [d] * len(at), "own": own[at, by], "factor": factor[at, by], "share": share[at, by]},
+                        schema=_PAIR)
+
+
+__all__ = ["ALL_CIRCUITS_SUFFIX", "apply_n_1_security"]

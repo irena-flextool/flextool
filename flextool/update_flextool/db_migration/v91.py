@@ -1,8 +1,8 @@
-"""Data version 91 (FlexTool 4.9.0): the DC power flow of a group is called N-0, and leaving it out of a solve is a
-parameter of the extension *transfer physics*.
+"""Data version 91 (FlexTool 4.9.0): the DC power flow of a group is called N-0, N-1 security is new, and leaving the
+network detail out of a solve is a parameter of the extension *transfer physics*.
 
 ``group.transfer_method`` *dc_power_flow_with_angles* is *dc_power_flow_n_0* (:data:`V91_TRANSFER_CHOICES`), the same
-model.
+model.  New is *dc_power_flow_n_1* (:data:`V91_TRANSFER_NEW`), with the parameters of :data:`V91_DEFINITIONS`.
 
 The ``dc_power_flow`` part of ``solve.reduce_system_detail_method`` (extension *complex solves*) is the new
 ``solve.reduce_network_detail_method`` (extension *transfer physics*), see :func:`_v91_network_detail`.  Every scenario
@@ -32,6 +32,33 @@ _TRANSFER_METHOD = ("group", "transfer_method")
 V91_TRANSFER_LIST = "transfer_methods_group"
 #: ``{old: new}``: the choice of ``group.transfer_method`` that version 91 renames.
 V91_TRANSFER_CHOICES: dict[str, str] = {"dc_power_flow_with_angles": "dc_power_flow_n_0"}
+#: The new choice.
+V91_TRANSFER_NEW: tuple[str, ...] = ("dc_power_flow_n_1",)
+_TO_PERIOD = ("float", "1d_map")
+_TO_PERIOD_TIME = ("float", "1d_map", "2d_map")
+#: ``(class, name, default, value list, value types, description)``: the N-1 parameters, in the group ``network``.
+V91_DEFINITIONS: tuple[tuple[str, str, object, str | None, tuple[str, ...], str], ...] = (
+    ("group", "n_1_monitored_lines", "no", "yes_no", ("str",),
+     "[yes/no] Whether the connections of this group are the lines that N-1 security protects.\n"
+     "- N-1 security limits their flow **after each outage**.\n"
+     "- **Works only** for lines of a group with `transfer_method` `dc_power_flow_n_1`.\n"
+     "- Without such a group, **every line** of the `dc_power_flow_n_1` group is protected."),
+    ("group", "penalty_n_1_overload", 5000.0, None, _TO_PERIOD,
+     "[CUR/MWh] Penalty for the flow of a line after an outage above its rating.\n"
+     "- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n"
+     "- Any overload means that the network is **not N-1 secure**.\n"
+     "- Constant or period."),
+    ("connection", "post_outage_rating_ratio", 1.0, None, _TO_PERIOD_TIME,
+     "[-] Rating of the line after an outage divided by its capacity, e.g. 1.2 (RATE B / RATE A).\n"
+     "- **Works only** in a group with `transfer_method` `dc_power_flow_n_1`.\n"
+     "- A value **below 1** is an input error.\n"
+     "- Constant, period, time or period+time."),
+    ("connection", "circuits_fail_together", "no", "yes_no", ("str",),
+     "[yes/no] Whether all circuits of the line can fail at once, e.g. two circuits on the same towers.\n"
+     "- `no` (default): an outage of the line is the outage of **one circuit**.\n"
+     "- `yes`: the outage of **all circuits** is an outage too.\n"
+     "- **Works only** with `virtual_unitsize`: without it the line is one circuit."),
+)
 
 _SYSTEM = ("solve", "reduce_system_detail_method")
 _SYSTEM_LIST = "reduce_system_detail_methods"
@@ -43,11 +70,13 @@ V91_SYSTEM_CHOICES: dict[str, str] = {
 }
 _NETWORK = ("solve", "reduce_network_detail_method")
 _NETWORK_LIST = "reduce_network_detail_methods"
-V91_NETWORK_METHODS: tuple[str, ...] = ("none", "dc_power_flow")
+V91_NETWORK_METHODS: tuple[str, ...] = ("none", "dc_power_flow", "n_1")
 _NETWORK_TEXT = (
     "[choice] Network detail that this solve leaves out, to make it faster.\n"
     "- `none` (default): the solve keeps **all detail**.\n"
-    "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles.")
+    "- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n"
+    "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles or N-1 "
+    "security.")
 
 _SYSTEM_HEAD = (
     "[choice] System detail that this solve leaves out, to make it faster.\n"
@@ -70,8 +99,11 @@ def _renamed(text):
 #: ``{(class, name): (old shipped text, new text)}``, each possibly with extension variants (a description the user
 #: edited is kept).
 V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
+    _TRANSFER_METHOD: (V89_TEXTS[_TRANSFER_METHOD][1], _renamed(V89_TEXTS[_TRANSFER_METHOD][1]).replace(
+        "- `is_DC` connections",
+        "- `dc_power_flow_n_1`: as `dc_power_flow_n_0`, and the flows stay within the ratings **after each outage** too.\n"
+        "- `is_DC` connections")),
     **{key: (old, _renamed(old)) for key, old in (
-        (_TRANSFER_METHOD, V89_TEXTS[_TRANSFER_METHOD][1]),
         (("connection", "reactance"), V89_TEXTS[("connection", "reactance")][1]),
         (("connection", "startup_method"), CONNECTION_STARTUP_TEXT))},
     ("group", "candidate_precapacity_to_avoid_big_m"): (
@@ -88,6 +120,14 @@ V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
         + _SYSTEM_TAIL,
         _SYSTEM_HEAD + _SYSTEM_TAIL),
 }
+
+
+def _v91_n_1_definitions(db) -> None:
+    """The choice *dc_power_flow_n_1* and :data:`V91_DEFINITIONS`.  Idempotent."""
+    _append_list_members(db, V91_TRANSFER_LIST, V91_TRANSFER_NEW)
+    for cls, name, default, value_list, types, text in V91_DEFINITIONS:
+        _v91_definition(db, cls, name, default, parameter_value_list_name=value_list, parameter_group_name="network",
+                        description=text, parameter_type_list=types)
 
 
 def _v91_definition(db, cls: str, name: str, default, **fields) -> None:
@@ -176,8 +216,9 @@ def _migrate_v91_schema_batch(db) -> None:
     has_network = extension_installed(db, "transfer_physics", requires=(_TRANSFER_METHOD,))
     if has_network:
         _rename_choices(db, 91, *_TRANSFER_METHOD, V91_TRANSFER_LIST, V91_TRANSFER_CHOICES)
+        _v91_n_1_definitions(db)
         _v91_network_definition(db)
     _v91_network_detail(db, has_network)
     _v91_texts(db)
     _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
-                     "solve.reduce_network_detail_method")
+                     "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method")

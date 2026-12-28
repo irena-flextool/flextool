@@ -18,7 +18,7 @@ REDUCE_UNIT_DETAIL_METHODS: tuple[str, ...] = (
 REDUCE_SYSTEM_DETAIL_METHODS: tuple[str, ...] = (
     "none", "reserves", "inertia", "non_synchronous", "inertia_non_synchronous",
     "reserves_inertia_non_synchronous")
-REDUCE_NETWORK_DETAIL_METHODS: tuple[str, ...] = ("none", "dc_power_flow")
+REDUCE_NETWORK_DETAIL_METHODS: tuple[str, ...] = ("none", "dc_power_flow", "n_1")
 
 #: The members of ``solve.invest_solve_branching_method`` (value list ``invest_solve_branching_methods``, data version
 #: 84), the default first: which decisions of an investment solve are shared across its forecasts.

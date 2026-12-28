@@ -446,6 +446,15 @@ def apply_varcost_params(flex_data: object) -> None:
 # ---------------------------------------------------------------------------
 # §1.7, §1.3 — additional Map(period→time) scalars on object classes.
 
+def p_post_outage_rating_ratio_from_source(source: "InputSource",
+                                           period_filter: pl.DataFrame | None = None,
+                                           ) -> Param | None:
+    """``connection.post_outage_rating_ratio`` → Param keyed on ``"p"`` plus ``"d"`` / ``"t"`` where authored; explicit
+    rows only (a connection without a value has the default 1)."""
+    return broadcast_to_period_time(resolve_param_shape(
+        source, "connection", "post_outage_rating_ratio", period_filter=period_filter), "p", period_filter)
+
+
 def p_process_availability_from_source(source: "InputSource",
                                         period_filter: pl.DataFrame | None = None,
                                         ) -> Param | None:

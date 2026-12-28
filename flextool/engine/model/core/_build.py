@@ -3,6 +3,7 @@
 from flextool.engine.model import _commodity_ladder
 from flextool.engine.model import _cumulative_invest
 from flextool.engine.model import _dc_power_flow
+from flextool.engine.model import _n_1_security
 from flextool.engine.model import _exact
 from flextool.engine.model import _group_slack
 from flextool.engine.model import _non_anticipativity
@@ -126,6 +127,7 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         _eq_max_output_sum,
         _eq_flow_fix,                    # market-stage flow fixes
         _dc_power_flow.add_constraints,
+        _n_1_security.add_constraints,
         _online.add_constraints,         # incl. online_fix_eq
         _exact.add_constraints,
         _unit_floors.add_constraints,
@@ -176,6 +178,7 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         # ── further constraint families and their objective terms ──
         _group_slack.add_constraints,
         _group_slack.objective_terms,
+        _n_1_security.objective_terms,
         _reserve.add_constraints,
         _reserve.objective_terms,
         _reserve_market.add_constraints,  # market-stage reserve awards

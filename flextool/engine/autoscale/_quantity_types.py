@@ -407,6 +407,12 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Per-node toggle: 'regular' keeps balance-slack (penalty) vars, 'off' removes them.
     ('penalty_non_synchronous', 'group'): QuantityType.PRICE_PER_ENERGY,
     # [CUR/MWh] Penalty for violating the non synchronous constraint. Constant or period.
+    ('penalty_n_1_overload', 'group'): QuantityType.PRICE_PER_ENERGY,
+    # [CUR/MWh] Penalty for the flow of a line after an outage above its rating. Constant or period.
+    ('n_1_monitored_lines', 'group'): QuantityType.DIMENSIONLESS,
+    ('post_outage_rating_ratio', 'connection'): QuantityType.FRACTION,
+    # [-] Rating of the line after an outage divided by its capacity. Constant, period, time or period+time.
+    ('circuits_fail_together', 'connection'): QuantityType.DIMENSIONLESS,
     ('penalty_reserve', 'reserve__upDown__group'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/MW] Penalty for violating a reserve constraint. Constant.
     ('penalty_up', 'node'): QuantityType.PRICE_PER_ENERGY,
@@ -585,7 +591,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('reduce_system_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
     # System detail this solve leaves out (reserves, inertia, non_synchronous, combinations).
     ('reduce_network_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
-    # Network detail this solve leaves out (none, dc_power_flow).
+    # Network detail this solve leaves out (none, n_1, dc_power_flow).
     ('storage_binding_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how the storage state will be maintained over discontinuous timelines. Seven cycle-scope methods (the state-continuity family): 'bind...
     ('storage_nested_method', 'node'): QuantityType.DIMENSIONLESS,

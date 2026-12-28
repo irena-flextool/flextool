@@ -58,7 +58,7 @@ _NETWORK_AFTER = {
     ("s5", "A"): "dc_power_flow", ("s5", "B"): "none",
 }
 _TRANSFER_LIST_AFTER = ["use_connection_transfer_methods", "no_losses_no_variable_cost", "regular", "exclusive_mip",
-                        "variable_cost_only", "dc_power_flow_n_0", "unidirectional"]
+                        "variable_cost_only", "dc_power_flow_n_0", "unidirectional", "dc_power_flow_n_1"]
 
 
 def _add(db, cls: str, entity: str, name: str, alternative: str, value) -> None:
@@ -119,7 +119,7 @@ def test_the_upgrade_keeps_what_each_scenario_leaves_out(v90, tmp_path) -> None:
         assert _values(db, "solve", SYSTEM) == _SYSTEM_AFTER
         assert _values(db, "solve", NETWORK) == _NETWORK_AFTER
         assert _members(db, "transfer_methods_group") == _TRANSFER_LIST_AFTER
-        assert _members(db, "reduce_network_detail_methods") == ["none", "dc_power_flow"]
+        assert _members(db, "reduce_network_detail_methods") == ["none", "dc_power_flow", "n_1"]
         assert _members(db, "reduce_system_detail_methods") == [
             "none", "reserves", "inertia", "non_synchronous", "inertia_non_synchronous", FULL]
         definition = db.get_item("parameter_definition", entity_class_name="solve", name=NETWORK)

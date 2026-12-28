@@ -17,7 +17,7 @@ The converter creates a DC-OPF-ready FlexTool database with:
 - One node per bus (demand as negative inflow)
 - One connection per in-service branch, ``line_<from>_<to>`` (a parallel branch ``line_<from>_<to>_2``, ...):
   ``existing`` = rateA, or for rateA 0 (MATPOWER: unlimited) the total of the generators' Pmax and the absolute
-  demands, which no flow can reach; ``reactance`` = x times the tap ratio (MATPOWER's DC model, ratio 0 = 1).
+  demands, which no flow can reach; ``post_outage_rating_ratio`` = rateB / rateA where rateB is larger; ``reactance`` = x times the tap ratio (MATPOWER's DC model, ratio 0 = 1).
   FlexTool has no phase shifter: a branch with a phase shift angle is imported without it (a warning).
 - A single AC network group with dc_power_flow_n_0
 - A minimal single-timestep timeline for dispatch
@@ -77,6 +77,7 @@ class MatpowerBranch:
     ratio: float    # transformer tap ratio (0 = line, nonzero = transformer)
     status: int     # 1=online
     shift: float = 0.0  # transformer phase shift angle (degrees)
+    rate_b: float = 0.0   # short-term limit (MVA), 0 = not given
 
 
 @dataclass
@@ -218,6 +219,7 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
             r=row[2],
             x=row[3],
             rate_a=row[5],   # rateA is column 6 (0-indexed: 5)
+            rate_b=row[6],
             ratio=row[8],    # ratio is column 9 (0-indexed: 8)
             status=int(row[10]),
             shift=row[9],    # angle is column 10 (0-indexed: 9)
@@ -468,6 +470,7 @@ def _add_matpower_data(
                  + sum(abs(b.pd) for b in case.buses))
     unrated: list[str] = []
     shifted: list[str] = []
+    lower_rate_b: list[str] = []
     in_service = [b for b in case.branches if b.status == 1]
     for branch, conn_name in zip(in_service, _connection_names(in_service)):
         if branch.x == 0.0:
@@ -491,9 +494,17 @@ def _add_matpower_data(
         parameter_values.append(("connection", conn_name, "existing", capacity, alternative))
         parameter_values.append(("connection", conn_name, "reactance", reactance, alternative))
         parameter_values.append(("connection", conn_name, "transfer_method", "regular", alternative))
+        if branch.rate_b > branch.rate_a > 0.0:
+            parameter_values.append(("connection", conn_name, "post_outage_rating_ratio", branch.rate_b / branch.rate_a,
+                                     alternative))
+        elif 0.0 < branch.rate_b < branch.rate_a:
+            lower_rate_b.append(conn_name)
     if unrated:
         logger.warning("Branches with rateA 0 (unlimited in MATPOWER) get a capacity of %g MW, the total generation "
                     "capacity and demand, which no flow can reach: %s", unlimited, ", ".join(unrated))
+    if lower_rate_b:
+        logger.warning("The rateB of %s is below its rateA and is not imported (post_outage_rating_ratio is at least 1)",
+                       ", ".join(lower_rate_b))
     if shifted:
         logger.warning("FlexTool has no phase shifter: the phase shift of %s is not imported (the DC flow is "
                        "computed without it)", ", ".join(shifted))

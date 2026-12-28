@@ -57,6 +57,7 @@ from flextool.engine.preprocess.flex_data._readers import (
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._coarse import _apply_coarse_frames, _apply_coarse_process_frames
 from flextool.engine.preprocess.flex_data._dc_network import apply_dc_network
+from flextool.engine.preprocess.flex_data._n_1_security import apply_n_1_security
 from flextool.engine.preprocess.flex_data._load_topology import (
     _load_inflow_unmargined,
     _load_node,
@@ -838,6 +839,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         # The DC power-flow lines and reference nodes of each period (the coarse frames below read them).
         apply_dc_network(flex_data, provider)
+        apply_n_1_security(flex_data, provider, db_reader)
 
         # Coarse new_stepduration groups: the coarse steps of their nodes, from this solve's own steps (every
         # solve, roll, nested and stochastic sub-solve).

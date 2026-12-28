@@ -79,6 +79,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("group", "penalty_capacity_margin"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "penalty_inertia"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "penalty_non_synchronous"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "penalty_n_1_overload"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "invest_max_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "invest_min_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "retire_max_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
@@ -228,6 +229,10 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
     },
     ("connection", "availability"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+    },
+    # Read from the database only (_direct.p_post_outage_rating_ratio_from_source).
+    ("connection", "post_outage_rating_ratio"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
     },
     # ─── unit / connection: efficiency-curve (period, time) Params ────────

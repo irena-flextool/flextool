@@ -1236,6 +1236,13 @@
       ]
     ],
     [
+      "reduce_network_detail_methods",
+      [
+        "Im5fMSI=",
+        "str"
+      ]
+    ],
+    [
       "reduce_system_detail_methods",
       [
         "Im5vbmUi",
@@ -1810,6 +1817,13 @@
       ]
     ],
     [
+      "transfer_methods_group",
+      [
+        "ImRjX3Bvd2VyX2Zsb3dfbl8xIg==",
+        "str"
+      ]
+    ],
+    [
       "yes_no",
       [
         "InllcyI=",
@@ -2000,6 +2014,17 @@
       null,
       "[year] Year the existing capacity was built, e.g. 2015.\n- **Needs** `model.start_year`, and must not be after it.\n- **Works only** if `existing` is constant.\n- Give this **or** `age_at_model_start`, not both.\n- Constant.",
       "retirement"
+    ],
+    [
+      "connection",
+      "circuits_fail_together",
+      [
+        "Im5vIg==",
+        "str"
+      ],
+      "yes_no",
+      "[yes/no] Whether all circuits of the line can fail at once, e.g. two circuits on the same towers.\n- `no` (default): an outage of the line is the outage of **one circuit**.\n- `yes`: the outage of **all circuits** is an outage too.\n- **Works only** with `virtual_unitsize`: without it the line is one circuit.",
+      "network"
     ],
     [
       "connection",
@@ -2330,6 +2355,17 @@
       null,
       "[years] Years over which the investment cost is annualised with `discount_rate`.\n- **No value** means `lifetime_technical`.\n- The value must be **above 0**.\n- Constant or period.",
       "investment"
+    ],
+    [
+      "connection",
+      "post_outage_rating_ratio",
+      [
+        "MS4w",
+        "float"
+      ],
+      null,
+      "[-] Rating of the line after an outage divided by its capacity, e.g. 1.2 (RATE B / RATE A).\n- **Works only** in a group with `transfer_method` `dc_power_flow_n_1`.\n- A value **below 1** is an input error.\n- Constant, period, time or period+time.",
+      "network"
     ],
     [
       "connection",
@@ -2938,6 +2974,17 @@
     ],
     [
       "group",
+      "n_1_monitored_lines",
+      [
+        "Im5vIg==",
+        "str"
+      ],
+      "yes_no",
+      "[yes/no] Whether the connections of this group are the lines that N-1 security protects.\n- N-1 security limits their flow **after each outage**.\n- **Works only** for lines of a group with `transfer_method` `dc_power_flow_n_1`.\n- Without such a group, **every line** of the `dc_power_flow_n_1` group is protected.",
+      "network"
+    ],
+    [
+      "group",
       "new_stepduration",
       [
         null,
@@ -2978,6 +3025,17 @@
       ],
       null,
       "[CUR/MWs per hour] Penalty for inertia missing from `inertia_limit`.\n- The cost **scales** with the duration of the shortfall.\n- Constant or period.",
+      "network"
+    ],
+    [
+      "group",
+      "penalty_n_1_overload",
+      [
+        "NTAwMC4w",
+        "float"
+      ],
+      null,
+      "[CUR/MWh] Penalty for the flow of a line after an outage above its rating.\n- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n- Any overload means that the network is **not N-1 secure**.\n- Constant or period.",
       "network"
     ],
     [
@@ -3780,7 +3838,7 @@
         "str"
       ],
       "reduce_network_detail_methods",
-      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles.",
+      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles or N-1 security.",
       "solve_advanced"
     ],
     [
@@ -5637,6 +5695,12 @@
     ],
     [
       "connection",
+      "circuits_fail_together",
+      "str",
+      0
+    ],
+    [
+      "connection",
       "constraint_capacity_coeff",
       "map",
       1
@@ -5928,6 +5992,24 @@
       "payback_time",
       "map",
       1
+    ],
+    [
+      "connection",
+      "post_outage_rating_ratio",
+      "float",
+      0
+    ],
+    [
+      "connection",
+      "post_outage_rating_ratio",
+      "map",
+      1
+    ],
+    [
+      "connection",
+      "post_outage_rating_ratio",
+      "map",
+      2
     ],
     [
       "connection",
@@ -6603,6 +6685,12 @@
     ],
     [
       "group",
+      "n_1_monitored_lines",
+      "str",
+      0
+    ],
+    [
+      "group",
       "new_stepduration",
       "float",
       0
@@ -6646,6 +6734,18 @@
     [
       "group",
       "penalty_inertia",
+      "map",
+      1
+    ],
+    [
+      "group",
+      "penalty_n_1_overload",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "penalty_n_1_overload",
       "map",
       1
     ],

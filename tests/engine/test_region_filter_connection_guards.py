@@ -56,6 +56,14 @@ def test_cross_region_connection_reserve_raises(data) -> None:
         split(bad, regions=REGIONS, benders_uncap_cross_region=True)
 
 
+def test_cross_region_link_in_an_outage_list_raises(data) -> None:
+    """The flows after the outage of a link need the flow of the whole link, which the split replaces with half-flows."""
+    arcs = data.process_source_sink.filter(pl.col("p").cast(pl.Utf8) == "pipe_AB").with_columns(
+        o=pl.lit("pipe_AB"), sign=pl.lit(1.0)).select("o", "p", "source", "sink", "sign")
+    with pytest.raises(FlexToolConfigError, match="outage list of a dc_power_flow_n_1 group: pipe_AB"):
+        split(_replace(data, n_1_outage_arc=arcs), regions=REGIONS, benders_uncap_cross_region=True)
+
+
 def test_in_region_integer_connection_warns(data, caplog) -> None:
     """An in-region connection with integer online variables splits, with a warning naming it in its region
     only."""

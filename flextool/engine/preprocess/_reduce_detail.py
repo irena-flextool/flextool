@@ -82,7 +82,8 @@ System detail (``reduce_system_detail_method``; the value is its parts joined in
 
 Network detail (``reduce_network_detail_method``; the fields each value clears are in :data:`NETWORK_FIELDS`):
 
-* ``dc_power_flow`` — the angle model (:data:`DC_FIELDS`).  The lines of a ``dc_power_flow_n_0`` group were
+* ``n_1`` — the security rows (:data:`N_1_FIELDS`): a ``dc_power_flow_n_1`` group runs as ``dc_power_flow_n_0``.
+* ``dc_power_flow`` — both, the angle model (:data:`DC_FIELDS`).  The lines of a ``dc_power_flow_n_0`` group were
   given ``no_losses_no_variable_cost`` by the input derivation, so they keep their two-way flow, capacity and
   node-balance terms: lossless transport limited by their capacity.
 
@@ -203,8 +204,11 @@ DC_FIELDS: tuple[str, ...] = (
 SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,
 }
+N_1_FIELDS: tuple[str, ...] = (
+    "n_1_pair", "n_1_outage_arc", "n_1_line_group", "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
+)
 #: FlexData fields cleared (set to None) by each ``reduce_network_detail_method`` value.
-NETWORK_FIELDS: dict[str, tuple[str, ...]] = {"none": (), "dc_power_flow": DC_FIELDS}
+NETWORK_FIELDS: dict[str, tuple[str, ...]] = {"none": (), "n_1": N_1_FIELDS, "dc_power_flow": DC_FIELDS + N_1_FIELDS}
 
 
 @dataclasses.dataclass
@@ -222,7 +226,7 @@ class ReduceReport:
     efficiency), ``piecewise_capacity_form`` (under ``integers*``: curves rebuilt without online variables),
     ``user_constraints`` (left out whole); system and network keys ``reserves`` (the reserve
     groups with a requirement as ``reserve__upDown__group``, or every reserve group when none has one),
-    ``inertia`` / ``non_synchronous`` (the groups), ``dc_power_flow`` (the connections now lossless transport).
+    ``inertia`` / ``non_synchronous`` (the groups), ``dc_power_flow`` (the connections now lossless transport), ``n_1`` (the lines no longer protected).
     ``notes``: interaction facts for the run log, each present only when both
     sides are in the solve: ``fractional_online_constraints`` (user constraints that now count fractional units
     online), ``reserves_from_capacity`` (units / connections left without online variables that keep a reserve:
@@ -757,6 +761,8 @@ def _reduce_system(d: "FlexData", parts: frozenset[str], report: ReduceReport) -
 
 def _reduce_network(d: "FlexData", fields: tuple[str, ...], report: ReduceReport) -> dict:
     """The changed fields of the network level that clears ``fields`` (field -> None); fills ``report.removed``."""
+    if "n_1_pair" in fields and _names(d.n_1_pair):
+        report.removed["n_1"] = sorted(_names(d.n_1_pair))
     if "connection_dc_power_flow" in fields and _has_rows(d.node_dc_power_flow) and _names(d.connection_dc_power_flow):
         report.removed["dc_power_flow"] = sorted(_names(d.connection_dc_power_flow))
     return {f: None for f in fields if getattr(d, f) is not None}
@@ -836,12 +842,13 @@ _REMOVED_TEXT: dict[str, str] = {
     "reserves": "reserves left out for {}",
     "inertia": "inertia limits left out for {}",
     "non_synchronous": "non-synchronous limits left out for {}",
+    "n_1": "N-1 security left out for {}",
     "dc_power_flow": "DC power flow left out: lossless transport limited by capacity for {}",
 }
 _UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs",
               "min_load", "min_share_of_min_load", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
 _SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous")
-_NETWORK_KEYS = ("dc_power_flow",)
+_NETWORK_KEYS = ("n_1", "dc_power_flow")
 _NOTE_TEXT: dict[str, str] = {
     "reserves_from_capacity": "the reserves of {} now come from built capacity, not online capacity",
     "inertia_from_flows": "inertia of {} is now counted from flows, not from units online",
@@ -866,7 +873,7 @@ def _entities(key: str, names: list[str], units: set[str]) -> str:
         return _counted(names, "reserve group", "reserve groups")
     if key in ("inertia", "non_synchronous"):
         return _counted(names, "group", "groups")
-    if key == "dc_power_flow":
+    if key in ("n_1", "dc_power_flow"):
         return _counted(names, "connection", "connections")
     unit = [p for p in names if p in units]
     conn = [p for p in names if p not in units]

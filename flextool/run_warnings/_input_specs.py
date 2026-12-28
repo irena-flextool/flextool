@@ -424,6 +424,21 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "look better than it is. The debug log says whether a solve can build the line.\n\n"
        "**How to fix:** if the line exists, give its `existing`. For a new line, compare a scenario with the line as "
        "`existing` to one without it."),
+    _w("W-0409", "many rows of N-1 security: {rows} ({lines} lines, {outages} outages, {steps} steps)",
+       "N-1 security makes a very large problem", _DC,
+       "Each protected line has two rows per outage and time step, which is more than 5 million rows here. The solve "
+       "can take very long or run out of memory.\n\n"
+       "**How to fix:** solve fewer steps at a time (`solve_mode` *rolling_window*), protect fewer lines (a group with "
+       "`n_1_monitored_lines`), or list the outages that matter (`group__connection` of the `dc_power_flow_n_1` group). A "
+       "`post_outage_rating_ratio` above 1 also leaves out rows that cannot matter.",
+       severity=NOTE),
+    _w("W-0410", "outage splits the DC power-flow network; it is not checked",
+       "N-1 outage that splits the network", _DC,
+       "No other line joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
+       "`dc_power_flow_n_1` group in two. N-1 security does not check the outage: the results say nothing about the "
+       "flows after it.\n\n"
+       "**How to fix:** nothing, when a part of the network has one supply line on purpose. Otherwise add the second line.",
+       severity=NOTE),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "
