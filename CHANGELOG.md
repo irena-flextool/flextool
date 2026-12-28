@@ -34,6 +34,12 @@
   - The upgrade prints the names of the plants it concerns.
 
 ### Fixes
+- **A plant whose life is extended runs at its capacity beside a reserve that covers its failure.**  Since 4.6.0 the capacity that
+  `life_extension_cost` keeps in service was missing from the largest reserve shortfall.  A plant with a `large_failure_ratio`, or a flow
+  with an `increase_reserve_ratio`, could then not run above what the other reserve covered, whatever `penalty_reserve` was: in one model
+  a coal plant ran at 700 MW instead of 813 MW, and the total cost was 2 199 instead of 1 912 million.
+  - Affected: solves that can extend the life of a unit, connection or storage with such a ratio.  So is a connection with
+    `transfer_method` *exclusive_mip*: it carried nothing on its extended capacity.  Run these scenarios again.
 - **A DC power-flow line that cannot carry anything no longer changes the flows of the other lines**, where that is known before
   the solve.  Since 3.21.0 such a line held the voltage angles of its two nodes equal, as if they were one node, so other
   lines between them carried too little, often nothing.  Example: 180 MW of demand is served over two lines of 100 MW in a row, and

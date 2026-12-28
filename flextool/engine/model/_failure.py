@@ -269,8 +269,8 @@ def online_minimum(d, share: "Param | None", fail_arcs: pl.DataFrame, side: str,
 
     full = the largest flow of one unit on the arc (``max_share_of_capacity``); on a coarse step the floors have their least value.  Only
     where λ > 1/n: elsewhere the bound follows from x / n.  No bound for several outputs without floors of their own, or inputs, of
-    which some are outside the group (they can take the whole minimum), for an indirect unit with a delay or a part-load curve
-    (``piecewise_linear``), and for a process with a life extension option (its units are not in p_flow_upper).  None without rows."""
+    which some are outside the group (they can take the whole minimum), and for an indirect unit with a delay or a part-load curve
+    (``piecewise_linear``).  None without rows."""
     from flextool.engine.model._unit_floors import arc_floor_share, unit_measured_arcs
 
     minload = getattr(d, "process_minload", None)
@@ -282,8 +282,6 @@ def online_minimum(d, share: "Param | None", fail_arcs: pl.DataFrame, side: str,
               .join(keys_utf8(minload.select("p"), ["p"]), on="p", how="semi")
               .join(shares, on="p", how="semi")
               .join(keys_utf8(fail_arcs.select(p="p_fail"), ["p"]), on="p", how="semi"))
-    if _has_rows(getattr(d, "cd_extend", None)):
-        online = online.join(keys_utf8(d.cd_extend.select(p="e"), ["p"]), on="p", how="anti")
     measured = unit_measured_arcs(d) if online.height > 0 else None
     if measured is None:
         return None
