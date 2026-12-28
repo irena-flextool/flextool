@@ -1,5 +1,15 @@
 ## 4.8.3 (unreleased)
 
+### Behaviour changes — read before upgrading
+- **Rolling solves with unequal `timeset_weights` weigh each time step as a single solve does.**  Before, the weights had a mean of
+  1 within each roll, so the differences in weight between the rolls were lost: a roll in a season of high weight counted no more
+  than one in a season of low weight.
+  - Affected: rolling solves whose timeset has `timeset_weights` that are not the same for every time step, market stages
+    included, and solves that realize a part of such a period.  Costs, annual results and the chosen dispatch can change.  Run these
+    scenarios again.
+  - Annual limits (`co2_max_annual`, `price_ladder_annual`, *period_total* constraints) and limits over several periods are shared
+    between the rolls by the weighted hours, so each roll may use as large a part of a limit as before.
+
 ### Improvements
 - **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for one of 286,000 × 243,000.  The
   results do not change.

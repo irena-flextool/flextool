@@ -67,8 +67,11 @@ def p_f_d_k_from_source(
     Algorithm — mirror of
     ``preprocessing/period_calculated_params.py:324-344``::
 
-        f_d_k[d] = (p_ladder_cum_sim_hours[α(d)] + sum_t step_duration[d, t])
+        f_d_k[d] = (p_ladder_cum_sim_hours[α(d)] + sum_t hours[d, t])
                  / (complete_period_share_of_year[d] * 8760)
+
+    hours[d, t] is the step duration, weighted by unequal ``timeset_weights`` (``_period_reach.counted_hours``), here and in
+    the carried hours.
 
     α(d) is the period label of a forecast branch period d (d itself otherwise, or when d has a
     carry row of its own): the realization solve carries the realized hours under the label, and every
@@ -135,6 +138,17 @@ def p_f_d_k_from_source(
                       .group_by("period")
                       .agg(pl.col("step_duration").sum().alias("sum_step"))
                       .pipe(rename_to_axis, {"period": "d"}))
+    # The hours count by the timeset_weights of their steps (emit_period_calculated_params, the emitted twin).
+    from flextool.engine.preprocess import _provider_keys as K
+    weighted = provider is not None and provider.has(K.SOLVE_DATA_STEP_HOURS) and provider.get(
+        K.SOLVE_DATA_STEP_HOURS).height > 0
+    if weighted:
+        from flextool.engine.input._axis_enums import keys_utf8
+        from flextool.engine.preprocess._period_reach import counted_hours
+        durations = keys_utf8(ctx.steps_in_use if ctx is not None and ctx.steps_in_use.height > 0
+                              else df.rename({"period": "d", df.columns[1]: "t"}))
+        sum_step = (counted_hours(provider, durations.select("d", "t", pl.col("step_duration").cast(pl.Float64).alias("value")))
+                    .lazy().group_by("d").agg(pl.col("value").sum().alias("sum_step")))
     # complete_period_share_of_year[d]
     if ctx is not None and ctx.period_share_of_year.height > 0:
         csy = (ctx.period_share_of_year.lazy()
@@ -221,6 +235,8 @@ def p_f_d_k_from_source(
                 .with_columns(value=(pl.col("cum") + pl.col("sum_step"))
                                        / (pl.col("share") * HOURS_PER_YEAR))
                 .select("d", "value"))
+    if weighted:  # exactly 1 for a period reached whole (_period_reach.whole)
+        out_lf = out_lf.with_columns(value=pl.when((pl.col("value") - 1.0).abs() <= 1e-9).then(1.0).otherwise(pl.col("value")))
     if cum_lf is not None:
         # A period leaves `period_in_use` only once the rolling chain has moved past it, which
         # (periods are visited in order, never revisited) only happens once it is fully realised —

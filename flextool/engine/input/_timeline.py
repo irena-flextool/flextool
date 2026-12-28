@@ -735,6 +735,55 @@ class TimelineConfig:
                         [period, 1.0]
                     )
 
+    def base_steps_of_solve(self, solve: str, solve_config: "SolveConfig", logger: logging.Logger) -> pl.DataFrame:
+        """``solve_data/new_step_base_steps`` of a *solve* with ``new_stepduration``: the original steps, the new step that
+        combines each, how many it combines, the original step's hours and its position in the timeline."""
+        # All timesets used by *solve* must resolve to the same
+        # timeline — new_stepduration rewrites that timeline once per
+        # solve and we re-aggregate every timeseries row by it.
+        timelines_list: list[str] = []
+        for _period, timeset in solve_config.timesets_used_by_solves[solve]:
+            timeline = self.timesets__timeline[timeset]
+            if timeline not in timelines_list:
+                if len(timelines_list) != 0:
+                    message = (
+                        f"solve '{solve}' sets new_stepduration but its "
+                        f"timesets resolve to more than one timeline; "
+                        f"new_stepduration requires a single shared "
+                        f"timeline per solve."
+                    )
+                    logger.error(message)
+                    raise FlexToolConfigError(message)
+                timelines_list.append(timeline)
+        # Durations of the original time steps each new step combines
+        # (O(1) access per row); a timeline that is not an aggregated
+        # one keeps one step per step.
+        base_durations: dict[str, list[float]] = {}
+        # (original step, the new step that combines it, the original step's hours), in timeline order.
+        base_step_rows: list[tuple[str, str, float]] = []
+        for timeline in timelines_list:
+            new_timeline = self.timelines[timeline]
+            original = self.original_timeline.get(timeline)
+            if original is not None and original in self.timelines:
+                base_durations.update(_base_steps_of_new_steps(
+                    self.timelines[original], new_timeline, logger,
+                    solve_name=solve, timeline_name=timeline,
+                ))
+                hours = {name: float(d) for name, d in self.timelines[original]}
+                base_step_rows.extend((t, s, hours[t])
+                                      for t, s in _new_step_of_base_steps(self.timelines[original], new_timeline))
+            else:
+                for timeline_row in new_timeline:
+                    base_durations[timeline_row[0]] = [float(timeline_row[1])]
+                    base_step_rows.append((timeline_row[0], timeline_row[0], float(timeline_row[1])))
+        # The scalings read how many original steps each solve step combines
+        # (inflow and peak_inflow are energy per original step); the aggregation
+        # reads the original steps' hours and timeline positions.
+        base_steps = pl.DataFrame(
+            [(t, s, float(len(base_durations[s])), d, i) for i, (t, s, d) in enumerate(base_step_rows)],
+            schema=NEW_STEP_BASE_STEPS_SCHEMA, orient="row")
+        return base_steps
+
     def create_averaged_timeseries(
         self,
         solve: str,
@@ -825,50 +874,10 @@ class TimelineConfig:
                          pl.DataFrame(schema={"node": pl.Utf8, "value": pl.Float64}))
             return written
 
-        # All timesets used by *solve* must resolve to the same
-        # timeline — new_stepduration rewrites that timeline once per
-        # solve and we re-aggregate every timeseries row by it.
-        timelines_list: list[str] = []
-        for _period, timeset in solve_config.timesets_used_by_solves[solve]:
-            timeline = self.timesets__timeline[timeset]
-            if timeline not in timelines_list:
-                if len(timelines_list) != 0:
-                    message = (
-                        f"solve '{solve}' sets new_stepduration but its "
-                        f"timesets resolve to more than one timeline; "
-                        f"new_stepduration requires a single shared "
-                        f"timeline per solve."
-                    )
-                    logger.error(message)
-                    raise FlexToolConfigError(message)
-                timelines_list.append(timeline)
-        # Durations of the original time steps each new step combines
-        # (O(1) access per row); a timeline that is not an aggregated
-        # one keeps one step per step.
-        base_durations: dict[str, list[float]] = {}
-        # (original step, the new step that combines it, the original step's hours), in timeline order.
-        base_step_rows: list[tuple[str, str, float]] = []
-        for timeline in timelines_list:
-            new_timeline = self.timelines[timeline]
-            original = self.original_timeline.get(timeline)
-            if original is not None and original in self.timelines:
-                base_durations.update(_base_steps_of_new_steps(
-                    self.timelines[original], new_timeline, logger,
-                    solve_name=solve, timeline_name=timeline,
-                ))
-                hours = {name: float(d) for name, d in self.timelines[original]}
-                base_step_rows.extend((t, s, hours[t])
-                                      for t, s in _new_step_of_base_steps(self.timelines[original], new_timeline))
-            else:
-                for timeline_row in new_timeline:
-                    base_durations[timeline_row[0]] = [float(timeline_row[1])]
-                    base_step_rows.append((timeline_row[0], timeline_row[0], float(timeline_row[1])))
-        # The scalings read how many original steps each solve step combines
-        # (inflow and peak_inflow are energy per original step); the aggregation
-        # reads the original steps' hours and timeline positions.
-        base_steps = pl.DataFrame(
-            [(t, s, float(len(base_durations[s])), d, i) for i, (t, s, d) in enumerate(base_step_rows)],
-            schema=NEW_STEP_BASE_STEPS_SCHEMA, orient="row")
+        base_steps = self.base_steps_of_solve(solve, solve_config, logger)
+        timelines_list = list(dict.fromkeys(
+            self.timesets__timeline[ts] for _period, ts in solve_config.timesets_used_by_solves[solve]))
+        base_counts = dict(zip(base_steps["new_step"].to_list(), base_steps["value"].to_list()))
         _put(base_steps_key, base_steps)
 
         # node-name → constant-inflow value (used to append per-step
@@ -913,7 +922,7 @@ class TimelineConfig:
                         for timeline_row in new_timeline:
                             value = (
                                 float(node__value[1])
-                                * len(base_durations[timeline_row[0]])
+                                * base_counts[timeline_row[0]]
                             )
                             out_rows.append(
                                 [node__value[0], timeline_row[0], value]

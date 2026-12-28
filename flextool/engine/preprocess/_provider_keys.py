@@ -157,8 +157,12 @@ SOLVE_DATA_RP_BLOCK_START_LAST = "solve_data/rp_block_start_last"
 SOLVE_DATA_RP_PERIOD_PREVIOUS = "solve_data/rp_period_previous"
 SOLVE_DATA_RP_WEIGHTS = "solve_data/rp_weights"
 # (period, time, weight) as ``timestep_weight``, but over the steps of the complete solve: the same in all its rolls.
-# The inflow scaling sums the complete solve's inflow with it (_solve_writers.complete_timestep_weight).
+# The inflow scaling sums the complete solve's inflow with it (_run_model._step_weights).
 SOLVE_DATA_COMPLETE_TIMESTEP_WEIGHT = "solve_data/complete_timestep_weight"
+# (period, time, hours) the weighted hours of the sub-solve's steps in the periods with unequal timeset_weights: what a step
+# counts for in the share of its period (_run_model._step_weights; read by _period_reach.counted_hours).  Header-only
+# without them.
+SOLVE_DATA_STEP_HOURS = "solve_data/step_hours"
 
 
 # ---------------------------------------------------------------------------

@@ -437,7 +437,7 @@ def priced_limits_report(sol: "Solution", flex_data, *, provider=None, work_fold
     return pl.concat([p.select(*COLUMNS, "__kind") for p in parts], how="vertical_relaxed")
 
 
-def _realized_share(rows: pl.DataFrame, steps: pl.DataFrame, flex_data) -> pl.DataFrame:
+def _realized_share(rows: pl.DataFrame, steps: pl.DataFrame, flex_data, provider) -> pl.DataFrame:
     """The rows of capacity terms only (``kind == "period"``) on the periods of the realized ``steps`` (period,
     time), deviation and cost × the share of the period the solve realizes (module docstring), ``time`` = the
     solve's first realized step of the period."""
@@ -445,7 +445,9 @@ def _realized_share(rows: pl.DataFrame, steps: pl.DataFrame, flex_data) -> pl.Da
         return rows.clear()
     from flextool.engine.input._constants import HOURS_PER_YEAR
 
-    sd = _frame(flex_data.p_step_duration).rename({"d": "period", "t": "time", "value": "__sd"})
+    from flextool.engine.preprocess._period_reach import counted_hours
+
+    sd = counted_hours(provider, _frame(flex_data.p_step_duration)).rename({"d": "period", "t": "time", "value": "__sd"})
     share = _frame(flex_data.p_period_share).rename({"d": "period", "value": "__ps"})
     from flextool.engine.preprocess._step_relations import first_steps
 
@@ -478,7 +480,7 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
         report = pl.concat([
             report.filter(kind == "step").join(steps, on=["period", "time"], how="semi"),
             report.filter(kind == "period_total").join(dispatch, on="period", how="semi"),
-            _realized_share(report.filter(kind == "period"), steps, flex_data),
+            _realized_share(report.filter(kind == "period"), steps, flex_data, provider),
             # Settled from the realized periods only; a forecast fan's realized-dispatch sibling re-solves the same
             # window right after it and its rows win (the last solve that has a row).
             report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),

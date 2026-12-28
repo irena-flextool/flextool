@@ -477,7 +477,8 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
     #   = / ≤ / ≥  constant[cn]·f[d] − R[cn,α(d)]/period_share[d]   (constant[cn,d] for a period map)
     #   ∀ (cn,d) ∈ cdt_{eq,le,ge}, cn ∈ constraint_period_total
     #   f[d] = f_d_k[α(d)]: the share of the period's hours reached by the end of this solve's horizon (realized hours of
-    #     earlier solves + this solve's hours of d, over the period's hours; 1 for a solve that holds d whole)
+    #     earlier solves + this solve's hours of d, over the period's hours, step durations weighted by unequal timeset_weights;
+    #     1 for a solve that holds d whole)
     #   R[cn,d] / Hr[cn,d] = Σ sd·tw·(flow and online terms) / Σ sd·tw over the realized steps of d in earlier rolls and
     #     solves of the run (user_constraint_realized); α(d) = the period label of a forecast branch period d, else d
     #   the vq terms and the _with_fee_<side> families as in process_constraint_* (compliance fees); the

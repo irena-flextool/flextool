@@ -71,21 +71,23 @@ def _points(upper: list, period: str, value_of: dict) -> dict:
     return {rows[0][0]: (rows[0][1], known)}
 
 
-def _hours_points(upper: list, period: str, time_index) -> "tuple[dict, float]":
-    """:func:`_points` of the hours of U elapsed in ``period``, and U's total hours of it."""
+def _hours_points(upper: list, period: str, hours_of: dict) -> "tuple[dict, float]":
+    """:func:`_points` of the hours of U elapsed in ``period``, and U's total hours of it.  *hours_of* ``{(period, step):
+    hours}``: what U's steps count for (``_step_weights``), as the emissions of its plan."""
     rows = [u for u in upper if u[4] == period]
     acc, value_of = 0.0, {}
-    for _rank, root, start, stop, _p, step in rows:
-        acc += time_index.hours(root, start, stop)
+    for *_, step in rows:
+        acc += hours_of[period, step]
         value_of[step] = acc
     return _points(upper, period, value_of), acc
 
 
 def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str | None",
                    parent_complete: "str | None", parent_handoff, active_time_lists: dict,
-                   complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set, own_steps: dict) -> None:
+                   complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set, own_steps: dict,
+                   hours_of) -> None:
     """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total, realized, above, rounding]``, module docstring) for the sub-solve ``solve``:
-    (*own_steps* ``{period: [steps]}``: what all its rolls realize): a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
+    (*own_steps* ``{period: [steps]}``: what all its rolls realize; *hours_of*: ``_step_weights.StepWeights.hours``): a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
     group of a cumulative cap with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
     for the periods without a plan; raises when U's plan cannot serve the solve (:func:`_check_span`, a stochastic U without
     a realised branch)."""
@@ -187,6 +189,8 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
         if spans:
             own_ends[d] = max((span[0], span[3]) for span in spans)
     hours_cache: dict[str, tuple] = {}
+    upper_hours = {(str(p), str(step.timestep)): hours_of(parent_complete, str(p), step)
+                   for p, steps in active_time_lists[parent].items() for step in steps}
 
     def reached(g: str, d: str, at: "tuple | None", first_rank: "int | None" = first_rank) -> tuple[float, float]:
         """``(Pl[g,d](h), f[d](h))`` for a period d of U and the horizon end ``at`` of the roll in it (None: the roll
@@ -194,7 +198,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
         values = planned[g][d]
         if at is not None:
             if d not in hours_cache:
-                hours_cache[d] = _hours_points(upper, d, time_index)
+                hours_cache[d] = _hours_points(upper, d, upper_hours)
             hpoints, total = hours_cache[d]
             level = _plan_level(_points(upper, d, values), at, time_index)
             hours = _plan_level(hpoints, at, time_index)

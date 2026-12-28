@@ -16,7 +16,9 @@ def sim_hours_realized_increment(
     simulated hours (``solve._realized_timeline``, quantity ``sim_hours``; the ladder and the CO2 caps read the
     total); None without a realized step.
 
-      this_roll_hrs[d] = Σ_t step_duration[d, t]   for (d, t) ∈ realized_dispatch
+      this_roll_hrs[d] = Σ_t hours[d, t]   for (d, t) ∈ realized_dispatch
+
+    hours[d, t]: the step duration, weighted by unequal ``timeset_weights`` (``_period_reach.counted_hours``).
 
     ``realized_dispatch`` holds no cell of a stochastic fan: the period label (the original period name) has no
     dispatch and the forecast branches are never realized.  A fan's realized hours come only from the realization
@@ -41,11 +43,14 @@ def sim_hours_realized_increment(
                 "p_step_duration" if "p_step_duration" in sd_df.columns else None
             )
             if d_col is not None and t_col is not None and v_col is not None:
+                from flextool.engine.preprocess._period_reach import counted_hours
+
+                sd_df = counted_hours(provider, sd_df.select(d=d_col, t=t_col, value=v_col))
                 for r in sd_df.iter_rows(named=True):
-                    key = (str(r[d_col]), str(r[t_col]))
+                    key = (str(r["d"]), str(r["t"]))
                     if key in realized:
                         try:
-                            this_roll_hrs[key[0]] = this_roll_hrs.get(key[0], 0.0) + float(r[v_col])
+                            this_roll_hrs[key[0]] = this_roll_hrs.get(key[0], 0.0) + float(r["value"])
                         except (TypeError, ValueError):
                             continue
     if not this_roll_hrs:

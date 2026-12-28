@@ -42,6 +42,7 @@ from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_pairs, _read_raw_singles
 from flextool.engine.preprocess.params._branch import branch_periods_inherit_carry
 from flextool.engine.preprocess.params._discount import _INFL_OFFSET_INV_DEFAULT, _INFL_OFFSET_OPS_DEFAULT
+from flextool.engine.preprocess._period_reach import counted_hours, whole
 from flextool.engine.preprocess.params._derived._time import split_period_hours_of
 from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
 
@@ -351,13 +352,20 @@ def emit_period_calculated_params(
         cum_of = dict(zip(carry["period"].to_list(), carry["value"].to_list()))
     # A split realization roll (a period label with steps): a branch period's path also holds its label's jump,
     # f_d_k[p_f] = (H[p] + W[p] + W[p_f]) / T[p].  Without a label with steps (every other solve) this is empty.
-    jump_hours = {b: sum_step_dur_by_period[a] for a, b in pb_rows
-                  if a != b and sum_step_dur_by_period.get(a, 0.0) > 0}
+    # The hours count by the timeset_weights of their steps (_period_reach.counted_hours), as the use the limits add up.
+    window_hours, rounded = sum_step_dur_by_period, lambda share: share
+    if provider.has(K.SOLVE_DATA_STEP_HOURS) and provider.get(K.SOLVE_DATA_STEP_HOURS).height > 0:
+        counted = counted_hours(provider, pl.DataFrame(
+            [(d, t, v) for (d, t), v in step_duration.items()], orient="row",
+            schema={"d": pl.Utf8, "t": pl.Utf8, "value": pl.Float64}))
+        window_hours = dict(counted.group_by("d", maintain_order=True).agg(pl.col("value").sum()).iter_rows())
+        rounded = whole
+    jump_hours = {b: window_hours[a] for a, b in pb_rows if a != b and window_hours.get(a, 0.0) > 0}
     f_d_k_rows: list[tuple[str, float]] = []
     for d in period_in_use:
-        num = cum_of.get(d, 0.0) + sum_step_dur_by_period.get(d, 0.0) + jump_hours.get(d, 0.0)
+        num = cum_of.get(d, 0.0) + window_hours.get(d, 0.0) + jump_hours.get(d, 0.0)
         denom = complete_share_lookup.get(d, 0.0) * HOURS_PER_YEAR
-        f_d_k_rows.append((d, num / denom))
+        f_d_k_rows.append((d, rounded(num / denom)))
     # A period only leaves `period_in_use` once the rolling chain has moved past it, which (periods
     # are visited in order, never revisited) only happens once it is fully realised — at that point
     # its frozen p_ladder_cum entry already equals its own complete hours, i.e. its true f_d_k is

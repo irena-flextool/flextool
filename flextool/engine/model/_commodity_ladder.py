@@ -386,6 +386,7 @@ def _eq_tier_cap_annual(b: _Build) -> None:
     #   split realization roll (d_period_path): the row on a branch period p_f sums the cells d ∈ {p, p_f} (p its
     #   base period: the jump, then the tail), each at its own weight; no row on p
     #   f_d_k[d] = (realized hours of α(d) from earlier solves + this solve's hours of d) / complete hours of α(d)
+    #     hours: step durations, weighted by unequal timeset_weights as the use on the left; they add up to the hours of d
     #     (+ the jump hours of p for a branch period d = p_f of a split realization roll: the path's hours)
     #   α(d) = the period label of a forecast branch period d, d itself otherwise; period_share, f_d_k and the
     #   realized carry of a forecast come from α(d) unless it has its own row: every forecast continues from

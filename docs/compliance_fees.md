@@ -84,7 +84,7 @@ rolls of a rolling solve, or several solves of a chain. FlexTool carries such a 
 it:
 
 1. **Carry.** Each roll may use the limit times the share of the period (or horizon) reached by the end of its
-   horizon, minus what earlier rolls and solves already realized. A maximum makes the dispatch hold back early
+   horizon (by hours; with unequal `timeset_weights` each hour counts by its weight), minus what earlier rolls and solves already realized. A maximum makes the dispatch hold back early
    enough, a minimum makes it deliver early enough.
 2. **No forgiveness.** A violation that earlier rolls realized stays in the carried amount. Within the next roll it
    is a sunk cost that changes no decision, but it sets which tier of a ladder the next unit falls on, so every further

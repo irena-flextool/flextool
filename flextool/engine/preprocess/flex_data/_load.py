@@ -819,7 +819,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                 and flex_data.p_step_duration is not None and flex_data.p_period_share is not None):
             from flextool.engine.preprocess.params._derived import p_window_fraction_from_shares
             flex_data.p_window_fraction = p_window_fraction_from_shares(
-                flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share)
+                flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share, provider=provider)
 
         # The delay's time shift over this sub-solve's steps and the inflow its delayed units realized before it
         # (handoff/delay_history, solve._realized_delay), now that the window fractions are known.

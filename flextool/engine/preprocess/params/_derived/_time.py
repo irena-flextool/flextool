@@ -313,9 +313,11 @@ def p_window_fraction_from_shares(
     dt: pl.DataFrame,
     step_dur: Param,
     period_share: Param,
+    *, provider: "object | None" = None,
 ) -> Param | None:
-    """``p_window_fraction[d] = (Σ_{t in dt[d]} step_duration[d,t] / 8760) / p_period_share[d]``.
+    """``p_window_fraction[d] = (Σ_{t in dt[d]} hours[d,t] / 8760) / p_period_share[d]``.
 
+    ``hours`` is the step duration, weighted by unequal ``timeset_weights`` (``_period_reach.counted_hours``).
     The share of each period's complete-solve hours that the sub-solve's own ``dt`` covers (the
     window sum runs over the steps of ``dt`` only, see :func:`p_period_share_from_source`).  In a
     roll of a rolling solve ``p_period_share`` is the complete (parent) solve's share, so the
@@ -324,7 +326,10 @@ def p_window_fraction_from_shares(
     the ``co2_max_annual`` RHS bit for bit.  A dt period without a ``p_period_share`` row raises: the
     share is inconsistent with dt (a loader bug), and the operational costs (``op_factor``) and the cap's RHS of that period would be lost.
     """
-    window = p_period_share_from_source(None, dt, step_dur)
+    from flextool.engine.preprocess._period_reach import counted_hours
+
+    counted = counted_hours(provider, step_dur.frame)
+    window = p_period_share_from_source(None, dt, step_dur if counted is step_dur.frame else Param(("d", "t"), counted))
     if window is None:
         return None
     share = period_share.frame.select(
@@ -454,7 +459,7 @@ def p_timestep_weight_from_source(
     Map, RP scenarios) in flextool.
 
     Algorithm (mirrors
-    :func:`._solve_writers.emit_timeset_cost_weight` for the non-RP
+    :class:`flextool.engine.solve._run_model._step_weights.StepWeights` for the non-RP
     path and :func:`._solve_writers.emit_rp_data` for the RP path):
 
     Non-RP path (``timeset_weights`` set on a timeset):
@@ -470,9 +475,8 @@ def p_timestep_weight_from_source(
          reproduce the trivial default 1.0 per step.
       4. Periods without a ``timeset_weights`` row keep the trivial
          default 1.0.
-      The scale is per period name.  A split realization roll is a
-      synthetic sub-solve (no derived pass), so its emitted weights, one
-      scale over the label's jump plus a tail, are the ones used.
+      A roll is a synthetic sub-solve (no derived pass): it uses its emitted
+      weights, those of the complete solve.
 
     RP path (``representative_period_weights`` set):
       Representative-period weights are folded into
@@ -696,7 +700,7 @@ def apply_derived_a(
             if split:
                 flex_data.p_period_share = with_split_period_share(flex_data.p_period_share, split)
                 flex_data.p_window_fraction = p_window_fraction_from_shares(
-                    usable_dt, sd_for_share, flex_data.p_period_share)
+                    usable_dt, sd_for_share, flex_data.p_period_share, provider=provider)
             else:
                 flex_data.p_window_fraction = Param(
                     ("d",), flex_data.p_period_share.frame.with_columns(value=pl.lit(1.0, dtype=pl.Float64)))

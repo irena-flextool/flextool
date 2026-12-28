@@ -29,6 +29,7 @@ import polars as pl
 import pytest
 from polar_high import Param
 
+from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.engine.preprocess.params._derived import p_window_fraction_from_shares
 
 HOURS_PER_YEAR = 8760.0
@@ -71,3 +72,23 @@ def test_dt_period_without_a_share_row_raises():
     """A dt period missing from ``p_period_share`` is refused instead of losing its op_factor and co2 cap."""
     with pytest.raises(ValueError, match=r"p_period_share has no row for dt periods \['p2030'\]"):
         p_window_fraction_from_shares(_dt(), _step_duration(), _share({"p2020": 0.6}))
+
+
+def test_the_window_counts_the_weighted_hours_and_the_settlement_too():
+    """p2030 is a period of 6 h.  By its timeset_weights the 1.5 h of the first two steps count for 4.5 h: 0.75 of the period,
+    not 0.25; p2020 has no weighted rows.  The hours of the CO2 fee's settlement count alike: t1 of p2030 is realized (2 h
+    for its 0.5 h), after 1 h in an earlier roll."""
+    from types import SimpleNamespace
+
+    from flextool.engine.output._co2_fee_settlement import _hours_held, _realized_hours
+
+    provider = FlexDataProvider()
+    provider.put("solve_data/step_hours", pl.DataFrame(
+        {"period": ["p2030", "p2030"], "time": ["t1", "t2"], "hours": ["2.0", "2.5"]}))
+    out = p_window_fraction_from_shares(_dt(), _step_duration(), _share({"p2020": 0.6, "p2030": 6.0}), provider=provider)
+    assert dict(out.frame.iter_rows()) == {"p2020": 1.0, "p2030": pytest.approx(0.75, rel=1e-12)}
+    provider.put("handoff/cum_sim_hours", pl.DataFrame({"period": ["p2030"], "p_ladder_cum_sim_hours": [1.0]}))
+    data = SimpleNamespace(dt=_dt().filter(pl.col("d") == "p2030"), p_step_duration=_step_duration(),
+                           realized_dispatch=pl.DataFrame({"period": ["p2030"], "step": ["t1"]}))
+    assert dict(_realized_hours(data, provider).iter_rows()) == {"p2030": 3.0}
+    assert _hours_held(data, provider) == {"p2030": 2.0}

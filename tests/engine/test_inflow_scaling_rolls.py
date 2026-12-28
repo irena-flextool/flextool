@@ -1,8 +1,7 @@
 """The inflow scaling of a rolling solve belongs to the complete solve: every roll has the same one, calculated once.
 
 ``timeset_weights`` weigh each step by its share of the year (docs/reference/nodes.md, ``inflow_method``), so the sums use
-the weights over the steps of the complete solve (``complete_timestep_weight``), not those of the roll
-(``timestep_weight``, mean 1 over the steps of the roll).
+the weights over the steps of the complete solve (``_run_model._step_weights``), also in the costs and results of a roll.
 """
 from __future__ import annotations
 
@@ -15,8 +14,9 @@ import pytest
 
 from flextool.engine.input._solve_state import ActiveTimeEntry
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-from flextool.engine.preprocess.emit import _base_steps, _solve_writers
+from flextool.engine.preprocess.emit import _base_steps
 from flextool.engine.preprocess.emit._inflow_scaling import _frames
+from flextool.engine.solve._run_model._step_weights import StepWeights
 from tests.engine._unit_db import (
     COAL_ROLL_CHAIN, FULLYEAR_DAY_ROLLS, TIMESTEPS, b64, fullyear_first_periods, make_db, run, time_map, utf8)
 from tests.engine.test_inflow_scaling_weight_consistency import _cell, _provider
@@ -51,7 +51,7 @@ def calculations(monkeypatch) -> list:
 @pytest.mark.solver
 @pytest.mark.parametrize("weights", [None, 2.0], ids=["no_weights", "equal_weights"])
 def test_one_calculation_for_the_rolls_of_a_solve(tmp_path_factory, calculations, weights):
-    """Three rolls of one period, without ``timeset_weights`` and with (each roll has its own ``timestep_weight``)."""
+    """Three rolls of one period, without ``timeset_weights`` and with."""
     values = SCALED + FULLYEAR_DAY_ROLLS + fullyear_first_periods(1, ("dispatch_fullYear_roll",))
     if weights is not None:
         values.append(["timeset", "fullYear", "timeset_weights", time_map({}, weights)])
@@ -91,28 +91,35 @@ def _steps(*names) -> list[ActiveTimeEntry]:
     return [ActiveTimeEntry(timestep=t, index=i, duration="1.0") for i, t in enumerate(names)]
 
 
-def test_the_complete_weights_have_mean_1_over_the_period():
-    """Weights 1, 1, 4 have mean 2 over the three steps of p1: 0.5, 0.5, 2; p2 uses a timeset without weights and has
-    no rows.  The forecasts p1_a and p1_b read the weights of p1, whatever their names in the roll; p2_a has none."""
-    frame = _solve_writers.complete_timestep_weight(
-        {"p1": _steps("t1", "t2", "t3"), "p2": _steps("t1", "t2", "t3")}, [("p1", "ts"), ("p2", "plain")],
-        {"ts": {"t1": 1.0, "t2": 1.0, "t3": 4.0}}, timestep_weight=pl.DataFrame(), rp_periods=[])
-    assert frame.rows() == [("p1", "t1", "0.5"), ("p1", "t2", "0.5"), ("p1", "t3", "2")]
+class _Timeline:
+    """A timeline config with three steps of 1 h and one of 2 h; timeset ts has weights, plain has none."""
+    timeset_weights = {"ts": {"t1": 1.0, "t2": 1.0, "t3": 4.0, "t4": 2.0}}
+    new_step_durations: dict = {}
+    timeset_durations = {"ts": [("t1", 4)], "plain": [("t1", 4)]}
+    timelines = {"tl": [("t1", "1.0"), ("t2", "1.0"), ("t3", "1.0"), ("t4", "2.0")]}
+    timesets__timeline = {"ts": "tl", "plain": "tl"}
+
+
+class _Solves:
+    timesets_used_by_solves = {"s": [("p1", "ts"), ("p2", "plain")]}
+
+
+def test_the_weights_and_counted_hours_of_a_roll():
+    """Weights 1, 1, 4, 2 have mean 2: 0.5, 0.5, 2, 1.  Weighted durations 1, 1, 4, 4 sum to 10 in 5 h, so the steps count for
+    0.5, 0.5, 2 and 2 h.  The forecasts p1_a and p1_b have those of p1, p2 has none."""
+    weights = StepWeights(_Solves, _Timeline, None)
+    assert weights.complete_frame("s").rows() == [
+        ("p1", "t1", "0.5"), ("p1", "t2", "0.5"), ("p1", "t3", "2"), ("p1", "t4", "1")]
+    roll = {"p1": _steps("t1"), "p1_a": _steps("t3", "t4"), "p1_b": _steps("t3"), "p2": _steps("t1")}
+    w, h = weights.roll_frames("s", roll, [("p1", "p1"), ("p1", "p1_a"), ("p1", "p1_b"), ("p2", "p2")])
+    assert w.rows() == [("p1", "t1", "0.5"), ("p1_a", "t3", "2"), ("p1_a", "t4", "1"), ("p1_b", "t3", "2")]
+    assert h.rows() == [("p1", "t1", "0.5"), ("p1_a", "t3", "2.0"), ("p1_a", "t4", "2.0"), ("p1_b", "t3", "2.0")]
     provider = FlexDataProvider()
-    provider.put("solve_data/complete_timestep_weight", frame)
+    provider.put("solve_data/complete_timestep_weight", weights.complete_frame("s"))
     provider.put("solve_data/period__branch", pl.DataFrame(
-        {"period": ["p1", "p1", "p1", "p2", "p2"], "branch": ["p1", "p1_a", "p1_b", "p2", "p2_a"]}))
-    weights = _base_steps.complete_step_weights(SDD, ["p1_a", "p1_b", "p2_a"], provider=provider)
-    assert weights == {(p, t): w for p in ("p1_a", "p1_b") for t, w in (("t1", 0.5), ("t2", 0.5), ("t3", 2.0))}
-
-
-def test_the_complete_weights_of_representative_periods_are_the_solve_s():
-    """p1 has representative periods, p2 ``timeset_weights`` 1 and 3 (mean 2: 0.5 and 1.5)."""
-    solve = pl.DataFrame({"period": ["p1", "p2"], "time": ["t1", "t1"], "weight": ["7", "9"]})
-    frame = _solve_writers.complete_timestep_weight(
-        {"p1": _steps("t1"), "p2": _steps("t1", "t2")}, [("p1", "rp"), ("p2", "ts")], {"ts": {"t1": 1.0, "t2": 3.0}},
-        timestep_weight=solve, rp_periods=["p1"])
-    assert frame.rows() == [("p1", "t1", "7"), ("p2", "t1", "0.5"), ("p2", "t2", "1.5")]
+        {"period": ["p1", "p1", "p2", "p2"], "branch": ["p1", "p1_a", "p2", "p2_a"]}))
+    assert _base_steps.complete_step_weights(SDD, ["p1_a", "p2_a"], provider=provider) == {
+        ("p1_a", "t1"): 0.5, ("p1_a", "t2"): 0.5, ("p1_a", "t3"): 2.0, ("p1_a", "t4"): 1.0}
 
 
 @pytest.mark.solver
@@ -233,10 +240,7 @@ def test_coarse_steps_weigh_the_mean_of_their_hours(tmp_path_factory, method, ro
                    if n == "west"}
         weight.append({t: v for t, v in utf8(step.flex_data.p_timestep_weight.frame).select("t", "value").iter_rows()})
     assert inflow == pytest.approx({**dict.fromkeys(FIRST, early), **dict.fromkeys(LAST, late)}, rel=1e-9)
-    if rolling:     # mean 1 in each roll: the second has two steps of each weight
-        assert weight == [pytest.approx(w, rel=1e-9) for w in (
-            dict.fromkeys(FIRST[:4], 1.0),
-            {**dict.fromkeys(FIRST[4:], 10 / 7), **dict.fromkeys(LAST[:2], 4 / 7)}, dict.fromkeys(LAST[2:], 1.0))]
-    else:
-        assert weight == [pytest.approx({**dict.fromkeys(FIRST, 10 / 7), **dict.fromkeys(LAST, 4 / 7)}, rel=1e-9)]
-        assert sum(inflow[t] * weight[0][t] for t in inflow) == pytest.approx(-energy, rel=1e-9)
+    # every roll has the weights of the complete solve, so the rolls together have annual_flow
+    weights = {t: w for of_roll in weight for t, w in of_roll.items()}
+    assert weights == pytest.approx({**dict.fromkeys(FIRST, 10 / 7), **dict.fromkeys(LAST, 4 / 7)}, rel=1e-9)
+    assert sum(inflow[t] * weights[t] for t in inflow) == pytest.approx(-energy, rel=1e-9)
