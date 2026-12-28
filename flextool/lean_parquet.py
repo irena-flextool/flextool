@@ -27,7 +27,7 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from flextool.result_table import ResultTable
+from flextool.result_table import ResultTable, label_texts
 
 #: The footer keys of the names of the row and column levels, and of the description of each column of values.
 _LAYOUT_KEY = b"flextool"
@@ -148,11 +148,12 @@ def write_result_table(
 
 
 def read_result_table(path: str | Path) -> ResultTable:
-    """The table in the parquet file *path*, named as the file.  A level without a name is ""."""
+    """The table in the parquet file *path*, named as the file.  A level without a name is "", and so is a missing label (an older
+    file can have one)."""
     path = Path(path)
     layout = lean_parquet_layout(path, unnamed="")
     wide = read_lean_parquet_wide(path, layout=layout)
-    rows = wide.select(_label_texts(wide.get_column(level)) for level in layout.idx)
+    rows = wide.select(label_texts(wide.get_column(level)).fill_null("") for level in layout.idx)
     if not layout.col:
         return ResultTable.set_of(rows, path.stem)
     if not layout.idx:
@@ -160,16 +161,8 @@ def read_result_table(path: str | Path) -> ResultTable:
     columns = pl.DataFrame(list(layout.columns), schema=dict.fromkeys(layout.col, pl.String), orient="row")
     values = wide.select(layout.physical)
     if set(values.dtypes) != {pl.String}:
-        values = values.select(pl.all().cast(pl.Float64).fill_nan(None))
+        values = values.select(pl.all().cast(pl.Float64))
     return ResultTable(rows, columns, values, path.stem)
-
-
-def _label_texts(labels: pl.Series) -> pl.Series:
-    """*labels* as text: ``str()`` of each distinct label (polars writes a small number in another way)."""
-    if labels.dtype == pl.String:
-        return labels
-    distinct_labels = labels.unique().drop_nulls()
-    return labels.replace_strict(distinct_labels, [str(v) for v in distinct_labels], default=None, return_dtype=pl.String)
 
 
 def read_lean_parquet_column_meta(path: str | Path) -> dict | None:
@@ -298,7 +291,7 @@ class LeanLayout:
     *idx* are the row level names (an unnamed level is ``level_<i>``) and *index_physical* their physical
     columns; *col* the column level names (empty for a flat table, whose columns are all row levels).  Each data
     column has its key (one value per column level) in *columns* and its physical name in *physical*, in file
-    order.  *column_meta* is the ``flextool_columns`` blob, *num_rows* the row count, and *lean* whether the file
+    order.  *text*: the values are text, not numbers.  *column_meta* is the ``flextool_columns`` blob, *num_rows* the row count, and *lean* whether the file
     carries FlexTool's footer (else the pandas metadata, or none, described it).  *write_id* is the id of the
     write the file belongs to (``write_lean_parquet(write_id=...)``), ``None`` without one.
     """
@@ -312,6 +305,7 @@ class LeanLayout:
     num_rows: int
     lean: bool
     write_id: str | None = None
+    text: bool = False
 
     def level_values(self, level: str) -> list[str]:
         """The distinct keys of the column level *level*, in file order."""
@@ -418,8 +412,9 @@ def lean_parquet_layout(path: str | Path, *, unnamed: "str | None" = None) -> Le
         # file at once (every data column the tuple text of one key, or none of them), so the keys never mix.
         tuple_text = len(col) > 1 or (bool(data) and all(_tuple_of(n, len(col)) is not None for n in data))
     columns = tuple(_key_of(n, len(col), tuple_text=tuple_text) for n in data)
+    text = bool(data) and all(pa.types.is_string(t) or pa.types.is_large_string(t) for t in (schema.field(n).type for n in data))
     return LeanLayout(idx, tuple(present), col, columns, tuple(data), column_meta, num_rows, lean,
-                      _write_id_of(meta))
+                      _write_id_of(meta), text)
 
 
 def read_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None,

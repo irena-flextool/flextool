@@ -88,7 +88,7 @@ def _for_plots(table: ResultTable) -> ResultTable:
     def named(labels: pl.DataFrame, prefix: str) -> pl.DataFrame:
         return labels.rename({"": f"{prefix}_{labels.columns.index('')}"}) if "" in labels.columns else labels
 
-    rows = named(table.rows, "level").with_columns(pl.all().fill_null("None"))
+    rows = named(table.rows, "level")
     if table.columns.columns == [""] and table.columns.height == 1:     # one column of a level without a name: a total
         table = ResultTable(rows, pl.DataFrame({"": [""]}), table.values, table.name)
     table = ResultTable(rows, named(table.columns, "column_level"), table.values, table.name)

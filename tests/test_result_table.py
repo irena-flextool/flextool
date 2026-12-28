@@ -10,6 +10,7 @@ import pytest
 
 from flextool.lean_parquet import read_result_table, write_result_table
 from flextool.process_outputs._csv_tables import with_solves, write_table_csv
+from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.result_table import MissingLabels, ResultTable, TextTable
 
 # Three steps of 2 h: p10 comes before p5 in the run.  u1 and u2 give to the node n, u3 (without any value) to m.
@@ -38,6 +39,17 @@ def test_sums_skip_empty_cells_and_keep_the_order_of_the_run():
     assert energy.rows["period"].to_list() == ["p10", "p5"]
     assert cells(energy) == {("u1", "n"): [4.0, 8.0], ("u2", "n"): [0.0, 2.0], ("u3", "m"): [0.0, 0.0]}
     assert FLOW.at_rows([2, 0, 1]).sum_rows(["period"]).rows["period"].to_list() == ["p5", "p10"]
+
+
+def test_tables_without_columns_and_a_sum_over_all():
+    nothing = ResultTable(STEPS, UNITS[:0], pl.DataFrame(), "nothing")
+    assert (nothing.beside(nothing).columns.height, nothing.beside(nothing).rows.height) == (0, 3)
+    assert nothing.beside(FLOW).columns.equals(UNITS)
+    total = FLOW.sum_columns([])
+    assert total.is_total and cells(total) == {"": [2.0, 0.0, 5.0]}
+    assert cells(nothing.sum_columns([])) == {"": [0.0, 0.0, 0.0]}
+    with pytest.raises(ValueError, match="'flow': a sum over all rows"):
+        FLOW.sum_rows([])
 
 
 def test_a_missing_partner_means_what_the_caller_says():
@@ -84,6 +96,11 @@ def test_plus_and_minus():
         ("u1", "n"): [1.0, None, None], ("u2", "n"): [None] * 3, ("u3", "m"): [None] * 3, ("u9", "z"): [None] * 3}
     with pytest.raises(ValueError, match="do not have the same rows"):
         FLOW.plus(FLOW.at_rows([0, 1]))
+    with_group = ResultTable(STEPS, UNITS.with_columns(group=pl.lit("g")), FLOW.values, "by_group")
+    for one, other in ((FLOW, with_group), (with_group, FLOW)):
+        for calculate in (one.plus, one.minus):
+            with pytest.raises(ValueError, match="do not have the same column levels"):
+                calculate(other, missing=0)
 
 
 def test_pick_takes_a_column_once_per_label_and_adds_levels():
@@ -96,6 +113,11 @@ def test_pick_takes_a_column_once_per_label_and_adds_levels():
     with pytest.raises(MissingLabels, match="'flow' has no column node 'x'"):
         FLOW.pick(more)
     assert FLOW.pick(more, missing="skip").columns.equals(picked.columns)
+    # n twice in g1 would count twice in the sum of g1
+    twice = pl.concat([groups, groups[1:2]])
+    with pytest.raises(ValueError, match="the choice from the table 'flow' has the label unit 'u1', node 'n', group 'g1' more than once"):
+        FLOW.pick(twice)
+    assert cells(FLOW.pick(twice, repeated=True).sum_columns(["group"]))["g1"] == [4.0, 0.0, 10.0]
     whole = pl.DataFrame({"unit": ["u9", "u1"], "node": ["n", "n"]})
     assert cells(FLOW.pick(whole, missing=0)) == {("u9", "n"): [0.0] * 3, ("u1", "n"): [2.0, None, 4.0]}
     assert cells(FLOW.pick(whole[:1], missing="empty")) == {("u9", "n"): [None] * 3}
@@ -110,6 +132,10 @@ def test_other_rows_and_choices():
     some = FLOW.where(rows=pl.col("time") == "t1", columns=pl.col("unit") != "u2")
     assert some.rows.rows() == [("p10", "t1"), ("p5", "t1")]
     assert cells(some) == {("u1", "n"): [2.0, 4.0], ("u3", "m"): [None, None]}
+    # a condition that says neither yes nor no keeps nothing, whether or not another row is left out
+    assert FLOW.where(rows=pl.lit(None, dtype=pl.Boolean)).rows.height == 0
+    assert FLOW.where(columns=pl.when(pl.col("unit") == "u1").then(True)).columns["unit"].to_list() == ["u1"]
+    assert cells(some.emptied(pl.Series([None, True])))[("u1", "n")] == [2.0, None]
     beside = some.beside(some.where(columns=pl.col("unit") == "u1"))
     assert beside.columns["unit"].to_list() == ["u1", "u3", "u1"]
 
@@ -120,14 +146,69 @@ def test_from_long_keeps_the_order_and_leaves_missing_cells_empty():
     assert table.rows["time"].to_list() == ["t2", "t1"]
     assert cells(table) == {("b", "loading"): [0.5, 1.5], ("a", "loading"): [None, None]}
     # given rows and columns: their order, also those without a value; line a is not among them
-    table = ResultTable.from_long(report, rows=["time"], columns=["line"], all_rows=pl.DataFrame({"time": ["t1", "t2", "t3"]}),
-                                  all_columns=pl.DataFrame({"line": ["c", "b"]}))
+    given = {"all_rows": pl.DataFrame({"time": ["t1", "t2", "t3"]}), "all_columns": pl.DataFrame({"line": ["c", "b"]})}
+    table = ResultTable.from_long(report, rows=["time"], columns=["line"], outside="skip", **given)
     assert table.rows["time"].to_list() == ["t1", "t2", "t3"]
     assert cells(table) == {"c": [None] * 3, "b": [1.5, 0.5, None]}
     with pytest.raises(ValueError, match="'loading' has two values for one cell: time 't2', parameter 'loading'"):
         ResultTable.from_long(report, rows=["time"], columns=["parameter"], name="loading")
+    with pytest.raises(MissingLabels, match="'loading' has a value outside its rows and columns: time 't2', line 'a'"):
+        ResultTable.from_long(report, rows=["time"], columns=["line"], name="loading", **given)
     nothing = ResultTable.from_long(report[:0], rows=["time"], columns=["line"])
     assert (nothing.rows.height, nothing.columns.height, nothing.is_empty, nothing.is_set) == (0, 0, True, False)
+
+
+def test_a_missing_label_is_refused_not_lost():
+    """Of a frame joined from the left, a row can have a value and no outage: its 120 must not vanish."""
+    report = pl.DataFrame({"time": ["t1", "t2", None], "outage": ["lineA", None, "lineA"], "value": [90.0, 120.0, 80.0]})
+    with pytest.raises(ValueError, match=r"'loading' has a missing label \(null\) of the level 'outage', in row 1"):
+        ResultTable.from_long(report[:2], rows=["time"], columns=["outage"], name="loading")
+    with pytest.raises(ValueError, match="'loading' has a missing label .* of the level 'time', in row 2"):
+        ResultTable.from_long(report, rows=["time"], columns=["outage"], name="loading")
+    with pytest.raises(ValueError, match="missing label .* of the level 'node'"):
+        ResultTable(STEPS, pl.DataFrame({"node": ["n", None]}), FLOW.values.select("c0", "c1"))
+    with pytest.raises(ValueError, match="missing label .* of the level 'node'"):
+        FLOW.pick(pl.DataFrame({"node": ["n", None]}))
+    # the pandas tables that still come in name a missing label ""
+    frame = pd.DataFrame({"a": [1.0, 2.0]}, index=pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", None)], names=["period", "time"]))
+    assert from_pandas(frame).rows["time"].to_list() == ["t1", ""]
+
+
+def test_labels_and_values_of_other_types():
+    """Labels become text as Python writes them; categories are text; a table has numbers or text, nothing else."""
+    kinds = pl.Enum(["zz", "lineB", "lineA"])
+    report = pl.DataFrame({"t": [2, 1], "size": [1e-05, 1e-05], "outage": pl.Series(["lineA", "lineB"], dtype=kinds), "n": [3, 4]})
+    table = ResultTable.from_long(report, rows=["t"], columns=["size"], value="outage")
+    assert table.rows["t"].to_list() == ["2", "1"] and cells(table) == {"1e-05": ["lineA", "lineB"]}
+    assert cells(ResultTable.from_long(report, rows=["outage"], columns=["size"], value="n")) == {"1e-05": [3.0, 4.0]}
+    with pytest.raises(ValueError, match="neither numbers nor text: Date"):
+        ResultTable.from_long(report.with_columns(day=pl.date(2020, 1, 1)), rows=["t"], columns=["size"], value="day")
+
+
+@pytest.mark.parametrize("wrong", ["zero", "skip", None, False, True, 0.0, 1])
+def test_missing_takes_its_three_values_only(wrong):
+    """Also where nothing is missing."""
+    size = pl.DataFrame({"unit": ["u1", "u2", "u3"], "value": [1.0, 1.0, 1.0]})
+    for calculate in (lambda: FLOW.times(DURATION, missing=wrong), lambda: FLOW.ratio(DURATION, missing=wrong), lambda: FLOW.plus(FLOW, missing=wrong),
+                      lambda: FLOW.minus(FLOW, missing=wrong), lambda: FLOW.on_rows(STEPS[:1], missing=wrong), lambda: FLOW.times_column(size, missing=wrong)):
+        with pytest.raises(ValueError, match="missing=.*it is one of 'error', 'empty', 0"):
+            calculate()
+    if wrong != "skip":
+        with pytest.raises(ValueError, match="missing="):
+            FLOW.pick(UNITS, missing=wrong)
+
+
+def test_nan_never_stays():
+    nan, inf = float("nan"), float("inf")
+    one = pl.DataFrame({"unit": ["u"]})
+    table = ResultTable(STEPS, one, pl.DataFrame({"a": [nan, inf, 1.0]}))
+    assert cells(table) == {"u": [None, inf, 1.0]}
+    assert cells(table.sum_rows(["period"])) == {"u": [inf, 1.0]}
+    assert cells(table.minus(table)) == {"u": [None, None, 0.0]}
+    assert cells(table.times(ResultTable.total(STEPS, pl.Series([1.0, 0.0, nan])))) == {"u": [None, None, None]}
+    assert cells(table.times_column(pl.DataFrame({"unit": ["u"], "value": [nan]}))) == {"u": [None] * 3}
+    both = ResultTable(STEPS, pl.DataFrame({"unit": ["u", "v"]}), pl.DataFrame({"a": [inf] * 3, "b": [-inf, inf, 1.0]}))
+    assert cells(both.sum_columns([]))[""] == [None, inf, inf]
 
 
 WORST = ResultTable.from_long(

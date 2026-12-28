@@ -13,7 +13,7 @@ from flextool.result_table import ResultTable
 
 
 def index_labels(index: pd.Index, prefix: "str | None" = None) -> pl.DataFrame:
-    """The labels of *index* as text, one column per level; a missing label is null.  A level without a name is "", with *prefix*
+    """The labels of *index* as text, one column per level; a missing label is "".  A level without a name is "", with *prefix*
     ``<prefix>_<i>``.  A level name used twice raises ``ValueError``."""
     names = [str(n) if n is not None else "" if prefix is None else f"{prefix}_{i}" for i, n in enumerate(index.names)]
     if len(set(names)) != len(names):
@@ -27,8 +27,8 @@ def index_labels(index: pd.Index, prefix: "str | None" = None) -> pl.DataFrame:
     for name, (labels, codes) in zip(names, parts, strict=True):
         known = pl.Series([str(label) for label in labels.tolist()], dtype=pl.String)
         places = pl.Series(codes, dtype=pl.Int64)
-        texts[name] = (known.gather(places.replace(-1, None) if (codes < 0).any() else places) if len(known)
-                       else pl.Series([None] * len(codes), dtype=pl.String))
+        texts[name] = (known.gather(places.replace(-1, None)).fill_null("") if (codes < 0).any() and len(known)
+                       else known.gather(places) if len(known) else pl.Series([""] * len(codes), dtype=pl.String))
     return pl.DataFrame(texts)
 
 
