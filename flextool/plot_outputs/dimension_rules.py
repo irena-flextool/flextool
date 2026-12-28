@@ -361,10 +361,15 @@ def _pivoted(cells: LongTable, on_axis: list[str], on_series: list[str], row_lev
         columns_on_axis, how="cross", maintain_order="left_right").select(on_axis)
     series = [()] if not on_series else columns_on_series.join(
         rows_on_series, how="cross", maintain_order="left_right").select(on_series).rows()
-    i = row_i * len(columns_on_axis) + column_i[:, None]
-    j = column_j[:, None] * len(rows_on_series) + row_j
-    values, is_cell = np.full((len(rows), len(series)), np.nan), np.zeros((len(rows), len(series)), dtype=bool)
-    values[i, j], is_cell[i, j] = cells.values, True
+    shape = len(rows), len(series)
+    if len(columns_on_axis) == len(rows_on_series) == 1 and shape == cells.values.T.shape:
+        # The table's rows on the axis and its columns as the series, as in most time charts: the matrix as it is.
+        values, is_cell = cells.values.T, np.ones(shape, dtype=bool)
+    else:
+        i = row_i * len(columns_on_axis) + column_i[:, None]
+        j = column_j[:, None] * len(rows_on_series) + row_j
+        values, is_cell = np.full(shape, np.nan), np.zeros(shape, dtype=bool)
+        values[i, j], is_cell[i, j] = cells.values, True
     if row_levels and len(row_levels) < len(table_rows.columns):
         places = pl.DataFrame(_table_order(table_rows, row_levels), schema=dict.fromkeys(row_levels, pl.String),
                               orient="row").with_row_index("__place")
