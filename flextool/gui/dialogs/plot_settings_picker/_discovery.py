@@ -187,7 +187,7 @@ class _PickerDiscovery:
         For each dispatch node_group (the ``group`` values of
         ``mappings.dispatch_groups``) the scenario's dispatch table is
         prepared exactly as the plots build it (``config_order=None``).  Each
-        column's std dev (``series.std()``) is attributed to the base entity
+        column's std dev (``dispatch_data.spread_of``) is attributed to the base entity
         name — any ``_pos`` / ``_neg`` split suffix stripped — and accumulated
         as the MAX across occurrences (node_groups / scenarios) so a per-entity
         value is stable.  The columns of a table with a single step (no std dev) and
@@ -197,7 +197,7 @@ class _PickerDiscovery:
             return
 
         from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
-        from flextool.scenario_comparison.dispatch_data import FLOW, prepare_dispatch_data
+        from flextool.scenario_comparison.dispatch_data import FLOW, prepare_dispatch_data, spread_of
 
         for node_group in mappings.dispatch_groups["group"].unique(maintain_order=True):
             try:
@@ -214,7 +214,7 @@ class _PickerDiscovery:
             if flows is None:
                 continue
             for col, values in zip(flows.columns[FLOW], flows.values.iter_columns()):
-                std = values.std()
+                std = spread_of(values)
                 if std is not None:
                     # The entity of the column (without its _pos / _neg split and its flow suffix, e.g. "line import").
                     base = _extract_dispatch_entity_name(col) or col

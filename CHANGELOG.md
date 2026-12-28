@@ -36,6 +36,8 @@
   power and heat nodes were both in the group, with its fuel node outside, ended the run with `Cannot set a DataFrame with multiple
   columns to the single column` after the solve, and no results were written.  Now the unit is one participant of the group, with the
   sum of its flows to the nodes (or from them).  This was so since 4.0.0.
+- **Constant flows in a dispatch plot are stacked in the order of their names.**  Rounding noise decided their order, so it could differ
+  between scenarios and between the plot and the list of colours.  The order of flows that vary does not change.
 - **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
   too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
   of one that only just did not fit were left out without a word.

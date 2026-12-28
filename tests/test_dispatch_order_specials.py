@@ -458,3 +458,15 @@ def test_legend_order_matches_visual_stack_both_signs():
     assert legend_order == [lbl for _, lbl in vis]
     # And that equals the picker/file order top-to-bottom.
     assert legend_order == ["Gen_A", "Gen_B", "Load_A", "Load_B"]
+
+
+def test_columns_without_a_real_spread_are_ordered_by_name():
+    """Constant columns have a std dev of rounding noise only (0.1 + 0.2 is not 0.3): their names decide, in whatever order they come.  A real
+    spread, however small beside the others' values, comes after them."""
+    n = 7
+    constant = {"b_unit": [0.1 + 0.2] * n, "a_unit": [1234567.891] * n, "c_unit": [0.3] * (n - 1) + [0.1 + 0.2]}
+    moving = {"z_slow": [1000.0, 1000.001] * 3 + [1000.0], "y_fast": [1.0, 5.0] * 3 + [1.0]}
+    expected = ["a_unit", "b_unit", "c_unit", "z_slow", "y_fast"]
+    for names in (expected, expected[::-1]):
+        df = pd.DataFrame({name: {**constant, **moving}[name] for name in names}, index=pd.RangeIndex(n, name="time"))
+        assert list(_order_dispatch_columns(df).columns) == expected

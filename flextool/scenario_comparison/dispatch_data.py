@@ -14,6 +14,7 @@ Internal helpers:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Iterable
 from pathlib import Path
 
@@ -259,6 +260,17 @@ def _resolve_special_slots(
     return list(reversed(pos_visual)), neg_visual
 
 
+def spread_of(values: pl.Series) -> float | None:
+    """The std dev of a column of a dispatch table, to order the columns by it; None with a single step.  Rounded to the ninth digit
+    of the largest value: the std dev of a constant column is rounding noise (1e-15 of the value, not 0), which
+    would order such columns by chance instead of by name."""
+    std, size = values.std(), values.abs().max()
+    if not std or not size:
+        return std
+    digit = 10.0 ** (math.floor(math.log10(size)) - 9)
+    return round(std / digit) * digit
+
+
 def _order_dispatch_columns(
     df: ResultTable,
     plot_name: str = "",
@@ -304,7 +316,7 @@ def _order_dispatch_columns(
     def _spread(col: str, name: str) -> tuple[float, str]:
         """The sort key of a column whose place no list gives: its std dev, then *name*, so that columns with the same std
         dev have one order.  A single step has no std dev: the columns stay as they are."""
-        std = columns[col].std()
+        std = spread_of(columns[col])
         return (0.0, "") if std is None else (std, name)
 
     positive_cols: list[str] = []
