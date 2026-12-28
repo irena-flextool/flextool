@@ -40,8 +40,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db, storage_rows
+from tests.db_utils import b64, b64_map, new_db, storage_rows
 from tests.engine._lp_rows import lp_snapshot
+from tests.engine._unit_db import PLANT_CHAIN, RunCache, utf8
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -325,3 +326,89 @@ def test_roll_p2030_present_only_in_the_rolls_holding_it(cases):
     assert (len(with_p2030), len(without_p2030)) == (2, 2), "the rolls of fullYear_roll changed"
     assert all(with_p2030), f"sd_probe should be present in every roll holding p2030: {with_p2030}"
     assert not any(without_p2030), f"sd_probe should be absent from every roll NOT holding p2030: {without_p2030}"
+
+
+# ---------------------------------------------------------------------------
+# An unnamed map beside named maps: each unit and commodity has its own values, single and rolling
+# ---------------------------------------------------------------------------
+
+_RUNS = RunCache()
+SOLVE_2DAY = "y2020_2day_dispatch"
+T48 = [f"t{i:04d}" for i in range(1, 49)]
+#: 0.40, 0.41, ... 0.46, repeating.  60 MWh per step at these efficiencies burn 60 / E: 6721.622 MWh in 48 steps.
+EFF = {t: round(0.40 + 0.01 * (i % 7), 2) for i, t in enumerate(T48)}
+#: 20, 21, ... 26, repeating: 1101 in 48 steps.
+PRICE = {t: 20.0 + i % 7 for i, t in enumerate(T48)}
+_ROLLS = [["solve", SOLVE_2DAY, "solve_mode", b64("rolling_window")],
+          ["solve", SOLVE_2DAY, "rolling_solve_horizon", b64(24.0)],
+          ["solve", SOLVE_2DAY, "rolling_solve_jump", b64(24.0)]]
+
+
+def _mixed_run(tmp_path_factory, *, order: str, rolling: bool, name: str | None) -> dict:
+    """Units a-d on nodes of their own (inflow -60 per step), each fed by a commodity.  ``efficiency``: a has EFF unnamed
+    (*name* None; ``time`` for the twin), b {p2020: 0.6} named ``period``, c and d EFF named ``time``; d has
+    ``min_load_efficiency`` (min_load 0.5, efficiency there 0.25).  ``price``: a {p2020: 30} named, b PRICE unnamed, c
+    and d 20.  *order* of the rows, so of the values in the database: as listed or reversed."""
+    eff = {"a": b64_map(EFF, name), "b": b64_map({"p2020": 0.6}), "c": b64_map(EFF, "time"), "d": b64_map(EFF, "time")}
+    price = {"a": b64_map({"p2020": 30.0}), "b": b64_map(PRICE, name), "c": b64(20.0), "d": b64(20.0)}
+    entities, links, values = [], [], []
+    for x in eff:
+        unit, node, fuel, com = f"unit_{x}", f"node_{x}", f"fuel_{x}", f"com_{x}"
+        entities += [["node", node, None], ["node", fuel, None], ["unit", unit, None], ["commodity", com, None]]
+        links += [["unit__inputNode", [unit, fuel], None], ["unit__outputNode", [unit, node], None],
+                  ["commodity__node", [com, fuel], None]]
+        values += [["node", node, "node_type", b64("balance")], ["node", node, "inflow", b64(-60.0)],
+                   ["node", fuel, "node_type", b64("commodity")], ["commodity", com, "price", price[x]],
+                   ["unit", unit, "existing", b64(100.0)], ["unit", unit, "efficiency", eff[x]]]
+    values += [["unit", "unit_d", "conversion_method", b64("min_load_efficiency")],
+               ["unit", "unit_d", "startup_method", b64("linear")], ["unit", "unit_d", "min_load", b64(0.5)],
+               ["unit", "unit_d", "efficiency_at_min_load", b64(0.25)]]
+    if order == "reversed":
+        entities, links, values = entities[::-1], links[::-1], values[::-1]
+    steps, _folder, _scenario = _RUNS.get(
+        tmp_path_factory, alt="mixed_maps", base_chain=PLANT_CHAIN, entities=entities + links,
+        values=values + (_ROLLS if rolling else []))
+    return steps
+
+
+def _by_step(param, entity: str, dt: pl.DataFrame) -> dict:
+    """``{step: value}`` of *entity* (the first dimension) over the solve's ``dt``; one value per step."""
+    frame = utf8(param.frame)
+    dt = utf8(dt).select("d", "t")
+    on = [c for c in ("d", "t") if c in frame.columns]
+    frame = frame.join(dt, on=on) if on else frame.join(dt, how="cross")
+    rows = frame.filter(pl.col(frame.columns[0]) == entity).select("t", "value").rows()
+    assert len(dict(rows)) == len(rows), f"{entity}: several values in one step"
+    return dict(rows)
+
+
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+@pytest.mark.parametrize("order", ["as_listed", "reversed"])
+def test_unnamed_map_beside_named_maps_keeps_every_value(tmp_path_factory, order, rolling):
+    """Before, in a single solve: as listed, unit_c had 0.40 in every step and com_b no price; reversed, unit_a had an
+    efficiency of 1.  In rolls, as listed, com_b had no price and unit_d a wrong part-load curve."""
+    steps = _mixed_run(tmp_path_factory, order=order, rolling=rolling, name=None)
+    assert len(steps) == (2 if rolling else 1)
+    slopes: dict = {u: {} for u in "abcd"}
+    sections: dict = {}
+    prices: dict = {c: {} for c in "abcd"}
+    for step in steps.values():
+        fd = step.flex_data
+        for x in "abcd":
+            slopes[x] |= _by_step(fd.p_slope, f"unit_{x}", fd.dt)
+            prices[x] |= _by_step(fd.p_commodity_price, f"com_{x}", fd.dt)
+        sections |= _by_step(fd.p_section, "unit_d", fd.dt)
+    want = {t: 1 / e for t, e in EFF.items()}
+    assert slopes["a"] == pytest.approx(want)
+    assert slopes["b"] == pytest.approx(dict.fromkeys(T48, 1 / 0.6))
+    assert slopes["c"] == pytest.approx(want)
+    # The line through (0.5, 0.5 / 0.25) and (1, 1 / E), in fuel per unit of capacity: slope 2 (1/E - 2), section 4 - 1/E.
+    assert slopes["d"] == pytest.approx({t: 2 * (1 / e - 2) for t, e in EFF.items()})
+    assert sections == pytest.approx({t: 4 - 1 / e for t, e in EFF.items()})
+    assert prices["a"] == dict.fromkeys(T48, 30.0)
+    assert prices["b"] == PRICE
+    # 60 MWh per step: a and c burn 6721.622 MWh in the two days.
+    assert sum(60 * v for v in slopes["c"].values()) == pytest.approx(6721.622, abs=1e-3)
+
+    twin = _mixed_run(tmp_path_factory, order=order, rolling=rolling, name="time")
+    assert [s.solution.obj for s in steps.values()] == pytest.approx([s.solution.obj for s in twin.values()], rel=1e-9)

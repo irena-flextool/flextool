@@ -43,9 +43,11 @@ def _view_without(source: "InputSource", entity_class: str, parameter_name: str,
       the active solve's own drop set (:func:`_silent_entity_axes`), so it is recomputed, and a fresh view
       memoised, on every roll; the number of distinct views is bounded by the number of distinct drop sets,
       at most one per solve.
+    * ``"map_group"`` (:func:`_resolve_by_group`) — the other groups of :func:`_separate_map_groups`, which come from
+      the authored index names, so one view per group serves every call of a run.
 
     Raises :class:`FlexToolConfigError` when the source has no ``without_entities`` (every production
-    reader does; a test stub that doesn't is not expected to reach either caller).
+    reader does; a test stub that doesn't is not expected to reach a caller).
     """
     fn = getattr(source, "without_entities", None)
     if fn is None:

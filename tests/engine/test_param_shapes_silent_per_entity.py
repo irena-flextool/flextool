@@ -34,11 +34,11 @@ from flextool.engine.input._param_shapes import (
     deactivate_stochastic_time_source,
     resolve_param_shape,
 )
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess.params._branch import (
     activate_branch_anchor_pairs,
     deactivate_branch_anchor_pairs,
 )
-from flextool.spinedb_backend._axis_enums import FlexDataIntegrityError
 
 # 1 period (p1), 3 timesteps (t1..t3) -- matches the design's "1-period x 3-step period_filter".
 DT = pl.DataFrame({"d": ["p1", "p1", "p1"], "t": ["t1", "t2", "t3"]})
@@ -111,10 +111,10 @@ def test_c_silent_period_and_silent_time_and_silent_no_key() -> None:
 
 def test_d_both_axes_on_one_entity_raises() -> None:
     """D's silent map carries one key matching the period vocabulary and another matching the timestep
-    vocabulary: ambiguous for a single entity, same rule ``SpineDbReader._classify_pt_level`` already
-    raises for one row.  Before the fix: ``None`` (silently wrong), not an error."""
+    vocabulary: ambiguous for a single entity, an input error that names it.  Before the fix: ``None`` (silently
+    wrong), not an error."""
     frame = pl.DataFrame({"name": ["D", "D"], "x": ["p1", "t1"], "value": [1.0, 2.0]})
-    with pytest.raises(FlexDataIntegrityError, match="D.*BOTH"):
+    with pytest.raises(FlexToolConfigError, match="node 'D', parameter 'penalty_up': the map keys match both periods"):
         resolve_param_shape(_reader(frame), "node", "penalty_up", period_filter=DT)
 
 

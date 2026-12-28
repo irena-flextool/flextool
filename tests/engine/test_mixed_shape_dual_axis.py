@@ -25,7 +25,9 @@ from flextool.engine.input._axis_enums import (
     reset_global_axis_enums,
     set_global_axis_enums,
 )
+from flextool.engine.input._limit_coverage import PeriodNeed, require_period_coverage_time
 from flextool.engine.input._param_shapes import (
+    PARAM_ALLOWED_SHAPES,
     Shape,
     broadcast_to_period_time,
     resolve_param_shape,
@@ -33,6 +35,7 @@ from flextool.engine.input._param_shapes import (
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.spinedb_backend._axis_enums import FlexDataIntegrityError
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import shipped_definition_default
 
 PERIODS = ["p2025", "p2030"]
 TIMESTEPS = ["t01", "t02"]
@@ -69,27 +72,38 @@ def _build_db(
     order: str = "as_is",
 ) -> str:
     """Build a one-class / one-parameter Spine DB; return the sqlite URL."""
+    return _build_db_of(path, [(class_name, param)], rows, order=order)
+
+
+def _build_db_of(path: Path, keys: list[tuple[str, str]], rows: list[tuple[str, object]], *,
+                 order: str = "as_is") -> str:
+    """Build a Spine DB in which every (class, parameter) of ``keys`` has the values ``rows`` (each class with a
+    single name dimension); return the sqlite URL."""
     from spinedb_api.parameter_value import to_database
 
     if order == "reversed":
         rows = list(reversed(rows))
     url = f"sqlite:///{path}"
     with open_database_mapping(url, create=True) as db:
-        db.add_entity_class(name=class_name)
-        db.add_parameter_definition(entity_class_name=class_name, name=param)
         db.add_scenario(name="s")
         db.add_scenario_alternative(
             scenario_name="s", alternative_name="Base", rank=1,
         )
-        for ent, _v in rows:
-            db.add_entity(entity_class_name=class_name, name=ent)
-        for ent, v in rows:
-            val, typ = to_database(v)
-            db.add_parameter_value(
-                entity_class_name=class_name, entity_byname=(ent,),
-                parameter_definition_name=param, alternative_name="Base",
-                value=val, type=typ,
-            )
+        for class_name in dict.fromkeys(c for c, _p in keys):
+            db.add_entity_class(name=class_name)
+            for ent, _v in rows:
+                db.add_entity(entity_class_name=class_name, name=ent)
+        for class_name, param in keys:
+            default, default_type = to_database(shipped_definition_default(class_name, param))
+            db.add_parameter_definition(entity_class_name=class_name, name=param,
+                                        default_value=default, default_type=default_type)
+            for ent, v in rows:
+                val, typ = to_database(v)
+                db.add_parameter_value(
+                    entity_class_name=class_name, entity_byname=(ent,),
+                    parameter_definition_name=param, alternative_name="Base",
+                    value=val, type=typ,
+                )
         db.commit_session("x")
     return url
 
@@ -140,6 +154,19 @@ def _broadcast_rows(reader, enums, class_name, param, entity_alias="group",
         mat = (param_obj.lazy.collect()
                if param_obj is not None else None)
     return res, mat
+
+
+def _cells(mat, *, periods=PERIODS, timesteps=TIMESTEPS, entity="group"):
+    """``{entity: [value per (d, t), d first]}``; an axis the frame lacks repeats, each cell must have one value."""
+    grid = pl.DataFrame([(d, t) for d in periods for t in timesteps], schema=["d", "t"], orient="row")
+    mat = mat.with_columns(pl.col(c).cast(pl.Utf8) for c in mat.columns if c != "value")
+    on = [c for c in ("d", "t") if c in mat.columns]
+    mat = mat.join(grid, on=on, how="inner") if on else mat.join(grid, how="cross")
+    assert not mat.select(entity, "d", "t").is_duplicated().any(), "several values in one cell"
+    out: dict = {}
+    for row in mat.sort(entity, "d", "t").iter_rows(named=True):
+        out.setdefault(row[entity], []).append(row["value"])
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -242,40 +269,29 @@ def test_case04_silent_period_plus_time(tmp_path, order, mode):
         order=order,
     )
     reader, enums = _reader(url, mode)
-    if mode == "with_enums":
-        res, mat = _broadcast_rows(
-            reader, enums, "flowGroup", "min_instant_flow")
-        assert res.shape is Shape.MAP_PERIOD_TIME
-        assert mat.height == 8
-        fp = mat.filter(pl.col("group") == "fg_period").sort("d", "t")
-        assert fp.get_column("value").to_list() == [50.0, 50.0, 60.0, 60.0]
-    else:
-        # Without enums the behaviour is as today (documented): the
-        # silent labels cannot be value-domain classified, so the reader
-        # falls back to the legacy positional path.  We only assert it
-        # does not crash.
-        reader.parameter_explicit("flowGroup", "min_instant_flow")
+    res, mat = _broadcast_rows(reader, enums, "flowGroup", "min_instant_flow")
+    assert res.shape is Shape.MAP_PERIOD_TIME
+    assert _cells(mat) == {"fg_period": [50.0, 50.0, 60.0, 60.0], "fg_time": [10.0, 20.0, 10.0, 20.0]}
 
 
 # ---------------------------------------------------------------------------
-# Case 5 — silent "x" time map next to a labelled period map (enums)
+# Case 5 — silent "x" time map next to a labelled period map
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("order", ORDERS)
-def test_case05_silent_time_plus_labelled_period(tmp_path, order):
+@pytest.mark.parametrize("mode", MODES)
+def test_case05_silent_time_plus_labelled_period(tmp_path, order, mode):
     url = _build_db(
         tmp_path / "db.sqlite", "flowGroup", "min_instant_flow",
         [("fg_period", _m(PERIODS, [50.0, 60.0], "period")),
          ("fg_time", _m(TIMESTEPS, [10.0, 20.0]))],  # silent, timestep keys
         order=order,
     )
-    reader, enums = _reader(url, "with_enums")
+    reader, enums = _reader(url, mode)
     res, mat = _broadcast_rows(reader, enums, "flowGroup", "min_instant_flow")
     assert res.shape is Shape.MAP_PERIOD_TIME
-    assert mat.height == 8
-    ft = mat.filter(pl.col("group") == "fg_time").sort("d", "t")
-    assert ft.get_column("value").to_list() == [10.0, 20.0, 10.0, 20.0]
+    assert _cells(mat) == {"fg_period": [50.0, 50.0, 60.0, 60.0], "fg_time": [10.0, 20.0, 10.0, 20.0]}
 
 
 # ---------------------------------------------------------------------------
@@ -491,3 +507,96 @@ def test_case13_explicit_non_axis_label_rejected(tmp_path, mode):
     reader, _enums = _reader(url, mode)
     with pytest.raises(FlexToolConfigError):
         reader.parameter_explicit("flowGroup", "min_instant_flow")
+
+
+# ---------------------------------------------------------------------------
+# An unnamed map never changes how another entity's map is read (production reader: no enums)
+# ---------------------------------------------------------------------------
+
+#: Node names that the storage view gives to storage parameters: a database holds them as the ``storage`` parameter,
+#: which is in :data:`BOTH_AXES`.
+STORAGE_VIEW_NAMES = {("node", "availability"), ("node", "self_discharge_loss"),
+                      ("node", "storage_state_reference_value"), ("node__profile", "fee_above"),
+                      ("node__profile", "fee_below")}
+#: Every database parameter that takes a one-level map over periods and one over time, from the registry.
+BOTH_AXES = sorted(k for k, shapes in PARAM_ALLOWED_SHAPES.items()
+                   if {Shape.MAP_PERIOD, Shape.MAP_TIME} <= shapes and k not in STORAGE_VIEW_NAMES)
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("rows, want", [
+    pytest.param([("a", _m(TIMESTEPS, [1.0, 2.0])), ("b", _m(PERIODS, [5.0, 6.0], "period"))],
+                 {"a": [1.0, 2.0, 1.0, 2.0], "b": [5.0, 5.0, 6.0, 6.0]}, id="unnamed-time-named-period"),
+    pytest.param([("a", _m(PERIODS, [5.0, 6.0])), ("b", _m(TIMESTEPS, [1.0, 2.0], "time"))],
+                 {"a": [5.0, 5.0, 6.0, 6.0], "b": [1.0, 2.0, 1.0, 2.0]}, id="unnamed-period-named-time"),
+    pytest.param([("a", _m(TIMESTEPS, [1.0, 2.0])), ("b", _m(PERIODS, [5.0, 6.0], "period")),
+                  ("c", _m(TIMESTEPS, [3.0, 4.0], "time")), ("d", 9.0)],
+                 {"a": [1.0, 2.0, 1.0, 2.0], "b": [5.0, 5.0, 6.0, 6.0], "c": [3.0, 4.0, 3.0, 4.0], "d": [9.0] * 4},
+                 id="three-maps-and-a-constant"),
+])
+def test_unnamed_map_beside_maps_of_the_other_axis(tmp_path, order, rows, want):
+    """Every parameter with both axes gives each entity its own values, in both database orders."""
+    assert len(BOTH_AXES) == 38, "the registry changed: check that the new parameter is meant to take both axes"
+    url = _build_db_of(tmp_path / "db.sqlite", BOTH_AXES, rows, order=order)
+    reader, _ = _reader(url, "no_enums")
+    got = {}
+    for cls, par in BOTH_AXES:
+        _res, mat = _broadcast_rows(reader, None, cls, par)
+        got[cls, par] = _cells(mat)
+    assert {k: v for k, v in got.items() if v != want} == {}
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_unnamed_map_without_a_key_in_the_solve_beside_a_period_time_map(tmp_path, order):
+    """A solve of p2030 only: a's unnamed map has p2025 alone, so a has no row (its consumer takes the default) and the
+    parameter's default is not written over the others.  Before: b and c had the default 10000 besides their own values."""
+    two_d = _m(PERIODS, [_m(TIMESTEPS, [1.0, 2.0], "time"), _m(TIMESTEPS, [3.0, 4.0], "time")], "period")
+    url = _build_db(tmp_path / "db.sqlite", "node", "penalty_up",
+                    [("a", _m(PERIODS[:1], [5000.0])), ("b", two_d), ("c", 700.0)], order=order)
+    reader, _ = _reader(url, "no_enums")
+    _res, mat = _broadcast_rows(reader, None, "node", "penalty_up", periods=PERIODS[1:])
+    assert _cells(mat, periods=PERIODS[1:]) == {"b": [3.0, 4.0], "c": [700.0, 700.0]}
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_unnamed_period_map_beside_a_named_one_keeps_the_coverage_error(tmp_path, order):
+    """GUARD: a limit whose unnamed period map lacks the solve's period p2030, beside a map named ``period``, still
+    stops with the missing-value error: maps over one axis stay in one frame."""
+    url = _build_db(tmp_path / "db.sqlite", "flowGroup", "max_instant_flow",
+                    [("a", _m(PERIODS[:1], [50.0])), ("b", _m(PERIODS, [50.0, 60.0], "period"))], order=order)
+    reader, _ = _reader(url, "no_enums")
+    dt = _dt(None, periods=PERIODS[1:])
+    resolved = resolve_param_shape(reader, "flowGroup", "max_instant_flow", period_filter=dt)
+    with pytest.raises(FlexToolConfigError, match="flowGroup 'a'.*no value for period.*p2030"):
+        require_period_coverage_time(resolved, "g", dt, entity_class="flowGroup", parameter_name="max_instant_flow",
+                                     need_periods=PeriodNeed(frozenset({"p2030"})))
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_unnamed_map_with_keys_of_both_axes_beside_named_maps_stops(tmp_path, order):
+    """Keys that are periods and time steps of the solve cannot be placed: the input error names the entity, whatever
+    maps stand beside it."""
+    url = _build_db(tmp_path / "db.sqlite", "node", "penalty_up",
+                    [("a", _m(["p2025", "t01"], [1.0, 2.0])), ("b", _m(PERIODS, [5.0, 6.0], "period")),
+                     ("c", _m(TIMESTEPS, [3.0, 4.0], "time"))], order=order)
+    reader, _ = _reader(url, "no_enums")
+    with pytest.raises(FlexToolConfigError) as err:
+        resolve_param_shape(reader, "node", "penalty_up", period_filter=_dt(None))
+    assert str(err.value) == (
+        "node 'a', parameter 'penalty_up': the map keys match both periods and time steps of the solve; set the "
+        "map's index name to 'period' or 'time'.")
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_stochastic_time_map_beside_unnamed_and_named_maps(tmp_path, order):
+    """The entities beside a stochastic-time map (its own values come from the solve's emit) keep their own values."""
+    stochastic = _m(["real"], [_m(["t01"], [_m(TIMESTEPS, [0.1, 0.2], "time")], "analysis_time")], "branch")
+    url = _build_db(tmp_path / "db.sqlite", "unit", "availability",
+                    [("s", stochastic), ("a", _m(TIMESTEPS, [0.5, 0.6])), ("b", _m(PERIODS, [0.7, 0.8], "period"))],
+                    order=order)
+    reader, _ = _reader(url, "no_enums")
+    res = resolve_param_shape(reader, "unit", "availability", period_filter=_dt(None))
+    assert res.stochastic_entities == {("s",)}
+    rows = res.frame.sort("name", "period", "t").select("name", "period", "t", "value").rows()
+    assert rows == [("a", None, "t01", 0.5), ("a", None, "t02", 0.6),
+                    ("b", "p2025", None, 0.7), ("b", "p2030", None, 0.8)]

@@ -252,7 +252,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "(over periods, time or both) from their depth and keys. The debug log says how each entity's maps "
             "were read.\n\n"
             "**How to fix:** name the index levels of the maps (for example `period` and `time`) to make the "
-            "reading explicit."
+            "reading explicit. You can do this for some entities only: each entity's map is read by its own index "
+            "names and keys."
         ),
     ),
     WarningSpec(

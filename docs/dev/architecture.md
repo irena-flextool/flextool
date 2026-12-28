@@ -426,10 +426,11 @@ that stays ambiguous (no entity's keys overlap the solve, or different entities 
 entity is classified on its own (`_silent_entity_axes`): an entity never decides another entity's shape. An entity
 with no key in the active solve has no value in that solve — it is removed from the frame as if it had authored
 nothing (the parameter's default applies); when every entity is removed the frame falls through to the source's
-default-broadcast path. An entity whose keys match both axes raises, naming it. Tests:
-`tests/engine/test_param_shapes_silent_per_entity.py`, `tests/engine/test_silent_label_params.py`.
+default-broadcast path. An entity whose keys match both axes raises `FlexToolConfigError`, naming it. Tests:
+`tests/engine/test_param_shapes_silent_per_entity.py`, `tests/engine/test_silent_label_params.py`,
+`tests/engine/test_mixed_shape_dual_axis.py`.
 
-##### Every entity's index path is checked; unnamed maps of different depths are read per depth
+##### Every entity's index path is checked; unnamed maps are read apart from the maps they do not fit
 
 Before any shape is resolved, `_check_entity_label_paths` checks each entity's own raw label path
 (`parameter_entity_label_paths`): a depth that is not the `shape_rank` of an allowed shape, or an explicit name that
@@ -441,10 +442,14 @@ stays ambiguous between allowed shapes is accepted; value-domain probing decides
 `len(_SHAPE_LABELS[shape])` is the one source of a shape's depth (also the schema's map rank,
 `tests/engine/test_schema_shape_consistency.py`).
 
-When a non-ladder parameter's entities have maps of more than one depth and some level is unnamed, the reader's
-single positional unroll cannot place them, so `_resolve_by_depth` resolves each depth group on a `_view_without`
-the others (as `resolve_facet_groups` does for ladders) and unions the groups into one `[entities, period, t,
-value]` frame (`_axis_frame_resolved`). It raises only where those rules cannot place a group: keys on both axes,
+The reader places a named level by its name and an unnamed one by position, so an unnamed level can land in the wrong
+column next to a map of another axis or depth. `_separate_map_groups` therefore groups the entities of a non-ladder
+parameter: constants and maps with every level named, and per depth the maps with an unnamed level. When the groups
+have maps of several depths, or one-level maps over both axes in this solve (`_group_axes_differ`), `_resolve_by_group`
+resolves each on a `_view_without` the others (as `resolve_facet_groups` does for ladders) and unions them into one
+`[entities, period, t, value]` frame (`_axis_frame_resolved`); a group without a key in the solve adds nothing, not the
+parameter's default. Maps over one axis stay in one frame, where a limit's map without the solve's period still meets
+the coverage check. The union raises only where those rules cannot place a group: keys on both axes,
 or an ambiguous group without a `period_filter`. With every level named, the reader places rows by label. When an
 unnamed map's shape was read from its depth or keys, `resolve_param_shape` prints one coded note per (class,
 parameter) and run (`run_warnings`); ladders are left out.

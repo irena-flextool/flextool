@@ -27,6 +27,7 @@ from flextool.engine.input._param_shapes._labels import (
 )
 from flextool.engine.input._param_shapes._source import (
     _entity_dim_columns_for_frame,
+    _run_memo,
     _try_parameter_frame,
     _view_without,
 )
@@ -241,9 +242,8 @@ def _silent_entity_axes(
     silent-label time map can carry thousands of rows across thousands of entities.  Entity dim columns
     are compared as Utf8 (the frame may be Enum-cast by the axis contract).
 
-    Raises :class:`FlexDataIntegrityError` naming the entity when a silent entity's keys match BOTH
-    vocabularies — the ambiguous case :meth:`SpineDbReader._classify_pt_level` already raises on for a
-    single row; here the same rule is applied once per entity, over the union of its (possibly many) keys.
+    Raises :class:`FlexToolConfigError` naming the entity when a silent entity's keys match both
+    vocabularies.
     """
     fn = getattr(source, "parameter_entity_label_paths", None)
     if fn is None:
@@ -284,11 +284,9 @@ def _silent_entity_axes(
     both = classified.filter(pl.col("__hits_d") & pl.col("__hits_t"))
     if both.height > 0:
         bad = "/".join(str(v) for v in both.row(0)[:len(ent_cols)])
-        raise FlexDataIntegrityError(
-            f"Parameter ({entity_class!r}, {parameter_name!r}): entity {bad!r} has a silent-label Map "
-            "whose keys match BOTH the period and the timestep vocabulary of this solve; cannot classify "
-            "the axis.  Author the Map's index_name as 'period' or 'time'."
-        )
+        raise FlexToolConfigError(
+            f"{entity_class} {bad!r}, parameter {parameter_name!r}: the map keys match both periods and time steps of "
+            "the solve; set the map's index name to 'period' or 'time'.")
     axis_of: "dict[tuple[str, ...], str]" = {}
     for row in classified.filter(pl.col("__hits_d") & ~pl.col("__hits_t")).select(ent_cols).iter_rows():
         axis_of[tuple(str(v) for v in row)] = "period"
@@ -318,10 +316,9 @@ def _per_entity_resolved(
     solve's — so this helper never runs there.  By the time control reaches here, ``resolve_param_shape``
     has already established that the WHOLE parameter carries exactly one non-entity, non-value column
     (``len(resolved_labels) == 1``): every entity's value, silent or not, was unrolled into that single
-    column by the legacy positional path, so a genuinely labelled entity (an explicit, differently-named
-    index column) cannot coexist with a silent one here — it would make a second column and the resolver
-    would never have reached this branch.  An entity outside ``axis_of`` is therefore always a plain
-    scalar (no map at all): its one column is null and its own ``value`` is untouched.
+    column by the legacy positional path.  A map with a named level over the other axis is not among them: it was
+    read in a group of its own (:func:`_separate_map_groups`).  An entity outside ``axis_of`` is therefore always a
+    plain scalar (no map at all): its one column is null and its own ``value`` is untouched.
 
     Builds the per-entity shape ``variants`` exactly as :meth:`SpineDbReader.parameter_shape_info` reports
     them on the reader path (``()`` / ``("period",)`` / ``("time",)``), validates them with
@@ -402,36 +399,72 @@ def _axis_frame_resolved(
     )
 
 
-def _unnamed_mixed_depths(source: "InputSource", entity_class: str,
-                          parameter_name: str) -> "dict[int, list[tuple[str, ...]]] | None":
-    """The entities by map depth when their maps have more than one depth (constants aside) and some level is
-    unnamed -- the case the reader's single positional unroll cannot place; None otherwise (also for a source
-    without per-entity label paths).  With every level named, the reader places each row by its labels."""
+def _separate_map_groups(source: "InputSource", entity_class: str, parameter_name: str,
+                         allowed: "set[Shape]") -> "dict[tuple[str, int], list[tuple[str, ...]]] | None":
+    """The entities whose maps the reader's one frame may not hold together, by group, or None when it can (also for
+    a source without per-entity label paths).  Memoised on the run's reader (the paths do not depend on the solve).
+
+    The reader places a named level by its name and an unnamed one by position, so an unnamed level can go wrong next
+    to a map of another axis or depth.  Groups: ``("named", 0)`` the constants and the maps with every level named,
+    ``("unnamed", depth)`` the maps of that depth with an unnamed level.  None without an unnamed level, with one
+    kind of maps, and for one depth of a parameter that takes only one shape of it (position is then right)."""
     fn = getattr(source, "parameter_entity_label_paths", None)
     if fn is None:
         return None
-    try:
-        paths = fn(entity_class, parameter_name)
-    except KeyError:
-        return None
-    by_depth: "dict[int, list[tuple[str, ...]]]" = {}
-    for entity, path in paths.items():
-        by_depth.setdefault(len(path), []).append(entity)
-    if len([d for d in by_depth if d > 0]) < 2 or not has_silent_labels(set(paths.values())):
-        return None
-    return by_depth
+
+    def group():
+        try:
+            paths = fn(entity_class, parameter_name)
+        except KeyError:
+            return None
+        if not has_silent_labels(set(paths.values())):
+            return None
+        groups: "dict[tuple[str, int], list[tuple[str, ...]]]" = {}
+        kinds: "set[tuple[bool, int]]" = set()
+        for entity, path in paths.items():
+            unnamed = any(_normalise_label(label) is None for label in path)
+            groups.setdefault(("unnamed", len(path)) if unnamed else ("named", 0), []).append(entity)
+            if path:
+                kinds.add((unnamed, len(path)))
+        one_depth = len({depth for _unnamed, depth in kinds}) == 1
+        if len(kinds) < 2 or (one_depth and not {Shape.MAP_PERIOD, Shape.MAP_TIME} <= allowed):
+            return None
+        return groups
+
+    return _run_memo(source, ("separate_map_groups", entity_class, parameter_name), group)
 
 
-def _resolve_by_depth(
+def _group_axes_differ(source: "InputSource", entity_class: str, parameter_name: str,
+                       groups: "dict[tuple[str, int], list[tuple[str, ...]]]",
+                       period_filter: "pl.DataFrame | None") -> bool:
+    """Whether the *groups* must be read apart in this solve: maps of several depths, or one-level maps over both
+    axes.  When the unnamed one-level maps have no key of another axis than the named ones, one frame places them
+    rightly, and a map without a value for the solve stays in it for the coverage checks."""
+    paths = source.parameter_entity_label_paths(entity_class, parameter_name)
+    if len({len(p) for p in paths.values() if p}) > 1:
+        return True
+    named = {"period" if _normalise_label(p[0]) == "period" else "time"
+             for p in paths.values() if p and _normalise_label(p[0]) is not None}
+    if len(named) > 1:
+        return True
+    view = _view_without(source, entity_class, parameter_name, frozenset(groups["named", 0]), "map_group")
+    resolved = _resolve_param_shape(view, entity_class, parameter_name, period_filter, own_values_only=True)
+    if resolved is None:
+        return False
+    axes = {a for a, c in (("period", resolved.period_index_column), ("time", resolved.time_index_column)) if c}
+    return not axes <= named
+
+
+def _resolve_by_group(
     source: "InputSource",
     entity_class: str,
     parameter_name: str,
     allowed: "set[Shape]",
-    by_depth: "dict[int, list[tuple[str, ...]]]",
+    groups: "dict[tuple[str, int], list[tuple[str, ...]]]",
     period_filter: "pl.DataFrame | None",
 ) -> "ResolvedShape | None":
-    """Resolve each depth group of *by_depth* on a view without the other groups' values (the existing rules
-    per group: allow-list labels, value-domain probe, per-entity split) and union the groups into one
+    """Resolve each group of :func:`_separate_map_groups` on a view without the other groups' values (the usual rules
+    per group: labels, allow-list, value-domain probe, per-entity split) and union the groups into one
     ``[entities, period, t, value]`` :class:`ResolvedShape` (:func:`_axis_frame_resolved`).
 
     A group that resolves to nothing has no value in this solve (its keys are not periods or time steps of
@@ -441,16 +474,17 @@ def _resolve_by_depth(
     their keys were read as periods)."""
     parts: list[pl.DataFrame] = []
     ent_cols: "list[str] | None" = None
-    for depth in sorted(by_depth):
-        others = frozenset(e for d, ents in by_depth.items() if d != depth for e in ents)
-        view = _view_without(source, entity_class, parameter_name, others, "shape_depth")
-        resolved = _resolve_param_shape(view, entity_class, parameter_name, period_filter)
+    for group in sorted(groups):
+        depth = group[1]
+        others = frozenset(e for g, ents in groups.items() if g != group for e in ents)
+        view = _view_without(source, entity_class, parameter_name, others, "map_group")
+        resolved = _resolve_param_shape(view, entity_class, parameter_name, period_filter, own_values_only=True)
         if resolved is None:
             if period_filter is None:
-                names = ", ".join(repr(_entity_text(e)) for e in sorted(by_depth[depth])[:5])
+                names = ", ".join(repr(_entity_text(e)) for e in sorted(groups[group])[:5])
                 raise FlexDataIntegrityError(
                     f"{entity_class} {names}, parameter {parameter_name!r}: the value is a map with "
-                    f"{_levels(depth)} without index names next to maps of other depths, and here there are no "
+                    f"{_levels(depth)} without index names next to other maps, and here there are no "
                     "solve periods or time steps to tell its levels apart. Name the index levels "
                     "('period' / 'time').")
             continue
@@ -466,9 +500,8 @@ def _resolve_by_depth(
     if not parts or ent_cols is None:
         return None
     out = pl.concat(parts, how="vertical_relaxed")
-    deeper = [d for d in by_depth if d > 1]
-    if 1 in by_depth and deeper:
-        one_level = pl.DataFrame([list(e) for e in by_depth[1]], schema={c: pl.Utf8 for c in ent_cols},
+    if ("unnamed", 1) in groups and out.filter(pl.col("period").is_not_null() & pl.col("t").is_not_null()).height:
+        one_level = pl.DataFrame([list(e) for e in groups["unnamed", 1]], schema={c: pl.Utf8 for c in ent_cols},
                                  orient="row")
         over_time = (out.join(one_level, on=ent_cols, how="semi")
                         .filter(pl.col("t").is_not_null() & pl.col("period").is_null())
@@ -588,7 +621,7 @@ def resolve_param_shape(
     (:func:`_silent_entity_axes`).  An entity with no key in the solve has no value in this solve — the
     same as an entity that authored nothing at all — and is dropped (re-resolved on a view without it,
     recursively, until nothing more can be dropped); an entity whose keys match BOTH axes raises
-    :class:`FlexDataIntegrityError` naming it, the same rule a single ambiguous row already raises on.
+    :class:`FlexToolConfigError` naming it.
     This never changes the ``ResolvedShape | None`` contract below — it only changes which entities the
     returned shape (or the ``None``) describes.  Re-evaluated on every call (every roll of a rolling or
     stochastic solve may drop a different set, since *period_filter* is the roll's own window); only the
@@ -601,8 +634,8 @@ def resolve_param_shape(
 
     Every entity's own label path is checked first (:func:`_check_entity_label_paths`): a depth the
     parameter does not take, or a ``period`` / ``time`` name on the wrong level, raises
-    :class:`FlexToolConfigError` naming the entity.  When the entities' maps have different depths and some
-    level is unnamed, each depth is read on its own (:func:`_resolve_by_depth`).  When a shape was read from
+    :class:`FlexToolConfigError` naming the entity.  When unnamed maps stand
+    beside named ones or maps of another depth, each group is read on its own (:func:`_resolve_by_group`).  When a shape was read from
     an unnamed map's depth or keys, a one-line note says so (once per parameter and run).
     """
     resolved = _resolve_param_shape(source, entity_class, parameter_name, period_filter, shapes)
@@ -619,8 +652,11 @@ def _resolve_param_shape(
     parameter_name: str,
     period_filter: "pl.DataFrame | None",
     shapes: "frozenset[Shape] | None" = None,
+    own_values_only: bool = False,
 ) -> "ResolvedShape | None":
-    """:func:`resolve_param_shape` without the note.  *shapes* narrows the allow-list (a subset of it); a
+    """:func:`resolve_param_shape` without the note.  *own_values_only*: None when no entity's own value has a key in
+    the solve, instead of the parameter's default for every entity (a part of the entities only: the others have
+    values of their own).  *shapes* narrows the allow-list (a subset of it); a
     :data:`LADDER_PARAMS` parameter without it is read as a number / period / time value (its ladders are read by
     :func:`resolve_ladder_param`)."""
     key = (entity_class, parameter_name)
@@ -659,9 +695,9 @@ def _resolve_param_shape(
 
     _check_entity_label_paths(source, entity_class, parameter_name, allowed)
     if not allowed & _FACET_SHAPES:
-        by_depth = _unnamed_mixed_depths(source, entity_class, parameter_name)
-        if by_depth:
-            return _resolve_by_depth(source, entity_class, parameter_name, allowed, by_depth, period_filter)
+        groups = _separate_map_groups(source, entity_class, parameter_name, allowed)
+        if groups and _group_axes_differ(source, entity_class, parameter_name, groups, period_filter):
+            return _resolve_by_group(source, entity_class, parameter_name, allowed, groups, period_filter)
 
     df = _try_parameter_frame(source, entity_class, parameter_name)
     if df is None or df.height == 0:
@@ -753,9 +789,10 @@ def _resolve_param_shape(
                     view = _view_without(
                         source, entity_class, parameter_name, drop, "no_key_in_solve",
                     )
-                    return resolve_param_shape(
-                        view, entity_class, parameter_name, period_filter=period_filter, shapes=shapes,
-                    )
+                    if own_values_only and not view.parameter_explicit(entity_class, parameter_name).height:
+                        return None
+                    return _resolve_param_shape(view, entity_class, parameter_name, period_filter, shapes,
+                                                own_values_only=own_values_only)
                 if axis_of:
                     return _per_entity_resolved(
                         df, ent_cols, axis_of, allowed, entity_class, parameter_name,
