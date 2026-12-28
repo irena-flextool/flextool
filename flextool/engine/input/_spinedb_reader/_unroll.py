@@ -115,6 +115,12 @@ def first_branch(level: Any) -> Any:
     return next((v for v in level.values if not (hasattr(v, "indexes") and len(v.values) == 0)), level.values[0])
 
 
+def holds_nothing(value: Any) -> bool:
+    """Whether *value* is a map without a value in it: empty, or with empty maps only."""
+    from spinedb_api.parameter_value import Map
+    return isinstance(value, Map) and all(isinstance(v, Map) and holds_nothing(v) for v in value.values)
+
+
 class _ValueUnroll:
     """:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` methods that turn parsed values into frames."""
 

@@ -30,7 +30,7 @@ import polars as pl
 
 from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll, first_branch
+from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll, first_branch, holds_nothing
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     load_axis_contract,
@@ -174,8 +174,15 @@ class SpineDbReader(_ValueUnroll):
             self._param_rows: dict[tuple[int, int], list[tuple[int, Any]]] = (
                 defaultdict(list)
             )
+            # An empty map of a parameter with a shape entry holds no number: it is a null (no value for its entity),
+            # so that it cannot tell the shape of the other entities' values.
+            from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
+            shaped = {pdef["id"] for (cls_id, name), pdef in self._pdef_by_class_name.items()
+                      if (self._class_id_to_name.get(cls_id), name) in PARAM_ALLOWED_SHAPES}
             for r in db.query(db.parameter_value_sq).all():
                 v = from_database(r.value, r.type)
+                if r.parameter_definition_id in shaped and holds_nothing(v):
+                    v = None
                 self._param_rows[(r.entity_class_id, r.parameter_definition_id)] \
                     .append((r.entity_id, v))
 

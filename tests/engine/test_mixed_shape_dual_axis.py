@@ -689,3 +689,22 @@ def test_unnamed_period_map_of_another_solve_beside_a_time_map(tmp_path, order):
                 covered()
         else:
             assert _cells(covered().frame, periods=PERIODS[1:], entity="g") == {"b": [1.0, 2.0]}
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("name", [None, "period", "time"])
+def test_an_empty_map_is_no_value_and_changes_no_other_entity(tmp_path, order, name):
+    """Before: an unnamed empty map left the constants of all other entities out, a named one stopped with a polars
+    SchemaError."""
+    from spinedb_api.parameter_value import Map
+    empty = Map([], [], index_type=str) if name is None else Map([], [], index_type=str, index_name=name)
+    nested = _m(PERIODS, [empty, empty], "period")
+    constants = {"b": [20.0] * 4, "c": [21.0] * 4}
+    maps = {"b": [1.0, 2.0, 1.0, 2.0], "c": [5.0, 5.0, 6.0, 6.0]}
+    for i, (gone, others, want) in enumerate([
+            (empty, [("b", 20.0), ("c", 21.0)], constants), (nested, [("b", 20.0), ("c", 21.0)], constants),
+            (empty, [("b", _m(TIMESTEPS, [1.0, 2.0])), ("c", _m(PERIODS, [5.0, 6.0], "period"))], maps)]):
+        url = _build_db(tmp_path / f"{i}.sqlite", "node", "penalty_up", [("a", gone), *others], order=order)
+        reader, _ = _reader(url, "no_enums")
+        _res, mat = _broadcast_rows(reader, None, "node", "penalty_up")
+        assert _cells(mat) == want

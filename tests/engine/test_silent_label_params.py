@@ -412,3 +412,34 @@ def test_unnamed_map_beside_named_maps_keeps_every_value(tmp_path_factory, order
 
     twin = _mixed_run(tmp_path_factory, order=order, rolling=rolling, name="time")
     assert [s.solution.obj for s in steps.values()] == pytest.approx([s.solution.obj for s in twin.values()], rel=1e-9)
+
+
+def test_empty_maps_leave_the_values_of_the_other_entities(tmp_path_factory):
+    """Commodity c's price is an empty map without a name, unit c's efficiency one named ``period`` and its availability
+    one named ``time``: no values.  The prices of a and b stay 20, their efficiencies 0.5, and the run equals the one
+    without c's three values.  Before: no commodity had a price, or the run stopped with a polars error."""
+    def model(empties: bool) -> dict:
+        entities, links, values = [], [], []
+        for x in "abc":
+            unit, node, fuel, com = f"unit_{x}", f"node_{x}", f"fuel_{x}", f"com_{x}"
+            entities += [["node", node, None], ["node", fuel, None], ["unit", unit, None], ["commodity", com, None]]
+            links += [["unit__inputNode", [unit, fuel], None], ["unit__outputNode", [unit, node], None],
+                      ["commodity__node", [com, fuel], None]]
+            values += [["node", node, "node_type", b64("balance")], ["node", node, "inflow", b64(-60.0)],
+                       ["node", fuel, "node_type", b64("commodity")], ["unit", unit, "existing", b64(100.0)]]
+            if x != "c":
+                values += [["commodity", com, "price", b64(20.0)], ["unit", unit, "efficiency", b64(0.5)]]
+        if empties:
+            values += [["commodity", "com_c", "price", b64_map({}, None)], ["unit", "unit_c", "efficiency", b64_map({})],
+                       ["unit", "unit_c", "availability", b64_map({}, "time")]]
+        steps, _folder, _scenario = _RUNS.get(tmp_path_factory, alt="empty_maps", base_chain=PLANT_CHAIN,
+                                              entities=entities + links, values=values)
+        return steps
+
+    (step,), (twin,) = model(True).values(), model(False).values()
+    fd = step.flex_data
+    for x in "ab":
+        assert _by_step(fd.p_commodity_price, f"com_{x}", fd.dt) == dict.fromkeys(T48, 20.0)
+        assert _by_step(fd.p_slope, f"unit_{x}", fd.dt) == dict.fromkeys(T48, 2.0)
+    assert _by_step(fd.p_commodity_price, "com_c", fd.dt) == {}
+    assert step.solution.obj == pytest.approx(twin.solution.obj, rel=1e-9)

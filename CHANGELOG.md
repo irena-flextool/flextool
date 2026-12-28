@@ -8,6 +8,11 @@
   are read faster too.  This does not change the results.
 
 ### Fixes
+- **An empty map is no value for its own entity, and changes nothing for the others.**  When one entity had an empty map
+  without an index name and the others had constants, none of them kept its value: two commodities with a price of 20 beside
+  one with an empty `price` map were all without a price, without a message.  An empty map named `period` or `time` stopped
+  the run with an internal error ("datatypes of join keys don't match").  This concerns the parameters that take a map over
+  periods or over time, in all 4.x releases up to 4.8.2.
 - **A map without an index name no longer changes the values of other entities.**  This concerns parameters that take a map
   over periods or over time, such as `efficiency`, `availability`, `price`, `other_operational_cost`, `co2_price`, penalties,
   limits and fees.
