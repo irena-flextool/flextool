@@ -10,7 +10,6 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 import numpy as np
 import polars as pl
-import xlsxwriter
 
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.result_table import ResultTable
@@ -25,7 +24,7 @@ from flextool.scenario_comparison.step_frames import drawn_table, insert_timelin
 from flextool.plot_outputs.format_helpers import DrawnTable, unique_series_names, write_plot_data_csv
 from flextool.plot_outputs.plot_lines import draw_stacked_area, plot_line
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
-from flextool.process_outputs._excel_writer import XLSX_TEXT_OPTIONS, write_plain_sheet
+from flextool.process_outputs._excel_writer import write_plain_workbook
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.safe_names import safe_file_component
 
@@ -580,10 +579,8 @@ def create_dispatch_plots(
         with collected.item("the workbook of the dispatch data (dispatch_data.xlsx)"):
             excel_path = plot_dir / "dispatch_data.xlsx"
             used_sheet_names: set[str] = set()
-            with xlsxwriter.Workbook(excel_path, **XLSX_TEXT_OPTIONS) as book:
-                for name, table in excel_data.items():
-                    # At most 31 characters and distinct without regard to case (two long node names could collide).
-                    write_plain_sheet(book.add_worksheet(excel_sheet_name(name, used_sheet_names)), table)
+            # At most 31 characters and distinct without regard to case (two long node names could collide).
+            write_plain_workbook(excel_path, [(excel_sheet_name(name, used_sheet_names), table) for name, table in excel_data.items()])
             print(f"Wrote dispatch data to {excel_path}")
     if failures is None:
         collected.raise_collected()

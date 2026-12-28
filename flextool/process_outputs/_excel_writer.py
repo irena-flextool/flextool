@@ -18,6 +18,7 @@ unchanged.
 """
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Iterator, Sequence
 
@@ -41,6 +42,8 @@ from flextool.process_outputs._output_meta import (
 )
 from flextool.result_table import AxisLabels, ResultTable
 
+logger = logging.getLogger(__name__)
+
 #: The name of the column level (wide sheets) and of the header (unit blocks, ``Units`` sheet) that holds the
 #: unit of measure.  Not ``unit``: that is already a column level of the unit tables.
 UNIT_LEVEL = "unit of measure"
@@ -53,12 +56,16 @@ METADATA_COLUMNS = ["sheet", "output", "column", "unit", "semantics", "tooltip",
 #: ``_output_metadata`` of a scenario comparison: the scenario of a column in its own column.
 COMPARISON_METADATA_COLUMNS = ["sheet", "output", "scenario", "column", "unit", "semantics", "tooltip", "long",
                                "formula"]
+#: The headers of the block of units beside an Excel Table.
+_UNIT_BLOCK = ("column", UNIT_LEVEL, "semantics")
 #: Column widths (characters) of the ``Units`` and ``_output_metadata`` sheets.
 _UNITS_WIDTHS = {"sheet": 32, "table": 32, UNIT_LEVEL: 24, "semantics": 16, "description": 80}
 _METADATA_WIDTHS = {"sheet": 32, "output": 32, "scenario": 20, "column": 32, "unit": 14, "semantics": 14,
                     "tooltip": 60, "long": 60, "formula": 40}
 _TABLE_STYLE = "Table Style Light 1"
 _MAX_TABLE_HEADER = 255
+#: A character that XML cannot hold, or only as a space, and a text that reads as the form in which Excel writes one.
+_CONTROL, _LIKE_A_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f]"), re.compile(r"(_x[0-9a-fA-F]{4}_)")
 #: The rows and columns that a sheet of Excel has.
 _MAX_ROWS, _MAX_COLUMNS = 1_048_576, 16_384
 
@@ -219,6 +226,11 @@ def _merge(worksheet, first_row: int, first_column: int, last_row: int, last_col
         worksheet.write_string(first_row, first_column, text)
 
 
+def _unit_row(measures: list[ColumnMeta | None]) -> list[str]:
+    """The :data:`UNIT_LEVEL` header row of a sheet with several column levels, without the columns of the units per row."""
+    return [display_unit(m) if m is not None else "" for m in measures]
+
+
 def _write_wide_sheet(worksheet, table: ResultTable, measures: list[ColumnMeta | None],
                       extra: "list[tuple[tuple, list[str]]]") -> None:
     """A sheet with two or more column levels: a header row per level, equal labels side by side in one cell, with
@@ -227,12 +239,11 @@ def _write_wide_sheet(worksheet, table: ResultTable, measures: list[ColumnMeta |
     own below the header; equal row labels below each other share one cell, but not those of the last level."""
     names = list(table.columns.columns)
     levels = [table.columns[name].to_list() + [label[i] for label, _ in extra] for i, name in enumerate(names)]
-    units = [display_unit(m) if m is not None else "" for m in measures] + [""] * len(extra)
+    units = _unit_row(measures) + [""] * len(extra)
     if any(units):
         names.append(UNIT_LEVEL)
         levels.append(units)
     n_labels, first_row = table.rows.width, len(names) + 1
-    _refuse_too_large(worksheet, first_row + table.rows.height, n_labels + len(units))
     _write_texts(worksheet, 0, n_labels - 1, names)
     for row, (labels, spans) in enumerate(zip(levels, _spans(levels))):
         for start, length in spans:
@@ -259,7 +270,6 @@ def _write_table_sheet(book, worksheet, table: ResultTable, measures: list[Colum
                                          for i, name in enumerate(table.rows.columns)]
     headers = table_headers([*row_names, *_labels(table), *(label[0] for label, _ in extra)])
     n_rows, n_cols = table.rows.height, len(headers)
-    _refuse_too_large(worksheet, n_rows + 1, n_cols)
     _write_header(worksheet, headers)
     for column, labels in enumerate(table.rows.iter_columns()):
         _write_texts(worksheet, 1, column, labels.to_list())
@@ -271,29 +281,45 @@ def _write_table_sheet(book, worksheet, table: ResultTable, measures: list[Colum
         "columns": [{"header": h} for h in headers],
         "style": _TABLE_STYLE,
     })
+    # The name of a column in the Table has to be the text of its header cell also when that has a control character, which
+    # xlsxwriter writes as _xHHHH_ in the cell only.
+    for column in worksheet.tables[-1]["columns"]:
+        column["name"] = _LIKE_A_CONTROL.sub(r"_x005F\1", column["name"])
+        column["name"] = _CONTROL.sub(lambda found: f"_x{ord(found[0]):04X}_", column["name"])
     block = _unit_block_rows(_labels(table), measures)
     if block:
         start = n_cols + 1
         bold = book.add_format({"bold": True})
-        for j, header in enumerate(("column", UNIT_LEVEL, "semantics")):
+        for j, header in enumerate(_UNIT_BLOCK):
             worksheet.write_string(0, start + j, header, bold)
         for i, line in enumerate(block, start=1):
             for j, text in enumerate(line):
                 worksheet.write_string(i, start + j, text)
 
 
-def _refuse_too_large(worksheet, rows: int, columns: int) -> None:
-    """A cell outside the sheet would be left out without a word."""
-    if rows > _MAX_ROWS or columns > _MAX_COLUMNS:
-        raise ValueError(f"The sheet '{worksheet.get_name()}' needs {rows} rows and {columns} columns; a sheet of Excel has at most "
-                         f"{_MAX_ROWS} rows and {_MAX_COLUMNS} columns.")
+def _size(table: ResultTable, measures: list[ColumnMeta | None], extra: list) -> tuple[int, int]:
+    """The rows and columns that the sheet of *table* takes, with its headers and what stands beside it."""
+    columns = table.rows.width + table.values.width + len(extra)
+    if table.columns.width >= 2:
+        return table.columns.width + any(_unit_row(measures)) + 1 + table.rows.height, columns
+    block = len(_unit_block_rows(_labels(table), measures))
+    return 1 + max(table.rows.height, block), columns + (1 + len(_UNIT_BLOCK) if block else 0)
+
+
+def _fits(sheet_name: str, rows: int, columns: int) -> bool:
+    """Whether Excel can hold a sheet of this size (a cell outside it would be left out without a word); the log names one that
+    is left out."""
+    if rows <= _MAX_ROWS and columns <= _MAX_COLUMNS:
+        return True
+    logger.warning("The sheet '%s' is not in the workbook: it needs %d rows and %d columns, and a sheet of Excel has at most %d rows "
+                   "and %d columns.  The parquet files have the results in full.", sheet_name, rows, columns, _MAX_ROWS, _MAX_COLUMNS)
+    return False
 
 
 def _write_list_sheet(book, sheet_name: str, columns: list[str], rows: list[dict], widths: dict[str, int]):
     """A sheet with a line per dict of *rows*, readable column widths and a frozen header row (``Units``,
     ``_output_metadata``)."""
     worksheet = book.add_worksheet(sheet_name)
-    _refuse_too_large(worksheet, len(rows) + 1, len(columns))
     _write_header(worksheet, columns)
     for column, name in enumerate(columns):
         _write_texts(worksheet, 1, column, [row.get(name) for row in rows])
@@ -303,16 +329,21 @@ def _write_list_sheet(book, sheet_name: str, columns: list[str], rows: list[dict
     return worksheet
 
 
-def write_plain_sheet(worksheet, table: ResultTable) -> None:
-    """*table* (one column level) below one header row, with the row labels repeated in every row and no units."""
-    row_levels = table.rows.columns
-    _refuse_too_large(worksheet, table.rows.height + 1, len(row_levels) + table.values.width)
-    for column, header in enumerate(table.columns.to_series(), len(row_levels)):
-        _write_texts(worksheet, 0, column, [header])
-    _write_header(worksheet, row_levels)
-    for column, labels in enumerate(table.rows.iter_columns()):
-        _write_texts(worksheet, 1, column, labels.to_list())
-    _write_values(worksheet, table, 1, len(row_levels))
+def write_plain_workbook(excel_path, sheets: "Iterable[tuple[str, ResultTable]]") -> None:
+    """Write ``(sheet_name, table)`` of *sheets*, tables with one column level, to the workbook ``excel_path``: one header row, the row
+    labels repeated in every row, no units.  A table that is too large for a sheet is left out, and the log names it."""
+    fitting = [(name, table) for name, table in sheets
+               if _fits(name, table.rows.height + 1, table.rows.width + table.values.width)]
+    with open(excel_path, "wb") as file, xlsxwriter.Workbook(file, **XLSX_TEXT_OPTIONS) as book:
+        for name, table in fitting:
+            worksheet = book.add_worksheet(name)
+            row_levels = table.rows.columns
+            for column, header in enumerate(table.columns.to_series(), len(row_levels)):
+                _write_texts(worksheet, 0, column, [header])
+            _write_header(worksheet, row_levels)
+            for column, labels in enumerate(table.rows.iter_columns()):
+                _write_texts(worksheet, 1, column, labels.to_list())
+            _write_values(worksheet, table, 1, len(row_levels))
 
 
 # -- the lists of units --------------------------------------------------------------------------------------------
@@ -362,7 +393,8 @@ def write_excel_with_metadata(excel_path, sheets: "Iterable[tuple[str, str, Resu
     clash with :data:`RESERVED_SHEET_NAMES` (start the ``used`` set of :func:`excel_sheet_name` from
     :func:`reserved_sheet_names`).  See the module docstring for the layout of a data sheet.  *ctx* is the
     run's :class:`~flextool.process_outputs._output_meta.UnitContext`, or one per scenario of a comparison (keyed
-    by the ``scenario`` level's values); ``None`` when every node is MWh.
+    by the ``scenario`` level's values); ``None`` when every node is MWh.  A table that is too large for a sheet is left out
+    and named in the log.
     """
     prepared: list[tuple[str, ResultTable, list[ColumnMeta | None], list]] = []
     meta_rows: list[dict] = []
@@ -372,6 +404,8 @@ def write_excel_with_metadata(excel_path, sheets: "Iterable[tuple[str, str, Resu
             raise ValueError(f"The sheet name '{sheet_name}' is used by the workbook itself.")
         measures = _measures(raw_key, table, ctx)
         extra = _row_unit_columns(raw_key, table, ctx) if ctx is not None else []
+        if not _fits(sheet_name, *_size(table, measures, extra)):
+            continue
         prepared.append((sheet_name, table, measures, extra))
         meta_rows.extend(_metadata_rows(sheet_name, raw_key, table, ctx))
         units_rows.append(units_sheet_row(sheet_name, raw_key, measures))

@@ -2,7 +2,9 @@
 header rows, a text table, a set and a total; and what Excel cannot hold."""
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import openpyxl
 import pandas as pd
@@ -85,10 +87,36 @@ def test_a_set_and_a_total(tmp_path: Path):
     assert _cells(total) == [["category", "value"], ["starts", 1.5], ["co2", None]]
 
 
-@pytest.mark.parametrize("columns", [["group"], ["group", "node"]], ids=["one_level", "two_levels"])
-def test_a_table_that_does_not_fit_on_a_sheet_is_refused(tmp_path: Path, monkeypatch, columns: list[str]):
-    """The three rows of the table with its header rows (1; 2 and the names of the row levels) need one row more than there are."""
-    monkeypatch.setattr(_excel_writer, "_MAX_ROWS", 3 + (1 if len(columns) == 1 else 3) - 1)
-    big = ResultTable(STEPS, pl.DataFrame({level: ["x"] for level in columns}), pl.DataFrame({"a": [1.0, 2.0, 3.0]}))
-    with pytest.raises(ValueError, match=r"The sheet 'sheet' needs \d rows and 3 columns; a sheet of Excel has at most"):
-        _sheet(tmp_path, big)
+@pytest.mark.parametrize(("levels", "rows", "columns"), [(["group"], 3 + 1, 2 + 1), (["group", "node"], 3 + 3, 2 + 1), (["unit"], 3 + 1, 2 + 1 + 1 + 3)],
+                         ids=["one level", "two levels and the names of the row levels", "one level with the block of units"])
+def test_a_table_that_does_not_fit_on_a_sheet_is_left_out(tmp_path: Path, monkeypatch, caplog, levels: list[str], rows: int, columns: int):
+    """A table of three steps and one column, with its header rows (*rows*) and with the empty column and the three columns of the
+    units beside it (*columns*): it is written when a sheet has just that many, and left out with one less.  The other table is
+    written all the same, and the lists of the workbook do not name a sheet that is not there."""
+    key = "unit_online_dt_e" if levels == ["unit"] else "not_declared"
+    big = ResultTable(STEPS, pl.DataFrame({level: ["x"] for level in levels}), pl.DataFrame({"a": [1.0, 2.0, 3.0]}))
+    small = ResultTable.set_of(pl.DataFrame({"group": ["g"]}))
+    path = tmp_path / "book.xlsx"
+    for less, sheets in ((None, ["big", "small"]), ("_MAX_ROWS", ["small"]), ("_MAX_COLUMNS", ["small"])):
+        monkeypatch.setattr(_excel_writer, "_MAX_ROWS", rows - (less == "_MAX_ROWS"))
+        monkeypatch.setattr(_excel_writer, "_MAX_COLUMNS", columns - (less == "_MAX_COLUMNS"))
+        caplog.clear()
+        write_excel_with_metadata(path, [("big", key, big), ("small", "not_declared", small)])
+        book = openpyxl.load_workbook(path)
+        assert [name for name in book.sheetnames if name in ("big", "small")] == sheets
+        assert [row[0] for row in book["Units"].iter_rows(min_row=2, values_only=True)] == sheets
+        assert [r.getMessage() for r in caplog.records if "is not in the workbook" in r.getMessage()] == ([] if less is None else [
+            f"The sheet 'big' is not in the workbook: it needs {rows} rows and {columns} columns, and a sheet of Excel has at most "
+            f"{_excel_writer._MAX_ROWS} rows and {_excel_writer._MAX_COLUMNS} columns.  The parquet files have the results in full."])
+
+
+def test_a_control_character_in_a_name(tmp_path: Path):
+    """The header of a Table with a control character: the name of the column in the Table is the text of the header cell, in the
+    form in which Excel writes such a character, so that the file is valid XML; a name that looks like this form stays apart."""
+    names = pl.DataFrame({"node": ["\x01a", "_x0001_a", "b\tc"]})
+    write_excel_with_metadata(tmp_path / "book.xlsx", [("sheet", "not_declared", ResultTable(STEPS, names, pl.DataFrame({k: [1.0, 2.0, 3.0] for k in "abc"})))])
+    with zipfile.ZipFile(tmp_path / "book.xlsx") as book:
+        columns = ElementTree.fromstring(book.read("xl/tables/table1.xml")).iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}tableColumn")
+        texts = [t.text for t in ElementTree.fromstring(book.read("xl/sharedStrings.xml")).iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")]
+    assert [column.get("name") for column in columns] == ["period", "time", "_x0001_a", "_x005F_x0001_a", "b_x0009_c"]
+    assert {"_x0001_a", "_x005F_x0001_a", "b\tc"} <= set(texts)
