@@ -645,14 +645,10 @@ def add_constraints(b: "_Build") -> None:
     #                   v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n]
     #   vq_term     = vq_reserve[r,ud,g,d,t] · scale[r,ud,g,d,t]
     pruna_g = _providers_by_group(d, gn)
-    has_providers = d.p_process_reserve_upDown_node_reliability is not None and pruna_g.height > 0
-
-    def _reserve_sum(rug: pl.DataFrame):
-        """reserve_sum of the groups *rug* (r, ud, g).  They are chosen before the sum: polar-high before 3.16.2
-        loses a ``Where`` on g after it where several steps share a column (the reserve of a coarse process)."""
-        providers = pruna_g.join(rug, on=["r", "ud", "g"], how="semi")
-        return Sum(Where(v_reserve * p_unitsize * d.p_process_reserve_upDown_node_reliability, providers), over=("p", "n"))
-
+    reserve_sum = None
+    if d.p_process_reserve_upDown_node_reliability is not None and pruna_g.height > 0:
+        reserve_sum = Sum(Where(v_reserve * p_unitsize * d.p_process_reserve_upDown_node_reliability, pruna_g),
+                          over=("p", "n"))
     scale = reserve_shortfall_scale(d)
     lhs_vq = vq_reserve * scale if scale is not None else None
 
@@ -669,16 +665,16 @@ def add_constraints(b: "_Build") -> None:
     def _reserve_terms(rug_sel: pl.DataFrame) -> dict:
         """The reserve term of the timeseries / dynamic rows of ``rug_sel``: v_reserve_total for the groups in
         rug_total, reserve_sum for the others."""
-        if not has_providers:
+        if reserve_sum is None:
             return {}
         with_total = (rug_sel.join(rug_total, on=["r", "ud", "g"], how="semi")
                       if rug_total is not None else None)
         if with_total is None or with_total.height == 0:
-            return {"reserve_sum": _reserve_sum(rug_sel)}
+            return {"reserve_sum": Where(reserve_sum, rug_sel)}
         terms = {"reserve_total": Where(b.v_reserve_total, with_total)}
         without = rug_sel.join(rug_total, on=["r", "ud", "g"], how="anti")
         if without.height > 0:
-            terms["reserve_sum"] = _reserve_sum(without)
+            terms["reserve_sum"] = Where(reserve_sum, without)
         return terms
 
     # ─── EQ. ─── reserveBalance_timeseries_eq ────────────────────────────────
@@ -886,7 +882,7 @@ def add_constraints(b: "_Build") -> None:
     # convention: ≤ row against ≥ rows).
     if rug_total is not None:
         m.add_cstr("reserve_total_upper", over=rug_total.join(d.dt, how="cross"), sense="<=",
-                   lhs_terms={"total": b.v_reserve_total, "reserve_neg": -_reserve_sum(rug_total)},
+                   lhs_terms={"total": b.v_reserve_total, "reserve_neg": -Where(reserve_sum, rug_total)},
                    rhs_terms={"zero": 0.0})
 
     # ─── EQ. ─── reserve_process_upward / reserve_process_downward ───────────
