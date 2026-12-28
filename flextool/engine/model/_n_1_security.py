@@ -71,9 +71,8 @@ def line_rates(d, procs: pl.DataFrame) -> pl.DataFrame:
         for c in ("available", "rate")).select(out.columns)
 
 
-def rows_to_write(d: "FlexData") -> pl.DataFrame:
-    """``(p, o, d, t)``: the lines p, outages o and steps whose two rows are written: every pair of ``n_1_pair`` × the
-    steps of its case (``n_1_case``), without
+def _pairs_to_write(d: "FlexData") -> pl.DataFrame:
+    """``(p, o, d, c)`` (Utf8 keys): the pairs of ``n_1_pair`` whose rows are written, without
 
     * the lines with unlimited capacity (existing inf), and
     * the rows that cannot bind while the flows before the outage are within the capacities C (they are, by maxFlow):
@@ -95,16 +94,21 @@ def rows_to_write(d: "FlexData") -> pl.DataFrame:
     largest = (failing.join(limits, on="p")
                .select("o", "d", largest=pl.when(pl.col("built") | pl.col("extended")).then(float("inf")).otherwise(
                    pl.col("most") * pl.col("mw"))))
-    kept = (pairs.join(limits, on=["p", "d"]).join(largest, on=["o", "d"])
+    return (pairs.join(limits, on=["p", "d"]).join(largest, on=["o", "d"])
             .filter(pl.col("mw").is_finite())
             .filter(~pl.when(pl.col("shrinks")).then(False)
                     .when(pl.col("share") != 1.0).then(pl.col("own") <= pl.col("ratio") * pl.col("share") + ZERO)
                     .otherwise(pl.col("factor").abs() * pl.col("largest") <= (pl.col("least") + ZERO) * pl.col("mw")))
             .select("p", "o", "d", "c"))
+
+
+def rows_to_write(d: "FlexData") -> pl.DataFrame:
+    """``(p, o, d, t)``: the lines p, outages o and steps whose two rows are written: the pairs of :func:`_pairs_to_write` ×
+    the steps of their case (``n_1_case``)."""
     keyed = d.dt.select("d", "t").with_columns(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8)).join(
         d.n_1_case.select(pl.col("d").cast(pl.Utf8).alias("_d"), pl.col("t").cast(pl.Utf8).alias("_t"), "c"),
         on=["_d", "_t"])
-    return (kept.rename({"d": "_d"}).join(keyed, on=["_d", "c"])
+    return (_pairs_to_write(d).rename({"d": "_d"}).join(keyed, on=["_d", "c"])
             .select(pl.col("p").cast(d.n_1_pair.schema["p"]), "o", "d", "t").sort("p", "o", "d", "t"))
 
 
@@ -178,20 +182,25 @@ def _partition(d: "FlexData", rows: pl.DataFrame) -> "pl.DataFrame | None":
     return steps.with_columns(pl.col(c).cast(rows.schema[c]) for c in ("p", "o", "d", "t")) if steps.height > 0 else None
 
 
-def overload_steps(d: "FlexData") -> pl.DataFrame:
-    """``(p, d, b_first, t)`` of the lines with one overload per coarse step (the readers of the solution:
-    ``output/_coarse_flows.coarse_steps``); empty without any."""
-    rows = rows_to_write(d)
-    return _line_steps(rows, _partition(d, rows))
+def overload_cells(d: "FlexData") -> pl.DataFrame:
+    """``(p, d, t)`` (Utf8) of every line and step with a row, per line in the order of the steps: those that an overload
+    holds for.  Made without the list of the rows (line × outage × step)."""
+    lines = _pairs_to_write(d).select("p", "d", "c").unique()
+    steps = (d.dt.select(pl.col("d", "t").cast(pl.Utf8)).with_row_index("step")
+             .join(d.n_1_case.select(pl.col("d", "t").cast(pl.Utf8), "c"), on=["d", "t"]))
+    return steps.join(lines, on=["d", "c"]).sort("p", "step").select("p", "d", "t")
 
 
 def _line_steps(rows: pl.DataFrame, part: "pl.DataFrame | None") -> pl.DataFrame:
-    """``(p, d, b_first, t)`` of the lines whose every row is in the partition *part*; empty without any."""
+    """``(p, d, b_first, t)`` of the lines whose every row is in the partition *part*; empty without any.  Where the rows of a line
+    have coarse steps of several lengths (what fails has shorter ones than the line), the shortest."""
     if part is None or part.height == 0:
         return pl.DataFrame(schema={c: pl.Utf8 for c in ("p", "d", "b_first", "t")})
     covered = _coarse_flows.covered_steps(rows, part)
     fine = rows.join(covered.select("p", "o", "d", "t"), on=["p", "o", "d", "t"], how="anti").select("p").unique()
-    return covered.join(fine, on="p", how="anti").select("p", "d", "b_first", "t").unique().sort("p", "d", "b_first", "t")
+    steps = covered.join(fine, on="p", how="anti").select("p", "d", "b_first", "t").unique()
+    return (steps.with_columns(__n=pl.len().over("p", "d", "b_first")).sort("p", "d", "t", "__n")
+            .unique(["p", "d", "t"], keep="first").drop("__n").sort("p", "d", "b_first", "t"))
 
 
 # ---------------------------------------------------------------------------

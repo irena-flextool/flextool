@@ -225,6 +225,25 @@ def test_the_overload_of_a_coarse_line_in_each_step(tmp_path_factory) -> None:
     assert _of(folder, "n_1_loading_d_e", "overload_energy")["ab"] == pytest.approx([over * 2 * HOURS], rel=1e-6)
 
 
+def test_coarse_steps_of_two_lengths(tmp_path_factory) -> None:
+    """Demand 100 at B over ab and ab2 (60 MW each), whose nodes balance over 4 hours, and ac-cb, where C balances over 2.  Susceptances 10,
+    10 and 5: with ab2 out ab carries 100 x 10/15 = 66.67, 6.67 over, and with ab out ab2 does.  4 hours stand for the year.  The rows of
+    ab have steps of 4 hours (ab2 out) and of 2 hours (ac out)."""
+    small, big = {"existing": 60.0, "reactance": 0.1}, {"existing": 100.0, "reactance": 0.1}
+    ents, vals = dc_model({"ab": ("A", "B", small), "ab2": ("A", "B", small), "ac": ("A", "C", big), "cb": ("C", "B", big)}, 100.0, units={"gA": 20.0},
+                          extra=[["group", "four", "new_stepduration", b64(4.0)], ["group", "two", "new_stepduration", b64(2.0)],
+                                 ["group", "net", "penalty_n_1_overload", b64(1000.0)]],
+                          entities=[["group", "four", None], ["group", "two", None], ["group__node", ["four", "A"], None],
+                                    ["group__node", ["four", "B"], None], ["group__node", ["two", "C"], None]])
+    vals = [[*v[:3], by_index("period", {"t0001": 4.0})] if v[2] == "timeset_duration" else v for v in vals]
+    [step], folder = _run(tmp_path_factory, "n1r_two_lengths", (ents, vals))
+    over = 100.0 * 10.0 / 15.0 - 60.0
+    assert _of(folder, "n_1_loading_dt_e", "overload") == _near({"ab": [over] * 4, "ab2": [over] * 4, "ac": [0.0] * 4, "cb": [0.0] * 4})
+    assert _of(folder, "n_1_loading_d_e", "overload_energy")["ab"] == pytest.approx([over * 8760.0], rel=1e-6)
+    # 100 MW x 20 CUR/MWh and the overload of two lines at 1000, in MCUR a year.
+    assert step.solution.obj / 1e6 == pytest.approx((2000.0 + 2.0 * over * 1000.0) * 8760.0 / 1e6, rel=1e-6)
+
+
 @pytest.mark.parametrize("link, loading", [({"existing": 0.0}, None),
                                            ({"existing": 50.0, "availability": by_index("time", dict(zip(STEPS, (0.0, 1.0))))}, [None, 0.5])])
 def test_a_link_out_of_service_is_no_outage(tmp_path_factory, link, loading) -> None:
