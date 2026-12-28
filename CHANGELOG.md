@@ -225,7 +225,19 @@ changes in the results, see the first two sections below.
   - The storage now runs as documented: as *bind_forward_only_blended_weights*, or as *bind_within_timeblock* in a solve
     that also has periods without representative periods.
   - Run such scenarios again, also the solves that use the investments or the storage levels of such a solve.  Other
-    storages, and solves without representative periods, do not change.
+    storages do not change; for solves without representative periods see the next entry.
+- **A block storage with a fixed start and end gave energy for being built** (`storage_binding_method`
+  *bind_intraperiod_blocks* with `storage_start_end_method` *fix_start_end*; wrong since 4.2.0).  New capacity starts filled
+  to `storage_state_start`.  Where `storage_state_end` is lower, that energy has to come back, or every MWh built gives the
+  difference for nothing.  Since 4.6.0 this holds for the other binding methods; for blocks it was forgotten.
+  - Affected are solves without representative periods that can invest in such a storage in their first period, with
+    `storage_state_end` below `storage_state_start`.  With 0.6 and 0.4, each MWh built gave 0.2 MWh: a model with
+    expensive energy built far too much storage, and its cost and unserved load came out too low.
+  - The storage now follows the documented limit, as with the other binding methods: it builds in the first period at most
+    `storage_state_end` × existing / (`storage_state_start` − `storage_state_end`), so nothing where no storage exists.
+  - An investment solve that does not reach the end of the model cannot ask the energy back.  It now names these storages too
+    (warning W-0535).
+  - Run such models again, also the solves that use their investments.
 - **A storage with a `self_discharge_loss` lost energy in every time step after capacity that it built was retired, and
   gained energy from nothing after its life was extended** (wrong since 4.6.0).  The start energy of a storage belongs in
   one time step; the part of the retired or the extended capacity stood in every step of that period.

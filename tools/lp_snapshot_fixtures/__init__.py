@@ -130,6 +130,7 @@ from ._coarse_storage import (
     _patch_st_round_trip_invest,
     _patch_st_round_trip_kg_avail,
     _patch_storage_fix_start_end_blocks,
+    _patch_storage_fix_start_end_blocks_invest,
     _patch_storage_fix_start_end_within_solve,
     _patch_storage_sequence_start_end,
 )
@@ -301,6 +302,7 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "storage_sequence_start_end": _patch_storage_sequence_start_end,
     "nested_fix_quantity_reference": _patch_nested_fix_quantity_reference,
     "storage_fix_start_end_blocks": _patch_storage_fix_start_end_blocks,
+    "storage_fix_start_end_blocks_invest": _patch_storage_fix_start_end_blocks_invest,
     "storage_fix_start_end_within_solve": _patch_storage_fix_start_end_within_solve,
     "pen_silent": _patch_pen_silent,
     "avail_silent": _patch_avail_silent,
@@ -553,6 +555,7 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("storage_sequence_start_end", _T),
     ("nested_fix_quantity_reference", _T),
     ("storage_fix_start_end_blocks", _T),
+    ("storage_fix_start_end_blocks_invest", _T),
     ("storage_fix_start_end_within_solve", _T),
     ("pen_silent", _T),
     ("avail_silent", _T),

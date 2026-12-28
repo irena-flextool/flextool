@@ -308,6 +308,17 @@ def _patch_storage_fix_start_end_blocks(data: dict) -> dict:
                             ["storage", "battery", "storage_state_end", 0.3]])
 
 
+def _patch_storage_fix_start_end_blocks_invest(data: dict) -> dict:
+    """wind_battery_invest with the battery bind_intraperiod_blocks + fix_start_end, its end share (0.25) below its start
+    share (0.5): the capacity built in the start period must return its start energy (storage_state_end_match_share, as for
+    bind_forward_only)."""
+    return _overlay(data, name="storage_fix_start_end_blocks_invest", base="wind_battery_invest",
+                    values=[["storage", "battery", "storage_binding_method", "bind_intraperiod_blocks"],
+                            ["storage", "battery", "storage_start_end_method", "fix_start_end"],
+                            ["storage", "battery", "storage_state_start", 0.5],
+                            ["storage", "battery", "storage_state_end", 0.25]])
+
+
 def _patch_storage_fix_start_end_within_solve(data: dict) -> dict:
     """wind_battery_invest_lifetime_renew_4solve with the battery bind_within_solve + fix_start_end (start 0.1, end
     0.3): the solve ignores the cyclic method (bind_forward_only), so y2020 starts from fix_start, the later solves

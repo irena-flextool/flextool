@@ -478,6 +478,13 @@ def block_forward_nodes(d) -> "pl.DataFrame | None":
     return out if out.height > 0 else None
 
 
+def forward_nodes(d) -> "pl.DataFrame | None":
+    """Storage nodes (n) whose chain runs forward through the whole solve, without representative periods: the
+    bind_forward_only nodes (in the solve's own methods, so also the cyclic ones that fix_start_end chains forward) and the
+    bind_intraperiod_blocks nodes with fix_start_end (:func:`block_forward_nodes`).  None when there are none."""
+    return node_union((d.storage_bind_forward_only, block_forward_nodes(d)))
+
+
 def block_forward_lag(d) -> "pl.DataFrame | None":
     """``(d, t, d_previous, t_previous_within_solve)``: the block state lag of :func:`block_forward_nodes`, every
     period chained forward (``dtttdt_block_lag`` with every period of the blocks in the chained set: the

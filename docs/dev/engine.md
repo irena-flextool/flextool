@@ -1574,7 +1574,9 @@ aggregation, not a cycle scope): `model._self_discharge.block_forward_nodes`
 blocks forward in every period on `block_forward_lag` (the
 `bind_forward_only` lag on the block steps, the construction a rolling
 roll uses in a period it holds in part), with the start in the first
-block's balance and the end pin on the last block.  So the start pin and
+block's balance, the end pin on the last block and the matching end of
+`bind_forward_only` (`storage_state_end_match_share`; both are
+`_self_discharge.forward_nodes`).  So the start pin and
 the end pin never sit on one state: a cyclic node is pinned at its wrap
 target by `fix_start` only, and at its end by `fix_end` only.  In a solve
 on representative periods the mapping is `_FIX_START_END_FORWARD_RP`: every
