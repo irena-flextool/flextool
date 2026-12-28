@@ -14,8 +14,8 @@ its steps (``dc_line_period`` without ``dc_line_out``).  FlexData fields:
 * ``n_1_line_group`` ``(p, g)``: the group of each monitored line, whose penalty it has.
 * ``p_post_outage_rating_ratio`` and ``pdGroup_penalty_n_1_overload``, read from the database *source*.
 
-The name of an outage o is the name of what fails, with ``__all_circuits`` when all circuits of the line
-fail together.
+The name of an outage o is the name of what fails, with ``__all_circuits`` when all circuits of a line (all units of an
+``is_DC`` connection) fail together.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, outage_facto
 from flextool.engine.preprocess.params._direct._common import _filter_param_by_periods
 from flextool.engine.preprocess.params._direct._groups import pdGroup_penalty_n_1_overload_from_source
 from flextool.engine.preprocess.params._direct._process import p_post_outage_rating_ratio_from_source
-from flextool.input_derivation._n_1_security import ALL_CIRCUITS, CIRCUIT, LINE, LINK, LINK_UNIT
+from flextool.input_derivation._n_1_security import ALL_CIRCUITS, CIRCUIT, LINE, LINK, LINK_ALL_UNITS, LINK_UNIT
 
 ALL_CIRCUITS_SUFFIX = "__all_circuits"
 _PAIR = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
@@ -101,7 +101,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
         return
     nodes = tuple(sorted(_frame_values(flex_data.node_dc_power_flow, "n")))
     at = {n: i for i, n in enumerate(nodes)}
-    links = set(outages.filter(pl.col("kind").is_in([LINK, LINK_UNIT]))["process"].to_list())
+    links = set(outages.filter(pl.col("kind").is_in([LINK, LINK_UNIT, LINK_ALL_UNITS]))["process"].to_list())
     link_arcs = _link_arcs(flex_data, links, set(nodes))
     link_ends = {p: (min(s, k), max(s, k)) for p, s, k in link_arcs.select("p", "source", "sink").iter_rows()}
     susceptance = _susceptances(flex_data)
@@ -128,15 +128,18 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
             protected = [row[p] for p in monitored.filter(pl.col("group") == group)["process"].to_list() if p in row]
             names, columns = [], []     # one (own, factor, share) of the protected lines per outage
             for p, kind in listed.select("process", "kind").iter_rows():
-                if kind in (LINK, LINK_UNIT):
+                if kind in (LINK, LINK_UNIT, LINK_ALL_UNITS):
                     ends = link_ends.get(p)
                     if ends is None or network[ends[0]] != network[ends[1]]:
                         split[p] = None
                         continue
                     # The power is no longer taken at the first node and no longer delivered at the second.
-                    n = link_units.get((p, d), 1.0) if kind == LINK_UNIT else 1.0
+                    units = link_units.get((p, d), 1.0)
+                    if kind == LINK_ALL_UNITS and units == 1.0:
+                        continue                                # one unit: its outage is there already
+                    n = units if kind == LINK_UNIT else 1.0
                     ones = np.ones(len(protected))
-                    names.append(p)
+                    names.append(p + ALL_CIRCUITS_SUFFIX if kind == LINK_ALL_UNITS else p)
                     columns.append((ones, (phi[protected, at[ends[0]]] - phi[protected, at[ends[1]]]) / n, ones))
                     continue
                 k = row.get(p)

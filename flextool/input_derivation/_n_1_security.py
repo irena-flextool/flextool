@@ -18,13 +18,15 @@ import polars as pl
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import _leaves
 from flextool.engine.preprocess._reserve_methods import RESERVE_N_1_METHODS
+from flextool.update_flextool.extensions import shipped_definition_default
 
 _logger = logging.getLogger(__name__)
 
 #: What fails: a line without circuits of its own; one of the circuits of a line with ``virtual_unitsize``; all of them
-#: (``circuits_fail_together``); an ``is_DC`` connection; one of the units of ``virtual_unitsize`` of one.
-LINE, CIRCUIT, ALL_CIRCUITS, LINK, LINK_UNIT = "line", "circuit", "all_circuits", "link", "link_unit"
-KINDS: tuple[str, ...] = (LINE, CIRCUIT, ALL_CIRCUITS, LINK, LINK_UNIT)
+#: (``circuits_fail_together``); and the same three of an ``is_DC`` connection and its units.
+LINE, CIRCUIT, ALL_CIRCUITS = "line", "circuit", "all_circuits"
+LINK, LINK_UNIT, LINK_ALL_UNITS = "link", "link_unit", "link_all_units"
+KINDS: tuple[str, ...] = (LINE, CIRCUIT, ALL_CIRCUITS, LINK, LINK_UNIT, LINK_ALL_UNITS)
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,14 @@ def _values(backend, cls: str, name: str) -> dict[str, object]:
     return {pv["entity_byname"][0]: pv["parsed_value"]
             for pv in backend.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)
             if pv["type"] is not None}
+
+
+def _comparable(value):
+    """A constant as a float, a map as the pairs of its keys and values: equal for equal values."""
+    indexes = getattr(value, "indexes", None)
+    if indexes is None:
+        return float(value) if isinstance(value, (int, float)) else value
+    return tuple(sorted((str(k), _comparable(v)) for k, v in zip(indexes, value.values)))
 
 
 def _yes(backend, cls: str, name: str) -> set[str]:
@@ -101,12 +111,13 @@ def _check_values(backend, monitored: dict[str, set[str]]) -> list[str]:
             "post_outage_rating_ratio below 1: " + ", ".join(f"'{c}' ({v:g})" for c, v in sorted(low.items()))
             + ".  It is the rating of a line after an outage divided by its capacity, and a line cannot be allowed to "
             "carry less after an outage than before it.  Give 1 or more.")
-    penalties = _values(backend, "group", "penalty_n_1_overload")
+    penalties = {g: _comparable(v) for g, v in _values(backend, "group", "penalty_n_1_overload").items()}
+    default = _comparable(shipped_definition_default("group", "penalty_n_1_overload"))
     shared: dict[str, set[str]] = {}
     for g, lines in monitored.items():
         for line in lines:
             shared.setdefault(line, set()).add(g)
-    mixed = {line: gs for line, gs in shared.items() if len({repr(penalties.get(g)) for g in gs}) > 1}
+    mixed = {line: gs for line, gs in shared.items() if len({penalties.get(g, default) for g in gs}) > 1}
     if mixed:
         errors.append(
             "Lines in several dc_power_flow_n_1 groups with different penalty_n_1_overload: "
@@ -165,12 +176,11 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
             not_checked |= _large_failures(backend, "reserve__upDown__unit__node", nodes, net.group_nodes)
             not_checked |= {c for c in large if c in net.dc_links and c not in inside}
         for c in sorted(failing):
-            if c in net.dc_links:
-                outages.append((g, c, LINK_UNIT if c in with_units else LINK))
-            else:
-                outages.append((g, c, CIRCUIT if c in with_units else LINE))
-                if c in with_units and c in together:
-                    outages.append((g, c, ALL_CIRCUITS))
+            whole, unit, all_units = ((LINK, LINK_UNIT, LINK_ALL_UNITS) if c in net.dc_links
+                                      else (LINE, CIRCUIT, ALL_CIRCUITS))
+            outages.append((g, c, unit if c in with_units else whole))
+            if c in with_units and c in together:
+                outages.append((g, c, all_units))
 
     errors += _check_values(backend, monitored)
     if errors:
@@ -185,4 +195,4 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         outages, schema={"group": pl.Utf8, "process": pl.Utf8, "kind": pl.Utf8}, orient="row"))
 
 
-__all__ = ["ALL_CIRCUITS", "CIRCUIT", "DcNetworkInput", "KINDS", "LINE", "LINK", "LINK_UNIT", "derive_n_1_security"]
+__all__ = ["ALL_CIRCUITS", "CIRCUIT", "DcNetworkInput", "KINDS", "LINE", "LINK", "LINK_ALL_UNITS", "LINK_UNIT", "derive_n_1_security"]

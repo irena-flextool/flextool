@@ -54,10 +54,10 @@ V91_DEFINITIONS: tuple[tuple[str, str, object, str | None, tuple[str, ...], str]
      "- A value **below 1** is an input error.\n"
      "- Constant, period, time or period+time."),
     ("connection", "circuits_fail_together", "no", "yes_no", ("str",),
-     "[yes/no] Whether all circuits of the line can fail at once, e.g. two circuits on the same towers.\n"
-     "- `no` (default): an outage of the line is the outage of **one circuit**.\n"
+     "[yes/no] Whether all circuits of a line or DC link can fail at once, e.g. two circuits on the same towers.\n"
+     "- `no` (default): an outage is the outage of **one circuit** (one pole of a DC link).\n"
      "- `yes`: the outage of **all circuits** is an outage too.\n"
-     "- **Works only** with `virtual_unitsize`: without it the line is one circuit."),
+     "- **Works only** with `virtual_unitsize`: without it the line or link is one circuit."),
 )
 
 _SYSTEM = ("solve", "reduce_system_detail_method")

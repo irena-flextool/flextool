@@ -243,6 +243,17 @@ def test_the_outage_of_a_link_moves_its_power_to_the_lines(tmp_path_factory) -> 
     _assert_mw(run("n1_poles", {"existing": 2.0, "virtual_unitsize": 30.0}), gA=130.0, gB=30.0)
 
 
+def test_all_poles_of_a_link_can_fail_together(tmp_path_factory) -> None:
+    """ab of 100 MW beside a link of 2 poles of 30 MW, demand 160.  One pole out: P − 30 ≤ 100, P = 130.  Both: ab carries all: 100."""
+    link = {"is_DC": "yes", "existing": 2.0, "virtual_unitsize": 30.0}
+    for together, expected in (("no", 130.0), ("yes", 100.0)):
+        lines = {"ab": ("A", "B", {"existing": 100.0, "reactance": 0.1}),
+                 "link": ("A", "B", {**link, "circuits_fail_together": together})}
+        step = _solve(tmp_path_factory, f"n1_bipole_{together}", _model(
+            lines, 160.0, entities=[["group__connection", ["net", "link"], None]]))
+        _assert_mw(step, gA=expected, gB=160.0 - expected)
+
+
 # ─── lines out of service ──────────────────────────────────────────────────
 
 
@@ -386,6 +397,23 @@ def test_every_outage_of_a_meshed_network_against_its_own_power_flow(tmp_path_fa
             if v > 1e-5:
                 found[p, t, direction] = v
     assert expected and found == {key: pytest.approx(over, abs=1e-4) for key, over in expected.items()}
+
+
+@pytest.mark.parametrize("first, second, same", [
+    (_map("period", {"p2020": 3000.0}), _map("period", {"p2020": 3000.0}), True),
+    (None, b64(5000.0), True),
+    (_map("period", {"p2020": 3000.0}), _map("period", {"p2020": 3001.0}), False),
+], ids=["equal_maps", "default_written_out", "different_maps"])
+def test_groups_that_share_a_line_need_the_same_penalty(tmp_path_factory, first, second, same) -> None:
+    ents, vals = _triangle()
+    ents += [["group", "net2", None]] + [["group__node", ["net2", n], None] for n in "ABC"]
+    vals += [["group", "net2", "transfer_method", b64("dc_power_flow_n_1")]]
+    vals += [["group", g, "penalty_n_1_overload", v] for g, v in (("net", first), ("net2", second)) if v is not None]
+    if same:
+        _assert_mw(_solve(tmp_path_factory, "n1_shared", (ents, vals)), gA=100.0, gB=80.0)
+        return
+    with pytest.raises(FlexToolConfigError, match=r"different penalty_n_1_overload: 'ab' \(net, net2\)"):
+        _solve(tmp_path_factory, "n1_shared", (ents, vals))
 
 
 # ─── refused input ─────────────────────────────────────────────────────────

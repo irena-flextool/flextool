@@ -42,7 +42,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 **Outages.** Without members in the *dc_power_flow_n_1* group, every line between its nodes is an outage, and so is each `is_DC` connection between its nodes that has a `large_failure_ratio` in a large_failure reserve there. With members (`group__connection`), exactly those are. The group is then an outage list, so it cannot also limit investments or be used for another purpose that acts on its members (an input error).
 
 - *Circuits.* With `virtual_unitsize`, a line has `existing` circuits and its `reactance` is that of all of them together. An outage is the loss of **one circuit**: the others carry more, within their part of the rating. With `circuits_fail_together` *yes* on the connection, the loss of all its circuits at once is an outage too.
-- *`is_DC` connections.* The power that the connection delivered moves to the lines of the network. The losses of the connection are left out of this. With `virtual_unitsize` one of its units fails.
+- *`is_DC` connections.* The power that the connection delivered moves to the lines of the network. The losses of the connection are left out of this. With `virtual_unitsize` one of its units (poles) fails, and with `circuits_fail_together` *yes* all of them can fail at once too.
 - *Outages that split the network.* When no other line joins the two ends of the failed line, a part of the network is cut off. Such an outage is not checked, and note W-0410 names the line.
 - Outages of units and storages are not supported yet.
 
