@@ -2,24 +2,38 @@
 
 The large-failure requirement (``_reserve``: ``reserveBalance_{up,down}_n_1_eq`` and its shortfall scale) and the reserve report
 (``engine/output/_reserve_report``) count the failure with these rules.  For a failing process f with the flow x = Σ flow · ratio at the
-nodes of the group, ``own`` = the reserve it holds itself and X = the largest x of one unit::
+nodes of the group, ``own`` = Σ reserve · reliability that it holds itself for the requirement and X = the largest x + own of one unit::
 
     n[f,d,t]  = max(1, availability[f,d,t] · existing_count[f,d])      the units available in the step
-    loss      ≥ x / n                                                  the units share the flow equally, and ``own`` too
 
-On the coarse step of a coarse process, whose flow is one mean, ``availability`` is its mean too, as in its capacity rows.
 ``existing_count`` holds the investments of earlier solves, not those of this one: the plant then fails as the units that it has before
-the solve, and a new plant as a whole.  n is 1 without ``virtual_unitsize`` (``process_reserve_failing_unit``), and for processes with integer
-units online, which fail whole.
+the solve, and a new plant as a whole.  n is 1 without ``virtual_unitsize`` (``process_reserve_failing_unit``): the process fails whole.
+On the coarse step of a coarse process, whose flow is one mean, ``availability`` is its mean too, as in its capacity rows.
 
-x / n is right when the units available run alike or are full, and too low when one of few units online is full.  Linear units with a
-minimum output give a second lower bound: u units online produce at least ``floor · u``, so (:func:`online_minimum`)::
+**The linear rule** (every process but the next)::
+
+    loss + own of the unit ≥ (x + own) / n                             the units share the flow and the reserve equally
+
+It is right when the units available run alike or are full, and too low when one of few units online is full.  Units with a continuous
+number online and a minimum output give a second lower bound: u units online produce at least ``floor · u``, so (:func:`online_minimum`)::
 
     loss + own of the unit ≥ floor · min(1, M / N) · u        N = the most units that can be online in the solve
                                                               M = the output of a full unit / its floor
 
 It never exceeds x (≥ floor · u) nor X (= floor · M, and u ≤ N).  N counts the units built, whatever their availability, because
 ``maxOnline`` does.
+
+**The exact rule** (processes with integer units online, in a solve that does not relax integers) has a binary z, "one unit is full"
+(:func:`full_unit`)::
+
+    loss + own of the unit ≥ x + own − (n − 1) · X · z
+    loss + own of the unit ≥ X · z                                     so it is min(x + own, X)
+
+z = 0: all of the plant's output is one unit's, which holds all of its reserve; z = 1: one unit is full and holds none.  With x + own ≤
+n · X, the capacity of the units available, the first row asks for no more than X at z = 1, and the result is exact for every n, also
+one that is no whole number.  More can only come from capacity that the same solve builds: it fails with the unit, the safe side.
+No row limits x: the variable for the loss is free upwards, and the shortfall covers it.  In a solve that relaxes integers z is any
+number ≥ 0, and the two rows give z = (x + own) / (n · X), the linear rule.
 """
 from __future__ import annotations
 
@@ -34,12 +48,10 @@ _ARC = ["p", "source", "sink"]
 _PDT = ["p", "d", "t"]
 
 
-def failing_share(d) -> "Param | None":
-    """``1 / n[p,d,t]`` (module docstring) of the processes that fail by one unit, only where n > 1; None when there are none."""
+def _units_available(d) -> "pl.DataFrame | None":
+    """``(p, d, t, value)`` (Utf8 keys, sorted): n (module docstring) of the processes that fail by one unit, only where n > 1; None
+    without rows."""
     members, count = getattr(d, "process_reserve_failing_unit", None), getattr(d, "p_process_existing_count", None)
-    integer = getattr(d, "process_online_integer", None)
-    if _has_rows(members) and _has_rows(integer):
-        members = keys_utf8(members, ["p"]).join(keys_utf8(integer.select("p"), ["p"]), on="p", how="anti")
     if not _has_rows(members) or count is None:
         return None
     members = keys_utf8(members, ["p"])
@@ -53,9 +65,176 @@ def failing_share(d) -> "Param | None":
             available = (available.join(weights, on=_PDT, how="left").sort(*_PDT)
                          .select(*_PDT, pl.when(pl.col("b_first").is_null()).then(pl.col("__av")).otherwise(mean).alias("__av")))
         units = units.join(available, on=_PDT, how="left").with_columns(pl.col("value") * pl.col("__av").fill_null(1.0))
-    frame = (units.filter(pl.col("value") > 1.0).select(*_PDT, value=1.0 / pl.col("value"))
-             .sort(_PDT).collect())
+    out = units.select(*_PDT, "value").filter(pl.col("value") > 1.0 + 1e-9).sort(_PDT).collect()
+    return out if out.height > 0 else None
+
+
+def _integer(d) -> "list[str]":
+    """The processes with integer units online, relaxed or not."""
+    integer = getattr(d, "process_online_integer", None)
+    return integer["p"].cast(pl.Utf8).unique().to_list() if _has_rows(integer) else []
+
+
+def exact_units(d) -> "list[str]":
+    """The processes with the exact rule: integer units online that the solve does not relax."""
+    return [] if getattr(d, "relax_integrality", False) else _integer(d)
+
+
+def failing_share(d, *, of_rows: bool = False) -> "Param | None":
+    """``1 / n[p,d,t]`` (module docstring) of the processes with the linear rule, only where n > 1; None when there are none.  *of_rows*:
+    without the relaxed integer processes, whose rows give the share through their relaxed binary."""
+    units = _units_available(d)
+    if units is None:
+        return None
+    frame = units.filter(~pl.col("p").is_in(_integer(d) if of_rows else exact_units(d))).with_columns(value=1.0 / pl.col("value"))
     return Param(tuple(_PDT), frame) if frame.height > 0 else None
+
+
+def full_unit(d, fail_g: pl.DataFrame, lfr_g: pl.DataFrame, providers: pl.DataFrame, side: str, ratio: Param) -> "pl.DataFrame | None":
+    """``(r, ud, g, p_fail, d, t, full, units, most, certain)`` of the failing processes with integer units online, where n > 1 (keys in the dtypes
+    of *fail_g* and the steps); None without rows.
+
+    ``full`` = X, MW: the most x + own of one unit (module docstring), ``units`` = n, ``most`` = X · (1 + the units that the solve can
+    build), MW: the most that the exact rule asks for (its scale), ``certain``: the data alone say that one unit can be
+    full, a lower-limit or fixed profile keeps x at X or more (:func:`_least_output`); never where the solve relaxes integers.
+
+    *fail_g* ``(r, ud, g, p_fail)``, *lfr_g* and *providers* ``(p, r, ud, n, g)`` as in ``_reserve._n_1_failing``.  With *side* (``sink`` for
+    up, ``source`` for down) the node of the group that the arc's failing flow is at::
+
+        X = unitsize · (Σ_{a : side of a = n ∈ g} max(ratio[n], reliability[n]) · full_a  +  Σ_{a : other side of a = n ∈ g} reliability[n] · full_a)
+
+    full_a = the largest flow of one unit at node n of the arc (``max_share_of_capacity``; for an input its draw at full load); the outputs
+    of an indirect unit together 1, filled from the largest weight.  reliability counts only where the process can hold the
+    reserve (``max_share`` above 0).  A weight of max(ratio, reliability) is never too low; it is too high for a unit that could hold
+    reserve but holds none, where reliability > ratio."""
+    units = _units_available(d)
+    integer = set(_integer(d)) & set(fail_g["p_fail"].cast(pl.Utf8).to_list())
+    if units is None or not integer:
+        return None
+    units = units.filter(pl.col("p").is_in(sorted(integer)))
+    if units.height == 0:
+        return None
+    group = ["r", "ud", "g", "p"]
+    failing = keys_utf8(fail_g.rename({"p_fail": "p"}).select(group), group)
+    link = ["p", "r", "ud", "n"]
+
+    def weights(links: pl.DataFrame, value: "Param | None", name: str) -> pl.DataFrame:
+        out = keys_utf8(links.select(*link, "g"), [*link, "g"]).join(failing, on=group, how="semi")
+        if value is None:
+            return out.head(0).with_columns(pl.lit(0.0).alias(name))
+        return out.join(keys_utf8(value.frame.lazy().select(*link, pl.col("value").alias(name)).collect(), link), on=link, how="inner")
+
+    held = weights(providers, d.p_process_reserve_upDown_node_reliability, "__held")
+    share = getattr(d, "p_process_reserve_upDown_node_max_share", None)
+    held = held.head(0) if share is None else held.join(
+        keys_utf8(share.frame.lazy().filter(pl.col("value") > 0.0).select(link).collect(), link), on=link, how="semi")
+    lost = weights(lfr_g, ratio, "__lost")
+    near = (lost.join(held, on=[*link, "g"], how="full", coalesce=True)
+            .with_columns(__weight=pl.max_horizontal(pl.col("__lost").fill_null(0.0), pl.col("__held").fill_null(0.0))))
+    other = "source" if side == "sink" else "sink"
+    arcs = _full_flows(d, units, side)
+    parts = [near.join(arcs.filter(pl.col("at") == side), on=["p", "n"], how="inner"),
+             held.rename({"__held": "__weight"}).join(arcs.filter(pl.col("at") == other), on=["p", "n"], how="inner")]
+    cells = [*group, "d", "t"]
+    filled = (pl.concat([p.select(*cells, "__weight", "__full", "__sum", "__can", *_ARC[1:], "at") for p in parts])
+              .sort(*cells, "__sum", "__weight", *_ARC[1:], "at", descending=[False] * 7 + [True] + [False] * 3)
+              .with_columns(__before=pl.col("__full").cum_sum().over(*cells, "__sum") - pl.col("__full"))
+              .with_columns(__fill=pl.when(pl.col("__sum")).then(
+                  pl.min_horizontal(pl.col("__full"), (1.0 - pl.col("__before")).clip(lower_bound=0.0))).otherwise(pl.col("__full"))))
+    built = keys_utf8(promote_param_to_dt(d.p_process_existing_count, d.dt).select(*_PDT, pl.col("value").alias("__built")), _PDT).collect()
+    out = (filled.group_by(cells, maintain_order=True).agg(full=(pl.col("__weight") * pl.col("__fill")).sum(), __can=pl.col("__can").max())
+           .join(built, on=_PDT, how="left")
+           .join(keys_utf8(d.p_unitsize.frame.lazy().select("p", pl.col("value").alias("__us")).collect(), ["p"]), on="p")
+           .join(units.rename({"value": "units"}), on=_PDT, how="inner")
+           .with_columns(pl.col("full") * pl.col("__us")).filter(pl.col("full") > 0.0)
+           .with_columns(most=pl.col("full") * (1.0 + (pl.col("__can") - pl.col("__built")).fill_null(0.0).clip(lower_bound=0.0))))
+    least = _least_output(d, lost) if side == "sink" and exact_units(d) else None
+    if least is None:
+        out = out.with_columns(certain=pl.lit(False))
+    else:
+        out = (out.join(least, on=cells, how="left")
+               .with_columns(certain=(pl.col("__least") >= pl.col("full") * (1.0 - 1e-9)).fill_null(False)))
+    if out.height == 0:
+        return None
+    keys = ["r", "ud", "g", "p_fail", "d", "t"]
+    native = fail_g.select(keys[:4]).unique(maintain_order=True).join(d.dt.select("d", "t"), how="cross")
+    return (native.with_columns(pl.col(k).cast(pl.Utf8).alias(f"__{k}") for k in keys)
+            .join(out.rename({"p": "p_fail"}).select(*(pl.col(k).alias(f"__{k}") for k in keys), "full", "units", "most", "certain"),
+                  on=[f"__{k}" for k in keys], how="inner", maintain_order="left")
+            .select(*keys, "full", "units", "most", "certain"))
+
+
+def _full_flows(d, units: pl.DataFrame, side: str) -> pl.DataFrame:
+    """``(p, source, sink, at, n, d, t, __full, __sum, __can)`` of every arc of the processes at the cells ``(p, d, t)`` of *units*, once for each end:
+    ``__full`` the largest flow of one unit at the node n of the end *at* (``source`` or ``sink``), per unitsize; ``__sum``: an output of an
+    indirect unit, whose outputs are together at most 1 (``maxOutputSum_online``); ``__can``: the units that can be online in the solve (p_flow_upper).  The reverse flow of a one-variable connection is an
+    arc of its own, with the failing end *side*."""
+    from flextool.engine.model._common import _indirect_sum_arcs
+    from flextool.engine.model._reserve import _back_arcs, _with_full_load_draw
+
+    cells = [*_ARC, "d", "t"]
+    mine = units.select("p").unique()
+    arcs = keys_utf8(d.process_source_sink.select(_ARC), _ARC).join(mine, on="p", how="semi").join(units.select(_PDT), on="p", how="inner")
+    out = arcs.with_columns(value=pl.lit(1.0))
+    full, inputs, free = (getattr(d, k, None) for k in ("p_arc_max_cap_coef", "p_indirect_input_cap", "process_source_sink_uncapped"))
+    for param, keys in ((full, _ARC), (inputs, cells)):
+        if param is not None:
+            frame = keys_utf8(param.frame.lazy().select(*keys, pl.col("value").alias("__v")).collect(), keys)
+            out = out.join(frame, on=keys, how="left").with_columns(value=pl.col("__v").fill_null(pl.col("value"))).drop("__v")
+    upper = keys_utf8(promote_param_to_dt(d.p_flow_upper, d.dt).select(*cells, pl.col("value").alias("__v")), cells).collect()
+    out = (out.join(upper, on=cells, how="left")
+           .with_columns(__can=pl.when(pl.col("value") > 0.0).then(pl.col("__v") / pl.col("value")).otherwise(0.0)))
+    if _has_rows(free):
+        no_limit = keys_utf8(free.select(_ARC), _ARC).unique()
+        out = pl.concat([out.join(no_limit, on=_ARC, how="anti"),
+                         out.join(no_limit, on=_ARC, how="semi").with_columns(value=pl.col("__v"), __can=pl.lit(0.0))])
+    out = out.drop("__v")
+    sums = _indirect_sum_arcs(d)
+    summed = pl.lit(False) if sums is None else pl.struct(_ARC).is_in(keys_utf8(sums.select(_ARC), _ARC).select(pl.struct(_ARC)).to_series().implode())
+    drawn = _with_full_load_draw(d, out.lazy()).collect().select(out.columns)
+    ends = [out.with_columns(at=pl.lit("sink"), n=pl.col("sink"), __sum=summed),
+            drawn.with_columns(at=pl.lit("source"), n=pl.col("source"), __sum=pl.lit(False))]
+    back = _back_arcs(d)
+    if back is not None:
+        other = "source" if side == "sink" else "sink"
+        reverse = out.join(keys_utf8(back.select(_ARC), _ARC), on=_ARC, how="semi")
+        ends.append(reverse.with_columns(at=pl.lit(side), n=pl.col(other), __sum=pl.lit(False)))
+    return pl.concat(ends).rename({"value": "__full"})
+
+
+def _least_output(d, lost: pl.DataFrame) -> "pl.DataFrame | None":
+    """``(r, ud, g, p, d, t, __least)``, MW: the x that a lower-limit or fixed profile asks of the outputs of a unit, over its failing nodes *lost*
+    ``(p, r, ud, n, g, __lost)``: Σ ratio · profile · availability · existing capacity.  Only fine units that the solve cannot retire and
+    that no fee lets below their profile; None without any."""
+    limits = [f.select(*_ARC, "f") for f in (getattr(d, "process_profile_lower", None), getattr(d, "process_profile_fixed", None))
+              if _has_rows(f) and "f" in f.columns]
+    units, profile, count = getattr(d, "process_unit", None), getattr(d, "p_profile_value", None), getattr(d, "p_process_existing_count", None)
+    if not limits or not _has_rows(units) or profile is None or count is None:
+        return None
+    keys = [*_ARC, "f"]
+    arcs = pl.concat([keys_utf8(f, keys) for f in limits]).join(keys_utf8(units.select("p"), ["p"]), on="p", how="semi")
+    for frame, name in (("pd_divest_set", "p"), ("cohort_divest_built", "e"), ("processCoarse", "p"), ("p_process_profile_fee_below", "p")):
+        rows = getattr(d, frame, None)
+        rows = rows.frame.lazy().collect() if isinstance(rows, Param) else rows
+        if _has_rows(rows):
+            arcs = arcs.join(keys_utf8(rows.select(p=name), ["p"]), on="p", how="anti")
+    arcs = arcs.with_columns(n=pl.col("sink")).join(lost, on=["p", "n"], how="inner")
+    if arcs.height == 0:
+        return None
+    member = arcs.select("p").unique()
+    rows = (arcs.join(keys_utf8(profile.frame.lazy().select("f", "d", "t", pl.col("value").alias("__profile")).collect(), ["f", "d", "t"]),
+                      on="f", how="inner")
+            .join(keys_utf8(promote_param_to_dt(count, d.dt).select(*_PDT, pl.col("value").alias("__count")), _PDT).collect(), on=_PDT, how="inner")
+            .join(keys_utf8(d.p_unitsize.frame.lazy().select("p", pl.col("value").alias("__us")).collect(), ["p"]), on="p", how="inner"))
+    available = pl.lit(1.0)
+    if getattr(d, "p_process_availability", None) is not None:
+        rows = rows.join(keys_utf8(_availability_factor(d, member).frame.lazy().select(*_PDT, pl.col("value").alias("__av")), _PDT).collect(),
+                         on=_PDT, how="left")
+        available = pl.col("__av").fill_null(1.0)
+    cell = ["r", "ud", "g", *_PDT]
+    return (rows.with_columns(__mw=pl.col("__lost") * pl.col("__profile") * available * pl.col("__count") * pl.col("__us"))
+            .group_by(*cell, *_ARC[1:]).agg(pl.col("__mw").max())
+            .sort(*cell, *_ARC[1:]).group_by(cell, maintain_order=True).agg(__least=pl.col("__mw").sum()))
 
 
 def share_of(share: "Param | None", failing: pl.DataFrame, dt: pl.DataFrame) -> "Param | None":
@@ -73,8 +252,8 @@ def share_of(share: "Param | None", failing: pl.DataFrame, dt: pl.DataFrame) -> 
 
 
 def online_minimum(d, share: "Param | None", fail_arcs: pl.DataFrame, side: str, ratio: Param) -> "Param | None":
-    """``c[r,ud,g,p_fail,d,t]``, MW per unit online: ``c · v_online_linear`` is the least that one failing unit loses, its own reserve
-    included (module docstring).
+    """``c[r,ud,g,p_fail,d,t]``, MW per unit online: ``c · v_online`` is the least that one failing unit loses, its own reserve included, for
+    the processes of *share* with units online: linear ones, and integer ones that the solve relaxes (module docstring).
 
     *fail_arcs* ``(p_fail, r, ud, g, n, …)`` are the failing v_flow arcs with *side* (``sink`` for up, ``source`` for down) as n.  A = the
     arcs of the unit's output (``_unit_floors.unit_measured_arcs``), F_a = the floor of arc a per unit online (``arc_floor_share``: min_load
@@ -94,11 +273,12 @@ def online_minimum(d, share: "Param | None", fail_arcs: pl.DataFrame, side: str,
     (``piecewise_linear``), and for a process with a life extension option (its units are not in p_flow_upper).  None without rows."""
     from flextool.engine.model._unit_floors import arc_floor_share, unit_measured_arcs
 
-    linear, minload = getattr(d, "process_online_linear", None), getattr(d, "process_minload", None)
-    if share is None or not _has_rows(linear) or not _has_rows(minload) or d.p_min_load is None or fail_arcs.height == 0:
+    minload = getattr(d, "process_minload", None)
+    classes = [f.select("p") for f in (getattr(d, "process_online_linear", None), getattr(d, "process_online_integer", None)) if _has_rows(f)]
+    if share is None or not classes or not _has_rows(minload) or d.p_min_load is None or fail_arcs.height == 0:
         return None
     shares = keys_utf8(share.frame.lazy().collect(), _PDT)
-    online = (keys_utf8(linear.select("p"), ["p"]).unique()
+    online = (pl.concat([keys_utf8(f, ["p"]) for f in classes]).unique()
               .join(keys_utf8(minload.select("p"), ["p"]), on="p", how="semi")
               .join(shares, on="p", how="semi")
               .join(keys_utf8(fail_arcs.select(p="p_fail"), ["p"]), on="p", how="semi"))

@@ -182,6 +182,8 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "v_reserve_total": VarFamily(QuantityType.POWER),
     # flextool/engine/model/_reserve.py add_variables (what one failing unit takes away, MW)
     "v_reserve_failure": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_reserve.py add_variables (binary: one unit at full output fails; its coefficient is that unit, MW)
+    "v_full_unit_fails": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
 
     # ── Commodity ladder.  v_trade is DIMENSIONLESS; row coef
     # ``unitsize`` turns it into ENERGY for the ladder caps and the
@@ -699,11 +701,13 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/_reserve.py add_constraints (reserveBalance_up_n_1_eq / _down_n_1_eq)
     "reserveBalance_up_n_1_eq": CstrFamily(QuantityType.POWER),
     "reserveBalance_down_n_1_eq": CstrFamily(QuantityType.POWER),
-    # flextool/engine/model/_reserve.py add_constraints (reserve_failure_{share,online}_{up,down})
+    # flextool/engine/model/_reserve.py add_constraints (reserve_failure_{share,online,full}_{up,down})
     "reserve_failure_share_up": CstrFamily(QuantityType.POWER),
     "reserve_failure_share_down": CstrFamily(QuantityType.POWER),
     "reserve_failure_online_up": CstrFamily(QuantityType.POWER),
     "reserve_failure_online_down": CstrFamily(QuantityType.POWER),
+    "reserve_failure_full_up": CstrFamily(QuantityType.POWER),
+    "reserve_failure_full_down": CstrFamily(QuantityType.POWER),
     # flextool/engine/model/_reserve.py add_constraints.  RHS 0, but typed POWER so its
     # v_reserve · unitsize entries bucket as POWER like in the n-1 rows.
     "reserve_total_upper": CstrFamily(QuantityType.POWER),

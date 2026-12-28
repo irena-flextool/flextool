@@ -135,7 +135,7 @@ def _declare_variables(b: _Build) -> None:
     # Life extension (v_extend, v_extended): declared by _extend.
     _extend.add_variables(b)
 
-    # Reserve variables (v_reserve, vq_reserve, v_reserve_total, v_reserve_failure): declared by _reserve.
+    # Reserve variables (v_reserve, vq_reserve, v_reserve_total, v_reserve_failure, v_full_unit_fails): declared by _reserve.
     _reserve.add_variables(b)
 
     # ─── VAR. ─── v_flow_back ────────────────────────────────────────────────

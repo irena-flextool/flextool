@@ -1,4 +1,5 @@
-"""The large-failure reserve covers one unit of a plant with ``virtual_unitsize`` (``engine/model/_failure.py``).
+"""The large-failure reserve covers one unit of a plant with ``virtual_unitsize`` (``engine/model/_failure.py``, the linear rule; integer
+units in ``test_reserve_one_integer_unit_fails.py``).
 
 Hand values, per hour.  A town with a constant load is served by ``plant``, 3 units of 100 MW at 10 CUR/MWh with
 ``large_failure_ratio`` 1, and by ``g2``, 100 MW at 50 CUR/MWh, which can hold the share ``g2_share`` of its 100 MW as upward reserve.
@@ -26,7 +27,6 @@ Reserve costs nothing, a shortfall 5000 CUR/MW.  ``plant`` holds none unless a c
   a second input outside the group the unit can take its fuel there: no least input.
 * **a coarse step**: 3 units of 5 MW run as one flow per day, all available in the first twelve hours and one in the others: 2 on average, so
   half of the day's flow can fail in every hour.
-* **integer start-ups**: the whole plant fails, 240.
 * **a consumer**, downward reserve: 3 units of 100 MW, efficiency 0.5, 0.4 at the minimum output 0.4.  A unit draws 200 MW at full output and
   0.4 · 100 / 0.4 = 100 at its minimum.  Three can be online, so u of them lose at least min(100, 200/3) · u.
 * **two outputs**, each at least half of the minimum output 0.4: 20 MW each per unit online, 40 together, but 3 units online may not count
@@ -40,7 +40,7 @@ import pytest
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.db_utils import named_apart
-from tests.engine._lp_rows import assert_same_lp, lp_by_name, row_terms
+from tests.engine._lp_rows import assert_same_lp, row_terms
 from tests.engine._unit_db import RunCache, b64, build, unitsize, utf8
 
 pytestmark = pytest.mark.solver
@@ -334,13 +334,6 @@ def test_the_least_input_of_a_unit_with_several_flows(tmp_path_factory) -> None:
     assert {name: v for name, v in terms.items() if name.startswith("v_online_linear[plant_one")} == {
         "v_online_linear[plant_one,p2020,t0001]": pytest.approx(-50.0 / 3.0)}
     assert _report(step, "two", "requirement_n_1")
-
-
-def test_integer_units_fail_as_a_whole_plant(tmp_path_factory) -> None:
-    solved, _folder = _run(tmp_path_factory, "ouf_integer", {"i": _town(240.0, plant={"startup_method": "integer"})}, 1)
-    (step,) = solved.values()
-    assert _report(step, "i", "requirement_n_1") == _near(240.0)
-    assert not [c for c in lp_by_name(step)[1] if c.startswith("v_reserve_failure")]
 
 
 # ─── capacity built in the same solve ──────────────────────────────────────
