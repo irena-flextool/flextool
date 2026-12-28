@@ -613,7 +613,7 @@ saves precomputed *plot plans* (a JSON + parquet pair per plot and file member) 
 | `orchestrator.py` | `compute_all_plot_plans` (every plan, computed once: saved for the viewer, returned for the images), `write_plot_files` (the image files, drawn from those plans). |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
 | `plan/` | `config_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
-| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`long_table` of a `ResultTable`: `read_wide_table` from its parquet file, `plot_tables` for those of a run), the plot's rules applied to it, the one order of the labels. |
+| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as the plots read it: labels of the rows and columns, and a matrix (`PlotTable`, made by `plot_table` of a `ResultTable`: `read_wide_table` from its parquet file, `plot_tables` for those of a run); the plot's rules applied to it; the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
 | `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
@@ -628,7 +628,7 @@ Rules that hold across these modules:
   plan (`build_figure_from_plan`), so they show the same. The viewer computes a plan itself (`compute_live_plan`, the
   same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.
 - **Polars inside.** The package does not import pandas (guard test). A table comes in as a `ResultTable`,
-  from its parquet file or from the run; an empty cell is null all the way, never 0.
+  from its parquet file or from the run; an empty cell is null (NaN in a matrix) all the way, never 0.
 - **Order.** `ordering.py` alone orders labels: those listed in `plot_settings.yaml` (or `subplot_order`) first; then
   periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
   alphabetically without regard to case, numbers as numbers. Planners and renderers never sort.

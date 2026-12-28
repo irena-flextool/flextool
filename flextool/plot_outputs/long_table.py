@@ -1,6 +1,6 @@
 """A result table as the plots read it: the labels of its rows and columns, and a matrix of its values.
 
-``plot_outputs`` reads a result as a :class:`LongTable`.  Labels are text (``str()`` of the value) and stay in the order
+``plot_outputs`` reads a result as a :class:`PlotTable`.  Labels are text (``str()`` of the value) and stay in the order
 of the table.  Every cell is kept, an empty one as NaN (never 0), so a label without any value is still known.
 
 A table is read from its parquet file by :func:`read_wide_table`; the tables of a run come through :func:`plot_tables`.
@@ -42,9 +42,9 @@ class TableLabels:
 
 
 @dataclass(frozen=True)
-class LongTable:
+class PlotTable:
     """A result table for the plots: ``values[j, i]`` is the number at column *j* and row *i* (NaN = empty); *rows* and
-    *columns* have the labels, one text column per level.  :func:`long_table` makes it, with each row label once.
+    *columns* have the labels, one text column per level.  :func:`plot_table` makes it, with each row label once.
     *left_out*: the compared scenarios that are not in it, as ``(why, scenarios)``, for the plots to say so."""
 
     rows: pl.DataFrame
@@ -70,7 +70,7 @@ class LongTable:
         return TableLabels(self.row_levels, self.column_levels, self.rows, self.columns.unique(maintain_order=True))
 
 
-def long_table(table: ResultTable) -> LongTable:
+def plot_table(table: ResultTable) -> PlotTable:
     """*table* for the plots, with one row per row label.  A level without a name gets one from its place; the column of a
     total has the empty label.  Of a row label that occurs again (overlapping solve windows) the last row stays, as in the
     combined comparison tables, but an empty cell never replaces a value; the log says so, once for the table.  Two levels of
@@ -80,11 +80,11 @@ def long_table(table: ResultTable) -> LongTable:
     if len(set(names)) != len(names):
         raise ValueError(f"a result table with two levels of the same name cannot be plotted: {names}")
     # The columns of polars one after the other in memory are the rows of this matrix.
-    return LongTable(table.rows, table.columns, table.values.to_numpy(order="fortran").T)
+    return PlotTable(table.rows, table.columns, table.values.to_numpy(order="fortran").T)
 
 
 def _for_plots(table: ResultTable) -> ResultTable:
-    """*table* with a name for every level and each row label once (:func:`long_table`)."""
+    """*table* with a name for every level and each row label once (:func:`plot_table`)."""
     def named(labels: pl.DataFrame, prefix: str) -> pl.DataFrame:
         return labels.rename({"": f"{prefix}_{labels.columns.index('')}"}) if "" in labels.columns else labels
 
@@ -102,15 +102,15 @@ def _for_plots(table: ResultTable) -> ResultTable:
     return ResultTable(kept.select(rows.columns), table.columns, kept.select(table.values.columns), table.name)
 
 
-def plot_tables(results: Mapping[str, ResultTable]) -> dict[str, Callable[[], LongTable | None]]:
+def plot_tables(results: Mapping[str, ResultTable]) -> dict[str, Callable[[], PlotTable | None]]:
     """The result tables of a run as :func:`~flextool.plot_outputs.orchestrator.compute_all_plot_plans` takes them: per result
-    key a function that makes their :class:`LongTable` (``None`` for a table without a cell).  Sets and text tables have nothing to
+    key a function that makes their :class:`PlotTable` (``None`` for a table without a cell).  Sets and text tables have nothing to
     plot."""
-    return {key: partial(_long_or_none, table) for key, table in results.items() if not table.is_set and not table.is_text}
+    return {key: partial(_plot_table_or_none, table) for key, table in results.items() if not table.is_set and not table.is_text}
 
 
-def _long_or_none(table: ResultTable) -> LongTable | None:
-    return None if table.is_empty else long_table(table)
+def _plot_table_or_none(table: ResultTable) -> PlotTable | None:
+    return None if table.is_empty else plot_table(table)
 
 
 def read_wide_table(path: Path) -> ResultTable:

@@ -17,7 +17,7 @@ from flextool.plot_outputs.config import PlotConfig, drawn_axis_label_for
 from flextool.plot_outputs.dimension_rules import (
     RuledTable, apply_dimension_rules, file_period, is_time_chart, level_letters, with_timeline_gaps,
 )
-from flextool.plot_outputs.long_table import LongTable, distinct
+from flextool.plot_outputs.long_table import PlotTable, distinct
 from flextool.plot_outputs.plan._bar_plan import _bar_plan, bar_colors
 from flextool.plot_outputs.plan._model import PlotPlan
 from flextool.plot_outputs.plan._time_plan import (
@@ -35,7 +35,7 @@ def plot_title(name: str, summed: Collection[str], averaged: Collection[str]) ->
 
 
 def member_plans(
-    table: LongTable, cfg: PlotConfig, plot_name: str, *, breaks: Collection[tuple[str, str]] = (),
+    table: PlotTable, cfg: PlotConfig, plot_name: str, *, breaks: Collection[tuple[str, str]] = (),
     weights: pl.DataFrame | None = None, color_path: Path | None = None, result_key: str | None = None,
     unit_ctx=None, config_name: str | None = None,
 ) -> list[tuple[str | None, PlotPlan]] | None:

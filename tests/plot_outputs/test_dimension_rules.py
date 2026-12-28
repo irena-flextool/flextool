@@ -16,7 +16,7 @@ from flextool.plot_outputs.dimension_rules import apply_dimension_rules, with_ti
 from flextool.plot_outputs.format_helpers import break_pairs
 from flextool.plot_outputs.plan import build_figure_from_plan
 from tests._support.plot_figures import live_plan, year_weights
-from tests._support.result_frames import long_table
+from tests._support.result_frames import plot_table
 
 ROWS = [("p1", "t1"), ("p1", "t2"), ("p1", "t3"), ("p2", "t1"), ("p2", "t2"), ("p2", "t3")]
 BREAKS = pd.MultiIndex.from_tuples([("p2", "t1")], names=["period", "time"])
@@ -30,7 +30,7 @@ def _table() -> pd.DataFrame:
 
 def _ruled(rules: str, df: pd.DataFrame | None = None, weights=None, dims: str = "dt_e", **cfg):
     config = PlotConfig(map_dimensions_for_plots=[dims, rules], **cfg)
-    return apply_dimension_rules(long_table(_table() if df is None else df), config, year_weights(weights),
+    return apply_dimension_rules(plot_table(_table() if df is None else df), config, year_weights(weights),
                                  break_pairs(BREAKS))
 
 
@@ -234,7 +234,7 @@ def test_a_repeated_row_keeps_the_last_value(caplog) -> None:
     7 at t2.  The sum over the units counts a step once (t2: 20 + 7).  One log line, naming the table."""
     index = pd.MultiIndex.from_tuples([("p", t) for t in ("t1", "t2", "t3", "t2", "t3", "t4")], names=["period", "time"])
     df = pd.DataFrame({"a": [1.0, 2, 3, 20, EMPTY, 4], "b": [EMPTY, EMPTY, EMPTY, 7, EMPTY, EMPTY]}, index=index)
-    table = long_table(df.rename_axis(columns="unit"), "flow_dt_e")
+    table = plot_table(df.rename_axis(columns="unit"), "flow_dt_e")
     lines = apply_dimension_rules(table, PlotConfig(map_dimensions_for_plots=["dt_e", "tt_l"]))
     assert lines.rows["time"].to_list() == ["t1", "t2", "t3", "t4"]
     _same(_series(lines), {"a": [1, 20, 3, 4], "b": [EMPTY, 7, EMPTY, EMPTY]})

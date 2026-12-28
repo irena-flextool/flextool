@@ -5,7 +5,7 @@ years each period represents, ``z`` averaged with them; ``t`` / ``i`` the time a
 ``b`` the labels of the bars, ``e`` the outer part of those labels; ``u`` subplots, ``l`` lines, ``s`` stack parts, ``g``
 bars side by side, ``f`` files.  A collapse gives one cell per label tuple of the levels that stay; where a level stood in
 the result table (rows or columns) does not matter, only its letter.  Every step but the last works on a whole table: each
-row label with each column label (:class:`~flextool.plot_outputs.long_table.LongTable`).  The outcome is a
+row label with each column label (:class:`~flextool.plot_outputs.long_table.PlotTable`).  The outcome is a
 :class:`RuledTable`: a matrix with the time axis or the bar labels as rows and one series per column.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ import polars as pl
 from flextool.plot_outputs import ordering
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.format_helpers import break_positions, gap_rows_before
-from flextool.plot_outputs.long_table import LongTable, distinct
+from flextool.plot_outputs.long_table import PlotTable, distinct
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +114,7 @@ def level_letters(cfg: PlotConfig, row_levels: Collection[str], column_levels: C
 
 
 def apply_dimension_rules(
-    table: LongTable, cfg: PlotConfig, weights: pl.DataFrame | None = None,
+    table: PlotTable, cfg: PlotConfig, weights: pl.DataFrame | None = None,
     breaks: Collection[tuple[str, str]] = (), template: Mapping | None = None, plot: str = "",
 ) -> RuledTable | None:
     """*table* after the rules of the plot *cfg*, or ``None`` when the configuration does not fit it (with a
@@ -185,7 +185,7 @@ def apply_dimension_rules(
     return ruled.taking(np.flatnonzero(shown.any(axis=0)).tolist())
 
 
-def _hidden_levels(table: LongTable, rule: dict[str, str], bars: bool) -> list[str]:
+def _hidden_levels(table: PlotTable, rule: dict[str, str], bars: bool) -> list[str]:
     """The levels of *table* with several labels that the chart with the rules *rule* does not tell apart.  *bars*: lines, and
     stack parts beside bars side by side ('x' says that the values of a level are added up); a time chart: the two bar
     roles, and lines beside stack parts."""
@@ -218,7 +218,7 @@ def _places(labels: pl.DataFrame, levels: Collection[str]) -> tuple[pl.DataFrame
     return found, places.to_numpy().astype(np.int64)
 
 
-def _collapsed(cells: LongTable, over: Collection[str], value: pl.Expr) -> LongTable:
+def _collapsed(cells: PlotTable, over: Collection[str], value: pl.Expr) -> PlotTable:
     """*cells* with one cell per label tuple of the levels that are not in *over*: *value* (of :data:`_CELLS`) over them."""
     rows, at_row = _places(cells.rows, [level for level in cells.row_levels if level not in over])
     columns, at_column = _places(cells.columns, [level for level in cells.column_levels if level not in over])
@@ -235,7 +235,7 @@ def _sum_or_empty() -> pl.Expr:
     return pl.when(pl.col("value").is_not_null().any()).then(_CELLS.sum())
 
 
-def period_weights(table: LongTable | None) -> pl.DataFrame | None:
+def period_weights(table: PlotTable | None) -> pl.DataFrame | None:
     """The years each period represents (the result ``years_represented__d``) as the 'y' and 'z' rules take them:
     ``period``, ``scenario`` (without a scenario level an empty label) and ``weight``; ``None`` without a table."""
     if table is None or table.is_empty:
@@ -253,7 +253,7 @@ def uses_year_weights(cfg: PlotConfig) -> bool:
     return bool(dims) and len(dims) >= 2 and any(c in "yz" for c in dims[1] or "")
 
 
-def _summed(table: LongTable, rule: dict[str, str], weights: pl.DataFrame | None) -> tuple[LongTable, list[str]]:
+def _summed(table: PlotTable, rule: dict[str, str], weights: pl.DataFrame | None) -> tuple[PlotTable, list[str]]:
     """The table after the 'm', 'y' and 'z' rules, and the summed levels a title names: every one but an 'm' row level with
     one member, whose sum changes nothing (a 'y' / 'z' level is weighted, so it is named)."""
     labels = table.labels
@@ -268,7 +268,7 @@ def _summed(table: LongTable, rule: dict[str, str], weights: pl.DataFrame | None
     return _collapsed(table, over, _sum_or_empty()), named
 
 
-def _years(table: LongTable, weights: pl.DataFrame | None, *, mean: bool) -> np.ndarray:
+def _years(table: PlotTable, weights: pl.DataFrame | None, *, mean: bool) -> np.ndarray:
     """What the cells of the table are multiplied with, per column (or one line for all) and row: the years the period of the
     row represents (one year each without *weights*; NaN for a period that they do not have).  For a *mean* they are divided
     by the years of all periods of the table, each scenario by its own (a sum of zero years divides by one)."""
@@ -290,8 +290,8 @@ def _years(table: LongTable, weights: pl.DataFrame | None, *, mean: bool) -> np.
     return of_cell.reshape(-1, len(table.rows))
 
 
-def _chunk_averaged(cells: LongTable, level: str, groups: list[str], size: int, breaks: Collection[tuple[str, str]],
-                    ) -> LongTable:
+def _chunk_averaged(cells: PlotTable, level: str, groups: list[str], size: int, breaks: Collection[tuple[str, str]],
+                    ) -> PlotTable:
     """*cells* with the steps of *level* averaged over chunks of *size* rows, each chunk named by its first step.
 
     The chunks restart for every label tuple of the row levels *groups* and at every time break, so the last chunk of a
@@ -341,14 +341,14 @@ def _table_order(rows: pl.DataFrame, levels: list[str]) -> list[tuple[str, ...]]
     return merged
 
 
-def _table_labels(table: LongTable, level: str, kind: str) -> list[str]:
+def _table_labels(table: PlotTable, level: str, kind: str) -> list[str]:
     """The distinct labels of *level* in table order."""
     if kind == ordering.TIME and level in table.row_levels:
         return [label for label, in _table_order(table.labels.rows, [level])]
     return table.labels.values_of(level)
 
 
-def _pivoted(cells: LongTable, on_axis: list[str], on_series: list[str], row_levels: list[str], table_rows: pl.DataFrame,
+def _pivoted(cells: PlotTable, on_axis: list[str], on_series: list[str], row_levels: list[str], table_rows: pl.DataFrame,
              ) -> tuple[pl.DataFrame, list[tuple[str, ...]], np.ndarray, np.ndarray]:
     """``(rows, series, values, is a cell)`` of *cells*: the rows in the order the levels *row_levels* have in the table's
     rows *table_rows*, the series as they come.  Without a level on one side there is one row, or one series, without a

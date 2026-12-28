@@ -15,7 +15,7 @@ from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
 from flextool.plot_outputs.plan import build_figure_from_plan
 from tests._support.plot_figures import live_plan
-from tests._support.result_frames import long_table, table
+from tests._support.result_frames import plot_table, table
 
 #: Rows 0-5 of one period; row 2 is empty in every column; a timeline break at t5.
 _TIMES = [f"t{i}" for i in range(6)]
@@ -74,7 +74,7 @@ def test_stack_plot_draws_nothing_at_empty_and_gap_rows() -> None:
 def test_dimension_rule_sum_keeps_an_all_empty_cell_empty() -> None:
     """An 'm' (sum) column level of a time chart: all-empty stays empty, else the sum of the filled cells."""
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "ttlm"])
-    out = apply_dimension_rules(long_table(_frame()), cfg)
+    out = apply_dimension_rules(plot_table(_frame()), cfg)
     assert out.series == (("n1",), ("n2",)) and out.rows["time"].to_list() == _TIMES
     assert np.isnan(out.values[2]).all()
     assert out.values[4, 1] == 19.0

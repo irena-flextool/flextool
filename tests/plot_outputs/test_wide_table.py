@@ -10,7 +10,7 @@ import pytest
 from tests._support.result_frames import write_lean_parquet
 from flextool.plot_outputs import long_table as plots
 from flextool.plot_outputs.long_table import read_wide_table
-from tests._support.result_frames import long_table
+from tests._support.result_frames import plot_table
 
 
 def _read(tmp_path: Path, df: pd.DataFrame, **options):
@@ -29,7 +29,7 @@ def test_the_file_gives_the_table_of_the_run(tmp_path: Path) -> None:
     assert table.rows.rows() == [("p2", "10"), ("p10", "2")]
     assert table.columns.rows() == [("a", "1e-05"), ("b", "2.0")]
     assert table.values.rows() == [(1.0, 3.0), (None, 4.0)]
-    of_file, of_run = plots.long_table(table), long_table(df)
+    of_file, of_run = plots.plot_table(table), plot_table(df)
     assert of_file.rows.equals(of_run.rows) and of_file.columns.equals(of_run.columns)
     np.testing.assert_array_equal(of_file.values, [[1, np.nan], [3, 4]])        # a line per column
     np.testing.assert_array_equal(of_run.values, of_file.values)
@@ -39,7 +39,7 @@ def test_a_table_without_columns_or_rows_is_empty(tmp_path: Path) -> None:
     index = pd.Index(["p1", "p2"], name="period")
     for df in (pd.DataFrame(index=index, columns=pd.MultiIndex.from_tuples([], names=["unit", "node"])),
                pd.DataFrame({("a", "n"): [1.0, 2.0]}, index=index).rename_axis(columns=["unit", "node"]).iloc[:0]):
-        assert plots.long_table(_read(tmp_path, df)).is_empty
+        assert plots.plot_table(_read(tmp_path, df)).is_empty
 
 
 def test_a_set_has_nothing_to_plot(tmp_path: Path) -> None:
