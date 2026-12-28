@@ -151,6 +151,15 @@ python tools/plot_snapshot.py compare _audit_reports/plots_base _audit_reports/p
 python tools/plot_snapshot.py order _audit_reports/plots_new   # where the plots break the ordering rule of labels
 ```
 
+A change to the result code (`flextool/process_outputs/` after the solves, `lean_parquet.py`, the comparison) that should not change the results is checked with `tools/result_snapshot.py`: it solves a fixed set of fixtures once and keeps what `write_outputs` gets from them, so old and new code write every format from the same solves. `compare` checks names, types, empty cells and the stored order exactly, allows only the last digits of numbers to differ, and lists a cell that is 0 on one side only.
+
+```bash
+python tools/result_snapshot.py keep _audit_reports/kept                                   # solve once
+python tools/result_snapshot.py write _audit_reports/kept _audit_reports/results_base      # before the change
+python tools/result_snapshot.py write _audit_reports/kept _audit_reports/results_new       # after
+python tools/result_snapshot.py compare _audit_reports/results_base _audit_reports/results_new
+```
+
 ### Shape-equivalence tests for parameters
 
 A parameter that accepts more than one shape (constant, period map, time map, period×time, stochastic) must have a test that a constant and the equivalent map produce the same model — in a single solve, a rolling solve and a stochastic solve. Most shape bugs found so far (a constant silently dropped, a map on one entity wiping another entity's value, period values lost in rolls or branch periods) would have been caught by this one test type.
