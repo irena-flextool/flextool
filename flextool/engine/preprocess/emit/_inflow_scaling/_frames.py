@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import weakref
 from pathlib import Path
 
 import polars as pl
@@ -25,7 +26,7 @@ from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_
 from flextool.engine.preprocess.emit._vectorize import (
     _ordered_value_frame,
 )
-from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
+from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _SCALING_METHODS, _compute_inflow_scaling_diagnostics
 
 
 def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], provider) -> dict[str, float]:
@@ -687,10 +688,7 @@ def _compute_inflow_scaling_frames(
     return out
 
 
-def emit_node_inflow_scaling_params(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider, source: "object | None" = None,
-) -> None:
+def emit_node_inflow_scaling_params(input_dir: Path, solve_data_dir: Path, *, provider, solve_name: str = "") -> None:
     """Emit ``node_inflow_scaling_params`` to the Provider.
 
     Emits the 5 consumed frames under ``solve_data/<basename>`` keys via
@@ -703,17 +701,23 @@ def emit_node_inflow_scaling_params(
     annualisation that differs from an even-sample one by ``|f - 1| > 1%``.
     The diagnostic is NOT part of the scaling-frame dict.
 
-    With ``source`` (the run's reader), the frames of the last call are kept on the reader's run memo with the
-    Provider frames that call read, and given again while every one of those frames is unchanged
-    (:func:`_inflow_scaling_outputs`): the rolls of a solve read the same solve-level data, so the scaling is
-    computed once per solve.
+    The rolls of the complete solve *solve_name* share their Provider and read the same solve-level data, so the
+    scaling is computed once for them (:func:`_inflow_scaling_outputs`).
     """
-    for key, df in _inflow_scaling_outputs(input_dir, solve_data_dir, provider, source).items():
+    for key, df in _inflow_scaling_outputs(input_dir, solve_data_dir, provider, solve_name).items():
         _emit(provider, key, df)
 
 
-class _ReadRecorder:
-    """A read-only view of a Provider that records what it was asked (``has`` / ``get``) and answered."""
+_WEIGHTS = "solve_data/timestep_weight"
+_METHODS = "solve_data/node__inflow_method"
+
+
+class _ScalingInputs:
+    """A read-only view of a Provider for the inflow scaling, which records what it was asked (``has`` / ``get``)
+    and answered.
+
+    ``timestep_weight`` holds the steps of the roll, but a step without a row weighs 1.  The view gives only the
+    rows that change a sum (:func:`_weights_that_count`), so that rolls whose steps all weigh 1 read the same."""
 
     def __init__(self, provider) -> None:
         self._provider = provider
@@ -726,14 +730,27 @@ class _ReadRecorder:
 
     def get(self, name: str) -> "pl.DataFrame | None":
         answer = self._provider.get(name)
+        if name == _WEIGHTS and answer is not None:
+            answer = _weights_that_count(answer, self._provider.get(_METHODS))
         self.reads.setdefault(("get", name), answer)
         return answer
 
 
+def _weights_that_count(weights: pl.DataFrame, methods: "pl.DataFrame | None") -> pl.DataFrame:
+    """The ``(period, time, weight)`` rows that change the inflow scaling: none when no node has a scaling method,
+    else the rows (the last one of a step, as the readers take it) with a weight other than exactly 1."""
+    if methods is None or not methods.get_column(methods.columns[1]).cast(pl.Utf8).is_in(_SCALING_METHODS).any():
+        return weights.clear()
+    period, time, weight = weights.columns[:3]
+    return (weights.unique(subset=[period, time], keep="last", maintain_order=True)
+            .filter(pl.col(weight).cast(pl.Float64, strict=False).ne_missing(1.0)))
+
+
 def _same_reads(provider, reads: dict[tuple[str, str], object]) -> bool:
-    """True when ``provider`` answers every recorded read as recorded (frames equal in schema and values)."""
+    """True when *provider* gives the scaling the recorded *reads* (frames equal in schema and values)."""
+    inputs = _ScalingInputs(provider)
     for (op, name), was in reads.items():
-        now = provider.has(name) if op == "has" else provider.get(name)
+        now = inputs.has(name) if op == "has" else inputs.get(name)
         if now is was:
             continue
         if not (isinstance(now, pl.DataFrame) and isinstance(was, pl.DataFrame)
@@ -742,22 +759,27 @@ def _same_reads(provider, reads: dict[tuple[str, str], object]) -> bool:
     return True
 
 
+# ``{Provider: {complete solve: (reads, outputs)}}`` of the last computation for each living Provider.  The rolls of a
+# solve share one Provider (``_solve_state.compute_level_key``), and so do the stages of a market design, whose rolls
+# alternate.  The entries go with the Provider, so no solve's frames outlive it here.
+_LAST_CALLS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
 def _inflow_scaling_outputs(input_dir: Path, solve_data_dir: Path, provider,
-                            source: "object | None") -> dict[str, pl.DataFrame]:
+                            solve_name: str = "") -> dict[str, pl.DataFrame]:
     """``{provider key: frame}`` of :func:`emit_node_inflow_scaling_params`.
 
     The computation reads the Provider only (no reader value, no solve state), so its result is a function of the
-    frames it reads: with ``source`` the last call's reads and result are kept on the run memo, and a call whose
-    Provider answers every one of those reads alike (:func:`_same_reads`) gets that result.  The warnings of
-    the computation are once per run, so a call that reuses the result has none to give."""
-    from flextool.engine.input._param_shapes import _run_memo
-    last = _run_memo(source, ("inflow_scaling_last_call",), dict) if source is not None else {}
-    hit = last.get("entry")
+    frames it reads: the last reads and result of each solve are kept (:data:`_LAST_CALLS`), and a call that would
+    read the same (:func:`_same_reads`) gets that result.  The warnings of the computation are once per run, so a
+    call that reuses the result has none to give."""
+    of_solve = _LAST_CALLS.setdefault(provider, {})
+    hit = of_solve.get(solve_name)
     if hit is not None and _same_reads(provider, hit[0]):
         return hit[1]
-    recorder = _ReadRecorder(provider)
-    out = _compute_inflow_scaling_outputs(input_dir, solve_data_dir, recorder)
-    last["entry"] = (recorder.reads, out)
+    inputs = _ScalingInputs(provider)
+    out = _compute_inflow_scaling_outputs(input_dir, solve_data_dir, inputs)
+    of_solve[solve_name] = (inputs.reads, out)
     return out
 
 

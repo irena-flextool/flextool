@@ -6,6 +6,9 @@
 - **The input data of a solve is prepared faster**, by 0.7 s for one of 286,000 × 243,000: the efficiency curves of the units and
   connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
   are read faster too.  This does not change the results.
+- **The rolls of a rolling solve are prepared faster** when the model has `timeset_weights` that are the same for every time
+  step, contained solves or market stages: the inflow scaling (`inflow_method`) is calculated again only when its inputs
+  change, not in every roll.  This does not change the results.
 
 ### Fixes
 - **An empty map is no value for its own entity, and changes nothing for the others.**  When one entity had an empty map

@@ -104,7 +104,7 @@ def run(
     _ck("entity_period_calc_params")
     # ── L1 batch 17: node-inflow scaling family ───────────────────────
     _inflow_scaling.emit_node_inflow_scaling_params(input_dir, solve_data_dir, provider=provider,
-                                                    source=state.input_source)
+                                                    solve_name=solve_name)
     _ck("node_inflow_scaling_params")
     # ── the existing capacity from the cohorts (the retirement options of the investment sets below read it) ──
     from flextool.engine.preprocess.emit import _chain_params as _chain
