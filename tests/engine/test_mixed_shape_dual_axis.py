@@ -697,6 +697,31 @@ def test_a_key_that_is_a_period_of_the_run_and_a_step_of_another_roll_stops(tmp_
 
 
 @pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("name", [None, "time"], ids=["unnamed", "named"])
+@pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside-a-period-map"])
+@pytest.mark.parametrize("key", [("flowGroup", "max_instant_flow"), ("commodity", "price"), ("unit", "efficiency")])
+def test_a_time_map_on_base_steps_inside_coarse_steps(tmp_path, order, name, beside, key):
+    """Steps of 2 h: t1 holds t1 and t2, t3 holds t3 and t4.  b has the values 3 at t2 and 4 at t4 only.  They are the only
+    values in their coarse steps, so each is the step's mean: 3 and 4, with or without the name.  Before: an unnamed map
+    without a key among the coarse steps was not used."""
+    from flextool.engine.input import _solve_step_aggregation as steps
+    base = ["t1", "t2", "t3", "t4"]
+    rows = [("b", _m(["t2", "t4"], [3.0, 4.0], name))] + ([("a", _m(PERIODS, [7.0, 8.0], "period"))] if beside else [])
+    url = _build_db_of(tmp_path / "db.sqlite", [key], rows, order=order)
+    _add_timeline(url, timesteps=base)
+    token = steps.activate_solve_step_aggregation(pl.DataFrame({
+        "time": base, "new_step": ["t1", "t1", "t3", "t3"], "value": [2.0] * 4, "duration": [1.0] * 4, "pos": [0, 1, 2, 3]}))
+    try:
+        dt = _dt(None, periods=PERIODS[:1], timesteps=["t1", "t3"])
+        reader, _ = _reader(url, "no_enums")
+        param = broadcast_to_period_time(resolve_param_shape(reader, *key, period_filter=dt), "g", dt)
+        got = _cells(param.lazy.collect(), periods=PERIODS[:1], timesteps=["t1", "t3"], entity="g")
+    finally:
+        steps.deactivate_solve_step_aggregation(token)
+    assert got == {"b": [3.0, 4.0], **({"a": [7.0, 7.0]} if beside else {})}
+
+
+@pytest.mark.parametrize("order", ORDERS)
 @pytest.mark.parametrize("name", [None, "period", "time"])
 def test_an_empty_map_is_no_value_and_changes_no_other_entity(tmp_path, order, name):
     """Before: an unnamed empty map left the constants of all other entities out, a named one stopped with a polars

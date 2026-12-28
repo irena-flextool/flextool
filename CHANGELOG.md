@@ -17,6 +17,9 @@
   one with an empty `price` map were all without a price, without a message.  An empty map named `period` or `time` stopped
   the run with an internal error ("datatypes of join keys don't match").  This concerns the parameters that take a map over
   periods or over time, in all 4.x releases up to 4.8.2.
+- **A time map without an index name is used in a solve with `new_stepduration` also when it has only time steps inside the
+  coarse steps**, for example values at t2 and t4 with steps of 2 h that begin at t1 and t3.  Since 4.4.0 such a map gave the
+  default or no value, for example no price, without a message, while the same map named `time` was used.
 - **A map without an index name no longer changes the values of other entities.**  This concerns parameters that take a map
   over periods or over time, such as `efficiency`, `availability`, `price`, `other_operational_cost`, `co2_price`, penalties,
   limits and fees.
