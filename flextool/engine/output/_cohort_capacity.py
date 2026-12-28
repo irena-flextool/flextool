@@ -2,7 +2,7 @@
 
 At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_for_solve`), while the solution is
 live, :func:`write_cohort_capacity` evaluates :func:`cohort_capacity` over the solve's periods in use (look-ahead
-and forecast-branch periods included) and writes ``output_raw/cohort_capacity__<solve>.parquet``: one row per
+and forecast-branch periods included) and writes the report ``cohort_capacity``: one row per
 cohort (plant) and period with its capacity, the capacity retired so far and the part retired at the start of the
 period, the fan label of the period (the period itself outside a stochastic fan) and the period's branch weight (1
 without one).  :func:`read_cohort_capacity`
@@ -11,7 +11,6 @@ take each period from the last solve that writes it.
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, Mapping
 
 import polars as pl
@@ -29,6 +28,8 @@ from flextool.process_outputs._solver_noise import snap_within_expr
 
 if TYPE_CHECKING:
     from polar_high import Solution
+
+    from flextool.process_outputs.roll_store import RollBlock, StoredRolls
 
 PREFIX = "cohort_capacity"
 _INF = float("inf")
@@ -279,7 +280,7 @@ def solve_cohort_capacity(sol: "Solution", flex_data, provider) -> "pl.DataFrame
     return out
 
 
-def write_cohort_capacity(sol: "Solution", flex_data, *, output_dir: Path, solve_name: str,
+def write_cohort_capacity(sol: "Solution", flex_data, *, block: "RollBlock", solve_name: str,
                           provider) -> "pl.DataFrame | None":
     """Evaluate and persist the cohort capacity of one solve (module docstring); returns the frame with a leading
     ``solve`` column, or None without one."""
@@ -287,18 +288,16 @@ def write_cohort_capacity(sol: "Solution", flex_data, *, output_dir: Path, solve
     if frame is None:
         return None
     frame = frame.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), pl.all())
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    frame.write_parquet(output_dir / f"{PREFIX}__{solve_name}.parquet")
+    block.report(PREFIX, frame)
     return frame
 
 
-def read_cohort_capacity(output_dir: Path, solve_order: "dict[str, int] | None" = None) -> "pl.DataFrame | None":
-    """The per-solve parts of ``output_dir`` unioned: the rows of each label period from the last solve (in solve
-    order, ``solve_order``) that holds it; None without a part."""
+def read_cohort_capacity(rolls: "StoredRolls") -> "pl.DataFrame | None":
+    """The cohort capacities of the solves of *rolls* unioned: the rows of each label period from the last solve that
+    holds it; None without one."""
     from flextool.engine.output._capacity_margin import read_capacity_margin_parts
 
-    frame = read_capacity_margin_parts(output_dir, PREFIX, solve_order)
+    frame = read_capacity_margin_parts(rolls, PREFIX)
     if frame is None:
         return None
     solves = frame["solve"].unique(maintain_order=True).to_list()  # already in solve order

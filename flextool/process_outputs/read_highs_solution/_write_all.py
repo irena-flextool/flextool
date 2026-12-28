@@ -11,10 +11,11 @@ if TYPE_CHECKING:
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
+    from flextool.process_outputs.roll_store import RollBlock
 
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
-    write_variable_parquet,
+    write_variable,
 )
 from flextool.process_outputs.read_highs_solution._specs import (
     VARIABLE_SPECS,
@@ -39,7 +40,7 @@ def write_all_variables(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
     specs: Sequence[VariableSpec] | None = None,
@@ -49,12 +50,11 @@ def write_all_variables(
     custom_writers: Collection[str] | None = None,
     noise_floors: "object | None" = None,
     realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
-) -> list[Path]:
-    """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
+) -> None:
+    """Iterate :data:`VARIABLE_SPECS` (or a custom list) and add each variable to *block*.
 
-    Returns the list of paths written, one per variable.  A writer that
-    fails stops the run: a missing variable would leave its solve's steps
-    out of (or zero in) the unioned result tables.
+    A writer that fails stops the run: a missing variable would leave its solve's steps out of (or zero in) the
+    unioned result tables.
     ``custom_writers``: the labels of the custom writers to run (``"v_obj"``, ``"v_divest_built"``, ...); ``None``
     runs them all.  The investment-only results of a Benders solve run a few (``_benders_slice``).
     ``noise_floors``: the :class:`~flextool.engine.output._solution_noise.NoiseFloors` that the values of ``sol`` were
@@ -64,12 +64,11 @@ def write_all_variables(
     for the ``realized_part`` specs; None writes them whole.
     """
     specs = specs if specs is not None else VARIABLE_SPECS
-    written: list[Path] = []
     for spec in specs:
-        path = write_variable_parquet(
+        write_variable(
             sol, spec,
             solve_name=solve_name,
-            output_dir=output_dir,
+            block=block,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             flex_data=flex_data,
@@ -77,7 +76,6 @@ def write_all_variables(
             provider=provider,
             realized_shares=realized_shares,
         )
-        written.append(path)
 
     # Custom writers for outputs that don't fit a plain VariableSpec.  period_node_prices and noise_floor_writer
     # import this module's helpers, so they are imported here, not at the top.
@@ -85,76 +83,76 @@ def write_all_variables(
 
     _custom_writers = (
         ("v_obj", lambda: write_v_obj(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
         ("v_dual_invest_{unit,connection,node}", lambda: write_v_dual_invest_by_class(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             provider=provider,
             realized_periods_csv=realized_periods_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
         ("v_dual_co2_max_cumulative", lambda: write_v_dual_co2_max_cumulative(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
         ("v_dual_node_balance", lambda: write_v_dual_node_balance(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
             provider=provider,
         )),
         ("v_dual_node_balance_period", lambda: period_node_prices.write_v_dual_node_balance_period(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
         ("v_self_discharge", lambda: write_v_self_discharge(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
         )),
         ("v_state_rp_level", lambda: write_v_state_rp_level(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
         )),
         ("v_storage_plan", lambda: write_v_storage_plan(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
         )),
         ("v_invest_fan", lambda: write_v_invest_fan(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
         )),
         ("v_divest_built", lambda: write_v_divest_built(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
         )),
         ("v_extend", lambda: write_v_extend(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             flex_data=flex_data,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
         )),
         ("v_noise_floor", lambda: noise_floor_writer.write_v_noise_floor(
-            noise_floors, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
+            noise_floors, solve_name=solve_name, block=block, flex_data=flex_data,
             realized_dispatch_csv=realized_dispatch_csv, realized_periods_csv=realized_periods_csv,
             provider=provider) if noise_floors is not None else None),
         ("v_dual_reserve_balance", lambda: write_v_dual_reserve_balance(
-            sol, solve_name=solve_name, output_dir=output_dir,
+            sol, solve_name=solve_name, block=block,
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
@@ -163,18 +161,10 @@ def write_all_variables(
         # ``entity_all_capacity`` moved to ``handoff_writers.py`` — it's
         # conceptually a solve-to-solve handoff (accumulates across
         # solves) and needs the handoff CSV layout, not a
-        # per-solve parquet.
+        # table of the solve.
     )
     for label, fn in _custom_writers:
         if custom_writers is not None and label not in custom_writers:
             continue
-        result = fn()
-        if isinstance(result, list):
-            written.extend(result)
-        elif result is not None:
-            written.append(result)
-    _logger.info(
-        "Wrote %d output variables for solve '%s' -> %s",
-        len(written), solve_name, output_dir,
-    )
-    return written
+        fn()
+    _logger.info("Extracted %d output variables of solve '%s'", len(block.names), solve_name)

@@ -32,6 +32,7 @@ import polars as pl
 import pytest
 
 from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, make_db, time_map
+from flextool.process_outputs.roll_store import RollStore, StoredRolls
 
 pytestmark = pytest.mark.solver
 
@@ -86,7 +87,7 @@ def _run(tmp_path_factory, alt: str, ents: list, vals: list) -> dict:
 def _raw(run: dict, prefix: str) -> pl.DataFrame:
     from flextool.engine.output._reserve_report import read_reserve_report_parts
 
-    frame = read_reserve_report_parts(run["work"] / "output_raw", prefix)
+    frame = read_reserve_report_parts(StoredRolls(run["work"] / "output_raw"), prefix)
     assert frame is not None, prefix
     return frame.sort("period", "time")
 
@@ -428,17 +429,21 @@ def test_union_of_overlapping_solves_takes_each_step_from_the_last_solve(tmp_pat
     s1, s2 the union keeps t1 from s1 and t2, t3 from s2; in the order s2, s1 it keeps t2 from s1."""
     from flextool.engine.output._reserve_report import read_reserve_report_parts
 
-    def part(solve: str, times: list[str], value: float) -> None:
-        pl.DataFrame({"solve": solve, "reserve": "rsv", "updown": "up", "node_group": "g", "period": "p",
-                      "time": times, "requirement": value}).write_parquet(tmp_path / f"reserve_group__{solve}.parquet")
+    def union(name: str, *solves: str) -> pl.DataFrame:
+        """The union over the reports of *solves*, written in this order."""
+        store = RollStore(tmp_path / name)
+        for solve in solves:
+            times, value = {"s1": (["t1", "t2"], 1.0), "s2": (["t2", "t3"], 2.0)}[solve]
+            block = store.begin(solve)
+            block.report("reserve_group", pl.DataFrame({
+                "solve": solve, "reserve": "rsv", "updown": "up", "node_group": "g", "period": "p", "time": times,
+                "requirement": value}))
+            store.finish(block)
+        return read_reserve_report_parts(StoredRolls(tmp_path / name), "reserve_group").sort("time")
 
-    part("s1", ["t1", "t2"], 1.0)
-    part("s2", ["t2", "t3"], 2.0)
-    union = read_reserve_report_parts(tmp_path, "reserve_group", {"s1": 0, "s2": 1}).sort("time")
-    assert union.select("time", "solve", "requirement").rows() == [("t1", "s1", 1.0), ("t2", "s2", 2.0),
-                                                                    ("t3", "s2", 2.0)]
-    union = read_reserve_report_parts(tmp_path, "reserve_group", {"s2": 0, "s1": 1}).sort("time")
-    assert union.select("time", "solve").rows() == [("t1", "s1"), ("t2", "s1"), ("t3", "s2")]
+    assert union("a", "s1", "s2").select("time", "solve", "requirement").rows() == [
+        ("t1", "s1", 1.0), ("t2", "s2", 2.0), ("t3", "s2", 2.0)]
+    assert union("b", "s2", "s1").select("time", "solve").rows() == [("t1", "s1"), ("t2", "s1"), ("t3", "s2")]
 
 
 def test_stochastic_fan_solves_report_no_forecast_steps(tmp_path_factory) -> None:

@@ -6,8 +6,8 @@ parquets carry its rows without value columns, and the variable reader zero-fill
 feature would show 0 in the steps the solve dispatched.  "Not modelled" is not 0: those cells are left empty (NaN),
 as are the cells of investments that were not realised.  Solves without a reduction are not touched.
 
-* The cascade writes one marker per reduced sub-solve, ``output_raw/reduced_detail__<solve>.parquet`` (column
-  ``feature``), with :func:`write_reduced_marker`.
+* The cascade writes one marker per reduced sub-solve, the report ``reduced_detail`` (columns ``feature``, ``entity``),
+  with :func:`write_reduced_marker`.
 * :func:`reduced_cells_of` reads the markers and maps them onto the realised steps and periods, from the
   solve-keyed sets before ``drop_levels`` (the same last-solve-wins rule as the ``solve`` column of the tables).
 * :func:`mask_reduced_cells` empties the rows of :data:`FEATURE_TABLES`: a per-step row when the solve that
@@ -17,13 +17,16 @@ as are the cells of investments that were not realised.  Solves without a reduct
 from __future__ import annotations
 
 import dataclasses
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import polars as pl
 
-#: Stem of the per-solve marker parquet in ``output_raw/``.
+if TYPE_CHECKING:
+    from flextool.process_outputs.roll_store import RollBlock, StoredRolls
+
+#: The report that marks what a sub-solve left out.
 MARKER = "reduced_detail"
 
 #: The output tables each left-out feature empties.  Costs stay (a left-out feature costs nothing in the objective
@@ -42,31 +45,22 @@ FEATURE_TABLES: dict[str, tuple[str, ...]] = {
 }
 
 
-def write_reduced_marker(output_raw: Path, solve: str, features: list[str],
+def write_reduced_marker(block: "RollBlock", features: list[str],
                          entities: "dict[str, list[str]] | None" = None) -> None:
-    """Record the features sub-solve ``solve`` left out, whole (``features``) or for some entities only
+    """Record the features the sub-solve of *block* left out, whole (``features``) or for some entities only
     (``entities``: feature -> entity names; their rows carry the name in column ``entity``, null for a whole
     feature); nothing is written when it left none out."""
     rows = [(f, None) for f in features] + [(f, e) for f, names in (entities or {}).items() for e in names]
-    if not rows:
-        return
-    output_raw.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame({"feature": [f for f, _ in rows], "entity": [e for _, e in rows]},
-                 schema={"feature": pl.Utf8, "entity": pl.Utf8}).write_parquet(
-        output_raw / f"{MARKER}__{solve}.parquet")
+    if rows:
+        block.report(MARKER, pl.DataFrame({"feature": [f for f, _ in rows], "entity": [e for _, e in rows]},
+                                          schema={"feature": pl.Utf8, "entity": pl.Utf8}))
 
 
-def read_reduced_markers(output_raw: Path | str) -> dict[str, frozenset]:
-    """``{sub-solve: what it left out}`` from the markers in ``output_raw`` (empty without any): a whole feature
+def read_reduced_markers(rolls: "StoredRolls") -> dict[str, frozenset]:
+    """``{sub-solve: what it left out}`` from the markers in *rolls* (empty without any): a whole feature
     as its name, a feature left out for one entity as ``(feature, entity)``."""
-    out: dict[str, frozenset] = {}
-    prefix = f"{MARKER}__"
-    for path in Path(output_raw).glob(f"{prefix}*.parquet"):
-        solve = path.name[len(prefix):-len(".parquet")]
-        frame = pl.read_parquet(path)
-        entity = frame["entity"].to_list() if "entity" in frame.columns else [None] * frame.height
-        out[solve] = frozenset(f if e is None else (f, e) for f, e in zip(frame["feature"].to_list(), entity))
-    return out
+    return {solve: frozenset(f if e is None else (f, e) for f, e in frame.iter_rows())
+            for solve, frame in zip(rolls.solves_with(MARKER), rolls.reports(MARKER))}
 
 
 @dataclasses.dataclass

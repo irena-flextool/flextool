@@ -89,7 +89,10 @@ def _run_cli_like(db_url: str, scenario: str, work: Path, solver_cfg: Path, *,
     call shape (``cmd_run_flextool.py`` l.966-985), parquets only unless *output_options* (more ``write_outputs``
     arguments) say otherwise.  Returns the last :class:`OrchestrationStep`."""
     from flextool.engine import run_chain_from_db
+    from flextool.process_outputs import roll_store
     from flextool.process_outputs.write_outputs import write_outputs
+
+    roll_store.FILES_IN_EVERY_RUN = True        # the compare is over the files per table and solve
 
     steps = run_chain_from_db(
         input_db_url=db_url,
@@ -114,6 +117,7 @@ def _run_cli_like(db_url: str, scenario: str, work: Path, solver_cfg: Path, *,
         solution=last.solution,
         solve_name=last.solve_name,
         flex_data_provider=last.flex_data_provider,
+        roll_store=last.roll_store,
         **{"write_methods": ["parquet"], **(output_options or {})},
     )
     return last

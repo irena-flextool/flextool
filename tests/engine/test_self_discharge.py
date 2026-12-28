@@ -27,6 +27,7 @@ import pytest
 
 from flextool.engine.model import _self_discharge
 from tests.db_utils import new_db, storage_rows
+from tests._support.result_files import raw_files
 from tests.engine._lp_rows import assert_same_lp, assert_same_part, lp_snapshot, part_of_lp, row_bounds, row_terms
 from tests.engine._unit_db import RunCache, b64, build, utf8
 
@@ -495,9 +496,10 @@ def test_output_without_the_built_capacity_is_an_error(tmp_path_factory):
 
     step, _wf = _invest_run(tmp_path_factory)
     with pytest.raises(RuntimeError, match="has no 'v_invest_n', but the solve decides it"):
-        write_v_self_discharge(SnapshotSolution(_vars={"v_state": step.solution.value("v_state")}),
-                               solve_name=step.solve_name, output_dir=tmp_path_factory.mktemp("sd_inv_alone"),
-                               flex_data=step.flex_data)
+        with raw_files(tmp_path_factory.mktemp("sd_inv_alone"), step.solve_name) as block:
+            write_v_self_discharge(SnapshotSolution(_vars={"v_state": step.solution.value("v_state")}),
+                                   solve_name=step.solve_name, block=block,
+                                   flex_data=step.flex_data)
 
 
 def test_output_leaves_out_the_retired_storage(tmp_path_factory):
@@ -594,9 +596,10 @@ def _self_discharge_all_rows(step, out_dir: Path):
     st = st.unique(maintain_order=True)
     fd = dataclasses.replace(step.flex_data, realized_dispatch=st)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = write_v_self_discharge(step.solution, solve_name=step.solve_name, output_dir=out_dir,
-                                  flex_data=fd)
-    return read_lean_parquet(path), list(st.iter_rows())
+    with raw_files(out_dir, step.solve_name) as block:
+        write_v_self_discharge(step.solution, solve_name=step.solve_name, block=block,
+                                      flex_data=fd)
+    return read_lean_parquet(out_dir / f"v_self_discharge__{step.solve_name}.parquet"), list(st.iter_rows())
 
 
 def test_output_stochastic(tmp_path_factory):

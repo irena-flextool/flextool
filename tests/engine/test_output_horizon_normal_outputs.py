@@ -23,6 +23,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from flextool.process_outputs.roll_store import STORE_FILE
 from tests.db_utils import new_db, scenario_chain
 from tests.engine.test_output_horizon_dump import _run, _write_outputs
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db
@@ -134,7 +135,7 @@ def test_no_unrealized_rows_in_normal_outputs(runs, case) -> None:
 
 
 def _sorted(df: pl.DataFrame) -> pl.DataFrame:
-    """Columns in name order: the entity-column order of some per-roll parameter files (``entity_all_existing``)
+    """Columns in name order: the entity-column order of some per-roll parameter files
     is not deterministic between runs, flag or not."""
     return df.select(sorted(df.columns))
 
@@ -181,7 +182,7 @@ def test_normal_outputs_independent_of_flag(runs, off, on) -> None:
             assert _canonical(pl.read_parquet(raw_a / rel)).equals(_canonical(pl.read_parquet(raw_b / rel))), rel
         elif rel == "manifest.json":
             assert _manifest_files(raw_a / rel) == _manifest_files(raw_b / rel)
-        else:
+        elif rel != STORE_FILE:         # it holds the id of its run; the files compared here are made from it
             assert (raw_a / rel).read_bytes() == (raw_b / rel).read_bytes(), rel
     fa, fb = _final_frames(a["pq"]), _final_frames(b["pq"])
     assert sorted(fa) == sorted(fb)

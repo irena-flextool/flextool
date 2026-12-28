@@ -108,7 +108,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
 
     The cells of a left-out feature in a reduced solve's steps are emptied after the tables are built
     (`process_outputs.reduced_cells`): the cascade sets `reduced_output_features` on the reduced data, the per-roll
-    writer writes it as `output_raw/reduced_detail__<roll>.parquet`, and `write_outputs` maps the markers onto
+    writer writes it as the report `reduced_detail`, and `write_outputs` maps the markers onto
     the realised steps and periods (from the solve-keyed sets before `drop_levels`) and empties the rows of the
     feature tables (`FEATURE_TABLES`). Unreduced solves write no marker, so their tables are unchanged.
 
@@ -1013,7 +1013,7 @@ Spine shape — `SCALAR` → `(entity,)`, `MAP_PERIOD` → `(entity, d)`,
 `MAP_PERIOD_TIME` → `(entity, d, t)`. `polar_high` broadcasts lower-dim
 Params lazily in the LP, but a parquet writer that pivots a Param must not
 assume `(entity, d, t)`: every pivot of
-`read_parameters` (`flextool/process_outputs/_param_pivots.py`) checks `param.dims` for `"d"`
+`solve_parameters` (`flextool/process_outputs/_solve_parameters.py`) checks `param.dims` for `"d"`
 and `"t"` and, when either is missing, promotes the Param against
 `flex_data.dt` with `_param_shapes.promote_param_to_dt` before the pivot.
 Empty Params take the empty-frame fallback.

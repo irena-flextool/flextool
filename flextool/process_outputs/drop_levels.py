@@ -72,7 +72,6 @@ _PAR_DROP = [
     # ladder_price (commodity price ladders, #57): per period, invariant across rolls that
     # touch the same period — same keep='last' bucket as commodity_price for symmetry.
     'ladder_price',
-    'reserve_upDown_group_reservation',
     'reserve_upDown_group_shortfall_scale', 'profile',
     # The per-solve inputs of the ramp envelope (calc_ramp_envelope): the realizing solve's values per step.
     'process_arc_cap_coef_dt', 'process_arc_online_cap_coef_dt', 'process_arc_floor_share_dt',
@@ -82,7 +81,7 @@ _PAR_DROP = [
     # decision period only (persist_realized_slice); keep='last' ties the
     # rolls of one solve.
     # The cost lines of the investment and retirement decisions (rows (period_decision, line, period_report)) too.
-    'entity_annual_discounted', 'entity_invest_lines', 'entity_divest_lines',
+    'entity_invest_lines', 'entity_divest_lines',
     # The cost lines of a MW of existing capacity: every solve computes them for its periods.
     'entity_existing_lines',
     # The reported costs' discount factors count from the start of the run,
@@ -94,12 +93,6 @@ _PAR_DROP = [
     # value is the one kept (its rolls carry the same factor).
     'inflation_factor_operations_solve',
     'group_penalty_capacity_margin',
-    # entity_all_existing carries the cumulative existing-capacity
-    # chain (existing + Σ prior invest − Σ prior divest).  The last roll
-    # covering a given period writes the post-decision value; the
-    # earlier rolls' rows for the same period carry the pre-decision
-    # value.  keep='last' picks the post-decision row to match v3.32.0.
-    'entity_all_existing',
     # entity_pre_existing is the static baseline before any investment
     # or retirement decision (read_parameters), the same in every roll
     # and solve holding the (entity, period), so either keep choice
@@ -140,21 +133,15 @@ def _reduce_share_per_period(csoy: pd.Series) -> pd.Series:
     realises the same period over the full year carries ``share = 1``.
 
     BOTH sub-solves persist a row for the realised period, so a plain
-    ``keep='first'/'last'`` dedup is **order-dependent** — and the multi-
-    solve union order is NOT guaranteed: when the ``_solve_order.txt``
-    creation manifest is absent, ``union_realized_slice`` falls back to
-    filesystem glob order, which can place the invest row last and pick
-    the 0.0082 window share, inflating every period total by
-    ``8760/(sampled hours)`` (≈121.7× for a 3-day window).  This was the
-    cause of an intermittent multi-solve period/aggregate over-count that
-    appeared on some scenarios/runs but not others.
+    ``keep='first'/'last'`` dedup is **order-dependent**: with the invest row
+    last it picks the 0.0082 window share, inflating every period total by
+    ``8760/(sampled hours)`` (≈121.7× for a 3-day window).
 
     The dispatch sub-solve covers the full period, so its share is always
     ≥ any sampling sub-solve's for the same period.  Reducing by **max per
     period** therefore deterministically selects the realising-dispatch
-    share regardless of union order, and is byte-identical to the correct
-    (manifest-present) ``keep='last'`` runs.  ``sort=False`` preserves the
-    first-appearance period order those runs produced.
+    share whatever the order of the solves.  ``sort=False`` preserves the
+    first-appearance period order.
     """
     csoy = csoy.droplevel('solve')
     return csoy.groupby(level=0, sort=False).max()
@@ -206,7 +193,7 @@ def _period_level(idx: pd.Index) -> "pd.Index | None":
 
 def run_periods(s: SimpleNamespace) -> list:
     """The periods of the capacity, retirement and cost tables (``s.d_realize_dispatch_or_invest``) in the run's
-    order: each solve's periods in solve order (``read_sets._solve_period_order``), solves in run order, first
+    order: each solve's periods in solve order (``_solve_sets._solve_period_order``), solves in run order, first
     appearance.  Period names are free labels: ``p5`` comes before ``p10`` when the solve has it first."""
     return list(dict.fromkeys(str(d) for d in _period_level(s.d_realize_dispatch_or_invest)))
 
@@ -422,7 +409,6 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     s.solve_period_time = s.dt_realize_dispatch
     if s.solve_period_time.droplevel('solve').duplicated().any():
         s.solve_period_time = s.solve_period_time[~s.solve_period_time.droplevel('solve').duplicated(keep='last')]
-    s.period = s.period.droplevel('solve')
     s.period__time_first = s.period__time_first.droplevel('solve')
     s.period_first_of_solve = s.period_first_of_solve.droplevel('solve')
     s.period_in_use = s.period_in_use.droplevel('solve').unique()
@@ -430,8 +416,6 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     s.d_realize_invest = s.d_realize_invest.droplevel('solve').unique()
     s.d_realized_period = s.d_realized_period.droplevel('solve').unique()
     s.dt_realize_dispatch = s.dt_realize_dispatch.droplevel('solve').unique()
-    s.dt = s.dt.droplevel('solve').unique()
-    s.dt_plan_timesteps = s.dt_plan_timesteps.droplevel('solve')
     # For rolling scenarios, dtt/dtttdt have overlapping timesteps from different solves.
     # Filter to only realized (period, time) pairs, keeping the last solve's mapping.
     s.dtt = s.dtt.droplevel('solve')

@@ -332,7 +332,7 @@ packages rely on.
 
 The output cascade has the same contract as the loader: every writer —
 `flextool/process_outputs/read_highs_solution/`,
-`flextool/process_outputs/{handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py`
+`flextool/process_outputs/{handoff_writers,read_variables,roll_store,persist_realized_slice,write_outputs}.py`
 and `engine/output/_writer.py` — sources its values from the sub-solve's
 `FlexData`, `FlexDataProvider` or `OutputWriterState` (cross-solve writer
 scratch: `divested`, `existing` / `invested`, `mirrors_written`), never from `input/` or `solve_data/` on the
@@ -351,16 +351,30 @@ handoff-mirror CSVs under `solve_data/` (`p_entity_divested`,
 write-only `--csv-dump` debug output.
 
 Because nothing reads the work folder back, **FlexTool supports exactly one run per work folder at a time**: a
-second concurrent cascade into the same folder is not supported (its parquets would interleave with the first's,
-and whichever run finishes first deletes the other's stash). `run_orchestration`'s `_bootstrap_dirs` clears the
-*previous* run's own leftovers at the start of every cascade — `output_raw/` (`rmtree` + recreate: the per-roll
-parquet stash, `_solve_order.txt`, `manifest.json`) and the `solve_data/` handoff-mirror basenames
+second concurrent cascade into the same folder is not supported (the first one stops at its next write to
+`rolls.arrows`, or in its output stage, because the file is no longer its own). `run_orchestration`'s `_bootstrap_dirs` clears the
+*previous* run's own leftovers at the start of every cascade — `output_raw/` (`rmtree` + recreate: `rolls.arrows` and the
+files of a `--csv-dump` run) and the `solve_data/` handoff-mirror basenames
 (`handoff_writers.MIRROR_FILES`) — so a reused folder (the CLI-in-cwd rerun case, e.g. after a failed run or a
 `--csv-dump` run) cannot leak a prior run's output into this one
-(`union_realized_slice.has_persisted_slices` would otherwise union stale per-roll parquets into the fresh run).
+(the new results would be added after the old ones).
 `input/` and every other `solve_data/*` file (dump / debug output) are left alone. A symlinked `output_raw/` is
 refused rather than followed. The GUI and Spine Toolbox give each job / execution a fresh work folder, so
 this clearing is a no-op there. `ExecutionManager` starts at most one job per output folder ("Run record").
+
+#### Results of the solves (`rolls.arrows`)
+
+Every solve or roll adds its results as one block to `output_raw/rolls.arrows`
+(`process_outputs/roll_store.py`: variables, duals, the realized parameter and set slices, the reports), and
+`write_outputs` reads the file once at the end, so the results of the rolls are never all in memory. The order of
+the blocks is the order of the solves. A block is a row of parts of limited size, each with a checksum, so a large
+solve is not in memory twice and a file that was cut off, damaged or lost a solve is an error, never a wrong table;
+`write_outputs(roll_store=...)` checks that the file holds every block of this run. The file is closed after each
+write, so Windows has no open handle between the solves. A new result of a solve
+goes through `RollBlock` (`.variable_cells`, `.parameter`, `.set`, `.report`), never into a file of its own. A run of one
+solve writes no parameters and sets: the output stage has them in memory. The file is deleted after a
+successful run. With `--csv-dump` every block is also unpacked into `output_raw/<table>__<roll>.parquet`, for
+looking at single solves; no program reads these files.
 
 #### CSV dump
 
@@ -557,7 +571,12 @@ Post-processing (parquet-backed calculations):
   calc_group_flows.py            Group-level flow aggregations.
   process_results.py             Coordinator: calls calc_* in order.
   handoff_writers.py             SolveHandoff CSV mirrors (csv_dump only).
-  solve_order.py                 Solve-sequence reconstruction.
+  roll_store.py                  The results of all solves in one file (rolls.arrows): writer, reader.
+  _solve_parameters.py           The parameters that vary by solve, one list for the whole solve and its realized part.
+  _solve_sets.py                 The sets that vary by solve, in the same way.
+  _solve_tables.py               Places the cells of those parameters (polars frames -> matrices).
+  persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
+  solve_order.py                 Solve labels of the per-period tables.
 
 Output formatting:
   out_capacity.py                Unit / connection / node capacity tables.

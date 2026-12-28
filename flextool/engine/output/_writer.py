@@ -6,7 +6,7 @@ index columns (:mod:`flextool.engine.output._solution_frames`); what else
 they need comes from the solve's FlexData and provider.
 
 A variable the solve does not have (e.g. ``v_ramp_up`` without a ramp cost)
-gives a parquet with its rows and no columns
+gives a table with its rows and no columns
 (``read_highs_solution.extract_variable``).
 
 :class:`OutputWriterState` is this module's per-cascade scratch carrier.
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from flextool.engine.solve._handoff import SolveHandoff
     from flextool.engine.preprocess.flex_data import FlexData
+    from flextool.process_outputs.roll_store import RollStore
 
 _logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ def write_outputs_for_solve(
     sol: "Solution",
     *,
     work_folder: Path | str,
+    store: "RollStore",
     solve_name: str,
     prior_handoff: "SolveHandoff | None" = None,
     writer_state: "OutputWriterState | None" = None,
@@ -82,10 +84,9 @@ def write_outputs_for_solve(
 ) -> None:
     """Adapter — emit TIER A artefacts for one cascade sub-solve.
 
-    Calls flextool's ``process_outputs.read_highs_solution.write_all_variables``
-    (~30 variable parquets to ``output_raw/``) and
-    ``process_outputs.handoff_writers.write_all_handoffs`` (handoff
-    CSVs in ``output_raw/``) on *sol*.
+    Puts the variables (``process_outputs.read_highs_solution.write_all_variables``), the reports and the realized
+    parameter and set slices of the solve into one block, which it adds to *store* at the end, and calls
+    ``process_outputs.handoff_writers.write_all_handoffs`` (handoff CSVs, ``csv_dump`` only).
 
     ``writer_state`` (optional) carries the handoff writers' cross-solve scratch.
 
@@ -106,8 +107,6 @@ def write_outputs_for_solve(
         )
 
     work_folder = Path(work_folder)
-    output_dir = work_folder / "output_raw"
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     # ``scale_the_objective`` — the polars LP now applies the resolved
     # per-solve ``scale_the_objective`` at LP construction (engine/
@@ -135,15 +134,7 @@ def write_outputs_for_solve(
     # solver_runner._run_highs_or_cplex's resolution.
     roll_name = _actual_solve_name(solve_name, provider=provider)
 
-    # Multi-solve output union — record this sub-solve in the creation-
-    # order manifest (``output_raw/_solve_order.txt``).  The per-roll
-    # variable / param / set parquet readers concat in this order so the
-    # ``drop_levels`` ``keep='last'`` dedup picks the same realizing roll
-    # the in-memory oracle does.  Without it ``load_solve_order`` would fall
-    # back to filesystem glob order and mis-pick the realizing solve label.
-    from flextool.process_outputs.solve_order import append_solve_order
-
-    append_solve_order(output_dir, roll_name)
+    block = store.begin(roll_name)
 
     # The features this sub-solve left out (reduce_*_detail_method, set by the cascade on its reduced data), whole
     # or for some entities only: the outputs leave their cells empty in its steps (process_outputs.reduced_cells).
@@ -152,13 +143,11 @@ def write_outputs_for_solve(
     if _left_out or _left_out_of:
         from flextool.process_outputs.reduced_cells import write_reduced_marker
 
-        write_reduced_marker(Path(output_dir), roll_name, list(_left_out or ()), _left_out_of)
+        write_reduced_marker(block, list(_left_out or ()), _left_out_of)
 
     # Raw horizon dump (``model.output_horizon``, developer debug flag):
     # every LP variable and constraint over all rows, as raw solver values,
-    # one part per family under ``output_raw/horizon/``.  After
-    # ``append_solve_order`` so the part's sequence number is this
-    # sub-solve's manifest position.  A failed dump stops the run, as every
+    # one part per family under ``output_raw/horizon/``.  A failed dump stops the run, as every
     # output write does.
     from flextool.engine.output._horizon_dump import (
         output_horizon_enabled,
@@ -170,6 +159,7 @@ def write_outputs_for_solve(
             work_folder=work_folder,
             solve_name=solve_name,
             roll_name=roll_name,
+            number=block.position,
             scale_the_objective=scale_the_objective,
             provider=provider,
         )
@@ -187,7 +177,7 @@ def write_outputs_for_solve(
     write_all_variables(
         sol,
         solve_name=roll_name,
-        output_dir=output_dir,
+        block=block,
         realized_dispatch_csv=(
             realized_dispatch_csv
             if _provider_has_frame(
@@ -218,38 +208,38 @@ def write_outputs_for_solve(
     # name over all its investment periods, not realized-filtered) and the run-log line of a shortfall.
     from flextool.engine.output._capacity_margin import write_capacity_margin_report
 
-    write_capacity_margin_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name,
+    write_capacity_margin_report(sol, flex_data, block=block, solve_name=roll_name,
                                  scale_the_objective=scale_the_objective)
 
     # The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method).
     from flextool.engine.output._co2_plan import write_co2_plan_report
 
-    write_co2_plan_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+    write_co2_plan_report(sol, flex_data, block=block, solve_name=roll_name, provider=provider,
                           work_folder=work_folder)
 
     # The capacity of each cohort over the solve's periods (unioned with the last solve winning a period).
     from flextool.engine.output._cohort_capacity import write_cohort_capacity
 
-    write_cohort_capacity(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
+    write_cohort_capacity(sol, flex_data, block=block, solve_name=roll_name, provider=provider)
 
     # The reserve requirement of each reserve group (#234): its per-solve tables over the realized steps (unioned
     # with the last solve winning a step, as the other per-step outputs) and the run-log line of a broken check.
     from flextool.engine.output._reserve_report import write_reserve_report
 
-    write_reserve_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
+    write_reserve_report(sol, flex_data, block=block, solve_name=roll_name, provider=provider)
 
     # The compliance fees of the priced limits: the deviations and their fees over the realized rows (unioned with
     # the last solve winning a row).
     from flextool.engine.output._priced_limits_report import write_priced_limits_report
 
-    write_priced_limits_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+    write_priced_limits_report(sol, flex_data, block=block, solve_name=roll_name, provider=provider,
                                work_folder=work_folder)
 
     # The fixes of earlier market stages this roll's last-resort slacks broke, and their cost (the cost tables'
     # fix slack penalty lines; a roll without such a slack writes nothing).
     from flextool.engine.output._market_report import write_fix_slack_report
 
-    write_fix_slack_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
+    write_fix_slack_report(sol, flex_data, block=block, solve_name=roll_name, provider=provider)
 
     write_all_handoffs(
         sol, solve_name=roll_name, work_folder=work_folder,
@@ -261,18 +251,12 @@ def write_outputs_for_solve(
         csv_dump=csv_dump,
     )
 
-    # Multi-solve output union (stage 2a) — persist this roll's realized
-    # slice of every per-roll-VARYING parameter to ``output_raw/`` as
-    # parquet, mirroring the variable convention
-    # (``{attr}__{solve}.parquet``).  Runs HERE, while the Solution is
-    # live, because ``entity_all_capacity`` needs ``solution.value(
-    # "v_invest")`` (nulled on prior steps by memory slimming).  The
-    # stage-3 reader unions these per-roll parquets into the full
-    # output, fixing the last-roll-only collapse.  ``flex_data`` carries
-    # the realized (period, time) dispatch slice; the realized-invest
-    # periods come from the per-solve CSV / provider frame (same source
-    # the variable writer's ``realized_periods_csv`` uses).
-    if flex_data is not None:
+    # This roll's realized slice of every parameter and set that varies by solve
+    # (process_outputs.persist_realized_slice), in a run of several solves.  Here, while the Solution is live:
+    # ``entity_all_capacity`` needs ``solution.value("v_invest")``.  The
+    # realized-invest periods come from the provider frame, the source of the
+    # variable writer's ``realized_periods_csv``.
+    if flex_data is not None and store.wants_slices:
         from flextool.process_outputs.persist_realized_slice import (
             write_all_params_realized_slice,
             write_all_sets_realized_slice,
@@ -291,25 +275,18 @@ def write_outputs_for_solve(
             flex_data,
             sol,
             solve_name=roll_name,
-            output_dir=output_dir,
+            block=block,
             realized_invest_periods=invest_periods,
         )
 
-        # Multi-solve output union (stage 2b) — persist this roll's
-        # realized slice of every per-roll-VARYING set (incl. the
-        # storage-adjacency sets ``dtt`` / ``dtttdt``) to ``output_raw/``
-        # as parquet, mirroring the variable / param convention.  Runs
-        # HERE, while the Solution is live, alongside the param writer so
-        # the per-roll realized window (``flex_data.realized_dispatch``)
-        # is available.  The stage-3 reader unions these per-roll set
-        # parquets.
         write_all_sets_realized_slice(
             flex_data,
             sol,
             solve_name=roll_name,
-            output_dir=output_dir,
+            block=block,
             realized_invest_periods=invest_periods,
         )
+    store.finish(block)
 
 
 __all__ = [

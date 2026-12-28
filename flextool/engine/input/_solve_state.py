@@ -215,6 +215,9 @@ class RunnerState:
     # Gates ``data.dump_csvs`` from inside the cascade — set by
     # ``run_orchestration`` from its ``csv_dump`` argument.
     csv_dump: bool = False
+    # Where the solves of the run write their results (``process_outputs.roll_store.RollStore``), set by
+    # ``run_orchestration``.
+    roll_store: object | None = None
     # Seeded cascade-input Provider — set by ``write_input`` / by the
     # orchestration entry point so per-sub-solve Providers can clone
     # the ``input/<class>`` frames.  Typed as ``object`` to avoid

@@ -10,8 +10,9 @@
   - Annual limits (`co2_max_annual`, `price_ladder_annual`, *period_total* constraints) and limits over several periods are shared
     between the rolls by the weighted hours, so each roll may use as large a part of a limit as before.
   - Where several solves of a sequence realize parts of one period, a time step has the weight of the first of these solves that holds
-    it, whichever solve realizes it, so the parts add up to the period; before, each solve used its own weights.  The run stops with an error if one of these solves
-    has `representative_period_weights` and another unequal `timeset_weights` for the same time steps.
+    it, whichever solve realizes it, so the parts add up to the period; before, each solve used its own weights.  The run stops
+    with an error if one of these solves has `representative_period_weights` and another unequal `timeset_weights` for the same
+    time steps.
 
 ### Improvements
 - **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for one of 286,000 × 243,000.  The
@@ -19,12 +20,21 @@
 - **The input data of a solve is prepared faster**, by 0.7 s for one of 286,000 × 243,000: the efficiency curves of the units and
   connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
   are read faster too.  This does not change the results.
+- **Rolling runs write and read their results much faster.**  A year of daily rolls takes 2.3 minutes instead of 6.4: its
+  results are written and read back in 22 s instead of 247 s.  The rolls add their results to one file in the work folder
+  instead of about 115 files each.  The results do not change.  `--csv-dump` (GUI: **Debug: Full**) still writes the files
+  per table and roll in `output_raw/`, without six tables that nothing read.  A run that fails without it leaves the one
+  file, which only FlexTool can read, and says so.
 - **The rolls of a rolling solve are prepared faster** when the model has `timeset_weights`, contained solves or market
   stages: the inflow scaling (`inflow_method`) is calculated again only when its inputs change, not in every roll.
 - FlexTool requires polar-high 3.17 (`polar-high>=3.17,<3.18`).  A new installation gets it, an existing one with
   `pip install --upgrade "polar-high<3.18"`.
 
 ### Fixes
+- **Two runs at a time in the same work folder no longer give wrong results without a message.**  When a second run started
+  in the work folder of a running rolling or nested run and was stopped, the first one finished successfully, but with the
+  results of its later solves only.  Since 4.0.0.  Now the first run stops and says that a work folder is for one run at a
+  time.  The GUI and Spine Toolbox give each run a folder of its own and were not affected.
 - **An empty map is no value for its own entity, and changes nothing for the others.**  When one entity had an empty map
   without an index name and the others had constants, none of them kept its value: two commodities with a price of 20 beside
   one with an empty `price` map were all without a price, without a message.  An empty map named `period` or `time` stopped

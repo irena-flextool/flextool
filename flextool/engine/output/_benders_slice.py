@@ -3,13 +3,12 @@
 A Benders solve whose final solve (``--benders-final-solve``) is off, or did not give an accepted solution, has
 no solution of the whole model: only its investment decisions at the incumbent
 (``BendersResult.invest_solution_vars``, frames in ``polar_high.Solution.value(name)`` form) and its objective (the
-best upper bound).  :func:`write_benders_invest_slice` writes these under the solve's name to ``output_raw/`` the
-way a monolithic solve writes them, so the union of the run's solves reports the Benders solve's investments,
+best upper bound).  :func:`write_benders_invest_slice` writes these as the block of the solve, the
+way a monolithic solve writes its results, so the union of the run's solves reports the Benders solve's investments,
 retirements and their costs, and its ``summary_solve`` row:
 
-* ``_solve_order.txt`` entry (the union orders the solve before a later dispatch solve);
 * ``v_obj`` (the objective = the Benders upper bound);
-* the investment decision parquets ``v_invest`` / ``v_divest`` and the per-cohort retirement / life-extension
+* the investment decisions ``v_invest`` / ``v_divest`` and the per-cohort retirement / life-extension
   ones (``write_v_divest_built`` / ``write_v_extend``);
 * the cohort capacity and the per-solve parameter and set slices (the capacity and cost tables read them);
 * ``v_noise_floor_d``: the noise floors the decisions were snapped with (``BendersResult.invest_noise_floors``), so
@@ -28,6 +27,8 @@ from typing import TYPE_CHECKING, Mapping
 
 if TYPE_CHECKING:
     import polars as pl
+
+    from flextool.process_outputs.roll_store import RollStore
 
 _logger = logging.getLogger(__name__)
 
@@ -52,10 +53,10 @@ def without_dispatch(flex_data):
 
 
 def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: float, *, work_folder: Path | str,
-                               solve_name: str, flex_data, provider, scale_the_objective: float,
+                               store: "RollStore", solve_name: str, flex_data, provider, scale_the_objective: float,
                                noise_floors=None) -> None:
     """Write the investment-only results of Benders solve *solve_name* (module docstring) to
-    ``<work_folder>/output_raw``.  *frames*: ``BendersResult.invest_solution_vars`` (may be empty: a model without
+    *store*.  *frames*: ``BendersResult.invest_solution_vars`` (may be empty: a model without
     investment then gets its ``summary_solve`` row only); *objective*: the Benders upper bound (real units);
     *scale_the_objective*: the solve's objective scale (the writers unscale with it); *noise_floors*:
     ``BendersResult.invest_noise_floors``, the floors the decisions were snapped with, written as
@@ -73,19 +74,16 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
         _load_realized_periods,
         write_all_variables,
     )
-    from flextool.process_outputs.solve_order import append_solve_order
 
-    output_dir = Path(work_folder) / "output_raw"
-    output_dir.mkdir(parents=True, exist_ok=True)
     roll_name = _actual_solve_name(solve_name, provider=provider)
-    append_solve_order(output_dir, roll_name)
+    block = store.begin(roll_name)
 
     left_out = getattr(flex_data, "reduced_output_features", None)
     left_out_of = getattr(flex_data, "reduced_output_entities", None)
     if left_out or left_out_of:
         from flextool.process_outputs.reduced_cells import write_reduced_marker
 
-        write_reduced_marker(output_dir, roll_name, list(left_out or ()), left_out_of)
+        write_reduced_marker(block, list(left_out or ()), left_out_of)
 
     def _frame(name: str) -> Path | None:
         return (Path(work_folder) / f"{name}.csv"
@@ -96,7 +94,7 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
     snap = SnapshotSolution(_vars=dict(frames), flextool_noise_floors=noise_floors,
                             obj=float(objective) * float(scale_the_objective))
     write_all_variables(
-        snap, solve_name=roll_name, output_dir=output_dir,
+        snap, solve_name=roll_name, block=block,
         realized_dispatch_csv=_frame("solve_data/realized_dispatch"),
         realized_periods_csv=realized_periods_csv,
         specs=[s for s in VARIABLE_SPECS if s.name in _SPECS],
@@ -107,11 +105,12 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
         from flextool.process_outputs.noise_floor_writer import write_v_noise_floor
 
         # Per investment period only: the solve realizes no dispatch step (``without_dispatch``).
-        write_v_noise_floor(noise_floors, solve_name=roll_name, output_dir=output_dir,
+        write_v_noise_floor(noise_floors, solve_name=roll_name, block=block,
                             flex_data=without_dispatch(flex_data), realized_periods_csv=realized_periods_csv,
                             provider=provider)
-    write_cohort_capacity(snap, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
+    write_cohort_capacity(snap, flex_data, block=block, solve_name=roll_name, provider=provider)
     if flex_data is None:
+        store.finish(block)
         return
     # No dispatch: the slices realize the solve's investment periods only.
     flex_data = without_dispatch(flex_data)
@@ -119,12 +118,13 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
     # The marker: these periods have no dispatch from this solve (process_outputs._no_dispatch_periods).
     from flextool.process_outputs._no_dispatch_periods import write_benders_marker
 
-    write_benders_marker(output_dir, roll_name,
-                         invest_periods if invest_periods is not None else flex_data.realized_invest_periods)
-    write_all_params_realized_slice(flex_data, snap, solve_name=roll_name, output_dir=output_dir,
-                                    realized_invest_periods=invest_periods)
-    write_all_sets_realized_slice(flex_data, snap, solve_name=roll_name, output_dir=output_dir,
-                                  realized_invest_periods=invest_periods)
+    write_benders_marker(block, invest_periods if invest_periods is not None else flex_data.realized_invest_periods)
+    if store.wants_slices:
+        write_all_params_realized_slice(flex_data, snap, solve_name=roll_name, block=block,
+                                        realized_invest_periods=invest_periods)
+        write_all_sets_realized_slice(flex_data, snap, solve_name=roll_name, block=block,
+                                      realized_invest_periods=invest_periods)
+    store.finish(block)
 
 
 __all__ = ["without_dispatch", "write_benders_invest_slice"]

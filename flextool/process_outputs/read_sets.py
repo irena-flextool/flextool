@@ -28,6 +28,7 @@ from flextool.process_outputs._inmemory_helpers import (
     to_index,
     to_multi_index,
 )
+from flextool.process_outputs._solve_sets import solve_sets
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -68,27 +69,6 @@ def _multi_index_or_empty(
     if not all(d in frame_pl.columns for d in dims):
         return empty_multi_index(list(names))
     return to_multi_index(frame_pl, dims=dims, names=names)
-
-
-def _multi_index_with_solve(
-    frame_pl: "pl.DataFrame | None",
-    *,
-    solve_name: str,
-    dims: Sequence[str],
-    names: Sequence[str],
-) -> pd.MultiIndex:
-    """Like :func:`_multi_index_or_empty` but prepend a constant
-    ``solve`` level.  Used for sets whose legacy CSV layout was
-    ``solve, period, …`` but FlexData drops the solve column.
-    """
-    if frame_pl is None or frame_pl.height == 0:
-        return empty_multi_index(["solve"] + list(names))
-    if not all(d in frame_pl.columns for d in dims):
-        return empty_multi_index(["solve"] + list(names))
-    pdf = frame_pl.with_columns(pl.lit(solve_name).alias("solve")).select(
-        "solve", *list(dims)
-    ).to_pandas()
-    return pd.MultiIndex.from_frame(pdf, names=["solve"] + list(names))
 
 
 def _commodity_node_from_flex(
@@ -340,21 +320,6 @@ def _node_types(flex_data: "FlexData") -> dict[str, str]:
             for n in balance_nodes(flex_data)}
 
 
-def _solve_period_order(flex_data: "FlexData", branch_of: dict[str, str]) -> list[str]:
-    """The periods of the solve in solve order: those of ``dt`` in its row order (periods in solve order, A1), a
-    stochastic fan's label without steps of its own placed before its first branch period (``branch_of``:
-    ``{branch period: label}``)."""
-    dt = flex_data.dt
-    periods = [str(d) for d in dt["d"].unique(maintain_order=True).to_list()] if dt is not None and dt.height else []
-    order: list[str] = []
-    for d in periods:
-        label = branch_of.get(d)
-        if label is not None and label not in periods and label not in order:
-            order.append(label)
-        order.append(d)
-    return order
-
-
 def _nodes_of(frame: "pl.DataFrame | None") -> list:
     return frame["n"].to_list() if frame is not None and frame.height > 0 else []
 
@@ -426,6 +391,13 @@ def read_sets(
         :class:`pd.Series` matching the legacy CSV-path signature.
     """
     s = SimpleNamespace()
+
+    # ─── Periods, steps and their links (per solve) ───────────────────────
+    for solve_set in solve_sets(flex_data):
+        members = solve_set.members
+        setattr(s, solve_set.name, pd.MultiIndex.from_arrays(
+            [[solve_name] * members.height, *(column.to_list() for column in members.iter_columns())],
+            names=["solve", *members.columns]))
 
     # ─── Process / entity sets ────────────────────────────────────────────
     # entity = nodes ∪ processes
@@ -617,194 +589,6 @@ def read_sets(
         name="method",
     )
 
-    # ─── Time-related sets (per-solve) ────────────────────────────────────
-    # period — (solve, period).  Derived from dt's distinct d values.
-    if flex_data.dt is not None and flex_data.dt.height > 0:
-        period_list = flex_data.dt["d"].unique(maintain_order=True).to_list()   # solve order
-        s.period = pd.MultiIndex.from_arrays(
-            [[solve_name] * len(period_list), period_list],
-            names=["solve", "period"],
-        )
-        s.dt = pd.MultiIndex.from_frame(
-            flex_data.dt.with_columns(pl.lit(solve_name).alias("solve"))
-                .select("solve", "d", "t").to_pandas(),
-            names=["solve", "period", "time"],
-        )
-    else:
-        s.period = empty_multi_index(["solve", "period"])
-        s.dt = empty_multi_index(["solve", "period", "time"])
-
-    # d_realized_period / d_realize_invest / dt_realize_dispatch /
-    # d_realize_dispatch_or_invest — these are subsets of period / dt.
-    # Prefer the explicit ``flex_data.realized_dispatch`` (period, step)
-    # frame when supplied — this restricts dispatch-time CSVs to the
-    # realized window and excludes foresight rows from rolling solves.
-    # Falls back to ``period`` / ``dt`` when no realized_dispatch is
-    # available (single-period fixtures where every period is realized).
-    if (flex_data.realized_dispatch is not None
-            and flex_data.realized_dispatch.height > 0):
-        rd_pl = flex_data.realized_dispatch
-        s.dt_realize_dispatch = pd.MultiIndex.from_frame(
-            rd_pl.with_columns(pl.lit(solve_name).alias("solve"))
-                .select("solve", "period", "step").to_pandas(),
-            names=["solve", "period", "time"],
-        )
-        # Preserve the canonical period order from ``flex_data.dt`` —
-        # ``realized_dispatch`` uniqueness can reorder periods, which
-        # breaks period-indexed CSV row order (e.g. ``unit_capacity__d``).
-        rd_periods_unordered = set(
-            rd_pl.select("period").unique().to_pandas()["period"].tolist()
-        )
-        if flex_data.dt is not None and flex_data.dt.height > 0:
-            dt_period_order = (flex_data.dt.select("d")
-                               .unique(maintain_order=True)
-                               .to_pandas()["d"].tolist())
-            rd_periods = [p for p in dt_period_order if p in rd_periods_unordered]
-        else:
-            rd_periods = list(rd_periods_unordered)
-        s.d_realized_period = pd.MultiIndex.from_arrays(
-            [[solve_name] * len(rd_periods), rd_periods],
-            names=["solve", "period"],
-        )
-    else:
-        # Without explicit ``realized_dispatch`` we cannot tell which
-        # rows of ``dt`` are realized vs foresight.  Emit empty sets so
-        # this solve contributes no realized rows to the per-roll
-        # union.  Single-solve modern fixtures always populate
-        # ``flex_data.realized_dispatch``; legacy/empty cases will
-        # surface as empty output which is still cleaner than leaking
-        # the full per-solve ``dt`` (including foresight horizons).
-        s.d_realized_period = empty_multi_index(["solve", "period"])
-        s.dt_realize_dispatch = empty_multi_index(
-            ["solve", "period", "time"],
-        )
-    # The steps at which this solve hands the nested storage fix down (its own plans_to_lower_solve_periods); empty for a
-    # solve without them.
-    fst = getattr(flex_data, "plan_timesteps", None)
-    if fst is not None and fst.height > 0 and {"period", "step"}.issubset(fst.columns):
-        s.dt_plan_timesteps = pd.MultiIndex.from_frame(
-            fst.select(pl.lit(solve_name).alias("solve"), pl.col("period").cast(pl.Utf8),
-                       pl.col("step").cast(pl.Utf8)).unique(maintain_order=True).to_pandas(),
-            names=["solve", "period", "time"],
-        )
-    else:
-        s.dt_plan_timesteps = empty_multi_index(
-            ["solve", "period", "time"],
-        )
-
-    # d_realize_invest — periods where invest *or divest* decisions are
-    # realized.  Use the union of ed_invest_set and ed_divest_set "d"
-    # columns: scenarios that only divest (e.g. ``coal_retire``) have
-    # empty ed_invest_set but non-empty ed_divest_set, and we still need
-    # those periods in d_realize_invest so the drop_levels inner-join
-    # against ed_divest doesn't collapse to empty (which was leaving
-    # ``divested`` as NaN in ``unit_capacity__d.csv``).
-    #
-    # Intersect with ``realized_dispatch`` periods: ed_invest_set covers
-    # CANDIDATE (e, d) pairs which include lookahead periods (e.g.
-    # test_a_lot_but_not_multi_year has p2020 realized + p2025 lookahead;
-    # ed_invest_set spans both, but only p2020 is a REALIZED invest
-    # period).  Without this filter, ``unit_capacity__d`` emitted both
-    # p2020 and p2025 rows instead of just p2020.
-    #
-    # A solve that realizes no dispatch (a forecasts-only stochastic fan
-    # with no realization solve) has no realized-dispatch periods to
-    # intersect with: its candidates are the forecast-branch copies, whose
-    # investment is never realized.  It is intersected with the solve's
-    # realized investment periods instead (the period labels of its fans).
-    # A realized investment period need not be a realized dispatch period
-    # (``realized_invest_periods`` not within ``realized_periods``): it is
-    # kept too, else its invested capacity and investment cost have no row.
-    # Without either source (FlexData built by hand) nothing is filtered.
-    #
-    # Under ``investments_after_reveal_period`` the reveal period's investment
-    # and retirement are decided on the forecast copies of the period (one
-    # value in all of them): their rows are also read at the fan's label, the
-    # realized period whose branch-weighted decision ``v_invest_fan`` /
-    # ``v_divest_fan`` carries (``_fan_labels.with_label_rows``).  The copies of
-    # a look-ahead period map to an unrealized label and are filtered out.
-    from flextool.process_outputs._fan_labels import fan_branch_labels, with_label_rows
-
-    fan_branch_of = fan_branch_labels(flex_data)
-    ed_invest_rows = with_label_rows(flex_data.ed_invest_set, fan_branch_of, ("d",))
-    ed_divest_rows = with_label_rows(flex_data.ed_divest_set, fan_branch_of, ("d",))
-    invest_periods_list: list = []
-    seen: set = set()
-    realized_filter: "set | None" = None
-    if len(s.d_realized_period) > 0:
-        realized_filter = set(s.d_realized_period.get_level_values("period").tolist())
-        if flex_data.realized_invest_periods is not None:
-            realized_filter |= set(flex_data.realized_invest_periods)
-    elif flex_data.realized_invest_periods is not None:
-        realized_filter = set(flex_data.realized_invest_periods)
-    for src in (ed_invest_rows, ed_divest_rows):
-        if (src is not None and src.height > 0
-                and "d" in src.columns):
-            for d in src.select("d").unique(maintain_order=True).to_pandas()["d"].tolist():
-                if d in seen:
-                    continue
-                if realized_filter is not None and d not in realized_filter:
-                    continue
-                seen.add(d)
-                invest_periods_list.append(d)
-    invest_periods = invest_periods_list
-    s.d_realize_invest = pd.MultiIndex.from_arrays(
-        [[solve_name] * len(invest_periods), invest_periods],
-        names=["solve", "period"],
-    )
-    # d_realize_dispatch_or_invest = d_realized_period ∪ d_realize_invest.
-    # Use realized-dispatch periods (not all dt periods) so foresight
-    # periods don't leak into invest/period-aggregate outputs.  Reuse
-    # the canonically ordered ``d_realized_period`` we just built.
-    realized_periods: list = list(
-        s.d_realized_period.get_level_values("period")
-    ) if len(s.d_realized_period) > 0 else []
-    # A solve that realizes no dispatch reports its realized investment
-    # periods (the period labels of a forecasts-only fan).
-    no_dispatch_invest: list = (
-        list(flex_data.realized_invest_periods)
-        if not realized_periods and flex_data.realized_invest_periods else [])
-    # In the solve's period order (:func:`_solve_period_order`): the capacity, retirement and cost tables take their
-    # rows and "the period before" from this order (``drop_levels.run_periods``).
-    rank = {d: i for i, d in enumerate(_solve_period_order(flex_data, fan_branch_of))}
-    union_periods = sorted(dict.fromkeys(realized_periods + invest_periods + no_dispatch_invest),
-                           key=lambda d: rank.get(str(d), len(rank)))
-    s.d_realize_dispatch_or_invest = pd.MultiIndex.from_arrays(
-        [[solve_name] * len(union_periods), union_periods],
-        names=["solve", "period"],
-    )
-
-    # ed_invest / ed_divest — (entity, period).
-    s.ed_invest = _multi_index_with_solve(
-        ed_invest_rows, solve_name=solve_name,
-        dims=("e", "d"), names=["entity", "period"],
-    )
-    s.ed_divest = _multi_index_with_solve(
-        ed_divest_rows, solve_name=solve_name,
-        dims=("e", "d"), names=["entity", "period"],
-    )
-
-    # edd_invest_commission / edd_invest_in_construction — (entity,
-    # period_invest, period): the period in which the capacity of an
-    # investment decision starts to operate, and the periods in which it
-    # is in construction.  Only a solve with a construction lead time has
-    # them; empty otherwise (the decision comes online in its own period).
-    # The fan's investment of a recourse solve is reported at its label (``v_invest_fan``): the start of
-    # operation and the operating window of a branch decision are also read at the labels (``_fan_labels``).
-    from flextool.process_outputs._fan_labels import recourse_branch_labels
-
-    branch_of = recourse_branch_labels(flex_data)
-    for attr in ("edd_invest_commission", "edd_invest_in_construction"):
-        frame = getattr(flex_data, attr, None)
-        if frame is not None and frame.height > 0:
-            frame = frame.select(pl.col(c).cast(pl.Utf8) for c in ("e", "d_invest", "d"))
-            if attr == "edd_invest_commission":
-                frame = with_label_rows(frame, branch_of, ("d_invest", "d"))
-        setattr(s, attr, _multi_index_with_solve(
-            frame, solve_name=solve_name, dims=("e", "d_invest", "d"),
-            names=["entity", "period_invest", "period"],
-        ))
-
     # process__node__profile__profile_method — DataFrame from FlexData
     # process_profile_upper / lower / fixed.
     pieces: list[pd.DataFrame] = []
@@ -838,164 +622,6 @@ def read_sets(
         s.process__node__profile__profile_method = empty_multi_index(
             ["process", "node", "profile", "profile_method"]
         )
-
-    # ─── Time helpers ─────────────────────────────────────────────────────
-    if (flex_data.dtttdt is not None and flex_data.dtttdt.height > 0):
-        cols = flex_data.dtttdt.columns
-        # Expected: (d, t, t_previous, t_previous_within_timeset, d_previous, t_previous_within_solve)
-        pdf = flex_data.dtttdt.with_columns(
-            pl.lit(solve_name).alias("solve")
-        ).to_pandas()
-        # Map flex names → legacy names
-        rename = {"d": "period", "t": "time"}
-        pdf = pdf.rename(columns=rename)
-        # Order: solve, period, time, t_previous, t_previous_within_timeset,
-        #        d_previous, t_previous_within_solve
-        legacy_names = ["solve", "period", "time", "t_previous",
-                        "t_previous_within_timeset", "d_previous",
-                        "t_previous_within_solve"]
-        # Only keep columns we have
-        use_cols = ["solve", "period", "time"] + [
-            c for c in legacy_names[3:] if c in pdf.columns
-        ]
-        s.dtttdt = pd.MultiIndex.from_frame(
-            pdf[use_cols], names=use_cols,
-        )
-    else:
-        s.dtttdt = empty_multi_index(
-            ["solve", "period", "time", "t_previous"]
-        )
-
-    # dtt_within_period — (solve, period, time, t_previous_within_period):
-    # the bind_within_period predecessor of each step in its own period (the
-    # first step wraps to the period's own last step); the model's lag
-    # (FlexData.dtttdt_within_period).
-    wp_lag = getattr(flex_data, "dtttdt_within_period", None)
-    if wp_lag is not None and wp_lag.height > 0:
-        pdf = (wp_lag.select(pl.lit(solve_name).alias("solve"),
-                             pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
-                             pl.col("t_previous_within_period").cast(pl.Utf8))
-               .sort("d", "t").to_pandas())
-        s.dtt_within_period = pd.MultiIndex.from_frame(
-            pdf, names=["solve", "period", "time", "t_previous_within_period"])
-    else:
-        s.dtt_within_period = empty_multi_index(["solve", "period", "time", "t_previous_within_period"])
-
-    # dtt_within_solve — (solve, period, time, d_previous, t_previous_within_solve): the bind_within_solve
-    # predecessors that differ from dtttdt's (with a stochastic fan in the solve's first period, the first step of
-    # each root forecast continues from the last step of its own path); the model's lag
-    # (FlexData.dtttdt_within_solve).  Empty when that lag is dtttdt's.
-    ws_lag = getattr(flex_data, "dtttdt_within_solve", None)
-    if ws_lag is not None and ws_lag.height > 0 and flex_data.dtttdt is not None:
-        lag_cols = ("d", "t", "d_previous", "t_previous_within_solve")
-        ws_u = ws_lag.select(pl.col(c).cast(pl.Utf8) for c in lag_cols)
-        base_u = flex_data.dtttdt.select(pl.col(c).cast(pl.Utf8) for c in lag_cols)
-        pdf = (ws_u.join(base_u, on=list(lag_cols), how="anti")
-               .unique().sort("d", "t")
-               .select(pl.lit(solve_name).alias("solve"), *lag_cols)
-               .to_pandas())
-        s.dtt_within_solve = pd.MultiIndex.from_frame(
-            pdf, names=["solve", "period", "time", "d_previous", "t_previous_within_solve"])
-    else:
-        s.dtt_within_solve = empty_multi_index(["solve", "period", "time", "d_previous", "t_previous_within_solve"])
-
-    # dtt — typically (d, t, t_previous). Derive from dtttdt if available.
-    # Sort by (solve, period, time, t_previous) so the resulting
-    # MultiIndex follows the canonical iteration order — without
-    # this, downstream droplevel('t_previous') retains polars'
-    # ``unique()`` hash-order and writers like ``unit_ramps`` emit time
-    # columns out of order (e.g. coal_ramp_limit).
-    if (flex_data.dtttdt is not None and flex_data.dtttdt.height > 0):
-        pdf = (flex_data.dtttdt.with_columns(
-                  pl.lit(solve_name).alias("solve"),
-              )
-              .select("solve", "d", "t", "t_previous")
-              .unique()
-              .sort(["solve", "d", "t", "t_previous"])
-              .to_pandas())
-        s.dtt = pd.MultiIndex.from_frame(
-            pdf, names=["solve", "period", "time", "t_previous"],
-        )
-    else:
-        s.dtt = empty_multi_index(
-            ["solve", "period", "time", "t_previous"]
-        )
-
-    # ramp_link — (solve, period, time, period_previous, time_previous): the step each step's ramp is
-    # measured from — the adjacent predecessor of the solve (dt_ramp_link) or, at the first step of a
-    # continuation roll, the previous roll's last realized step (dt_ramp_carry).  Steps without one have
-    # no ramp.
-    link_parts = [f.select(pl.col(c).cast(pl.Utf8) for c in ("d", "t", "d_previous", "t_previous"))
-                  for f in (getattr(flex_data, "dt_ramp_link", None), getattr(flex_data, "dt_ramp_carry", None))
-                  if f is not None and f.height > 0]
-    if link_parts:
-        pdf = (pl.concat(link_parts)
-               .unique()
-               .with_columns(pl.lit(solve_name).alias("solve"))
-               .select("solve", "d", "t", "d_previous", "t_previous")
-               .sort(["solve", "d", "t"])
-               .to_pandas())
-        s.ramp_link = pd.MultiIndex.from_frame(
-            pdf, names=["solve", "period", "time", "period_previous", "time_previous"])
-    else:
-        s.ramp_link = empty_multi_index(["solve", "period", "time", "period_previous", "time_previous"])
-
-    # ramp_carry — the ramp_link rows of a continuation roll's first step that continue from the previous roll's
-    # last realized step (dt_ramp_carry, without the steps that also have an adjacent link): the model builds
-    # their ramp rows whatever the ramp room (``core._ramp._ramp_rows``); the ramp envelope reads them for the same rule.
-    carry = getattr(flex_data, "dt_ramp_carry", None)
-    if carry is not None and carry.height > 0:
-        cols = ("d", "t", "d_previous", "t_previous")
-        carry_u = carry.select(pl.col(c).cast(pl.Utf8) for c in cols)
-        linked = getattr(flex_data, "dt_ramp_link", None)
-        if linked is not None and linked.height > 0:
-            carry_u = carry_u.join(linked.select(pl.col(c).cast(pl.Utf8) for c in ("d", "t")),
-                                   on=["d", "t"], how="anti")
-        pdf = (carry_u.unique()
-               .with_columns(pl.lit(solve_name).alias("solve"))
-               .select("solve", *cols)
-               .sort(["solve", "d", "t"])
-               .to_pandas())
-        s.ramp_carry = pd.MultiIndex.from_frame(
-            pdf, names=["solve", "period", "time", "period_previous", "time_previous"])
-    else:
-        s.ramp_carry = empty_multi_index(["solve", "period", "time", "period_previous", "time_previous"])
-
-    # node_state_prev — (solve, node, period, time, period_prev, time_prev): the step whose state each storage
-    # step starts from in the storage balance (_self_discharge.state_links / previous_steps, the lags of
-    # core._node_balance._state_change_terms): the chronological predecessor, or the step a binding method relinks it to
-    # (bind_within_timeblock wraps the first step of a timeblock to the timeblock's last step).  A step without a
-    # row starts from a fixed / carried state or the free state of a representative block.  The ramp envelope
-    # caps the storage room toward a step with the state that step starts from.
-    from flextool.engine.model._common import _has_rows
-    from flextool.engine.model._self_discharge import previous_steps, state_links
-
-    prev_names = ["solve", "node", "period", "time", "period_prev", "time_prev"]
-    prev = None
-    if _has_rows(getattr(flex_data, "nodeState", None)) or _has_rows(getattr(flex_data, "nodeState_rp", None)):
-        prev = previous_steps(state_links(
-            flex_data, has_rp=_has_rows(getattr(flex_data, "nodeState_rp", None)),
-            has_nsb=_has_rows(getattr(flex_data, "nodeStateBlock", None))))
-    if prev is not None and prev.height > 0:
-        pdf = (prev.unique()
-               .with_columns(pl.lit(solve_name).alias("solve"))
-               .select("solve", "n", "d", "t", "d_prev", "t_prev")
-               .sort(["solve", "n", "d", "t"])
-               .to_pandas())
-        s.node_state_prev = pd.MultiIndex.from_frame(pdf, names=prev_names)
-    else:
-        s.node_state_prev = empty_multi_index(prev_names)
-
-    s.period__time_first = empty_multi_index(["solve", "period", "time"])
-    s.period_first_of_solve = empty_multi_index(["solve", "period"])
-    s.period_in_use = (
-        _multi_index_with_solve(
-            flex_data.period_in_use_set, solve_name=solve_name,
-            dims=("d",), names=["period"],
-        )
-        if flex_data.period_in_use_set is not None
-        else s.period
-    )
 
     # ─── Node-related sets ────────────────────────────────────────────────
     node_types = _node_types(flex_data)
@@ -1197,28 +823,6 @@ def read_sets(
         flex_data.d_leaf, dims=("d", "leaf"), names=("period", "leaf"),
     )
 
-    # forecast_period — the forecast-branch periods of the solve's
-    # stochastic fans (``b`` of every ``(d, b)`` row of ``period__branch``
-    # with ``b != d``).  ``drop_levels`` removes the unrealized ones from
-    # every output frame.  Solve-keyed, so a multi-solve run unions the
-    # forecast periods of every sub-solve (persisted unfiltered).  Empty for
-    # a deterministic solve.
-    pbf = flex_data.period_branch_full
-    forecast: list = []
-    if pbf is not None and pbf.height > 0:
-        forecast = list(dict.fromkeys(
-            str(b) for d, b in zip(pbf["d"].to_list(), pbf["b"].to_list()) if b != d))
-    s.forecast_period = pd.MultiIndex.from_arrays(
-        [[solve_name] * len(forecast), forecast], names=["solve", "period"])
-    # fan_label_period — the period labels of the solve's stochastic fans: the investment costs of the capacity
-    # that starts to operate in a fan are reported at its label (calc_costs).  Persisted whole, like
-    # forecast_period.  Empty for a deterministic solve.
-    from flextool.process_outputs._fan_labels import fan_branch_labels
-
-    fan_labels = list(dict.fromkeys(fan_branch_labels(flex_data).values()))
-    s.fan_label_period = pd.MultiIndex.from_arrays(
-        [[solve_name] * len(fan_labels), fan_labels], names=["solve", "period"])
-
     # ─── Group-related sets ───────────────────────────────────────────────
     s.groupInertia = _index_or_empty(flex_data.groupInertia, dim="g", name="group")
     s.groupCapacityMargin = _index_or_empty(
@@ -1310,18 +914,6 @@ def _multi_index_has_solve(obj) -> bool:
     return False
 
 
-def _series_or_df_has_solve(obj) -> bool:
-    if isinstance(obj, (pd.DataFrame, pd.Series)):
-        idx = obj.index
-        if isinstance(idx, pd.MultiIndex):
-            return "solve" in (idx.names or ())
-    return False
-
-
-def _set_is_solve_keyed(obj) -> bool:
-    return _multi_index_has_solve(obj) or _series_or_df_has_solve(obj)
-
-
 def with_static_attrs(ns: SimpleNamespace, static_ns: SimpleNamespace, solve_keyed) -> SimpleNamespace:
     """``ns`` with every attribute that is not solve-keyed (``solve_keyed(value)`` False) taken from ``static_ns``.
 
@@ -1344,6 +936,6 @@ def read_sets_static(flex_data: "FlexData", solution, *, solve_name: str = "solv
     view = static_data(flex_data)
     if view is flex_data:
         return ns
-    return with_static_attrs(ns, read_sets(view, solution, solve_name=solve_name), _set_is_solve_keyed)
+    return with_static_attrs(ns, read_sets(view, solution, solve_name=solve_name), _multi_index_has_solve)
 
 

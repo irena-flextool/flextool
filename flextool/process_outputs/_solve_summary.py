@@ -79,7 +79,7 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     )
     total_cost_full = total_cost_d.sum(axis=0) / 1000000
     # Realized periods: the rows of the periods some solve realizes (dispatch or investment), each once and
-    # from the start of the run (union_realized_slice / drop_levels).  The full horizon adds the rows no solve
+    # from the start of the run (persist_realized_slice / drop_levels).  The full horizon adds the rows no solve
     # realizes: the fixed cost of existing capacity in the last solve's look-ahead periods.
     realized_periods = s.d_realized_period.union(s.d_realize_invest)
     total_cost_realized = total_cost_d[total_cost_d.index.isin(realized_periods)].sum(axis=0) / 1000000

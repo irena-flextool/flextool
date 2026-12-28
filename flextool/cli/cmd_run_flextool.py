@@ -868,7 +868,10 @@ def build_parser() -> argparse.ArgumentParser:
                              'survives the run for inspection, and each '
                              'sub-solve dumps its inputs to input/ and '
                              'solve_data/ (one folder: a later sub-solve '
-                             'overwrites the files of an earlier one).')
+                             'overwrites the files of an earlier one). '
+                             'output_raw/ then also has the results of '
+                             'every solve, one parquet file per table and '
+                             'solve (<table>__<solve>.parquet).')
 
     return parser
 
@@ -1080,6 +1083,7 @@ def main():
         logging.warning(*msg)
     _restore_signals = _install_termination_handlers()
     state, exit_code, error = "succeeded", 0, None
+    raw_results_before = _raw_results_state(work_folder)
     try:
         _run_scenario(
             args=args, run_options=run_options, rec=rec, scenario_name=scenario_name,
@@ -1110,6 +1114,8 @@ def main():
         error = {"type": type(exc).__name__, "message": str(exc)}
         raise
     finally:
+        if state != "succeeded":
+            _say_how_to_look_at_raw_results(work_folder, csv_dump=args.csv_dump, before=raw_results_before)
         rec.finish(state, exit_code=exit_code, error=error)
         _cleanup_run_record()
         _restore_signals()
@@ -1122,6 +1128,26 @@ EXIT_OUTPUT_FAILED = 3
 #: The exit code of a run whose results are complete but whose record in the Output-info database (the second
 #: positional argument) could not be written.  The run record says ``succeeded``: the results are usable.
 EXIT_OUTPUT_INFO_FAILED = 5
+
+
+def _raw_results_state(work_folder: Path) -> "tuple[int, int] | None":
+    """The time and size of the file of raw results in *work_folder*; None without one."""
+    try:
+        stat = (work_folder / 'output_raw' / 'rolls.arrows').stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _say_how_to_look_at_raw_results(work_folder: Path, *, csv_dump: bool, before: "tuple[int, int] | None") -> None:
+    """One line about the raw results that a run which did not finish leaves in its work folder (with ``--csv-dump`` they are
+    also there as one file per table and solve).  Nothing about those of an earlier run: *before* is their state at the
+    start of this one (:func:`_raw_results_state`)."""
+    from flextool.process_outputs.roll_store import HOW_TO_LOOK_INSIDE, STORE_FILE
+    path = work_folder / 'output_raw' / STORE_FILE
+    if not csv_dump and _raw_results_state(work_folder) not in (None, before):
+        logging.info("The results of the solves that finished are in %s, which only FlexTool can read.  %s", path,
+                     HOW_TO_LOOK_INSIDE)
 
 
 def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_path, output_location,
@@ -1310,14 +1336,10 @@ def _write_results(*, args, rec, scenario_name, last_step, run_options, work_fol
         try:
             # Multi-solve (rolling) note: the last step alone would
             # collapse par/s to the final roll's (d,t).  write_outputs
-            # detects the per-roll realized slices persisted under
-            # ``output_raw/`` (``has_persisted_slices``) and unions them
-            # into the full-timeline par/s; ``last_step`` then only
-            # supplies the static (solve-invariant) attrs + the per-attr
-            # shape template.  We deliberately do NOT pass ``solve_steps``
-            # here — the union activates on persisted-parquet presence and
-            # carries solve labels via parquet filenames + the
-            # ``output_raw/_solve_order.txt`` creation-order manifest.
+            # takes the realized slices of every solve from
+            # ``output_raw/rolls.arrows`` (process_outputs.roll_store);
+            # ``last_step`` then only supplies the static (solve-invariant)
+            # attrs + the per-attr shape template.
             wo_flex_data = last_step.flex_data if last_step else None
             if _benders_results == "invest_slice":
                 # The Benders solve has no dispatch: its data realize no dispatch step (as its slices do).
@@ -1349,6 +1371,7 @@ def _write_results(*, args, rec, scenario_name, last_step, run_options, work_fol
                 results_db_url=args.results_db_url,
                 settings_warnings=False,  # shown once, after the run record started
                 last_solve_investment_only=_benders_results == "invest_slice",
+                roll_store=getattr(last_step, "roll_store", None),
             )
         except ViewerFilesFailed as exc:
             # Every result was written; only result viewer files are missing (each logged at error level).
@@ -1360,8 +1383,8 @@ def _write_results(*, args, rec, scenario_name, last_step, run_options, work_fol
                            seconds=time.perf_counter() - t_write_outputs,
                            t_start=t_write_outputs)
 
-    # output_raw/ is the cascade's intermediate parquet stash for
-    # write_outputs to consume. Keep it on disk only when the user
+    # output_raw/ holds the results of the solves for write_outputs to
+    # consume. Keep it on disk only when the user
     # opted in via --csv-dump (debug). On a normal run the user only
     # wants the canonical output_parquet/<scenario>/ tree.
     if not args.csv_dump:

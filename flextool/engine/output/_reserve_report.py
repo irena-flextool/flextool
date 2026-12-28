@@ -4,9 +4,9 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_reserve_report` evaluates the solve's reserve requirement rows
 (:func:`reserve_requirement_report`) and
 
-* writes ``output_raw/reserve_group__<solve>.parquet`` (one row per reserve, direction, group and step: the
+* writes the report ``reserve_group`` (one row per reserve, direction, group and step: the
   requirement of each method, the binding row, the reserve provided and counted, the shortfall) and
-  ``output_raw/reserve_group_provider__<solve>.parquet`` (each provider's counted reserve), filtered to the steps
+  the report ``reserve_group_provider`` (each provider's counted reserve), filtered to the steps
   the solve realizes.  :func:`read_reserve_report_parts` unions them over the solves, a step taken from the last
   solve that realizes it (as the other per-step outputs);
 * prints one line per group step whose shortfall does not match its largest deficit (the row evaluation and the LP
@@ -21,7 +21,6 @@ live, :func:`write_reserve_report` evaluates the solve's reserve requirement row
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -38,6 +37,8 @@ from flextool.engine.model._reserve import (
 
 if TYPE_CHECKING:
     from polar_high import Solution
+
+    from flextool.process_outputs.roll_store import RollBlock, StoredRolls
 
 _logger = logging.getLogger(__name__)
 
@@ -402,7 +403,7 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     return summary, provider, violations
 
 
-def write_reserve_report(sol: "Solution", flex_data, *, output_dir: Path, solve_name: str, provider=None
+def write_reserve_report(sol: "Solution", flex_data, *, block: "RollBlock", solve_name: str, provider=None
                          ) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
     """Evaluate, persist and check the reserve requirement of one solve (module docstring); returns ``(summary,
     provider)`` with a leading ``solve`` column, filtered to the realized steps, or None when the solve has no
@@ -419,10 +420,8 @@ def write_reserve_report(sol: "Solution", flex_data, *, output_dir: Path, solve_
                                          for frame in (summary, provider, violations))
     summary, provider = (frame.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), pl.all())
                          for frame in (summary, provider))
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    summary.write_parquet(output_dir / f"{REPORT_PREFIX}__{solve_name}.parquet")
-    provider.write_parquet(output_dir / f"{PROVIDER_PREFIX}__{solve_name}.parquet")
+    block.report(REPORT_PREFIX, summary)
+    block.report(PROVIDER_PREFIX, provider)
     near_optimal = not getattr(sol, "optimal", True)
     for line in check_lines(violations, solve_name, near_optimal=near_optimal):
         print(line, flush=True)
@@ -430,17 +429,12 @@ def write_reserve_report(sol: "Solution", flex_data, *, output_dir: Path, solve_
     return summary, provider
 
 
-def read_reserve_report_parts(output_dir: Path, prefix: str, solve_order: "dict[str, int] | None" = None
-                              ) -> "pl.DataFrame | None":
-    """The per-solve parquets ``<prefix>__<solve>.parquet`` of ``output_dir`` unioned over the solves: each
-    ``(period, time)`` step from the last solve (in ``solve_order``, else file order) that has it, as the other
-    per-step outputs (``drop_levels``, keep last).  None without any row."""
-    parts = sorted(Path(output_dir).glob(f"{prefix}__*.parquet"))
-    frames = [f for f in (pl.read_parquet(p) for p in parts) if f.height > 0]
+def read_reserve_report_parts(rolls: "StoredRolls", prefix: str) -> "pl.DataFrame | None":
+    """The report *prefix* of the solves of *rolls* unioned: each ``(period, time)`` step from the last solve that has
+    it, as the other per-step outputs (``drop_levels``, keep last).  None without any row."""
+    frames = [f for f in rolls.reports(prefix) if f.height > 0]
     if not frames:
         return None
-    order = solve_order or {}
-    frames.sort(key=lambda f: order.get(str(f["solve"][0]), -1))
     union = pl.concat([f.with_columns(__part=pl.lit(i, dtype=pl.Int32)) for i, f in enumerate(frames)],
                       how="vertical_relaxed")
     owner = union.group_by("period", "time").agg(pl.col("__part").max())

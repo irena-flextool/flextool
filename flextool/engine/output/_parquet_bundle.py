@@ -627,7 +627,7 @@ def _is_per_roll_slice_intermediate(name: str) -> bool:
 
     The output-union fix (``persist_realized_slice``) writes one
     ``<attr>__<solve>.parquet`` per cascade sub-solve for every per-roll-
-    VARYING parameter and set, then ``union_realized_slice`` concatenates
+    VARYING parameter and set, then ``persist_realized_slice.over_all_solves`` concatenates
     them at output time.  ``output_raw/`` is the cascade's intermediate
     stash: ``cmd_run_flextool`` ``shutil.rmtree``s it after consumption
     (unless ``--csv-dump``), so these slices are never a persisted

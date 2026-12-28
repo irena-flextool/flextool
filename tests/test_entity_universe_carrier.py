@@ -3,7 +3,7 @@ the solve-invariant ``p_all_entity_unitsize`` carrier — including invest
 candidates absent from THIS sub-solve's per-step sets.
 
 ``read_parameters`` densifies its (entity, period) frames (``entity_fixed_cost``,
-``entity_annual_discounted``, ...) over ``_build_entity_universe``.
+``entity_annuity``, ...) over ``entity_universe``.
 That universe used to be built only from the current sub-solve's
 ``nodeBalance`` / ``process_source_sink`` / ``ed_invest_set`` /
 ``ed_divest_set``.  But ``v.invest`` / ``v.divest`` carry the
@@ -22,11 +22,11 @@ from types import SimpleNamespace
 import polars as pl
 from polar_high import Param
 
-from flextool.process_outputs.read_parameters import _build_entity_universe
+from flextool.process_outputs._solve_parameters import entity_universe
 
 
 def _fake_flex_data(*, with_carrier: bool):
-    """Minimal ``flex_data`` shape that ``_build_entity_universe`` reads.
+    """Minimal ``flex_data`` shape that ``entity_universe`` reads.
 
     The per-solve sets mention only ``Aruba_*`` entities; the carrier
     additionally carries ``CaboVerde_wind`` — an invest candidate from a
@@ -57,7 +57,7 @@ def _fake_flex_data(*, with_carrier: bool):
 def test_universe_includes_carrier_only_entity():
     """The carrier-only invest candidate must appear in the universe,
     even though no per-solve set mentions it."""
-    universe = _build_entity_universe(_fake_flex_data(with_carrier=True))
+    universe = entity_universe(_fake_flex_data(with_carrier=True))
     assert "CaboVerde_wind" in universe, (
         "invest candidate present only in p_all_entity_unitsize must still "
         "land in the densify universe so the (entity, period) frames cover it"
@@ -70,6 +70,6 @@ def test_universe_includes_carrier_only_entity():
 def test_universe_without_carrier_omits_other_roll_entity():
     """Without the carrier (CSV/fixture path), the universe is just the
     per-solve sets and does NOT invent the other-roll entity."""
-    universe = _build_entity_universe(_fake_flex_data(with_carrier=False))
+    universe = entity_universe(_fake_flex_data(with_carrier=False))
     assert "CaboVerde_wind" not in universe
     assert {"Aruba_elec", "Aruba_coal", "Aruba_coal_src"} <= set(universe)

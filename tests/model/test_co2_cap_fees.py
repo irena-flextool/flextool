@@ -40,6 +40,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.process_outputs.roll_store import StoredRolls
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.coded_warnings import capture_coded
 from tests._support.provider import record_totals
@@ -140,7 +141,7 @@ def _coal(step) -> list[float]:
 def _report(folder) -> pl.DataFrame:
     from flextool.engine.output._priced_limits_report import read_priced_limits_parts
 
-    return read_priced_limits_parts(folder / "w" / "output_raw")
+    return read_priced_limits_parts(StoredRolls(folder / "w" / "output_raw"))
 
 
 PERIOD_CAP = ("co2_max_annual", b64(4380.0))
@@ -311,7 +312,7 @@ def test_nested_lower_solve_follows_a_plan_that_paid_the_fee(tmp_path):
     for step in lower:
         assert step.solution.optimal
     assert [s.solution.obj / FACTOR for s in lower] == pytest.approx([20.0, 20.0, 20.0, 10.0], rel=1e-9)
-    settled = read_priced_limits_parts(tmp_path / "w" / "output_raw").filter(pl.col("family") == "annual CO2 cap")
+    settled = read_priced_limits_parts(StoredRolls(tmp_path / "w" / "output_raw")).filter(pl.col("family") == "annual CO2 cap")
     assert settled["deviation"].to_list() == pytest.approx([2.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([40.0], abs=1e-7)
 

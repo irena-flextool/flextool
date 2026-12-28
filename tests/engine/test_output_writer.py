@@ -6,6 +6,7 @@ import pytest
 from flextool.engine.output._writer import (
     write_outputs_for_solve,
 )
+from flextool.process_outputs.roll_store import RollStore
 from tests._support.solutions import hand_solution
 
 
@@ -26,5 +27,5 @@ def test_write_outputs_for_solve_refuses_a_released_solution(tmp_path, released)
         sol.release_frames()
     (tmp_path / "solve_data").mkdir()
     with pytest.raises(RuntimeError, match="solve 'probe' has been released"):
-        write_outputs_for_solve(sol, work_folder=tmp_path, solve_name="probe")
+        write_outputs_for_solve(sol, work_folder=tmp_path, store=RollStore(tmp_path / "output_raw"), solve_name="probe")
     assert not (tmp_path / "output_raw").exists()

@@ -266,8 +266,8 @@ def test_a_solver_that_returns_no_duals_gives_empty_dual_cells(tmp_path, no_dual
     sol = hand_solution({"v_state": (("n", "d", "t"), rows)}, duals={"nodeBalance_eq": (("n", "d", "t"), rows)})
     sol.row_dual = no_duals
     keys = [("nodeBalance_eq", pl.DataFrame({"n": ["nA", "nB"], "d": ["d1", "d1"], "t": ["t1", "t1"]}))]
-    assert write_horizon_parts(sol, keys, work_folder=tmp_path, solve_name="s", roll_name="s", scale_the_objective=1.0,
-                               provider=None) == 2
+    assert write_horizon_parts(sol, keys, work_folder=tmp_path, solve_name="s", roll_name="s", number=1,
+                               scale_the_objective=1.0, provider=None) == 2
     state, balance = (pl.read_parquet(tmp_path / "output_raw" / "horizon" / name / "*.parquet")
                       for name in ("v_state", "nodeBalance_eq"))
     assert state["value"].to_list() == [1.0, 2.0] and state["reduced_cost"].to_list() == [None, None]

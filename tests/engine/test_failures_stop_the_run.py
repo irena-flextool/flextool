@@ -61,9 +61,9 @@ def test_a_failed_variable_writer_stops_write_all_variables(monkeypatch):
     solve's steps with 0."""
     from flextool.process_outputs.read_highs_solution import _write_all
 
-    monkeypatch.setattr(_write_all, "write_variable_parquet", _raise)
+    monkeypatch.setattr(_write_all, "write_variable", _raise)
     with pytest.raises(_Injected):
-        _write_all.write_all_variables(mock.MagicMock(), solve_name="s", output_dir=Path("unused"),
+        _write_all.write_all_variables(mock.MagicMock(), solve_name="s", block=mock.MagicMock(),
                                        specs=[SimpleNamespace(name="v_flow", output_name=None)])
 
 

@@ -2,7 +2,7 @@
 *cap_from_upper_level*): the per-solve parts of the result table ``group__co2_plan__period__t``.
 
 At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_for_solve`), while the solution is
-live, :func:`write_co2_plan_report` writes ``output_raw/co2_plan_report__<solve>.parquet``, long rows ``[solve,
+live, :func:`write_co2_plan_report` writes the report ``co2_plan_report``, long rows ``[solve,
 group, period, time, parameter, value]``:
 
 * ``planned`` — in a solve that hands a CO2 plan: the cumulative tonnes from the start of the period to the end of
@@ -19,8 +19,12 @@ group, period, time, parameter, value]``:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import polars as pl
+
+if TYPE_CHECKING:
+    from flextool.process_outputs.roll_store import RollBlock
 from flextool.engine.input._axis_enums import keys_utf8
 
 REPORT_PREFIX = "co2_plan_report"
@@ -29,7 +33,7 @@ _SCHEMA = {"solve": pl.Utf8, "group": pl.Utf8, "period": pl.Utf8, "time": pl.Utf
 
 
 def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: Path) -> "pl.DataFrame | None":
-    """The rows of ``co2_plan_report__<solve>.parquet`` (module docstring); None when there are none."""
+    """The rows of ``co2_plan_report`` (module docstring); None when there are none."""
     from flextool.engine.model._run_totals import branch_anchors
     from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions
     from flextool.engine.preprocess.flex_data._handoff_co2 import co2_plan, plan_groups
@@ -92,14 +96,10 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
     return out.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), pl.all()).cast(_SCHEMA)
 
 
-def write_co2_plan_report(sol, flex_data, *, output_dir: Path, solve_name: str, provider,
-                          work_folder: Path) -> "Path | None":
-    """Write ``co2_plan_report__<solve>.parquet`` (module docstring); None (no file) when there are no rows."""
+def write_co2_plan_report(sol, flex_data, *, block: "RollBlock", solve_name: str, provider,
+                          work_folder: Path) -> None:
+    """Write the report ``co2_plan_report`` (module docstring); nothing when there are no rows."""
     rows = co2_plan_report(sol, flex_data, solve_name=solve_name, provider=provider, work_folder=work_folder)
     if rows is None or rows.height == 0:
-        return None
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir / f"{REPORT_PREFIX}__{solve_name}.parquet"
-    rows.write_parquet(path)
-    return path
+        return
+    block.report(REPORT_PREFIX, rows)

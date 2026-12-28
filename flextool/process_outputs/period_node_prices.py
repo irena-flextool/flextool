@@ -8,7 +8,6 @@ import pandas as pd
 import polars as pl
 
 from flextool.engine.output._prices import node_duals, node_period_prices
-from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs.read_highs_solution import (
     _load_canonical_d_order,
     _resolve_inv_scale_the_objective,
@@ -18,13 +17,14 @@ if TYPE_CHECKING:
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
+    from flextool.process_outputs.roll_store import RollBlock
 
 
 def write_v_dual_node_balance_period(
     sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
 ) -> "Path | None":
@@ -59,7 +59,4 @@ def write_v_dual_node_balance_period(
     index = pd.MultiIndex.from_tuples([(solve_name, d) for d in rows], names=["solve", "period"])
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
 
-    path = Path(output_dir) / f"v_dual_node_balance_period__{solve_name}.parquet"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_lean_parquet(out, path)
-    return path
+    block.variable("v_dual_node_balance_period", out)

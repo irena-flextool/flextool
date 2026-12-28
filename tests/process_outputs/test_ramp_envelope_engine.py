@@ -106,12 +106,13 @@ def _envelope(tmp_path_factory, alt: str, entities: list, values: list, n_steps:
 def _results(tmp_path_factory, alt: str, entities: list, values: list, n_steps: int = 4, **kwargs):
     """``(par, s, r)`` of the solved case, read and post-processed as the output writer does."""
     from flextool.process_outputs.process_results import post_process_results
+    from flextool.process_outputs.roll_store import StoredRolls
     from flextool.process_outputs.write_outputs import _read_outputs
 
     steps, work, _ = _solve(tmp_path_factory, alt, entities, values, n_steps, **kwargs)
     last = next(reversed(steps.values()))
     with contextlib.redirect_stdout(io.StringIO()):
-        par, s, v = _read_outputs(str(work / "output_raw"), flex_data=last.flex_data, solution=last.solution,
+        par, s, v = _read_outputs(StoredRolls(work / "output_raw"), flex_data=last.flex_data, solution=last.solution,
                                   solve_name=last.solve_name, flex_data_provider=last.flex_data_provider)
         r = post_process_results(par, s, v)
     return par, s, r

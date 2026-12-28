@@ -2,7 +2,7 @@
 Solved LP → parquet extractor.
 
 Pipeline: ``polar_high.Solution`` → VARIABLE_SPECS harvest →
-``output_raw/*.parquet`` → downstream pandas.
+the solve's :class:`~flextool.process_outputs.roll_store.RollBlock` → downstream pandas.
 
 Design
 ------
@@ -19,27 +19,26 @@ Storage layout: wide.  Row MultiIndex = ``(solve, period, time)`` (or
 ``(solve, period)`` for non-time vars), column (Multi)Index = the
 remaining variable indices.  Matches the shape of
 ``read_variables.read_variables`` outputs exactly, so downstream
-``calc_*.py`` code is unchanged.  Persisted via
-``flextool.lean_parquet.write_lean_parquet`` — compact level-name
-metadata in the parquet footer.
+``calc_*.py`` code is unchanged.
 
 Public API
 ----------
 * :data:`VARIABLE_SPECS` — list of :class:`VariableSpec` describing every
-  variable that has parquet coverage.  Add a new line here to add a new
+  variable that is written.  Add a new line here to add a new
   variable.
-* :func:`extract_variable` — single variable → wide DataFrame.
-* :func:`write_variable_parquet` — single variable → parquet file.
-* :func:`write_all_variables` — iterate :data:`VARIABLE_SPECS` and write
-  one parquet per variable for a given solve.
-* Loading: use :func:`flextool.lean_parquet.read_lean_parquet` directly.
+* :func:`variable_cells` — single variable → its cells over the realized
+  rows; :func:`extract_variable` — the same as a wide DataFrame.
+* :func:`write_variable` — single variable → its table in the block.
+* :func:`write_all_variables` — iterate :data:`VARIABLE_SPECS` and the
+  custom writers for a given solve.
+* Loading: :class:`flextool.process_outputs.roll_store.StoredRolls`.
 
 Usage (``engine.output._writer``, after an accepted solve)::
 
     from flextool.process_outputs.read_highs_solution import write_all_variables
     write_all_variables(
         sol, solve_name=current_solve,
-        output_dir=wf / "output_raw",
+        block=block,
         realized_dispatch_csv=wf / "solve_data/realized_dispatch.csv",
     )
 
@@ -48,7 +47,7 @@ Modules
 * ``_specs``: :class:`VariableSpec`, :data:`VARIABLE_SPECS` and the objective-scale helpers.
 * ``_index``: the provider lookup, the realized ``(period, time)`` / period loaders, the canonical period and step
   orders, the roll-level solve name.
-* ``_extract``: :func:`extract_variable`, :func:`write_variable_parquet`.
+* ``_extract``: :func:`extract_variable`, :func:`write_variable`.
 * ``_writers``: the custom writers (objective, invest duals by class, node and reserve prices, self-discharge,
   representative-period level, storage plan, fan, divest-built, extend).
 * ``_write_all``: :func:`write_all_variables`.
@@ -75,7 +74,8 @@ from flextool.process_outputs.read_highs_solution._index import (
 from flextool.process_outputs.read_highs_solution._extract import (
     empty_variable_frame as empty_variable_frame,
     extract_variable as extract_variable,
-    write_variable_parquet as write_variable_parquet,
+    variable_cells as variable_cells,
+    write_variable as write_variable,
 )
 from flextool.process_outputs.read_highs_solution._writers import (
     DIVEST_BUILT_OUTPUTS as DIVEST_BUILT_OUTPUTS,
