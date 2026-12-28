@@ -250,10 +250,15 @@ changes in the results, see the first two sections below.
   - Run such models again.  Without a `self_discharge_loss`, or without these options, nothing changes.
 - **A reserve group could count its reserve twice** (wrong since 4.2.0), so too little reserve was held and the shortfall was
   reported too small.
-  - It happened when all of these held: the group's `reserve_method` combines *timeseries* or *dynamic* with *large_failure*;
-    another group has the same reserve and direction with a method without *large_failure*; a unit, connection or storage that
-    provides it has a coarser time step (`new_stepduration` of a group); and the solve has at least 100 pairs of a provider
-    and a time step.
+  - It happened when all of these held:
+    - the group's `reserve_method` combines *timeseries* or *dynamic* with *large_failure*, and one of its units or
+      connections has a `large_failure_ratio`;
+    - another group has the same reserve and direction, and *large_failure* does not apply to it: its method is without it, or
+      none of its units and connections has a `large_failure_ratio`;
+    - a unit, connection or storage that provides a reserve has a coarser time step (`new_stepduration` of a group).
+  - Only very small solves escaped: those with fewer than 100 reserve decisions, counting one for each provider, reserve,
+    direction and time step.  Two units that provide upward and downward reserve have 192 over 48 hours.
+  - Since 4.6.0 the log of such a run has lines "reserve requirement check: …" with a deficit larger than the shortfall.
   - Run such models again.  They can hold more reserve now, or pay more `penalty_reserve`.
 - **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The results showed too
   little loss after an investment and too much after a retirement.  Affected is a storage with a `self_discharge_loss`
