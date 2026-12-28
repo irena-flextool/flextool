@@ -816,7 +816,10 @@ class FlexData:
     # :mod:`flextool._dc_power_flow` for the constraint emission.
     node_dc_power_flow: pl.DataFrame | None = None               # (n,)
     connection_dc_power_flow: pl.DataFrame | None = None         # (p,)
-    node_reference_angle: pl.DataFrame | None = None             # (n,)
+    # The lines with capacity, or an investment option, in each period: the network of the period, with one reference
+    # node per connected part (flex_data._dc_network).
+    dc_line_period: pl.DataFrame | None = None                   # (p, d)
+    node_reference_angle: pl.DataFrame | None = None             # (n, d)
     p_connection_susceptance: Param | None = None                # (p,)
     # Forward-direction (p, source, sink) mirror of process_source_toSink,
     # used to dedupe DC PF arcs.  process_source_sink doubles up 2-way

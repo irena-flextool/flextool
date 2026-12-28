@@ -249,7 +249,8 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "node_dc_power_flow": ("input", "node_dc_power_flow.csv", {"n": "node"}),
     "connection_dc_power_flow": ("input", "connection_dc_power_flow.csv",
                                   {"p": "process"}),
-    "node_reference_angle": ("input", "node_reference_angle.csv", {"n": "node"}),
+    "dc_line_period": ("solve_data", "dc_line_period.csv", {"p": "process", "d": "period"}),
+    "node_reference_angle": ("solve_data", "node_reference_angle.csv", {"n": "node", "d": "period"}),
     # ─── Stochastics ──────────────────────────────────────────────────
     "pdt_branch_weight": ("solve_data", "pdt_branch_weight.csv",
                            {"d": "period", "t": "time", "value": "value"}),

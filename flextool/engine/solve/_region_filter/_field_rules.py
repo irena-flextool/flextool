@@ -100,7 +100,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "online_min_time", "uptime_carry", "downtime_carry", "process_unit", "process_sink_inertia",
     "process_source_inertia", "process_sink_nonSync", "p_process_sink_inertia_constant",
     "p_process_source_inertia_constant", "process_delayed", "process_delayed__duration", "process_source_delayed",
-    "process_source_undelayed", "p_delay_history_input", "p_process_delay_weight", "connection_dc_power_flow",
+    "process_source_undelayed", "p_delay_history_input", "p_process_delay_weight", "connection_dc_power_flow", "dc_line_period",
     "p_connection_susceptance", "p_pdt_varCost_source", "p_pdt_varCost_sink", "p_pdt_varCost_process",
     # start-up input draws (STARTUP_FIELDS): their nodes are the unit's region's or shared (_validate_startup_nodes)
     "process_startup_node", "p_startup_energy", "startup_to_balance", "startup_from_commodity",

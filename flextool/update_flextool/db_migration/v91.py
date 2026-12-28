@@ -74,6 +74,15 @@ V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
         (_TRANSFER_METHOD, V89_TEXTS[_TRANSFER_METHOD][1]),
         (("connection", "reactance"), V89_TEXTS[("connection", "reactance")][1]),
         (("connection", "startup_method"), CONNECTION_STARTUP_TEXT))},
+    ("group", "candidate_precapacity_to_avoid_big_m"): (
+        "[MW] Not applied by the model: a DC line without existing capacity carries no flow until invested in.\n"
+        "- Give such a line a **small `existing`** yourself, e.g. 0.1 MW.\n"
+        "- Constant.",
+        "[MW] Not applied by the model.\n"
+        "- A DC line without capacity is **left out** of the network in a solve that cannot invest in it.\n"
+        "- In a solve that can, it holds the angles of its nodes **equal** until it is built.\n"
+        "- A small `existing` does **not** avoid that.\n"
+        "- Constant."),
     _SYSTEM: (
         _SYSTEM_HEAD + "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity.\n"
         + _SYSTEM_TAIL,

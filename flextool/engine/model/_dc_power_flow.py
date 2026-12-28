@@ -2,7 +2,7 @@
 
 Owns the variable v_angle and the rows dc_reference_angle_eq and dc_flow_eq: the flow on each DC arc equals
 the connection's susceptance times the voltage-angle difference of its end nodes.  One node per connected
-component (node_reference_angle, chosen in input derivation) has its angle pinned to 0.  The reverse flow
+component of the period (node_reference_angle, preprocess/flex_data/_dc_network.py) has its angle pinned to 0.  The reverse flow
 v_flow_back of the arcs, its capacity row and its node-balance terms belong to model/core/, which shares them
 with the other method_2way_1var_off arcs; :func:`nodeBalance_back_flow_terms` builds those balance terms.
 
@@ -54,7 +54,6 @@ def load_data(inp_dir: str | Path, *, provider=None) -> dict:
 
         node_dc_power_flow         (n,)
         connection_dc_power_flow   (p,)
-        node_reference_angle       (n,)      angle pinned to 0
         p_connection_susceptance   Param (p,)
         process_source_toSink_dc   (p, source, sink), one orientation per arc
 
@@ -64,14 +63,12 @@ def load_data(inp_dir: str | Path, *, provider=None) -> dict:
     blank = dict(
         node_dc_power_flow       = None,
         connection_dc_power_flow = None,
-        node_reference_angle     = None,
         p_connection_susceptance = None,
         process_source_toSink_dc = None,
     )
 
     nd = _provider_column(provider, "input/node_dc_power_flow", "node", "n")
     cd = _provider_column(provider, "input/connection_dc_power_flow", "process", "p")
-    rd = _provider_column(provider, "input/node_reference_angle", "node", "n")
 
     pcs_raw = _provider_get(provider, "input/p_connection_susceptance", nonempty=True)
     pcs_param = None
@@ -87,7 +84,7 @@ def load_data(inp_dir: str | Path, *, provider=None) -> dict:
             df = df.with_columns(pl.col("value").cast(pl.Float64))
         pcs_param = Param(("p",), df)
 
-    if nd is None and cd is None and rd is None and pcs_param is None:
+    if nd is None and cd is None and pcs_param is None:
         return blank
 
     # One orientation per arc: process_source_sink lists a two-way connection in both directions, but
@@ -109,7 +106,6 @@ def load_data(inp_dir: str | Path, *, provider=None) -> dict:
     return dict(
         node_dc_power_flow       = nd,
         connection_dc_power_flow = cd,
-        node_reference_angle     = rd,
         p_connection_susceptance = pcs_param,
         process_source_toSink_dc = sst,
     )
@@ -210,15 +206,15 @@ def _eq_reference_angle(b: _Build) -> None:
     d = b.d
     if not _has_rows(d.node_reference_angle):
         return
-    ref_idx = d.node_reference_angle.join(d.dt, how="cross").select("n", "d", "t")
+    ref_idx = d.dt.join(d.node_reference_angle, on="d", how="inner").select("n", "d", "t")
     if ref_idx.height == 0:
         return
 
     # ─── EQ. ─── dc_reference_angle_eq ───────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_angle[n,d,t] = 0   ∀ n ∈ node_reference_angle, (d,t) ∈ dt
+    # v_angle[n,d,t] = 0   ∀ (n,d) ∈ node_reference_angle, (d,t) ∈ dt
     #   (a coarse-angle node: (d,b) its coarse steps, b = the step's first fine step)
-    # Fixes the angle reference of each connected DC network.
+    # Fixes the angle reference of each connected DC network of the period (the lines of dc_line_period).
     if b.angle_steps is not None:
         ref_idx = _coarse_flows.domain(b, ref_idx, b.angle_steps)
     b.m.add_cstr(
@@ -243,7 +239,9 @@ def _eq_dc_flow(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # (v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t]) · unitsize[p]
     #   = susceptance[p] · (v_angle[s,d,t] − v_angle[k,d,t])
-    #   ∀ (p,s,k) ∈ DC arcs (dc_arcs_frame), (d,t) ∈ dt
+    #   ∀ (p,s,k) ∈ DC arcs (dc_arcs_frame) with (p,d) ∈ dc_line_period, (d,t) ∈ dt
+    # A line without capacity in d that the solve cannot build is not in dc_line_period: its flow is 0, and a row
+    # would hold the angles of its nodes equal.
     # Linearised AC flow: the signed flow (MW) on a DC arc follows the angle difference of its end nodes.
     # v_flow_back is absent when the model has no reverse-flow variable.  The rows run over dt.
     # Row rule (coarse steps): a coarse line whose both end nodes are coarse-angle nodes gets one row per coarse
@@ -252,6 +250,10 @@ def _eq_dc_flow(b: _Build) -> None:
     # reads a coarse flow at its constant value (a coarse line in a component with a fine DC line holds the angle
     # difference of its per-step angles constant over the coarse step).
     over = dc_arcs.join(d.dt, how="cross").select("p", "source", "sink", "d", "t")
+    if d.dc_line_period is not None:
+        over = over.join(d.dc_line_period, on=["p", "d"], how="semi")
+    if over.height == 0:
+        return
     flow_signed = Where(v_flow, dc_arcs)
     if b.v_flow_back is not None:
         flow_signed = flow_signed - b.v_flow_back

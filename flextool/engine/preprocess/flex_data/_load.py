@@ -56,6 +56,7 @@ from flextool.engine.preprocess.flex_data._readers import (
 )
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._coarse import _apply_coarse_frames, _apply_coarse_process_frames
+from flextool.engine.preprocess.flex_data._dc_network import apply_dc_network
 from flextool.engine.preprocess.flex_data._load_topology import (
     _load_inflow_unmargined,
     _load_node,
@@ -834,6 +835,9 @@ def load_flextool(source: "Path | str | FlexInputSource",
             from flextool.engine.preprocess.params._derived import apply_delay_shifts
             apply_delay_shifts(flex_data, read_handoff_frame(provider, _dk.HANDOFF_DELAY_HISTORY)
                                if provider is not None else None)
+
+        # The DC power-flow lines and reference nodes of each period (the coarse frames below read them).
+        apply_dc_network(flex_data, provider)
 
         # Coarse new_stepduration groups: the coarse steps of their nodes, from this solve's own steps (every
         # solve, roll, nested and stochastic sub-solve).

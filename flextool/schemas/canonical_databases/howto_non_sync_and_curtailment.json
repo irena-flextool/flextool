@@ -1231,7 +1231,7 @@
       "candidate_precapacity_to_avoid_big_m",
       null,
       null,
-      "[MW] Not applied by the model: a DC line without existing capacity carries no flow until invested in.\n- Give such a line a **small `existing`** yourself, e.g. 0.1 MW.\n- Constant.",
+      "[MW] Not applied by the model.\n- A DC line without capacity is **left out** of the network in a solve that cannot invest in it.\n- In a solve that can, it holds the angles of its nodes **equal** until it is built.\n- A small `existing` does **not** avoid that.\n- Constant.",
       "network"
     ],
     [

@@ -416,12 +416,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "is named as (the network's groups, node).\n\n"
        "**How to fix:** nothing; set `reference_node` to choose it yourself.",
        severity=NOTE),
-    _w("W-0405", "line of a DC power-flow group has zero existing capacity; big-M needed",
+    _w("W-0405", "line of a DC power-flow group has no existing capacity",
        "DC power-flow line without existing capacity", _DC,
-       "A DC power-flow line with zero existing capacity needs big-M constraints. The debug log gives the "
-       "group's `candidate_precapacity_to_avoid_big_m`.\n\n"
-       "**How to fix:** give the line a small existing capacity (e.g. the "
-       "`candidate_precapacity_to_avoid_big_m` value)."),
+       "The line has no `existing` capacity in any period. In a solve that cannot build it, it is not part of the "
+       "network and changes nothing. In a solve that can invest in it, it holds the voltage angles of its two nodes "
+       "equal until it is built, so the power flows around it as if the two nodes were one, and building it can "
+       "look better than it is. The debug log says whether a solve can build the line.\n\n"
+       "**How to fix:** if the line exists, give its `existing`. For a new line, compare a scenario with the line as "
+       "`existing` to one without it."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "

@@ -9,6 +9,7 @@ from polar_high import Param
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._container import FlexData, structural_group_node
 from flextool.engine.input._axis_enums import frame_of, utf8_select
+from flextool.engine.preprocess._line_graph import network_of
 
 
 def _realized_steps(sd: Path, flex_data: "FlexData", *, provider: "object | None" = None) -> "pl.DataFrame | None":
@@ -421,7 +422,7 @@ def _dc_arcs_utf8(flex_data: "FlexData") -> "pl.DataFrame | None":
 
 def coarse_angle_steps(flex_data: "FlexData") -> pl.DataFrame:
     """``(n, d, b_first, t)`` (Utf8): the coarse steps of the *coarse-angle* nodes — the nodes of a DC network
-    component (the nodes of ``node_dc_power_flow`` joined by DC lines, ``_dc_power_flow.dc_arcs_frame``) whose
+    component (the nodes of ``node_dc_power_flow`` joined by the DC lines of the period, ``dc_line_period``) whose
     every node is coarse (``node_coarse_step``) with the same coarse steps and whose every DC line is a coarse
     process.  Their voltage angle is one value per coarse step.  Every other DC node keeps an angle per solve step
     (owner decision 2026-11-04, Q3), so a DC line at the solve's step keeps its per-step physics: a coarse angle
@@ -431,6 +432,7 @@ def coarse_angle_steps(flex_data: "FlexData") -> pl.DataFrame:
     constant over a coarse step, and the reference angle is 0, so one angle per coarse step is exact.  Empty
     without such a component."""
     empty = pl.DataFrame(schema={c: pl.Utf8 for c in ("n", "d", "b_first", "t")})
+    empty_arcs = pl.DataFrame(schema={c: pl.Utf8 for c in ("p", "source", "sink")})
     d = flex_data
     ncs = utf8_select(getattr(d, "node_coarse_step", None), ("n", "d", "b_first", "t"))
     dc_nodes = _frame_values(getattr(d, "node_dc_power_flow", None), "n")
@@ -438,31 +440,28 @@ def coarse_angle_steps(flex_data: "FlexData") -> pl.DataFrame:
     if ncs is None or not dc_nodes or not coarse_p or d.process_source_sink is None:
         return empty
     a = _dc_arcs_utf8(d)
-    arcs = [] if a is None else a.select("p", "source", "sink").unique().sort("p", "source", "sink").rows()
-    # Connected components of the DC network (union-find over the nodes of node_dc_power_flow).
-    parent = {n: n for n in dc_nodes}
-
-    def root(n: str) -> str:
-        while parent[n] != n:
-            parent[n] = parent[parent[n]]
-            n = parent[n]
-        return n
-
-    for _p, s, k in arcs:
-        rs, rk = root(s), root(k)
-        if rs != rk:
-            parent[max(rs, rk)] = min(rs, rk)
-    steps = {n: frozenset(g.select("d", "b_first", "t").rows())
-             for (n,), g in ncs.filter(pl.col("n").is_in(sorted(dc_nodes))).group_by("n")}
-    bad: set[str] = {root(n) for n in dc_nodes if n not in steps}
-    bad |= {root(s) for p, s, _k in arcs if p not in coarse_p}
-    first: dict[str, frozenset] = {}
-    for n in sorted(steps):
-        r = root(n)
-        if first.setdefault(r, steps[n]) != steps[n]:
-            bad.add(r)
-    keep = sorted(n for n in dc_nodes if root(n) not in bad)
-    return ncs.filter(pl.col("n").is_in(keep))
+    arcs = empty_arcs if a is None else a.select("p", "source", "sink").unique().sort("p", "source", "sink")
+    lines = utf8_select(getattr(d, "dc_line_period", None), ("p", "d"))
+    # The periods by their lines (all of them without dc_line_period): a line that is not in the network of a period
+    # does not join its nodes there.
+    by_lines: dict[tuple, list[str]] = {}
+    for period in ncs["d"].unique(maintain_order=True).to_list():
+        there = arcs if lines is None else arcs.join(lines.filter(pl.col("d") == period), on="p", how="semi")
+        by_lines.setdefault(tuple(there.rows()), []).append(period)
+    kept = []
+    for there, periods in by_lines.items():
+        in_periods = ncs.filter(pl.col("d").is_in(periods))
+        network = network_of(dc_nodes, [(s, k) for _p, s, k in there])
+        steps = {n: frozenset(g.select("d", "b_first", "t").rows())
+                 for (n,), g in in_periods.filter(pl.col("n").is_in(sorted(dc_nodes))).group_by("n")}
+        bad = {network[n] for n in dc_nodes if n not in steps}
+        bad |= {network[s] for p, s, _k in there if p not in coarse_p}
+        first: dict[str, frozenset] = {}
+        for n in sorted(steps):
+            if first.setdefault(network[n], steps[n]) != steps[n]:
+                bad.add(network[n])
+        kept.append(in_periods.filter(pl.col("n").is_in(sorted(n for n in dc_nodes if network[n] not in bad))))
+    return pl.concat(kept) if kept else empty
 
 
 #: The row families under the row rule (owner decision 2026-11-04) -> the row's name in the behaviour notice.

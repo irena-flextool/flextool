@@ -2,12 +2,13 @@
 
 Reads raw input through
 :class:`flextool.spinedb_backend.SpineDBBackend`, performs the
-BFS reference-node selection + susceptance computation, and emits four
+reference-node selection + susceptance computation, and emits five
 canonical frames into the :class:`FlexDataProvider`:
 
 * ``input/node_dc_power_flow``        single-column ``node``
 * ``input/connection_dc_power_flow``  single-column ``process``
 * ``input/node_reference_angle``      single-column ``node``
+* ``input/node_reference_order``      ``node, order``
 * ``input/p_connection_susceptance``  ``process, p_connection_susceptance``
 
 It returns the ct_method overrides (connection_name → overridden ct_method, for the group-level
@@ -17,7 +18,7 @@ It returns the ct_method overrides (connection_name → overridden ct_method, fo
 This module replaces the on-disk emission and the
 ``input_writer._write_dc_power_flow_data`` call site.  No CSV touches
 disk here; the cascade consumer (:mod:`flextool.engine.model._dc_power_flow`)
-reads the four frames from the Provider.
+reads the frames from the Provider.
 
 See ``specs/step_2_5_audit.md`` Section 7 item 9 for the migration
 plan and Section 1 for the input/output contract.
@@ -31,6 +32,9 @@ import polars as pl
 from flextool import run_warnings
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._storage_view import _leaves
+from flextool.engine.preprocess._line_graph import network_of
+from flextool.engine.preprocess.params._existing import INVEST_NOT_ALLOWED
 
 
 def group_override_conflicts(override_sources: "dict[str, dict[str, str]]") -> "dict[str, dict[str, str]]":
@@ -224,39 +228,6 @@ def derive_dc_power_flow(
                 susceptance_map[conn_name] = base_mva / reactance
             line_base_mva.setdefault(conn_name, {})[group_name] = base_mva
 
-        # --- Candidate pre-capacity warning ---
-        precapacity = 0.1
-        for pv in backend.find_parameter_values(
-            entity_class_name="group",
-            parameter_definition_name="candidate_precapacity_to_avoid_big_m",
-        ):
-            if pv["type"] is None:
-                continue
-            if pv["entity_byname"][0] == group_name:
-                precapacity = float(pv["parsed_value"])
-                break
-
-        # Existing of the connections, for the zero check only: the capacity (existing × virtual_unitsize when
-        # that is above 0) is zero exactly when existing is.
-        conn_existing: dict[str, float] = {}
-        for pv in backend.find_parameter_values(
-            entity_class_name="connection",
-            parameter_definition_name="existing",
-        ):
-            if pv["type"] is None:
-                continue
-            conn_name = pv["entity_byname"][0]
-            if conn_name in group_dc_connections:
-                val = pv["parsed_value"]
-                if isinstance(val, (int, float)):
-                    conn_existing[conn_name] = float(val)
-
-        for conn_name in group_dc_connections:
-            existing = conn_existing.get(conn_name, 0.0)
-            if existing == 0.0:
-                run_warnings.warn("W-0405", conn_name, details={
-                    conn_name: f"group '{group_name}', candidate_precapacity_to_avoid_big_m {precapacity:.3f} MW"})
-
     errors: list[str] = []
     if outside_refs:
         errors.append(
@@ -280,8 +251,14 @@ def derive_dc_power_flow(
     if errors:
         raise FlexToolConfigError("\n\n".join(errors))
 
-    reference_nodes = _network_references(backend, dc_pf_nodes, dc_pf_connections, connection_endpoints,
-                                          group_nodes, dc_pf_groups, explicit_refs)
+    # A line that has no capacity and that no solve can build is in no network; one that a solve can build is in it.
+    with_existing, buildable = _lines_with_capacity(backend, dc_pf_connections)
+    for conn_name in sorted(dc_pf_connections - with_existing):
+        run_warnings.warn("W-0405", conn_name, details={
+            conn_name: "a solve can build it" if conn_name in buildable else "no solve can build it"})
+    capacities = _node_capacities(backend, dc_pf_nodes)
+    reference_nodes = _network_references(dc_pf_nodes, with_existing | buildable, connection_endpoints, group_nodes,
+                                          dc_pf_groups, explicit_refs, capacities)
 
     # --- Build canonical frames and place them on the Provider ---
     # node_dc_power_flow — single-column ``node``, sorted (matches the
@@ -308,6 +285,12 @@ def derive_dc_power_flow(
         schema={"node": pl.Utf8},
     )
     provider.put("input/node_reference_angle", ref_angle_frame)
+
+    # node_reference_order — ``node, order``: which node is the reference of a network that has none of the above,
+    # when the lines of a period leave a part of the network on its own (``preprocess/flex_data/_dc_network.py``).
+    by_capacity = sorted(dc_pf_nodes, key=lambda n: (-capacities.get(n, 0.0), n))
+    provider.put("input/node_reference_order", pl.DataFrame(
+        {"node": by_capacity, "order": list(range(len(by_capacity)))}, schema={"node": pl.Utf8, "order": pl.Int64}))
 
     # Before, any is_DC connection replaced these lines and the reference node of a DC power-flow model.
     if dc_pf_nodes and is_dc_connections:
@@ -359,38 +342,33 @@ def _node_capacities(backend, nodes: set[str]) -> dict[str, float]:
     return out
 
 
-def _network_references(backend, nodes: set[str], lines: set[str],
-                        connection_endpoints: dict[str, list[tuple[str, str]]], group_nodes: dict[str, set[str]],
-                        dc_pf_groups: list[str], explicit_refs: dict[str, str]) -> list[str]:
+def _lines_with_capacity(backend, lines: set[str]) -> tuple[set[str], set[str]]:
+    """``(with existing capacity, buildable)`` of the DC power-flow *lines*: an ``existing`` above 0 (a constant, or in
+    some period), and an ``invest_method`` that allows investment."""
+    existing = {pv["entity_byname"][0] for pv in backend.find_parameter_values(
+        entity_class_name="connection", parameter_definition_name="existing")
+        if pv["type"] is not None and any(v > 0.0 for v in _leaves(pv["parsed_value"]))}
+    buildable = {pv["entity_byname"][0] for pv in backend.find_parameter_values(
+        entity_class_name="connection", parameter_definition_name="invest_method")
+        if pv["type"] is not None and str(pv["parsed_value"]) not in INVEST_NOT_ALLOWED}
+    return existing & lines, buildable & lines
+
+
+def _network_references(nodes: set[str], lines: set[str], connection_endpoints: dict[str, list[tuple[str, str]]],
+                        group_nodes: dict[str, set[str]], dc_pf_groups: list[str], explicit_refs: dict[str, str],
+                        capacities: dict[str, float]) -> list[str]:
     """One reference node (voltage angle 0) per connected network of the DC power-flow ``nodes`` and ``lines``:
     groups that share a node are one network (a second reference would fix the angle difference of two nodes of
     one network at 0).  The network's reference is the ``reference_node`` of a group in it (``explicit_refs``,
     members only); two groups naming different nodes in one network is an error.  Without one, the node with the
     largest existing capacity (then the first by name), with note W-0403 naming the network's groups.  In the order
     of each network's first node by name."""
-    adjacency: dict[str, set[str]] = {n: set() for n in nodes}
-    for conn_name in lines:
-        for n1, n2 in connection_endpoints[conn_name]:
-            if n1 in adjacency and n2 in adjacency:
-                adjacency[n1].add(n2)
-                adjacency[n2].add(n1)
-    capacities: dict[str, float] | None = None
+    members: dict[str, set[str]] = {}
+    for node, network in network_of(nodes, [ends for line in lines for ends in connection_endpoints[line]]).items():
+        members.setdefault(network, set()).add(node)
     references: list[str] = []
     conflicts: list[str] = []
-    visited: set[str] = set()
-    for start in sorted(adjacency):
-        if start in visited:
-            continue
-        component: set[str] = {start}
-        queue = [start]
-        visited.add(start)
-        while queue:
-            current = queue.pop()
-            for neighbour in adjacency[current]:
-                if neighbour not in visited:
-                    visited.add(neighbour)
-                    component.add(neighbour)
-                    queue.append(neighbour)
+    for _first, component in sorted(members.items()):
         groups = sorted(g for g in dc_pf_groups if group_nodes.get(g, set()) & component)
         named = {g: explicit_refs[g] for g in groups if g in explicit_refs and explicit_refs[g] in component}
         if len(set(named.values())) > 1:
@@ -399,8 +377,6 @@ def _network_references(backend, nodes: set[str], lines: set[str],
         if named:
             references.append(next(iter(named.values())))
             continue
-        if capacities is None:
-            capacities = _node_capacities(backend, nodes)
         best = min(component, key=lambda n: (-capacities.get(n, 0.0), n))
         references.append(best)
         label = ", ".join(groups)

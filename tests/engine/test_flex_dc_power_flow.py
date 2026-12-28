@@ -109,7 +109,11 @@ def test_the_dump_holds_the_dc_power_flow_sets(tmp_path_factory):
     dump = fd.dump_csvs(tmp_path_factory.mktemp("case14_dump") / "dump")
     provider = provider_from_csv_dirs(dump / "input", dump / "solve_data")
     dumped = _dc_power_flow.load_data(dump / "input", provider=provider)
-    for field, col in (("node_dc_power_flow", "n"), ("connection_dc_power_flow", "p"),
-                       ("node_reference_angle", "n")):
+    for field, col in (("node_dc_power_flow", "n"), ("connection_dc_power_flow", "p")):
         assert _names(dumped[field], col) == _names(getattr(fd, field), col), field
+    # The network of each period: its lines and reference node.
+    [period] = _names(fd.dt.select("d").unique(), "d")
+    assert provider.get("solve_data/node_reference_angle").rows() == [("bus_1", period)]
+    in_network = provider.get("solve_data/dc_line_period")
+    assert in_network.columns == ["process", "period"] and in_network.height == 20
     assert len(_names(fd.connection_dc_power_flow, "p")) == 20

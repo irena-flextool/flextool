@@ -97,7 +97,8 @@ def test_overlapping_dc_groups_are_one_network(tmp_path_factory, chain, extra) -
     assert list(one) == list(two)
     for name, step in two.items():
         ref = utf8(step.flex_data.node_reference_angle)
-        assert ref[ref.columns[0]].to_list() == ["a1"], name
+        periods = utf8(step.flex_data.dt)["d"].unique().sort().to_list()
+        assert ref.select("d", "n").sort("d", "n").rows() == [(d, "a1") for d in periods], name
         assert step.obj == pytest.approx(one[name].obj, rel=1e-9), name
         for line in LINES:
             assert _net_flow(step, line).to_list() == pytest.approx(

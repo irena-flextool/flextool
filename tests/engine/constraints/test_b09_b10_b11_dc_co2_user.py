@@ -117,7 +117,7 @@ def _build_dc_2bus(
     # DC PF wiring.
     node_dc = pl.DataFrame({"n": ["n1", "n2"]})
     conn_dc = pl.DataFrame({"p": ["line"]})
-    ref = pl.DataFrame({"n": ["n1"]})
+    ref = dt.select("d").unique().with_columns(n=pl.lit("n1")).select("n", "d")
     p_susc = Param(("p",),
         pl.DataFrame({"p": ["line"], "value": [susceptance]}))
 
