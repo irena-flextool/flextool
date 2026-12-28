@@ -34,7 +34,7 @@ When the solve itself decides that a line has no capacity, the line stays in the
 
 ### N-1 security
 
-With `transfer_method` *dc_power_flow_n_1* the network is operated so that it survives the loss of any one line: in every time step the flows that follow each outage stay within the lines' ratings. The security is *preventive*. The dispatch is not changed after an outage, so units, storages and `is_DC` connections keep their output, and the power of the failed line moves to the other lines by their reactances. What does not fit is an *overload* with a price. **Any overload means that the network is not N-1 secure**; it is not an acceptable overload.
+With `transfer_method` *dc_power_flow_n_1* the network is operated so that it survives the loss of any one line: in every time step the flows that follow each outage stay within the lines' ratings. The security is *preventive*. The dispatch is not changed after an outage, so units, storages and `is_DC` connections keep their output, and the power of the failed line moves to the other lines by their reactances. What does not fit is an *overload* with a price. **Any overload means that the network is not N-1 secure**; it is not an acceptable overload. The run log then has the warning W-0411, and the results show each line's worst outage and loading ([N-1 security in the results](../results.md#n-1-security)).
 
 - `n_1_monitored_lines` - *yes* on a group makes its lines (`group__connection`) the protected ones. The default is *no*. Without such a group, every line of the *dc_power_flow_n_1* group is protected. Use a group of its own, not the *dc_power_flow_n_1* group itself.
 - `penalty_n_1_overload` - [CUR/MWh] Price of the overload, on the *dc_power_flow_n_1* group. Each protected line pays for its worst outage in each direction and time step, not for every outage. Default 5000, below the default price of unserved energy. Constant or period.
@@ -43,7 +43,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 
 - *Circuits.* With `virtual_unitsize`, a line has `existing` circuits and its `reactance` is that of all of them together. An outage is the loss of **one circuit**: the others carry more, within their part of the rating. With `circuits_fail_together` *yes* on the connection, the loss of all its circuits at once is an outage too.
 - *`is_DC` connections.* The power that the connection delivered moves to the lines of the network. The losses of the connection are left out of this. With `virtual_unitsize` one of its units (poles) fails, and with `circuits_fail_together` *yes* all of them can fail at once too.
-- *Outages that split the network.* When no other line joins the two ends of the failed line, a part of the network is cut off. Such an outage is not checked, and note W-0410 names the line.
+- *Outages that split the network.* When no other line joins the two ends of the failed line, a part of the network is cut off. Such an outage is not checked, and note W-0410 names the line. The results have the power that it loses.
 - Outages of units and storages are not supported yet.
 
 **Lines out of service.** A line whose `availability` is 0 in a time step is not in the network in that step: it is no outage, and the other outages are those of the network without it.

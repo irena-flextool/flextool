@@ -717,6 +717,35 @@ When the network contains DC-power-flow connections / nodes (`is_dc_power_flow =
 - table `dc_angle_dt_e` (not in the results database) — [rad] voltage angle at each timestep
 - table `dc_angle_diff_dt_e` (not in the results database) — [rad] angle difference across the connection at each timestep
 
+### N-1 security
+
+A `dc_power_flow_n_1` group ([N-1 security](reference/groups.md#n-1-security)) has these tables, for the realized time steps. They are
+not in the results database. For each protected line they show the **worst outage**: of all outages that are checked, the one after which
+the line is fullest. Of equally bad outages the first by name is shown.
+
+- `n_1_loading_dt_e` — each time step × (connection, parameter):
+    - *loading* — [-] the flow after the worst outage divided by the rating after it. Above 1 the network is not N-1 secure. Empty
+      where the line has no rating.
+    - *flow_after* — [MW] the flow after that outage, positive from the line's first node to its second, with the dispatch of before the outage.
+    - *rating_after* — [MW] what the line may carry after that outage: capacity × `availability` × `post_outage_rating_ratio`. When the
+      worst outage is one of the line's own circuits, it is the part of the circuits that are left.
+    - *overload* — [MW] the flow above the rating that the model paid `penalty_n_1_overload` for. When one outage overloads the line in
+      one direction and another outage in the other, both count.
+- `n_1_worst_outage_dt_e` — each time step × connection: the name of the worst outage. It is the name of the line or `is_DC`
+  connection that fails, with `__all_circuits` when all its circuits or units fail together (`circuits_fail_together`).
+- `n_1_loading_d_e` — each period × (connection, parameter): *loading_max* [-], the largest loading; *overload_hours* [h/a], the hours a
+  year with an overload; *overload_energy* [MWh/a], the overload summed over the period and scaled to a full year.
+- `n_1_worst_outage_d_e` — each period × (connection, parameter): the *outage* behind the largest loading, its *time* step, and in
+  *outage_kind* what fails: *line*, *circuit* (one circuit of the line), *all_circuits*, *link* (an `is_DC` connection), *link_unit* (one of its
+  units) or *link_all_units*.
+- `n_1_lost_dt_e` and `n_1_lost_d_e` — [MW] each time step, and the largest of each period, × outage: the power lost by an outage that
+  splits the network, which is the flow of what fails. Nothing prices it, and no line is checked after it. Empty in the time steps
+  where the outage does not split the network.
+
+An overload also gives one warning per solve in the run log (W-0411), with the number of lines and time steps and the largest overload,
+and the cost line *N-1 overload penalty* in the [cost tables](#costs). A line that balances over coarse steps (`new_stepduration`)
+has one overload for the whole coarse step. The cells of a solve that leaves N-1 security out (`reduce_network_detail_method`) are empty.
+
 ## Compliance fees
 
 A user constraint with `fee_above` or `fee_below` may deviate from its constant at the fee (see the User
@@ -830,6 +859,7 @@ Slack uses are listed in the [Energy balance in nodes](#energy-balance-in-nodes)
 - `group` entity `slack_inertia_t` / `slack_inertia` — [MWs] inertia shortfall, timestep / annualized
 - `group` entity `slack_nonsync_t` / `slack_nonsync` — [MW] non-synchronous-share shortfall, timestep / annualized
 - `group__reserve__upDown` entity `slack_reserve_t` / `slack_reserve` — [MW] reserve shortfall, timestep / annualized; the requirement it falls short of, and what each provider counts, is in [Reserves](#reserves) (`reserve__upDown__group__dt`)
+- table `n_1_loading_d_e` (not in the results database), *overload_energy* — [MWh/a] flow of the lines above their ratings after an outage; see [N-1 security](#n-1-security)
 
 For the sign / direction conventions of slacks, see [Slack convention](dev/slack_convention.md). For how block-aware solves (flex-temporal decomposition) feed into these tables, see [Decomposition](dev/decomposition.md) — the result writers operate on the fine-timeline solution, so the tables look as those of a solve without coarse groups. For a solve decomposed with Benders, see the next section.
 

@@ -92,7 +92,7 @@ FlexTool is a linear (or mixed-integer) optimisation model of an energy system. 
 ## Networks
 
 - **No AC power flow.** A connection moves energy with losses as a share of the flow, or the network uses a linear DC power flow (`dc_power_flow_n_0`). Voltages, reactive power and AC losses are not modelled.
-- **N-1 security is preventive and covers lines only.** With `dc_power_flow_n_1` the dispatch before an outage must be secure as it is: no redispatch, HVDC set points or phase shifters after the outage. Outages of units and storages, and outages that split the network, are not checked. New lines cannot be planned with it.
+- **N-1 security is preventive and covers lines only.** With `dc_power_flow_n_1` the dispatch before an outage must be secure as it is: no redispatch, HVDC set points or phase shifters after the outage. Outages of units and storages, and the lines after an outage that splits the network, are not checked. New lines cannot be planned with it.
 
 ## Time, foresight and uncertainty
 
