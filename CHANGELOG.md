@@ -99,10 +99,10 @@ changes in the results, see the first two sections below.
 ### Fixes
 - **A rolling dispatch solve inside a rolling storage solve lost hours, or the run gave no results.**  This concerns nested
   solves (`contains_solves`) that both have `solve_mode` *rolling_window*, in these cases:
-  - **The two share one period (releases 3.19.0 to 4.8.1):** the model has one period, or one storage solve for each period above a dispatch solve with
-    several.  Usually the run ended with "The solves finished, but writing the results failed" and gave no results.  When the
-    last storage solve had a single roll, the run ended normally and the results lacked the hours before (24 of 48 h in an
-    example).
+  - **The two share one period (releases 3.19.0 to 4.8.1):** the model has one period, or one storage solve for each period
+    above a dispatch solve with several.  Usually the run ended with "The solves finished, but writing the results failed" and
+    gave no results.  When the last storage solve had a single roll, the run ended normally and the results lacked the hours
+    before (24 of 48 h in an example).
   - **Three rolling levels, or one dispatch solve in several storage solves that share a period (all releases up to 4.8.1):**
     the same.  With several periods the run ended normally with hours missing; the log said only that rolls of the dispatch
     solve realize the same time steps.
