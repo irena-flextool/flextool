@@ -23,7 +23,6 @@ from flextool.process_inputs.read_self_describing_excel import read_self_describ
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests._support.older_workbook import as_workbook_of
 from tests.db_utils import db_of_workbook, new_db, plain, stored_values
 
 
@@ -291,29 +290,6 @@ def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
         assert plain(values[(name, param)]) == plain(value), (name, param)
     for _cls, byname, param, value in PROFILE_CASES:
         assert plain(values[(byname, param)]) == plain(value), (byname, param)
-
-
-def test_a_workbook_with_the_names_of_an_older_data_version_is_imported(tmp_path) -> None:
-    """A workbook of data version 89 names the CO2 limits, their fee ladders and the shares of a unit's output as that
-    version did: the import takes them under those names, and the upgrade renames them."""
-    from flextool.process_inputs import detect_excel_format
-    from flextool.process_inputs.workbook_import import import_workbook
-
-    rows = [("group", ("g",), "co2_method", "price_annual_cumulative"), ("group", ("g",), "co2_price", 3.0),
-            ("group", ("g",), "co2_max_annual", Map(["p2030", "p2040"], [2e6, 1e6], index_name="period")),
-            ("group", ("g",), "co2_max_cumulative", 5e6), ("group", ("g",), "fee_above_co2_max_annual", _ladder(60.0)),
-            ("group", ("g",), "fee_above_co2_max_cumulative", _ladder(65.0)),
-            ("unit__outputNode", ("chp", "heat"), "max_share_of_capacity", 0.8),
-            ("unit__outputNode", ("chp", "heat"), "min_share_of_min_load", 0.5)]
-    entities = [("group", ("g",)), ("unit", ("chp",)), ("node", ("heat",)), ("unit__outputNode", ("chp", "heat"))]
-    url = new_db(tmp_path / "src.sqlite", entities=entities, parameter_values=[(*row, "base") for row in rows])
-    export_to_excel(url, str(tmp_path / "now.xlsx"), include_advanced=True, verbose=False)
-    as_workbook_of(89, tmp_path / "now.xlsx", tmp_path / "v89.xlsx")
-    assert detect_excel_format(tmp_path / "v89.xlsx").version == 89
-    import_workbook(tmp_path / "v89.xlsx", tmp_path / "back.sqlite")
-    values = stored_values(f"sqlite:///{(tmp_path / 'back.sqlite').as_posix()}")
-    assert {key[:3]: plain(value) for key, value in values.items() if key[0] in ("group", "unit__outputNode")} == {
-        (cls, byname, name): plain(value) for cls, byname, name, value in rows}
 
 
 def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:

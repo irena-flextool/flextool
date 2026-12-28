@@ -11,8 +11,9 @@ Hand-derived expectations:
   ``n`` (``inflow`` -10): after the migrations ``bat`` is a balance node and a storage of the same name linked to
   it (``storage__node(bat, bat)``, the v85 rule for a storage node) with ``storage_state_start`` 0.5 on the
   storage; ``n`` keeps ``inflow`` -10.  The node ``old`` the target held before is gone (the import replaces the
-  data), and the target is at the current data version.  A missing target is created the same.
-- A self-describing workbook gives the database that its own reader gives in a fresh current template.
+  data), and the target is at the current data version.
+- A self-describing workbook gives the database that its own reader gives in a fresh current template, whether the target
+  existed or not.
 """
 from __future__ import annotations
 
@@ -78,13 +79,11 @@ def _specification_workbook(path: Path) -> Path:
     return path
 
 
-@pytest.mark.parametrize("target_exists", [True, False], ids=["existing_target", "missing_target"])
-def test_a_specification_workbook_replaces_the_database_at_the_current_version(
-        tmp_path, monkeypatch, target_exists) -> None:
+def test_a_specification_workbook_replaces_the_database_at_the_current_version(tmp_path, monkeypatch) -> None:
+    """The upgrade of the import leaves no ``.bak`` copy and no work file: the database that it upgrades is its own."""
     xlsx = _specification_workbook(tmp_path / "spec.xlsx")
     target = tmp_path / "input_data.sqlite"
-    if target_exists:
-        _current_db(target, "old")
+    _current_db(target, "old")
     _run(monkeypatch, f"sqlite:///{target.as_posix()}", "--tabular-file-path", str(xlsx))
     version, entities, values = _contents(f"sqlite:///{target.as_posix()}")
     assert version == FLEXTOOL_DB_VERSION
@@ -99,7 +98,8 @@ def test_a_specification_workbook_replaces_the_database_at_the_current_version(
 def test_a_self_describing_workbook_gives_what_the_window_gives(tmp_path, monkeypatch) -> None:
     """A workbook exported from a current database (alternative ``init``, node ``n``, ``inflow`` -10): the step's
     database holds ``n`` with -10 in ``init`` and not the target's ``old``, and equals what the window's conversion
-    makes of the same workbook (its plan, template, importer command and final migration)."""
+    makes of the same workbook (its plan, template, importer command and final migration).  A missing target is created,
+    with its folder, the same."""
     import subprocess
 
     from flextool._child_python import child_env, python_module_argv
@@ -110,10 +110,13 @@ def test_a_self_describing_workbook_gives_what_the_window_gives(tmp_path, monkey
     source = _current_db(tmp_path / "source.sqlite", "n", alternative="init", inflow=-10.0)
     xlsx = tmp_path / "self_describing.xlsx"
     export_to_excel(source, str(xlsx), include_advanced=True)
-    target = tmp_path / "input_data.sqlite"
+    target, missing = tmp_path / "input_data.sqlite", tmp_path / "new" / "input_data.sqlite"
     _current_db(target, "old")
-    _run(monkeypatch, f"sqlite:///{target.as_posix()}", "--tabular-file-path", str(xlsx))
+    for path in (target, missing):
+        _run(monkeypatch, f"sqlite:///{path.as_posix()}", "--tabular-file-path", str(xlsx))
     stepped = _contents(f"sqlite:///{target.as_posix()}")
+    assert _contents(f"sqlite:///{missing.as_posix()}") == stepped
+    assert [p.name for p in missing.parent.iterdir()] == ["input_data.sqlite"]
     assert ("node", ("old",)) not in stepped[1]
     assert stepped[2][("node", ("n",), "inflow", "init")] == -10
 
@@ -139,17 +142,6 @@ def test_a_frozen_database_is_not_replaced(tmp_path, monkeypatch) -> None:
     with pytest.raises(SystemExit, match="is frozen"):
         _run(monkeypatch, url, "--tabular-file-path", str(xlsx))
     assert _contents(url) == before and read_frozen(target) is not None
-
-
-def test_an_import_keeps_no_pre_migration_copy(tmp_path) -> None:
-    """The database an import builds is its own: migrating it across data version 85 (here the empty v25 base up to
-    a version-85 workbook's) leaves no ``.v25.bak`` copy beside it."""
-    from flextool.process_inputs import ExcelFormat, ExcelFormatInfo
-    from flextool.process_inputs.workbook_import import plan_workbook_import, prepare_import_database
-
-    plan = plan_workbook_import("w.xlsx", ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, 85))
-    prepare_import_database(plan, tmp_path / "work.sqlite")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["work.sqlite"]
 
 
 def test_the_plan_of_each_workbook_format() -> None:
