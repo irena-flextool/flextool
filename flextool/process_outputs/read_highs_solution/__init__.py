@@ -26,7 +26,8 @@ Public API
 * :data:`VARIABLE_SPECS` — list of :class:`VariableSpec` describing every
   variable that is written.  Add a new line here to add a new
   variable.
-* :func:`extract_variable` — single variable → wide DataFrame.
+* :func:`variable_cells` — single variable → its cells over the realized
+  rows; :func:`extract_variable` — the same as a wide DataFrame.
 * :func:`write_variable` — single variable → its table in the block.
 * :func:`write_all_variables` — iterate :data:`VARIABLE_SPECS` and the
   custom writers for a given solve.
@@ -73,6 +74,7 @@ from flextool.process_outputs.read_highs_solution._index import (
 from flextool.process_outputs.read_highs_solution._extract import (
     empty_variable_frame as empty_variable_frame,
     extract_variable as extract_variable,
+    variable_cells as variable_cells,
     write_variable as write_variable,
 )
 from flextool.process_outputs.read_highs_solution._writers import (

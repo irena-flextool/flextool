@@ -364,6 +364,30 @@ def test_write_variable_round_trip(tmp_path: Path) -> None:
     assert back.loc[("s1", "d1", "t1"), "nB"] == 2.5
 
 
+def test_a_quantity_of_several_lp_families_is_their_sum(tmp_path: Path) -> None:
+    """The families p and n hold different entities, and u is in both: 1 + 10.  A family without a row adds nothing."""
+    rows = {"cap_p": (_INVEST, [("u", "d1", 1.0), ("w", "d1", 2.0)]), "cap_n": (("n", "d"), [("u", "d1", 10.0), ("n1", "d1", 3.0)])}
+    fd = SimpleNamespace(realized_dispatch=pl.DataFrame({"period": ["d1"], "step": ["t1"]}))
+    with raw_files(tmp_path, "s1") as block:
+        for name, sources in (("both", ("cap_p", "cap_n")), ("one", ("cap_none", "cap_n"))):
+            spec = VariableSpec(name, ("entity",), has_time=False, derived_from=sources)
+            write_variable(hand_solution(rows), spec, solve_name="s1", block=block, flex_data=fd)
+    assert read_lean_parquet(tmp_path / "both__s1.parquet").loc[("s1", "d1")].to_dict() == {"u": 11.0, "w": 2.0, "n1": 3.0}
+    assert read_lean_parquet(tmp_path / "one__s1.parquet").loc[("s1", "d1")].to_dict() == {"u": 10.0, "n1": 3.0}
+
+
+def test_a_ladder_purchase_is_written_as_its_realized_part(tmp_path: Path) -> None:
+    """Purchases 8 (tier 1) and 4 (tier 2) of gas in d1, of which the solve realizes a quarter; none of oil's 6."""
+    trade = [("gas", "n", "d1", "1", 8.0), ("gas", "n", "d1", "2", 4.0), ("oil", "n", "d1", "1", 6.0)]
+    spec = VariableSpec("v_trade", ("commodity", "node"), has_time=False, trailing_col_names=("tier",), realized_part=True)
+    fd = SimpleNamespace(realized_dispatch=pl.DataFrame({"period": ["d1"], "step": ["t1"]}))
+    with raw_files(tmp_path, "s1") as block:
+        write_variable(hand_solution({"v_trade": (("c", "n", "d", "i"), trade)}), spec, solve_name="s1", block=block,
+                       flex_data=fd, realized_shares={("gas", "n", "d1"): 0.25})
+    row = read_lean_parquet(tmp_path / "v_trade__s1.parquet").loc[("s1", "d1")]
+    assert row.to_dict() == {("gas", "n", "1"): 2.0, ("gas", "n", "2"): 1.0, ("oil", "n", "1"): 0.0}
+
+
 def test_write_v_obj_scalar(tmp_path: Path) -> None:
     """v_obj file contains the (solve,)-indexed objective in user units: ``Solution.obj``, which has the objective
     constant in it, × 1e6 (the default scale)."""

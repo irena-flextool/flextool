@@ -53,7 +53,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
     from flextool.engine.output._prices import price_weight_dt
     from flextool.process_outputs.read_sets import read_sets
 
-    out = work / "output_raw"
+    out = work / "node_prices"
     sd = work / "solve_data"
     sc = sd / "solve_current.csv"
     solve = pl.read_csv(sc)["solve"][0] if sc.exists() else "solve"

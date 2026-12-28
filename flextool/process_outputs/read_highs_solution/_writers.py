@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pandas as pd
 import polars as pl
 
@@ -19,9 +20,11 @@ if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
     from flextool.process_outputs.roll_store import RollBlock
 
+from flextool.process_outputs._solve_tables import Cells
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
     extract_variable,
+    variable_cells,
 )
 from flextool.process_outputs.read_highs_solution._index import (
     _load_canonical_d_order,
@@ -227,14 +230,14 @@ def _wide_to_price(df: "pd.DataFrame", weight: pl.DataFrame, *, sign: float, inv
     return out.astype(float)
 
 
-def _long_duals(df: "pd.DataFrame", step_col: str) -> pl.DataFrame:
-    """A wide ``(solve, period, time)`` × node dual frame → ``(n, d, <step_col>, dual)`` (Utf8 keys)."""
-    if df.empty:
-        return pl.DataFrame(schema={"n": pl.Utf8, "d": pl.Utf8, step_col: pl.Utf8, "dual": pl.Float64})
-    long = df.stack(future_stack=True).rename("dual").reset_index()
-    long = long.rename(columns={"period": "d", "time": step_col, "node": "n"})[["n", "d", step_col, "dual"]]
-    long[["n", "d", step_col]] = long[["n", "d", step_col]].astype(str)
-    return pl.from_pandas(long)
+def _long_duals(cells: Cells, step_col: str) -> pl.DataFrame:
+    """The node duals *cells* as ``(n, d, <step_col>, dual)`` (Utf8 keys)."""
+    nodes, rows = cells.values.shape
+    node, row = np.repeat(np.arange(nodes), rows), np.tile(np.arange(rows), nodes)
+    return pl.DataFrame({
+        "n": pl.Series([key[0] for key in cells.keys], dtype=pl.String).gather(node),
+        "d": pl.Series(cells.rows[0], dtype=pl.String).gather(row),
+        step_col: pl.Series(cells.rows[1], dtype=pl.String).gather(row), "dual": cells.values.ravel()})
 
 
 def write_v_dual_node_balance(
@@ -271,38 +274,38 @@ def write_v_dual_node_balance(
     kw = dict(solve_name=solve_name, has_time=True, source="row_dual", value_scale=1.0,
               realized_dispatch_csv=realized_dispatch_csv, flex_data=flex_data, provider=provider)
 
-    # Raw duals of the per-step rows: (solve, period, time) × node, in the canonical realized row order.
-    df = extract_variable(sol, "nodeBalance_eq", ("node",), **kw)
-    duals: dict[str, pl.DataFrame | None] = {"nodeBalance_eq": _long_duals(df, "t")}
+    # Raw duals of the per-step rows, in the canonical realized row order.
+    steps = variable_cells(sol, "nodeBalance_eq", ("node",), **kw)
+    duals: dict[str, pl.DataFrame | None] = {"nodeBalance_eq": _long_duals(steps, "t")}
     block_cols: list[str] = []
     if flex_data is not None:
         coarse = getattr(flex_data, "node_coarse_step", None)
         if coarse is not None and coarse.height > 0:
-            raw = extract_variable(sol, "nodeBalanceCoarse_eq", ("node",), **kw)
+            raw = variable_cells(sol, "nodeBalanceCoarse_eq", ("node",), **kw)
             duals["nodeBalanceCoarse_eq"] = _long_duals(raw, "b_first")
-            block_cols += [str(c) for c in raw.columns]
+            block_cols += [key[0] for key in raw.keys]
         nsb = getattr(flex_data, "nodeStateBlock", None)
         pbt = getattr(flex_data, "period_block_time", None)
         if nsb is not None and nsb.height > 0 and pbt is not None and pbt.height > 0:
-            raw = extract_variable(sol, "nodeBalanceBlock_eq", ("node",), **kw)
+            raw = variable_cells(sol, "nodeBalanceBlock_eq", ("node",), **kw)
             duals["nodeBalanceBlock_eq"] = _long_duals(raw, "b_first")
-            block_cols += [str(c) for c in raw.columns]
+            block_cols += [key[0] for key in raw.keys]
 
     prices = node_prices(duals, flex_data, inv_scale=inv_scale, weight=_price_weight(flex_data))
-    nodes = [str(c) for c in df.columns]
+    nodes = [key[0] for key in steps.keys]
     nodes += [c for c in block_cols if c not in set(nodes)]
     if block_cols:
         nodes = sorted(nodes)              # deterministic node-column order once several families are present
-    if nodes and prices.height > 0 and len(df.index) > 0:
-        wide = (prices.to_pandas()
-                .pivot_table(index=["d", "t"], columns="n", values="price", aggfunc="first", dropna=False))
-        rows = [(str(d), str(t)) for _s, d, t in df.index]
-        wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "t"]), columns=nodes)
-        out = pd.DataFrame(wide.to_numpy(dtype=float), index=df.index, columns=pd.Index(nodes, name="node"))
-    else:
-        out = df
-
-    block.variable("v_dual_node_balance", out)
+    out = steps
+    if nodes and prices.height > 0 and steps.rows[0]:
+        out = Cells(steps.rows, [(n,) for n in nodes], ["str"], np.full((len(nodes), len(steps.rows[0])), np.nan))
+        at = (prices.drop_nulls("price")
+                    .join(pl.DataFrame({"n": nodes}).with_row_index("__node"), on="n", how="inner", maintain_order="left")
+                    .join(pl.DataFrame({"d": steps.rows[0], "t": steps.rows[1]}).with_row_index("__row"), on=["d", "t"],
+                          how="inner", maintain_order="left")
+                    .unique(["__node", "__row"], keep="first"))
+        out.values[at["__node"].to_numpy(), at["__row"].to_numpy()] = at["price"].to_numpy()
+    block.variable_cells("v_dual_node_balance", ("solve", "period", "time"), ("node",), out)
 
 
 def write_v_self_discharge(

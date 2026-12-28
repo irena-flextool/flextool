@@ -5,6 +5,7 @@ Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package doc
 """
 from __future__ import annotations
 
+import functools
 import logging
 from pathlib import Path
 from typing import Mapping, Sequence, TYPE_CHECKING
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
     from flextool.process_outputs.roll_store import RollBlock
 
+from flextool.process_outputs._solve_tables import Cells
 from flextool.process_outputs.read_highs_solution._index import (
     _empty_columns,
     _fan_labels,
@@ -99,7 +101,7 @@ def _long_frame(sol: "Solution", name: str, source: str) -> "pl.DataFrame | None
     return readers[source](sol, name)
 
 
-def extract_variable(
+def variable_cells(
     sol: "Solution",
     name: str,
     col_names: Sequence[str],
@@ -116,11 +118,10 @@ def extract_variable(
     provider: "object | None" = None,
     period_source: str = "dispatch",
     coarse_steps: "pl.DataFrame | None" = None,
-) -> pd.DataFrame:
-    """Extract one quantity from a solved LP as a wide DataFrame.
+) -> Cells:
+    """Extract one quantity from a solved LP as the cells of a table over the realized rows.
 
-    Parameters mirror :class:`VariableSpec` plus ``solve_name`` (tag
-    inserted into the row MultiIndex — typically the current solve name).
+    Parameters mirror :class:`VariableSpec` plus ``solve_name``.
     ``source`` selects the array of the Solution — ``"col_value"``,
     ``"col_dual"`` (the reduced costs) or ``"row_dual"``.  The index
     columns are taken by position: ``col_names``, the period, the time,
@@ -145,18 +146,16 @@ def extract_variable(
 
     Returns
     -------
-    DataFrame
-        Wide layout — row index ``(solve,)`` / ``(solve, period)`` /
-        ``(solve, period, time)`` depending on the has_* flags.  Column
-        MultiIndex when ``len(col_names) >= 2``, a single-level ``Index``
-        otherwise.  Missing combinations are filled with 0.0.
+    Cells
+        Rows ``()`` / ``(period,)`` / ``(period, time)`` depending on the has_*
+        flags, the keys of the columns in the order of the LP.  Missing
+        combinations are 0.0.
     """
     n_rows_dims = (2 if has_time else 1) if has_period else 0
-    row_index_names = _row_index_names(has_period=has_period, has_time=has_time)
     # Full column-name tuple — leading cols (before period) + trailing
     # cols (after period/time).  Used for the column (Multi)Index and
     # for the empty-frame shape.
-    full_col_names: tuple[str, ...] = tuple(col_names) + tuple(trailing_col_names)
+    full_col_names = _names(col_names, trailing_col_names)
 
     cells = _long_frame(sol, name, source)
     if cells is not None and cells.width - 1 != len(full_col_names) + n_rows_dims:
@@ -246,20 +245,9 @@ def extract_variable(
     else:
         canonical_rows = [()]  # one row: just (solve,)
 
-    # No cells — produce the same N_rows × 0-cols frame (with the canonical
-    # row index), so downstream ``DataFrame.mul(axis=1, level=0)``
-    # against a populated parameter frame doesn't get an empty operand.
+    # No cells: the rows without columns, so that a sum with a parameter table keeps its rows.
     if cells is None:
-        return empty_variable_frame(
-            solve_name, full_col_names,
-            has_period=has_period, has_time=has_time,
-            realized_dt=canonical_rows if (has_period and has_time) else None,
-            realized_p=(
-                [r[0] for r in canonical_rows]
-                if (has_period and not has_time and canonical_rows is not None)
-                else None
-            ),
-        )
+        return Cells(_levels(canonical_rows or [], n_rows_dims), [], [], np.zeros((0, len(canonical_rows or []))))
 
     # Index columns r0, r1 (the output's row: period, time) and c0, c1, ... (its column), in the order of the LP index.
     row_dims = [f"r{i}" for i in range(n_rows_dims)]
@@ -298,31 +286,59 @@ def extract_variable(
         realized = placed.select("__first", "value", __row=pl.lit(0, dtype=pl.UInt32))
     firsts, realized = pl.collect_all([placed.select(pl.col("__first").unique().sort()), realized])
     first = firsts["__first"].to_numpy()
-    matrix = np.zeros((len(canonical_rows), len(first)), dtype=float)
-    matrix[realized["__row"].to_numpy(), np.searchsorted(first, realized["__first"].to_numpy())] = (
+    matrix = np.zeros((len(first), len(canonical_rows)), dtype=float)
+    matrix[np.searchsorted(first, realized["__first"].to_numpy()), realized["__row"].to_numpy()] = (
         realized["value"].to_numpy())
     # Normalise IEEE negative zeros to positive zero — HiGHS occasionally
     # returns ``-0.0`` for variables pinned at the lower bound, and pandas
     # ``assert_frame_equal`` distinguishes ``-0.0`` from ``0.0``.
     matrix += 0.0
 
-    seen_cols = list(zip(*(cells[c].gather(first).to_list() for c in col_labels)))
-    if len(full_col_names) >= 2:
-        col_idx: pd.Index = pd.MultiIndex.from_tuples(
-            seen_cols, names=list(full_col_names),
-        )
-    else:
-        col_idx = pd.Index(
-            [c[0] for c in seen_cols], name=full_col_names[0],
-        )
+    keys = list(zip(*(cells[c].gather(first).to_list() for c in col_labels)))
+    return Cells(_levels(canonical_rows, n_rows_dims), keys, ["str"] * len(full_col_names), matrix)
 
-    if not has_period:
-        row_idx: pd.Index = pd.Index([solve_name], name=row_index_names[0])
+
+def _levels(rows: Sequence[tuple], n: int) -> list[list]:
+    """The *n* levels of *rows*, one list each."""
+    return [list(level) for level in zip(*rows)] if rows else [[] for _ in range(n)]
+
+
+def _names(col_names: Sequence[str], trailing_col_names: Sequence[str] = ()) -> tuple[str, ...]:
+    """The names of the column levels: the index columns before the period and those after the time."""
+    return (*col_names, *trailing_col_names)
+
+
+def extract_variable(
+    sol: "Solution",
+    name: str,
+    col_names: Sequence[str],
+    *,
+    solve_name: str,
+    has_time: bool = True,
+    has_period: bool = True,
+    trailing_col_names: Sequence[str] = (),
+    **options,
+) -> pd.DataFrame:
+    """:func:`variable_cells` (which takes *options*) as a wide DataFrame: row index ``(solve,)`` / ``(solve, period)`` /
+    ``(solve, period, time)`` depending on the has_* flags, column MultiIndex for several names, a single-level ``Index``
+    otherwise."""
+    cells = variable_cells(sol, name, col_names, solve_name=solve_name, has_time=has_time, has_period=has_period,
+                           trailing_col_names=trailing_col_names, **options)
+    return _wide(cells, _names(col_names, trailing_col_names), solve_name, has_period=has_period, has_time=has_time)
+
+
+def _wide(cells: Cells, col_names: tuple[str, ...], solve_name: str, *, has_period: bool, has_time: bool) -> pd.DataFrame:
+    row_names = _row_index_names(has_period=has_period, has_time=has_time)
+    solves = [solve_name] * cells.values.shape[1]
+    rows = (pd.MultiIndex.from_arrays([solves, *cells.rows], names=row_names) if has_period
+            else pd.Index(solves, name=row_names[0]))
+    if not cells.keys:
+        columns = _empty_columns(col_names)
+    elif len(col_names) >= 2:
+        columns = pd.MultiIndex.from_tuples(cells.keys, names=list(col_names))
     else:
-        row_idx = pd.MultiIndex.from_tuples(
-            [(solve_name, *r) for r in canonical_rows], names=row_index_names,
-        )
-    return pd.DataFrame(matrix, index=row_idx, columns=col_idx)
+        columns = pd.Index([key[0] for key in cells.keys], name=col_names[0])
+    return pd.DataFrame(cells.values.T, index=rows, columns=columns, dtype=float)
 
 
 def write_variable(
@@ -339,6 +355,7 @@ def write_variable(
     realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
 ) -> None:
     """Extract the quantity described by *spec* and add it to *block* as ``spec.output_name or spec.name``."""
+    output = spec.output_name or spec.name
     # When the spec uses ``_INV_SCALE_THE_OBJECTIVE`` as a
     # sentinel default (value_scale == 1e6, matching the legacy 1e-6
     # hardcoded objective scalar), substitute the live reciprocal of the
@@ -350,56 +367,38 @@ def write_variable(
         effective_scale = _resolve_inv_scale_the_objective(
             scale_the_objective=scale_the_objective,
         )
-    # Multi-source fan-out: when the output quantity is the sum of two or
-    # more HiGHS variables (e.g. two-tier slack), extract each source and
-    # add them.  Per-source frames share the same index shape, so
-    # ``DataFrame.add(fill_value=0.0)`` is safe and correct: columns that
-    # appear only in one source contribute that source's value plus 0.
-    if spec.derived_from:
-        df: pd.DataFrame | None = None
-        for src_name in spec.derived_from:
-            src_df = extract_variable(
-                sol, src_name, spec.col_names,
-                solve_name=solve_name,
-                has_time=spec.has_time,
-                has_period=spec.has_period,
-                source=spec.source,
-                value_scale=effective_scale,
-                realized_dispatch_csv=realized_dispatch_csv,
-                realized_periods_csv=realized_periods_csv,
-                trailing_col_names=spec.trailing_col_names,
-                flex_data=flex_data,
-                provider=provider,
-                period_source=spec.period_source,
-            )
-            df = src_df if df is None else df.add(src_df, fill_value=0.0)
-        assert df is not None  # guaranteed: derived_from is non-empty
-    else:
-        df = extract_variable(
-            sol, spec.name, spec.col_names,
-            solve_name=solve_name,
-            has_time=spec.has_time,
-            has_period=spec.has_period,
-            source=spec.source,
-            value_scale=effective_scale,
-            realized_dispatch_csv=realized_dispatch_csv,
-            realized_periods_csv=realized_periods_csv,
-            trailing_col_names=spec.trailing_col_names,
-            flex_data=flex_data,
-            provider=provider,
-            period_source=spec.period_source,
-        )
-    if spec.realized_part and realized_shares is not None and not df.empty:
-        df = _realized_part(df, realized_shares)
-    block.variable(spec.output_name or spec.name, df)
+    names = _names(spec.col_names, spec.trailing_col_names)
+    rows = _row_index_names(has_period=spec.has_period, has_time=spec.has_time)
+    sources = [variable_cells(
+        sol, source, spec.col_names,
+        solve_name=solve_name,
+        has_time=spec.has_time,
+        has_period=spec.has_period,
+        source=spec.source,
+        value_scale=effective_scale,
+        realized_dispatch_csv=realized_dispatch_csv,
+        realized_periods_csv=realized_periods_csv,
+        trailing_col_names=spec.trailing_col_names,
+        flex_data=flex_data,
+        provider=provider,
+        period_source=spec.period_source,
+    ) for source in spec.derived_from or (spec.name,)]
+    # An output quantity that is the sum of several LP families (e.g. a two-tier slack): the sources have the same rows; a
+    # column of only one of them is that one's.
+    found = [cells for cells in sources if cells.keys] or sources[:1]
+    if len(found) > 1:
+        frames = [_wide(cells, names, solve_name, has_period=spec.has_period, has_time=spec.has_time) for cells in found]
+        block.variable(output, functools.reduce(lambda a, b: a.add(b, fill_value=0.0), frames))
+        return
+    (cells,) = found
+    if spec.realized_part and realized_shares is not None:
+        cells.values *= _realized_part(cells, names, realized_shares)
+    block.variable_cells(output, rows, names, cells)
 
 
-def _realized_part(df: pd.DataFrame, shares: "Mapping[tuple[str, str, str], float]") -> pd.DataFrame:
-    """The ``(solve, period)`` × ``(commodity, node, ...)`` cells of *df* times the solve's realized part of that
-    purchase (``VariableSpec.realized_part``, ``shares`` keyed ``(commodity, node, period)``); 0 for one it realizes
-    none of."""
-    periods = [str(d) for d in df.index.get_level_values("period")]
-    commodities = [str(c) for c in df.columns.get_level_values("commodity")]
-    nodes = [str(n) for n in df.columns.get_level_values("node")]
-    factor = np.array([[shares.get((c, n, d), 0.0) for c, n in zip(commodities, nodes)] for d in periods])
-    return df * factor
+def _realized_part(cells: Cells, names: tuple[str, ...], shares: "Mapping[tuple[str, str, str], float]") -> np.ndarray:
+    """The solve's realized part of each purchase of *cells*, ``(commodity, node, ...)`` × period
+    (``VariableSpec.realized_part``, ``shares`` keyed ``(commodity, node, period)``); 0 for one it realizes none of."""
+    c, n = names.index("commodity"), names.index("node")
+    return np.array([[shares.get((key[c], key[n], d), 0.0) for d in cells.rows[0]] for key in cells.keys]).reshape(
+        cells.values.shape)

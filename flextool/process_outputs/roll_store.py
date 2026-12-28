@@ -187,15 +187,22 @@ class RollBlock:
 
     def parameter(self, table: SolveTable, cells: Cells) -> None:
         """The realized part *cells* of the parameter *table*, as :meth:`slice` without a pandas frame."""
-        self._new(table.name)
+        self._placed(table.name, FRAME if table.columns else SERIES, ["solve", *(name for _, name in table.rows)],
+                     [name for _, name in table.columns] or [None], cells)
+
+    def variable_cells(self, name: str, row_names: Sequence[str], column_names: Sequence[str], cells: Cells) -> None:
+        """The realized part *cells* of a variable or dual, as :meth:`variable` without a pandas frame; *row_names* with
+        the solve first."""
+        self._placed(name, VARIABLE, row_names, column_names, cells)
+
+    def _placed(self, name: str, form: str, row_names: Sequence[str], column_names: Sequence[str], cells: Cells) -> None:
+        self._new(name)
         height = cells.values.shape[1]
-        axis = self._add_axis([("solve", "str" if height else _NO_TYPE, (self.solve,) * height),
-                               *((name, "str" if height else _NO_TYPE, tuple(texts))
-                                 for (_, name), texts in zip(table.rows, cells.rows))])
-        names = [name for _, name in table.columns] or [None]
-        form = FRAME if table.columns else SERIES
-        self._cells(table.name, form + (_MULTI if len(names) > 1 else ""), axis, names,
-                    cells.kinds if cells.keys else [_NO_TYPE] * len(names), cells.keys, cells.values)
+        kind = "str" if height else _NO_TYPE
+        axis = self._add_axis([(level, kind, tuple(texts))
+                               for level, texts in zip(row_names, [[self.solve] * height, *cells.rows], strict=True)])
+        self._cells(name, form + (_MULTI if len(column_names) > 1 else ""), axis, list(column_names),
+                    cells.kinds if cells.keys else [_NO_TYPE] * len(column_names), cells.keys, cells.values)
 
     def set(self, name: str, members: pl.DataFrame) -> None:
         """The realized *members* of a set, a text column per level, as :meth:`slice` without a pandas index."""
