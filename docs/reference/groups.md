@@ -46,7 +46,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 - *Outages that split the network.* When no other line joins the two ends of the failed line, a part of the network is cut off. Such an outage is not checked, and note W-0410 names the line. The results have the power that it loses.
 - Outages of units and storages are not supported yet.
 
-**Lines out of service.** A line whose `availability` is 0 in a time step is not in the network in that step: it is no outage, and the other outages are those of the network without it.
+**Lines out of service.** A line whose `availability` is 0 in a time step is not in the network in that step: it is no outage, and the other outages are those of the network without it. An `is_DC` connection without capacity in the period, or with `availability` 0 in the time step, is no outage either.
 
 **Ratings.** After an outage a line may carry its capacity (× `availability`) × its `post_outage_rating_ratio`. The rating of a line that balances over coarse steps (`new_stepduration`) is the average over its coarse step, as its capacity is.
 

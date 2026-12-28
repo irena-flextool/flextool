@@ -50,23 +50,31 @@ def apply_dc_network(flex_data: FlexData, provider) -> None:
     flex_data.node_reference_angle = pl.DataFrame(references, schema={"n": pl.Utf8, "d": pl.Utf8}, orient="row")
 
 
-def apply_dc_line_outages(flex_data: FlexData) -> None:
-    """Set ``dc_line_out`` (p, d, t): the steps in which a line of the network has an ``availability`` of 0; None without
-    any.  A coarse line, whose capacity holds on average over a coarse step, is out only in the coarse steps with 0
-    throughout.  After the coarse processes are known.  The reference nodes stay: a part of the network that a step cuts off
-    from them keeps free angles."""
-    lines, availability = flex_data.dc_line_period, flex_data.p_process_availability
-    if lines is None or availability is None:
-        return
+def steps_out(flex_data: FlexData, there: pl.DataFrame) -> pl.DataFrame:
+    """``(p, d, t)`` (Utf8): the steps in which a process of *there* ``(p, d)`` has an ``availability`` of 0.  A coarse process,
+    whose capacity holds on average over a coarse step, is out only in the coarse steps with 0 throughout."""
+    availability = flex_data.p_process_availability
+    if availability is None:
+        return pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8})
     out = (promote_param_to_dt(availability, flex_data.dt).filter(pl.col("value") <= 0.0)
            .select(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "t")).collect()
-           .join(lines.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8)), on=["p", "d"], how="semi"))
+           .join(there.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8)), on=["p", "d"], how="semi"))
     steps = utf8_select(flex_data.process_coarse_step, ("p", "d", "b_first", "t"))
     if out.height and steps is not None:
         partly = (steps.join(out.with_columns(__out=pl.lit(True)), on=["p", "d", "t"], how="left")
                   .filter(~pl.col("__out").fill_null(False).all().over("p", "d", "b_first")))
         out = out.join(partly, on=["p", "d", "t"], how="anti")
-    flex_data.dc_line_out = out.sort("p", "d", "t") if out.height else None
+    return out.sort("p", "d", "t")
 
 
-__all__ = ["apply_dc_line_outages", "apply_dc_network"]
+def apply_dc_line_outages(flex_data: FlexData) -> None:
+    """Set ``dc_line_out`` (p, d, t): the steps in which a line of the network is out (:func:`steps_out`); None without any.
+    After the coarse processes are known.  The reference nodes stay: a part of the network that a step cuts off from them
+    keeps free angles."""
+    if flex_data.dc_line_period is None:
+        return
+    out = steps_out(flex_data, flex_data.dc_line_period)
+    flex_data.dc_line_out = out if out.height else None
+
+
+__all__ = ["apply_dc_line_outages", "apply_dc_network", "steps_out"]

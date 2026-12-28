@@ -225,6 +225,25 @@ def test_the_overload_of_a_coarse_line_in_each_step(tmp_path_factory) -> None:
     assert _of(folder, "n_1_loading_d_e", "overload_energy")["ab"] == pytest.approx([over * 2 * HOURS], rel=1e-6)
 
 
+@pytest.mark.parametrize("link, loading", [({"existing": 0.0}, None),
+                                           ({"existing": 50.0, "availability": by_index("time", dict(zip(STEPS, (0.0, 1.0))))}, [None, 0.5])])
+def test_a_link_out_of_service_is_no_outage(tmp_path_factory, link, loading) -> None:
+    """Demand 100 at B over the line ab (200 MW) and an ``is_DC`` link k beside it; bc leads to a node without demand.  The outages of ab and bc
+    split the network of the lines, so k is the only one that is checked, and ab carries all 100 after it: 0.5.  Not where k has no
+    capacity or is out of service: there no outage is left to look at."""
+    lines = {"ab": ("A", "B", {"existing": 200.0, "reactance": 0.1}), "bc": ("B", "C", {"existing": 50.0, "reactance": 0.1}),
+             "k": ("A", "B", {"is_DC": "yes", **link})}
+    [step], folder = _run(tmp_path_factory, f"n1r_link_{'none' if loading is None else 'steps'}", dc_model(
+        lines, 100.0, units={"gA": 20.0}, entities=[["group__connection", ["net", c], None] for c in lines]))
+    assert set(step.flex_data.n_1_outage["o"].to_list()) == ({"ab", "bc"} if loading is None else {"ab", "bc", "k"})
+    if loading is None:
+        assert not (folder / "n_1_loading_dt_e.parquet").exists()
+    else:
+        assert _of(folder, "n_1_loading_dt_e", "loading")["ab"] == [None, pytest.approx(0.5, abs=1e-6)]
+        assert _of(folder, "n_1_worst_outage_dt_e", "outage")["ab"] == [None, "k"]
+    assert _cells(folder, "n_1_lost_dt_e")["ab"]["t0001"] == pytest.approx(100.0, abs=1e-4)
+
+
 @pytest.mark.parametrize("left_out", ["n_1", "dc_power_flow"])
 def test_a_solve_without_n_1_has_empty_cells(tmp_path_factory, left_out) -> None:
     """s1 (p2020) leaves N-1 security out, s2 (p2025) has it: no number in p2020, not 0."""
