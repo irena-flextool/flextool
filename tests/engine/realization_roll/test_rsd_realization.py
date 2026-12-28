@@ -22,6 +22,7 @@ import pytest
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine._lp_rows import lp_snapshot
+from tests.engine._unit_db import add_linear_twin
 
 pytestmark = pytest.mark.solver
 
@@ -95,10 +96,11 @@ def test_last_realization_roll_is_its_jump_only(base):
     assert len(pins) == 48 and all(r.startswith("online_fix_eq_integer[") for r in pins)
 
 
-def _myopia(startup: str) -> dict:
-    """T-b1's overlay: demand 4470 MW; ``coal_plant`` re-decided by the realization (*startup* ``linear`` or ``integer``,
+def _myopia() -> dict:
+    """T-b1's overlay: demand 4470 MW; ``coal_plant`` re-decided by the realization (``integer``,
     out of ``fix_in_uc``), ``min_uptime`` 8 h, availability 0 at t0025-30 (a plain series: every branch); the realized
-    wind made at t0001 is 0.9 at t0001-17 and 0.3 at t0018-24."""
+    wind made at t0001 is 0.9 at t0001-17 and 0.3 at t0018-24.  Beside it ``coal_linear``, the same plant with ``linear``
+    units online, in a town of its own: demand 4470 - 1000 (hydro) - 500 (gas) = 2970 MW and 4000 MW of the same wind."""
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     coal_member = ["fix_in_uc", "coal_plant"]
     data["entities"] = [e for e in data["entities"] if e[:2] != ["group__unit", coal_member]]
@@ -119,15 +121,23 @@ def _myopia(startup: str) -> dict:
         rows.append(r)
     availability = {"index_type": "str", "index_name": "time",
                     "data": [[f"t{i:04d}", 0.0 if 25 <= i <= 30 else 1.0] for i in range(1, 73)]}
-    rows += [["unit", "coal_plant", "startup_method", b64(startup, "str"), "system"],
+    rows += [["unit", "coal_plant", "startup_method", b64("integer", "str"), "system"],
              ["unit", "coal_plant", "min_uptime", b64(8.0, "float"), "system"],
              ["unit", "coal_plant", "availability", b64(availability, "map"), "system"]]
     data["parameter_values"] = rows
+    add_linear_twin(data, 2970.0, ("coal_plant", "wind_plant"))
     return data
 
 
-@pytest.mark.parametrize(("startup", "online"), [("linear", 2.95), ("integer", 3.0)])
-def test_realization_sees_the_outage_after_its_jump(tmp_path, startup, online):
+@pytest.fixture(scope="module")
+def myopia(tmp_path_factory):
+    data = _myopia()
+    assert any(e[:2] == ["group__unit", ["fix_in_uc", "gas_plant"]] for e in data["entities"])
+    return _run(data, tmp_path_factory.mktemp("rsd_myopia"))[1]
+
+
+@pytest.mark.parametrize(("unit", "startup", "online"), [("coal_linear", "linear", 2.95), ("coal_plant", "integer", 3.0)])
+def test_realization_sees_the_outage_after_its_jump(myopia, unit, startup, online):
     """T-b1 (the myopia, rev 2 §5), hand: at t0018-24 the realized demand needs 4470 - 4000 x 0.3 - 1000 (hydro) - 500
     (gas, both units fixed online by the stochastic stage: its lower forecast is short in every jump hour) = 1770 MW of coal =
     2.95 units at full output (linear; integer: 3).  Coal is unavailable at t0025-30 and must stay online 8 h after a
@@ -136,20 +146,19 @@ def test_realization_sees_the_outage_after_its_jump(tmp_path, startup, online):
     cover the demand), and roll 0 starts free (no carried history), so coal is offline at t0001-16 and starts 2.95
     (3) units at t0017.  Before 4.7.0 the jump-only realization started coal at t0018 and solve (1) of roll 1
     inherited an up-time running into the outage (infeasible).  Every solve is optimal."""
-    assert any(e[:2] == ["group__unit", ["fix_in_uc", "gas_plant"]] for e in _myopia(startup)["entities"])
-    built, steps = _run(_myopia(startup), tmp_path)
+    steps = myopia
     assert all(s.solution.optimal for s in steps.values())
     names = list(steps)
     assert len(names) == 6 and names[1].startswith("1week_rolling_dispatch")
     r0 = steps[names[1]]
     var = "v_online_linear" if startup == "linear" else "v_online_integer"
     frame = r0.solution.value(var).with_columns(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "t"))
-    coal = {t: v for t, v in frame.filter((pl.col("p") == "coal_plant") & (pl.col("d") == "period1"))
+    coal = {t: v for t, v in frame.filter((pl.col("p") == unit) & (pl.col("d") == "period1"))
             .select("t", "value").rows()}
     want = {f"t{i:04d}": (online if i >= 17 else 0.0) for i in range(1, 25)}
     assert coal == pytest.approx(want, abs=1e-6)
     starts = r0.solution.value("v_startup_linear" if startup == "linear" else "v_startup_integer").with_columns(
         pl.col(c).cast(pl.Utf8) for c in ("p", "d", "t"))
-    started = {t: v for t, v in starts.filter((pl.col("p") == "coal_plant") & (pl.col("d") == "period1"))
+    started = {t: v for t, v in starts.filter((pl.col("p") == unit) & (pl.col("d") == "period1"))
                .select("t", "value").rows() if abs(v) > 1e-9}
     assert started == pytest.approx({"t0017": online}, abs=1e-6)

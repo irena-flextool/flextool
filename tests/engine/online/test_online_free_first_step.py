@@ -22,9 +22,9 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._ramp_links import online_free_start_cells
-from tests.db_utils import new_db
-from tests.engine._lp_rows import row_terms
-from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, build, make_db, run, time_map, uc, utf8
+from tests.db_utils import named_apart, new_db
+from tests.engine._lp_rows import cost_of_part, lp_by_name, row_terms
+from tests.engine._unit_db import COAL, PLANT, PLANT_CHAIN, add_linear_twin, b64, build, make_db, run, time_map, uc, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -38,8 +38,8 @@ def _steps_of(hours: int) -> list:
              b64({"index_type": "str", "index_name": "time", "data": [["t0001", float(hours)]]}, "map")]]
 
 
-def _plant(steps: list, var: str, kind: str = "integer") -> list[float]:
-    frames = [utf8(s.solution.value(f"{var}_{kind}")).filter(pl.col("p") == PLANT) for s in steps]
+def _plant(steps: list, var: str, unit: str = PLANT) -> list[float]:
+    frames = [utf8(s.solution.value(f"{var}_integer")).filter(pl.col("p") == unit) for s in steps]
     if any("realized_dispatch" in str(getattr(s, "solve_name", "")) for s in steps):
         raise AssertionError("realization steps are not expected here")
     if len(steps) > 1:   # a rolling solve: the realized (jump) steps of each roll
@@ -58,11 +58,18 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
            ["solve", SOLVE, "rolling_solve_jump", b64(2.0, "float")]]
 
 
-def _first_step_case(tmp_path_factory, startup_cost: float, mode: str):
-    values = uc(PLANT, 0.2, "integer") + _steps_of(3) + _demand([250.0, 250.0, 0.0]) + [
-        ["unit", PLANT, "startup_cost", b64(startup_cost, "float")]] + (ROLLING if mode == "rolling" else [])
-    url, scen = make_db(tmp_path_factory, alt=f"free1_{mode}_{int(startup_cost)}", values=values,
-                        base_chain=PLANT_CHAIN)
+def _first_step_case(tmp_path_factory, mode: str) -> list:
+    """Two units, ``unit_paid`` with a start-up cost and ``unit_free`` without, each with a town of its own."""
+    entities, values = [], _steps_of(3) + (ROLLING if mode == "rolling" else [])
+    for case, cost in (("paid", 10.0), ("free", 0.0)):
+        ents, vals = named_apart(f"_{case}", [
+            ["unit", "unit", None], ["node", "town", None], ["unit__inputNode", ["unit", COAL], None], ["unit__outputNode", ["unit", "town"], None]], [
+            ["node", "town", "node_type", b64("balance", "str")], ["node", "town", "inflow", time_map({"t0001": -250.0, "t0002": -250.0}, 0.0)],
+            ["node", "town", "penalty_up", b64(900.0, "float")], ["node", "town", "penalty_down", b64(800.0, "float")],
+            ["unit", "unit", "efficiency", b64(0.4, "float")], ["unit", "unit", "existing", b64(500.0, "float")],
+            ["unit", "unit", "startup_cost", b64(cost, "float")], *uc("unit", 0.2, "integer")])
+        entities, values = entities + ents, values + vals
+    url, scen = make_db(tmp_path_factory, alt=f"free1_{mode}", values=values, entities=entities, base_chain=PLANT_CHAIN)
     return list(run(tmp_path_factory, url, scen).values())
 
 
@@ -76,18 +83,22 @@ def test_first_step_chooses_units_online_without_a_startup(tmp_path_factory, mod
     the start-up cost.  Before, t1 wrapped to the offline t3 and paid a start-up of 1 unit (10 · 500 €).
     Rolling (horizon = jump = 2 h): roll 0 holds t1-t2 and starts free; roll 1 (t3) carries the units online of t2
     and shuts down: the same commitment as the single solve, so the first-step rule is the same in both."""
-    steps = _first_step_case(tmp_path_factory, 10.0, mode)
+    steps = _first_step_case(tmp_path_factory, mode)
     assert len(steps) == (2 if mode == "rolling" else 1)
-    assert _plant(steps, "v_online") == [1.0, 1.0, 0.0]
-    assert _plant(steps, "v_startup") == [0.0, 0.0, 0.0]
-    assert _plant(steps, "v_shutdown") == [0.0, 0.0, 1.0]
-    flows = pl.concat([utf8(s.solution.value("v_flow")).filter(pl.col("p") == PLANT) for s in steps])
-    assert sorted(flows.filter(pl.col("value") > 1e-9)["value"].to_list()) == pytest.approx([0.5, 0.5])
-    free = _first_step_case(tmp_path_factory, 0.0, mode)
-    assert sum(s.solution.obj for s in steps) == pytest.approx(sum(s.solution.obj for s in free), rel=1e-9)
+    for unit in ("unit_paid", "unit_free"):
+        assert _plant(steps, "v_online", unit) == [1.0, 1.0, 0.0], unit
+        assert _plant(steps, "v_startup", unit) == [0.0, 0.0, 0.0], unit
+        assert _plant(steps, "v_shutdown", unit) == [0.0, 0.0, 1.0], unit
+        flows = pl.concat([utf8(s.solution.value("v_flow")).filter(pl.col("p") == unit) for s in steps])
+        assert sorted(flows.filter(pl.col("value") > 1e-9)["value"].to_list()) == pytest.approx([0.5, 0.5]), unit
+    # The start-up is priced, and none is paid.
+    starts = [cost for s in steps for name, (_l, _u, cost) in lp_by_name(s)[1].items() if name.startswith("v_startup_integer[unit_paid,")]
+    assert max(starts) > 0.0
+    paid, free = (sum(cost_of_part(s, case) for s in steps) for case in ("_paid", "_free"))
+    assert paid == pytest.approx(free, rel=1e-9) and free > 0.0
     fd = steps[0].flex_data
     assert online_free_start_cells(fd.dt, fd.dt_online_wrap, fd.rp_block_first).rows() == [("p2020", "t0001")]
-    assert not row_terms(build(fd), "online_change_integer", f"{PLANT},p2020,t0001")
+    assert not row_terms(build(fd), "online_change_integer", "unit_paid,p2020,t0001")
 
 
 def test_min_uptime_owes_nothing_for_the_first_step(tmp_path_factory) -> None:
@@ -194,6 +205,18 @@ def _two_periods(data: dict) -> dict:
     return data
 
 
+@pytest.fixture(scope="module")
+def reported(tmp_path_factory) -> dict:
+    """The reported case with the fixture's units ``integer`` and in fix_in_uc, and beside them the same units ``linear``
+    and out of it (:func:`add_linear_twin`, 3000 - 1000 (hydro) = 2000 MW of demand)."""
+    def patch(data: dict) -> dict:
+        data = _reporter("integer")(data)
+        add_linear_twin(data, 2000.0, ("coal_plant", "gas_plant", "wind_plant"))
+        return data
+
+    return _run_rolling(tmp_path_factory.mktemp("reporter"), patch)
+
+
 def _run_rolling(tmp_path: Path, patch) -> dict:
     from flextool.engine import run_chain_from_db
 
@@ -214,7 +237,7 @@ def _at(step, var: str, d: str, t: str) -> dict[str, float]:
 
 
 @pytest.mark.parametrize("startup, fixed", [("linear", False), ("integer", True)])
-def test_two_stage_rolling_with_min_up_down_times_solves(tmp_path_factory, startup, fixed) -> None:
+def test_two_stage_rolling_with_min_up_down_times_solves(reported, startup, fixed) -> None:
     """The reported case: a rolling two-stage solve (one forecast + realized, 24-h jump, 48-h horizon) whose units
     have 10-h minimum up and down times.  With linear units the first realization roll was infeasible: its first
     step wrapped to the jump end, the stochastic roll's to the horizon end, so the pinned units online implied a
@@ -222,15 +245,15 @@ def test_two_stage_rolling_with_min_up_down_times_solves(tmp_path_factory, start
     t0001 the start-ups and shut-downs are 0 in the stochastic roll and its realization alike (a free start in both).
     The free start alone made the linear case feasible with its units online still pinned; here the linear units are
     out of fix_in_uc (decided again in the realization, test_realization_inherits) and the integer ones held."""
-    var = f"v_online_{'linear' if startup == 'linear' else 'integer'}"
-    steps = _run_rolling(tmp_path_factory.mktemp(f"reporter_{startup}"), _reporter(startup, fixed))
+    var, steps = f"v_online_{startup}", reported
+    units = {"coal_linear", "gas_linear"} if startup == "linear" else {"coal_plant", "gas_plant"}
     assert list(steps) == ROLLS
     assert all(s.solution.optimal for s in steps.values())
     da, rz = steps[ROLLS[0]], steps[ROLLS[1]]
     for step, d in ((da, "period1_mid"), (rz, "period1")):
         for ev in ("v_startup", "v_shutdown"):
             at = _at(step, ev + var[len("v_online"):], d, "t0001")
-            assert set(at) == {"coal_plant", "gas_plant"} and all(v == 0.0 for v in at.values()), (d, ev, at)
+            assert set(at) == units and all(v == 0.0 for v in at.values()), (d, ev, at)
     if fixed:     # the realization keeps the binary units online of the stochastic roll's tied steps
         assert _at(rz, var, "period1", "t0001") == pytest.approx(_at(da, var, "period1_mid", "t0001"), abs=1e-9)
 

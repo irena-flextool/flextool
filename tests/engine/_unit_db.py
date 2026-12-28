@@ -199,6 +199,28 @@ def write_run_outputs(steps: dict, work_folder: Path, scenario: str, out: Path, 
 
 #: Name suffix of the realization solve the engine adds after a stochastic solve with a ``realized: yes``
 #: designation (``solve._orchestration._guards._spawn_realized_dispatch_siblings``); its rolls are ``<name>_roll_<k>``.
+def add_linear_twin(data: dict, mw: float, units: tuple[str, ...]) -> None:
+    """Adds to ``rolling_separate_dispatch.json`` (*data*, packed, in place) a node ``town`` with a constant demand of *mw* and the
+    twins ``<name>_linear`` of *units* (``wind_plant``, ``coal_plant``, ``gas_plant``): the values they have in *data*, but
+    ``linear`` units online, and not in ``fix_in_uc``.  So a case of linear units stands beside the one of the fixture's integer units."""
+    fuel = {"coal_plant": "coal_market", "gas_plant": "gas_market"}
+    twin = {unit: f"{unit.removesuffix('_plant')}_linear" for unit in units}
+    data["entities"].append(["node", "town", None])
+    rows = [["unit", twin[r[1]], r[2], b64("linear", "str") if r[2] == "startup_method" else r[3], r[4]]
+            for r in data["parameter_values"] if r[0] == "unit" and r[1] in twin]
+    for unit, name in twin.items():
+        data["entities"] += [["unit", name, None], ["unit__outputNode", [name, "town"], None]]
+        if unit in fuel:
+            data["entities"].append(["unit__inputNode", [name, fuel[unit]], None])
+        else:
+            data["entities"] += [["unit__node__profile", [name, "town", "wind"], None], ["group__unit", ["add_stochastics", name], None]]
+            rows.append(["unit__node__profile", [name, "town", "wind"], "profile_method", b64("upper_limit", "str"), "system"])
+    data["entity_alternatives"] += [["node", ["town"], "system", True], *(["unit", [name], "system", True] for name in twin.values())]
+    rows += [["node", "town", k, v, "system"] for k, v in (("node_type", b64("balance", "str")), ("inflow", b64(-mw, "float")),
+                                                           ("penalty_up", b64(5000.0, "float")), ("penalty_down", b64(0.0, "float")))]
+    data["parameter_values"] += rows
+
+
 REALIZATION_SUFFIX = "__realized_dispatch"
 
 
