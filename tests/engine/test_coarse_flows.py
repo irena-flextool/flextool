@@ -248,11 +248,13 @@ def _gate_patterns():
 
     names = "|".join(sorted(COARSE_VARS, key=len, reverse=True))
     literal = re.compile(rf"""\.value\(\s*["']({names})["']|_vars\[\s*["']({names})["']\s*\]"""
-                         rf"""|col_id_of_var\(\s*["']({names})|fix_cols\(\s*["']({names})""")
+                         rf"""|col_id_of_var\(\s*["']({names})|fix_cols\(\s*["']({names})"""
+                         rf"""|(?:family_values|variable_frame)\(\s*[\w.]+\s*,\s*["']({names})["']""")
     # A read whose variable name is not a literal (a loop over names): flagged when a coarse variable's name is
     # quoted within the eight lines above it.
     dynamic = re.compile(r"""\.value\(\s*[A-Za-z_]\w*\s*\)|_vars\[\s*[A-Za-z_]\w*\s*\]"""
-                         r"""|col_id_of_var\(\s*[A-Za-z_]\w*|fix_cols\(\s*[A-Za-z_]\w*""")
+                         r"""|col_id_of_var\(\s*[A-Za-z_]\w*|fix_cols\(\s*[A-Za-z_]\w*"""
+                         r"""|(?:family_values|variable_frame)\(\s*[\w.]+\s*,\s*[A-Za-z_]\w*\s*[,)]""")
     quoted = re.compile(rf"""["']({names})["']""")
     return literal, dynamic, quoted
 
@@ -261,6 +263,21 @@ def _gate_patterns():
 # half-flows of cross-region arcs (a cross-region process is never coarse).
 _RAW_READERS = {"flextool/engine/output/_coarse_flows.py", "flextool/engine/solve/_benders/_coupling.py",
                 "flextool/engine/solve/_benders/_loop.py"}
+
+
+@pytest.mark.parametrize(("line", "kind"), [
+    ('flow = sol.value("v_flow")', "literal"),
+    ('flow = family_values(sol, "v_flow")', "literal"),
+    ('on = variable_frame(step.solution, "v_online_linear", ("p", "d", "t"))', "literal"),
+    ("frame = family_values(sol, name)", "dynamic"),
+    ("frame = variable_frame(sol, var, dims)", "dynamic"),
+    ('state = variable_frame(sol, "v_state", ("n", "d", "t"))', None),       # not a coarse variable
+    ('flow = var_values(sol, flex_data, "v_flow")', None),                    # the expansion helper
+])
+def test_the_reader_patterns_see_every_way_to_read_a_variable(line, kind) -> None:
+    """The patterns of the next test: each raw read of a coarse variable is seen, the helper is not."""
+    literal, dynamic, _quoted = _gate_patterns()
+    assert ("literal" if literal.search(line) else "dynamic" if dynamic.search(line) else None) == kind
 
 
 def test_readers_expand_coarse_variables() -> None:

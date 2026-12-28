@@ -59,8 +59,7 @@ Key invariants:
   before the engine sees it.
 - **Lazy polars, in-memory.** Frames stay as `LazyFrame` until they reach
   `polar_high`, which assembles the HiGHS matrix. Solver variables / duals
-  are read back from the live `highspy.Highs` instance — no intermediate
-  solver files.
+  are read back from the `polar_high.Solution` of the solve, in memory.
 - **Parquet is the canonical output.** CSV / Excel / PNG / GUI plots all
   read from the parquets the cascade just wrote. Scenario comparison loads
   multi-scenario parquet sets and emits combined renderings.
@@ -545,10 +544,9 @@ Spine DB the engine consumes.
 Three-layer architecture:
 
 ```
-Solution extraction (in-memory, from highspy.Highs):
+Solution extraction (in-memory, from polar_high.Solution):
   read_highs_solution/           VARIABLE_SPECS (_specs.py) — variables, row duals,
-                                 column duals harvested directly from
-                                 the live solver instance.
+                                 column duals of the solve.
 
 Post-processing (parquet-backed calculations):
   drop_levels.py                 Strip 'solve' level from time-indexed objects.
