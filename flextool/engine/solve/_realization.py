@@ -227,6 +227,21 @@ def plans_realized(order: Iterable[str], realization_parent: Mapping[str, str],
     return {solve: plans for solve, plans in out.items() if plans}
 
 
+def planning_solves(order: Iterable[str], complete_solve: Mapping[str, str],
+                    realization_parent: Mapping[str, str]) -> dict[str, str]:
+    """``{complete realization solve: the complete stochastic solve whose plan it realizes}``.
+
+    *realization_parent* names complete solves and, where both solves roll, also their rolls; *complete_solve* knows the
+    sub-solves of *order* only, so a name that it lacks is a complete solve."""
+    out: dict[str, str] = {}
+    for solve in order:
+        complete = complete_solve.get(solve, solve)
+        parent = realization_parent.get(solve, realization_parent.get(complete))
+        if parent is not None:
+            out[complete] = complete_solve.get(parent, parent)
+    return out
+
+
 def lookahead_in_configured_realization(solve_cfg: Any, realization_solve: str, parent: str) -> str | None:
     """The warning for an author-declared *realization_solve* of the single solve *parent* that holds a period
     outside *parent*'s first to last realized period; ``None`` when it holds none (or *parent* rolls: each

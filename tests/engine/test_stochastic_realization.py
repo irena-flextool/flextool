@@ -498,6 +498,22 @@ def test_rolling_realization_solve_rolls_follow_the_rolls_they_realize() -> None
     assert interleave_realization_rolls(["p", "q", "x"], {"q": "p"}, {}) == (["p", "q", "x"], {}, {})
 
 
+@pytest.mark.parametrize("complete_solve, parents, expected", [
+    ({"s": "s", "r": "r"}, {"r": "s"}, {"r": "s"}),                                     # both single, declared or added
+    ({"s_roll_0": "s", "r_roll_0": "r", "s_roll_1": "s", "r_roll_1": "r"},
+     {"r": "s", "r_roll_0": "s_roll_0", "r_roll_1": "s_roll_1"}, {"r": "s"}),           # both roll: solves and rolls
+    ({"s_roll_0": "s", "s_roll_1": "s", "r_roll_0": "r"}, {"r": "s", "r_roll_0": "s_roll_0"}, {"r": "s"}),
+    ({"s": "s", "r_roll_0": "r"}, {"r": "s"}, {"r": "s"}), ({"s_roll_0": "s", "r": "r"}, {"r": "s"}, {"r": "s"}),
+    ({"up": "up", "low_p1_roll_0": "low", "s": "s", "r": "r"}, {"r": "s"}, {"r": "s"}),  # a contained solve is in no pair
+    ({"da_roll_0": "da", "rt_roll_0": "rt"}, {}, {})],                                  # nor are market stages
+    ids=["single", "rolls", "a_roll_without_a_partner", "single_rolls", "rolls_single", "contained", "market"])
+def test_the_solve_whose_plan_a_realization_solve_realizes(complete_solve, parents, expected) -> None:
+    """The registry names complete solves, and rolls beside them; ``complete_solve`` knows the names in the run only."""
+    from flextool.engine.solve._realization import planning_solves
+
+    assert planning_solves(list(complete_solve), complete_solve, parents) == expected
+
+
 def test_the_plans_that_a_sub_solve_realizes() -> None:
     """A realization (roll) realizes the plan of its stochastic solve (roll).  A roll of a market stage follows the last
     roll before it of each other planning stage: ``id_1`` the first day-ahead roll, ``rt_1`` ``da_0`` and ``id_1``; a design

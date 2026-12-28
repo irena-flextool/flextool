@@ -419,8 +419,9 @@ def native_run_model(state, solver) -> int:
         for _p in _periods:
             _realizers.setdefault(_p, []).append(_cs)
     # A stochastic solve weighs a shared period as the realization solve that realizes it.
-    _planner = {complete_solve[_sib]: complete_solve[_par] for _sib, _par in realization_parent.items()}
-    _step_weights.share({_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)))
+    _planner = _realization.planning_solves(all_solves, complete_solve, realization_parent)
+    _step_weights.share({_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)
+                                                if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))))
                          for _p, _by in _realizers.items() if len(_by) > 1}, spans_of_time_index(_time_index))
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names, _step_weights.hours)
     # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
