@@ -15,7 +15,8 @@ import pytest
 
 from flextool import lean_parquet
 from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long
-from tests._support.result_frames import read_lean_parquet, write_lean_parquet
+from tests._support.result_frames import frame as read_frame
+from tests._support.result_frames import read_lean_parquet, table, write_lean_parquet
 from flextool.result_table import ResultTable
 
 
@@ -214,6 +215,36 @@ def test_the_recipe_of_the_documentation_gives_the_dataframe(tmp_path: Path) -> 
         exec(recipe.replace("output_parquet/my_scenario", tmp_path.as_posix()), found)
         pd.testing.assert_frame_equal(found["df"], frame, check_names="flextool" in recipe)
         assert found["df"].index.names == ["period", "time"]
+
+
+@pytest.mark.parametrize("name", ["category", "__index_level_0__", "value", "scenario"])
+def test_a_scenario_can_have_the_name_of_a_level(tmp_path: Path, name: str) -> None:
+    """A table with one column level has the scenario's name as its column, here beside the row level ``category``.  The values keep
+    the name and the row level gets pandas' ``__index_level_0__``, as in the files of 4.8.3 (``write_lean_parquet``)."""
+    frame = pd.DataFrame({name: [1.0, 2.0]}, index=pd.Index(["starts", "co2"], name="category")).rename_axis("scenario", axis=1)
+    path, old = tmp_path / "new.parquet", tmp_path / "old.parquet"
+    lean_parquet.write_result_table(table(frame), path)
+    if name != "__index_level_0__":                 # 4.8.3 wrote both columns under this name
+        write_lean_parquet(frame, old)
+        pd.testing.assert_frame_equal(pd.read_parquet(path), pd.read_parquet(old))
+    for file in filter(Path.exists, (path, old)):
+        back = lean_parquet.read_lean_parquet(file)
+        assert (back.rows.rows(), back.rows.columns) == ([("starts",), ("co2",)], ["category"])
+        assert (back.columns.rows(), back.columns.columns) == ([(name,)], ["scenario"]) and back.values["c0"].to_list() == [1.0, 2.0]
+        layout = lean_parquet_layout(file)
+        wide = read_lean_parquet_wide(file, layout=layout)
+        assert wide["category"].to_list() == ["starts", "co2"] and wide[layout.physical[0]].to_list() == [1.0, 2.0]
+        assert lean_parquet.scan_lean_parquet_wide(file, layout=layout).collect().equals(wide)
+        long = to_long(wide, layout)
+        assert long.rows() == [("starts", name, 1.0), ("co2", name, 2.0)] and long.columns == ["category", "scenario", "value"]
+
+
+def test_an_entity_can_have_the_name_of_a_level(tmp_path: Path) -> None:
+    """The files of ``--csv-dump`` have the bare names of the entities: here nodes called ``time`` and ``period``."""
+    steps = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
+    frame = pd.DataFrame({"time": [1.0, 2.0], "n": [3.0, 4.0], "period": [5.0, 6.0]}, index=steps).rename_axis("node", axis=1)
+    lean_parquet.write_result_table(table(frame), tmp_path / "t.parquet")
+    pd.testing.assert_frame_equal(read_frame(lean_parquet.read_lean_parquet(tmp_path / "t.parquet")), frame)
 
 
 def test_a_set_written_by_pandas_is_a_set(tmp_path: Path) -> None:

@@ -2,7 +2,8 @@
 
 A :class:`~flextool.result_table.ResultTable` is stored "wide": a column per column of values, named by the text of its label
 (``"('scenario', 'unit', 'node')"``; the bare label with one level), then a column per row level, so that ``pandas.read_parquet`` gives
-the plain columns.  The names of the levels stand in the file's metadata under ``flextool`` (about 60 bytes), and what
+the plain columns.  A row level whose name a column of values has already (a scenario called ``category``) or that has no name is
+stored as ``__index_level_<i>__``, as pandas does.  The names of the levels stand in the file's metadata under ``flextool`` (about 60 bytes), and what
 FlexTool notes beside them (units, solves, the write they belong to) under keys of their own.
 
 :func:`write_result_table` writes a table and :func:`read_lean_parquet` gives it back.  For a large table of which only a part is
@@ -67,8 +68,7 @@ def write_result_table(
             info["col_name"] = columns.columns[0]
         names = [str(label) for label in table.column_labels]
         frame = pl.concat([table.values.rename(dict(zip(table.values.columns, names, strict=True))),
-                           rows.rename({"": f"__index_level_{rows.columns.index('')}__"} if "" in rows.columns else {})],
-                          how="horizontal")
+                           rows.rename(_row_columns(rows.columns, set(names)))], how="horizontal")
     footer = {_LAYOUT_KEY: json.dumps(info)}
     for key, content in ((_COLUMNS_KEY, column_metadata), (SOLVE_LABELS_KEY, solve_labels), (ROW_UNITS_KEY, row_units)):
         if content:
@@ -76,6 +76,17 @@ def write_result_table(
     if write_id is not None:
         footer[WRITE_ID_KEY] = write_id
     frame.write_parquet(path, metadata=footer)
+
+
+def _row_columns(levels: list[str], taken: set[str]) -> dict[str, str]:
+    """The column of the file for each row level of *levels*, beside columns of values with the names *taken*."""
+    stored = {}
+    for i, level in enumerate(levels):
+        name = level if level and level not in taken else f"__index_level_{i}__"
+        while name in taken or (name != level and name in levels):
+            name = f"_{name}"
+        stored[level] = name
+    return stored
 
 
 def read_lean_parquet(path: str | Path) -> ResultTable:
@@ -91,7 +102,7 @@ def read_lean_parquet(path: str | Path) -> ResultTable:
     if not layout.idx:
         rows = pl.DataFrame({"level_0": [str(i) for i in range(wide.height)]}, schema={"level_0": pl.String})
     columns = pl.DataFrame(list(layout.columns), schema=dict.fromkeys(layout.col, pl.String), orient="row")
-    values = wide.select(layout.physical)
+    values = wide.select(list(_stored(layout, None, path)))
     if set(values.dtypes) != {pl.String}:
         values = values.select(pl.all().cast(pl.Float64))
     return ResultTable(rows, columns, values, path.stem)
@@ -129,7 +140,8 @@ class LeanLayout:
     *idx* are the row level names (an unnamed level is ``level_<i>``) and *index_physical* their physical
     columns; *col* the column level names (empty for a flat table, whose columns are all row levels).  Each data
     column has its key (one value per column level) in *columns* and its physical name in *physical*, in file
-    order.  *text*: the values are text, not numbers.  *column_meta* is the ``flextool_columns`` note, *num_rows* the row
+    order: its name in the file, or, when a row level has that name, the text of its key (``"('category',)"``), and then
+    *renamed* gives the name in the file.  *text*: the values are text, not numbers.  *column_meta* is the ``flextool_columns`` note, *num_rows* the row
     count, and *lean* whether the file carries FlexTool's metadata (else that of pandas, or none, described it).  *write_id* is the id of the
     write the file belongs to (:func:`write_result_table`), ``None`` without one.
     """
@@ -144,6 +156,7 @@ class LeanLayout:
     lean: bool
     write_id: str | None = None
     text: bool = False
+    renamed: "dict[str, str] | None" = None
 
     def level_values(self, level: str) -> list[str]:
         """The distinct keys of the column level *level*, in file order."""
@@ -216,7 +229,8 @@ def _layout(meta: dict[str, str], schema: pl.Schema, num_rows: int, unnamed: "st
     if _LAYOUT_KEY in meta:
         info = json.loads(meta[_LAYOUT_KEY])
         raw_idx = list(info.get("idx") or [])
-        index_physical = [n if n is not None else f"__index_level_{i}__" for i, n in enumerate(raw_idx)]
+        # The row levels are the last columns of the file, whatever their names there.
+        index_physical = names[len(names) - len(raw_idx):]
         idx = _level_names(raw_idx, "level", unnamed)
         tuple_text = bool(info.get("col"))                # written from a MultiIndex column axis
         if info.get("col"):
@@ -245,32 +259,45 @@ def _layout(meta: dict[str, str], schema: pl.Schema, num_rows: int, unnamed: "st
     idx = tuple(level for level, p in zip(idx, index_physical) if p in names)
     if not col:                                       # a flat table: every column is a row level
         return LeanLayout(tuple(names), tuple(names), (), (), (), column_meta, num_rows, lean, meta.get(WRITE_ID_KEY))
-    data = [n for n in names if n not in set(present)]
+    data = names[:len(names) - len(present)] if lean else [n for n in names if n not in set(present)]
     if tuple_text is None:
         # pandas metadata cannot tell a one-level MultiIndex from a plain Index: the names decide, for the whole
         # file at once (every data column the tuple text of one key, or none of them), so the keys never mix.
         tuple_text = len(col) > 1 or (bool(data) and all(_tuple_of(n, len(col)) is not None for n in data))
     columns = tuple(_key_of(n, len(col), tuple_text=tuple_text) for n in data)
     text = bool(data) and all(schema[n] == pl.String for n in data)
-    return LeanLayout(idx, tuple(present), col, columns, tuple(data), column_meta, num_rows, lean,
-                      meta.get(WRITE_ID_KEY), text)
+    renamed = {str(key): n for n, key in zip(data, columns) if n in idx}        # two columns of one name do not go into a frame
+    physical = {n: name for name, n in renamed.items()}
+    return LeanLayout(idx, tuple(present), col, columns, tuple(physical.get(n, n) for n in data), column_meta, num_rows, lean,
+                      meta.get(WRITE_ID_KEY), text, renamed or None)
 
 
 def read_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None,
                            layout: LeanLayout | None = None) -> pl.DataFrame:
     """The table at *path* as a wide polars frame: the row levels (named as in the layout) and the physical data
     columns *keep* (all when ``None``), in file order.  Only those columns are read."""
-    path = Path(path)
     layout = layout if layout is not None else lean_parquet_layout(path)
+    return pl.read_parquet(_source(Path(path)), columns=[*layout.index_physical, *_stored(layout, keep, path)], **_ONE_FILE).select(
+        _named(layout, keep, path))
+
+
+def scan_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None, layout: LeanLayout) -> pl.LazyFrame:
+    """:func:`read_lean_parquet_wide` as a query, for a large table that is reduced while it is read."""
+    return pl.scan_parquet(Path(path), **_ONE_FILE).select(_named(layout, keep, path))
+
+
+def _stored(layout: LeanLayout, keep: "list[str] | None", path: str | Path) -> dict[str, str]:
+    """``{column of the file: its physical name in the layout}`` of the data columns *keep*, in file order."""
     wanted = set(layout.physical if keep is None else keep)
     unknown = wanted - set(layout.physical)
     if unknown:
-        raise KeyError(f"not data columns of {path.name}: {sorted(unknown)[:5]}")
-    data = [p for p in layout.physical if p in wanted]
-    frame = pl.read_parquet(_source(path), columns=[*layout.index_physical, *data], **_ONE_FILE)
-    renames = {p: level for p, level in zip(layout.index_physical, layout.idx)
-               if p != level and level not in frame.columns}
-    return frame.rename(renames) if renames else frame
+        raise KeyError(f"not data columns of {Path(path).name}: {sorted(unknown)[:5]}")
+    return {(layout.renamed or {}).get(name, name): name for name in layout.physical if name in wanted}
+
+
+def _named(layout: LeanLayout, keep: "list[str] | None", path: str | Path) -> list[pl.Expr]:
+    names = {**dict(zip(layout.index_physical, layout.idx)), **_stored(layout, keep, path)}
+    return [pl.col(stored).alias(name) for stored, name in names.items()]
 
 
 def _value_kind(dtype) -> str | None:
@@ -309,10 +336,10 @@ def to_long(wide: pl.DataFrame, layout: LeanLayout, *, value_name: str = "value"
         raise ValueError(f"the data columns mix {' and '.join(kinds)} ({parts}); select columns of one kind")
     if data and set(kinds) <= {"numbers"}:
         wide = wide.with_columns(pl.col(data).cast(pl.Float64))
-    long = wide.unpivot(index=index, on=data, variable_name="__column", value_name=value_name)
+    long = wide.unpivot(index=index, on=data, variable_name="__column", value_name="__value")
     mapping = pl.DataFrame(
         {"__column": data, **{level: [keys[c][i] for c in data] for i, level in enumerate(layout.col)}},
         schema={"__column": pl.String, **{level: pl.String for level in layout.col}},
     )
     long = long.join(mapping, on="__column", how="left", maintain_order="left").drop("__column")
-    return long.select([*index, *layout.col, value_name])
+    return long.select(*index, *layout.col, pl.col("__value").alias(value_name))       # a column of the table may be called *value_name*
