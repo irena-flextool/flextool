@@ -2911,7 +2911,7 @@ for a sector therefore needs separate fuel nodes for that sector. The emissions 
 products (combined heat and power, cogeneration with desalination) are not split between the products.</p>
 </li>
 <li>
-<p><strong>A CO2 limit has no slack.</strong> If the system cannot meet <code>co2_max_period</code> or <code>co2_max_total</code>, the model leaves demand unserved at the node's <code>penalty_up</code> instead (or is infeasible when the node's <code>penalty_method</code> is <em>off</em>).</p>
+<p><strong>A CO2 limit has no slack.</strong> If the system cannot meet <code>co2_max_annual</code> or <code>co2_max_cumulative</code>, the model leaves demand unserved at the node's <code>penalty_up</code> instead (or is infeasible when the node's <code>penalty_method</code> is <em>off</em>).</p>
 <p>Check the slack results of a run with a tight limit; see
 <a href="../how_to/emissions/#how-to-compare-emission-trajectories">How to compare emission trajectories</a>.</p>
 </li>

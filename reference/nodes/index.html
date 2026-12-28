@@ -2806,7 +2806,7 @@
 <h2 id="defining-how-the-node-functions">Defining how the node functions</h2>
 <p>These parameters will define how the node will behave and use the data it is given (available choices are marked in <em>italics</em>):</p>
 <ul>
-<li><code>name</code> - unique name identifier (case sensitive)</li>
+<li><code>name</code> - unique name identifier (case sensitive); a unit or connection of the scenario cannot have the same name, a storage can (see <a href="../entities_and_time/">Names</a>)</li>
 <li><code>node_type</code> - role of the node in the LP (default <em>balance</em>):<ul>
 <li><em>commodity</em> - price-exposed source/sink with no balance constraint (fuel imports, no storage)</li>
 <li><em>balance</em> - energy balance maintained every timestep; a storage is linked to a balance node with <code>storage__node</code> (see <a href="../storages/">Storages</a>)</li>

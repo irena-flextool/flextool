@@ -791,6 +791,15 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#reference-a-file-outside-the-project">
+<span class="md-ellipsis">
+      
+        Reference a file outside the project
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#add-an-empty-flextool-input-database-or-excel">
 <span class="md-ellipsis">
       
@@ -830,10 +839,10 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#outputs-unified-table">
+<a class="md-nav__link" href="#file-outputs">
 <span class="md-ellipsis">
       
-        Outputs (unified table)
+        File outputs
       
     </span>
 </a>
@@ -1451,6 +1460,15 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#reference-a-file-outside-the-project">
+<span class="md-ellipsis">
+      
+        Reference a file outside the project
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#add-an-empty-flextool-input-database-or-excel">
 <span class="md-ellipsis">
       
@@ -1490,10 +1508,10 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#outputs-unified-table">
+<a class="md-nav__link" href="#file-outputs">
 <span class="md-ellipsis">
       
-        Outputs (unified table)
+        File outputs
       
     </span>
 </a>
@@ -1643,7 +1661,7 @@
     A[Available scenarios<br/>filtered by checked sources]
     Q[Execution queue]
     X[Executed scenarios<br/>parquet on disk]
-    O[Outputs table<br/>pngs / Excel / CSV / comparison]
+    O[File outputs<br/>pngs / Excel / CSV / comparison]
     R[Result viewer<br/>to browse directly]
 
     P --&gt; I --&gt; A
@@ -1655,17 +1673,18 @@
     I -. Edit .-&gt; E[Spine DB editor<br/>or Excel / LibreOffice]
     Q -. Auto-gen<br/>after each run .-&gt; O
 </code></pre>
-<p>Editing an input source jumps out to the Spine database editor or a spreadsheet application. The <strong>Auto-gen</strong> column on the Outputs table controls which derived artefacts are produced automatically after each successful execution.</p>
+<p>Editing an input source jumps out to the Spine database editor or a spreadsheet application. The <strong>Auto-gen</strong> column of the <strong>File outputs</strong> table controls which derived artefacts are produced automatically after each successful execution.</p>
 <h2 id="top-bar-project">Top bar: Project</h2>
-<p>Each project lives in <code>projects/&lt;name&gt;/</code> and owns its own input sources, execution history, and <code>settings.yaml</code>. The <strong>Project</strong> drop-down switches between projects; <strong>Projects…</strong> next to it opens the project dialog: create / rename / delete projects, and <strong>Export…</strong> / <strong>Import…</strong> a project package (see <a href="#sharing-a-project">Sharing a project</a>).</p>
+<p>Each project lives in <code>projects/&lt;name&gt;/</code> and owns its own input sources, execution history, and <code>settings.yaml</code>. The <strong>Project</strong> drop-down switches between projects; <strong>Projects…</strong> next to it opens the project dialog. <strong>Create</strong> makes an empty project and opens it. Under the list of projects, <strong>Rename…</strong> (or F2) and <strong>Delete</strong> act on the selected project, <strong>Export…</strong> writes it to a project package, <strong>Verify…</strong> checks a package file and <strong>Import…</strong> unpacks one (see <a href="#sharing-a-project">Sharing a project</a>); <strong>Open the selected project</strong> opens it.</p>
 <p>At the top right are <strong>Messages</strong> (see <a href="#messages">Messages</a>), <strong>UI settings…</strong> and <strong>Update FlexTool…</strong> (<a href="../install_gui/#update-notifications">Update notifications</a>). <strong>UI settings…</strong> opens a menu with:</p>
 <ul>
 <li><strong>UI font size</strong> (not on Windows, where the theme's fonts ignore it; use the display scaling there) — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus <strong>Custom…</strong> to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to <code>projects/projects.yaml</code>. See <a href="#display-and-fonts">Display and fonts</a>.</li>
 <li><strong>Code/log font size</strong> — the size of the fixed-width font of the logs: <strong>Auto (match UI)</strong>, the same choices, or <strong>Custom…</strong>.</li>
 <li><strong>Theme</strong> — <strong>OS theme</strong> follows the desktop's light or dark setting (Windows, macOS, GNOME; dark when it cannot be read), or <strong>Dark</strong> / <strong>Light</strong>. Takes effect on the next launch and is persisted to <code>projects/projects.yaml</code>.</li>
+<li><strong>Open the execution window when a run starts</strong> (off by default) — the <a href="#execution-jobs">Execution jobs</a> window opens by itself for each run and each other job (a conversion, <strong>Gen.</strong>). Off, the progress shows beside the run button and the window opens when you ask.</li>
 <li><strong>Reset window layout</strong> — clears saved window sizes and sash positions for the result viewer and execution window. Any open viewer or execution window is closed; their defaults apply the next time they open.</li>
 </ul>
-<p>The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. A project name is one folder name that works on every system: no <code>/</code> or <code>\</code>, no leading <code>.</code>, none of <code>&lt; &gt; : " | ? *</code>, no Windows device name (<code>CON</code>, <code>NUL</code>, ...) and no trailing dot or space; the same holds for the name of a new input source file. The open project cannot be renamed or deleted while its jobs run or wait in the Execution window. The most recently used project is reopened on the next launch.</p>
+<p>The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. A project name is one folder name that works on every system: no <code>/</code> or <code>\</code>, no leading <code>.</code>, none of <code>&lt; &gt; : " | ? *</code>, no Windows device name (<code>CON</code>, <code>NUL</code>, ...) and no trailing dot or space; the same holds for the name of a new input source file. The open project cannot be renamed or deleted while its jobs run or wait in the Execution window, and a project cannot be renamed while one of its databases is open in the database editor (close the editor first). The most recently used project is reopened on the next launch.</p>
 <h2 id="messages">Messages</h2>
 <p>The <strong>Messages</strong> button at the top right opens the list of FlexTool's notices about the open project, its databases and this installation. The button shows how many messages there are, and it is highlighted while a message needs your attention or is new. The list shows one message at a time: <strong>Previous</strong> and <strong>Next</strong> page through them, and <strong>Open documentation</strong> opens the page that explains the message.</p>
 <p>When you open a project or press <strong>Refresh</strong>, the list opens by itself if a message is waiting that you have not seen yet. It also opens by itself when a database that needs checking is added. Otherwise only the button changes, so the list never pops up over a run.</p>
@@ -1678,14 +1697,14 @@
 <p>The list can show:</p>
 <ul>
 <li><strong>Please check this database</strong>: the database may have been changed by a library bug when it was upgraded (<a href="../reference/warnings/#w-0490">W-0490</a>). It also appears, with a general text, for a database whose upgrade history FlexTool cannot read (it reads it again at each refresh). It has no <strong>Dismiss message</strong>: it ends only when a repaired copy is in the database's place. <strong>Copy repair command</strong> copies the command that repairs this database; paste it into a terminal (PowerShell on Windows) and follow <a href="../terminal_workflow/#repairing-a-value-list-w-0490">Repairing a value list (W-0490)</a>. The repair tool writes a repaired copy and never changes the database itself. On Linux, paste the command before you close FlexTool: the copied text is lost when FlexTool exits.</li>
-<li><strong>Method parameter defaults lost in an old upgrade</strong>: an upgrade of this database before FlexTool 4.6.3 left some method parameter defaults empty (<a href="../reference/warnings/#w-0491">W-0491</a>). Results can differ only in how storages start and end (<code>storage_start_end_method</code>); the text says whether that applies. It has no <strong>Dismiss message</strong> and opens the list by itself at the first two project opens; it ends only when the database holds the repair tool's record, so use the copy the tool writes in place of the database. <strong>Copy repair command</strong> works as above.</li>
-<li><strong>FlexTool cannot read this database file</strong>: the data version or the frozen marker of a database could not be read. It goes away once FlexTool can read the file.</li>
+<li><strong>A run of this database stops</strong>: a parameter default or an <em>active by default</em> setting in the database is not FlexTool's. The message names them, at most ten. <strong>Copy reset command</strong> copies the command that puts the database right; paste it into a terminal (PowerShell on Windows) and see <a href="../terminal_workflow/#resetting-changed-defaults">Resetting changed defaults</a>. The button is missing when the command cannot help: see <a href="../terminal_workflow/#a-value-list-that-is-not-flextools">A value list that is not FlexTool's</a>. The message goes away at the next refresh after that. <strong>Dismiss message</strong> hides it until other defaults differ.</li>
+<li><strong>FlexTool cannot read this database file</strong>: the data version of a database could not be read, or the file is not a database or is damaged (the message then says so first). When only its frozen marker could not be read (most often because another program holds the file), the message is <strong>FlexTool cannot tell whether this file is frozen</strong>. Either goes away once FlexTool can read the file.</li>
 <li><strong>This database was upgraded</strong>: FlexTool upgraded it to the current data version (see <a href="#migration-and-frozen-databases">Migration and frozen databases</a>). When several databases of the project were upgraded, one message, <strong>N databases were upgraded</strong>, lists them all, one line each with its data versions before and after (or the frozen database an upgraded copy was made of), followed by the notes of each database under headings that name it; <strong>Dismiss message</strong> dismisses it for all of them, and a database upgraded later joins the message and shows it again. The message also lists the behaviour notes the upgrade added to the database, in two groups: the changes that affect the results of this model, and the other notes. The other notes are <a href="../reference/warnings/#w-0601">W-0601</a>, <a href="../reference/warnings/#w-0634">W-0634</a> and <a href="../reference/warnings/#w-0642">W-0642</a>: where the upgrade wrote a <code>storage_start_end_method</code>, a <code>minimum_time_method</code> or a <code>lifetime_method</code>, results stay the same; such a note is listed also when the upgrade wrote nothing and only left some entities undecided. The first group names the entities left undecided (the first ten of each kind). When the upgrade could not decide the minimum up/down time method of some units, they run without those limits until you choose a <code>minimum_time_method</code> (the run's <a href="../reference/warnings/#w-0231">W-0231</a> names all of them). When it could not decide the <code>storage_start_end_method</code> of some storage nodes, a run that uses them stops with an error naming them until you set <code>storage_state_start</code> / <code>storage_state_end</code> or choose another method. When it did not write the <code>lifetime_method</code> of some units, connections or storages (a scenario takes their method from an alternative that the written value would override), their capacity retires at the end of its <code>lifetime_technical</code> until you set a <code>lifetime_method</code> (the run's <a href="../reference/warnings/#w-0642">W-0642</a> names them). Each run names the affected entities in its Notes; delete a note's marker in the database's <strong>Metadata</strong> tab once checked. When a database is upgraded again before you dismiss the message, the new message keeps the earlier notes and names; it does not check whether a unit or node named earlier has been decided since.</li>
 <li><strong>This project's solver settings were updated</strong>: see <a href="#solver-options-on-this-computer">Solver options → On this computer</a>.</li>
 <li><strong>This project's settings could not be read</strong>: the project's <code>settings.yaml</code> is not valid YAML (or not readable) and the project opened with default settings, so external input sources, source numbers, solver and resource settings are not those you had. FlexTool kept the file as <code>settings.yaml.damaged-&lt;date&gt;-&lt;time&gt;</code> in the project folder: fix that copy in a text editor and put it back as <code>settings.yaml</code> with FlexTool closed. When the file could not be opened at all, FlexTool does not save the project's settings over it until it can read it.</li>
 <li><strong>A newer FlexTool is available</strong>: see <a href="../install_gui/#update-notifications">Update notifications</a>.</li>
 </ul>
-<p>A red row in the <strong>Input sources</strong> list is a file FlexTool cannot use. When the list has a message about that database, the row's tooltip says so, and double-clicking the row (or pressing Enter on it) opens the list at that message.</p>
+<p>A red row in the <strong>Input sources</strong> list is a file FlexTool cannot use. When the list has a message about that database, the row's tooltip says so, and double-clicking the row (or pressing Enter on it) opens the list at that message. A database newer than this FlexTool is also a red row: its tooltip names both data versions, and its scenarios are listed in grey and cannot be checked.</p>
 <p>Dismissals are kept per user in <code>gui_messages.json</code> in FlexTool's user settings folder (<code>~/.config/flextool/</code> on Linux, <code>%LOCALAPPDATA%\flextool\</code> on Windows, <code>~/Library/Application Support/flextool/</code> on macOS), never in a database. A database is known by its full path, so a copy of a database starts with no dismissals. To bring back every dismissed message, close FlexTool and delete that file.</p>
 <h2 id="input-sources">Input sources</h2>
 <p>The <strong>Input sources</strong> panel lists every <code>.sqlite</code> and <code>.xlsx</code> file in the project's <code>input_sources/</code> directory plus any registered external references. Each input source contributes one or more scenarios. A backup is not listed: a file with <code>.bak</code> just before its extension, such as <code>model.20261222_121535.bak.sqlite</code> or the copy an update keeps, <code>model.v68.bak.xlsx</code>.</p>
@@ -1698,8 +1717,8 @@
 </thead>
 <tbody>
 <tr>
-<td>Add</td>
-<td>Add a new <code>.xlsx</code> or <code>.sqlite</code> source. Imports are migrated to the current FlexTool DB version automatically.</td>
+<td>Add…</td>
+<td>Opens the <strong>Add input sources</strong> dialog: copy a file into the project, refer to one outside it, make an empty database or Excel, or convert a FlexTool 2.0 file (the sections below). Its <strong>Close</strong> button closes it. Imports are migrated to the current FlexTool DB version automatically.</td>
 </tr>
 <tr>
 <td>Edit</td>
@@ -1715,7 +1734,7 @@
 </tr>
 <tr>
 <td>Refresh</td>
-<td>Rescan <code>input_sources/</code> on disk.</td>
+<td>Rescan <code>input_sources/</code> on disk; the line at the bottom of the window says "Refreshed hh:mm:ss".</td>
 </tr>
 <tr>
 <td>Properties… (right-click)</td>
@@ -1723,10 +1742,10 @@
 </tr>
 </tbody>
 </table>
-<p>The <strong>checkbox</strong> column decides whether the source's scenarios appear in <strong>Available scenarios</strong>. The <strong>#</strong> column is the source's persistent number — it is assigned the first time the source is seen and stored in <code>settings.yaml</code> (<code>input_source_numbers</code>). When a source is deleted its number is freed only when no executed-scenario folder on disk still references it; the next new source picks the lowest free number, so a deleted slot is reused once its outputs are also cleaned up. Hovering over a row with an error, empty, "editing" or frozen status shows a Toplevel tooltip explaining the status; external references show their POSIX path relative to the project root and a reminder that <strong>Delete</strong> only removes the reference.</p>
+<p>The list has four columns: the check box (its header <strong>▽</strong> only marks the column; it is not a button), the name, <strong>#</strong> and an untitled status column. The check box decides whether the source's scenarios appear in <strong>Available scenarios</strong>; with no source ticked the list is empty and says "Tick an input source to list its scenarios". A source you add arrives ticked, with all its scenarios checked. The status column shows ✓ for a source FlexTool can use, ○ for one without scenarios (a yellow row), ✗ for one it cannot use (a red row, see <a href="#messages">Messages</a>), ▶ while the source is open in the database editor or a spreadsheet program, ❄ for a frozen database and ❄✗ for a frozen one at an older version (see below), and ⊘ for a source whose file is gone while its results remain (a grey row). The <strong>#</strong> column is the source's persistent number — it is assigned the first time the source is seen and stored in <code>settings.yaml</code> (<code>input_source_numbers</code>). When a source is deleted its number is freed only when no executed-scenario folder on disk still references it; the next new source picks the lowest free number, so a deleted slot is reused once its outputs are also cleaned up. While a source is open in the database editor (or a spreadsheet program), its status shows ▶ and its scenarios in <strong>Available scenarios</strong> have a blue background, with a tooltip that says so; the marks clear within about 2 s of the editor closing. An editor left open while FlexTool was restarted, or one you started yourself, is found when the project opens. Hovering over a row with an error, empty, "editing" or frozen status shows a Toplevel tooltip explaining the status; external references show their POSIX path relative to the project root and a reminder that <strong>Delete</strong> only removes the reference.</p>
 <p>Right-click a row for the same actions as the buttons. Column headers sort the list; the active sort direction is shown by a small arrow. While no project is open, the input-source and scenario lists are empty and say to choose or create a project; <strong>Add</strong> and <strong>Refresh</strong> wait for one.</p>
 <h3 id="excel-sources-of-an-older-version">Excel sources of an older version</h3>
-<p>An Excel source (<code>.xlsx</code> or <code>.ods</code>) whose FlexTool data version is not this FlexTool's shows the version after its name, e.g. <code>model.xlsx (v68)</code>; hovering over the row says what it means. Such a file runs as it is: each run converts it to a database and upgrades that database, and the file itself is not changed. Each conversion, update or run-time conversion is a job in the <a href="#execution-jobs">Execution window</a>, and its log lists what the upgrade steps changed or removed (e.g. "v70: deleted the old input-side capacity_min_coeff values"). A file from a newer FlexTool does not run; update FlexTool.</p>
+<p>An Excel source (<code>.xlsx</code> or <code>.ods</code>) whose FlexTool data version is not this FlexTool's shows the version after its name, e.g. <code>model.xlsx (v68)</code>; hovering over the row says what it means. Such a file runs as it is: each run converts it to a database and upgrades that database, and the file itself is not changed. Each conversion, update or run-time conversion is a job in the <a href="#execution-jobs">Execution window</a>, and its log lists what the upgrade steps changed or removed (e.g. "v77: solve_mode single_shot is now single_solve"). A file from a newer FlexTool does not run; update FlexTool.</p>
 <p>Right-click an older <code>.xlsx</code> in <code>input_sources/</code> → <strong>Update to current version…</strong> rewrites the file at the current version, after a confirm: FlexTool reads it into a database, upgrades that, and exports it again in the current layout. The file as it was is kept beside it as <code>&lt;name&gt;.v&lt;version&gt;.bak.xlsx</code> (e.g. <code>model.v68.bak.xlsx</code>), which is not listed as an input source; the new file replaces the old one only when the export has succeeded. Close the file in your spreadsheet program first. The data is the same after the update, but the layout is the current one: renamed sheets get their new names, and a file from before data version 88 (which does not list its extensions) gets the sheets of every <a href="#database-extensions">extension</a>, as an upgraded database does. An <code>.ods</code> is not rewritten (FlexTool writes no <code>.ods</code>): <strong>Convert</strong> makes it a database. An external reference is never rewritten from the project.</p>
 <h3 id="migration-and-frozen-databases">Migration and frozen databases</h3>
 <p>When the list is refreshed, a <code>.sqlite</code> source older than this FlexTool (or at the current version but with an older SpineDB schema, e.g. after a <code>spinedb_api</code> update) is migrated to the current version: a source in <code>input_sources/</code> without asking (a safety copy, <code>&lt;source&gt;.premigration.bak</code>, is kept until the migration has finished and put back if it fails, so the source is either migrated or as it was; see <a href="../terminal_workflow/#migrate-database-schema">Migrate database schema</a>), an external reference after asking whether to upgrade it in place or copy it into the project first (<strong>Upgrade in place</strong>, <strong>Copy into project and upgrade</strong>, the default, or <strong>Cancel</strong>). Checking the version reads the file read-only, so nothing in the file changes before you agree. Adding scenarios to the execution list, or opening <strong>Calibrate investments</strong>, checks their sources again and migrates any that changed since the last refresh; FlexTool does not run a database that is not at the current version. After an upgrade, the <a href="#messages">message list</a> has one message that lists every upgraded database with its data versions before and after ("This database was upgraded" for one, "N databases were upgraded" for several); an upgrade that failed gets a box at once. The message also lists the behaviour notes the upgrade added; an <code>.xlsx</code> source migrated when it is imported or converted gets the notes too, but no message: they appear in the run's Notes only.</p>
@@ -1745,31 +1764,37 @@ lists what each holds. A database without an extension runs as one with it in wh
 value. Upgraded databases, the example databases and the tutorial seed have every extension.</p>
 <p>Right-click a <code>.sqlite</code> source → <strong>Database extensions…</strong> lists FlexTool's extensions with their titles and what each
 needs: the ones the database has are ticked and greyed. Tick the ones to add and press <strong>Add</strong>: FlexTool writes their
-classes, parameters and value-list entries into the database (as <code>flextool-extensions add</code> does) and the log says
-what was added. Ticking an extension ticks the ones it needs. An extension cannot be removed. <strong>Add</strong> is disabled,
+classes, parameters and value-list entries into the database (as <code>flextool-extensions add</code> does), and a finished
+job "Database extensions: <file>" in the Execution window says what was added. Ticking an extension ticks the ones it needs. An extension cannot be removed. <strong>Add</strong> is disabled,
 with the reason below the list, when the database has every extension, is frozen, or is not at this FlexTool's data
 version (refresh the input sources to upgrade it first); a database with uncommitted changes in the database editor
-asks you to commit or discard them first.</p>
+asks you to commit or discard them first.</file></p>
 <p>Excel input is described in <a href="../excel_interface/">Excel interface</a>; the Spine database editor is described in <a href="../spine_database/">Spine database</a>.</p>
 <h3 id="copy-an-input-file-into-the-project">Copy an input file into the project</h3>
-<p><strong>Add → Copy from FlexTool template</strong> opens the file chooser in FlexTool's <code>templates</code> folder (in the
+<p><strong>Add… → Copy from FlexTool template</strong> (its button <strong>Choose and copy templates...</strong>) opens the file chooser in FlexTool's <code>templates</code> folder (in the
 folder FlexTool was started from: <code>time_settings_only.sqlite</code>, the seed of the <a href="../tutorial/">tutorial</a>, and
-<code>examples.sqlite</code>). <strong>Add → Copy existing FlexTool input file to the project</strong> opens it in the folder
+<code>examples.sqlite</code>). <strong>Add… → Copy existing FlexTool input file to the project</strong> (<strong>Choose and copy files...</strong>) opens it in the folder
 FlexTool was started from. Both copy the files you choose into the project's <code>input_sources/</code> folder. To give the
 copy another name, type it in the section's <strong>New name</strong> field before you click its button and choose one file: the copy keeps the file's extension (<code>tutorial</code> or <code>tutorial.sqlite</code> both give
-<code>tutorial.sqlite</code>). With the field empty, every chosen file keeps its own name. A file already in the input sources
+<code>tutorial.sqlite</code>); the field is emptied once the copy is made. With the field empty, every chosen file keeps its own name. A line at the bottom of the dialog names the files just added. A file already in the input sources
 with that name is replaced only after you agree. An older <code>.xlsx</code> asks first whether to convert it to a database or
 update it as Excel (the update keeps the copy as it was, see <a href="#excel-sources-of-an-older-version">Excel sources of an older version</a>); an older <code>.ods</code> is only converted; an older <code>.sqlite</code> is migrated when the list is refreshed (above).</p>
+<h3 id="reference-a-file-outside-the-project">Reference a file outside the project</h3>
+<p><strong>Add… → Add outside input file to the project (reference only, not copied)</strong> (<strong>Choose external files...</strong>) lists
+the files you choose as input sources and leaves them where they are: the project reads them from there, its own
+<code>settings.yaml</code> records the path, and <strong>Delete</strong> only removes the reference. Editing such a source changes the file
+itself, also for other projects that use it. A file in FlexTool's <code>templates</code> folder is copied into the project's
+<code>input_sources/</code> folder instead, as above and with a notice, so that your edits do not change FlexTool's own template.</p>
 <h3 id="add-an-empty-flextool-input-database-or-excel">Add an empty FlexTool input database or Excel</h3>
-<p><strong>Add → empty database</strong> and <strong>Add → empty Excel</strong> first ask which <a href="#database-extensions">extensions</a> the new file
+<p>In the sections <strong>Add empty FlexTool input database</strong> and <strong>Add empty FlexTool input Excel</strong>, type the file's <strong>Name:</strong> and press their <strong>Add</strong>. They first ask which <a href="#database-extensions">extensions</a> the new file
 gets: every extension is ticked (as for <code>flextool-extensions new</code>); <strong>Core only</strong> unticks them all, and ticking an
 extension ticks the ones it needs. <strong>Cancel</strong> creates nothing. An Excel file made this way lists its extensions and
 has only their sheets; importing it gives the database the same extensions. Add more later with <strong>Database
 extensions…</strong>.</p>
-<p>After the extensions, <strong>Add → empty Excel</strong> opens the <strong>parameter-group picker</strong> dialog. Every parameter group from the FlexTool template is listed as a checkbox row. Required groups (currently <code>timeline</code>, <code>model</code>, <code>solve_basics</code>, <code>basics</code>) are highlighted at the top of the list with a yellow tint and a hover tooltip explaining that they are required for a functioning model, but can still be unchecked when assembling a model from several input sources. Bulk-action buttons select all, select required only, or clear all. The highlight colour adapts to the active dark / light theme.</p>
+<p>After the extensions, an empty Excel opens the dialog <strong>Choose parameter groups</strong>. Every parameter group from the FlexTool template is listed as a checkbox row. Required groups (currently <code>timeline</code>, <code>model</code>, <code>solve_basics</code>, <code>basics</code>) are highlighted at the top of the list with a yellow tint and a hover tooltip explaining that they are required for a functioning model, but can still be unchecked when assembling a model from several input sources. <strong>Select all</strong>, <strong>Required only</strong> and <strong>Clear all</strong> tick the groups in bulk. The highlight colour adapts to the active dark / light theme.</p>
 <p>See <a href="../excel_interface/">Excel interface</a> for the resulting file structure.</p>
 <h3 id="convert-a-flextool-20-model">Convert a FlexTool 2.0 model</h3>
-<p><strong>Add → Convert from FlexTool 2.0 input file</strong> asks for the FlexTool 2 input data file (one of the master workbook's <code>InputData/*.xlsm</code>), then whether to import its sensitivities too; if yes, pick the FlexTool 2 master workbook (the one with the <code>Sensitivity definitions</code> sheet). The sensitivities become alternatives and scenarios on top of <code>base</code>. Converting an <code>.xlsx</code> FlexTool 2 file in the input sources list asks the same question. The conversion runs as one job in the Execution window: it imports the data and the sensitivities, migrates the database to the current version and ends with an import report that lists, by topic, every FlexTool 2 input that was not carried over or works differently in FlexTool 4, with the entities that use it and what to do. The database is written in the project's <code>intermediate</code> folder and moved into <code>input_sources</code> only when the conversion has succeeded; the new input source and its scenarios are then ticked. See <a href="../terminal_workflow/#import-old-flextool-v2-files">Import old FlexTool v2 files</a> for what the report lists and how must-run (fix / min / max generation) and storage start / finish are translated.</p>
+<p><strong>Add… → Convert from FlexTool 2.0 input file</strong> (<strong>Convert input data file (and its sensitivities)...</strong>) asks for the FlexTool 2 input data file (one of the master workbook's <code>InputData/*.xlsm</code>), then whether to import its sensitivities too; if yes, pick the FlexTool 2 master workbook (the one with the <code>Sensitivity definitions</code> sheet). The sensitivities become alternatives and scenarios on top of <code>base</code>. Converting an <code>.xlsx</code> FlexTool 2 file in the input sources list asks the same question. The conversion runs as one job in the Execution window: it imports the data and the sensitivities, migrates the database to the current version and ends with an import report that lists, by topic, every FlexTool 2 input that was not carried over or works differently in FlexTool 4, with the entities that use it and what to do. The database is written in the project's <code>intermediate</code> folder and moved into <code>input_sources</code> only when the conversion has succeeded; the new input source and its scenarios are then ticked. See <a href="../terminal_workflow/#import-old-flextool-v2-files">Import old FlexTool v2 files</a> for what the report lists and how must-run (fix / min / max generation) and storage start / finish are translated.</p>
 <h2 id="available-scenarios-v">Available scenarios <code>[V]</code></h2>
 <p>Lists every scenario found in the <strong>checked</strong> input sources. The header text <code>[V]</code> is the keyboard shortcut: press <strong>V</strong> to focus the list.</p>
 <p>The keys below work wherever the focus is in the main window, except while you type in a text field (which gets the key); a focused button, check box or radio button keeps Space to press itself, and in the Input sources and Executed scenarios lists Space checks / unchecks their own selected rows.</p>
@@ -1790,6 +1815,10 @@ extensions…</strong>.</p>
 <td>Select all rows (and focus the list)</td>
 </tr>
 <tr>
+<td>Ctrl-A</td>
+<td>Select all rows of the list that has the focus (each of the three lists)</td>
+</tr>
+<tr>
 <td>Space</td>
 <td>Check / uncheck the selected rows</td>
 </tr>
@@ -1799,7 +1828,7 @@ extensions…</strong>.</p>
 </tr>
 <tr>
 <td>F9</td>
-<td>Add checked scenarios to the execution list</td>
+<td>Add the checked scenarios to the execution list</td>
 </tr>
 <tr>
 <td>Click column header</td>
@@ -1811,7 +1840,7 @@ extensions…</strong>.</p>
 </tr>
 </tbody>
 </table>
-<p>The <strong>Add checked scenarios to the execution list</strong> button queues every checked row. Scenarios already pending or running are skipped.</p>
+<p>The <strong>Add N checked scenarios to the execution list [F9]</strong> button queues every checked row; N is how many are checked, and with none it is disabled.  Beside it the progress of the execution list shows: how many jobs are to run and running on the first line, done, stopped and failed (in red) on the second, e.g. "4 to run · 2 running" over "3 done · 1 failed".  A click on it opens the <a href="#execution-jobs">Execution jobs</a> window. The rows stay checked, so after a change to the input the same press runs the same set again. A scenario already waiting is not queued twice. One already running is left alone, unless its input source was opened in the database editor from FlexTool after it started: then FlexTool asks whether to <strong>Restart all checked scenarios</strong> (the running ones are stopped and run again), <strong>Add only the ones not yet running</strong>, or <strong>Cancel</strong>. A change made with another program does not trigger the question.</p>
 <h2 id="executed-scenarios-x">Executed scenarios <code>[X]</code></h2>
 <p>A row appears here as soon as a scenario produces a parquet result tree under <code>output_parquet/&lt;scenario&gt;_&lt;src#&gt;/</code>. Parquet is the canonical result format — every other output is derived from it.</p>
 <table>
@@ -1839,14 +1868,22 @@ extensions…</strong>.</p>
 <td>Check selected / View results / Delete irrevocably</td>
 </tr>
 <tr>
-<td>Click the <strong>View</strong> column</td>
-<td>Open the <a href="#result-viewer">Result viewer</a> on the scenario's results (the run log when its latest run has no usable results)</td>
+<td>Click the row's ▶ (the untitled column after the name)</td>
+<td>Open the <a href="#result-viewer">Result viewer</a> in Single mode on the scenario's results, adding them to its list when missing, also when the row is not checked (the run log when its latest run has no usable results)</td>
 </tr>
 </tbody>
 </table>
-<p>Rows whose <code>#</code> (source number) no longer matches any current input source are shown greyed (foreground <code>#888888</code>) and tagged <strong>orphan</strong>. The row stays so the outputs are visible and can be deleted explicitly with <strong>Delete selected results irrevocably</strong>.</p>
-<h2 id="outputs-unified-table">Outputs (unified table)</h2>
-<p>The <strong>Outputs</strong> table replaces the older <em>Auto-generate</em> checkbox group and <em>Output actions</em> button column with a single bordered widget. Each row covers one derived artefact:</p>
+<p>A row's look says what its latest run left; hovering the row says why:</p>
+<ul>
+<li><em>No mark</em>: the run succeeded and nothing below applies.</li>
+<li><em>Orange name</em>: the run has warnings that change what the model did (an input value it ignored, a capacity margin met only by paying its penalty, …); the tooltip lists them. The same run's row in the <a href="#jobs-table-and-progress-pane">Execution jobs</a> window is orange too. Notes and warnings that do not change the model leave the row as it is; they are in the run's log. Change the input until the name is no longer orange; see <a href="../tutorial/#check-the-warnings">Check the warnings</a>.</li>
+<li><em>Italic name</em> (in the normal colour): the run's input file changed after the run. The tooltip gives the time of the run and of the file, and says that FlexTool cannot tell which scenarios the change affects: a change to one alternative marks every run of that file.</li>
+<li><em>Red, with ✗ in the check column</em>: the latest run failed, was stopped, or its run record could not be written; a run that failed before it wrote its result folder has a row too (until FlexTool is closed). Such a row cannot be checked, and its ▶ opens the run's log.</li>
+<li><em>Blue, with …</em>: the run is still going (or its record is being written). <em>Grey, with –</em>: the run succeeded but left no results of its own.</li>
+</ul>
+<p>Rows whose <code>#</code> (source number) no longer matches any current input source are shown greyed. The row stays so the outputs are visible and can be deleted explicitly with <strong>Delete selected results irrevocably</strong>.</p>
+<h2 id="file-outputs">File outputs</h2>
+<p>The <strong>File outputs</strong> table has one row for each derived artefact:</p>
 <table>
 <thead>
 <tr>
@@ -1865,7 +1902,7 @@ extensions…</strong>.</p>
 </tr>
 <tr>
 <td><strong>Gen.</strong></td>
-<td>Button that (re-)generates the output for the <strong>checked</strong> executed scenarios. <strong>↻ –</strong> = not made yet, <strong>↻ ✓</strong> = made, <strong>↻ ✗</strong> = the last attempt failed, an animated spinner = running. <strong>Comparison SpineDB</strong> (<code>results.sqlite</code> in the project folder) is written only while scenarios run (tick its Auto-gen and run them): it cannot be made from the parquet results, so its button only shows whether the file exists.</td>
+<td>Button that (re-)generates the output for the <strong>checked</strong> executed scenarios. The <strong>↻</strong> is followed by – when the output is not made yet, ✓ when it is made, ✗ when the last attempt failed, and an animated spinner while it runs. The ✓ says that the files exist, not that they are up to date: it stays after the input, the <strong>Png settings…</strong> or the colours change, so press <strong>Gen.</strong> again to make them anew. The ✓ of <strong>Comparison pngs</strong> and <strong>Comparison Excel</strong> is italic when one of the compared scenarios ran again after the comparison was made; hovering says so. <strong>Comparison SpineDB</strong> (<code>results.sqlite</code> in the project folder) is written only while scenarios run (tick its Auto-gen and run them): it cannot be made from the parquet results, so its button only shows whether the file exists.</td>
 </tr>
 <tr>
 <td>(no title)</td>
@@ -1873,42 +1910,44 @@ extensions…</strong>.</p>
 </tr>
 </tbody>
 </table>
-<p>Parquet is always written for an executed scenario, regardless of any Auto-gen tick. Auto-gen only controls the derived artefacts; png / Excel / CSV outputs can always be (re-)generated later with the <strong>Gen.</strong> button of the relevant row.</p>
+<p>Parquet is always written for an executed scenario, regardless of any Auto-gen tick, and so is the solve summary <code>summary_solve.csv</code> in <code>output_csv/&lt;scenario&gt;_&lt;source number&gt;/</code> (see <a href="../reading_results/">Reading results</a>); the ✓ of <strong>Scenario csvs</strong> counts the other CSV files. Auto-gen only controls the derived artefacts; png / Excel / CSV outputs can always be (re-)generated later with the <strong>Gen.</strong> button of the relevant row.</p>
+<p>The Auto-gen of <strong>Comparison pngs</strong> and <strong>Comparison Excel</strong> compares, after a batch, the scenarios checked in <strong>Executed scenarios</strong> (the set <strong>Gen.</strong> uses), and only when at least two of them have usable results and the batch re-ran one of them; a batch of one unchecked scenario leaves the comparison you made as it is.</p>
 <h2 id="side-menu">Side menu</h2>
-<p>The narrow column to the left of the Outputs table is split into a top group (run settings) and a bottom group (windows) by a flexible spacer:</p>
+<p>The narrow column to the left of the <strong>File outputs</strong> table is split into a top group (run settings) and a bottom group (windows) by a flexible spacer:</p>
 <ul>
 <li><strong>Save memory</strong> — checkbox that passes <code>--save-memory</code> to scenario runs. After the LP is built, polar-high's polars / numpy LP source is dropped, the LP is written to a temp MPS file, and HiGHS solves it in a separate subprocess (via <code>cmd_solve_mps</code>) so the solver's working set lives outside the FlexTool address space. Trades ~30-60 s of file I/O per sub-solve for ~5–10 GB lower peak RSS. Also disables warm-LP reuse across cascade iterations (every sub-solve cold-rebuilds).</li>
 <li><strong>Solver options…</strong> — opens the <a href="#solver-options-on-this-computer">Solver options</a> dialog.</li>
-<li><strong>Debug: Off / Basic / Full</strong> — what scenario runs and comparisons pass as <code>--debug</code>. <strong>Off</strong> passes nothing. <strong>Basic</strong> passes <code>--debug=basic</code>: DEBUG-level engine logging and memory checkpoints. <strong>Full</strong> passes <code>--debug=full --csv-dump</code>: Basic plus tracemalloc-backed memory diagnostics (<code>solve_data/memory_diagnostics.csv</code>; it slows allocation-heavy phases 2-5 times) and the cascade's processed inputs kept on disk after the run. With Basic or Full, a comparison with <strong>Dispatch plots</strong> on also draws them for every node.</li>
+<li><strong>Debug:</strong> <strong>Off</strong> / <strong>Basic</strong> / <strong>Full</strong> — what scenario runs and comparisons pass as <code>--debug</code>. <strong>Off</strong> passes nothing. <strong>Basic</strong> passes <code>--debug=basic</code>: DEBUG-level engine logging and memory checkpoints. <strong>Full</strong> passes <code>--debug=full --csv-dump</code>: Basic plus tracemalloc-backed memory diagnostics (<code>solve_data/memory_diagnostics.csv</code>; it slows allocation-heavy phases 2-5 times) and the cascade's processed inputs kept on disk after the run. With Basic or Full, a comparison with <strong>Dispatch plots</strong> on also draws them for every node.</li>
 <li><strong>Png settings…</strong> — opens the plot configuration dialog (see <a href="#png-settings">Png settings</a>).</li>
 <li><strong>AI assistant…</strong> — opens the <a href="../ai_assistant/">AI assistant</a>, with its settings button next to it.</li>
 <li><strong>Execution jobs…</strong> — opens the <a href="#execution-jobs">Execution jobs</a> window.</li>
 <li><strong>Results viewer…</strong> — opens the <a href="#result-viewer">Result viewer</a>. When the viewer is already open the button relabels to <strong>Update view scenarios</strong>.</li>
 </ul>
 <h3 id="png-settings">Png settings</h3>
-<p>The <strong>Png settings</strong> dialog has separate sections for <strong>scenario</strong> and <strong>scenario-comparison</strong> plots:</p>
+<p>The <strong>Png settings…</strong> dialog (titled "Plot settings") sets how the png files of <strong>Scenario pngs</strong> and <strong>Comparison pngs</strong> are drawn; one section serves both:</p>
 <ul>
+<li><strong>Colors, order...</strong> (at the top) opens the editor of the project's <code>plot_settings.yaml</code>: the colours of the entities and categories and the stacking order of the dispatch plots, for every plot, the Result viewer's included (it has the same button). It writes the file only after an edit (then without its comments) and does not change a file it cannot read, but says why. See <a href="../terminal_workflow/#configuration">Configuration</a>.</li>
 <li><strong>Start timestep</strong> — first timestep to include in the plot range.</li>
 <li><strong>Duration</strong> — number of timesteps to plot (0 = until the end of the data).</li>
-<li><strong>Plot config file</strong> — YAML config defining what plots to render and how. The shipped default is the bundled <code>flextool/schemas/default_plots.yaml</code>. A file of your own is stored relative to the folder FlexTool was started in, and the runs and the Result viewer read it from there; if it is missing, a run stops with an error naming it and the viewer shows the bundled plots (with a warning in the log).</li>
-<li><strong>Active configs</strong> — checkbox list of named configurations from the chosen file. Only checked configs are rendered.</li>
-<li><strong>Dispatch plots</strong> <em>(comparison section only)</em> — toggle whether dispatch time-series plots are included in comparisons. In a multi-period scenario the periods follow one another along the time axis (the period names below the time steps), with a gap where a period does not continue the previous one; <em>Start timestep</em> and <em>Duration</em> count the time steps across the periods, so the default window shows only the start of the first period of a long run. The companion <strong>Edit dispatch plots…</strong> button opens a YAML editor for the dispatch config. With dispatch plots on, the comparison also draws the ramp envelope and ramp frequency plots of the same node groups (and, with <strong>Debug</strong>, nodes); see <a href="../results/#ramp-envelope">Ramp envelope</a>.</li>
+<li><strong>Plot config file</strong> (<strong>Change</strong> picks another) — YAML config defining what plots to render and how. The shipped default is the bundled <code>flextool/schemas/default_plots.yaml</code>. A file of your own is stored relative to the folder FlexTool was started in, and the runs and the Result viewer read it from there; if it is missing, a run stops with an error naming it and the viewer shows the bundled plots (with a warning in the log).</li>
+<li><strong>Dispatch plots</strong> — whether a comparison also draws the dispatch time-series plots of the node groups that have <code>print_dispatch</code>. In a multi-period scenario the periods follow one another along the time axis (the period names below the time steps), with a gap where a period does not continue the previous one; <em>Start timestep</em> and <em>Duration</em> count the time steps across the periods, so the default window shows only the start of the first period of a long run. With dispatch plots on, the comparison also draws the ramp envelope and ramp frequency plots of the same node groups (and, with <strong>Debug</strong>, nodes); see <a href="../results/#ramp-envelope">Ramp envelope</a>.</li>
 <li><strong>Just one file per plot</strong> — render only the first file of a plot that is split into several files (a quick overview).</li>
 <li><strong>Write plotted data (CSV)</strong> — also write the data drawn in each plot as a CSV file next to its image, with the same name (see <a href="../results/#plotted-data-as-csv">Plotted data as CSV</a>). A <code>write_plot_data: true</code> in the project's <code>plot_settings.yaml</code> turns this on whatever the checkbox says; the checkbox then shows as checked and greyed out, with "on in plot_settings.yaml" next to it.</li>
+<li><strong>Active configs</strong> — checkbox list of named configurations from the chosen file. Only checked configs are rendered.</li>
 </ul>
-<p>The dialog is purely a configuration step; rendering happens via the Status cell of the relevant Outputs row (or automatically through Auto-gen).</p>
+<p><strong>OK</strong> saves the settings. The dialog draws nothing: the pngs are made by the <strong>Gen.</strong> button of their row in <strong>File outputs</strong> (or after each run through <strong>Auto-gen</strong>), and the Result viewer does not use these settings.</p>
 <h3 id="solver-options-on-this-computer">Solver options → On this computer</h3>
 <p>The <strong>Solver options…</strong> dialog sets the log level, the time limit, the scaling, the scaling guard and HiGHS' presolve of the project's runs (saved in the project's <code>settings.yaml</code>). <strong>Scaling guard</strong> (<code>--scaling-guard</code>) decides what a solve does when its limits and bounds are too far apart for the solver even after FlexTool's scaling: <em>Default (error)</em> sends nothing and stops before such a solve, as a terminal run does; <em>Warn</em> prints the message and solves; <em>Off</em> does not check (see <a href="../dev/scaling/#the-scaling-guard">The scaling guard</a>). Its <strong>On this computer…</strong> button opens the solver settings of this computer, which are saved in <code>solver_settings.json</code> in FlexTool's user settings folder and never travel with a project, a workspace or a database:</p>
 <ul>
 <li><strong>Solver wrapper</strong> of Gurobi, CPLEX, Xpress and COPT: the full path of a program that starts in front of the solver (for example to hold a floating licence), and its arguments, one per line. OK checks each program and shows what is wrong (a missing file, a relative path, a <code>.bat</code> / <code>.cmd</code> or PowerShell script). A wrapper set by its environment variable (<code>FLEXTOOL_SOLVER_WRAPPER_GUROBI</code>, <code>FLEXTOOL_SOLVER_WRAPPER_CPLEX</code>, ...) is shown greyed out: the variable wins. See <a href="../solvers/#running-a-solver-through-a-wrapper">Running a solver through a wrapper</a>.</li>
 <li><strong>Allow solver parameter names that are not in FlexTool's list from input databases</strong> (off by default; greyed out when <code>FLEXTOOL_ALLOW_UNLISTED_SOLVER_PARAMETERS</code> is set). See <a href="../solvers/#what-the-database-may-set">What the database may set</a>.</li>
 <li><strong>Trust this workspace's solver option files</strong>: the files of the workspace's <code>solver_config/</code> may then name files anywhere and solver servers. The dialog lists the files that differ from FlexTool's defaults; read them first if the workspace came from someone else. FlexTool ticks this by itself for a workspace whose <code>solver_config/</code> it created. The tick trusts this folder as the dialog found it when it opened (if a file changed before OK, nothing is saved and the dialog says which file): a folder put at its path later is not trusted, and a file changed later is trusted only when your account wrote it and no other account can change it. The box shows unticked, with the reason, when the folder was replaced or such a file changed; tick it again to trust them as they are. The terminal twin is <code>flextool-trust-workspace &lt;folder&gt;</code>. See <a href="../solvers/#which-option-folders-are-trusted">Which option folders are trusted</a>.</li>
-<li><strong>Trust this project's solver option files</strong> (shown with a project open): the same for the project's own <code>solver_config/</code>, whose files the project's runs use ahead of the workspace's. The dialog lists its edited files. FlexTool ticks this by itself for a project it created, and when it opens a project whose <code>solver_config/</code> is missing or holds only FlexTool's defaults and no received file waits for review; an imported project's shipped files are never trusted until you tick it. OK writes each box only when you changed it, and changes only that folder's entry: the other folders on the list are kept. Spaces at the ends of a wrapper argument line are removed; the run log shows the wrapper program and the number of its arguments only.</li>
+<li><strong>Trust this project's solver option files</strong> (shown with a project open): the same for the project's own <code>solver_config/</code>, whose files the project's runs use ahead of the workspace's. The dialog lists its edited files, and each received file that waits for review (<code>&lt;solver&gt;.opt.review</code>, see <a href="#sharing-a-project">Sharing a project</a>) with "Review this file: it came with an imported project". FlexTool ticks this by itself for a project it created, and when it opens a project whose <code>solver_config/</code> is missing or holds only FlexTool's defaults and no received file waits for review; an imported project's shipped files are never trusted until you tick it. OK writes each box only when you changed it, and changes only that folder's entry: the other folders on the list are kept. Spaces at the ends of a wrapper argument line are removed; the run log shows the wrapper program and the number of its arguments only.</li>
 </ul>
 <h2 id="execution-jobs">Execution jobs</h2>
-<p>The <strong>Execution jobs</strong> window is a separate <code>Toplevel</code> dedicated to queue management. It coexists with the main window — actions in the main window keep working while the jobs window is open.</p>
+<p>The <strong>Execution jobs</strong> window is a separate <code>Toplevel</code> dedicated to queue management. It coexists with the main window — actions in the main window keep working while the jobs window is open. It opens from <strong>Execution jobs…</strong> in the side menu or a click on the progress beside the run button; with <em>UI settings → Open the execution window when a run starts</em> it also opens by itself when a job starts. It opens beside the main window when there is room, else at the right edge of the screen, on the running job (its log shows at once). <strong>Close</strong> closes it at any time: the jobs go on. A dialog that is open stays above it.</p>
 <h3 id="resource-controls">Resource controls</h3>
-<p>The top of the window holds five spinboxes and the Memory guard switch, their names on one row and the controls under them; each spinbox is a per-project setting persisted to <code>settings.yaml</code>. Their defaults are deliberately conservative — one job at a time, one thread per run, auto-budget — so the GUI never starves the host machine by default:</p>
+<p>The top of the window holds five spinboxes and the <strong>Memory guard</strong> switch, their names on one row and the controls under them; each spinbox is a per-project setting persisted to <code>settings.yaml</code>. Their defaults are deliberately conservative — one job at a time, one thread per run, auto-budget — so the GUI never starves the host machine by default:</p>
 <table>
 <thead>
 <tr>
@@ -1943,21 +1982,29 @@ extensions…</strong>.</p>
 <td><strong>0.0</strong></td>
 <td>How much swap <strong>growth</strong> to tolerate, measured since FlexTool started (pre-existing swap is ignored). 0 means kill as soon as free RAM dips below the reserve.</td>
 </tr>
+<tr>
+<td>Memory guard</td>
+<td><strong>On</strong></td>
+<td>Off, nothing is killed for memory (Allow swap is then greyed out); the limit on starting new jobs stays. For this session only: it is on again the next time the project opens. To start one waiting scenario past the memory limit, use <strong>Force start selected</strong> instead.</td>
+</tr>
 </tbody>
 </table>
 <p>Together these settings let FlexTool absorb oversized-scenario pressure without taking the host system down.</p>
 <h3 id="memory-enforcement">Memory enforcement</h3>
-<p>On all platforms the in-process <code>MemoryWatchdog</code> (5-second poll) is the sole memory enforcer. It tracks per-job peak RSS and kills the most-over-budget running job only when free RAM falls below <strong>Min free RAM</strong> <em>and</em> swap growth reaches <strong>Allow swap</strong>. A killed-for-memory job shows a "⚠" suffix on its Peak GB cell. On Linux every job is launched via a transient <code>systemd-run --user --scope</code>; the <code>FLEXTOOL_SLICE</code> environment variable can place the scope in a user-defined cgroup slice (e.g. <code>heavy.slice</code>) for scheduling isolation. No <code>MemoryHigh</code> / <code>MemoryMax</code> property is set — they would stall or abort large polars <code>collect_all</code> calls. Windows and macOS launch the subprocess directly.</p>
+<p>On all platforms the in-process <code>MemoryWatchdog</code> (5-second poll) is the sole memory enforcer. It tracks per-job peak RSS and kills the most-over-budget running job only when free RAM falls below <strong>Min free RAM</strong> <em>and</em> swap growth reaches <strong>Allow swap</strong>. A job killed for memory shows "(!)" after its Peak GB value. On Linux every job is launched via a transient <code>systemd-run --user --scope</code>; the <code>FLEXTOOL_SLICE</code> environment variable can place the scope in a user-defined cgroup slice (e.g. <code>heavy.slice</code>) for scheduling isolation. No <code>MemoryHigh</code> / <code>MemoryMax</code> property is set — they would stall or abort large polars <code>collect_all</code> calls. Windows and macOS launch the subprocess directly.</p>
 <h3 id="jobs-table-and-progress-pane">Jobs table and progress pane</h3>
-<p>The horizontal split has the Jobs tree on the left and a per-job log on the right; the sash position is persisted globally. The jobs tree has columns Status icon, source <code>#</code>, Scenario, Peak GB, and Timestamp. Failed and killed rows are tagged <code>failed</code> and rendered bright red (<code>#ff3333</code>).</p>
-<p>A status label at the bottom of the window shows <code>running/max threads | used/total GB</code>. When pending jobs are being held back the label appends <code>| Thread limited</code> (max workers reached) or <code>| Memory limited</code> (admission blocked by the reserve) and the label text turns theme-aware red — <code>#c62828</code> on the light theme, <code>#ff6b6b</code> on dark / OS-theme. The colour clears as soon as there are no pending jobs or the limit is no longer active.</p>
+<p>The horizontal split has the Jobs tree on the left and a per-job log on the right; the sash position is persisted globally. The jobs tree has columns Status icon (▶ running, … waiting, ✓ done, ✗ failed or stopped), source <code>#</code>, Scenario, Peak GB, and Timestamp. Failed and stopped rows are red, a run with warnings that change what the model did is orange (as in <strong>Executed scenarios</strong>), and a waiting job set to force start is amber; a selected row keeps its colour on the selection's blue. The colours have a light and a dark theme value.</p>
+<p>A status label at the bottom of the window shows the progress, as beside the run button, then <code>running/max threads | used/total GB</code>, e.g. <code>3 to run · 1 running | 1/1 threads | 4.0/16.0 GB</code>. Jobs waiting for a free thread are the normal queue. When waiting jobs are held back by free memory the label appends <code>| Memory limited</code> (admission blocked by the reserve), and with the memory guard off <code>| Memory guard OFF</code>; then the label text turns theme-aware red — <code>#c62828</code> on the light theme, <code>#ff6b6b</code> on dark / OS-theme. The colour clears as soon as there are no waiting jobs or the limit is no longer active.</p>
+<p>The spinboxes take only numbers as you type (a decimal point in the GB fields).</p>
 <h3 id="per-job-actions">Per-job actions</h3>
 <ul>
 <li><strong>▲ / ▼</strong> (or <strong>PgUp / PgDn</strong>) — reorder pending jobs.</li>
+<li><strong>Force start selected</strong> — let the selected waiting scenarios start ahead of the queue as soon as a slot of <strong>Max. parallel executions</strong> is free, without the free-memory check (the memory guard still applies); press it again to cancel. Such a row is amber until it starts.</li>
 <li><strong>Kill selected</strong> — terminate selected running or pending jobs.</li>
 <li><strong>Remove selected</strong> — drop finished or killed rows from the list.</li>
 <li><strong>Pause executions / Continue executions</strong> — pause the scheduler so already-running jobs finish but no new ones start.</li>
 <li><strong>Kill all</strong> — terminate everything that is running or pending.</li>
+<li><strong>Copy log text</strong> — copy the selected lines of the log, or the whole log when none are selected.</li>
 </ul>
 <p>The log pane appends lines as the selected job produces stdout and auto-scrolls only when the user is already at (or near) the bottom; scrolling up to read older output suppresses the auto-scroll.</p>
 <h2 id="result-viewer">Result viewer</h2>
@@ -1991,6 +2038,10 @@ extensions…</strong>.</p>
 <td>Previous / next file, like PgUp / PgDn, except in the lists and text fields: in the Plots list → opens a group or moves to the variant grid and ← closes a group or goes to its parent; in the variant grid they choose the previous / next variant; in the Scenarios list they scroll; in the Duration box they move its cursor</td>
 </tr>
 <tr>
+<td>Enter</td>
+<td>In the Duration box or on the Start slider: back to the Plots list</td>
+</tr>
+<tr>
 <td>Ctrl-A</td>
 <td>Select all comparison rows</td>
 </tr>
@@ -2005,7 +2056,38 @@ extensions…</strong>.</p>
 </tbody>
 </table>
 <p>The <strong>Single</strong>, <strong>Comparison</strong>, <strong>Dispatch</strong> and <strong>Network</strong> buttons next to the file arrows choose the view. <strong>Network</strong> draws the nodes of the scenario's input database at their location, which it reads from node parameters <code>latitude</code> and <code>longitude</code> (or <code>lat</code> and <code>lon</code>); FlexTool's input data does not define them, so without them the view says which nodes have no location. It needs the Python package <code>networkx</code> (the <code>viewer</code> extra).</p>
-<p>The Plots list shows the plot groups and their plots by name. Their order comes from the <code>group</code> and <code>order</code> numbers of the plot settings (<code>default_plots.yaml</code>, or your own), except that the <strong>Storages</strong> group (10) comes after <strong>Nodes</strong> (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions. Its rows are 0.8 × the height of the other lists' rows, so more plots fit on screen.</p>
+<p>The Plots list shows the plot groups and their plots by name. Their order comes from the <code>group</code> and <code>order</code> numbers of the plot settings (<code>default_plots.yaml</code>, or your own), except that the <strong>Storages</strong> group (10) comes after <strong>Nodes</strong> (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions. Its rows are 0.8 × the height of the other lists' rows, so more plots fit on screen. The letters next to each plot are its variants, other views of the same result; click a letter (or move to it with →) to show that view. The plot settings define them; in the shipped <code>default_plots.yaml</code> they are:</p>
+<table>
+<thead>
+<tr>
+<th>Letter</th>
+<th>View</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>p</code></td>
+<td>one value per period (bars)</td>
+</tr>
+<tr>
+<td><code>a</code></td>
+<td>the total over all periods</td>
+</tr>
+<tr>
+<td><code>h</code></td>
+<td>each time step (stacked areas or lines over time)</td>
+</tr>
+<tr>
+<td><code>w</code></td>
+<td>weekly averages over time</td>
+</tr>
+<tr>
+<td><code>l</code></td>
+<td>each time step, one line per item</td>
+</tr>
+</tbody>
+</table>
+<p>Hovering a letter or the plot name lists the plot's variants with their units and scope. A greyed letter has no data in the selected scenario. A greyed plot name has no data in any variant: the scenario does not have what the plot shows (no storage, no reserve, no investment, …), and the arrow keys skip it.</p>
 <p>In <strong>Dispatch</strong> mode a selector next to the time range chooses what the selected node or node group shows: <strong>Dispatch</strong> (the stacked flows), <strong>Ramp envelope</strong> (how much the flows could still change toward the next step, over the Start / Duration window, with the demand ramp as a solid yellow line and the net-load ramp as a dotted black one) or <strong>Ramp frequency</strong> (a histogram of how fast the net load and the demand change, over every period of the selected scenario). See <a href="../results/#ramp-envelope">Ramp envelope</a>.</p>
 <p>Click the <strong>Results viewer…</strong> button in the side menu, or <strong>View results</strong> in the right-click menu of an executed scenario, to open it. Closing the main window also closes the viewer.</p>
 <p>Two behaviour notes worth knowing:</p>
@@ -2020,18 +2102,20 @@ extensions…</strong>.</p>
 <p>Changing the size via <strong>UI settings → UI font size</strong> calls <code>setup_fonts</code> and recomputes the Treeview row heights (and the Plots list's tighter one) live — every widget that uses the named fonts updates without restart. The new size is persisted to <code>projects/projects.yaml</code>.</p>
 <p><strong>Per-monitor DPI.</strong> When the main window is moved between monitors with different scaling factors, the <code>&lt;Configure&gt;</code> handler reads <code>winfo fpixels 1i</code> and, if the effective DPI has changed by more than 10 %, re-applies the configured font sizes so points render at the new DPI. Already-placed widgets keep their pixel positions until the user resizes or re-opens the window; this is intentionally a partial fix — it beats leaving text frozen-tiny or frozen-huge until restart. If auto-detection picks the wrong monitor, setting <code>FLEXTOOL_DPI</code> at startup forces a value.</p>
 <h2 id="sharing-a-project">Sharing a project</h2>
-<p>A project can be sent to another computer as one file, <code>&lt;Name&gt;_&lt;YYYYMMDD&gt;.flextool.zip</code>. In <strong>Manage projects…</strong> select the project and click <strong>Export…</strong>:</p>
+<p>A project can be sent to another computer as one file, <code>&lt;Name&gt;_&lt;YYYYMMDD&gt;.flextool.zip</code>. In the project dialog (<strong>Projects…</strong>) select the project and click <strong>Export…</strong>:</p>
 <ul>
 <li><strong>Always in the package</strong> (greyed): the input sources, <code>settings.yaml</code> without the settings of this machine (execution limits, parallel executions, learned memory budgets), <code>plot_settings.yaml</code>, and the solver option files the project's runs use: per solver the <code>&lt;solver&gt;.opt</code> of the project's <code>solver_config</code> folder, else the workspace's (only the five solver files <code>highs.opt</code>, <code>gurobi.opt</code>, <code>cplex.opt</code>, <code>xpress.opt</code>, <code>copt.opt</code>; an unedited FlexTool template is left out, since it holds the default options).</li>
 <li><strong>Copy external input files into the package</strong> (on by default): input files that the project reads from outside its folder are copied into <code>input_sources/</code> of the package. They keep their source numbers, so a shipped result <code>base_2</code> and a re-run of the same scenario on the other computer pair up.</li>
 <li><strong>Result runs</strong>: tick the runs to include, or use <strong>None</strong> / <strong>All</strong>. The size of each run is shown, and the total is the uncompressed size (parquet files barely compress). A run whose input file changed after the run is marked <em>input changed after the run</em> in amber: its results do not match the input being shipped. The package lists such runs. A run that is still being written — by this window, Spine Toolbox or the terminal, as its run record says — is marked <em>running</em> in red and cannot be exported until it ends. The viewer's shared y-axis ranges (<code>output_parquet/_axis_bounds.json</code>) go with the package cut to the ticked runs, so the names and ranges of the other runs stay home.</li>
-<li><strong>Run records</strong>: each result run has a run record (<code>_run_status.json</code>) and a run log (<code>_run.log</code>) that show this computer's folder paths, user name and host name. <strong>Remove this computer's folder paths, user name and host name from the run records, and leave the run logs out</strong> is on by default: the project folder becomes <code>&lt;project&gt;</code>, the home folder <code>~</code>, other folders <code>&lt;path&gt;/</code>, and the host and user <code>&lt;host&gt;</code> / <code>&lt;user&gt;</code>; the verdict, times and solver stay. Untick it to ship the records and logs as they are.</li>
+<li>The run records: each result run has a run record (<code>_run_status.json</code>) and a run log (<code>_run.log</code>) that show this computer's folder paths, user name and host name. <strong>Remove this computer's folder paths, user name and host name from the run records, and leave the run logs out</strong> is on by default: the project folder becomes <code>&lt;project&gt;</code>, the home folder <code>~</code>, other folders <code>&lt;path&gt;/</code>, and the host and user <code>&lt;host&gt;</code> / <code>&lt;user&gt;</code>; the verdict, times and solver stay. Untick it to ship the records and logs as they are.</li>
+<li>Only the input sources of <code>input_sources/</code> go into the package: a backup there (such as the copy an Excel update keeps, <code>model.v68.bak.xlsx</code>) or any other file is left out, and the dialog lists what is left out.</li>
 <li>Plots, CSV and Excel outputs, <code>results.sqlite</code> and the scratch folders (<code>work/</code>, <code>converted/</code>, <code>intermediate/</code>) are not packaged. The plots and the CSV and Excel outputs are made again from the results on the other computer; <code>results.sqlite</code> is written only when a scenario runs, or with <code>flextool-write-outputs --write-methods spinedb</code> from the terminal.</li>
 </ul>
 <p>A <code>.sqlite</code> input that a program may be writing to (it has a <code>-journal</code> or <code>-wal</code> file next to it) is copied through SQLite, so the package holds a consistent database; otherwise it is copied byte for byte and keeps its SHA-256. A file that changes while it is being copied stops the export, and an input open in Excel is noted. File names that Windows cannot hold (<code>CON</code>, <code>NUL</code>, <code>COM1</code>…, the characters <code>&lt; &gt; : " | ? *</code>, a trailing dot or space, two names that differ only in case) stop the export with the names to change, because a package must unpack on Windows, macOS and Linux. When the package file exists already, Export asks before replacing it. The plot settings travel as they are: if they hold a folder path of this computer, the receiver has to change it. A solver <code>.opt</code> file with an option that names a file or folder by its path, or that connects the solver to another computer (a server, cloud or licence service, or its password), or that sets a CPLEX name starting with <code>set</code> (which a run refuses), is left out of the package: the dialog names the file and its lines before and after the export (a server option's value shown as <code>&lt;hidden&gt;</code>); remove those lines (or send the file another way) to ship it.</p>
 <p>Export is refused while the project has running or pending jobs. Frozen databases go into the package as they are and stay frozen. A <code>manifest.json</code> in the package records the FlexTool, polar-high, HiGHS, polars and spinedb_api versions, the data version and frozen marker of each input database, and the SHA-256, size and modification time of every file.</p>
-<p>To import, click <strong>Import…</strong> in <strong>Manage projects…</strong> and pick the package. The dialog shows the project name, when and with which FlexTool it was made, the data version of each database and the result runs, without unpacking anything. The name is filled in from the package; when a project of that name exists (compared without case), the first free <code>&lt;Name&gt;_2</code>, <code>&lt;Name&gt;_3</code>… is suggested, and <strong>Import</strong> stays disabled while the name is taken. Warnings are shown in amber: a package made with a newer FlexTool (results and inputs may use features this version lacks), and databases that are migrated when the project opens (FlexTool asks first for a frozen one, as for any frozen database). A database newer than this FlexTool cannot be opened, and Import is disabled until FlexTool is updated. An input that was outside the project folder and not copied in is named: its scenarios cannot be run again until the receiver adds that file. Every checksum, every name and the free disk space are checked before anything is written; files keep their modification times, so the results are not reported as made from a changed input (a FAT32 disk keeps times only to 2 s, so there a result can show as made from a changed input). On success the new project opens; an import that was stopped leaves a hidden <code>.&lt;name&gt;.partial</code> folder, which is not listed as a project and is removed by the next import of that name.</p>
-<p>The shipped solver options are unpacked to <code>solver_config/</code> in the project, where the project's runs use them ahead of the workspace's, file by file (delete a file there to use the workspace's); the workspace's own <code>.opt</code> files are never changed. A package carries solver options only in its top-level <code>solver_config/</code>: import refuses one with a <code>solver_config</code> folder anywhere else (in any spelling), and export leaves such a folder inside the project out, with a note. An imported project is not one this computer set up, so its runs give the shipped files the input database's rules (a file option takes only a plain file name; no server or licence settings; only parameter names in FlexTool's list) until you tick "Trust this project's solver option files" (Solver options → On this computer, with the project open). A shipped file with a line those rules refuse (an option that names a file or folder by its path, that connects the solver to another computer, a parameter name not in FlexTool's list, a CPLEX name starting with <code>set</code>) is kept as <code>&lt;solver&gt;.opt.review</code>, which no run reads: the import message names its lines. To use such a file as it is, read it, rename it to <code>&lt;solver&gt;.opt</code> and tick that box. Copying a shipped file into the workspace's <code>solver_config/</code> makes it trusted there (when the workspace is): read it first. The import message also says whether the shipped files differ from the workspace's, with the lines that differ. The same can be done from the terminal with <code>flextool-project</code> (see <a href="../terminal_workflow/#sharing-a-project">Sharing a project</a>).</p>
+<p>To check a package before you send it or after you receive it, click <strong>Verify…</strong> and pick the package: the dialog shows the project, the FlexTool and library versions it was made with, the data version of each database, the result runs and the warnings, and whether every file matches its checksum (a damaged file is named in red). Nothing is unpacked.</p>
+<p>To import, click <strong>Import…</strong> in the project dialog (<strong>Projects…</strong>) and pick the package. The dialog shows the project name, when and with which FlexTool it was made, the data version of each database and the result runs, without unpacking anything. The name is filled in from the package; when a project of that name exists (compared without case), the first free <code>&lt;Name&gt;_2</code>, <code>&lt;Name&gt;_3</code>… is suggested, and <strong>Import</strong> stays disabled while the name is taken. Warnings are shown in amber: a package made with a newer FlexTool (results and inputs may use features this version lacks), and databases that are migrated when the project opens (FlexTool asks first for a frozen one, as for any frozen database). A database newer than this FlexTool cannot be opened, and Import is disabled until FlexTool is updated. An input that was outside the project folder and not copied in is named: its scenarios cannot be run again until the receiver adds that file. Every checksum, every name and the free disk space are checked before anything is written; files keep their modification times, so the results are not reported as made from a changed input (a FAT32 disk keeps times only to 2 s, so there a result can show as made from a changed input). On success the new project opens; an import that was stopped leaves a hidden <code>.&lt;name&gt;.partial</code> folder, which is not listed as a project and is removed by the next import of that name.</p>
+<p>The shipped solver options are unpacked to <code>solver_config/</code> in the project, where the project's runs use them ahead of the workspace's, file by file (delete a file there to use the workspace's); the workspace's own <code>.opt</code> files are never changed. A package carries solver options only in its top-level <code>solver_config/</code>: import refuses one with a <code>solver_config</code> folder anywhere else (in any spelling), and export leaves such a folder inside the project out (the export dialog lists it with the other files it leaves out). An imported project is not one this computer set up, so its runs give the shipped files the input database's rules (a file option takes only a plain file name; no server or licence settings; only parameter names in FlexTool's list) until you tick "Trust this project's solver option files" (Solver options → On this computer, with the project open). A shipped file with a line those rules refuse (an option that names a file or folder by its path, that connects the solver to another computer, a parameter name not in FlexTool's list, a CPLEX name starting with <code>set</code>) is kept as <code>&lt;solver&gt;.opt.review</code>, which no run reads: the import message names its lines. To use such a file as it is, read it, rename it to <code>&lt;solver&gt;.opt</code> and tick that box. Copying a shipped file into the workspace's <code>solver_config/</code> makes it trusted there (when the workspace is): read it first. The import message also says whether the shipped files differ from the workspace's, with the lines that differ. The same can be done from the terminal with <code>flextool-project</code> (see <a href="../terminal_workflow/#sharing-a-project">Sharing a project</a>).</p>
 <h2 id="where-things-live-on-disk">Where things live on disk</h2>
 <ul>
 <li><code>projects/projects.yaml</code> — global settings (theme, font sizes, last project, jobs-window sash).  FlexTool writes this file and <code>settings.yaml</code> whole through a temporary file, so a crash never leaves half a file; a file it cannot read is kept as <code>&lt;name&gt;.damaged-&lt;date&gt;-&lt;time&gt;</code> before the defaults are used (for a project, the message list says so).</li>

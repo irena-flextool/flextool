@@ -2927,19 +2927,35 @@ error stops the run; one message lists every offending value of the period-key, 
 rerun fixes them all. A warning is printed once per scenario read in the run log; the run goes on.</p>
 <p><strong>Errors</strong></p>
 <ul>
+<li>A parameter default that differs from FlexTool's, or an entity class whose <code>active_by_default</code> does. This is checked
+  first, for the whole database, and the message names at most ten of them. FlexTool reads some defaults from the
+  database and some from its own code, so a changed one would count for some entities and not for others. Give the value
+  to the entities that should have it, and set the default back. The command <code>flextool-reset-defaults</code> does both
+  (<a href="../../terminal_workflow/#resetting-changed-defaults">Resetting changed defaults</a>).</li>
 <li>An <em>upper_limit</em> or <em>fixed</em> <code>unit__node__profile</code>, <code>storage__profile</code> or <code>connection__profile</code> link whose <code>profile</code>
   has no value in the scenario (it would hold the flow or the storage state at 0). The message names the link and
   the profile, and the alternatives that hold the profile's value when the scenario does not include them.
   A <em>lower_limit</em> link without a value is allowed (a floor of 0).</li>
 <li><code>efficiency</code> of a unit or a connection at or below 0.</li>
 <li>Unit <code>min_load</code> outside [0, 1]; <code>availability</code> below 0 (unit, connection, node).</li>
-<li><code>capacity_max_coeff</code> below 0.</li>
+<li><code>max_share_of_capacity</code> below 0.</li>
 <li>A minimum above its maximum, when the <code>invest_method</code> uses that pair: <code>invest_min_period</code> / <code>invest_max_period</code>,
   <code>retire_min_period</code> / <code>retire_max_period</code>, <code>cumulative_min_capacity</code> / <code>cumulative_max_capacity</code> (compared per
   period; a constant applies to every period), <code>invest_min_total</code> / <code>invest_max_total</code>, <code>retire_min_total</code> /
   <code>retire_max_total</code> (unit, connection, node, group). No capacity could meet both.</li>
+<li>A maximum that the <code>invest_method</code> reads and the scenario does not give (unit, connection, storage, group):
+  <code>invest_max_period</code> / <code>retire_max_period</code>, <code>invest_max_total</code> / <code>retire_max_total</code>, and <code>cumulative_max_capacity</code> with
+  <em>cumulative_limits</em>. Give 0 to forbid, <code>inf</code> for no limit. <em>cumulative_limits</em> with only a
+  <code>cumulative_min_capacity</code> is asked for the maximum only where it would act: a solve of the run invests (it has
+  <code>invest_periods</code> and does not roll), and a group has a member that may invest, retire or have its life extended.</li>
+<li>A group limit that is switched on and has no value, where it would act: <code>capacity_margin_absolute</code> /
+  <code>capacity_margin_relative</code> with their <code>capacity_margin_method</code> (a solve of the run invests), <code>inertia_limit</code> with
+  <code>has_inertia</code> and <code>non_synchronous_limit</code> with <code>has_non_synchronous</code> (not left out of every solve by
+  <code>reduce_system_detail_method</code>). The group must have a balance node: a CO2 group of fuel nodes is not asked.</li>
+<li>For both: an empty map (it cancels the value of a lower alternative) is no value.</li>
+<li><code>ramp_speed_up</code> / <code>ramp_speed_down</code> of 0 on a flow whose <code>ramp_method</code> limits ramps, or below 0: leave the speed empty for no limit.</li>
 <li><code>lifetime_technical</code> or <code>payback_time</code> at or below 0 on an entity that can invest or retire (the investment would be charged for no years).</li>
-<li>A map key of a period parameter (<code>existing</code>, <code>invest_cost</code>, <code>startup_cost</code>, <code>co2_max_period</code>, <code>lifetime_technical</code>, and
+<li>A map key of a period parameter (<code>existing</code>, <code>invest_cost</code>, <code>startup_cost</code>, <code>co2_max_annual</code>, <code>lifetime_technical</code>, and
   every other parameter that takes a period map) that is not a period: the readers would drop the value without a
   word (<em>y2020</em> for <em>p2020</em> gave no capacity). Periods are the keys of every <code>period_timeset</code>, the solve period lists,
   <code>years_represented</code>, the first level of <code>stochastic_branches</code>, the stochastic branch periods (<em>p2035_high</em>: the
@@ -2962,8 +2978,6 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 </ul>
 <p><strong>Warnings</strong></p>
 <ul>
-<li>A <code>storage__profile</code> or <code>connection__profile</code> link without a <code>profile_method</code> (the default <em>none</em> does not apply the
-  profile).</li>
 <li><code>availability</code> above 1.5, and a profile above 1.5 on an <em>upper_limit</em> / <em>fixed</em> unit link: values above 1.5 look
   like percentages (95 for 0.95). A capacity factor slightly above 1 (rounding, measured data) is not reported. The
   profile check runs right after the data is read.</li>
@@ -2981,7 +2995,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
   profile ties: only <code>max_flow_for_unconstrained_variables</code> bounds it. Such an input is a free dump load on its node,
   such an output a free source. Tie it with a user constraint (<code>constraint_flow_coeff</code>), or give it a non-zero
   <code>conversion_flow_coeff</code>. A unit with an input whose outputs all have
-  coefficient 0 gets one warning (it uses no input). <code>capacity_max_coeff</code> / <code>capacity_min_coeff</code> on such an output
+  coefficient 0 gets one warning (it uses no input). <code>max_share_of_capacity</code> / <code>min_share_of_min_load</code> on such an output
   has no effect.</li>
 <li>A node (not <em>commodity</em>) without any unit (<code>unit__inputNode</code>, <code>unit__outputNode</code>) or connection
   (<code>connection__node__node</code>) in the scenario: with an <code>inflow</code> only the penalty slack (<code>penalty_up</code> /

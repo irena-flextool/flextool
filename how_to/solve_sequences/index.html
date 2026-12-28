@@ -1177,6 +1177,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="How to run solves in a sequence (investment + dispatch)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#time-that-an-earlier-solve-has-already-realized" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Time that an earlier solve has already realized
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2802,6 +2819,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="How to run solves in a sequence (investment + dispatch)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#time-that-an-earlier-solve-has-already-realized" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Time that an earlier solve has already realized
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2994,6 +3028,21 @@ shortfall in it: the solve name says which plan the line is about.</p>
   missing or does not count.</li>
 </ul>
 <p>See <a href="../../results/#slack-and-penalty-values">Slack and penalty values</a>.</p>
+<h3 id="time-that-an-earlier-solve-has-already-realized">Time that an earlier solve has already realized</h3>
+<p>A solve of a sequence can hold time that an earlier solve has realized, for example when every solve holds all the
+periods and each realizes one of them. It plans that time again, but this plan is not realized: the results, their
+costs, the quantities bought on a cumulative price ladder and the emissions under <code>co2_max_cumulative</code> come from the solve that
+realized the time.</p>
+<p><strong>A storage can bring energy out of such a plan that nobody bought.</strong> The later solve can buy fuel in the time it only
+plans, fill a storage with it and use the storage in the time that it does realize. Example: solve 1 holds and
+realizes p1, solve 2 holds p1 and p2 and realizes p2, and fuel is cheap in p1 and expensive in p2. Solve 1 does not see
+p2 and buys what p1 needs. Solve 2 fills the storage in its own p1 and empties it in p2. The results then show less
+purchase than use: the difference is at most what the storages hold where the repeated time ends. You can see it as a
+jump of the storage level between the two solves. This is so for every price, not only for price ladders. On a
+cumulative price ladder it can happen at equal prices too, because the repeated plan buys the cheapest tier without a
+limit.</p>
+<p><strong>The way out: let each solve start at the first hour that it realizes.</strong> A storage that is bound over the periods then
+starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.</p>
 <h2 id="how-to-make-an-lp-investment-and-a-detailed-dispatch-check">How to make an LP investment and a detailed dispatch check</h2>
 <p>Representative periods (<code>representative_period_weights</code>, the <code>*_blended_weights</code> storage binding methods,
 <code>representative_period_storage_window</code>, <code>use_for_representative_periods</code>), the detail reduction of a solve
@@ -3113,7 +3162,7 @@ whole weeks.</p>
 </ul>
 <p>In addition, the user can set the duration for how long the model will roll:</p>
 <ul>
-<li><code>rolling_duration</code>: Optional (hours), the length of combined rolls. In the example, it could be set to 8640 hours which would divide evenly, or 8760 hours which means that the last roll will be shorter than the others. It is nicer to use <code>rolling_solve_jump</code> that is divisable with the <code>rolling_duration</code> to keep rolls even. If <code>rolling_duration</code> is not set, it defaults to rolling through the whole timeline.</li>
+<li><code>rolling_duration</code>: Optional (hours), the length of combined rolls. In the example, it could be set to 8640 hours which would divide evenly, or 8760 hours which means that the last roll will be shorter than the others. It is nicer to use <code>rolling_solve_jump</code> that is divisable with the <code>rolling_duration</code> to keep rolls even. If <code>rolling_duration</code> is not set, it defaults to rolling through the whole timeline (0 is an input error).</li>
 </ul>
 <p>When using rolling window solve, you are solving the model with less information. Therefore, the results will be less optimal since the model will not have the full information at once. It is therefore important to know how this could affect the results and what things to consider when implementing a rolling window model. It will have an impact on time dependant parts of the model: for example, storages or cumulative flow constraints. If the model can see only a few months to the future, it can't see how much energy needs to be stored after that. </p>
 <p>Investments should not be used with this free rolling solve (<code>solve_mode</code>: <em>rolling_window</em>) as investments should only be done at the start of the periods. <em>Both the long-term storage and the investments can be taken into account with nested rolling solves that have a separate how-to</em>.</p>
@@ -3276,11 +3325,19 @@ imbalance price: FlexTool has no deviation costs or imbalance settlement.</p>
 <li><em>investment_solve</em> <code>solve</code> parameter <code>contains_solves</code>: <em>storage_solve_name</em> </li>
 <li><em>storage_solve</em> <code>solve</code> parameter <code>contains_solves</code>: <em>dispatch_solve_name</em></li>
 </ul>
+<p>Which solve can contain which (<code>solve_mode</code>):</p>
+<ul>
+<li><strong>A <em>rolling_window</em> solve in a <em>rolling_window</em> solve</strong>, over as many levels as you need. Each roll of the containing solve realizes a part of the time: its <code>rolling_solve_jump</code>, or less where <code>rolling_duration</code> or the end of the timeline cuts the roll. The contained solve rolls over that part, and its horizons end there at the latest. Its rolls continue from each other also from one part to the next: storage levels, units online, ramps, and minimum up and down times.</li>
+<li><strong>Either kind in a <em>single_solve</em></strong>. The contained solve covers the whole periods that the containing solve realizes or hands down.</li>
+<li><strong>Not a <em>single_solve</em> in a <em>rolling_window</em> solve that has several rolls</strong>: it would run again in each roll, each time over whole periods, and replace its own results. FlexTool stops with an error that names the two solves. Give the contained solve <code>solve_mode</code> <em>rolling_window</em>, or make the containing solve a <em>single_solve</em>.</li>
+<li><strong>One dispatch solve in several storage solves</strong> that follow each other in <code>model</code>: <code>solves</code>: let each storage solve have periods of its own. They can also overlap by whole periods, in the order of time (p1 and p2, then p2 and p3): a <em>rolling_window</em> dispatch then runs again over the shared period, continuing from the period before it, and the later results count (warning W-0506). Every period that an earlier storage solve has after the shared one has to be in a later storage solve too. With <code>storage_nested_method</code> <em>fix_usage</em>, such an overlap can leave a dispatch roll without a solution when the storage solve plans to fill the storage in the shared period: use <em>fix_quantity</em>, or one storage solve over all the periods. Storage solves can also each have a part of the time of a period, without an overlap, when the storage solves and the dispatch solve are all <em>rolling_window</em> solves. In other cases the dispatch of one time would not continue from the results before it, and FlexTool stops with an error.</li>
+</ul>
+<p>A rolling solve can contain one solve only. The timeset of the containing solve must cover the time of the contained solve; its time steps can be longer. Time that a rolling containing solve does not have is not dispatched, and the results lack it. The same holds for a period that no containing solve realizes or hands down. The log and the row of the run in Executed scenarios then say so (<a href="../../reference/warnings/#w-0560">W-0560</a>).</p>
 <p>To create a storage solve:</p>
 <ul>
 <li><code>solve</code> parameter <code>plans_to_lower_solve_periods</code>: Array of periods for which the storage solve hands its plans (the planned storage levels) to the dispatch solve it contains. Should be the same as <code>realized_periods</code> for the dispatch solve. (Called <code>fix_storage_periods</code> before FlexTool 4.8.0.)</li>
 <li><code>storage</code> parameter <code>storage_nested_method</code>: <em>fix_quantity</em>, <em>follow_quantity</em>, <em>fix_price</em> or <em>fix_usage</em> (called <code>storage_nested_fix_method</code> before FlexTool 4.8.0)</li>
-<li><code>group</code> parameter <code>co2_max_nested_method</code>: <em>cap_from_upper_level</em> (optional) for a group with <code>co2_max_period</code> or <code>co2_max_total</code>: the storage solve then also hands its planned CO2 emissions for the periods of <code>plans_to_lower_solve_periods</code>, and each roll of the dispatch solve may emit what the storage solve planned up to the roll's horizon end, plus the storage solve's unused allowance spread by hours, minus what earlier rolls emitted. Without it (<em>evenly_over_time</em>) each roll gets the limit evenly by hours, which can leave the dispatch short of budget in the season when most emissions fall. A storage solve on representative periods, or a rolling one, cannot hand a CO2 plan.</li>
+<li><code>group</code> parameter <code>co2_max_nested_method</code>: <em>cap_from_upper_level</em> (optional) for a group with <code>co2_max_annual</code> or <code>co2_max_cumulative</code>: the storage solve then also hands its planned CO2 emissions for the periods of <code>plans_to_lower_solve_periods</code>, and each roll of the dispatch solve may emit what the storage solve planned up to the roll's horizon end, plus the storage solve's unused allowance spread by hours, minus what earlier rolls emitted. Without it (<em>evenly_over_time</em>) each roll gets the limit evenly by hours, which can leave the dispatch short of budget in the season when most emissions fall. A storage solve on representative periods, or a rolling one, cannot hand a CO2 plan.</li>
 </ul>
 <p>To create an investment_solve:</p>
 <ul>
@@ -3293,7 +3350,7 @@ imbalance price: FlexTool has no deviation costs or imbalance settlement.</p>
 <li><code>solve_mode</code>: <em>rolling_window</em></li>
 <li><code>rolling_solve_jump</code>: Hours, the desired length of the solve interval</li>
 <li><code>rolling_solve_horizon</code>: Hours, the desired length of each roll solve</li>
-<li><code>rolling_duration</code>: (Optional) Hours, the length of the combined outputs. If not set, the whole timeline is used.</li>
+<li><code>rolling_duration</code>: (Optional) Hours, the length of the combined outputs. If not set, the whole timeline is used. Set it on the storage solve when that rolls: the dispatch solve then stops with it, and its own <code>rolling_duration</code> is not used.</li>
 <li><code>realized_periods</code>: Array of periods that are realized</li>
 </ul>
 <p>The other model parameters apply to <em>all</em> of the solves. Therefore, the considerations of the storage value binding that were discussed in the <a href="#how-to-use-a-rolling-window-for-a-dispatch-model">How to use a rolling window for a dispatch model</a> should be taken into account here as well.</p>
@@ -3339,7 +3396,7 @@ Other reason might be that both dispatch and storage solves are aggregated with 
 <ul>
 <li>The <code>invest_periods</code> and <code>realized_invest_periods</code> should then be set with a 2D map where the first column tells the solve (you don't have to create separate <code>solve</code> entities for these) and the second column tells the period. To get a 2D map, choose the parameter type as <em>Map</em> and then right click the table and choose <em>Insert column after/before</em>. The value column does not matter. The model will generate these solves, with the periods given. Note that the solve names should match in both 2D-maps. Each generated solve is named <code>&lt;solve&gt;_&lt;name in the first column&gt;</code> and is the same solve as the one you would write by hand: it has every other parameter of the solve (of <code>stochastic_branches</code> only the rows of the periods it realizes, or, when it realizes none with forecasts, those of its first period with forecasts, see <a href="../stochastics/#investing-year-by-year-under-uncertainty-fan-realize-next-year">Investing year by year under uncertainty</a>; also <code>new_stepduration</code>, <code>dispatch_realization_method</code> and the solver settings), the timesets of its own periods, of a 1D period list only its own periods, and the <code>years_represented</code> of its own periods (like every solve, it discounts its costs from the start of the run). The generated solves run where the solve is in <code>model.solves</code>. A generated name must not be the name of another solve, and each period can be realized by one generated solve only (FlexTool stops with an error otherwise). When a solve (generated or written by hand) realizes one period of a solve it contains, that contained solve runs as <code>&lt;contained solve&gt;_&lt;period&gt;</code>, whatever the name in the first column.  </li>
 </ul>
-<p>You can use the same lower level solve with each the investment solves as the lower level solves will exclude the periods that are not included in either of the upper level realized periods: <code>realized_invest_periods</code> or <code>plans_to_lower_solve_periods</code>. So, the lower level solve should have all the periods that it is used for in any the solves. A contained solve that shares more than one period with each of two containing solves keeps its name under both, so both runs would write one set of results: FlexTool stops with an error then. This also holds one level further down: a solve renamed to <code>&lt;solve&gt;_&lt;period&gt;</code> keeps all periods of its base solve, so a <code>single_solve</code> contained in it is not renamed per period; make that third-level solve a <code>rolling_window</code> solve (its rolls get their own names, as the dispatch solves of the examples below).</p>
+<p>You can use the same lower level solve with each the investment solves as the lower level solves will exclude the periods that are not included in either of the upper level realized periods: <code>realized_invest_periods</code> or <code>plans_to_lower_solve_periods</code>. So, the lower level solve should have all the periods that it is used for in any the solves. A contained <code>single_solve</code> that shares more than one period with each of two containing solves keeps its name under both, so both runs would write one set of results: FlexTool stops with an error then. It also stops when two containing solves share a period with it, since it would run as <code>&lt;solve&gt;_&lt;period&gt;</code> in both. This also holds one level further down: a solve renamed to <code>&lt;solve&gt;_&lt;period&gt;</code> keeps all periods of its base solve, so a <code>single_solve</code> contained in it is not renamed per period; make that third-level solve a <code>rolling_window</code> solve (its rolls get their own names, as the dispatch solves of the examples below).</p>
 <p><img alt="2D_map" src="../../img/concept/2d_map.png" /></p>
 <p>Note that the results of a nested rolling solve run are not fully optimal, because the information in the model is decreased. This is the price you pay for the speed. Therefore, the results should not be taken as they are, instead it is important to know how to interpret the results: What phenomena are missing? How will they affect the results? Where should extra investments go to satisfy the demand (the <code>group</code> parameter <code>capacity_margin_method</code>, with <code>capacity_margin_absolute</code> or <code>capacity_margin_relative</code>, can force extra investments)?</p>
 <p>In the examples.sqlite there are four example scenarios related to this:</p>

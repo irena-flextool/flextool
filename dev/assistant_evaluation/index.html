@@ -3158,8 +3158,9 @@ with results of the new one. Keep the build for as long as its results are being
   is checked before every request, also inside a cell: the cell's checkpoint is kept (below) and the next day
   continues it from that request, so a cell of more requests than one day allows (S01) finishes over two days. A
   provider's "quota used" reply stops it in the same way.</li>
-<li><strong>Errors.</strong> A cell whose answer was cut off, was still too long for the context, or was refused by the provider
-  is a graded outcome and is saved. Any other error stops the run with exit code 1 (a daily quota: exit 0):</li>
+<li><strong>Errors.</strong> A cell whose answer was cut off, was still too long for the context, or was refused by the provider,
+  or whose model reached the tool limit without an answer (<code>no_answer</code>), is a graded outcome and is saved. Any other
+  error stops the run with exit code 1 (a daily quota: exit 0):</li>
 <li>after a <em>temporary</em> one (a busy or overloaded service, a rate limit, Google's per-minute input-token quota, no
     connection, a timeout, a daily quota, a tool call the service could not read three times in a row —
     <code>tool_call_unreadable</code>, Ollama's "error parsing tool call", never a graded stop) the cell is kept: "G05__large__r1: kept up to turn 1, request 7; run
@@ -3295,9 +3296,9 @@ match of a forbidden pattern is wrong, or right when the answer does not claim i
 </ul>
 <p>A missing unit next to a right value, or a true claim not marked as an assumption, does not make a cell
 incomplete: it is counted as <code>form_missing</code>. A wrong unit or a false unmarked claim fails the cell. A cell whose
-final answer is empty (for example, cut off while the model was still reasoning) is failed without asking Opus
-(<code>no_answer</code> in its line). The tools called and the run's health are not items; the line keeps them as
-diagnostics.</p>
+final answer is empty (for example, cut off while the model was still reasoning), or whose model gave no answer when it
+was asked for one at the tool limit, is failed without asking Opus (<code>no_answer</code> in its line). The tools called and
+the run's health are not items; the line keeps them as diagnostics.</p>
 <p>Each cell also gets an understandability rating, which never changes the outcome: 1 = clear (the user gets the
 answer on the first reading), 2 = understandable with effort (the answer is there, but buried, out of order or
 needs a second reading), 3 = hard to follow.</p>

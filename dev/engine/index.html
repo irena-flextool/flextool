@@ -1998,7 +1998,7 @@ same object, so the LP is byte-identical.</p>
 <li>
 <p><strong>Only clears, prunes, relaxes or folds to full load.</strong> Each part sets its fields to <code>None</code> (the field lists <code>RAMP_FIELDS</code>, <code>ONLINE_FIELDS</code>, <code>RESERVE_FIELDS</code>, ... in <code>_reduce_detail.py</code>), except <code>relax_integrality</code> (integer online columns continuous), the full-load efficiency of <code>min_load_efficiency</code> and multi-line <code>piecewise_linear</code> units under <code>online*</code> (a constant_efficiency unit: <code>p_slope + p_section / W</code>, <code>p_section = 0</code>, <code>W</code> the weighted output one unit online gives at full output, <code>_unit_widths</code>; a multi-line unit leaves <code>process_piecewise</code> and its lines with <code>p_slope = 1/η(1)</code> (<code>W = 1</code>) or <code>max_g(α_g·W + β_g) / W</code>, <code>_full_load_piecewise</code>; the full model's fuel at full output and its input limits; module docstring "Full-load efficiency"; under <code>*_min_limits</code> the same fold for the <code>min_load_efficiency</code> units with a negative <code>p_section</code>, <code>_falling_min_load_eff</code>, which also leave <code>process_min_load_eff</code>) and the pruning of online variables without a use.</p>
 <p>Under the <code>integers*</code> levels, <code>online_uses</code> lists, on the data after the level's removals, the uses of each
-process's online variables (<code>ONLINE_USES</code>: start-up cost, min load / capacity_min_coeff floors, min up / down
+process's online variables (<code>ONLINE_USES</code>: start-up cost, min load / min_share_of_min_load floors, min up / down
 times, the min_load_efficiency section, a written user constraint with <code>constraint_online_coeff</code>, a reserve,
 inertia, ramp limits, the parent's commitment pin; non-anticipativity ties are no use). The processes
 without a use lose their online variables: <code>_prune_online</code> filters the rows of <code>PRUNE_FIELDS</code> (the online sets
@@ -2108,6 +2108,15 @@ schema that the database lacks (an extension it does not have installed, <code>u
 without entities and a definition with its shipped default and no values, under negative ids.  A database without
 an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
 <code>tests/engine/test_extension_lp_identity.py</code>); <code>_db_reader.parameter_definition_default</code> falls back the same way.</p>
+<p><strong>The defaults.</strong>  There is no single place where a parameter's default is applied, and the engine runs only a database
+with FlexTool's defaults.  <code>_db_reader.check_defaults</code> refuses another one where the input is derived and in
+<code>SpineDbReader</code>; <code>InMemoryReader</code> gives the shipped defaults.  The readers rely on it:
+- <code>SpineDbReader.parameter</code> fills the database's default in for a parameter whose stored values are all scalars;
+- <code>_param_shapes/_source.py::_try_parameter_frame</code> drops the default once one entity of the class has a value, for the
+  shape-resolved parameters that ship with one, and each reader fills it in itself;
+- the frames of <code>input_derivation/_specs.py</code> hold explicit values, and the engine's own constants stand for the rest.</p>
+<p><code>tests/engine/test_engine_defaults.py</code> ties the constants, and what a whole model reads, to the shipped schema.  Do not
+take a per-reader fill-in for support of changed defaults.</p>
 <p><strong>The storage view</strong> (<code>input/_storage_view.py</code>, data version 85).  The <code>storage</code> class is not read below this
 point: both input routes project it into the node vocabulary the engine has always used, at load time.  A
 <code>node_is_the_storage</code> storage S on node X gives X <code>node_type</code> storage and S's parameters under their node names
@@ -2166,8 +2175,10 @@ the projection by <code>params/_projection/_process._profile_method_arc</code>) 
 <code>flow_constraint_idx</code>).  <code>StorageView.reserve_links</code> writes each <code>reserve__upDown__storage</code> on the
 connection at the storage's node, and <code>StorageView.flow_group_links</code> each <code>flowGroup__storage</code> as the connection's
 <code>flowGroup__connection__node</code> there (the connection-member code then counts it; the results name it by its storage,
-<code>out_storage.STORAGE_NAMED_SETS</code>).  The model adds <code>profile_flow_{upper,lower}_limit_reserve</code> (<code>core/_profiles.py</code>: a built-in storage's net
-reserve within its charge or discharge profile; its profile rows carry no reserve).</p>
+<code>out_storage.STORAGE_NAMED_SETS</code>).  <code>profile_flow_{upper,lower}_limit_reserve</code> (<code>core/_profiles.py</code>)
+hold a built-in storage's net reserve within its charge or discharge profile (its profile rows carry no reserve), any other
+connection's reserve at the source of a profiled arc, and that of a unit whose input and output are one flow when both hold reserve
+the same way.</p>
 <p><code>FlexInputSource</code> (work-folder shaped) and <code>InputSource</code> (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
 directories (the paths the provider keys are formed from), the second
@@ -2177,10 +2188,8 @@ pre-computed sets come from the sub-solve's <code>FlexDataProvider</code>, the
 parameters the override chain owns from the reader. The loader is
 provider-only: it never reads <code>input/</code> or <code>solve_data/</code> on disk, so a dump
 or stale CSVs in a reused work folder cannot change a run (Rule 4 of
-<code>tests/engine/test_meta_provider_invariants.py</code>). Only the unsupported
-<code>flextool.engine._csv_reload.load_from_dump</code> loads from CSVs (it seeds a
-provider from them first; architecture.md
-<a href="../architecture/#csv-dump-supported-and-csv-reload-unsupported">CSV dump</a>).</p>
+<code>tests/engine/test_meta_provider_invariants.py</code>; architecture.md
+<a href="../architecture/#csv-dump">CSV dump</a>).</p>
 <h2 id="lp-build-modelcore-and-the-feature-modules">LP build: <code>model/core/</code> and the feature modules</h2>
 <p><code>build_flextool(m, d)</code> builds the LP into the <code>polar_high.Problem</code> <code>m</code>
 from the <code>FlexData</code> <code>d</code>. Its body is a table of contents: a list of
@@ -2230,7 +2239,10 @@ group / cumulative / flow-group limits), <code>_commodity_ladder</code>,
 <code>_dc_power_flow</code>, <code>_exact</code> (direction switch of <code>exclusive_mip</code> connections),
 <code>_delay</code> (delayed inputs, used by <code>conversion_indirect</code>) and
 <code>_non_anticipativity</code> (stochastic ties).
-Small helpers shared by these live in <code>_common</code>. <code>_capacity</code> builds the
+Small helpers shared by these live in <code>_common</code>. A term that asks what a process takes from or gives to a
+node reads the flow from <code>_common.net_flow</code>, and code that evaluates a solution from
+<code>engine/output/_coarse_flows.net_flow_values</code>: the reverse flow of a one-variable connection
+(<code>v_flow_back</code>) has no arc of its own, so <code>v_flow</code> alone leaves it out. <code>_capacity</code> builds the
 capacity in service once per solve (<code>b.cap</code>, below); every family that
 reads an investment or a retirement takes its frames and sums from there.</p>
 <p><strong>Emit order is part of the LP.</strong> Row and column order decide which
@@ -2251,7 +2263,7 @@ module-level tuple in <code>model/core/_context.py</code>:</p>
 <span class="n">STORAGE</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"nodeState"</span><span class="p">,</span> <span class="s2">"dtttdt"</span><span class="p">,</span> <span class="s2">"p_state_upper"</span><span class="p">,</span> <span class="s2">"p_state_unitsize"</span><span class="p">)</span>
 <span class="n">ONLINE</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"process_online"</span><span class="p">,</span> <span class="s2">"p_online_dt"</span><span class="p">,</span> <span class="s2">"p_min_load"</span><span class="p">,</span>
           <span class="s2">"dtttdt"</span><span class="p">,</span> <span class="s2">"p_process_existing_count"</span><span class="p">)</span>
-<span class="c1"># ... INDIRECT, CO2_CAP, CO2_CAP_TOTAL, USER_CSTR, PROFILES, MINLOAD_EFF,</span>
+<span class="c1"># ... INDIRECT, CO2_CAP, CO2_CAP_CUMULATIVE, USER_CSTR, PROFILES, MINLOAD_EFF,</span>
 <span class="c1">#     STARTUP_COST_LINEAR, STARTUP_COST_INTEGER, RAMP, INVEST, DIVEST</span>
 </code></pre></div>
 <p><code>_prepare</code> runs <code>_check(d, ALWAYS, "always")</code> and <code>_check(d, TUPLE, "name")</code>
@@ -2292,10 +2304,10 @@ required field at <code>None</code> raises <code>ValueError</code>, never a sile
 <td>CO2 price term in the objective.</td>
 </tr>
 <tr>
-<td><code>has_co2_cap</code> / <code>has_co2_cap_total</code></td>
-<td><code>flow_from_co2_capped[_noEff]</code> / <code>flow_from_co2_capped_total[_noEff]</code></td>
-<td><code>CO2_CAP</code> / <code>CO2_CAP_TOTAL</code></td>
-<td><code>co2_max_period</code> / <code>co2_max_total</code>.</td>
+<td><code>has_co2_cap</code> / <code>has_co2_cap_cumulative</code></td>
+<td><code>flow_from_co2_capped[_noEff]</code> / <code>flow_from_co2_capped_cumulative[_noEff]</code></td>
+<td><code>CO2_CAP</code> / <code>CO2_CAP_CUMULATIVE</code></td>
+<td><code>co2_max_annual</code> / <code>co2_max_cumulative</code>.</td>
 </tr>
 <tr>
 <td><code>has_user_cstr</code></td>
@@ -2434,7 +2446,7 @@ grammar; <code>tests/docs/test_header_grammar.py</code> checks it):</p>
   qualifier and is dropped (<code>v_flow (coarse processes)</code> is <code>v_flow</code>); a
   <code>label:</code> before a name is dropped (<code>&lt;family&gt;_coarse: maxFlow_coarse</code>).
   <code>{a,b}</code> expands to each alternative, <code>[_x]</code> is optional
-  (<code>co2_max_total[_path]</code> is <code>co2_max_total</code> and <code>co2_max_total_path</code>).
+  (<code>co2_max_cumulative[_path]</code> is <code>co2_max_cumulative</code> and <code>co2_max_cumulative_path</code>).
   <code>{sfx}</code> is the one declared placeholder (<code>_linear</code>, <code>_integer</code>);
   <code>&lt;family&gt;</code> appears only in a label. Each expanded name is an identifier:
   the row or column name the LP carries (OBJ: the term's name).</li>
@@ -2561,8 +2573,8 @@ grammar; <code>tests/docs/test_header_grammar.py</code> checks it):</p>
   <code>generation</code> rows: each plant of the chain at the values of the period it comes
   online (<code>_npv.generation_prices</code>, <code>chain_lumps</code>; one price for the whole chain
   with constant values, the annuity bit for bit); the replacement of existing
-  capacity as one plant (<code>existing_replacement_prices</code>), outside the default
-  objective (<code>existing_replacement</code> OBJ header), and its retirement settled by
+  capacity as one plant (<code>existing_replacement_prices</code>), a constant that is
+  reported and not in the objective, and its retirement settled by
   <code>chain_retirement_costs</code>.  The cohort
   also carries the loan (<code>pay = A</code>, <code>n_pay = n</code>, <code>r_loan = r</code>) and <code>nsv_eol = S</code>.
   A life extension (kind <code>extend</code>, <code>parent</code> the cohort it extends) is priced as
@@ -2573,8 +2585,8 @@ grammar; <code>tests/docs/test_header_grammar.py</code> checks it):</p>
   periods in service (<code>extend_cost</code> OBJ header), and its retirement is one of
   model-built capacity.
   The existing cohort carries <code>r_loan = r_x</code>, <code>a_salv = a_x</code> and <code>nsv_eol = S_x</code>
-  of its salvage credit (<code>_existing_salvage.existing_salvage</code>, <code>divest_cost_p</code> /
-  <code>existing_salvage</code> OBJ headers).</li>
+  of its salvage credit (<code>_existing_salvage.existing_salvage</code>, <code>divest_cost_p</code>
+  OBJ header).</li>
 </ul>
 <h3 id="worked-example-storage">Worked example: storage</h3>
 <ol>
@@ -2821,7 +2833,7 @@ functions writing into the Provider, with a common shape:</p>
 </tr>
 <tr>
 <td><code>_existing_salvage.py</code></td>
-<td>The salvage and replacement prices of existing capacity (<code>ed_divest_salvage</code>, <code>ed_existing_salvage_credit</code>; <code>apply_retirement_salvage</code>, <code>apply_existing_replacement</code>).</td>
+<td>The salvage and replacement prices of existing capacity (<code>ed_divest_salvage</code>, <code>edl_existing_credit_lines</code>; <code>apply_retirement_salvage</code>, <code>apply_existing_replacement</code>).</td>
 </tr>
 <tr>
 <td><code>_lifetime_inputs.py</code></td>
@@ -3051,8 +3063,7 @@ family among its fixtures; nightly, non-gating CI job <code>enum-mode</code>), a
   come out as <code>Categorical</code> instead of <code>String</code>; a manual <code>base</code> check
   found the output values equal to the Utf8 run's.</li>
 <li>Providers built without a vocabulary stay Utf8 even with the switch
-  on: the staged input loader (<code>engine/input/_db_loader.py</code>), the CSV reload
-  (<code>engine/_csv_reload/load.py</code>), and the sub-solve provider that
+  on: the staged input loader (<code>engine/input/_db_loader.py</code>), and the sub-solve provider that
   <code>_run_model.native_run_model</code> builds when the run state carries none.</li>
 <li>Engine Benders inherits the vocabulary through <code>FlexData</code>
   (<code>_region_filter.split</code> widens it per region); the lp_snapshot fixture
@@ -3178,11 +3189,10 @@ expansion, stochastic branching and the per-solve setup), <code>_rolling_storage
 <code>_run_timelines</code> (realization-roll plans, run time steps).</p>
 <h3 id="monolithic-polar_highproblem">Monolithic — <code>polar_high.Problem</code></h3>
 <p>The default. One LP, one HiGHS run. Used for every single-shot solve
-and for the cold rebuild path inside a cascade. The
-<code>include_existing_fixed_cost</code> flag on <code>build_flextool</code> toggles the
-inclusion of the existing-capacity fixed-cost constant in the objective;
-default <code>False</code> to match the parquet writer (see the docstring on
-<code>build_flextool</code>).</p>
+and for the cold rebuild path inside a cascade. The fixed cost, the
+replacements and the salvage credits of existing capacity are constants: no
+decision changes them, so the objective leaves them out and the cost tables
+report them.</p>
 <h3 id="warm-start-cascade-polar_highwarmproblem">Warm-start cascade — <code>polar_high.WarmProblem</code></h3>
 <p>With <code>warm=True</code> (the default of the CLI, the GUI and <code>run_chain_from_db</code>)
 each sub-solve is solved in-process through a <code>WarmProblem</code>. The built LP
@@ -3310,10 +3320,15 @@ the hours the run realizes of it (<code>_realized_overlap.split_period_hours</co
 own part of them, so the objective, the carries above (<code>f_d_k</code>, the <code>represented</code> and <code>weight</code> columns) and the
 outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
 complete solve keeps the solve's own share; <code>complete_hours_in_period</code> stays the solve's own hours (the inflow
-scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees (a
-<code>co2_max_total</code> solve sees every period) is not split: that solve's co2_max_total row knows it as the realized hours
-plus its own (<code>hours_realized_by_earlier_solves</code>, <code>_co2_carry.split_share</code>).  A solve that holds only a part of a
-split period writes its <code>period_total</code> user-constraint rows for the part reached, less what was realized (the
+scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees is not split.  A limit
+that is a total over the run (the cumulative price ladder, <code>co2_max_cumulative</code>: <code>model/_run_totals</code>) counts what was
+realized in full and the later solve's plan in hours that are realized not at all: <code>_period_reach.share_reached</code> gives
+per period of the run the part reached and the weight of the solve's own hours, from <code>_realized_overlap.period_hours</code>
+(<code>solve_data/period_hours</code>, the schedule of the run) and the realized hours carried.  A solve that realizes
+what another one planned (<code>_realization.plans_realized</code>) has reached at least what that plan had.  <code>co2_max_cumulative</code> has a second
+row family, <code>co2_max_cumulative_realized</code>, over the steps that the solve realizes itself (all but <code>look_ahead_steps</code>): it does not
+count on CO2 removal that another solve would realize, so no solve owes for another one.  The warning W-0408
+takes its shares from the same function.  A solve that holds only a part of a split period writes its <code>period_total</code> user-constraint rows for the part reached, less what was realized (the
 <code>user_constraint</code> total below), as a roll does.</p>
 <p>The other attributes are not carriers: <code>cycle_start_state</code>, <code>storage_level</code>, <code>scope_start_state</code>, which the cascade
 (the <code>solve/_run_model/</code> package) reads for cyclic scopes and nested starts.  The end states a later sub-solve
@@ -3349,10 +3364,22 @@ read to given writes, e.g. the ends a sub-solve continues from).  The fixes of t
 <td>Realized CO2 of the capped groups (<code>value</code> tonnes; <code>represented</code> the tonnes × years represented / period share of the realizing solve).</td>
 </tr>
 <tr>
+<td><code>own_co2</code></td>
+<td><code>[group, period, represented]</code></td>
+<td><code>handoff/own_co2</code></td>
+<td>The represented tonnes of <code>co2</code> again, per solve instance: what the earlier rolls of the reading solve emitted.  <code>co2_max_cumulative</code> keeps a solve to the CO2 debt of its own rolls (removal planned for later), not to that of other solves.</td>
+</tr>
+<tr>
+<td><code>co2_rounding</code></td>
+<td><code>[group, period, value, represented]</code></td>
+<td><code>handoff/co2_rounding</code></td>
+<td>What the solvers' tolerance leaves open in <code>co2</code>: the feasibility tolerance × the gross tonnes (emissions and removal added up; <code>emit/_co2_accumulators.rounding_of</code>).  A right side of <code>co2_max_annual</code> / <code>co2_max_cumulative</code> that asks for removal is that much looser, and W-0655 starts from it.</td>
+</tr>
+<tr>
 <td><code>commodity</code></td>
-<td><code>[commodity, tier, period, p_ladder_cum_realized_mwh]</code></td>
+<td><code>[commodity, tier, period, p_ladder_cum_realized_mwh, represented]</code></td>
 <td><code>handoff/cumulative_commodity</code></td>
-<td>Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (<code>_handoff_commodity.ladder_realized_shares</code>).</td>
+<td>Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (<code>_handoff_commodity.ladder_realized_shares</code>), in MWh of the solved hours (annual ladder) and × <code>years_represented</code> / <code>period_share</code> of the realizing solve (cumulative ladder).</td>
 </tr>
 <tr>
 <td><code>sim_hours</code></td>
@@ -3370,7 +3397,7 @@ read to given writes, e.g. the ends a sub-solve continues from).  The fixes of t
 <td><code>storage_usage</code></td>
 <td><code>[node, period, value]</code></td>
 <td>the cascade (<code>_nested_end_rows</code>, per solve instance)</td>
-<td>Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew.</td>
+<td>Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew, themselves or through the solves contained in them (<code>TotalSpec.nested</code>).</td>
 </tr>
 <tr>
 <td><code>user_constraint</code></td>
@@ -3388,7 +3415,7 @@ sub-solve <code>native_run_model</code> puts the totals into the <code>handoff/*
 increments written by the sub-solves that started before it, folded in write order (sums add, a null stays null,
 <code>weight</code> takes the latest write).  A realization sibling reads what its parent could: every realization roll,
 also the first, counts what earlier solves realized.  Run order, not the sub-solve's first step, bounds a total: a
-solve may hold periods that earlier solves realized (a <code>co2_max_total</code> solve sees every period), and the realized
+solve may hold periods that earlier solves realized, and the realized
 cells of a run are disjoint (<code>_realized_overlap</code>, last wins).  The outputs' "realized so far" (the CO2 fee
 settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (<code>add_totals</code>).</p>
 <p><strong>End states</strong> (<code>RealizedEnd</code>): after each sub-solve the cascade builds its realized end
@@ -3506,8 +3533,7 @@ for inspection; nothing reads them.</p>
 <p>After a solve the <code>handoff/*</code> keys keep what that solve <strong>consumed</strong> (the
 translated carriers and the carried end states and totals), so <code>load_flextool(work_folder,
 provider=&lt;post-solve provider&gt;, db_reader=&lt;the run's reader&gt;)</code>
-(<code>tests._support.load.load_scenario</code>), or the unsupported reload of the
-provider's csv dump (<code>_csv_reload.load_from_dump</code>), rebuilds the LP that
+(<code>tests._support.load.load_scenario</code>) rebuilds the LP that
 was solved.  The solve's own (<strong>produced</strong>)
 <code>SolveHandoff</code> and realized end are written beside them under <code>produced_handoff/*</code>
 (<code>translate_produced_handoff_to_provider</code>, <code>translate_end_to_provider(produced=True)</code>), with the running totals after the solve
@@ -3788,21 +3814,25 @@ solve without representative periods goes blended → plain →
 forward-only), mapping <code>bind_within_timeblock</code> / <code>_period</code> / <code>_solve</code> to
 <code>bind_forward_only</code> and the <code>*_blended_weights</code> cycles to
 <code>bind_forward_only_blended_weights</code>.  Every <code>storage_bind_*</code> set of the
-solve comes from that frame, and every sub-solve (rolling, nested,
-stochastic, the Benders region subproblems built from the solve's
-FlexData) passes that site.  <code>bind_intraperiod_blocks</code> stays (it is an
+solve and <code>nodeStateBlock</code> come from that frame, never from the database
+method, and every sub-solve (rolling, nested, stochastic, the Benders
+region subproblems built from the solve's FlexData) passes that site.  <code>bind_intraperiod_blocks</code> stays (it is an
 aggregation, not a cycle scope): <code>model._self_discharge.block_forward_nodes</code>
 (<code>nodeStateBlock ∩ storage_fix_start ∩ storage_fix_end</code>) chain their
 blocks forward in every period on <code>block_forward_lag</code> (the
 <code>bind_forward_only</code> lag on the block steps, the construction a rolling
 roll uses in a period it holds in part), with the start in the first
-block's balance and the end pin on the last block.  So the start pin and
+block's balance, the end pin on the last block and the matching end of
+<code>bind_forward_only</code> (<code>storage_state_end_match_share</code>; both are
+<code>_self_discharge.forward_nodes</code>).  So the start pin and
 the end pin never sit on one state: a cyclic node is pinned at its wrap
 target by <code>fix_start</code> only, and at its end by <code>fix_end</code> only.  In a solve
-on representative periods the mapping is <code>_FIX_START_END_FORWARD_RP</code>: a
-<code>bind_within_timeblock</code> fix_start_end node becomes
-<code>bind_forward_only_blended_weights</code> (plain <code>bind_forward_only</code> there is a
-configuration error, <code>_reject_plain_forward_in_rp_solve</code>, checked on the
+on representative periods the mapping is <code>_FIX_START_END_FORWARD_RP</code>: every
+cyclic method and <code>bind_intraperiod_blocks</code> become
+<code>bind_forward_only_blended_weights</code>; in a solve that also has periods
+without representative periods they become <code>bind_within_timeblock</code>
+(<code>_FIX_START_END_MIXED_RP</code>).  Plain <code>bind_forward_only</code> is a configuration
+error in both (<code>_reject_plain_forward_in_rp_solve</code>, checked on the
 database methods before this mapping).</p>
 <p>Then <code>_run_model._rolling_storage._timeblock_binds_within_period_in_roll</code> rewrites
 <code>bind_within_timeblock</code> to <code>bind_within_period</code> in a rolling solve
@@ -3968,7 +3998,7 @@ decision to <code>_market_clock.tie_end</code> (the later of <code>StageRoll.jum
 committed-window check and the online carry of a predecessor) and the stage's <code>fixes</code> in <code>solve_data/market_ties</code>
 (<code>emit_market_ties</code>; FlexData <code>na_market_ties</code> (kind, p), p null for <code>all</code>).  Its role is <code>market</code>
 (<code>_non_anticipativity.na_role</code>): only the fixed decisions of the fixed processes are tied (online, reserve, and the new
-<code>non_anticipativity_flow</code> over <code>fixed_arcs</code>), never a cell an earlier fix already holds (<code>_without_fixed</code>: a fix
+<code>non_anticipativity_flow</code> over <code>fixed_arcs</code> without the arcs whose profile asks for flow, <code>_arcs_with_a_floor</code>), never a cell an earlier fix already holds (<code>_without_fixed</code>: a fix
 lowered per forecast would contradict a tie).  The realization stage with <code>within_solve</code> gets realization rolls R_k
 (<code>_realization_tail.realization_roll_method</code> counts it as top level).  The fixes are kept on the realized timeline:
 a forecast copy's step is placed on its fan's period (<code>Cell.base</code>), so a stochastic roll reads each fix at every period
@@ -4005,8 +4035,9 @@ fixes to <code>p_fix_online</code> (<code>online_fix_eq_*</code>, which rounds t
 <p><strong>Lowering</strong> (<code>preprocess/flex_data/_fix_caps.py</code>, design §4 rules 1–2).  The cascade, on a market roll
 (<code>SolveState.current_market_roll</code>, set by <code>native_run_model</code>), after <code>apply_reduce_detail</code> and the coarse frames:
 <code>market_fixes_yield_to_stage_data</code> lowers <code>p_fix_flow</code> / <code>p_fix_online</code> in place to the roll's own data in one pass
-(flow: |F| ≤ the <code>maxFlow</code> RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit), an indirect unit's fixed output sum
-≤ <code>maxOutputSum</code>, released below a lower / fixed profile; online: ≤ the units built and <code>online_limit_cells</code>, whole
+(flow: |F| ≤ the <code>maxFlow</code> RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit; a reverse flow F &lt; 0 of a
+one-variable connection ≥ a lower / fixed one), an indirect unit's fixed output sum ≤ <code>maxOutputSum</code>, released below a lower /
+fixed profile (on such a connection also above a negative upper / fixed one); online: ≤ the units built and <code>online_limit_cells</code>, whole
 units unless relaxed; min load: n′ = min(n, Σ_{A_p} F / (min_load · unitsize)), then the fixed flows ≤ what n′
 units hold; a coarse process on its coarse-step means), notes W-0599 and leaves the lowered cells in
 <code>SolveState.current_fix_lowered</code>; <code>carried_obligations_yield_to_outages</code> follows (it cuts the carried up-time only; a
@@ -4015,7 +4046,7 @@ market fix is capped already); then
 fixed values only.  <code>core._ramp._without_rows_between_fixes</code> drops the ramp link rows with a <code>p_fix_flow</code> cell at both
 steps.  After the roll solves <code>close_market_roll</code> calls <code>RealizedTimeline.lower</code> (each cell inside a lowered step ×
 after / before), so later rolls read the lowered value (one-way).  The min-load coupling also holds the per-output floor of a
-multi-output unit (<code>capacity_min_coeff</code>).</p>
+multi-output unit (<code>min_share_of_min_load</code>).</p>
 <p><strong>Storages and the last resort</strong> (design §4 rules 3–4).  After the min-load coupling
 <code>flex_data._fix_storage.storage_forward_check</code> follows each forward-chained storage state node from its carried
 (<code>roll_continue_state</code>) or <code>fix_start</code> level with the recursion of <code>nodeBalance_eq</code>
@@ -4066,7 +4097,7 @@ API of the other packages is in architecture.md
 <td>Builds <code>FlexData</code> for one sub-solve from its <code>FlexDataProvider</code> + <code>SpineDbReader</code>. <code>source</code> (a <code>Path</code>, a <code>str</code>, or a <code>CsvSource</code>) is the work folder; it only forms the provider keys and is never read. Without <code>provider</code> or <code>db_reader</code> it raises <code>FlexToolConfigError</code>. In the live cascade <code>_drive_cascade</code> passes both.</td>
 </tr>
 <tr>
-<td><code>build_flextool(m, d, *, include_existing_fixed_cost=False, scale_the_objective=1.0, solve_name=None)</code></td>
+<td><code>build_flextool(m, d, *, scale_the_objective=1.0, solve_name=None)</code></td>
 <td>The model build. <code>m</code> is a fresh <code>Problem</code> / <code>WarmProblem</code>; <code>d</code> is the populated <code>FlexData</code>. Returns <code>None</code>; mutates <code>m</code> in place.</td>
 </tr>
 <tr>
@@ -4181,6 +4212,12 @@ API of the other packages is in architecture.md
 <li><strong>Fail loud on schema surprises.</strong> Prefer <code>FlexToolConfigError</code> /
   <code>ValueError</code> / <code>NotImplementedError</code> over silent fallbacks: the engine
   walks back to the input the moment a shape doesn't match.</li>
+<li><strong>Terms that polar-high before 3.16.2 built in the wrong rows</strong>, without an error. The common one: a <code>Where</code>
+  that adds a dimension, then a <code>Param</code> over it. <code>Where(var * share, rows) * factor</code>, with <code>t</code> only in <code>rows</code>
+  and <code>factor</code>, stood in every row that <code>factor</code> has. Write <code>Sum(Where(var * share, rows), over=()) * factor</code>,
+  or put the factor inside the <code>Where</code>. Also: a <code>Where</code> that filters on a dimension that an earlier <code>Where</code>
+  added, a <code>Sum</code> over a dimension that the constraint has too, and <code>Sum(..., where=)</code>. Every model that the tests
+  build is still checked for them (<code>tests/_support/lost_where.py</code>, which says what to write instead).</li>
 <li><strong>LP determinism.</strong> <code>flextool/engine/__init__.py::_install_polar_high_determinism</code>
   makes <code>add_var</code> / <code>add_cstr</code> sort their domains before assigning column /
   row ids; a script that builds an LP with <code>polar_high</code> directly must call

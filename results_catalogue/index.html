@@ -1713,10 +1713,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#co2_price_period_d_g" class="md-nav__link">
+  <a href="#co2_price_annual_d_g" class="md-nav__link">
     <span class="md-ellipsis">
       
-        co2_price_period_d_g
+        co2_price_annual_d_g
       
     </span>
   </a>
@@ -1724,10 +1724,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#co2_price_total_d_g" class="md-nav__link">
+  <a href="#co2_price_cumulative_d_g" class="md-nav__link">
     <span class="md-ellipsis">
       
-        co2_price_total_d_g
+        co2_price_cumulative_d_g
       
     </span>
   </a>
@@ -4862,10 +4862,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#co2_price_period_d_g" class="md-nav__link">
+  <a href="#co2_price_annual_d_g" class="md-nav__link">
     <span class="md-ellipsis">
       
-        co2_price_period_d_g
+        co2_price_annual_d_g
       
     </span>
   </a>
@@ -4873,10 +4873,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#co2_price_total_d_g" class="md-nav__link">
+  <a href="#co2_price_cumulative_d_g" class="md-nav__link">
     <span class="md-ellipsis">
       
-        co2_price_total_d_g
+        co2_price_cumulative_d_g
       
     </span>
   </a>
@@ -6779,18 +6779,18 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 </ul>
 <h2 id="prices">Prices</h2>
 <p>See <a href="../results/#prices">Prices</a> in Model outputs.</p>
-<h3 id="co2_price_period_d_g"><code>co2_price_period_d_g</code></h3>
-<p>Shadow price of the per-period CO2 cap of each group, in the currency of the period (positive when the cap binds).</p>
+<h3 id="co2_price_annual_d_g"><code>co2_price_annual_d_g</code></h3>
+<p>Shadow price of the annual CO2 cap of each group, in the currency of the period (positive when the cap binds).</p>
 <ul>
-<li>Files: <code>co2_price_period_d_g.parquet</code>, <code>group_CO2_price_period__d.csv</code></li>
+<li>Files: <code>co2_price_annual_d_g.parquet</code>, <code>group_CO2_price_annual__d.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>group</code></li>
 <li>every column: CUR/t, price</li>
 <li>Results database: not written there</li>
 </ul>
-<h3 id="co2_price_total_d_g"><code>co2_price_total_d_g</code></h3>
-<p>Shadow price of the cumulative CO2 cap of each group, in discounted currency per tonne, the same in every period (a stochastic solve: the sum over its scenario paths).</p>
+<h3 id="co2_price_cumulative_d_g"><code>co2_price_cumulative_d_g</code></h3>
+<p>Shadow price of the cumulative CO2 cap of each group, in discounted currency per tonne, in the solves that realize each period (a stochastic solve: the sum over its scenario paths).</p>
 <ul>
-<li>Files: <code>co2_price_total_d_g.parquet</code>, <code>group_CO2_price_total__d.csv</code></li>
+<li>Files: <code>co2_price_cumulative_d_g.parquet</code>, <code>group_CO2_price_cumulative__d.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>group</code></li>
 <li>every column: CUR/t, price</li>
 <li>Results database: not written there</li>
@@ -7403,7 +7403,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Results database: <code>group</code> entity <code>CO2_annualized</code> parameter</li>
 </ul>
 <h3 id="group_co2_plan_dt_gp"><code>group_co2_plan_dt_gp</code></h3>
-<p>The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method cap_from_upper_level), per solve: planned (the upper solve's cumulative CO2 of the period at the end of each step), realised (the cumulative realised CO2 of the period), limit (what a roll may have emitted in the period by its horizon end) and limit_total (the same for co2_max_total, in tonnes times years_represented / period_share).</p>
+<p>The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method cap_from_upper_level), per solve: planned (the upper solve's cumulative CO2 of the period at the end of each step), realised (the cumulative realised CO2 of the period), limit (what a roll may have emitted in the period by its horizon end) and limit_cumulative (the same for co2_max_cumulative, in tonnes times years_represented / period_share).</p>
 <ul>
 <li>Files: <code>group_co2_plan_dt_gp.parquet</code>, <code>group__co2_plan__period__t.csv</code></li>
 <li>Rows: <code>solve</code>, <code>period</code>, <code>time</code>; column levels: <code>group</code>, <code>parameter</code></li>
@@ -7639,7 +7639,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Counterpart at the other time resolution: <code>flowGroup_fee_d_glstp</code></li>
 </ul>
 <h3 id="group_fee_d_glstp"><code>group_fee_d_glstp</code></h3>
-<p>Compliance fee of each group with a fee on its co2_max_period or co2_max_total in each period, per year: the excess emissions per fee tier and its cost, settled from the realized emissions.</p>
+<p>Compliance fee of each group with a fee on its co2_max_annual or co2_max_cumulative in each period, per year: the excess emissions per fee tier and its cost, settled from the realized emissions.</p>
 <ul>
 <li>Files: <code>group_fee_d_glstp.parquet</code>, <code>group__fee__d.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>group</code>, <code>limit</code>, <code>side</code>, <code>tier</code>, <code>quantity</code></li>
@@ -7840,16 +7840,20 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Rows: <code>period</code>; column levels: <code>entity</code>, <code>node</code>, <code>profile</code>, <code>side</code>, <code>tier</code>, <code>quantity</code></li>
 <li><code>deviation</code>: MWh/a (MWh·h/a on a state profile), annualized</li>
 <li><code>cost</code>: CUR/a, annualized</li>
+<li><code>reserve_deviation</code>: MWh/a, annualized</li>
+<li><code>reserve_cost</code>: CUR/a, annualized</li>
 <li>Results database: not written there</li>
 <li>Counterpart at the other time resolution: <code>profile_fee_dt_eefstp</code></li>
 </ul>
 <h3 id="profile_fee_dt_eefstp"><code>profile_fee_dt_eefstp</code></h3>
-<p>Compliance fee of each profile with a fee_above / fee_below (unit, connection or storage, node, profile) in each time step: the deviation above or below the profile per fee tier and its cost (a curtailment cost: the curtailment).</p>
+<p>Compliance fee of each profile with a fee_above / fee_below (unit, connection or storage, node, profile) in each time step: the deviation above or below the profile per fee tier and its cost (a curtailment cost: the curtailment), and the parts of both that are reserve held beyond the profile.</p>
 <ul>
 <li>Files: <code>profile_fee_dt_eefstp.parquet</code>, <code>profile__fee__dt.csv</code></li>
 <li>Rows: <code>period</code>, <code>time</code>; column levels: <code>entity</code>, <code>node</code>, <code>profile</code>, <code>side</code>, <code>tier</code>, <code>quantity</code></li>
 <li><code>deviation</code>: MW (MWh on a state profile), level</li>
 <li><code>cost</code>: CUR, per_step</li>
+<li><code>reserve_deviation</code>: MW, level</li>
+<li><code>reserve_cost</code>: CUR, per_step</li>
 <li>Results database: not written there</li>
 <li>Counterpart at the other time resolution: <code>profile_fee_d_eefstp</code></li>
 </ul>

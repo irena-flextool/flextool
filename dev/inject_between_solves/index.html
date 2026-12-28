@@ -2974,8 +2974,8 @@ in <code>flextool.engine.preprocess._provider_keys</code>; import as
 </tr>
 <tr>
 <td><code>K.HANDOFF_CUMULATIVE_COMMODITY</code></td>
-<td>Cumulative commodity-ladder realised MWh</td>
-<td><code>commodity, tier, period, p_ladder_cum_realized_mwh</code></td>
+<td>Commodity bought per ladder tier so far, in MWh of the solved hours and (<code>represented</code>) × <code>years_represented</code> / <code>period_share</code> of the solve that bought it, which a cumulative ladder needs</td>
+<td><code>commodity, tier, period, p_ladder_cum_realized_mwh, represented</code></td>
 </tr>
 <tr>
 <td><code>K.HANDOFF_CUM_SIM_HOURS</code></td>

@@ -2918,7 +2918,9 @@ description a database gets names (in backticks) an item that database lacks.</p
 the import plan tells the importer its target is new (<code>--new-target</code>), and
 <code>write_self_describing_to_db.settle_workbook_extensions</code> installs what the workbook lists or holds data of into a
 target at the current version, and leaves the rest out of a target the v25 template and the pre-migration through 88
-gave every extension (<code>extensions.remove_from_new</code>, which refuses an extension whose items hold data).</p>
+gave every extension (<code>extensions.remove_from_new</code>, which refuses an extension whose items hold data).  Without
+<code>--new-target</code> the importer refuses a workbook that is not at the data version of its target
+(<code>workbook_import.refuse_other_version</code>).</p>
 <p>The current target version is the integer constant <code>FLEXTOOL_DB_VERSION</code>
 in <a href="https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/__init__.py"><code>flextool/update_flextool/__init__.py</code></a>.
 The same constant is read at write time by

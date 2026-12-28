@@ -1471,6 +1471,11 @@ template) and leaves the database where it is:</p>
 <span class="w">    </span>sqlite:///input_data.sqlite<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>input_template.xlsx
 </code></pre></div>
+<p>The workbook holds every value of the database (with <code>--groups</code>, of the listed groups). When a value has no place in
+it, no workbook is written and the message names the value and the reason: the parameter has another name since the
+data version of the database (<a href="../terminal_workflow/#migrate-database-schema">upgrade it</a> first), the parameter does
+not take a value of that type, or a cell cannot keep the value (a text with a space at its start or end). Only a
+Spine time series that repeats or ignores the year, which FlexTool cannot read, is left out with a warning.</p>
 <p>Useful flags:</p>
 <table>
 <thead>
@@ -1539,13 +1544,14 @@ embeds its own header describing what it contains:</p>
   with an index it is a null entry of that map; in a row without one (or whose index cell is <code>(null)</code> too,
   as on the time-series sheets) it is the whole value.</li>
 <li><code>(empty)</code> is an empty array or map (<code>solve.contains_solves</code> with no solves, <code>solve.fixes</code> that fixes
-  nothing), in a row without an index or whose index cell is <code>(empty)</code>.</li>
+  nothing), in a row without an index or whose index cell is <code>(empty)</code>. In a column of texts it is an empty
+  text: a blank cell is no value.</li>
 </ul>
 <p>A column with a dropdown list accepts only its choices when typed: paste <code>(null)</code> there. The export writes
-each whole null or empty value once, on the first sheet of its parameter. A null entry at an outer level of a
-multi-index map (a whole period of a period-and-time map) cannot be written and is left out. A null or empty
-value of a parameter that has only a ladder sheet (the commodity price ladders) stops the export with a
-message: remove it in the database.
+each whole null or empty value once, on the first sheet of its parameter. Two kinds have no place in a workbook
+and stop the export with a message: a null at an outer level of a multi-index map (a whole period of a
+period-and-time map; leave the period out of the map in the database), and a null or empty value of a
+parameter that has only a ladder sheet (the commodity price ladders; remove it in the database).
 - The sheet with a class's <code>entity existence</code> column (its first constant sheet, a link sheet, or for <code>timeline</code>
   its periodic sheet) has an <code>entity description</code> column next to it: the description is on the entity's first
   row. The <code>scenario</code> sheet has a <code>description</code> row below the alternative rows.
@@ -1554,11 +1560,11 @@ message: remove it in the database.
   flow group and the two of a CO2 cap), has a ladder sheet of its own: an <code>index: tier</code>
   column (with an <code>index: period</code> column before it when the ladder changes by period), the columns <code>price</code> and
   <code>quantity</code>, and a <code>ladder</code> row above the column names that names the parameter. The sheet is named
-  <code>&lt;class&gt;_&lt;parameter&gt;</code> (<code>constraint_fee_above</code>, <code>unit_node_profile_fee_below</code>, <code>group_fee_above_co2_max_period</code>,
-  <code>group_fee_above_co2_max_total</code>), the commodity ladders after their parameter
-  (<code>price_ladder_annual</code>) and the flow-group fees, whose <code>&lt;class&gt;_&lt;parameter&gt;</code> is longer than Excel's 31
-  characters, <code>fg_fee_above_max_cumul</code>, <code>fg_fee_below_min_cumul</code>, <code>fg_fee_above_max_inst</code> and
-  <code>fg_fee_below_min_inst</code>. The import reads the parameter from the <code>ladder</code> row, so the sheet name may change. A fee
+  <code>&lt;class&gt;_&lt;parameter&gt;</code> (<code>constraint_fee_above</code>, <code>unit_node_profile_fee_below</code>, <code>group_fee_above_co2_max_annual</code>),
+  the commodity ladders after their parameter (<code>price_ladder_annual</code>). Where <code>&lt;class&gt;_&lt;parameter&gt;</code> is longer than
+  Excel's 31 characters, the name is shortened: <code>group_fee_above_co2_max_cumul</code>, and for the flow-group fees
+  <code>fg_fee_above_max_cumul</code>, <code>fg_fee_below_min_cumul</code>, <code>fg_fee_above_max_inst</code> and <code>fg_fee_below_min_inst</code>. A tier without a <code>quantity</code> (unlimited) has a blank cell there. The import reads the
+  parameter from the <code>ladder</code> row, so the sheet name may change. A fee
   given as a number, a period map or a time series is on the class's own sheets (<code>constraint_sense_c</code>, <code>_p</code>, <code>_t</code>;
   <code>group_c</code> / <code>group_p</code> for the CO2 fees),
   a fee over period and time on a multi-index sheet (<code>constraint_sense_s_fee_above</code>), which an export makes when the
@@ -1579,8 +1585,8 @@ message: remove it in the database.
 </li>
 <li>When <strong>any</strong> parameter on a sheet carries a database default, a
   <strong>default-value row</strong> is rendered above the data. <code>Map</code>- and <code>Array</code>-
-  typed defaults are stringified for display; you should not normally need
-  to edit this row.</li>
+  typed defaults are stringified for display; do not edit this
+  row: the import ignores it, and the new database has FlexTool's defaults.</li>
 <li>The <code>alternative</code> sheet lists every alternative of the database with its description, also one that holds no
   data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
   that the data or the <code>scenario</code> sheet names is added also when it is not listed there. A workbook of an
@@ -1628,7 +1634,10 @@ keep editing the DB directly.</p>
 </code></pre></div>
 <p>This import first deletes the data of the target database (entities, alternatives, scenarios and parameter
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give <code>--no-purge</code>:
-see <a href="../how_to/outputs/#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative">How to replace a dataset and keep the old one as an alternative</a>.</p>
+see <a href="../how_to/outputs/#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative">How to replace a dataset and keep the old one as an alternative</a>.
+The workbook and the database must be at the same data version: for another one the import stops before it changes
+anything.  An older workbook goes through <code>cmd_read_tabular_input</code> (below), or is updated first (<em>Update to current
+version…</em> in the FlexTool window).</p>
 <p>Sheets of your own (calculations, notes) can stay in the workbook: the import leaves out every sheet that is not a
 FlexTool sheet and names them in one line of its log.  If a sheet you meant to import is named there, its
 definition rows (the rows above the data that the export wrote) were changed.  When the database
@@ -1661,6 +1670,7 @@ parameters the database has, and lists its extensions on the navigate sheet belo
 (<code>flextool_extension:&lt;name&gt;</code> rows). The import gives the new database exactly those extensions. A workbook that
 holds data of an extension it does not list (a sheet copied from another workbook) gets that extension too, and the
 import log says so: <code>Installed the extension User constraints (user_constraints): the workbook has data of ...</code>.
+A workbook that FlexTool 4.8.0 or a later version exported keeps this choice when it is upgraded.
 Workbooks from before FlexTool 4.8.0 import with every extension.</p>
 <h2 id="limitations">Limitations</h2>
 <ul>

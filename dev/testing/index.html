@@ -2481,6 +2481,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#what-ci-runs-and-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What CI runs, and when
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#gui-tests" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2545,6 +2556,28 @@
     <span class="md-ellipsis">
       
         Determinism guards
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#small-databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Small databases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result files
       
     </span>
   </a>
@@ -2999,6 +3032,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#what-ci-runs-and-when" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What CI runs, and when
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#gui-tests" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3063,6 +3107,28 @@
     <span class="md-ellipsis">
       
         Determinism guards
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#small-databases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Small databases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#result-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result files
       
     </span>
   </a>
@@ -3207,24 +3273,12 @@ the current <code>FLEXTOOL_DB_VERSION</code>.</p>
 <td>Stochastic / forecast-branch scenarios. Source for the generated <code>howto_stochastics.json</code> canonical DB.</td>
 </tr>
 <tr>
-<td><code>stochastics_pbt_inflow.json</code></td>
-<td>PBT inflow scenarios (period-block-time stochastic inflow).</td>
-</tr>
-<tr>
 <td><code>lh2_three_region.json</code></td>
 <td>LH2 three-region monolithic + Benders parity fixture (see <a href="../decomposition/"><code>decomposition.md</code></a>).</td>
 </tr>
 <tr>
 <td><code>h2_trade_parity.json</code></td>
 <td>H2-trade Benders parity fixture.</td>
-</tr>
-<tr>
-<td><code>multi_ts_branch1.json</code></td>
-<td>Multi-timeseries branch-1 fixture.</td>
-</tr>
-<tr>
-<td><code>branch2_parent_period.json</code></td>
-<td>Branch-2 / parent-period stochastic fixture.</td>
 </tr>
 <tr>
 <td><code>case14_dc_power_flow.json</code></td>
@@ -3247,8 +3301,8 @@ pattern. It shares one cached run with <code>scenario_run</code> (which returns 
 <code>tests._support.load.ScenarioRun</code> instead of the folder). For a requested
 <code>(scenario, db_fixture)</code> pair it:</p>
 <ol>
-<li>Resolves <code>db_fixture</code> against the per-fixture session-scoped DB
-   (built once per session from the matching JSON).</li>
+<li>Asks <code>fixture_db(name)</code> for the database, which is built from its JSON
+   when a test of the process first needs it.</li>
 <li>Runs the full cascade (<code>tests._support.load.run_scenario</code>:
    <code>csv_dump=False</code>, <code>keep_solutions=True</code>) in a <code>tmp_path_factory</code>
    work folder.</li>
@@ -3261,18 +3315,14 @@ pattern. It shares one cached run with <code>scenario_run</code> (which returns 
    each scenario pays its ~2 s cascade cost once per test session
    regardless of how many tests consume it.</li>
 </ol>
-<p>Valid <code>db_fixture</code> keys map 1:1 to the JSONs listed above (<code>main</code>,
-<code>stochastic</code>, <code>lh2</code>, <code>case14</code>, <code>h2_trade_parity</code>, <code>multi_ts_branch1</code>,
-<code>stochastics_pbt_inflow</code>, <code>branch2_parent_period</code>).</p>
+<p>The names are the keys of <code>_FIXTURE_DATABASES</code> in <code>tests/conftest.py</code> (<code>main</code>,
+<code>stochastic</code>, <code>lh2</code>, <code>case14</code>, ...), which gives the JSON of each and what is
+changed in it. A test that starts its own runs takes the URL from
+<code>fixture_db("lh2_rp_invest")</code>; <code>test_db_url</code> is <code>fixture_db("main")</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">test_foo</span><span class="p">(</span><span class="n">scenario_workdir</span><span class="p">):</span>
     <span class="n">work</span> <span class="o">=</span> <span class="n">scenario_workdir</span><span class="p">(</span><span class="s2">"coal_ladder_annual"</span><span class="p">,</span> <span class="n">db_fixture</span><span class="o">=</span><span class="s2">"main"</span><span class="p">)</span>
     <span class="c1"># work is a Path to a populated workdir with input/output CSVs.</span>
 </code></pre></div>
-<p>The two <code>tests/engine/data/work_&lt;scenario&gt;/</code> directories that
-survive after Stage 4 (<code>work_lh2_three_region</code>, <code>work_test_a_lot</code>)
-hold only a single <code>golden_obj.json</code> golden objective each. No
-migrated test depends on the gitignored bulk CSV snapshot pattern;
-the entry stays on <code>.gitignore</code> for back-compat only.</p>
 <h3 id="extend_tests_fixture-agent-friendly-append-only-edits"><code>extend_tests_fixture</code> — agent-friendly append-only edits</h3>
 <p><code>flextool.update_flextool.extend_tests_fixture</code> is a YAML-delta
 workflow for <em>append-only</em> additions to <code>tests/fixtures/*.json</code> —
@@ -3302,6 +3352,10 @@ projections today:</p>
 purpose-specific minimal teaching examples whose curation goals
 differ from test-coverage curation. <code>generate_canonical --verify</code>
 fails when a projected canonical drifts from its source.</p>
+<p><code>exclude_alternatives</code> also leaves out the alternatives that are only for
+the tests: 21 scenarios of <code>tests.json</code> end with data that gives them one
+optimum (next section), and the shipped scenarios of the same names do not
+have it. So a result of such a scenario differs between the two databases.</p>
 <h3 id="golden-objectives-scenario-goldens">Golden objectives &amp; scenario goldens</h3>
 <p><code>tests/scenarios.yaml</code> defines a parametrised end-to-end scenario
 set that runs in <code>tests/test_scenarios_&lt;group&gt;.py</code> (one module per
@@ -3315,9 +3369,19 @@ set that runs in <code>tests/test_scenarios_&lt;group&gt;.py</code> (one module 
 <li>If the scenario YAML entry sets <code>expected_objective</code>, assert that
    <code>summary_solve.csv</code> lands within <code>expected_objective_tolerance</code>
    (default <code>1e-3</code>, often tightened to <code>1e-5</code> for stable scenarios).</li>
-<li>If <code>time_budget_seconds</code> is set, assert the full
-   write-input → solve → write-outputs cycle finishes in budget.</li>
+<li><code>test_obj_decomposition</code> reads the same run: the cost table sums to the
+   total, the objective of a single solve is that total, and the last
+   objective of a chain is the entry's <code>expected_last_objective</code>, when set.</li>
 </ol>
+<p><strong>A golden scenario has one optimum.</strong> When several solutions cost the same,
+another HiGHS version, option or row order picks another one, and the golden
+fails without an error in FlexTool. The usual causes: free energy (the hour of
+charging costs nothing), a cap over many hours of equal value, a minimum run
+time longer than the need. Give the scenario a difference that a modeller would
+write (a running cost, a standby loss, an hourly efficiency or price), in an
+alternative of its own at the end of the scenario; not a tiny cost, which a
+solver ignores below 1e-7 in the units of the LP. If the difference is not for
+the users' example, name the alternative in <code>_recipes.yaml</code>.</p>
 <p>Standalone golden integration tests live alongside (e.g.
 <code>tests/test_lh2_three_region.py</code> pins the LH2 three-region monolithic
 objective against <code>tests/expected/lh2_three_region/objective.json</code> at
@@ -3350,7 +3414,7 @@ on the same loop):</p>
 that signals end-to-end health.</p>
 <h2 id="ci-verify-chain">CI verify chain</h2>
 <p><code>.github/workflows/tests.yml::template-check</code> enforces four drift
-checks before any Linux/Windows/macOS test job runs. The same
+checks on every pull request and merge. The same
 commands are valid as pre-push sanity locally:</p>
 <table>
 <thead>
@@ -3407,24 +3471,16 @@ contract.</p>
 <td>Touches a real solver (HiGHS), 5–60 s each</td>
 </tr>
 <tr>
-<td><code>slow</code></td>
-<td>&gt;~30 s; CI runs them in the sharded Tests workflow</td>
+<td><code>nightly_heavy</code></td>
+<td>The nightly tier: at night on the latest Linux only (see "What CI runs, and when")</td>
 </tr>
 <tr>
-<td><code>decomposition</code></td>
-<td>Tier 8 objective-decomposition parity (<code>tests/test_scenarios_*.py</code>)</td>
+<td><code>platform</code></td>
+<td>The platform list: a test of <code>tests/engine</code> or <code>tests/model</code> that Windows and macOS run on a pull request too</td>
 </tr>
 <tr>
-<td><code>perturbation</code></td>
-<td>Tier 6 single-multiplier perturbation tests</td>
-</tr>
-<tr>
-<td><code>emission</code></td>
-<td>Tier 7 MPS row-count emission tests</td>
-</tr>
-<tr>
-<td><code>csv_reload</code></td>
-<td>CSV reload contract tests in <code>tests/csv_reload/</code> — opt-in</td>
+<td><code>dev_tools</code></td>
+<td>Static guards of the repository and tests of the developer tools: on the latest Linux only</td>
 </tr>
 <tr>
 <td><code>release_only</code></td>
@@ -3438,15 +3494,6 @@ contract.</p>
 </table>
 <p>The <code>smoke</code> marker is attached automatically to scenarios in
 <code>scenarios.yaml</code> that set <code>smoke: true</code>.</p>
-<p><code>csv_reload</code> is attached by <code>tests/csv_reload/conftest.py</code> to every test
-in that folder: tests that load a CSV work folder (a provider snapshot, a
-<code>dump_csvs</code> tree, hand-written CSVs) with the unsupported
-<code>flextool.engine._csv_reload.load_from_dump</code> (a provider seeded from the
-folder's CSVs), which production never does: <code>load_flextool</code> needs the
-sub-solve's provider and a DB reader, and never reads the work folder. The default <code>addopts</code> (<code>-m 'not csv_reload'</code>)
-deselects them, and because a command-line <code>-m</code> replaces that one, the
-conftest also skips them unless the <code>-m</code> expression names <code>csv_reload</code>.
-Run them with <code>pytest -m csv_reload tests/csv_reload/</code>.</p>
 <p><code>release_only</code> marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
 rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
 v3.22.0, hash-seed determinism probes beyond the <code>main</code> cascade, 72-roll twins of rules that a short rolling twin
@@ -3457,36 +3504,190 @@ release (x.Y.0) the release procedure runs them locally:
 only when a cheaper test of the same behaviour stays in the per-commit run.</p>
 <p><code>.github/workflows/ci.yml</code> gates every push and PR:</p>
 <ul>
+<li><strong>changes</strong> — on a pull request: does it change only <code>CHANGELOG.md</code>? Then the
+  other jobs are skipped.</li>
 <li><strong>smoke</strong> — <code>ruff check .</code> and <code>pytest -m smoke</code> (5-minute timeout).</li>
 <li><strong>docs-check</strong> — <code>tests/docs</code> and a strict mkdocs build.</li>
-<li><strong>gui-tests</strong> — a required check: the Tk tests under xvfb (see "GUI
+<li><strong>gui-tests</strong> — the Tk tests under xvfb (see "GUI
   tests" below).</li>
 <li><strong>enum-mode</strong> — nightly and on a manual run, non-gating: the axis-Enum
-  mode LP parity.</li>
+  mode LP parity and the switch that turns the mode on.</li>
 </ul>
-<p>The whole suite, the <code>slow</code> tests included, runs in <code>.github/workflows/tests.yml</code>:
-4 time-balanced shards per OS / Python cell (without <code>nightly_heavy</code> and <code>release_only</code>), and the <code>nightly_heavy</code> tests in its
-nightly-heavy job (nightly, and on a manual run unless its <code>nightly_heavy</code> input
-is unticked).</p>
+<h3 id="what-ci-runs-and-when">What CI runs, and when</h3>
+<p>The suite runs in shards (<code>.github/workflows/test-shards.yml</code>), called by one workflow per event. A shard holds whole
+modules, balanced by the seconds in <code>tests/ci_durations.json</code>, which <code>tools/ci_durations.py</code> rebuilds from CI runs
+(CONTRIBUTING.md "Running Tests").</p>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Workflow</th>
+<th>System, Python</th>
+<th>Shards</th>
+<th>Tests</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pull request; manual run on a branch</td>
+<td><code>tests.yml</code></td>
+<td>Linux 3.14</td>
+<td>6</td>
+<td>all but the nightly tier</td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td>Windows 3.14, macOS 3.14</td>
+<td>3, 2</td>
+<td>the platform set</td>
+</tr>
+<tr>
+<td>Merge to <code>main</code></td>
+<td><code>tests.yml</code></td>
+<td>Linux 3.14</td>
+<td>6</td>
+<td>all but the nightly tier</td>
+</tr>
+<tr>
+<td>Every night</td>
+<td><code>tests-nightly.yml</code></td>
+<td>Linux 3.14</td>
+<td>6</td>
+<td>all, the nightly tier included</td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td>Linux 3.13</td>
+<td>4</td>
+<td>all but the nightly tier and <code>dev_tools</code></td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td>Windows 3.14, macOS 3.14</td>
+<td>3, 2</td>
+<td>the platform set</td>
+</tr>
+<tr>
+<td>Every Saturday</td>
+<td><code>tests-weekly.yml</code></td>
+<td>Windows 3.14, macOS 3.14</td>
+<td>4, 4</td>
+<td>all but the nightly tier and <code>dev_tools</code></td>
+</tr>
+<tr>
+<td>1st and 15th of the month</td>
+<td><code>tests-old-python.yml</code></td>
+<td>Linux 3.11, 3.12</td>
+<td>4, 4</td>
+<td>all but the nightly tier and <code>dev_tools</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><em>All</em> leaves out the opt-in groups <code>release_only</code>, <code>commercial_shim</code> and <code>axis_enums</code> (the last has its
+  own nightly job, <code>enum-mode</code> in <code>ci.yml</code>). The <code>gui</code> tests run in the <code>gui-tests</code> job of <code>ci.yml</code>.</li>
+<li><em>The platform set</em> (<code>--platform-set</code>) is every folder but <code>tests/engine</code> and <code>tests/model</code>, and of those two the tests
+  marked <code>platform</code>; without the nightly tier and <code>dev_tools</code>. The scenario goldens are in it. What only a test of the
+  two folders covers fails on Windows and macOS in the weekly run, and on the older Python the next morning.</li>
+<li>The scheduled runs test <code>main</code>, and skip when it has no new commits since their last successful scheduled run.
+  GitHub starts them late, by hours at times.</li>
+<li>A failed nightly or weekly run opens or updates an issue (label <code>scheduled-tests</code>, <code>.github/scripts/ci_issue.py</code>)
+  with the failed jobs and tests; the next clean run closes it. When all that is wrong is that GitHub had no runner for
+  some jobs, the issue stays as it is; the run still does not count as successful, so the next night tests again.</li>
+<li><code>main</code> requires one check, <code>Smoke (per-commit gate)</code> of <code>ci.yml</code>. A path filter or another job name would leave it
+  pending, and then a pull request cannot be merged. A pull request that changes only <code>CHANGELOG.md</code> skips every check
+  and can be merged: the <code>changes</code> job of <code>ci.yml</code> finds that out, and a job that its own <code>if:</code> skips counts as passed.
+  When <code>changes</code> fails or cannot tell, the checks run.</li>
+</ul>
+<p><code>tests/test_ci_shape.py</code> holds this table and checks it against the workflow files. It also collects the suite and fails
+for a test that is in no run. Change the table there, here and in the workflow together.</p>
+<p><strong>Marking a test.</strong> By default a test runs on the latest Linux on every pull request and, outside <code>tests/engine</code> and
+<code>tests/model</code>, on Windows and macOS too. To change that, mark a module (<code>pytestmark = pytest.mark.&lt;marker&gt;</code>, or a list
+with its other markers), a test (<code>@pytest.mark.&lt;marker&gt;</code>) or one case
+(<code>pytest.param(..., marks=pytest.mark.&lt;marker&gt;)</code>):</p>
+<ul>
+<li><code>nightly_heavy</code>, the nightly tier: only when a faster test of the same behaviour stays on the pull request, and only
+  when the move saves about 10 s or more. To find that faster test, break the code in a scratch copy and see it fail.
+  <code>STAND_INS</code> of <code>tests/test_ci_shape.py</code> names these tests; the check fails when one of them leaves the pull request.
+  A golden scenario takes <code>tier: nightly</code> (or <code>tier: release_only</code>) in <code>tests/scenarios.yaml</code> instead.</li>
+<li><code>platform</code>, the platform list: only when the outcome can depend on the system, as with solver processes, command
+  lines, file locks or solver results at a tolerance. Keep the list short: Windows takes about 1.6 times as long as
+  Linux. A module that is skipped off Linux gains nothing from it.</li>
+<li><code>dev_tools</code>: a test that reads the repository's source, or that tests a tool only developers run.</li>
+</ul>
+<p>The nightly tier holds:</p>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>On a pull request instead</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The database upgrade steps up to version 84: each step alone, run again, stopped half-way</td>
+<td>The stored values of the old steps followed to the current version, the schema of the oldest template, the newest step run again and killed; steps 85 and later in full</td>
+</tr>
+<tr>
+<td>The files of FlexTool 3.0 to 3.5, a very large database, the markers and notices an old step prints or stores, the tool that repairs databases of 2024 (its command line, the real upgrades)</td>
+<td>Nothing for the first three; the repair itself</td>
+</tr>
+<tr>
+<td>FlexTool 2 import: twelve solves against the FlexTool 2 equations</td>
+<td>The imported values, and one solve</td>
+</tr>
+<tr>
+<td>The full-year goldens <code>fullYear_roll</code> and two of the three nested ones (the third is <code>release_only</code>)</td>
+<td>Smaller runs of the storage carry, the nested end levels and the output tables</td>
+</tr>
+<tr>
+<td>The evaluation tool of the assistant, and its scenario view on 88 of 92 scenarios</td>
+<td>The scoring, grading and question set; four scenarios</td>
+</tr>
+<tr>
+<td>Second variants of slow engine tests (<code>marks=pytest.mark.nightly_heavy</code> in the parameter lists)</td>
+<td>The first variant</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A branch that touches these runs the tier by hand</strong>, since otherwise the break shows on <code>main</code> the next morning: the
+old steps (<code>flextool/update_flextool/db_migration/v01_v25.py</code> to <code>v84_branching.py</code>, among them <code>v77.py</code>), their shared
+helpers (<code>common.py</code>), and the <code>spinedb-api</code> version in <code>pyproject.toml</code>, on which every step runs:</p>
+<div class="highlight"><pre><span></span><code>gh<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>tests-nightly.yml<span class="w"> </span>--ref<span class="w"> </span>&lt;branch&gt;<span class="w"> </span>-f<span class="w"> </span><span class="nv">tier_only</span><span class="o">=</span><span class="nb">true</span>
+</code></pre></div>
+<p>It takes one Linux job; <code>gh run list --workflow tests-nightly.yml --branch &lt;branch&gt;</code> shows it. A run on a branch opens
+no issue.</p>
 <h3 id="gui-tests">GUI tests</h3>
-<p>The tests that open a real Tk window are the modules listed in
-<code>_GUI_DISPLAY_MODULES</code> (<code>tests/conftest.py</code>) and the tests marked <code>gui</code>
+<p>The tests that open a real Tk window are marked <code>gui</code>: by <code>tests/conftest.py</code>
+for the modules listed in its <code>_GUI_DISPLAY_MODULES</code>, else in the module
 (<code>pytestmark = pytest.mark.gui</code>, e.g. every module of <code>tests/gui/assistant/</code>).
-They are skipped unless <code>--run-gui</code> is given; <code>--gui-only</code> deselects
-everything else.  Never run them on your own display — they move windows
+A test without the marker that opens a window fails (<code>tests/gui/conftest.py</code>): no
+CI job would run it on a display. They are skipped unless <code>--run-gui</code> is given;
+<code>--gui-only</code> deselects everything else.  Never run them on your own display — they move windows
 and the keyboard focus. Run them under xvfb, with openbox as the window
 manager as the CI job does (mapping, focus, grabs and the work area then
 behave as on a desktop):</p>
 <div class="highlight"><pre><span></span><code>xvfb-run<span class="w"> </span>-a<span class="w"> </span>sh<span class="w"> </span>-c<span class="w"> </span><span class="s1">'openbox &amp; sleep 1; python -m pytest tests/gui --run-gui --gui-only -n 0'</span>
 </code></pre></div>
 <p>The <code>gui-tests</code> job of <code>ci.yml</code> runs exactly this on Linux (Python 3.14,
-<code>--timeout 300</code>). It runs serially: the focus is one per display, so tests
+<code>--timeout 300</code>), with <code>xdotool</code> installed: the tests of popup menus send real clicks
+and keys, and are skipped without it (on CI they fail). It runs serially: the focus is one per display, so tests
 in parallel processes on one display take it from each other. A test that
 checks where the focus went asks the window (<code>focus_lastfor()</code>), not the
 display (<code>focus_get()</code>). A dialog is transient to its parent, and a window
 manager never maps a transient of a withdrawn window: open dialogs over a
 mapped window. The Tk-free modules of <code>tests/gui/</code> run in the sharded
 Tests workflow. Windows and macOS Tk are checked by hand.</p>
+<p>A test of the main window takes it from the fixture <code>open_window</code> (<code>tests/gui/conftest.py</code>): the real window on a
+small project, without its start-up and without any process it would start. <code>tests/gui/window_kit.py</code> makes the
+project and presses the controls as a user does: mouse events on buttons, rows and headings, entries of the menu
+that a right click posted, buttons of the boxes and dialogs that open. Such a test presses the control and reads
+what the window shows. A test that calls the handler passes when nothing is connected to the button. A new control gets its
+press in <code>test_main_window_controls.py</code>, <code>test_main_window_lists.py</code>, <code>test_result_viewer_controls.py</code> or
+<code>test_project_dialog.py</code>.</p>
 <h3 id="test-suite-environment-variables">Test-suite environment variables</h3>
 <p>Opt-in switches read by the test suite only (registered with audience <code>test</code> in <code>ENV_KNOBS</code>,
 <code>flextool/run_options.py</code>). The runtime developer switches the suite also uses, such as
@@ -3503,16 +3704,22 @@ Tests workflow. Windows and macOS Tk are checked by hand.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>FLEXTOOL_NATIVE_PARITY_SWEEP</code></td>
-<td>unset (skipped)</td>
-<td><code>1</code></td>
-<td>Run the slow parity sweep of <code>tests/engine/test_orchestration.py</code> over every fixture (about 5 min per fixture).</td>
-</tr>
-<tr>
 <td><code>FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN</code></td>
 <td>unset</td>
 <td><code>1</code></td>
 <td>Rewrite <code>tests/engine/data/solver_handoff_golden.json</code> from the current code (<code>tests/engine/test_solver_handoff_golden.py</code>; the test then skips). Only when a change to what the solvers are handed is intended.</td>
+</tr>
+<tr>
+<td><code>FLEXTOOL_TEST_RESULT_FILES</code></td>
+<td><code>where_read</code></td>
+<td><code>all</code></td>
+<td>Every run of a model writes its result files, not only those whose test reads them (see "Result files" below). The scheduled CI runs set it.</td>
+</tr>
+<tr>
+<td><code>FLEXTOOL_RESET_SEEDS</code></td>
+<td><code>8</code></td>
+<td>number</td>
+<td>How many random databases <code>tests/update_flextool/test_reset_defaults.py::test_random_databases</code> tries.</td>
 </tr>
 <tr>
 <td><code>FLEXTOOL_TEST_WATCHDOG_DIR</code></td>
@@ -3525,12 +3732,6 @@ Tests workflow. Windows and macOS Tk are checked by hand.</p>
 <td>unset</td>
 <td>folder</td>
 <td>The <code>*.opt</code> files of this folder are copied into the session's solver option folder when the suite starts, so every run of the tests takes them (default: none, FlexTool's packaged files). For a diagnostic run, e.g. a <code>highs.opt</code> that writes the solver's log and model; the CI probe sets it (see "Probing a test on one CI runner" below).</td>
-</tr>
-<tr>
-<td><code>FLEXTOOL_TEST_RSS_BUDGET_MB</code></td>
-<td><code>1500</code></td>
-<td>MB</td>
-<td>RSS budget of the input-derivation memory test <code>tests/spinedb_backend/test_memory_budget.py</code>, for machines with unrelated memory pressure.</td>
 </tr>
 <tr>
 <td><code>FLEXTOOL_TEST_KEYRING_LOG</code></td>
@@ -3565,11 +3766,11 @@ writes the stacks to the worker's terminal and ends the process.  Under xdist th
 forward a worker's output), and the timer cannot run while a test is stuck in C code that holds the GIL (a highspy
 or polars call that never returns).  <code>tests/_support/watchdog.py</code> arms with pytest-timeout, with its timeout <em>T</em>:</p>
 <ul>
-<li>at <code>T - lead</code> (a quarter of <em>T</em>, at most 30 s) a Python timer writes every Python thread's stack to the file;
-  pytest-timeout then ends the test at <em>T</em>;</li>
+<li>at <code>T - lead</code> (a quarter of <em>T</em>, at most 30 s), in an xdist worker, a Python timer writes every Python thread's
+  stack to the file; pytest-timeout then ends the test at <em>T</em>;</li>
 <li>at <code>T + 60 s</code> (ini <code>flextool_watchdog_grace</code>) <code>faulthandler</code>'s watchdog, a C thread, writes every Python thread's
   stack (after <code>Timeout (h:mm:ss)!</code>) and ends the process without the GIL: the case pytest-timeout cannot reach;</li>
-<li>the process that runs the session (the xdist controller, or the only process) watches the files: when a test
+<li>a process that runs no tests (the xdist controller; without xdist a child process) watches the files: when a test
   passes <code>T - lead</code> it writes the native stacks of the stuck process with a memory and process snapshot to
   <code>&lt;worker&gt;-&lt;pid&gt;.native.txt</code> (macOS <code>sample</code> and <code>vm_stat</code> / <code>top</code>; Linux <code>gdb</code>, <code>free</code> and <code>top</code>; Windows the
   process list only).  A worker on Linux allows any process of its user to trace it (Yama).  Where the tool needs
@@ -3577,13 +3778,14 @@ or polars call that never returns).  <code>tests/_support/watchdog.py</code> arm
 </ul>
 <p>Either way xdist replaces a killed worker and reports the test as failed (<code>node down: Not properly terminated</code>).
 No timeout (<code>--timeout=0</code>) arms nothing.</p>
+<p>Without xdist, as the window tests run, the watchdog starts no Python thread beside the tests: the garbage collector
+runs in whichever thread allocates, and Tk aborts the process when its objects are freed outside their thread.</p>
 <p>The files are <code>&lt;worker&gt;-&lt;pid&gt;.log</code> (<code>main-&lt;pid&gt;.log</code> without xdist) in <code>FLEXTOOL_TEST_WATCHDOG_DIR</code>, else
 <code>&lt;temp&gt;/flextool_test_watchdog</code>.  The <code>.log</code> starts with the node id of the test, the armed delay and the deadlines;
 a process that ends cleanly deletes its files, so a file left behind names the test of a killed worker, with the
-stacks.  In CI, the <code>test</code> and <code>nightly-heavy</code> jobs of <code>tests.yml</code>, the jobs of <code>tests-old-python.yml</code> and the
-<code>enum-mode</code> job of <code>ci.yml</code> print these files in a "Watchdog dumps" step and upload them as the artifact
-<code>watchdog-&lt;job&gt;</code> (on the run's summary page), both also when the tests failed or the job was cancelled; a job with
-no killed worker uploads nothing.</p>
+stacks.  In CI, the shards and the <code>enum-mode</code> job of <code>ci.yml</code> print these files in a "Watchdog dumps" step and
+upload them as the artifact <code>watchdog-&lt;system&gt;-&lt;python&gt;-shard&lt;K&gt;</code> or <code>watchdog-enum-mode</code> (on the run's summary page),
+both also when the tests failed or the job was cancelled; a job with no killed worker uploads nothing.</p>
 <h3 id="probing-a-test-on-one-ci-runner">Probing a test on one CI runner</h3>
 <p>A manual run of <code>tests.yml</code> with the <code>only</code> input (space-separated node ids) runs only the <code>probe</code> job, on the
 <code>os</code> (default <code>macos-15</code>) and <code>python</code> (default <code>3.14</code>) inputs: each test <code>repeat</code> times (default 5) alone without
@@ -3613,9 +3815,91 @@ CSVs into <code>tests/expected/coal/</code>, and lets you commit the diff.</p>
 polars sort keys on every set / parameter frame before it enters the
 <code>polar_high.Problem</code>. The downstream LP row / column IDs are then
 assigned in canonical order regardless of Python hash randomisation.</p>
-<p>The autouse fixture <code>_reset_flextool_module_caches</code> in
-<code>tests/conftest.py</code> clears the LP-scaling module cache around every
-test so scenarios that share solve names cannot cross-contaminate.</p>
+<p>The autouse fixture <code>_reset_global_axis_enums</code> in <code>tests/conftest.py</code>
+clears the axis vocabulary that a run leaves behind, around every test.</p>
+<h2 id="small-databases">Small databases</h2>
+<p>A test of a small model builds its own database, solves it and reads it back
+with three shared modules.  The data and the hand values stand in the test.
+<code>tests/test_invariant_guards.py</code> (<code>SHARED_TEST_HELPERS</code>) refuses the copies
+that a text pattern can tell from other code: packing, building, the scenario's
+alternatives, the way through a workbook and the LP matrix in their usual form.
+A copy written in another way passes it.</p>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Function</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A fixture with a few rows on top (one alternative, one scenario)</td>
+<td><code>tests.engine._unit_db.make_db</code></td>
+</tr>
+<tr>
+<td>A database from a fixture, changed fixture data, or rows on the shipped schema</td>
+<td><code>tests.db_utils.new_db</code></td>
+</tr>
+<tr>
+<td>Values as the fixtures pack them</td>
+<td><code>tests.db_utils.b64(value)</code>, <code>b64_map({"p2020": 5.0})</code>, <code>b64_map(steps, "time")</code></td>
+</tr>
+<tr>
+<td>The alternatives of a scenario</td>
+<td><code>tests.db_utils.scenario_chain</code></td>
+</tr>
+<tr>
+<td>Run it; share the run of one model within a module</td>
+<td><code>tests.engine._unit_db.run</code>, <code>RunCache</code></td>
+</tr>
+<tr>
+<td>The written results</td>
+<td><code>tests.engine._unit_db.write_run_outputs</code></td>
+</tr>
+<tr>
+<td>Rows, bounds and costs of the LP by name; two LPs are the same</td>
+<td><code>tests.engine._lp_rows</code>: <code>row_terms</code>, <code>row_bounds</code>, <code>lp_by_name</code>, <code>assert_same_lp</code></td>
+</tr>
+<tr>
+<td>Several cases in one model, their names apart; two entities, or two systems of them, have the same rows and columns</td>
+<td><code>tests.db_utils.named_apart</code>; <code>tests.engine._lp_rows.assert_same_part</code></td>
+</tr>
+<tr>
+<td>The cost of one of several systems in a solved model</td>
+<td><code>tests.engine._lp_rows.cost_of_part</code></td>
+</tr>
+<tr>
+<td>More units like coal_plant in one model; the full-year solves with fewer periods, in rolls of a day</td>
+<td><code>tests.engine._unit_db.beside_coal_plant</code>; <code>fullyear_first_periods</code> and <code>FULLYEAR_DAY_ROLLS</code></td>
+</tr>
+<tr>
+<td>Through a workbook and back; stored values; values to compare</td>
+<td><code>tests.db_utils</code>: <code>round_trip</code>, <code>db_of_workbook</code>, <code>stored_values</code>, <code>plain</code></td>
+</tr>
+<tr>
+<td>An empty database at an old data version</td>
+<td><code>tests.update_flextool._rerun.at_version</code></td>
+</tr>
+</tbody>
+</table>
+<p>The schema and the fixtures are built once per process and copied, which saves
+about 0.4 s per database.  None of the three modules loads the engine when it is
+imported, so tests of workbooks, upgrades and the window can use them.  The strict
+autoscale mode is on for every test (<code>tests/conftest.py</code>); a test never sets it.</p>
+<h2 id="result-files">Result files</h2>
+<p>A run writes about 115 files into <code>output_raw/</code>, up to a fifth of its time, and
+most tests read the solution in memory. So <code>run</code>, <code>RunCache.get</code>,
+<code>scenario_run</code> and <code>scenario_workdir</code> leave them out. A test that reads them
+says so:</p>
+<div class="highlight"><pre><span></span><code><span class="n">steps</span><span class="p">,</span> <span class="n">folder</span><span class="p">,</span> <span class="n">scenario</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">tmp_path_factory</span><span class="p">,</span> <span class="n">alt</span><span class="o">=...</span><span class="p">,</span> <span class="n">values</span><span class="o">=...</span><span class="p">,</span> <span class="n">base_chain</span><span class="o">=...</span><span class="p">,</span> <span class="n">results</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">folder</span> <span class="o">=</span> <span class="n">scenario_workdir</span><span class="p">(</span><span class="s2">"base"</span><span class="p">,</span> <span class="n">results</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<p>Without <code>results=True</code> the run's folder raises when its <code>output_raw</code> is used,
+with the name of the switch, so that no test finds an empty folder and passes.
+A test that calls <code>run_chain_from_db</code> itself, and the goldens, always get their
+files. At night CI writes the files of every run
+(<code>FLEXTOOL_TEST_RESULT_FILES=all</code>), to see that the writers take every model of
+the tests; the folder still raises. <code>tests/_support/result_files.py</code> does it.</p>
 <h2 id="adding-a-new-test">Adding a new test</h2>
 <ul>
 <li><strong>Engine unit test.</strong> Drop a <code>test_*.py</code> file into
@@ -3630,13 +3914,20 @@ test so scenarios that share solve names cannot cross-contaminate.</p>
   rather than editing the JSON by hand.</li>
 <li><strong>Marker discipline.</strong> Mark fast tests with <code>smoke</code> only if they
   belong in the per-commit gate; mark anything that builds and solves
-  an LP with <code>solver</code>; mark anything over ~30 s with <code>slow</code>.</li>
+  an LP with <code>solver</code>.  Which CI run a test is in: see "What CI runs,
+  and when".</li>
+<li><strong>It must be able to fail.</strong> <code>tests/test_invariant_guards.py</code>
+  (<code>_cannot_fail</code>) refuses four forms that never do: an upgrade test that
+  starts at the current data version, a comparison with
+  <code>FLEXTOOL_DB_VERSION</code> by <code>&gt;=</code>, a skip where a file of the repository is
+  missing, and an absent constraint whose name no <code>EQ.</code> header of the model
+  has (a typing error, or an old name).</li>
 </ul>
 <h2 id="recorded-provider-replies">Recorded provider replies</h2>
 <p>The AI assistant's backend tests run on synthetic payloads (<code>tests/assistant/llm/payloads/</code>). The real answers of
 each AI service are kept as recordings under <code>tests/assistant/llm/recorded/&lt;preset&gt;/&lt;case&gt;.json</code>, made by hand with
-<code>tools/record_llm_replies.py</code> and checked in CI by <code>tests/assistant/llm/test_recorded_replies.py</code> (skipped while
-there are none). A recording is made <strong>only</strong> against the synthetic test project that the tool builds itself
+<code>tools/record_llm_replies.py</code> and checked in CI by <code>tests/assistant/llm/test_recorded_replies.py</code>.
+A recording is made <strong>only</strong> against the synthetic test project that the tool builds itself
 (<code>tests/fixtures/tests.json</code> with the runs of the assistant tests), never against a user's project.</p>
 <p>To record one service:</p>
 <ol>
@@ -3652,9 +3943,13 @@ python<span class="w"> </span>tools/record_llm_replies.py<span class="w"> </span
    service is billed for a few requests. It writes the file only when both questions were answered, the model made
    at least two rounds of tool calls, the scrubbed recording passes the scrub check and it replays to the same
    answers; otherwise it says why and writes nothing (exit 1).</li>
-<li>Look through the file before committing it, then run
-   <code>pytest tests/assistant/llm/test_recorded_replies.py</code>.</li>
+<li>Look through the file before committing it. Write the tools that the model called in it, and which calls FlexTool
+   answers, into <code>CALLS</code> of <code>tests/assistant/llm/test_recorded_replies.py</code>, by hand from the arguments and the test
+   project. Then run <code>pytest tests/assistant/llm/test_recorded_replies.py</code>.</li>
 </ol>
+<p>A replay gives the recorded answers whatever FlexTool sends. So the test also checks what FlexTool did: the tools it
+offered in each request, the calls it answered and refused, that a result reaches the next request, and that an
+answered question has text.</p>
 <p>What the scrub does before writing: no request header is recorded; message, call, response and request ids
 (<code>chatcmpl-…</code>, <code>msg_…</code>, <code>toolu_…</code>, <code>gen-…</code>, <code>call_…</code>, <code>req_…</code>) become placeholders of the same format, the same
 everywhere in the file; organisation and project ids, run ids, e-mail addresses and the key are replaced; the

@@ -2751,7 +2751,7 @@
 <h1 id="unit-floors-input-shares-and-reserve-shortfall">Unit floors, input shares and reserve shortfall</h1>
 <p>Engine notes for <code>_unit_floors.py</code>, <code>model/core/_conversion.py::_eq_min_input_share</code> and
 <code>_reserve.reserve_shortfall_scale</code>. User-facing semantics are in
-<code>docs/reference/units.md</code> and <code>docs/reference/reserves.md</code> (<code>min_load</code>, <code>capacity_min_coeff</code>, <code>input_share_min</code>,
+<code>docs/reference/units.md</code> and <code>docs/reference/reserves.md</code> (<code>min_load</code>, <code>min_share_of_min_load</code>, <code>input_share_min</code>,
 Reserves).</p>
 <h2 id="output-measure">Output measure</h2>
 <p><code>unit_measured_arcs(d)</code> — the arcs that define a unit's capacity:
@@ -2776,7 +2776,7 @@ indirect units are never in it.</p>
 </tr>
 <tr>
 <td><code>minFlow_output_floor_&lt;kind&gt;</code></td>
-<td><code>(p,p,k,d,t)</code>, units with ≥ 2 measured outputs, <code>capacity_min_coeff_k &gt; 0</code></td>
+<td><code>(p,p,k,d,t)</code>, units with ≥ 2 measured outputs, <code>min_share_of_min_load_k &gt; 0</code></td>
 <td><code>v_flow ≥ v_online·min_load·cmin_k + Rdn_k</code></td>
 </tr>
 <tr>
@@ -2952,8 +2952,8 @@ sets <code>minFlow_minload</code> / <code>minFlow_output_floor</code> use):</p>
 <td><code>min_load</code></td>
 </tr>
 <tr>
-<td>an output of a multi-output unit with <code>capacity_min_coeff &gt; 0</code></td>
-<td><code>min_load · capacity_min_coeff</code></td>
+<td>an output of a multi-output unit with <code>min_share_of_min_load &gt; 0</code></td>
+<td><code>min_load · min_share_of_min_load</code></td>
 </tr>
 <tr>
 <td>any other (other outputs, input arcs, units without <code>min_load</code>)</td>
@@ -3047,7 +3047,7 @@ its startup term there (a valid, looser bound) and <code>…_shutdown_branch_&lt
 gives the tight bound per branch instead — summing the branches' <code>v_shutdown</code>
 into one row would let several mutually-exclusive branches each buy back a
 whole unit of ramp room from the shared trunk step.  κ =
-<code>capacity_max_coeff</code> on capped arcs, <code>p_indirect_input_cap</code> on input arcs.  <code>ml</code>:
+<code>max_share_of_capacity</code> on capped arcs, <code>p_indirect_input_cap</code> on input arcs.  <code>ml</code>:
 <code>min_load</code> on output-measured arcs (direct arcs: also for an input-side ramp,
 v_flow is the output); on an indirect unit's input arc the input drawn at min
 load per unit of input limit, <code>x / input_share_max</code> with
@@ -3169,9 +3169,64 @@ node and <code>x + R↑ ≤ C</code> (the old maxFlow coupling) at its receiving
 <code>R↑ ≤ C − f</code>, <code>R↓ ≤ C + f</code> for its signed flow f into n; reserve at a node the connection does not link
 is 0.  The same capacity may back upward reserve at one end and downward reserve at the other (one
 action serves both), as for units (separate up / down rows).</p>
-<p>Kept as they were: <code>reserve_process_*</code> (<code>max_share</code> × built capacity, c = 1 for connections) and
-<code>profile_flow_upper_limit</code>, which keeps the upward-reserve term on the in-arc of a connection with a
-<code>connection__profile</code> — conservative: it does not count reserve from stopping the out-flow.</p>
+<p>Kept as it was: <code>reserve_process_*</code> (<code>max_share</code> × built capacity, c = 1 for connections).</p>
+<p>A <code>connection__profile</code> with <em>upper_limit</em> or <em>lower_limit</em> holds after the reserve is used (<code>core/_profiles.py</code>).  With
+x the flow of the profiled arc s → k (the signed flow of a one-variable connection), y the flow of the opposite arc
+where the connection has one, σ the slope and K·P the limit:</p>
+<table>
+<thead>
+<tr>
+<th>reserve</th>
+<th>row</th>
+<th>rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>at k (raises x: up, lowers x: down)</td>
+<td><code>profile_flow_{upper,lower}_limit</code></td>
+<td><code>x + R↑ ≤ K·P</code>, <code>x − R↓ ≥ K·P</code></td>
+</tr>
+<tr>
+<td>at s (raises x: down, lowers x: up)</td>
+<td><code>profile_flow_{upper,lower}_limit_reserve</code></td>
+<td><code>x − y/σ + R↓/σ ≤ K·P</code>, <code>x − y/σ − R↑/σ ≥ K·P − K/σ</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A one-way or one-variable connection has no y and no <code>K/σ</code>: both rows are exact.  A line a → b of 100 MW with
+  <em>upper_limit</em> 0.5 that brings 40 MW from b to a holds 90 MW upward at b and 90 MW downward at a, whichever node it is
+  written from.  A negative <em>upper_limit</em> (a floor on the reverse flow) works the same.</li>
+<li>On a two-way connection the row at s counts the opposite flow that the reserve stops; the row at k does not, so it is
+  conservative: 50 MW upward at b in the same case.</li>
+<li>The two rows are apart because one change of the flow serves the upward reserve at one end and the downward one at
+  the other.</li>
+<li>A built-in storage's connection has the exact rows at both sides of its arcs (its reserve is always at its node); its
+  profile rows carry no reserve.</li>
+<li>What the opposite flow can reach (K in the row of a <em>lower_limit</em>) depends on the storage: with
+  <em>round_trip_exclusive_mip</em> it is <code>Ū·(1 − v_exact_forward)</code> (of the forward arc's row), so a storage that must discharge
+  cannot count on charging; with <em>round_trip_combined_limit</em> K − K·P, as the two flows share the capacity.</li>
+<li>A storage with a limit on both its charge y and its discharge x (<code>storage_profiles_reserve_{up,down}</code>):
+  <code>x − σy + R↑ ≤ K·P_x − σ·K·P_y</code> with an upper limit of x and a lower one of y, <code>x − σy − R↓ ≥ K·P_x − σ·K·P_y</code> the other
+  way round.  With one limit only, the rows above count on all of the other flow.</li>
+<li>An online connection has the lower rows again with <code>K = v_online</code> (<code>profile_flow_lower_limit_reserve_online_*</code>).</li>
+<li>A unit whose input and output are one flow holds the reserve at the output in its profile rows, and the one at the input
+  there too or, when both change the flow the same way, in <code>profile_flow_*_limit_reserve</code>: a row per end, one excess.  (The
+  capacity, floor and ramp rows of such a unit still add the two up.)</li>
+<li>A unit with an arc for each input and output (<code>unit_profiles_reserve_{more,less}</code>, <code>_profiles._unit_reserve_rows</code>): one row
+  per end and direction holds the weighted sum of the flows at the other end, <code>Σ c·x + slope·Σ k·R↑ ≤ Σ c·(K·P + e)</code>.  Upward it
+  exists only when every flow there has an upper limit; downward a flow without a lower limit counts as 0.  The inputs without
+  the reserve can change, the outputs without it cannot.  A lower limit with a fee also gets the rows without it: a fuel with a
+  cheap fee cannot give more than all of it.  Outputs with different coefficients share the capacity: a row for each λ among
+  the coefficients (LP duality, the EQ header).  A <code>piecewise_linear</code> unit has one row per line of its curve for the upward reserve at
+  its outputs, which is exact; the other conditions are not convex, so their rows count the steepest line (downward at the outputs)
+  or the flattest (at the inputs).  Delayed units are left out.  <code>links_without_headroom</code> (W-0113) reads the same flows.</li>
+<li>A <em>fixed</em> profile is both limits at once, for units, connections and storages.  A fixed arc with a reserve
+  in these rows is in the rows of both (<code>_profiles._row_arcs</code>) and in no <code>profile_flow_fixed</code> row; without a fee its
+  reserve is 0.  A fee relaxes the rows by one excess for the flow and its reserve, so that a ladder counts them
+  together; <code>engine/output/_priced_limits_report._with_reserve_part</code> tells them apart afterwards.</li>
+</ul>
 <p>The reverse flow <code>v_flow_back</code> also counts in the dynamic and n-1 requirements, their shortfall scale
 and the storage energy rows (reverse orientation of a one-variable connection to a storage node, slope 1),
 with the orientation of <code>nodeBalance_eq</code> (into the arc's source, out of its sink).</p>

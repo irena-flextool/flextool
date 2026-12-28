@@ -2767,7 +2767,11 @@
 
 <h1 id="how-to-recipes">How-to recipes</h1>
 <p>How-to section contains examples on how to include common energy system components in your model. The examples assume that you have sufficient understanding of FlexTool basics (e.g. by doing the tutorial).
-Each example will either include an example database file that is located in the <code>how to example databases</code> folder (in the FlexTool folder) or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database in Spine Toolbox by selecting the <em>Input data</em> data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the <em>Data Store Properties</em> dock. Navigate to the <code>how to example databases</code> folder and choose the appropriate database.</p>
+Each example will either include an example database file that is located in the <code>how to example databases</code> folder (in the FlexTool folder) or the example is included in the examples.sqlite as a scenario. FlexTool makes both at its first start in a folder.</p>
+<ul>
+<li><strong>In the FlexTool GUI</strong>, add the database to a project with <strong>Add…</strong>: <code>examples.sqlite</code> and <code>time_settings_only.sqlite</code> are under <strong>Copy from FlexTool template</strong>; for a database of <code>how to example databases</code>, use <strong>Copy existing FlexTool input file to the project</strong> and open that folder in the file chooser. Double-click the new input source to open it in the database editor, and run its scenarios from <strong>Available scenarios</strong>. See <a href="../flextool_gui_interface/#copy-an-input-file-into-the-project">FlexTool GUI</a>.</li>
+<li><strong>In Spine Toolbox</strong>, select the <em>Input data</em> data store in the workflow and change the database by clicking the folder icon next to the current database file path in the <em>Data Store Properties</em> dock. Navigate to the <code>how to example databases</code> folder and choose the appropriate database.</li>
+</ul>
 <h2 id="basics-time-vre-network-and-demand"><a href="basics/">Basics: time, VRE, network and demand</a></h2>
 <ul>
 <li><a href="basics/#how-to-create-basic-temporal-structures-for-your-model">How to create basic temporal structures for your model</a></li>

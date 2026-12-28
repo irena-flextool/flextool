@@ -1152,6 +1152,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#total-and-cumulative-limits-what-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Total and cumulative limits: what counts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-to-decide-on-an-aged-plant-retire-extend-or-keep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2816,6 +2827,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#total-and-cumulative-limits-what-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Total and cumulative limits: what counts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-to-decide-on-an-aged-plant-retire-extend-or-keep" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3069,6 +3091,81 @@
 </code></pre></div>
 <p>A built-in storage has further coefficients for its charge and discharge and for its flow, charging and discharging capacities; see <a href="../../reference/user_constraints/#the-coefficient-parameters">User constraints</a>.</p>
 <p><img alt="Add battery investments" src="../../img/concept/battery_invest.png" /></p>
+<h2 id="total-and-cumulative-limits-what-counts">Total and cumulative limits: what counts</h2>
+<p><em>total</em> and <em>cumulative</em> sound alike but limit different things. A <strong>total</strong> limit counts decisions, over all periods and all
+solves. A <strong>cumulative</strong> limit looks at the capacity that is in service in each period.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><code>invest_max_total</code></th>
+<th><code>retire_max_total</code></th>
+<th><code>cumulative_max_capacity</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Limits</td>
+<td>the capacity ever invested in</td>
+<td>the capacity ever retired</td>
+<td>the capacity in service, in each period</td>
+</tr>
+<tr>
+<td>Existing capacity</td>
+<td>does not count</td>
+<td>counts only when the model retires it</td>
+<td>counts</td>
+</tr>
+<tr>
+<td>Investments</td>
+<td>every decision, also one to build again and one whose life has ended</td>
+<td>do not count</td>
+<td>count while in service</td>
+</tr>
+<tr>
+<td>Retirements</td>
+<td>do not give anything back</td>
+<td>every one</td>
+<td>lower it</td>
+</tr>
+<tr>
+<td>End of life</td>
+<td>does not give anything back</td>
+<td>is no retirement</td>
+<td>lowers it</td>
+</tr>
+<tr>
+<td>Life extension</td>
+<td>is no investment</td>
+<td>does not count</td>
+<td>counts as capacity</td>
+</tr>
+<tr>
+<td>Value</td>
+<td>one number</td>
+<td>one number</td>
+<td>a number for every period, or one per period</td>
+</tr>
+<tr>
+<td>Read with <code>invest_method</code></td>
+<td>a <em>…_total</em> or <em>…_period_total</em> option</td>
+<td>the same, with <em>retire</em> in it</td>
+<td><em>cumulative_limits</em></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Example.</strong> 500 MW exist. The model invests 300 MW in p1 and 100 MW in p2, and retires 200 MW in p2.</p>
+<ul>
+<li><code>invest_max_total</code> must be at least 300 + 100 = <strong>400</strong>: the retirement gives nothing back, and the 500 do not count.</li>
+<li><code>retire_max_total</code> must be at least <strong>200</strong>.</li>
+<li><code>cumulative_max_capacity</code> must be at least 500 + 300 = <strong>800</strong> in p1 and 800 + 100 − 200 = <strong>700</strong> in p2.</li>
+</ul>
+<p>Use a total limit for something that is used up, such as the sites for wind power that are left. Use a cumulative limit for
+something that a retired plant makes free again, such as a grid connection or a target for the capacity of a year. The
+minimums (<code>invest_min_total</code>, <code>retire_min_total</code>, <code>cumulative_min_capacity</code>) and the limits of a group count in the same way.</p>
+<p>The limits of <strong>CO2</strong> have nothing to do with capacity. <code>co2_max_annual</code> limits the emissions of a year in each period, and
+<code>co2_max_cumulative</code> the emissions of all periods added up. So there <em>cumulative</em> counts what was emitted, not what is in
+service: nothing leaves it when a plant retires (see <a href="../../reference/groups/#co2-costs-and-limits">CO2 costs and limits</a>).</p>
 <h2 id="how-to-decide-on-an-aged-plant-retire-extend-or-keep">How to decide on an aged plant: retire, extend or keep</h2>
 <p>Retirements, life extension and <code>net_salvage_value</code> need the database extension <em>complex investments and retirements</em> (<code>complex_investments</code>) (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <p>An existing plant that is getting old can be kept to the end of its life, kept longer with a life extension, or

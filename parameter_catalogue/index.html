@@ -3272,11 +3272,11 @@ group labels.</p>
 <tr>
 <td><code>price_ladder_cumulative</code></td>
 <td>CUR/MWh; MWh</td>
-<td>a map over tiers and price / quantity (2 levels)</td>
+<td>a map over tiers and price / quantity (2 levels), or a map over periods, tiers and price / quantity (3 levels)</td>
 <td></td>
 <td></td>
 <td>basics</td>
-<td>Stepped supply curve of the commodity, with a quantity over the whole model for each tier.<br>• <strong>Works only</strong> with <code>price_method</code> <code>price_ladder_cumulative</code>.<br>• Quantity <code>inf</code> marks an <strong>unlimited</strong> last tier.<br>• Rolling solves <strong>carry</strong> the remaining quantities on.<br>• Index: tier, value: price and quantity.</td>
+<td>Stepped supply curve, with one total quantity per tier over all solved periods.<br>• <strong>Works only</strong> with <code>price_method</code> <code>price_ladder_cumulative</code>.<br>• A purchase counts for the <strong>years</strong> it represents.<br>• Solves <strong>share</strong> the quantity by years, and what is unused moves on.<br>• Per period, it is the total <strong>up to its end</strong>.<br>• <code>inf</code> means no limit.<br>• Index: tier, value: price and quantity, optionally under period.</td>
 </tr>
 <tr>
 <td><code>price_method</code></td>
@@ -3419,7 +3419,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>investment</td>
-<td>Largest capacity in service (existing, invested and retired) in each period.<br>• <strong>Works only</strong> with <code>invest_method</code> <code>cumulative_limits</code>.<br>• <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Largest capacity in service (existing, invested and retired) in each period.<br>• <strong>Needed</strong> with <code>invest_method</code> <code>cumulative_limits</code>, and used only with it.<br>• 0 allows <strong>no capacity</strong>, and <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>cumulative_min_capacity</code></td>
@@ -3841,7 +3841,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>flow_limit</td>
-<td>Largest average net flow into the group over a solve or a period.<br>• A <strong>constant</strong> limits each period and the whole model, a <strong>period map</strong> each period.<br>• The energy limit is the average flow times the <strong>weighted hours</strong>.<br>• <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.</td>
+<td>Largest average net flow into the group over a solve or a period.<br>• A <strong>constant</strong> limits each period and the whole model, a <strong>period map</strong> each period.<br>• The energy limit is the average flow times the <strong>weighted hours</strong>.<br>• <strong>0</strong> is a limit of 0 MW.<br>• <code>inf</code> in a period, or no value at all, means <strong>no limit</strong>.<br>• Constant or period.</td>
 </tr>
 <tr>
 <td><code>max_instant_flow</code></td>
@@ -3850,7 +3850,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>flow_limit</td>
-<td>Largest net flow into the group in each time step.<br>• <code>inf</code> means <strong>no limit</strong> in that period or time step.<br>• Constant, period, time or period+time.</td>
+<td>Largest net flow into the group in each time step.<br>• <strong>0</strong> is a limit of 0 MW.<br>• <code>inf</code> in a period or time step, or no value at all, means <strong>no limit</strong>.<br>• Constant, period, time or period+time.</td>
 </tr>
 <tr>
 <td><code>max_window_flow</code></td>
@@ -3859,7 +3859,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>flow_limit</td>
-<td>Largest average net flow into the group over each window of <code>flow_window</code> hours.<br>• <strong>Needs</strong> <code>flow_window</code>.<br>• The value at a window's <strong>first time step</strong> applies to the whole window.<br>• It works <strong>together with</strong> <code>max_cumulative_flow</code> and <code>max_instant_flow</code>.<br>• <code>inf</code> means <strong>no limit</strong> for that window.<br>• Constant, period, time or period+time.</td>
+<td>Largest average net flow into the group over each window of <code>flow_window</code> hours.<br>• <strong>Needs</strong> <code>flow_window</code>.<br>• The value at a window's <strong>first time step</strong> applies to the whole window.<br>• It works <strong>together with</strong> <code>max_cumulative_flow</code> and <code>max_instant_flow</code>.<br>• 0 is a <strong>limit of 0</strong>, and <code>inf</code> for a window, or no value at all, means <strong>no limit</strong>.<br>• Constant, period, time or period+time.</td>
 </tr>
 <tr>
 <td><code>min_cumulative_flow</code></td>
@@ -3868,7 +3868,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>flow_limit</td>
-<td>Smallest average net flow into the group over a solve or a period.<br>• A <strong>constant</strong> limits each period and the whole model, a <strong>period map</strong> each period.<br>• The energy limit is the average flow times the <strong>weighted hours</strong>.<br>• <code>-inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.</td>
+<td>Smallest average net flow into the group over a solve or a period.<br>• A <strong>constant</strong> limits each period and the whole model, a <strong>period map</strong> each period.<br>• The energy limit is the average flow times the <strong>weighted hours</strong>.<br>• <strong>0</strong> is a limit of 0 MW.<br>• <code>-inf</code> in a period, or no value at all, means <strong>no limit</strong>.<br>• Constant or period.</td>
 </tr>
 <tr>
 <td><code>min_instant_flow</code></td>
@@ -3877,7 +3877,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>flow_limit</td>
-<td>Smallest net flow into the group in each time step.<br>• <code>-inf</code> means <strong>no limit</strong> in that period or time step.<br>• Constant, period, time or period+time.</td>
+<td>Smallest net flow into the group in each time step.<br>• <strong>0</strong> is a limit of 0 MW.<br>• <code>-inf</code> in a period or time step, or no value at all, means <strong>no limit</strong>.<br>• Constant, period, time or period+time.</td>
 </tr>
 <tr>
 <td><code>min_window_flow</code></td>
@@ -3886,7 +3886,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>flow_limit</td>
-<td>Smallest average net flow into the group over each window of <code>flow_window</code> hours.<br>• <strong>Needs</strong> <code>flow_window</code>.<br>• The value at a window's <strong>first time step</strong> applies to the whole window.<br>• It works <strong>together with</strong> <code>min_cumulative_flow</code> and <code>min_instant_flow</code>.<br>• <code>-inf</code> means <strong>no limit</strong> for that window.<br>• Constant, period, time or period+time.</td>
+<td>Smallest average net flow into the group over each window of <code>flow_window</code> hours.<br>• <strong>Needs</strong> <code>flow_window</code>.<br>• The value at a window's <strong>first time step</strong> applies to the whole window.<br>• It works <strong>together with</strong> <code>min_cumulative_flow</code> and <code>min_instant_flow</code>.<br>• 0 is a <strong>limit of 0</strong>, and <code>-inf</code> for a window, or no value at all, means <strong>no limit</strong>.<br>• Constant, period, time or period+time.</td>
 </tr>
 </tbody>
 </table>
@@ -3930,7 +3930,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>investment</td>
-<td>Capacity the group needs above its demand in each time step of an investment period.<br>• <strong>Works only</strong> with <code>capacity_margin_method</code> <code>absolute</code>.<br>• <strong>No value</strong> means 0: the demand must still be covered.<br>• <code>-inf</code> means <strong>no requirement</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Capacity the group needs above its demand in each time step of an investment period.<br>• <strong>Needed</strong> with <code>capacity_margin_method</code> <code>absolute</code>, and used only with it.<br>• <strong>0</strong> means that the demand must still be covered.<br>• <code>-inf</code> means <strong>no requirement</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>capacity_margin_method</code></td>
@@ -3948,7 +3948,25 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>investment</td>
-<td>Capacity margin as a share of the group's peak demand, e.g. 0.15 for 15%.<br>• <strong>Works only</strong> with <code>capacity_margin_method</code> <code>relative_of_peak_demand</code>.<br>• The peak comes from the <strong>full time series</strong>, before representative periods.<br>• <strong>No value</strong> means 0, and <code>-inf</code> means no requirement in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Capacity margin as a share of the group's peak demand, e.g. 0.15 for 15%.<br>• <strong>Needed</strong> with <code>capacity_margin_method</code> <code>relative_of_peak_demand</code>, and used only with it.<br>• The peak comes from the <strong>full time series</strong>, before representative periods.<br>• <strong>0</strong> means that the demand must still be covered, and <code>-inf</code> means no requirement in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
+<td><code>co2_max_annual</code></td>
+<td>tCO2/a</td>
+<td>a constant, or a map over periods (1 level)</td>
+<td></td>
+<td></td>
+<td>emission</td>
+<td>Largest annual CO2 emissions of the group in each period.<br>• <strong>Works only</strong> with a <code>co2_method</code> that has <code>annual</code>.<br>• A rolling solve <strong>splits</strong> it over its rolls by <code>co2_max_nested_method</code>.<br>• <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.</td>
+</tr>
+<tr>
+<td><code>co2_max_cumulative</code></td>
+<td>tCO2</td>
+<td>a constant, or a map over periods (1 level)</td>
+<td></td>
+<td></td>
+<td>emission</td>
+<td>Largest CO2 emissions of the group over all the periods that the scenario solves.<br>• <strong>Works only</strong> with a <code>co2_method</code> that has <code>cumulative</code>.<br>• Each period counts its annual emissions times its <strong><code>years_represented</code></strong>.<br>• Solves <strong>share</strong> the limit by years, and what is unused moves on.<br>• Per period, it is the total <strong>up to its end</strong>, and <code>inf</code> means no limit there.<br>• Constant or period.</td>
 </tr>
 <tr>
 <td><code>co2_max_nested_method</code></td>
@@ -3960,31 +3978,13 @@ group labels.</p>
 <td>How a rolling solve splits the group's CO2 limits over its rolls.<br>• <code>evenly_over_time</code> (default): each roll uses the part of the limit its horizon <strong>reaches by hours</strong>.<br>• <code>cap_from_upper_level</code>: each roll uses the CO2 that the <strong>upper solve planned</strong> up to the roll's end.<br>• Each roll <strong>subtracts</strong> what earlier rolls emitted.<br>• A solve with <strong>representative periods</strong> cannot hand such a plan.</td>
 </tr>
 <tr>
-<td><code>co2_max_period</code></td>
-<td>tCO2/a</td>
-<td>a constant, or a map over periods (1 level)</td>
-<td></td>
-<td></td>
-<td>emission</td>
-<td>Largest annual CO2 emissions of the group in each period.<br>• <strong>Works only</strong> with a <code>co2_method</code> that has <code>period</code>.<br>• A rolling solve <strong>splits</strong> it over its rolls by <code>co2_max_nested_method</code>.<br>• <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.</td>
-</tr>
-<tr>
-<td><code>co2_max_total</code></td>
-<td>tCO2</td>
-<td>a constant</td>
-<td></td>
-<td></td>
-<td>emission</td>
-<td>Largest CO2 emissions of the group over the whole model horizon.<br>• <strong>Works only</strong> with a <code>co2_method</code> that has <code>total</code>.<br>• Each period counts its annual emissions times its <strong><code>years_represented</code></strong>.<br>• Rolling solves and chains <strong>pass the remaining budget</strong> on (<code>co2_max_nested_method</code>).<br>• Constant.</td>
-</tr>
-<tr>
 <td><code>co2_method</code></td>
 <td></td>
 <td>a constant</td>
 <td>none</td>
-<td>none, price, period, total, price_period, price_total, period_total, price_period_total</td>
+<td>none, price, annual, cumulative, price_annual, price_cumulative, annual_cumulative, price_annual_cumulative</td>
 <td>emission</td>
-<td>Which CO2 price and limits apply to the group's emissions.<br>• <code>none</code> (default): the group has <strong>no</strong> CO2 price or limit.<br>• <code>price</code>: the emissions pay <strong><code>co2_price</code></strong>.<br>• <code>period</code>: the emissions stay within <strong><code>co2_max_period</code></strong>.<br>• <code>total</code>: the emissions stay within <strong><code>co2_max_total</code></strong>.<br>• <code>price_period</code>, <code>price_total</code>, <code>period_total</code>, <code>price_period_total</code>: the <strong>combinations</strong> of these.</td>
+<td>Which CO2 price and limits apply to the group's emissions.<br>• <code>none</code> (default): the group has <strong>no</strong> CO2 price or limit.<br>• <code>price</code>: the emissions pay <strong><code>co2_price</code></strong>.<br>• <code>annual</code>: the emissions of a year stay within <strong><code>co2_max_annual</code></strong> in each period.<br>• <code>cumulative</code>: the emissions of all solved periods stay within <strong><code>co2_max_cumulative</code></strong>.<br>• <code>price_annual</code>, <code>price_cumulative</code>, <code>annual_cumulative</code>, <code>price_annual_cumulative</code>: the <strong>combinations</strong> of these.</td>
 </tr>
 <tr>
 <td><code>co2_price</code></td>
@@ -4002,7 +4002,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>investment</td>
-<td>Largest capacity in service of the group's members in each period.<br>• <strong>Works only</strong> with <code>invest_method</code> <code>cumulative_limits</code>.<br>• <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Largest capacity in service of the group's members in each period.<br>• <strong>Needed</strong> with <code>invest_method</code> <code>cumulative_limits</code>, and used only with it.<br>• 0 allows <strong>no capacity</strong>, and <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>cumulative_min_capacity</code></td>
@@ -4023,22 +4023,22 @@ group labels.</p>
 <td>Decomposition of the model that this group takes part in.<br>• <code>none</code> (default): the group is <strong>not decomposed</strong>.<br>• <code>benders_regional</code>: the group is solved as an <strong>independent region</strong> of a Benders decomposition.<br>Needs the database extension <em>Complex solves</em> (<code>complex_solves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
-<td><code>fee_above_co2_max_period</code></td>
+<td><code>fee_above_co2_max_annual</code></td>
 <td>CUR/tCO2</td>
 <td>a constant, or a map over periods (1 level), or a map over tiers and price / quantity (2 levels), or a map over periods, tiers and price / quantity (3 levels)</td>
 <td></td>
 <td></td>
 <td>emission</td>
-<td>Fee for each tonne of the group's CO2 above <code>co2_max_period</code>, instead of a hard cap.<br>• <strong>No value</strong> or <code>inf</code> keeps the cap hard, and 0 removes the cap.<br>• The CO2 price of the cap is <strong>at most</strong> the fee.<br>• A <strong>fee ladder</strong> prices each tier, and its prices must not decrease.<br>• Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.</td>
+<td>Fee for each tonne of the group's CO2 above <code>co2_max_annual</code>, instead of a hard cap.<br>• <strong>No value</strong> or <code>inf</code> keeps the cap hard, and 0 removes the cap.<br>• The CO2 price of the cap is <strong>at most</strong> the fee.<br>• A <strong>fee ladder</strong> prices each tier, and its prices must not decrease.<br>• Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.</td>
 </tr>
 <tr>
-<td><code>fee_above_co2_max_total</code></td>
+<td><code>fee_above_co2_max_cumulative</code></td>
 <td>CUR/tCO2</td>
 <td>a constant, or a map over tiers and price / quantity (2 levels)</td>
 <td></td>
 <td></td>
 <td>emission</td>
-<td>Fee for each tonne of the group's CO2 above <code>co2_max_total</code>, instead of a hard cap.<br>• <strong>No value</strong> or <code>inf</code> keeps the cap hard, and 0 removes the cap.<br>• The CO2 price of the cap is <strong>at most</strong> the fee.<br>• A <strong>fee ladder</strong> prices each tier, and its prices must not decrease.<br>• Constant, or a ladder: a map over tier of price and quantity.</td>
+<td>Fee for each tonne of the group's CO2 above <code>co2_max_cumulative</code>, instead of a hard cap.<br>• <strong>No value</strong> or <code>inf</code> keeps the cap hard, and 0 removes the cap.<br>• The CO2 price of the cap is <strong>at most</strong> the fee.<br>• A <strong>fee ladder</strong> prices each tier, and its prices must not decrease.<br>• Constant, or a ladder: a map over tier of price and quantity.</td>
 </tr>
 <tr>
 <td><code>has_inertia</code></td>
@@ -4074,7 +4074,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>network</td>
-<td>Smallest synchronous inertia in the group.<br>• <strong>Works only</strong> with <code>has_inertia</code> <code>yes</code>.<br>• <strong>No value</strong>, 0 or <code>-inf</code> means no requirement.<br>• A time map must give <strong>every time step</strong> of the solve.<br>• Constant, period, time or period+time.</td>
+<td>Smallest synchronous inertia in the group.<br>• <strong>Needed</strong> with <code>has_inertia</code> <code>yes</code>, and used only with it.<br>• <strong>0</strong> or <code>-inf</code> means no requirement.<br>• A time map must give <strong>every time step</strong> of the solve.<br>• Constant, period, time or period+time.</td>
 </tr>
 <tr>
 <td><code>invest_max_period</code></td>
@@ -4137,7 +4137,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>network</td>
-<td>Largest share of non-synchronous supply in the group, e.g. 0.8 for 80%.<br>• <strong>Works only</strong> with <code>has_non_synchronous</code> <code>yes</code>.<br>• It is a share of the <strong>real demand</strong>: flows between the group's nodes do not count.<br>• <strong>No value</strong> means 0, and <code>inf</code> means no limit.<br>• Constant, period, time or period+time.<br>Needs the database extension <em>Reserves</em> (<code>reserves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Largest share of non-synchronous supply in the group, e.g. 0.8 for 80%.<br>• <strong>Needed</strong> with <code>has_non_synchronous</code> <code>yes</code>, and used only with it.<br>• It is a share of the <strong>real demand</strong>: flows between the group's nodes do not count.<br>• <strong>0</strong> allows none without the penalty, and <code>inf</code> means no limit.<br>• Constant, period, time or period+time.<br>Needs the database extension <em>Reserves</em> (<code>reserves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>penalty_capacity_margin</code></td>
@@ -4376,7 +4376,7 @@ group labels.</p>
 <td><code>version</code></td>
 <td></td>
 <td>a constant</td>
-<td>89</td>
+<td>90</td>
 <td></td>
 <td>model</td>
 <td>Data version of the database.<br>• Constant.</td>
@@ -4772,7 +4772,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>solve_advanced</td>
-<td>Length of the rolling solve.<br>• <strong>No value</strong> means the whole timeline of the solve.<br>• Constant.</td>
+<td>Length of the rolling solve.<br>• <strong>No value</strong> means the whole timeline of the solve.<br>• A value must be <strong>above 0</strong>.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>rolling_solve_horizon</code></td>
@@ -5032,7 +5032,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>investment</td>
-<td>Largest energy capacity in service (existing, invested and retired) in each period.<br>• <strong>Works only</strong> with <code>invest_method</code> <code>cumulative_limits</code>.<br>• <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Largest energy capacity in service (existing, invested and retired) in each period.<br>• <strong>Needed</strong> with <code>invest_method</code> <code>cumulative_limits</code>, and used only with it.<br>• 0 allows <strong>no capacity</strong>, and <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>cumulative_min_capacity</code></td>
@@ -5686,7 +5686,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>investment</td>
-<td>Largest capacity in service (existing, invested and retired) in each period.<br>• <strong>Works only</strong> with <code>invest_method</code> <code>cumulative_limits</code>.<br>• <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Largest capacity in service (existing, invested and retired) in each period.<br>• <strong>Needed</strong> with <code>invest_method</code> <code>cumulative_limits</code>, and used only with it.<br>• 0 allows <strong>no capacity</strong>, and <code>inf</code> means <strong>no limit</strong> in that period.<br>• Constant or period.<br>Needs the database extension <em>Complex investments and retirements</em> (<code>complex_investments</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>cumulative_min_capacity</code></td>
@@ -6041,10 +6041,10 @@ group labels.</p>
 <td><code>profile_method</code></td>
 <td></td>
 <td>a constant</td>
-<td>none</td>
+<td>upper_limit</td>
 <td>upper_limit, lower_limit, fixed, none</td>
 <td>basics</td>
-<td>How the profile limits the flow of the connection.<br>• <code>upper_limit</code>: it is <strong>at most</strong> the profile.<br>• <code>lower_limit</code>: it is <strong>at least</strong> the profile.<br>• <code>fixed</code>: it <strong>equals</strong> the profile.<br>• <code>none</code> (default): the profile sets <strong>no limit</strong>, and only its fees apply.<br>• The profile values may be <strong>negative</strong>.</td>
+<td>How the profile limits the flow of the connection.<br>• <code>upper_limit</code> (default): it is <strong>at most</strong> the profile.<br>• <code>lower_limit</code>: it is <strong>at least</strong> the profile.<br>• <code>fixed</code>: it <strong>equals</strong> the profile.<br>• <code>none</code>: the profile sets <strong>no limit</strong>, and only its fees apply.<br>• The profile values may be <strong>negative</strong>.</td>
 </tr>
 </tbody>
 </table>
@@ -6085,10 +6085,10 @@ group labels.</p>
 <td><code>profile_method</code></td>
 <td></td>
 <td>a constant</td>
-<td>none</td>
+<td>upper_limit</td>
 <td>upper_limit, lower_limit, fixed, none</td>
 <td>basics</td>
-<td>How the profile limits the storage.<br>• <code>upper_limit</code>: it is <strong>at most</strong> the profile.<br>• <code>lower_limit</code>: it is <strong>at least</strong> the profile.<br>• <code>fixed</code>: it <strong>equals</strong> the profile.<br>• <code>none</code> (default): the profile sets <strong>no limit</strong>, and only its fees apply.<br>• The profile values may be <strong>negative</strong>.</td>
+<td>How the profile limits the storage.<br>• <code>upper_limit</code> (default): it is <strong>at most</strong> the profile.<br>• <code>lower_limit</code>: it is <strong>at least</strong> the profile.<br>• <code>fixed</code>: it <strong>equals</strong> the profile.<br>• <code>none</code>: the profile sets <strong>no limit</strong>, and only its fees apply.<br>• The profile values may be <strong>negative</strong>.</td>
 </tr>
 <tr>
 <td><code>profile_target</code></td>
@@ -6242,24 +6242,6 @@ group labels.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>capacity_max_coeff</code></td>
-<td>dimensionless</td>
-<td>a constant</td>
-<td>1</td>
-<td></td>
-<td>basics</td>
-<td>Share of the unit's capacity that this output may use, e.g. 0.8.<br>• 0 is a <strong>zero cap</strong>: use <code>conversion_flow_coeff</code> 0 to take the output out of the capacity limits.<br>• For <strong>extraction CHP</strong>, 1 on each output lets each reach full capacity when the other drops.<br>• Constant.</td>
-</tr>
-<tr>
-<td><code>capacity_min_coeff</code></td>
-<td>dimensionless</td>
-<td>a constant</td>
-<td>0</td>
-<td></td>
-<td>basics</td>
-<td>Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.<br>• While the unit is online, the output is at least <strong>this times <code>min_load</code></strong> times the online capacity.<br>• <strong>No effect</strong> on a unit with one output.<br>• Constant.</td>
-</tr>
-<tr>
 <td><code>constraint_flow_coeff</code></td>
 <td>unit of the constraint per MW</td>
 <td>a map: constraint name → coefficient (1 level)</td>
@@ -6294,6 +6276,24 @@ group labels.</p>
 <td>yes, no</td>
 <td>network</td>
 <td>Whether the unit's flow at this node counts as non-synchronous generation.<br>• It counts in the <strong>non-synchronous limit</strong> of the node's groups.<br>Needs the database extension <em>Reserves</em> (<code>reserves</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+</tr>
+<tr>
+<td><code>max_share_of_capacity</code></td>
+<td>dimensionless</td>
+<td>a constant</td>
+<td>1</td>
+<td></td>
+<td>basics</td>
+<td>Share of the unit's capacity that this output may use, e.g. 0.8.<br>• 0 is a <strong>zero cap</strong>: use <code>conversion_flow_coeff</code> 0 to take the output out of the capacity limits.<br>• For <strong>extraction CHP</strong>, 1 on each output lets each reach full capacity when the other drops.<br>• Constant.</td>
+</tr>
+<tr>
+<td><code>min_share_of_min_load</code></td>
+<td>dimensionless</td>
+<td>a constant</td>
+<td>0</td>
+<td></td>
+<td>basics</td>
+<td>Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.<br>• While the unit is online, the output is at least <strong>this times <code>min_load</code></strong> times the online capacity.<br>• <strong>No effect</strong> on a unit with one output.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>other_operational_cost</code></td>
@@ -6443,10 +6443,10 @@ group labels.</p>
 <td><code>max_share</code></td>
 <td>dimensionless</td>
 <td>a constant</td>
-<td></td>
+<td>1</td>
 <td></td>
 <td>reserve</td>
-<td>Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.<br>• <strong>No value</strong> means the storage offers no reserve.<br>• Constant.</td>
+<td>Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.<br>• 1 (default) is the <strong>whole capacity</strong>, and 0 means <strong>no reserve</strong>.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>reliability</code></td>
@@ -6541,10 +6541,10 @@ group labels.</p>
 <td><code>max_share</code></td>
 <td>dimensionless</td>
 <td>a constant</td>
-<td></td>
+<td>1</td>
 <td></td>
 <td>reserve</td>
-<td>Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.<br>• Constant.</td>
+<td>Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.<br>• 1 (default) is the <strong>whole capacity</strong>, and 0 means <strong>no reserve</strong>.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>reliability</code></td>
@@ -6595,10 +6595,10 @@ group labels.</p>
 <td><code>max_share</code></td>
 <td>dimensionless</td>
 <td>a constant</td>
-<td></td>
+<td>1</td>
 <td></td>
 <td>reserve</td>
-<td>Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.<br>• At an input node, the capacity is the unit's <strong>full-load input</strong> there.<br>• <strong>No value</strong> means the unit offers no reserve.<br>• Constant.</td>
+<td>Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.<br>• At an input node, the capacity is the unit's <strong>full-load input</strong> there.<br>• 1 (default) is the <strong>whole capacity</strong>, and 0 means <strong>no reserve</strong>.<br>• Constant.</td>
 </tr>
 <tr>
 <td><code>reliability</code></td>

@@ -2644,9 +2644,16 @@
   folder of an imported project to <code>solver_config/</code> — compatibility for a development build only — <code>f97887955^</code>.</li>
 <li><code>execution_limits</code> / <code>max_workers</code> in <code>projects.yaml</code> — global execution limits — loaded and saved but never
   read (the project's own limits apply); an existing key is ignored and dropped on the next save — <code>23488fbab^</code>.</li>
-<li>CSV reload (<code>flextool/engine/_csv_reload/</code>) — rebuilds a model from a CSV dump without the database — shelved,
-  not removed: the code and its opt-in tests (<code>tests/csv_reload/</code>, <code>-m csv_reload</code>) stay in the tree unmaintained;
-  the CSV dump itself is maintained — see <code>flextool/engine/_csv_reload/CLAUDE.md</code>.</li>
+<li>CSV reload (<code>flextool/engine/_csv_reload/</code>, tests in <code>tests/csv_reload/</code>) — rebuilt a model from a CSV dump without
+  the database, and wrote a solve's outputs from an MPS file and a solution file — nothing used it and it had fallen
+  behind the engine; the CSV dump stays — <code>9fecdadcb</code>.</li>
+<li>Files of <code>--csv-dump</code> that nothing read: the entity lists <code>entity</code>, <code>node</code>, <code>process_unit</code> and <code>process_connection</code> of
+  <code>FlexData.dump_csvs</code> (a run's dump has the run's own tables of the same names), the wide unit sizes
+  <code>input/p_entity_unitsize.csv</code> (<code>solve_data/p_entity_unitsize.csv</code> has them, one row each) and the
+  always empty <code>solve_data/solve__p_entity_pre_existing.csv</code> — duplicates — <code>9fecdadcb</code>.</li>
+<li><code>include_existing_fixed_cost</code> (<code>build_flextool</code>, with the FlexData fields <code>ed_existing_salvage_credit</code> and
+  <code>ed_existing_replacement</code>) — added the fixed cost, the replacements and the salvage credits of existing capacity to
+  the objective, a constant — no run set it, only tests did; the cost tables report the same amounts — <code>8f343bd61</code>.</li>
 </ul>
 
 
