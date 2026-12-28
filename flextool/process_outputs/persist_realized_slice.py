@@ -4,23 +4,21 @@ A run of several solves (rolling, nested, multi-period) keeps the FlexData and t
 every solve writes, while its data are live, the realized slice of every parameter
 (:func:`write_all_params_realized_slice`) and set (:func:`write_all_sets_realized_slice`) that varies by solve to its
 :class:`~flextool.process_outputs.roll_store.RollBlock`, beside its variables.  At the end :func:`over_all_solves` puts
-the slices of all solves in the place of the last solve's.  :func:`read_parameters` and :func:`read_sets` run once per
-solve for this; an attribute without a ``solve`` index level is the same in every solve and is not written.
+the slices of all solves in the place of the last solve's.  A parameter or set without a ``solve`` index level is the
+same in every solve and is not written.
 
 Realized filter (applied here, so that the slices of the solves are disjoint):
 
 * ``(period, time)``-keyed attrs → keep rows whose ``(period, time)`` is
   in the roll's realized dispatch set (``flex_data.realized_dispatch``).
-* ``(period)``-keyed attrs → keep rows whose ``period`` is in the roll's
-  realized-invest set.
-* Attr-specific rules (see :func:`_apply_realized_filter`): the invest
-  lump (``entity_annual_discounted``) and the cost lines of the decisions
-  (``entity_invest_lines`` / ``entity_divest_lines``) come from the solve
-  that realizes the decision period; ``entity_all_existing`` keeps its
-  realized ∪ invest-period filter; the run-level attrs of the reported
-  costs (discount factors, user existing capacity, fixed cost) are kept
-  over the solve's own periods; the solve's own operations factor over
-  its realized dispatch periods.
+* ``(period)``-keyed attrs → keep rows whose ``period``'s dispatch or
+  investment the roll realizes.
+* Rules for single parameters (:func:`_kept_rows`): the annuity and the cost
+  lines of the decisions (``entity_invest_lines`` / ``entity_divest_lines``)
+  come from the solve that realizes the decision period; the run-level attrs
+  of the reported costs (discount factors, user existing capacity, fixed
+  cost) are kept over the solve's own periods; the solve's own operations
+  factor over its realized dispatch periods.
 """
 from __future__ import annotations
 
@@ -31,14 +29,15 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
+from flextool.process_outputs._solve_tables import STEP, cells_of
+
 if TYPE_CHECKING:
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
+    from flextool.process_outputs._solve_tables import SolveTable
     from flextool.process_outputs.roll_store import RollBlock, StoredRolls
 
-# Attr-specific realized-filter hack families.
-_EXISTING_ATTRS: frozenset[str] = frozenset({"entity_all_existing"})
 # Run-level attrs of the reported costs: equal in every solve that holds the period (the run-level discount
 # factors, the user's existing capacity and the fixed cost), kept over the solve's own periods, so that the union
 # covers every period of the run, also one no solve realizes (the last solve's look-ahead, which the lumps of
@@ -50,15 +49,10 @@ _RUN_PERIOD_ATTRS: frozenset[str] = frozenset(
 # The solve's own operations factor: kept over its realized dispatch periods (the CO2 price of a period is its
 # dual ÷ the factor of the solve that realizes it).
 _SOLVE_FACTOR_ATTRS: frozenset[str] = frozenset({"inflation_factor_operations_solve"})
-# Emptiness-gate attrs and the FlexData carrier that decides each.
-_ANNUAL_SRC_FIELD: dict[str, str] = {
-    "entity_annual_discounted": "ed_entity_annual_discounted",
-    "entity_annuity": "ed_entity_annual_discounted",
-}
-# The cost lines of a MW of an investment / a retirement of existing capacity (rows (period_decision, line,
-# period_report)) and their FlexData carriers.  Like the lumps, they come from the solve that realizes the decision
-# period.
+# The annuity and the cost lines of a MW of an investment / a retirement of existing capacity (rows (period_decision, line,
+# period_report)) and their FlexData carriers.  They come from the solve that realizes the decision period.
 _DECISION_PARAMS: dict[str, str] = {
+    "entity_annuity": "ed_entity_annual_discounted",
     "entity_invest_lines": "edl_invest_lines_run",
     "entity_divest_lines": "edl_divest_lines",
 }
@@ -107,20 +101,6 @@ def _solve_periods(flex_data: "FlexData") -> set[str]:
     return set(dt.select(pl.col("d").cast(pl.Utf8)).unique().to_series().to_list())
 
 
-def _existing_filter_periods(flex_data: "FlexData") -> set[str]:
-    """``entity_all_existing`` hack periods: realized-dispatch periods ∪
-    the ``"d"`` values of ``ed_invest_set`` / ``ed_divest_set``.
-    """
-    periods = _realized_dispatch_periods(flex_data)
-    for src_attr in ("ed_invest_set", "ed_divest_set"):
-        src = getattr(flex_data, src_attr, None)
-        if src is not None and getattr(src, "height", 0) > 0 and "d" in src.columns:
-            periods.update(
-                src.select("d").unique().to_pandas()["d"].astype(str).tolist()
-            )
-    return periods
-
-
 def _annual_carrier_empty(flex_data: "FlexData", src_attr: str) -> bool:
     """True iff the annual-NPV carrier ``src_attr`` is empty/None — i.e.
     this is a dispatch-only step."""
@@ -134,105 +114,29 @@ def _annual_carrier_empty(flex_data: "FlexData", src_attr: str) -> bool:
     )
 
 
-# ---------------------------------------------------------------------------
-# Per-attribute realized filter
-# ---------------------------------------------------------------------------
-
-
-def _index_has_time(obj: "pd.DataFrame | pd.Series") -> bool:
-    idx = obj.index
-    return isinstance(idx, pd.MultiIndex) and "time" in (idx.names or ())
-
-
-def _filter_by_dt(
-    obj: "pd.DataFrame | pd.Series",
-    realized_dt: set[tuple[str, str]],
-) -> "pd.DataFrame | pd.Series":
-    """Keep rows whose ``(period, time)`` is realized."""
-    periods = obj.index.get_level_values("period").astype(str)
-    times = obj.index.get_level_values("time").astype(str)
-    mask = pd.Series(
-        [pt in realized_dt for pt in zip(periods, times)],
-        index=obj.index,
-    )
-    return obj[mask.to_numpy()]
-
-
-def _filter_by_period(
-    obj: "pd.DataFrame | pd.Series",
-    realized_periods: set[str],
-) -> "pd.DataFrame | pd.Series":
-    """Keep rows whose ``period`` is realized."""
-    periods = obj.index.get_level_values("period").astype(str)
-    mask = periods.isin(realized_periods)
-    return obj[mask]
-
-
-def _apply_realized_filter(
-    attr: str,
-    obj: "pd.DataFrame | pd.Series",
-    flex_data: "FlexData",
-    *,
-    realized_dt: set[tuple[str, str]],
-    realized_invest_periods: set[str],
-    realized_dispatch_periods: "set[str] | None" = None,
-) -> "pd.DataFrame | pd.Series":
-    """Return the roll's realized slice of ``obj`` for attribute ``attr``.
-
-    Dispatches the three preserved attr-specific hacks first, then the
-    general realized intersection for every other solve-keyed attr.
-    The frame's ``solve`` index level is left intact (``drop_levels`` drops it).
-    """
-    # Hack 3 — emptiness gate: a dispatch-only step's densified-zero
-    # annual frame is cleared so it can't compete with the parent invest
-    # step's real values at union time.  The lumps of the invest / divest
-    # decisions come from the solve that realizes the decision period.
-    if attr in _ANNUAL_SRC_FIELD:
-        if _annual_carrier_empty(flex_data, _ANNUAL_SRC_FIELD[attr]):
-            return obj.iloc[0:0]
-        return _filter_by_period(obj, realized_invest_periods)
-    if attr in _DECISION_PARAMS:
-        if _annual_carrier_empty(flex_data, _DECISION_PARAMS[attr]):
-            return obj.iloc[0:0]
-        decided = obj.index.get_level_values("period_decision").astype(str)
-        return obj[decided.isin(realized_invest_periods)]
-
-    if attr in _RUN_PERIOD_ATTRS:
-        return _filter_by_period(obj, _solve_periods(flex_data))
-
-    if attr in _SOLVE_FACTOR_ATTRS:
-        if realized_dispatch_periods is None:
-            realized_dispatch_periods = _realized_dispatch_periods(flex_data)
-        return _filter_by_period(obj, realized_dispatch_periods)
-
-    # Hack 2 — entity_all_existing: realized-dispatch periods ∪ the "d"s
-    # of ed_invest_set / ed_divest_set.
-    if attr in _EXISTING_ATTRS:
-        step_periods = _existing_filter_periods(flex_data)
-        if not step_periods:
-            # Step realizes nothing — legacy behaviour: leave as-is.
-            return obj
-        return _filter_by_period(obj, step_periods)
-
-    # General realized intersection for every other solve-keyed attr.
-    if _index_has_time(obj):
-        return _filter_by_dt(obj, realized_dt)
-    # (period)-keyed general params (entity_fixed_cost, entity_pre_existing,
-    # process_startup_cost, …): keep rows whose ``period`` is in the roll's
-    # realized DISPATCH ∪ INVEST set.  A dispatch-only roll has NO
-    # realized-invest period, so filtering on invest-only would drop its
-    # single realized-dispatch row and the whole would then have no
-    # row for that (solve, period).  ``drop_levels`` dedups by period (no
-    # realized intersect), so every realized-dispatch period is kept here.
-    if realized_dispatch_periods is None:
-        realized_dispatch_periods = _realized_dispatch_periods(flex_data)
-    return _filter_by_period(
-        obj, realized_dispatch_periods | realized_invest_periods
-    )
+def _kept_rows(table: "SolveTable", flex_data: "FlexData", *, steps: pl.DataFrame, dispatch: set[str],
+               invest: set[str]) -> pl.DataFrame:
+    """The rows of *table* that the solve realizes (:func:`~._solve_tables.cells_of`): its realized *steps* ``(d, t)``, or
+    the periods (of the decision) ``d`` by the rules of the module docstring; *dispatch* / *invest* are the periods whose
+    dispatch / investment it realizes."""
+    if table.rows == STEP:
+        return steps
+    carrier = _DECISION_PARAMS.get(table.name)
+    if carrier is not None:
+        # A solve without a decision has nothing here that could take the place of the deciding solve's values.
+        periods = set() if _annual_carrier_empty(flex_data, carrier) else invest
+    elif table.name in _RUN_PERIOD_ATTRS:
+        periods = _solve_periods(flex_data)
+    elif table.name in _SOLVE_FACTOR_ATTRS:
+        periods = dispatch
+    else:
+        # Both: a dispatch-only roll realizes no investment period, and its period needs its row.
+        periods = dispatch | invest
+    return pl.DataFrame({"d": sorted(periods)}, schema={"d": pl.String})
 
 
 # ---------------------------------------------------------------------------
-# Top-level per-roll param persistence
+# Per-roll params
 # ---------------------------------------------------------------------------
 
 
@@ -244,17 +148,8 @@ def write_all_params_realized_slice(
     block: "RollBlock",
     realized_invest_periods: "set[str] | None" = None,
 ) -> None:
-    """Persist this roll's realized slice of every per-roll-VARYING param.
-
-    Calls :func:`...read_parameters.read_parameters` once, selects
-    the solve-keyed (varying) attributes via the structural
-    ``_has_solve_level`` test — minus the 6 output-dead params — applies
-    the realized filter + the three preserved hacks (incl. the
-    live-solution ``entity_all_capacity``, already built inside
-    ``read_parameters``), and adds each realized slice to *block*.
-
-    Static (solve-invariant) attrs carry no ``solve`` index level and
-    are skipped here.
+    """Add the realized slice of every parameter that varies by solve (:func:`._solve_parameters.solve_parameters`) to
+    *block*, the block of *solve_name*.
 
     Parameters
     ----------
@@ -264,29 +159,18 @@ def write_all_params_realized_slice(
         the same fallback the per-solve realized-invest writer uses
         when no explicit invest set exists.
     """
-    from flextool.process_outputs.read_parameters import (
-        _has_solve_level,
-        read_parameters,
-    )
+    from flextool.process_outputs._solve_parameters import solve_parameters
 
-    par = read_parameters(flex_data, solution, solve_name=solve_name)
-
-    realized_dt = _realized_dt_set(flex_data)
-    realized_dispatch_periods = _realized_dispatch_periods(flex_data)
-    if realized_invest_periods is None:
-        realized_invest_periods = set(realized_dispatch_periods)
-
-    for attr, obj in vars(par).items():
-        if not _has_solve_level(obj):
-            # Static / invariant — the last solve's is used.
-            continue
-        sliced = _apply_realized_filter(
-            attr, obj, flex_data,
-            realized_dt=realized_dt,
-            realized_invest_periods=set(realized_invest_periods),
-            realized_dispatch_periods=realized_dispatch_periods,
-        )
-        block.slice(attr, sliced)
+    dispatch = _realized_dispatch_periods(flex_data)
+    invest = dispatch if realized_invest_periods is None else set(realized_invest_periods)
+    realized = getattr(flex_data, "realized_dispatch", None)
+    steps = (pl.DataFrame(schema={"d": pl.String, "t": pl.String}) if realized is None else
+             realized.select(pl.col("period").cast(pl.String).alias("d"), pl.col("step").cast(pl.String).alias("t")))
+    tables = solve_parameters(flex_data, solution)
+    cells = cells_of(tables, flex_data.dt, {
+        t.name: _kept_rows(t, flex_data, steps=steps, dispatch=dispatch, invest=invest) for t in tables})
+    for table in tables:
+        block.parameter(table, cells[table.name])
 
 
 # ---------------------------------------------------------------------------
@@ -460,7 +344,6 @@ def write_all_sets_realized_slice(
     """
     from flextool.process_outputs.read_sets import (
         _multi_index_has_solve,
-        _series_or_df_has_solve,
         read_sets,
     )
 
@@ -483,19 +366,6 @@ def write_all_sets_realized_slice(
                 realized_dt=realized_dt,
                 realized_invest_periods=set(realized_invest_periods),
                 realized_dispatch_periods=realized_dispatch_periods,
-            )
-        elif _series_or_df_has_solve(obj):
-            # Defensive: no varying set is a DataFrame/Series with a
-            # ``solve`` MultiIndex level today, but the structural test
-            # admits one (schema drift).  Reuse the param-side
-            # (period, time)/(period) filter so such a set is realized-
-            # sliced rather than persisted whole.  ``dtt`` / ``dtttdt``
-            # are MultiIndex (handled above), so this branch never
-            # touches the adjacency-column verbatim contract.
-            sliced = _apply_realized_filter(
-                attr, obj, flex_data,
-                realized_dt=realized_dt,
-                realized_invest_periods=set(realized_invest_periods),
             )
         else:
             # No ``solve`` level — invariant; the last solve's is used.

@@ -571,6 +571,8 @@ Post-processing (parquet-backed calculations):
   process_results.py             Coordinator: calls calc_* in order.
   handoff_writers.py             SolveHandoff CSV mirrors (csv_dump only).
   roll_store.py                  The results of all solves in one file (rolls.arrows): writer, reader.
+  _solve_parameters.py           The parameters that vary by solve, one list for the whole solve and its realized part.
+  _solve_tables.py               Places the cells of those parameters (polars frames -> matrices).
   persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
   solve_order.py                 Solve labels of the per-period tables.
 

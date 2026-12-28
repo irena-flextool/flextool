@@ -44,6 +44,7 @@ import pyarrow as pa
 
 from flextool._atomic_write import retry_sharing
 from flextool.lean_parquet import write_lean_parquet
+from flextool.process_outputs._solve_tables import Cells, SolveTable
 
 STORE_FILE = "rolls.arrows"
 ORDER_FILE = "_solve_order.txt"
@@ -147,6 +148,10 @@ class RollBlock:
         for i, name in enumerate(index.names):
             texts, kind = _as_text(index.get_level_values(i).tolist(), f"{table}, rows")
             levels.append((name, kind, tuple(texts)))
+        return self._add_axis(levels)
+
+    def _add_axis(self, levels: list[tuple]) -> int:
+        """The number of the row axis with *levels* ``(name, type, texts)``, new or known."""
         known = self._axes.get(tuple(levels))
         if known is not None:
             return known
@@ -175,21 +180,35 @@ class RollBlock:
         if not columns.is_unique:
             twice = list(columns[columns.duplicated()].unique()[:3])
             raise ValueError(f"solve {self.solve}: the table {name!r} has the columns {twice} more than once")
-        axis = self._axis(frame.index, name)
         by_level = [_as_text(columns.get_level_values(i).tolist(), f"{name}, columns") for i in range(columns.nlevels)]
-        keys = list(zip(*(texts for texts, _ in by_level)))
-        labels = [form + (_MULTI if isinstance(columns, pd.MultiIndex) else ""), *(kind for _, kind in by_level)]
-        cells = frame.to_numpy(dtype=float)
-        height, first = len(frame), 0
+        self._cells(name, form + (_MULTI if isinstance(columns, pd.MultiIndex) else ""), self._axis(frame.index, name),
+                    list(columns.names), [kind for _, kind in by_level], list(zip(*(texts for texts, _ in by_level))),
+                    frame.to_numpy(dtype=float).T)
+
+    def parameter(self, table: SolveTable, cells: Cells) -> None:
+        """The realized part *cells* of the parameter *table*, as :meth:`slice` without a pandas frame."""
+        self._new(table.name)
+        height = cells.values.shape[1]
+        axis = self._add_axis([("solve", "str" if height else _NO_TYPE, (self.solve,) * height),
+                               *((name, "str" if height else _NO_TYPE, tuple(texts))
+                                 for (_, name), texts in zip(table.rows, cells.rows))])
+        names = [name for _, name in table.columns] or [None]
+        form = FRAME if table.columns else SERIES
+        self._cells(table.name, form + (_MULTI if len(names) > 1 else ""), axis, names,
+                    cells.kinds if cells.keys else [_NO_TYPE] * len(names), cells.keys, cells.values)
+
+    def _cells(self, name: str, form: str, axis: int, levels: list, kinds: list[str], keys: list, cells: np.ndarray) -> None:
+        """The table *name* with the columns *keys* and their *cells* ``[column, row]``."""
+        labels, height, first = [form, *kinds], cells.shape[1], 0
         while True:
             # As many columns as the part has room for, at least one.
             last = min(len(keys), first + max(1, (BATCH_VALUES - self._held) // max(1, height)))
-            self._row(TABLE, name, axis, list(columns.names), labels)
+            self._row(TABLE, name, axis, levels, labels)
             for key in keys[first:last]:
                 self._row(COLUMN, None, axis, list(key), None, height)
             if height and last > first:
                 # A copy of the cells, unless they are next to each other in the frame.
-                self._values.append(cells[:, first:last].T.ravel())
+                self._values.append(cells[first:last].ravel())
                 self._held += height * (last - first)
             if self._held >= BATCH_VALUES:
                 self._flush()

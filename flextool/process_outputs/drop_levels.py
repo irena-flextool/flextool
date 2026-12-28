@@ -72,7 +72,6 @@ _PAR_DROP = [
     # ladder_price (commodity price ladders, #57): per period, invariant across rolls that
     # touch the same period — same keep='last' bucket as commodity_price for symmetry.
     'ladder_price',
-    'reserve_upDown_group_reservation',
     'reserve_upDown_group_shortfall_scale', 'profile',
     # The per-solve inputs of the ramp envelope (calc_ramp_envelope): the realizing solve's values per step.
     'process_arc_cap_coef_dt', 'process_arc_online_cap_coef_dt', 'process_arc_floor_share_dt',
@@ -82,7 +81,7 @@ _PAR_DROP = [
     # decision period only (persist_realized_slice); keep='last' ties the
     # rolls of one solve.
     # The cost lines of the investment and retirement decisions (rows (period_decision, line, period_report)) too.
-    'entity_annual_discounted', 'entity_invest_lines', 'entity_divest_lines',
+    'entity_invest_lines', 'entity_divest_lines',
     # The cost lines of a MW of existing capacity: every solve computes them for its periods.
     'entity_existing_lines',
     # The reported costs' discount factors count from the start of the run,
@@ -94,12 +93,6 @@ _PAR_DROP = [
     # value is the one kept (its rolls carry the same factor).
     'inflation_factor_operations_solve',
     'group_penalty_capacity_margin',
-    # entity_all_existing carries the cumulative existing-capacity
-    # chain (existing + Σ prior invest − Σ prior divest).  The last roll
-    # covering a given period writes the post-decision value; the
-    # earlier rolls' rows for the same period carry the pre-decision
-    # value.  keep='last' picks the post-decision row to match v3.32.0.
-    'entity_all_existing',
     # entity_pre_existing is the static baseline before any investment
     # or retirement decision (read_parameters), the same in every roll
     # and solve holding the (entity, period), so either keep choice
