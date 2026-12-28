@@ -62,13 +62,16 @@ TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
 ACTIVE_SOLVE = "y2020_2day_dispatch"
 _RTOL_LP = 1e-12
 
-# The 9 FlexData fields ``apply_derived_a`` writes from the DB-side timeline readers: ``dt`` /
-# ``p_step_duration`` (from ``dt_and_step_duration_from_source``) plus the 7 fields that depend on
-# them and are only reached once that call succeeds (design.md S3.1).
+# The FlexData fields ``apply_derived_a`` writes from the DB-side timeline readers: ``dt`` /
+# ``p_step_duration`` (from ``dt_and_step_duration_from_source``) plus the fields that depend on
+# them and are only reached once that call succeeds.
 _ABLATED_FIELDS = (
-    "dt", "p_step_duration", "p_period_share", "p_inflation_op", "p_timestep_weight",
+    "dt", "p_step_duration", "p_period_share", "p_inflation_op",
     "pd_branch_weight", "pdt_branch_weight", "p_process_existing_count", "p_profile_value",
 )
+# Compared with the twin too, but not ablated: the run emits the step weights (``solve_data/timestep_weight``) and no
+# database reader writes them.
+_COMPARED_FIELDS = (*_ABLATED_FIELDS, "p_timestep_weight")
 
 
 def _timeline_default_data() -> dict:
@@ -92,7 +95,7 @@ def _reader(url: str, scenario: str):
 
 
 def _run_ablated(url: str, scenario: str, work_folder: Path):
-    """Run ``scenario`` to completion with the 9 fields nulled right before every
+    """Run ``scenario`` to completion with ``_ABLATED_FIELDS`` nulled right before every
     ``_apply_db_overrides`` call, so the only way they end up populated is through the DB-side
     timeline readers this commit fixes -- no leftover CSV seed can paper over a gap.  Returns the
     last sub-solve's ``FlexData``."""
@@ -236,7 +239,7 @@ def test_rule2_default_builds_the_same_lp_as_the_explicit_twin(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# (c) FlexData level, fail-before: the 9 fields with no CSV seed to fall back on, on the exact 3c7726a9 trigger shape.
+# (c) FlexData level, fail-before: the ablated fields with no CSV seed to fall back on, on the exact 3c7726a9 trigger shape.
 # ---------------------------------------------------------------------------
 
 _GENERATED_YAML = """\
@@ -349,7 +352,7 @@ def test_flexdata_fields_match_without_any_seed_on_the_generated_timeset_shape(t
     case_fd = _run_ablated(case_url, "generated_scenario", tmp_path / "w_case")
     twin_fd = _run_ablated(twin_url, "generated_scenario", tmp_path / "w_twin")
 
-    for field in _ABLATED_FIELDS:
+    for field in _COMPARED_FIELDS:
         diff = field_diff(getattr(case_fd, field), getattr(twin_fd, field))
         assert diff is None, f"{field}: {diff}"
     # The profile field must be genuinely populated on both sides -- otherwise this would only

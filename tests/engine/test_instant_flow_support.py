@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from flextool.engine.input._inmemory_reader import InMemoryReader
 from flextool.engine.model._cumulative_invest import _instant_flow_support
 
 
@@ -109,43 +110,14 @@ def test_support_multiple_groups() -> None:
 # zero later period (the field-report shape).
 # ---------------------------------------------------------------------------
 
-class _PeriodMapStub:
-    """Surfaces ``flowGroup.<param>`` as a 1d Map(period→value) authored
-    with a chosen ``index_name`` (``"x"`` = spinedb_api silent default,
-    or the canonical ``"period"``).  Mirrors the SpineDbReader's flat
-    frame: one entity column ``name`` plus the index column named by
-    ``index_name``.
-    """
-
-    def __init__(self, parameter_name: str, group: str,
-                 period_values: dict[str, float],
-                 index_name: str = "x") -> None:
-        self._pn = parameter_name
-        self._group = group
-        self._pv = period_values
-        self._index_name = index_name
-
-    def parameter_explicit(self, entity_class: str, parameter_name: str):
-        if entity_class != "flowGroup" or parameter_name != self._pn:
-            raise KeyError((entity_class, parameter_name))
-        keys = list(self._pv.keys())
-        n = len(keys)
-        return pl.DataFrame({
-            "name": [self._group] * n,
-            self._index_name: keys,
-            "value": [self._pv[k] for k in keys],
-        })
-
-    def parameter(self, entity_class: str, parameter_name: str):
-        return self.parameter_explicit(entity_class, parameter_name)
-
-    def parameter_shape_info(self, entity_class: str, parameter_name: str):
-        return [self._index_name]
-
-    def entities(self, entity_class: str):
-        if entity_class == "flowGroup":
-            return pl.DataFrame({"name": [self._group]})
-        return pl.DataFrame({"name": []}, schema={"name": pl.Utf8})
+def _period_map_source(group: str, period_values: dict[str, float], index_name: str) -> InMemoryReader:
+    """A reader with ``flowGroup.min_instant_flow`` of *group* as a 1d Map(period -> value) whose index is named
+    *index_name* (``"x"`` = spinedb_api silent default, or the canonical ``"period"``)."""
+    return InMemoryReader(
+        {"flowGroup": pl.DataFrame({"name": [group]})},
+        {("flowGroup", "min_instant_flow"): pl.DataFrame({
+            "name": [group] * len(period_values), index_name: list(period_values),
+            "value": list(period_values.values())})})
 
 
 def _collect(param) -> pl.DataFrame:
@@ -182,10 +154,7 @@ def test_x_indexed_period_map_resolves_and_emits_support() -> None:
     later one.  Both periods must yield support over their timesteps: an
     explicit 0 is a floor of 0 (the net flow into a flowGroup is signed,
     so it binds), not "no obligation"."""
-    stub = _PeriodMapStub(
-        "min_instant_flow", "fg1",
-        {"p2025": 500.0, "p2030": 0.0}, index_name="x",
-    )
+    stub = _period_map_source("fg1", {"p2025": 500.0, "p2030": 0.0}, index_name="x")
     over = _resolve_and_support(stub).with_columns(
         pl.col("g").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
         pl.col("t").cast(pl.Utf8),
@@ -200,10 +169,7 @@ def test_period_indexed_period_map_resolves_and_emits_support() -> None:
     """Same authoring but with the canonical ``index_name="period"`` —
     this is the label that used to make the old projection crash on the
     missing ``t`` column.  Must now resolve cleanly."""
-    stub = _PeriodMapStub(
-        "min_instant_flow", "fg1",
-        {"p2025": 500.0, "p2030": 0.0}, index_name="period",
-    )
+    stub = _period_map_source("fg1", {"p2025": 500.0, "p2030": 0.0}, index_name="period")
     over = _resolve_and_support(stub).with_columns(
         pl.col("g").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
         pl.col("t").cast(pl.Utf8),

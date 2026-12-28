@@ -11,6 +11,7 @@ import random
 import re
 import shutil
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -480,9 +481,12 @@ def test_a_model_value_that_equals_the_changed_default(schema_db_url, tmp_path) 
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize(("key", "default"), [(("node", "penalty_up"), 3000.0), (("group", "co2_price"), 30.0)])
-def test_the_lp_of_a_map_with_gaps_changes_and_the_report_says_so(tmp_path, monkeypatch, key, default) -> None:
-    """*multi_year* has the periods p2020 to p2035; every entity has a map of the first two."""
+@pytest.mark.parametrize(("key", "default", "fills_gaps"), [(("node", "penalty_up"), 3000.0, True),
+                                                            (("group", "co2_price"), 30.0, False)])
+def test_the_lp_of_a_map_with_gaps_and_the_report(tmp_path, monkeypatch, key, default, fills_gaps) -> None:
+    """*multi_year* has the periods p2020 to p2035; every entity has a map of the first two, without an index name.  A
+    penalty takes the default in the other two, so the reset changes the LP; a CO2 price is none there, as with a map named
+    ``period``, so every LP stays the same.  The report names the maps of both: the run *can* read the default."""
     path = tmp_path / "model.sqlite"
     url = new_db(path, FIXTURES / "tests.json")
     with open_database_mapping(url) as db:
@@ -504,8 +508,9 @@ def test_the_lp_of_a_map_with_gaps_changes_and_the_report_says_so(tmp_path, monk
         before = lps("before")
     (reset,) = reset_database(path).staged.resets
     assert reset.can_change and reset.written == ()
-    with pytest.raises(AssertionError):
-        for a, b in zip(before, lps("after"), strict=True):
+    after = lps("after")
+    with pytest.raises(AssertionError) if fills_gaps else nullcontext():
+        for a, b in zip(before, after, strict=True):
             assert_same_lp(a, b)
 
 

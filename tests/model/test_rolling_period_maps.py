@@ -402,13 +402,14 @@ def test_silent_x_time_maps_objective_equals_time_labelled_twin(tmp_path_factory
 
 def test_explicit_period_row_named_like_a_timestep_is_kept_in_pd_node(tmp_path_factory, monkeypatch) -> None:
     """#76: with t0001 in model.periods_available, west penalty_up = ``index_name: period`` map {p2020: 777,
-    t0001: 333} keeps both pd_node rows; the solve's only period is p2020, where penalty_up is 777."""
+    t0001: 333} keeps both pd_node rows; the solve's only period is p2020, where penalty_up is 777.  The chain is without
+    *availability*: its time map has no index name, and with a period named t0001 such a map is refused."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.input_derivation import run as input_derivation_run
 
     values = [["model", "flexTool", "periods_available", b64({"value_type": "str", "data": ["t0001"]}, "array")],
               ["node", "west", "penalty_up", b64_map({"p2020": 777.0, "t0001": 333.0}, "period")]]
-    url, scen = make_db(tmp_path_factory, alt="c72_p76", values=values, base_chain=AVAILABILITY_CHAIN,
+    url, scen = make_db(tmp_path_factory, alt="c72_p76", values=values, base_chain=AVAILABILITY_CHAIN[:-1],
                         fixture_json=TESTS_JSON)
     provider = FlexDataProvider()
     input_derivation_run(url, provider, scenario_name=scen, work_folder=tmp_path_factory.mktemp("c72_p76_in"))

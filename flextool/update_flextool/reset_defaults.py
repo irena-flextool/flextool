@@ -259,9 +259,9 @@ def _beside_own_values(d: DefaultDifference, read: dict[tuple[str, str], dict[By
                        built_in: list[Byname]) -> tuple[str, ...]:
     """The lines for the entities that can read the default of *d* although nothing is written on them.
 
-    - A map that leaves out a period or a step: the reader of the node and group penalties fills it from the default, and the
-      reader of period and time shapes takes the default for a solve that no map of the class has an entry for.  Which
-      periods each scenario's solves use is not worked out here, so every map is named.
+    - A map that leaves out a period or a step: the reader of the node and group penalties fills it from the default.
+      Another parameter can have no value there (``co2_price``).  Neither that nor which periods each scenario's solves
+      use is worked out here, so every map is named.
     - An entity of another class, without a value, that takes this default (:func:`_readers`).
     - The node and the connection that the engine makes of a built-in storage (*built_in*).
     - A model whose own value equals the old default: the engine reads it as no value."""
