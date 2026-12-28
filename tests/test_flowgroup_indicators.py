@@ -22,7 +22,10 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from flextool.process_outputs.out_flowgroup import flowGroup_indicators
+from flextool.process_outputs import out_flowgroup
+from tests._support.result_frames import on_frames
+
+flowGroup_indicators = on_frames(out_flowgroup.flowGroup_indicators)
 
 TEST_DIR = Path(__file__).parent
 if str(TEST_DIR) not in sys.path:

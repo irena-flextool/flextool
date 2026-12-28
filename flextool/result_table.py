@@ -7,7 +7,7 @@ A :class:`ResultTable` is what a result file, a CSV file, a plot and the calcula
     values   c0  c1  c2 ...        numbers (Float64), or text in every column; null = empty
 
 Labels are text, none is missing, and they stay in the order they are given; nothing here sorts by name unless it says so.  An
-empty cell is null, never NaN and never 0: a NaN that comes in, or that a calculation gives (0 / 0, inf - inf), becomes null.  Kinds of tables: a *set* has rows only (``columns`` without a level); a *total* has one column of
+empty cell is null, never NaN and never 0: a NaN that comes in, or that a calculation gives (inf - inf), becomes null.  Kinds of tables: a *set* has rows only (``columns`` without a level); a *total* has one column of
 values without a label (one column level named "" with the label ""); a *text table* has text values and is stored, written and
 read as any other, but the functions that calculate refuse it.  *name* is only for messages.
 
@@ -34,15 +34,22 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 =====================  ===============================================================================================
 ``pick``               the columns that a frame of labels names, once per row of it (a node in two groups: twice), with its further
                        levels; the same column twice is refused unless ``repeated=True``
-``times``, ``ratio``   each cell with the cell of a table that has some of the same levels: a price per commodity, a duration per step
-``times_column``       each column with a number per label: a unit size per process
+``times``, ``ratio``   each cell with the cell of a table that has some of the same levels: a price per commodity, a duration per step;
+                       a ratio to 0 is empty, or 0 with ``by_zero=0``
+``times_column``       each column with a number per label: a unit size per process (``factors`` of a total)
 ``plus``, ``minus``    cell by cell with a table of the same rows and the same column levels
 ``sum_columns``        over the columns with the same labels of the levels *by*
 ``sum_rows``           over the rows with the same labels: steps to periods
+``average_rows``       their weighted average, over the cells that have a value
 ``on_rows``            the same columns on other rows
 ``beside``             tables on the same rows side by side
 ``where``              the rows or columns that a condition on the labels keeps
-``emptied``            some cells made empty
+``column_order``       the columns in the order of some of their labels
+``with_levels``        other column levels: renamed, left out, or a new one with one label
+``stacked``            a column level moved to the rows: periods x (entity, line) to (period, entity) x line
+``scaled``, ``clipped``  each cell times a number; no cell below or above a number
+``zero_within``        0 where a cell is within the floor of another table (solver noise)
+``filled``, ``emptied``  a number in the empty cells; some cells made empty
 =====================  ===============================================================================================
 
 **What a missing partner means** has to be said wherever one can be missing, with ``missing=``:
@@ -220,6 +227,13 @@ class ResultTable:
     def column_labels(self) -> AxisLabels:
         return AxisLabels(self.columns)
 
+    def factors(self, **levels: str) -> pl.DataFrame:
+        """The numbers of this total as :meth:`times_column` takes them: its row levels, those of *levels* under another name
+        (``node="entity"``), and ``value``."""
+        if not self.is_total:
+            raise ValueError(f"{self._what()} has more than one number per row")
+        return self.rows.rename({level: name for name, level in levels.items()}).with_columns(self.values["c0"].alias("value"))
+
     # -- choosing rows and columns ---------------------------------------------------------------------------------
 
     def at_rows(self, places: "pl.Series | np.ndarray") -> ResultTable:
@@ -244,6 +258,26 @@ class ResultTable:
             keep = self.columns.select(columns.fill_null(False).alias("__keep"))["__keep"]
             out = out if keep.all() else out.at_columns(keep.arg_true())
         return out
+
+    def column_order(self, *by: "str | pl.Expr") -> ResultTable:
+        """The columns sorted by the expressions (or levels) *by* on their labels; those that are equal stay in their order."""
+        return self.at_columns(self.columns.select(pl.arg_sort_by(by, maintain_order=True)).to_series()) if self.columns.height else self
+
+    def without_zero_columns(self) -> ResultTable:
+        """The columns that have an empty cell or one that is not 0."""
+        self._calculates()
+        kept = self.values.select((pl.all().is_null() | (pl.all() != 0.0)).any())
+        return self.at_columns([i for i, keep in enumerate(kept.row(0) if self.values.width else ()) if keep])
+
+    def with_levels(self, **levels: "str | pl.Expr") -> ResultTable:
+        """The same columns with the levels *levels*, in this order: each the name of a level of this table, or an expression on them."""
+        made = {name: pl.col(level) if isinstance(level, str) else level for name, level in levels.items()}
+        return replace(self, columns=self.columns.with_columns(**made).select(*made))
+
+    def filled(self, value: float = 0.0) -> ResultTable:
+        """This table with *value* in its empty cells."""
+        self._calculates()
+        return self._new(pl.all().fill_null(value))
 
     def emptied(self, rows: pl.Series, columns: "Iterable[int] | None" = None) -> ResultTable:
         """This table with the cells empty where *rows* (true or false per row) is true, in the columns at the places *columns* only
@@ -300,9 +334,32 @@ class ResultTable:
         a price per period) and some of the column levels (a price per commodity), or is a total: one factor per row."""
         return self._with_partner(other, missing, lambda a, b: a * b)
 
-    def ratio(self, other: ResultTable, *, missing: Missing = "error") -> ResultTable:
-        """Each cell divided by the cell of *other* with the same labels, found as in :meth:`times`.  0 / 0 is empty."""
-        return self._with_partner(other, missing, lambda a, b: a / b)
+    def ratio(self, other: ResultTable, *, missing: Missing = "error", by_zero: 'Literal["empty", 0]' = "empty") -> ResultTable:
+        """Each cell divided by the cell of *other* with the same labels, found as in :meth:`times`.  Where the divisor is 0 there is no
+        ratio: *by_zero*, empty or 0 (a share of nothing)."""
+        _check("by_zero", by_zero, ("empty", 0))
+        no_ratio = pl.lit(None if by_zero == "empty" else 0.0, dtype=pl.Float64)
+        return self._with_partner(other, missing, lambda a, b: pl.when(b == 0.0).then(no_ratio).otherwise(a / b))
+
+    def scaled(self, factor: float) -> ResultTable:
+        """Each cell times the number *factor*."""
+        self._calculates()
+        return self._new(pl.all() * factor)
+
+    def absolute(self) -> ResultTable:
+        """Each cell without its sign."""
+        self._calculates()
+        return self._new(pl.all().abs())
+
+    def clipped(self, *, lower: "float | None" = None, upper: "float | None" = None) -> ResultTable:
+        """Each cell at least *lower* and at most *upper*; an empty one stays empty."""
+        self._calculates()
+        return self._new(pl.all().clip(lower, upper))
+
+    def zero_within(self, floor: ResultTable, *, missing: Missing = "error") -> ResultTable:
+        """0 where a cell is not larger than the cell of *floor* with the same labels (found as in :meth:`times`), the solver noise of
+        what it was calculated from.  An empty floor is 0."""
+        return self._with_partner(floor, missing, lambda a, b: pl.when(a.abs() <= b.fill_null(0.0)).then(0.0).otherwise(a))
 
     def times_column(self, factors: pl.DataFrame, *, value: str = "value", missing: Missing = "error") -> ResultTable:
         """Each column times the number *value* that *factors* has for its labels (the other columns of *factors*: some of the column
@@ -346,6 +403,40 @@ class ResultTable:
         labelled = pl.concat([self.rows.select(pl.col(level).alias(f"__{level}") for level in by), self._as_high(self.values)], how="horizontal")
         sums = labelled.group_by([f"__{level}" for level in by], maintain_order=True).agg(pl.col(self.values.columns).sum())
         return ResultTable(sums.select(pl.col(f"__{level}").alias(level) for level in by), self.columns, sums.select(self.values.columns), self.name)
+
+    def average_rows(self, by: Sequence[str], weight: ResultTable) -> ResultTable:
+        """The averages of the rows with the same labels of the levels *by*, each row with its number in the total *weight* (same rows).
+        An empty cell counts neither above nor below the line; without a value, or with weights of 0 only, empty."""
+        self._calculates()
+        if not weight.is_total or not weight.rows.equals(self.rows):
+            raise ValueError(f"{self._what()}: the weights are one number for each of its rows")
+        w = pl.col("__weight")
+        labelled = pl.concat([self.rows.select(pl.col(level).alias(f"__{level}") for level in by), self._as_high(self.values),
+                              weight.values.rename({"c0": "__weight"})], how="horizontal")
+        means = labelled.group_by([f"__{level}" for level in by], maintain_order=True).agg(
+            (pl.col(c) * w).sum() / w.filter(pl.col(c).is_not_null()).sum() for c in self.values.columns)
+        return ResultTable(means.select(pl.col(f"__{level}").alias(level) for level in by), self.columns, means.select(self.values.columns), self.name)
+
+    def stacked(self, level: str, *, first: bool = False) -> ResultTable:
+        """The column level *level* as a level of the rows: the last one (each row becomes one row per label) or, with *first*, the
+        first one (all rows of the first label, then those of the next).  Labels come in the order first seen; a combination
+        without a column is empty."""
+        self._calculates()
+        rest = [name for name in self.columns.columns if name != level]
+        moved = self.columns.select(level).unique(maintain_order=True)
+        columns = self.columns.select(rest).unique(maintain_order=True) if rest else pl.DataFrame({TOTAL: [""]})
+        self._refuse_repeated(self.columns, self._what())
+        place = self.columns.select(pl.col(level).replace_strict(moved[level], pl.Series(range(moved.height)), return_dtype=pl.Int64)).to_series()
+        beside = self.columns.select(rest).join(columns.with_row_index(_RIGHT), on=rest, how="left", maintain_order="left")[_RIGHT].to_numpy().astype(np.int64) if rest else 0
+        height = self.rows.height
+        cells = np.full((columns.height, moved.height, height), np.nan)
+        cells[beside, place.to_numpy().astype(np.int64)] = self.values.to_numpy().T if self.values.width else np.empty((0, height))
+        if first:
+            rows = moved.join(self.rows, how="cross", maintain_order="left_right")
+        else:
+            rows = self.rows.join(moved, how="cross", maintain_order="left_right")
+            cells = cells.transpose(0, 2, 1)
+        return ResultTable.of_matrix(rows, columns, np.ascontiguousarray(cells).reshape(columns.height, rows.height), self.name)
 
     def beside(self, *others: ResultTable) -> ResultTable:
         """This table and *others*, which have the same rows and column levels, side by side."""

@@ -1,6 +1,6 @@
 import pandas as pd
 
-from flextool.process_outputs._annualize import annualize_dt_to_d, realized_timestep_weight, weighted_period_average
+from flextool.process_outputs._pandas_bridge import annualize_dt_to_d, realized_timestep_weight, weighted_period_average
 
 
 def reserve_period_average(frame: pd.DataFrame, par, reduced_cells=None) -> pd.DataFrame:

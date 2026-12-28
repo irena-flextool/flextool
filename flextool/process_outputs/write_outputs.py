@@ -17,7 +17,7 @@ from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_lab
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
-from flextool.process_outputs._pandas_bridge import from_pandas, index_labels
+from flextool.process_outputs._pandas_bridge import Tables, from_pandas, index_labels
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.spinedb_replay import LAST_SOLVE_TABLE, build_replay_s, last_solve_note, last_solve_with_steps
@@ -113,6 +113,10 @@ from flextool.process_outputs._solve_summary import (
 #: Whether the sheets of a scenario's workbook have the column ``solve`` that a run's CSV files have (#1172).  The results
 #: database names the solve of every value either way.
 SOLVE_COLUMN_IN_WORKBOOK = False
+
+
+#: The modules whose output functions still take pandas tables.
+_STILL_PANDAS = frozenset({"out_ancillary", "out_capacity", "out_costs", "out_fees", "out_market"})
 
 
 def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> str:
@@ -784,8 +788,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         all_results: dict[str, ResultTable] = {}
         investment_tables: set[str] = set()
         order = RunOrder(s)
+        # The parameters, sets, variables and results as the output functions take them: result tables and frames of labels.
+        given = [Tables(namespace) for namespace in (par, s, v, r)]
         for func in output_funcs:
-            func_results = func(par, s, v, r, debug)
+            func_results = func(*((par, s, v, r) if func.__module__.rpartition(".")[2] in _STILL_PANDAS else given), debug)
             if not func_results:
                 continue
 
@@ -809,7 +815,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                                                 investment_tables=investment_tables, operational=operational)
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
         mask_reduced_cells(all_results, s.reduced_cells)
-        hide_internal_entities(all_results, s)
+        hide_internal_entities(all_results, given[1])
         results = all_results
         start = log_time("Formatted for output", start, timing_recorder)
 

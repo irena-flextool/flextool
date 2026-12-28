@@ -107,7 +107,7 @@ def unit_context_from(s, par=None, provider=None) -> UnitContext:
 def _storage_nodes(s) -> dict[str, tuple[str]]:
     """``{storage: (its node,)}``: the node a built-in storage charges from and discharges to, the node that holds
     the state of a ``node_is_the_storage`` storage."""
-    from flextool.process_outputs.out_storage import built_in_storage_nodes
+    from flextool.process_outputs._pandas_bridge import built_in_storage_nodes
 
     out = {st: (n,) for st, n in _pairs(getattr(s, "storage_state_node", None))}
     if getattr(s, "storage_flow", None) is not None and len(s.storage_flow):

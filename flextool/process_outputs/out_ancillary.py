@@ -1,6 +1,6 @@
 import pandas as pd
 
-from flextool.process_outputs.out_storage import by_storage, processes_by_storage, to_storage_unit
+from flextool.process_outputs._pandas_bridge import by_storage, processes_by_storage, to_storage_unit
 
 
 def connection(par, s, v, r, debug):
@@ -652,7 +652,7 @@ def reserve_requirement(par, s, v, r, debug):
 
     Rows are the realized steps; a step whose solve left reserves out (``reduce_system_detail_method``) is empty.
     """
-    from flextool.process_outputs._annualize import realized_timestep_weight, weighted_period_average
+    from flextool.process_outputs._pandas_bridge import realized_timestep_weight, weighted_period_average
 
     summary = getattr(v, "reserve_group", None)
     if summary is None or summary.height == 0:

@@ -2,7 +2,7 @@
 
 Groups that have ``output_flowGroup_indicators = yes`` appear in
 ``s.flowGroupIndicators``.  Their member flows are listed in
-``s.group_process_node`` — each tuple ``(group, process, node)`` identifies
+``s.group_process_node`` — each row ``(group, process, node)`` identifies
 one unit-flow or connection-flow leg that should be summed into the group.
 
 The metrics emitted here are intentionally minimal (a stub); richer
@@ -10,23 +10,10 @@ direction-aware or technology-aware metrics are future work.
 """
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 
-from flextool.process_outputs._annualize import annualize_dt_to_d
-
-
-def _member_legs(s, g: str) -> pd.MultiIndex:
-    """Return the ``(process, node)`` legs belonging to group ``g``.
-
-    ``s.group_process_node`` is a ``(group, process, node)`` MultiIndex;
-    filtering by the ``group`` level gives the flows aggregated into this
-    group.  The returned index drops the ``group`` level so callers can
-    match against ``r.flow_dt``/``r.from_conn``/``r.to_conn`` columns
-    (which are ``(process, node)`` after de-duplication).
-    """
-    gpn = s.group_process_node
-    mask = gpn.get_level_values('group') == g
-    return gpn[mask].droplevel('group').unique()
+from flextool.process_outputs._annualize import annualized
+from flextool.result_table import ResultTable
 
 
 def flowGroup_indicators(par, s, v, r, debug):
@@ -35,20 +22,16 @@ def flowGroup_indicators(par, s, v, r, debug):
     For each group in ``s.flowGroupIndicators`` two quantities are built per
     timestep:
 
-    * ``magnitude_dt`` — the UNSIGNED sum of all member unit- and
-      connection-flow magnitudes (``.abs()``).  It is annualised like the
+    * the magnitude — the UNSIGNED sum of all member unit- and
+      connection-flow magnitudes, a flow with both ends in the group once.  It is annualised like the
       flows (× step duration × timestep weight, Σ over the period, ÷ the
       period's share of a year) to the annual energy; the average power is
       that energy over 8760 h.
-    * ``net_dt`` — the SIGNED net flow into the group's nodes (into-node
+    * the net flow — the SIGNED net flow into the group's nodes (into-node
       ``+``, out-of-node ``−``; matches ``calc_group_flows``/
-      ``calc_connections``).  A unit leg whose ``node`` is the flow's *sink*
-      counts ``+`` (delivery into the node); whose ``node`` is the *source*
-      counts ``−`` (withdrawal).  Connection ``from_conn`` (into node) counts
-      ``+`` and ``to_conn`` (out of node) counts ``−``.  No ``.abs()`` and no
-      step-duration weighting — it is MW per timestep.
+      ``calc_connections``), MW per timestep.
 
-    Returns a list of two ``(frame, name)`` tuples:
+    Returns a list of two ``(table, name)`` tuples:
 
     * ``flowGroup_gd_p`` — keyed ``(group, period)`` with columns
       ``cumulative_flow`` [MWh/a, annualised] and ``average_flow`` [MW].  A group with no
@@ -56,135 +39,29 @@ def flowGroup_indicators(par, s, v, r, debug):
     * ``flowGroup_gd_t`` — keyed ``(group, period, time)`` with the single
       column ``net_flow`` [MW], the signed per-timestep net flow.
     """
-    results: list[tuple[pd.DataFrame, str]] = []
+    groups, steps = s.flowGroupIndicators, s.dt_realize_dispatch
+    if not groups.height or not steps.height:
+        return []
 
-    if not list(s.flowGroupIndicators) or s.dt_realize_dispatch.empty:
-        return results
+    legs = s.group_process_node.join(groups, on="group", how="semi", maintain_order="left").unique(maintain_order=True)
+    unit_legs = legs.join(s.process_unit, on="process", how="semi", maintain_order="left")
+    # A unit's flow (process, source, sink) belongs to the leg of its sink (it delivers into the node) and to that of its source (it
+    # takes from the node); r.from_conn (into the node) and r.to_conn (out of it) have a column per leg.
+    into, out = (r.flow_dt.columns.join(unit_legs.rename({"node": side}), on=["process", side], maintain_order="left").select(*r.flow_dt.columns.columns, "group")
+                 for side in ("sink", "source"))
+    from_conn, to_conn = r.from_conn.pick(legs, missing="skip"), r.to_conn.pick(legs, missing="skip")
 
-    step_dur = par.step_duration  # Series indexed by (period, time), MW→MWh weight
-    dt_index = s.dt_realize_dispatch
+    def of_groups(*parts: ResultTable) -> ResultTable:
+        """*parts* summed by group; a group without a member flow is 0."""
+        parts = [t.with_levels(group="group").on_rows(steps, missing=0) for t in parts]
+        return parts[0].beside(*parts[1:]).sum_columns(["group"]).pick(groups, missing=0)
 
-    # Pre-compute lookups of member columns.  ``r.flow_dt`` is keyed by
-    # (process, source, sink) — a unit flow touches a group's (process,
-    # node) membership whenever the node is the source *or* the sink.
-    # ``r.from_conn``/``r.to_conn`` are already keyed by (process, node),
-    # so membership is a direct column pick.
-    flow_cols = r.flow_dt.columns
-    flow_sink_pairs = None
-    flow_source_pairs = None
-    if not r.flow_dt.empty:
-        flow_sink_pairs = pd.MultiIndex.from_arrays(
-            [flow_cols.get_level_values('process'), flow_cols.get_level_values('sink')],
-            names=['process', 'node'],
-        )
-        flow_source_pairs = pd.MultiIndex.from_arrays(
-            [flow_cols.get_level_values('process'), flow_cols.get_level_values('source')],
-            names=['process', 'node'],
-        )
-
-    rows: list[dict] = []
-    net_rows: list[dict] = []
-
-    for g in s.flowGroupIndicators:
-        legs = _member_legs(s, g)  # MultiIndex[(process, node)]
-
-        # Accumulate |flow| (MW) at each timestep (UNSIGNED magnitude path).
-        magnitude_dt = pd.Series(0.0, index=dt_index)
-        # Accumulate signed net flow (MW) into the group's nodes at each
-        # timestep (into-node +, out-of-node −).
-        net_dt = pd.Series(0.0, index=dt_index)
-
-        if len(legs) and flow_sink_pairs is not None:
-            # Unit flows — pick every (process, source, sink) column whose
-            # (process, sink) or (process, source) is a member leg.
-            sink_hits = flow_sink_pairs.isin(legs)
-            source_hits = flow_source_pairs.isin(legs)
-            is_unit = flow_cols.get_level_values('process').isin(s.process_unit)
-            unit_mask = is_unit & (sink_hits | source_hits)
-            if unit_mask.any():
-                magnitude_dt = magnitude_dt.add(
-                    r.flow_dt.loc[:, unit_mask].abs().sum(axis=1), fill_value=0.0,
-                )
-
-            # Signed: node==sink (unit delivers into the node) counts +,
-            # node==source (unit withdraws from the node) counts −.
-            unit_into = is_unit & sink_hits
-            unit_out = is_unit & source_hits
-            if unit_into.any():
-                net_dt = net_dt.add(
-                    r.flow_dt.loc[:, unit_into].sum(axis=1), fill_value=0.0,
-                )
-            if unit_out.any():
-                net_dt = net_dt.sub(
-                    r.flow_dt.loc[:, unit_out].sum(axis=1), fill_value=0.0,
-                )
-
-            # Connection flows — from_conn and to_conn are already keyed by
-            # (process, node).  Pick every column whose key is a member leg.
-            if not r.from_conn.empty:
-                conn_legs_from = r.from_conn.columns.intersection(legs)
-                if len(conn_legs_from):
-                    magnitude_dt = magnitude_dt.add(
-                        r.from_conn[conn_legs_from].abs().sum(axis=1), fill_value=0.0,
-                    )
-                    # from_conn flows into the node → +.
-                    net_dt = net_dt.add(
-                        r.from_conn[conn_legs_from].sum(axis=1), fill_value=0.0,
-                    )
-            if not r.to_conn.empty:
-                conn_legs_to = r.to_conn.columns.intersection(legs)
-                if len(conn_legs_to):
-                    magnitude_dt = magnitude_dt.add(
-                        r.to_conn[conn_legs_to].abs().sum(axis=1), fill_value=0.0,
-                    )
-                    # to_conn flows out of the node → −.
-                    net_dt = net_dt.sub(
-                        r.to_conn[conn_legs_to].sum(axis=1), fill_value=0.0,
-                    )
-
-        # MW → MWh per step, × timestep weight, Σ over the period, ÷ the
-        # period's share of a year: annual energy (MWh/a), like the flows.
-        cumulative_d = annualize_dt_to_d(
-            magnitude_dt.to_frame('v'), par.timestep_weight,
-            par.complete_period_share_of_year, step_dur)['v']
-        # Reindex to the full realized-period set so groups with no matched
-        # flows still produce a row per realized period.
-        cumulative_d = cumulative_d.reindex(s.d_realized_period, fill_value=0.0)
-        # Average power over the year: the annual energy over 8760 h (the
-        # weighted mean of the sampled MW).
-        average_d = cumulative_d.div(8760.0).fillna(0.0)
-
-        for period in cumulative_d.index:
-            rows.append({
-                'group': g,
-                'period': period,
-                'cumulative_flow': float(cumulative_d.loc[period]),
-                'average_flow': float(average_d.loc[period]),
-            })
-
-        # Signed per-timestep net flow (MW) — one row per realized (period,
-        # time).  No step-duration weighting; this is instantaneous power.
-        for (period, time), value in net_dt.items():
-            net_rows.append({
-                'group': g,
-                'period': period,
-                'time': time,
-                'net_flow': float(value),
-            })
-
-    if not rows:
-        return results
-
-    frame = pd.DataFrame(rows).set_index(['group', 'period'])[
-        ['cumulative_flow', 'average_flow']
-    ]
-    frame.columns.name = 'parameter'
-    results.append((frame, 'flowGroup_gd_p'))
-
-    if net_rows:
-        net_frame = pd.DataFrame(net_rows).set_index(
-            ['group', 'period', 'time'])[['net_flow']]
-        net_frame.columns.name = 'parameter'
-        results.append((net_frame, 'flowGroup_gd_t'))
-
-    return results
+    net = of_groups(r.flow_dt.pick(into), r.flow_dt.pick(out).scaled(-1.0), from_conn, to_conn.scaled(-1.0))
+    # A flow with both ends in the group counts once here.
+    magnitude = of_groups(*(t.absolute() for t in (r.flow_dt.pick(pl.concat([into, out]).unique(maintain_order=True)), from_conn, to_conn)))
+    cumulative = annualized(magnitude, par, power=True).on_rows(s.d_realized_period, missing=0)
+    average = cumulative.scaled(1.0 / 8760.0).filled(0.0)
+    by_period = (cumulative.with_levels(group="group", parameter=pl.lit("cumulative_flow"))
+                 .beside(average.with_levels(group="group", parameter=pl.lit("average_flow"))).stacked("group", first=True))
+    by_step = net.with_levels(group="group", parameter=pl.lit("net_flow")).stacked("group", first=True)
+    return [(by_period, "flowGroup_gd_p"), (by_step, "flowGroup_gd_t")]

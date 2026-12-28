@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -18,12 +19,32 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from flextool.plot_outputs import long_table as _plots
+from flextool.process_outputs._pandas_bridge import Tables
 from flextool.process_outputs._pandas_bridge import from_pandas as table
 from flextool.process_outputs._pandas_bridge import index_labels as labels
 from flextool.result_table import ResultTable
 
-__all__ = ["frame", "frames", "labels", "long_table", "members", "plot_tables", "read_lean_parquet", "table", "tables",
-           "write_lean_parquet"]
+__all__ = ["frame", "frames", "given", "labels", "long_table", "members", "on_frames", "output_frames", "plot_tables", "read_lean_parquet", "table",
+           "tables", "write_lean_parquet"]
+
+
+def given(namespace: "SimpleNamespace | None") -> Tables:
+    """``par``, ``s``, ``v`` or ``r``, written with pandas frames and indexes, as an output function takes it."""
+    return Tables(namespace if namespace is not None else SimpleNamespace())
+
+
+def on_frames(function):
+    """The output function *function* on namespaces of pandas frames: it gives ``[(frame, table name)]``."""
+    def call(par, s, v, r, debug: bool = False) -> list:
+        found = function(*map(given, (par, s, v, r)), debug) or []
+        return [(frame(result), name) for result, name in (found if isinstance(found, list) else [found])]
+
+    return call
+
+
+def output_frames(function, par, s, v, r, debug: bool = False) -> dict[str, "pd.DataFrame | pd.Series | pd.Index"]:
+    """``{table: frame}`` of the output function *function* on namespaces of pandas frames."""
+    return {name: result for result, name in on_frames(function)(par, s, v, r, debug)}
 
 
 def tables(results: dict) -> dict[str, ResultTable]:

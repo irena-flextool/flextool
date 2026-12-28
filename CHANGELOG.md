@@ -32,6 +32,10 @@
   --write-methods spinedb` stopped with an internal error (`'Index' object has no attribute 'index'`) when a connection of the model
   was in a DC power flow network, and wrote no database.  The run itself wrote it rightly.  This was so in
   4.8.1 to 4.8.3.
+- **A unit that feeds two nodes of the same `print_dispatch` group no longer stops the writing of the results.**  A CHP unit whose
+  power and heat nodes were both in the group, with its fuel node outside, ended the run with `Cannot set a DataFrame with multiple
+  columns to the single column` after the solve, and no results were written.  Now the unit is one participant of the group, with the
+  sum of its flows to the nodes (or from them).  This was so since 4.0.0.
 - **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
   too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
   of one that only just did not fit were left out without a word.

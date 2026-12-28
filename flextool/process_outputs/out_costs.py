@@ -3,7 +3,7 @@ import pandas as pd
 from flextool.process_outputs.calc_costs import lines_by_entity
 from flextool.process_outputs.out_fees import fee_cost_lines
 from flextool.process_outputs.out_market import fix_slack_cost_lines, fix_slack_process_costs
-from flextool.process_outputs.out_storage import by_storage, storage_flows
+from flextool.process_outputs._pandas_bridge import by_storage, storage_flows
 
 
 def shown_lines(lines: pd.DataFrame) -> list[str]:

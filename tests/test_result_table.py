@@ -93,6 +93,68 @@ def test_a_share_of_nothing_is_empty():
     assert cells(FLOW.ratio(whole)) == {("u1", "n"): [1.0, None, 0.8], ("u2", "n"): [0.0, None, 0.2], ("u3", "m"): [None] * 3}
 
 
+def test_a_ratio_to_nothing_is_empty_or_0():
+    """u1 = 2, empty, 4 and u2 = 0, 0, 1 of 0, 0, 2: no ratio to 0, whatever is above the line; as a share it is 0, also where that is empty."""
+    whole = ResultTable.total(STEPS, pl.Series([0.0, 0.0, 2.0]))
+    assert cells(FLOW.ratio(whole)) == {("u1", "n"): [None, None, 2.0], ("u2", "n"): [None, None, 0.5], ("u3", "m"): [None] * 3}
+    assert cells(FLOW.ratio(whole, by_zero=0)) == {("u1", "n"): [0.0, 0.0, 2.0], ("u2", "n"): [0.0, 0.0, 0.5], ("u3", "m"): [0.0, 0.0, None]}
+    with pytest.raises(ValueError, match="by_zero=1: it is one of 'empty', 0"):
+        FLOW.ratio(whole, by_zero=1)
+
+
+def test_an_average_counts_the_cells_with_a_value():
+    """Weights 1, 3 in p10 and 0 in p5.  u1 has 2 and an empty cell in p10: 2, not (2 + 0) / 4.  u2: 0.  In p5 no weight: empty."""
+    weight = ResultTable.total(STEPS, pl.Series([1.0, 3.0, 0.0]))
+    assert cells(FLOW.average_rows(["period"], weight)) == {("u1", "n"): [2.0, None], ("u2", "n"): [0.0, None], ("u3", "m"): [None, None]}
+    # 1·1 + 3·5 over 4 = 4
+    assert cells(prices(STEPS[:2], n=[1.0, 5.0]).average_rows(["period"], weight.at_rows([0, 1]))) == {"n": [4.0]}
+    with pytest.raises(ValueError, match="one number for each of its rows"):
+        FLOW.average_rows(["period"], weight.at_rows([0, 1]))
+
+
+def test_a_column_level_to_the_rows():
+    """a: x 1, 2, y 3, 4; b: only y 5, 6: a cell without a column is empty."""
+    steps = STEPS[:2]
+    table = ResultTable(steps, pl.DataFrame({"group": ["a", "b", "a"], "line": ["y", "y", "x"]}), pl.DataFrame({"a": [3.0, 4.0], "b": [5.0, 6.0], "c": [1.0, 2.0]}))
+    first = table.stacked("group", first=True)
+    assert first.rows.rows() == [("a", "p10", "t1"), ("a", "p10", "t2"), ("b", "p10", "t1"), ("b", "p10", "t2")]
+    assert first.rows.columns == ["group", "period", "time"]
+    assert cells(first) == {"y": [3.0, 4.0, 5.0, 6.0], "x": [1.0, 2.0, None, None]}
+    last = table.stacked("group")
+    assert last.rows.rows() == [("p10", "t1", "a"), ("p10", "t1", "b"), ("p10", "t2", "a"), ("p10", "t2", "b")]
+    assert cells(last) == {"y": [3.0, 5.0, 4.0, 6.0], "x": [1.0, None, 2.0, None]}
+    whole = prices(steps, n=[1.0, 2.0], m=[3.0, 4.0]).stacked("node")
+    assert whole.is_total and cells(whole) == {"": [1.0, 3.0, 2.0, 4.0]}
+    nothing = ResultTable(steps, UNITS[:0], pl.DataFrame()).stacked("unit", first=True)
+    assert nothing.rows.columns == ["unit", "period", "time"] and nothing.rows.height == 0
+
+
+def test_levels_and_the_order_of_columns():
+    named = FLOW.with_levels(node="node", process="unit", kind=pl.lit("flow"))
+    assert named.columns.rows() == [("n", "u1", "flow"), ("n", "u2", "flow"), ("m", "u3", "flow")]
+    assert named.columns.columns == ["node", "process", "kind"] and named.values.equals(FLOW.values)
+    assert ResultTable(STEPS, UNITS[:0], pl.DataFrame()).with_levels(kind=pl.lit("flow")).columns.height == 0
+    # by node, the units in their order
+    assert list(FLOW.column_order("node").column_labels) == [("u3", "m"), ("u1", "n"), ("u2", "n")]
+    assert list(FLOW.column_order(pl.col("unit") == "u1", "unit").column_labels) == [("u2", "n"), ("u3", "m"), ("u1", "n")]
+
+
+def test_cells_by_themselves():
+    table = prices(STEPS, n=[-3.0, None, 0.5], m=[0.0, -0.0, 0.0], z=[None, 0.0, 0.0])
+    assert cells(table.clipped(lower=0.0)) == {"n": [0.0, None, 0.5], "m": [0.0] * 3, "z": [None, 0.0, 0.0]}
+    assert cells(table.absolute())["n"] == [3.0, None, 0.5] and cells(table.scaled(-2.0))["n"] == [6.0, None, -1.0]
+    assert cells(table.filled(7.0))["n"] == [-3.0, 7.0, 0.5]
+    assert list(table.without_zero_columns().column_labels) == ["n", "z"]      # an empty cell is no 0
+    # |-3| > 2, |0.5| <= 0.5; an empty floor is 0
+    assert cells(table.zero_within(prices(STEPS, n=[2.0, 1.0, 0.5], m=[None] * 3, z=[1.0] * 3)))["n"] == [-3.0, None, 0.0]
+    with pytest.raises(MissingLabels):
+        table.zero_within(prices(STEPS, n=[2.0, 1.0, 0.5]))
+    sizes = ResultTable.total(pl.DataFrame({"entity": ["n", "m", "z"]}), pl.Series([2.0, 1.0, 1.0]))
+    assert cells(table.times_column(sizes.factors(node="entity")))["n"] == [-6.0, None, 1.0]
+    with pytest.raises(ValueError, match="more than one number per row"):
+        table.factors()
+
+
 def test_plus_and_minus():
     draw = ResultTable(STEPS, pl.DataFrame({"node": ["n", "z"], "unit": ["u1", "u9"]}),
                        pl.DataFrame({"a": [1.0, 1.0, None], "b": [None, 3.0, 0.0]}), "draw")
@@ -232,7 +294,9 @@ def test_a_text_table_holds_text_and_refuses_calculation():
         "times": lambda t: t.times(DURATION), "factor": lambda t: DURATION.times(t, missing=0), "ratio": lambda t: t.ratio(DURATION),
         "times_column": lambda t: t.times_column(pl.DataFrame({"group": ["south", "north"], "value": [1.0, 1.0]})),
         "plus": lambda t: t.plus(t), "minus": lambda t: t.minus(t), "sum_columns": lambda t: t.sum_columns(["group"]),
-        "sum_rows": lambda t: t.sum_rows(["period"]), "zeros": lambda t: t.on_rows(pl.DataFrame({"period": ["x"], "time": ["y"]}), missing=0)}
+        "sum_rows": lambda t: t.sum_rows(["period"]), "average": lambda t: t.average_rows(["period"], DURATION), "stacked": lambda t: t.stacked("group"),
+        "scaled": lambda t: t.scaled(2.0), "clipped": lambda t: t.clipped(lower=0.0), "absolute": lambda t: t.absolute(), "filled": lambda t: t.filled(),
+        "zero_within": lambda t: t.zero_within(DURATION), "without_zero_columns": lambda t: t.without_zero_columns(), "zeros": lambda t: t.on_rows(pl.DataFrame({"period": ["x"], "time": ["y"]}), missing=0)}
     for what, calculate in calculations.items():
         with pytest.raises(TextTable, match="'worst_outage' has text values"):
             calculate(WORST)

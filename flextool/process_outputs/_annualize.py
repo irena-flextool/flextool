@@ -15,75 +15,56 @@ is byte-identical to the unweighted formula.
 
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
+
+from flextool.result_table import ResultTable
 
 
-def annualize_dt_to_d(
-    frame: pd.DataFrame,
-    timestep_weight: pd.Series,
-    complete_period_share_of_year: pd.Series,
-    step_duration: "pd.Series | None" = None,
-    *,
-    div_level: "int | None" = None,
-) -> pd.DataFrame:
-    """Weight a per-``(d, t)`` extensive frame and annualise it to per-period.
+def annualized(table: ResultTable, par, *, power: bool, weighted: bool = True) -> ResultTable:
+    """The per-step *table* (rows period, time) summed over the steps of each period and scaled to a year::
 
-    Steps (matching the objective's annualisation):
+        annual[d] = Σ_t x[d,t] · step_duration[d,t] · timestep_weight[d,t] / complete_period_share_of_year[d]
 
-    1. If ``step_duration`` is given (the frame holds power, MW), multiply by
-       it to obtain energy per step (MWh).  Inflow-type frames are already
-       MWh/step — pass ``step_duration=None``.
-    2. Multiply by ``timestep_weight`` (the per-``(d, t)`` representative weight,
-       1.0 when no/uniform ``timeset_weights``).
-    3. Sum over the ``period`` level.
-    4. Divide by ``complete_period_share_of_year`` (the uniform annualiser
-       ``Σ_t step_duration / 8760``).
+    ``power``: the table holds power (MW) or another rate, so each step counts its duration; an amount per step (an inflow, MWh;
+    a number of start-ups; a cost) does not.  ``weighted=False`` leaves the weights out (an average over the steps as they are).
+    ``timestep_weight`` is 1 without ``timeset_weights``.
 
-    ``timestep_weight`` and ``step_duration`` share the identical
-    ``(period, time)`` row index (both stripped of the ``solve`` level in
-    ``drop_levels``), so ``.mul(..., axis=0)`` broadcasts the same way.
-
-    ``div_level`` mirrors the per-site ``.div(..., axis=0, level=...)``
-    convention: pass ``level=1`` where the caller's frame has a multi-level
-    row index whose period sits at level 1 (e.g. ``out_node`` slacks).
+    A step without a duration or weight is one that no solve realizes (an upper solve's planned step): it counts nothing.  A period
+    whose steps have a duration but are not in the table is 0, and one that has a share of a year but no step (its
+    dispatch is not realized) is an empty row.
     """
-    f = frame if step_duration is None else frame.mul(step_duration, axis=0)
-    f = f.mul(timestep_weight, axis=0)
-    summed = f.groupby(level="period").sum()
-    if div_level is None:
-        return summed.div(complete_period_share_of_year, axis=0)
-    return summed.div(complete_period_share_of_year, axis=0, level=div_level)
+    factors = [par.step_duration] * power + [par.timestep_weight] * weighted
+    factor = factors[0] if len(factors) == 1 else factors[0].times(factors[1], missing=0)
+    share = par.complete_period_share_of_year
+    with_steps = periods_of(table, factor)
+    return (table.times(factor, missing=0).sum_rows(["period"]).on_rows(with_steps, missing=0)
+            .on_rows(periods_of(with_steps, share), missing="empty").ratio(share, missing="empty"))
 
 
-def realized_timestep_weight(par, dt_index: pd.MultiIndex, *, what: str) -> pd.Series:
-    """``par.timestep_weight`` aligned to the realized ``(period, time)`` steps ``dt_index``.
+def periods_of(*tables: "ResultTable | pl.DataFrame") -> pl.DataFrame:
+    """The periods in the rows of any of *tables* (or label frames), in the order first seen."""
+    rows = [t.rows if isinstance(t, ResultTable) else t for t in tables]
+    return pl.concat([r.select("period") for r in rows]).unique(maintain_order=True)
 
-    Raises ``ValueError`` (the message starts with ``what``, the results being computed) when a realized step
-    has no weight.  A plain ``.mul(weight, axis=0)`` would outer-join and turn such a step into NaN, which
-    ``groupby.sum()`` then skips silently in both the numerator and the denominator of a period ratio.
+
+def realized_timestep_weight(par, steps: pl.DataFrame, *, what: str) -> ResultTable:
+    """``par.timestep_weight`` on the realized ``(period, time)`` steps *steps*.  ``ValueError`` (the message starts with *what*,
+    the results being computed) when a realized step has none: it must not drop out of the sums of a ratio without a word."""
+    weight = par.timestep_weight.on_rows(steps, missing="empty")
+    missing = weight.rows.filter(weight.values["c0"].is_null()).rows()
+    if missing:
+        shown = ", ".join(f"({d}, {t})" for d, t in missing[:5])
+        more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+        raise ValueError(f"{what}: no timestep weight for the realized time steps {shown}{more}.")
+    return weight
+
+
+def weighted_period_average(table: ResultTable, weight: ResultTable, step_duration: ResultTable) -> ResultTable:
+    """The time-step-weighted average of each column of *table* over each period's steps.
+
+    ``avg[d] = Σ_t w[d,t]·Δt[d,t]·X[d,t] / Σ_t w[d,t]·Δt[d,t]``, the sums over the rows of period ``d`` where ``X`` has a value: an
+    empty cell (a step whose solve did not model the quantity) is left out above and below the line, so it is not averaged as 0.
+    A period without any value is empty.  *weight* (:func:`realized_timestep_weight`) has the rows of *table*.  This is the
+    ratio-of-weighted-sums rule of the period shares: it needs no ``complete_period_share_of_year``.
     """
-    w = par.timestep_weight.reindex(dt_index)
-    missing = w.index[w.isna()]
-    if len(missing):
-        shown = ', '.join(f'({d}, {t})' for d, t in list(missing)[:5])
-        more = f' and {len(missing) - 5} more' if len(missing) > 5 else ''
-        raise ValueError(f'{what}: no timestep weight for the realized time steps {shown}{more}.')
-    return w
-
-
-def weighted_period_average(frame: pd.DataFrame, weight: pd.Series, step_duration: pd.Series) -> pd.DataFrame:
-    """The time-step-weighted average of each column of ``frame`` over each period's steps.
-
-    ``avg[d] = Σ_t w[d,t]·Δt[d,t]·X[d,t] / Σ_t w[d,t]·Δt[d,t]``, the sums over the rows of period ``d`` where
-    ``X`` has a value: a NaN cell (a step whose solve did not model the quantity) is left out of the numerator and
-    the denominator alike, so it is not averaged as 0.  A period without any value gives NaN.  ``weight`` and
-    ``step_duration`` are indexed like ``frame``'s ``(period, time)`` rows (``weight`` from
-    :func:`realized_timestep_weight`).  This is the ratio-of-weighted-sums rule of the period shares: the
-    weights need no ``complete_period_share_of_year``.
-    """
-    w_dt = weight.mul(step_duration.reindex(weight.index), axis=0)
-    w_dt = w_dt.reindex(frame.index)
-    present = frame.notna()
-    den = present.mul(w_dt, axis=0).groupby(level='period', sort=False).sum()
-    num = frame.mul(w_dt, axis=0).groupby(level='period', sort=False).sum(min_count=1)
-    return num / den.where(den != 0)
+    return table.average_rows(["period"], weight.times(step_duration))

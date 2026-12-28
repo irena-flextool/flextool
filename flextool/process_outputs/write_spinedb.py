@@ -54,7 +54,6 @@ from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
 from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.process_outputs.solve_order import SolveLabels, period_solve_labels
-from flextool.process_outputs.out_storage import storage_flows
 from flextool.result_table import ResultTable
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
 
@@ -913,7 +912,7 @@ class _Sets:
         connections = set(s.process_connection)
         sources = {p: n for p, n in s.process_source if p in connections}
         sinks = {p: n for p, n in s.process_sink if p in connections}
-        return cls(SolveLabels.of(s), set(s.process_unit), connections, {storage for storage, _ in storage_flows(s)},
+        return cls(SolveLabels.of(s), set(s.process_unit), connections, {storage for storage, _ in getattr(s, "storage_flow", ())},
                    {p: (p, sources[p], sinks[p]) for p in sources if p in sinks})
 
 

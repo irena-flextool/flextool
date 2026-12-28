@@ -1,324 +1,156 @@
-import pandas as pd
+"""Flows, capacity factors, curtailment, ramps, online states and start-ups of the units (and those of connections).
 
-from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import snap_within
+``r.flow_dt`` has a column (process, source, sink) for each side of a process, the process itself on one of them: what a unit takes
+from a node is (unit, node, unit), what it gives (unit, unit, node).  So a unit has at most one column per node and side.
+"""
+from __future__ import annotations
 
+import polars as pl
 
-def _indirect_units(s) -> set:
-    """Return set of units classified as indirect (2-arc conversion form).
+from flextool.process_outputs._annualize import annualized, periods_of
+from flextool.result_table import ResultTable
 
-    An indirect unit has BOTH a row where ``source == p`` and a row where
-    ``sink == p`` in ``process_source_sink`` — i.e. the topology was split
-    into separate input-side and output-side arcs.  Direct-method and
-    profile/noConversion units have at most one of those, never both.
-
-    This mirrors v3.32.0's ordering convention for the wide-pivot output
-    CSVs (``unit__outputNode__dt.csv`` etc.): direct-method units listed
-    first (in alphabetical order), then indirect units.  v3.32.0 inherited
-    the partition from the legacy ``write_process_arc_unions`` union order
-    (process_arc_unions.py L248-263) which placed ``*_direct.csv`` sets
-    ahead of the indirect/noConversion ones.
-    """
-    if s.process_source_sink is None or len(s.process_source_sink) == 0:
-        return set()
-    procs = s.process_source_sink.get_level_values('process')
-    srcs = s.process_source_sink.get_level_values('source')
-    snks = s.process_source_sink.get_level_values('sink')
-    as_source = {p for p, src in zip(procs, srcs) if src == p}
-    as_sink = {p for p, snk in zip(procs, snks) if snk == p}
-    return as_source & as_sink
+#: Hours of a year: a period's energy per year over them is its average power.
+HOURS = 8760.0
 
 
-def _sort_unit_node_columns(df: pd.DataFrame, indirect: set) -> pd.DataFrame:
-    """Reorder a (unit, node) MultiIndex column frame to match v3.32.0.
+def _of(processes: pl.DataFrame) -> pl.Expr:
+    """The condition that the level ``process`` is one of *processes*."""
+    return pl.col("process").is_in(processes["process"].to_list())
 
-    Partition: direct units first, indirect units last.  Alphabetical by
-    (unit, node) within each partition.
-    """
-    if df.empty or df.columns.empty:
-        return df
-    sorted_cols = sorted(
-        df.columns,
-        key=lambda c: (c[0] in indirect, c[0], c[1]),
-    )
-    return df.reindex(columns=pd.MultiIndex.from_tuples(
-        sorted_cols, names=df.columns.names,
-    ))
+
+def _indirect_units(s) -> list[str]:
+    """The units converted in two steps (an arc into the unit and one out of it in ``process_source_sink``).  They come after the
+    direct units in the flow tables, as in FlexTool 3.32 (which listed its arc sets in that order)."""
+    arcs = s.process_source_sink
+    takes, gives = (arcs.filter(pl.col("process") == pl.col(side))["process"] for side in ("sink", "source"))
+    return takes.filter(takes.is_in(gives.implode())).to_list()
+
+
+def _in_unit_order(table: ResultTable, s) -> ResultTable:
+    """*table* with its (unit, node) columns by name, the direct units first."""
+    return table.column_order(pl.col("unit").is_in(_indirect_units(s)), "unit", "node")
 
 
 def unit_outputNode(par, s, v, r, debug):
-    """Unit output node flow for periods and time"""
-
-    results = []
-
-    if r.flow_dt.empty:
-        return results
-
-    # Calculate timestep-level results first
-    result_multi_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['unit', 'node']))
-
-    # Filter columns: unit processes that have sinks
-    unit_sink_cols = r.flow_dt.columns[
-        r.flow_dt.columns.get_level_values(0).isin(s.process_unit) &
-        r.flow_dt.columns.to_series().apply(lambda col: (col[0], col[2]) in s.process_sink)
-    ]
-
-    for col in unit_sink_cols:
-        u, source, sink = col
-        result_multi_dt[(u, sink)] = r.flow_dt[col]
-
-    # Reorder columns to match v3.32.0's direct-then-indirect / alphabetical
-    # ordering — replaces the upstream ``flow_dt.columns`` order which is
-    # non-deterministic at HEAD (polars ``unique()`` after sort).
-    indirect = _indirect_units(s)
-    result_multi_dt = _sort_unit_node_columns(result_multi_dt, indirect)
-
-    # The flows are snapped where the solution is read (_solver_noise); ``+ 0.0`` turns a ``-0.0`` into ``0.0``.
-    result_multi_dt = result_multi_dt + 0.0
-
-    # Return timestep results
-    results.append((result_multi_dt, 'unit_outputNode_dt_ee'))
-
-    # Aggregate to period level.  v_flow is in MW (MWh/h) — multiply by
-    # step_duration to get MWh per step, weight each (d, t) by
-    # par.timestep_weight (=1.0 with no/uniform timeset_weights →
-    # byte-identical), then sum and annualize.
-    result_multi_d = annualize_dt_to_d(
-        result_multi_dt, par.timestep_weight,
-        par.complete_period_share_of_year, par.step_duration,
-    )
-    result_multi_d = result_multi_d + 0.0
-
-    # Return period results
-    results.append((result_multi_d, 'unit_outputNode_d_ee'))
-
-    return results
+    """What each unit gives to each of its output nodes: MW per step, MWh a year per period."""
+    if r.flow_dt.is_empty:
+        return []
+    outputs = s.process_sink.filter(_of(s.process_unit))
+    # An output node without a flow column has no column (missing="skip").
+    flow_dt = _in_unit_order(r.flow_dt.pick(outputs, missing="skip").with_levels(unit="process", node="sink"), s)
+    return [(flow_dt, "unit_outputNode_dt_ee"), (annualized(flow_dt, par, power=True), "unit_outputNode_d_ee")]
 
 
 def unit_inputNode(par, s, v, r, debug):
-    """Unit input node flow for periods and time"""
-
-    results = []
-
-    if r.flow_dt.empty:
-        return results
-
-    # Calculate timestep-level results first
-    result_multi_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['unit', 'node']))
-
-    # Filter columns: unit processes that have sources
-    unit_source_cols = r.flow_dt.columns[
-        r.flow_dt.columns.get_level_values(0).isin(s.process_unit) &
-        r.flow_dt.columns.to_series().apply(lambda col: (col[0], col[1]) in s.process_source)
-    ]
-
-    for col in unit_source_cols:
-        u, source, sink = col
-        result_multi_dt[(u, source)] = -r.flow_dt[col]
-
+    """What each unit takes from each of its input nodes, negative: MW per step, MWh a year per period."""
+    if r.flow_dt.is_empty:
+        return []
+    inputs = s.process_source.filter(_of(s.process_unit))
+    taken = r.flow_dt.pick(inputs, missing="skip").with_levels(unit="process", node="source")
     # The start-up input (startup_input_method): added to the flow of a startup_and_input arc, its own column for a
     # startup_only arc (which has no flow).  MW-average over the step, as the flows.
-    draw = getattr(r, 'startup_draw_dt', None)
-    if draw is not None and len(draw.columns):
-        for u, n in draw.columns:
-            if u not in s.process_unit:
-                continue
-            taken = -draw[(u, n)].reindex(result_multi_dt.index)
-            result_multi_dt[(u, n)] = (result_multi_dt[(u, n)].add(taken, fill_value=0.0)
-                                       if (u, n) in result_multi_dt.columns else taken)
+    draw = _startup_draw(s, r)
+    if draw is not None:
+        taken = taken.plus(draw, missing=0)     # an arc without start-ups, a start-up without a flow: 0 on the other side
+    flow_dt = _in_unit_order(taken.scaled(-1.0), s)
+    return [(flow_dt, "unit_inputNode_dt_ee"), (annualized(flow_dt, par, power=True), "unit_inputNode_d_ee")]
 
-    # Reorder columns to match v3.32.0's direct-then-indirect / alphabetical
-    # ordering (see ``unit_outputNode`` for rationale).
-    indirect = _indirect_units(s)
-    result_multi_dt = _sort_unit_node_columns(result_multi_dt, indirect)
 
-    # ``-0.0`` → ``0.0`` (see ``unit_outputNode``).
-    result_multi_dt = result_multi_dt + 0.0
-
-    # Return timestep results
-    results.append((result_multi_dt, 'unit_inputNode_dt_ee'))
-
-    # Aggregate to period level.  v_flow is MW — multiply by step_duration
-    # to get MWh per step, weight each (d, t) by par.timestep_weight (=1.0
-    # with no/uniform timeset_weights → byte-identical), then sum/annualize.
-    result_multi_d = annualize_dt_to_d(
-        result_multi_dt, par.timestep_weight,
-        par.complete_period_share_of_year, par.step_duration,
-    )
-    result_multi_d = result_multi_d + 0.0
-
-    # Return period results
-    results.append((result_multi_d, 'unit_inputNode_d_ee'))
-
-    return results
+def _startup_draw(s, r) -> "ResultTable | None":
+    """The start-up input of the units by (unit, node), MW; None without one."""
+    draw = getattr(r, "startup_draw_dt", None)
+    draw = None if draw is None else draw.where(columns=_of(s.process_unit)).with_levels(unit="process", node="node")
+    return None if draw is None or not draw.columns.height else draw
 
 
 def unit_startup_energy(par, s, v, r, debug):
     """Start-up input energy of each unit from each start-up input node (unit__inputNode.startup_input_method
     startup_and_input / startup_only): MWh taken in each step, and the period sum scaled to a full year."""
-    results = []
-    draw = getattr(r, 'startup_draw_dt', None)
-    if draw is None or len(draw.columns) == 0:
-        return results
-    cols = draw.columns[draw.columns.get_level_values('process').isin(s.process_unit)]
-    if len(cols) == 0:
-        return results
-    energy_dt = draw[cols].mul(par.step_duration.reindex(draw.index), axis=0)
-    energy_dt.columns = pd.MultiIndex.from_tuples(list(cols), names=['unit', 'node'])
-    energy_dt = energy_dt + 0.0
-    results.append((energy_dt, 'unit_startup_energy_dt_ee'))
-    energy_d = annualize_dt_to_d(energy_dt, par.timestep_weight, par.complete_period_share_of_year) + 0.0
-    results.append((energy_d, 'unit_startup_energy_d_ee'))
-    return results
+    draw = _startup_draw(s, r)
+    if draw is None:
+        return []
+    energy_dt = draw.times(par.step_duration)
+    return [(energy_dt, "unit_startup_energy_dt_ee"), (annualized(energy_dt, par, power=False), "unit_startup_energy_d_ee")]
+
+
+def capacity_factor(energy_d: ResultTable, par, r) -> ResultTable:
+    """The energy *energy_d* of each period (not scaled to a year) over what the capacity of the process gives in the hours of the period.
+    Empty where the capacity is 0 (an investment candidate that is not built), and in a period that has a capacity or a
+    share of a year but no flow."""
+    share = par.complete_period_share_of_year
+    periods = periods_of(energy_d, r.entity_all_capacity, share)
+    energy_d, capacity, share = (t.on_rows(periods, missing="empty") for t in (energy_d, r.entity_all_capacity, share))
+    return energy_d.ratio(capacity).ratio(share.scaled(HOURS))
 
 
 def unit_cf_outputNode(par, s, v, r, debug):
     """Unit capacity factors by output node for periods"""
-    complete_hours = par.complete_period_share_of_year * 8760
-    unit_cols = r.process_sink_flow_d.columns[r.process_sink_flow_d.columns.get_level_values(0).isin(s.process_unit)]
-    unit_capacity = r.entity_all_capacity[unit_cols.droplevel(1).unique()].rename_axis('process', axis=1)
-    unit_capacity.columns = unit_capacity.columns.get_level_values(0)
-    results = r.process_sink_flow_d[unit_cols].div(unit_capacity, level=0).div(complete_hours, axis=0)
-    # Capacity factor is undefined for units with no capacity (e.g. an un-built
-    # investment candidate, capacity == 0).  Dividing a tiny LP residual flow by
-    # zero capacity yields +/-inf; collapse those to NaN so downstream reductions
-    # (plot sums/means) skip them instead of summing +inf and -inf into a
-    # spurious NaN (RuntimeWarning: invalid value encountered in reduce).
-    results = results.replace([float('inf'), float('-inf')], float('nan'))
-    results.columns.names = ['unit', 'sink']
-    return results, 'unit_outputs_cf_d_ee'
+    flow_d = r.process_sink_flow_d.where(columns=_of(s.process_unit))
+    return capacity_factor(flow_d, par, r).with_levels(unit="process", sink="sink"), "unit_outputs_cf_d_ee"
 
 
 def unit_cf_inputNode(par, s, v, r, debug):
     """Unit capacity factors by input node for periods"""
     # !!! This should account for efficiency losses in direct conversion units (but it does not)
-    complete_hours = par.complete_period_share_of_year * 8760
-    unit_source = r.process_source_flow_d.columns[r.process_source_flow_d.columns.get_level_values(0).isin(s.process_unit)]
-    unit_capacity = r.entity_all_capacity[unit_source.droplevel(1).unique()].rename_axis('process', axis=1)
-    unit_capacity.columns = unit_capacity.columns.get_level_values(0)
-    results = r.process_source_flow_d[unit_source].div(unit_capacity, level=0).div(complete_hours, axis=0)
-    # CF undefined for zero-capacity units -> NaN (see unit_cf_outputNode).
-    results = results.replace([float('inf'), float('-inf')], float('nan'))
-    results.columns.names = ['unit', 'source']
-    return results, 'unit_inputs_cf_d_ee'
+    flow_d = r.process_source_flow_d.where(columns=_of(s.process_unit))
+    return capacity_factor(flow_d, par, r).with_levels(unit="process", source="source"), "unit_inputs_cf_d_ee"
 
 
 def unit_VRE_curtailment_and_potential(par, s, v, r, debug):
-    """Unit VRE curtailment and potential for both periods and timesteps"""
+    """The potential of each VRE unit at each output node with an upper_limit profile, what of it is not used and its share of the
+    potential: per step (MW), and per period (MWh a year)."""
+    if r.flow_dt.is_empty or r.potentialVREgen_dt.is_empty:
+        return []
+    # The arcs in the order of the flows.
+    arcs = (r.flow_dt.columns.filter(_of(s.process_VRE)).join(s.process_sink, on=["process", "sink"], how="semi", maintain_order="left")
+            .join(r.potentialVREgen_dt.columns, left_on=["process", "sink"], right_on=["process", "node"], how="semi", maintain_order="left"))
 
-    results = []
-    vre_processes = s.process_VRE.unique()
+    def of_arcs(table: ResultTable, node: str) -> ResultTable:
+        named = arcs.select("process", pl.col("sink").alias(node)) if node == "node" else arcs
+        return table.pick(named).with_levels(unit="process", sink=node)
 
-    # Timestep-level curtailment (absolute values) - calculate first
-    if not r.flow_dt.empty and not r.potentialVREgen_dt.empty:
-        curtail_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['unit', 'sink']))
-        potential_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['unit', 'sink']))
-
-        # Within the floors of the flow and the potential (its capacity's) the curtailment is 0 (_solver_noise).
-        for col in r.flow_dt.columns:
-            u, source, sink = col
-            if u in vre_processes and (u, sink) in s.process_sink and (u, sink) in r.potentialVREgen_dt.columns:
-                curtail_dt[u, sink] = snap_within(r.potentialVREgen_dt[(u, sink)] - r.flow_dt[col],
-                                                  r.flow_floor_dt[col] + r.potentialVREgen_floor_dt[(u, sink)])
-                potential_dt[u, sink] = r.potentialVREgen_dt[(u, sink)]
-
-        results.append((curtail_dt, 'unit_curtailment_outputNode_dt_ee'))
-        results.append((potential_dt, 'unit_VRE_potential_outputNode_dt_ee'))
-
-        # Calculate curtailment share at timestep level
-        curtail_share_dt = (curtail_dt / potential_dt).where(potential_dt != 0, 0)
-        results.append((curtail_share_dt, 'unit_curtailment_share_outputNode_dt_ee'))
-
-        # Aggregate to period level, annualised like the flows (MWh per
-        # year): curtail_dt / potential_dt are MW — × step_duration (MWh per
-        # step), × timestep_weight (1.0 with no/uniform timeset_weights), Σ
-        # over the period, ÷ complete_period_share_of_year.  Numerator and
-        # denominator share every factor, so the curtailment share is the
-        # ratio of the sample sums.
-        curtail_period = annualize_dt_to_d(
-            curtail_dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration)
-        potential_period = annualize_dt_to_d(
-            potential_dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration)
-
-        # Calculate curtailment share at period level (ratio — step_duration cancels)
-        curtail_share_period = (curtail_period / potential_period).where(potential_period != 0, 0)
-
-        results.append((curtail_period, 'unit_curtailment_outputNode_d_ee'))
-        results.append((curtail_share_period, 'unit_curtailment_share_outputNode_d_ee'))
-        results.append((potential_period, 'unit_VRE_potential_outputNode_d_ee'))
-
-    return results
+    flow, flow_floor = of_arcs(r.flow_dt, "sink"), of_arcs(r.flow_floor_dt, "sink")
+    potential_dt, potential_floor = of_arcs(r.potentialVREgen_dt, "node"), of_arcs(r.potentialVREgen_floor_dt, "node")
+    # Within the floors of the flow and the potential (its capacity's) the curtailment is 0 (_solver_noise).
+    curtail_dt = potential_dt.minus(flow).zero_within(flow_floor.plus(potential_floor))
+    # Numerator and denominator share every factor, so the share of a period is the ratio of the sample sums.
+    curtail_d, potential_d = annualized(curtail_dt, par, power=True), annualized(potential_dt, par, power=True)
+    return [(curtail_dt, "unit_curtailment_outputNode_dt_ee"),
+            (potential_dt, "unit_VRE_potential_outputNode_dt_ee"),
+            (curtail_dt.ratio(potential_dt, by_zero=0), "unit_curtailment_share_outputNode_dt_ee"),
+            (curtail_d, "unit_curtailment_outputNode_d_ee"),
+            (curtail_d.ratio(potential_d, by_zero=0), "unit_curtailment_share_outputNode_d_ee"),
+            (potential_d, "unit_VRE_potential_outputNode_d_ee")]
 
 
 def unit_ramps(par, s, v, r, debug):
-    """Unit ramps by input and output nodes for timesteps"""
+    """The change of each unit's outputs and inputs from the step before (MW), in the order of the flows; empty at a step without
+    one before it."""
+    if r.ramp_dt.is_empty:
+        return []
     results = []
-    if r.ramp_dt.empty:
-        return results
-
-    # Output node ramps
-    process_sink_ramp_output = s.process_sink[s.process_sink.get_level_values(0).isin(s.process_unit)]
-    pss_ramp_output = r.ramp_dt.columns[r.ramp_dt.columns.droplevel(1).isin(process_sink_ramp_output)]
-    ramp_output = r.ramp_dt[pss_ramp_output]
-    ramp_output.columns = ramp_output.columns.droplevel(1)  # Remove 'source' from (process, source, sink) to get (unit, source)
-    ramp_output.columns.names = ['unit', 'sink']
-    results.append((ramp_output, 'unit_ramp_outputs_dt_ee'))
-
-    # Input node ramps
-    process_source_ramp_input = s.process_source[s.process_source.get_level_values(0).isin(s.process_unit)]
-    pss_ramp_input = r.ramp_dt.columns[r.ramp_dt.columns.droplevel(2).isin(process_source_ramp_input)]
-    ramp_input = r.ramp_dt[pss_ramp_input]
-    ramp_input.columns = ramp_input.columns.droplevel(2)  # Remove 'sink' from (process, source, sink) to get (unit, source)
-    ramp_input.columns.names = ['unit', 'source']
-    results.append((ramp_input, 'unit_ramp_inputs_dt_ee'))
-
+    for arcs, side, name in ((s.process_sink, "sink", "unit_ramp_outputs_dt_ee"), (s.process_source, "source", "unit_ramp_inputs_dt_ee")):
+        columns = r.ramp_dt.columns.join(arcs.filter(_of(s.process_unit)), on=["process", side], how="semi", maintain_order="left")
+        results.append((r.ramp_dt.pick(columns).with_levels(**{"unit": "process", side: side}), name))
     return results
+
+
+def _online_and_startup(processes: pl.DataFrame, par, s, r, kind: str) -> list:
+    """The units online of each of *processes* with a start-up method (a number of units), their average over the hours of the period,
+    and their start-ups a year."""
+    online = processes.join(s.process_online, on="process", how="semi", maintain_order="left")
+    online_dt = r.process_online_dt.pick(online)
+    return [(online_dt, f"{kind}_online_dt_e"),
+            (annualized(online_dt, par, power=True, weighted=False).scaled(1.0 / HOURS), f"{kind}_online_average_d_e"),
+            (annualized(r.process_startup_dt.pick(online), par, power=False), f"{kind}_startup_d_e")]
 
 
 def unit_online_and_startup(par, s, v, r, debug):
     """Unit online status and startups for timesteps and periods"""
-    results = []
-
-    # 1. Online units dt
-    online_units_dt = r.process_online_dt[s.process_unit.intersection(s.process_online)]
-    results.append((online_units_dt, 'unit_online_dt_e'))
-
-    # 2. Average online status at period level (weighted by step_duration)
-    complete_hours = par.complete_period_share_of_year * 8760
-    online_units_d = online_units_dt.mul(par.step_duration, axis=0).groupby('period').sum().div(complete_hours, axis=0)
-    results.append((online_units_d, 'unit_online_average_d_e'))
-
-    # 3. Startups annualized to period level.  Raw startups only cover modeled
-    # timesteps; weight each by p_timestep_weight and divide by the period share
-    # of a year so the value is an annual count (same convention as flows).
-    units_online = s.process_unit.intersection(s.process_online)
-    startup_units_d = annualize_dt_to_d(
-        r.process_startup_dt[units_online], par.timestep_weight,
-        par.complete_period_share_of_year)
-    results.append((startup_units_d, 'unit_startup_d_e'))
-
-    return results
+    return _online_and_startup(s.process_unit, par, s, r, "unit")
 
 
 def connection_online_and_startup(par, s, v, r, debug):
     """Connection online status and startups for timesteps and periods (connections with a startup_method)"""
-    results = []
-    connections_online = s.process_connection.intersection(s.process_online)
-
-    # 1. Online connections dt (count of unitsize)
-    online_dt = r.process_online_dt[connections_online]
-    results.append((online_dt, 'connection_online_dt_e'))
-
-    # 2. Average online status at period level (weighted by step_duration)
-    complete_hours = par.complete_period_share_of_year * 8760
-    online_d = online_dt.mul(par.step_duration, axis=0).groupby('period').sum().div(complete_hours, axis=0)
-    results.append((online_d, 'connection_online_average_d_e'))
-
-    # 3. Startups annualized to period level (as for units)
-    startup_d = annualize_dt_to_d(
-        r.process_startup_dt[connections_online], par.timestep_weight,
-        par.complete_period_share_of_year)
-    results.append((startup_d, 'connection_startup_d_e'))
-
-    return results
-
+    return _online_and_startup(s.process_connection, par, s, r, "connection")

@@ -542,10 +542,11 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
 
 #: The parts of the program that work on polars only; the other modules of ``process_outputs`` are converted one by one.
 _ON_POLARS = ("flextool/plot_outputs", "flextool/scenario_comparison", "flextool/calibrate", "flextool/assistant", "flextool/gui",
-              "flextool/lean_parquet.py", "flextool/result_table.py")
+              "flextool/lean_parquet.py", "flextool/result_table.py",
+              *(f"flextool/process_outputs/{name}.py" for name in ("_annualize", "out_flowgroup", "out_flows", "out_group", "out_node", "out_storage")))
 
 
-def test_plots_comparison_and_readers_do_not_import_pandas():
+def test_the_parts_on_polars_do_not_import_pandas():
     """Checks the import statements, also those inside functions.  It does not prove that pandas stays unloaded: a module they
     import may still import it."""
     hits = []

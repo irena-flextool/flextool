@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from tests.db_utils import storage_rows
-from tests._support.result_frames import frames, tables
+from tests._support.result_frames import frames, given, table, tables
 from tests.engine._unit_db import RunCache, b64, time_map, write_run_outputs
 
 STEPS = ["t0001", "t0002", "t0003", "t0004"]
@@ -129,7 +129,7 @@ def test_internal_entities_are_hidden_and_reported_under_the_storage() -> None:
     reports under the storage."""
     from flextool.process_outputs.out_storage import by_storage, hide_internal_entities
 
-    s = _internal_sets()
+    s = given(_internal_sets())
     dt = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
     node_table = pd.DataFrame([[1.0, 2.0]] * 2, index=dt, columns=pd.Index(["n1", "S|state"], name="node"))
     flows = pd.DataFrame([[1.0, 2.0, 3.0]] * 2, index=dt, columns=pd.MultiIndex.from_tuples(
@@ -142,8 +142,7 @@ def test_internal_entities_are_hidden_and_reported_under_the_storage() -> None:
     dispatch = pd.MultiIndex.from_tuples([("g", "u1", "u1", "n1"), ("g", "S|flow", "S|flow", "n1")],
                                          names=["group", "process", "unit", "node"])
     dc_connections = pd.Index(["c1", "S|flow"], name="connection")
-    state = pd.DataFrame([[5.0]] * 2, index=dt, columns=pd.Index(["S|state"], name="node"))
-    state.columns = by_storage(state.columns, s)
+    state = by_storage(table(pd.DataFrame([[5.0]] * 2, index=dt, columns=pd.Index(["S|state"], name="node"))), s)
     results = {"node_prices_dt_e": node_table, "unit_outputNode_dt_ee": flows, "connection_capacity_ed_p": capacity,
                "node_inflow__dt": series, "group_node": group_node,
                "nodeGroupDispatch__process__unit__to_node_Not_in_aggregate": dispatch,
@@ -168,7 +167,7 @@ def test_the_debug_annuity_table_keeps_the_engine_names() -> None:
     ``storage_*`` table with an internal entity in another level."""
     from flextool.process_outputs.out_storage import hide_internal_entities
 
-    s = _internal_sets()
+    s = given(_internal_sets())
     rows = pd.MultiIndex.from_tuples([("solve1", "p1")], names=["solve", "period"])
     annuity = pd.DataFrame([[1.0, 2.0]], index=rows, columns=pd.Index(["u1", "S|flow"], name="entity"))
     flow = pd.DataFrame([[3.0]], index=rows, columns=pd.MultiIndex.from_tuples([("S", "S|flow")],

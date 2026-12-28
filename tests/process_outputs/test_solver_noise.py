@@ -73,6 +73,7 @@ def test_capacity_floor_sums_the_decisions_in_service() -> None:
 def _curtailment(potential, output, flow_floor):
     """unit_curtailment_outputNode_dt_ee of a VRE unit PV at node elec over the two 1-h steps of INDEX."""
     from flextool.process_outputs.out_flows import unit_VRE_curtailment_and_potential
+    from tests._support.result_frames import output_frames
 
     s = SimpleNamespace(process_VRE=pd.Index(["PV"], name="process"),
                         process_sink=pd.MultiIndex.from_tuples([("PV", "elec")], names=["process", "sink"]),
@@ -86,9 +87,8 @@ def _curtailment(potential, output, flow_floor):
                         potentialVREgen_floor_dt=pot * 0.0,
                         entity_all_capacity=pd.DataFrame({"PV": [14571.0]}, index=pd.Index(["p1"], name="period")))
     par = SimpleNamespace(timestep_weight=pd.Series(1.0, index=INDEX), step_duration=pd.Series(1.0, index=INDEX),
-                          complete_period_share_of_year=pd.Series({"p1": 2.0 / 8760.0}))
-    tables = {name: df for df, name in unit_VRE_curtailment_and_potential(par, s, None, r, False)}
-    return tables
+                          complete_period_share_of_year=pd.Series({"p1": 2.0 / 8760.0}).rename_axis("period"))
+    return output_frames(unit_VRE_curtailment_and_potential, par, s, None, r)
 
 
 def test_a_real_small_curtailment_of_a_large_plant_is_kept() -> None:

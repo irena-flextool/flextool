@@ -1,6 +1,6 @@
 import pandas as pd
 
-from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._pandas_bridge import annualize_dt_to_d
 from flextool.process_outputs._solver_noise import snap_within
 
 

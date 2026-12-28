@@ -1,68 +1,60 @@
 """Output functions for node group results."""
-import pandas as pd
+from __future__ import annotations
 
-from flextool.process_outputs._annualize import annualize_dt_to_d, realized_timestep_weight
-from flextool.process_outputs._solver_noise import snap_within
+from dataclasses import replace
+
+import polars as pl
+
+from flextool.process_outputs._annualize import annualized, realized_timestep_weight
 from flextool.process_outputs.out_storage import storage_group_flows
+from flextool.result_table import ResultTable
 
 
-def _get_group_nodes_with_inflow(s, g: str) -> list[str]:
-    """Return nodes in group g that have an inflow method (not 'no_inflow')."""
-    group_nodes = (
-        s.group_node[s.group_node.get_level_values('group') == g]
-        .get_level_values('node')
-        .tolist()
-    )
-    if hasattr(s, 'node__inflow_method'):
-        no_inflow_nodes = {n for (n, method) in s.node__inflow_method if method == 'no_inflow'}
-        return [n for n in group_nodes if n not in no_inflow_nodes]
-    return group_nodes
+def _nodes_with_inflow(s) -> pl.DataFrame:
+    """The members ``(group, node)`` of the node groups that have an inflow method (not 'no_inflow')."""
+    methods = getattr(s, "node__inflow_method", None)
+    members = s.group_node.unique(maintain_order=True)
+    return members if methods is None else members.join(methods.filter(pl.col("method") == "no_inflow"), on="node", how="anti", maintain_order="left")
 
 
-def _group_vre_flow(par, s, r, group_nodes) -> pd.Series:
-    """VRE generation into the member nodes of a group [MWh/step].
-
-    Sums ``r.flow_dt`` (MW) over the arcs of the VRE processes whose sink is
-    one of ``group_nodes`` and multiplies by ``step_duration``.  The node-group
-    indicators and ``nodeGroup_VRE_share`` both take the VRE energy from here,
-    so '2. VRE share of demand' and ``nodeGroup_VRE_share_d_g`` agree.
-    """
-    vre_processes = s.process_VRE.get_level_values('process')
-    cols = r.flow_dt.columns
-    vre_cols = cols[
-        cols.get_level_values('sink').isin(group_nodes)
-        & cols.get_level_values('process').isin(vre_processes)
-        & cols.isin(s.process_source_sink_alwaysProcess)
-    ]
-    return r.flow_dt[vre_cols].mul(par.step_duration, axis=0).sum(axis=1)
+def _by_group(table: ResultTable, members: pl.DataFrame, groups: pl.DataFrame, steps: pl.DataFrame, side: str = "node") -> ResultTable:
+    """*table* on the realized *steps*, its columns summed over the nodes (its level *side*) that *members* ``(group, node)`` gives each of
+    *groups*; 0 for a group without such a column and at a step the table lacks."""
+    if not table.columns.height:
+        table = ResultTable.of_matrix(steps, pl.DataFrame(schema={side: pl.String}), [])
+    of = members.join(groups, on="group", how="semi", maintain_order="left").rename({"node": side})
+    return table.pick(of, missing="skip").sum_columns(["group"]).pick(groups, missing=0).on_rows(steps, missing=0)
 
 
-def _safe_ratio(num, den):
-    """``num / den`` with 0 where ``den`` is 0 (never ±inf or NaN)."""
-    return (num / den.where(den != 0)).fillna(0.0)
+def _vre_flows(s, r) -> ResultTable:
+    """The flows of the VRE processes (MW).  The node-group indicators and ``nodeGroup_VRE_share`` both take the VRE energy from
+    here, so '2. VRE share of demand' and ``nodeGroup_VRE_share_d_g`` agree."""
+    return r.flow_dt.where(columns=pl.col("process").is_in(s.process_VRE["process"].to_list()))
 
 
-def _horizon_weights(par, periods) -> pd.Series:
-    """``years_represented[d] / complete_period_share_of_year[d]`` per period: turns a weighted sample sum of
-    the period into its energy over the years the period represents."""
+def _share(part: ResultTable, whole: ResultTable) -> ResultTable:
+    """``part / whole``, 0 where *whole* is 0 or empty."""
+    return part.ratio(whole, by_zero=0).filled(0.0)
+
+
+def _horizon_sum(sums_d: ResultTable, par) -> ResultTable:
+    """``Σ_d years[d]·sums[d]/share[d]``: the total over the horizon of weighted per-period sample sums, one row ``horizon`` *total*.
+    ``years_represented[d] / complete_period_share_of_year[d]`` turns the sample sum of a period into its energy over the years
+    the period represents."""
+    periods = sums_d.rows
+    given = getattr(par, "years_represented_d", None)
     # No years_represented: every period represents one year (the model default).
-    years_d = getattr(par, 'years_represented_d', None)
-    years = (years_d.reindex(periods).fillna(1.0) if years_d is not None
-             else pd.Series(1.0, index=periods))
-    share = par.complete_period_share_of_year.reindex(periods)
-    return years.div(share.where(share != 0))
+    years = (ResultTable.total(periods, pl.repeat(1.0, periods.height, eager=True)) if given is None
+             else given.on_rows(periods, missing="empty").filled(1.0))
+    factor = years.ratio(par.complete_period_share_of_year.on_rows(periods, missing="empty")).filled(0.0)
+    one_label = periods.with_columns(horizon=pl.lit("total")).select("horizon")
+    return replace(sums_d.times(factor), rows=one_label).sum_rows(["horizon"])
 
 
-def _horizon_sum(sums_d: pd.DataFrame | pd.Series, par, level: str = 'period'):
-    """``Σ_d years[d]·sums[d]/share[d]``: the horizon total of weighted per-period sample sums (rows: ``level``
-    is the period; the other row levels are kept)."""
-    periods = sums_d.index.get_level_values(level)
-    factor = _horizon_weights(par, periods.unique()).reindex(periods).fillna(0.0).to_numpy()
-    weighted = sums_d.mul(factor, axis=0)
-    others = [n for n in sums_d.index.names if n != level]
-    if others:
-        return weighted.groupby(level=others, sort=False).sum()
-    return weighted.sum(axis=0)
+def _measures(parts: dict[str, ResultTable]) -> ResultTable:
+    """The tables *parts* (columns ``group``) as one, rows (group, …), a column ``parameter`` for each."""
+    named = [table.with_levels(group="group", parameter=pl.lit(name)) for name, table in parts.items()]
+    return named[0].beside(*named[1:]).stacked("group", first=True)
 
 
 def nodeGroup_indicators(par, s, v, r, debug):
@@ -92,186 +84,55 @@ def nodeGroup_indicators(par, s, v, r, debug):
     inflow.  In a stochastic fan every branch period counts with its years, so
     the horizon total adds up all the paths (the known 'y' limitation).
     """
+    groups, steps = s.nodeGroupIndicators, s.dt_realize_dispatch
+    if not groups.height:
+        return []
+    weight = realized_timestep_weight(par, steps, what='Node group results')
+    duration = par.step_duration
+    members = s.group_node.unique(maintain_order=True)
 
-    results = []
+    def of_groups(table: ResultTable, of: pl.DataFrame = members, side: str = "node") -> ResultTable:
+        return _by_group(table, of, groups, steps, side)
 
-    if not list(s.nodeGroupIndicators):
-        return results
+    # Flows, potentials and slacks are MW at the step: times the step duration they are MWh/step, as the inflow is.
+    inflow = of_groups(par.node_inflow, _nodes_with_inflow(s)).scaled(-1.0)
+    vre_flows = _vre_flows(s, r)
+    vre = of_groups(vre_flows, side="sink").times(duration)
+    # The curtailment is taken on the arcs that have a potential (VRE arcs with an upper_limit profile into a member node), as in
+    # unit_curtailment_outputNode: the flow of a VRE arc without a profile adds no potential, so it must not offset the
+    # curtailment.
+    of_vre = pl.col("process").is_in(s.process_VRE["process"].to_list())
+    potentials, potential_floors = r.potentialVREgen_dt.where(columns=of_vre), r.potentialVREgen_floor_dt.where(columns=of_vre)
+    profiled = vre_flows.columns.join(potentials.columns.rename({"node": "sink"}), on=["process", "sink"], how="semi", maintain_order="left")
+    potential = of_groups(potentials)
+    # Within the floors of the flows and the potentials it is 0 (_solver_noise).
+    floor = of_groups(potential_floors).plus(of_groups(r.flow_floor_dt.pick(profiled), side="sink"))
+    curtailed = potential.minus(of_groups(vre_flows.pick(profiled), side="sink")).zero_within(floor).clipped(lower=0.0).times(duration)
+    potential = potential.times(duration)
+    in_balance = members.join(pl.concat([s.node_balance, s.node_balance_period]), on="node", how="semi", maintain_order="left")
+    unserved, excess = (of_groups(slack, in_balance).clipped(lower=0.0).times(duration) for slack in (v.q_state_up, v.q_state_down))
+    annualized_inflow = inflow.times(weight).ratio(par.complete_period_share_of_year)
+    by_step = _measures({
+        '1. Loss of load': unserved, '2. VRE generation': vre, '3. Excess load': excess, '4. Curtailed VRE': curtailed,
+        '5. Timestep inflow': inflow, '6. Curtailed VRE of potential VRE': _share(curtailed, potential),
+        '7. Annualized inflow': annualized_inflow, '8. VRE share of demand': _share(vre, inflow)})
 
-    # Get time steps
-    dt_index = s.dt_realize_dispatch  # Should be MultiIndex with (period, time)
-    weight = realized_timestep_weight(par, dt_index, what='Node group results')
+    # Period level: ratios of the weighted period sums (see the docstring); the horizon: of these scaled to the years the period
+    # represents (Σ_d y_d·Σ_t w·X / share_d).
+    unserved, vre, excess, curtailed, inflow, potential = sums_d = [
+        t.times(weight).sum_rows(["period"]) for t in (unserved, vre, excess, curtailed, inflow, potential)]
+    sums_h = [_horizon_sum(t, par) for t in sums_d]
 
-    # Calculate timestep-level results first
-    results_dt = []
-    # Weighted energies per (group, period, time) for the period shares
-    weighted_dt = []
+    def shares(unserved, vre, excess, curtailed, inflow, potential, inflow_name: str, inflow_shown: ResultTable) -> ResultTable:
+        return _measures({
+            '1. Loss of load share': _share(unserved, inflow), '2. VRE share of demand': _share(vre, inflow),
+            '3. Excess load share': _share(excess, inflow), '4. Curtailed VRE of demand': _share(curtailed, inflow),
+            inflow_name: inflow_shown, '6. Curtailed VRE of potential VRE': _share(curtailed, potential)})
 
-    for g in s.nodeGroupIndicators:
-        group_nodes = (
-            s.group_node[s.group_node.get_level_values('group').isin([g])]
-            .get_level_values('node')
-            .tolist()
-        )
-        group_nodes_with_inflow = _get_group_nodes_with_inflow(s, g)
-
-        # 1. pdtNodeInflow (negative sum)
-        if group_nodes_with_inflow:
-            group_inflow = -par.node_inflow[group_nodes_with_inflow].sum(axis=1)
-        else:
-            group_inflow = pd.Series(0, index=dt_index)
-
-        # 2. Sum of annualized inflows [MWh].  Weight each (d, t) by
-        # par.timestep_weight (=1.0 with no/uniform timeset_weights →
-        # byte-identical) so the annualized inflow matches the cost-weighted
-        # objective.  group_inflow itself stays unweighted: it is the raw
-        # '5. Timestep inflow' output; the period shares weight it below.
-        annualized_inflow = group_inflow.mul(par.timestep_weight, axis=0).div(par.complete_period_share_of_year)
-
-        # Flow-derived quantities (r.flow_dt, potentialVREgen_dt) and q_state
-        # slacks are MW at the timestep.  Multiply by step_duration so the
-        # stored timestep value is MWh/step — matching '5. Timestep inflow'
-        # (par.node_inflow is already MWh/step).  This keeps all columns in
-        # consistent energy units so shares and period aggregations work for
-        # any step_duration.
-        step_dur = par.step_duration
-
-        # 3. VRE generation (actual flow) into the group's nodes
-        vre_flow_sum = _group_vre_flow(par, s, r, group_nodes)
-
-        # 4. Potential VRE generation and curtailment.  The curtailment is
-        # taken on the arcs that have a potential (VRE arcs with an
-        # upper_limit profile into a member node), as in
-        # unit_curtailment_outputNode: the flow of a VRE arc without a
-        # profile adds no potential, so it must not offset the curtailment.
-        vre_processes = s.process_VRE.get_level_values('process')
-        potential_cols = r.potentialVREgen_dt.columns[
-            r.potentialVREgen_dt.columns.get_level_values(1).isin(group_nodes) &
-            r.potentialVREgen_dt.columns.get_level_values(0).isin(vre_processes)
-        ]
-        potential_sum = r.potentialVREgen_dt[potential_cols].mul(step_dur, axis=0).sum(axis=1)
-        flow_cols = r.flow_dt.columns
-        profiled_arc = pd.MultiIndex.from_arrays(
-            [flow_cols.get_level_values('process'), flow_cols.get_level_values('sink')]
-        ).isin(potential_cols) & flow_cols.isin(s.process_source_sink_alwaysProcess)
-        profiled_flow_sum = r.flow_dt[flow_cols[profiled_arc]].mul(step_dur, axis=0).sum(axis=1)
-        # Within the floors of the flows and the potentials it is 0 (_solver_noise).
-        curtail_floor = (r.potentialVREgen_floor_dt.reindex(columns=potential_cols).fillna(0.0).sum(axis=1)
-                         .add(r.flow_floor_dt[flow_cols[profiled_arc]].fillna(0.0).sum(axis=1), fill_value=0.0)
-                         .mul(step_dur))
-        curtailed_vre = snap_within(potential_sum - profiled_flow_sum, curtail_floor).clip(lower=0)
-
-        # Filter balance nodes directly from the sets
-        balance_set = set(s.node_balance) | set(s.node_balance_period)
-        balance_nodes = [n for n in group_nodes if n in balance_set]
-
-        # 5. Upward slack (MWh/step)
-        if balance_nodes and not v.q_state_up.empty:
-            up_nodes = v.q_state_up.columns.intersection(balance_nodes)
-            upward_slack = v.q_state_up[up_nodes].sum(axis=1).clip(lower=0)
-            upward_slack = upward_slack.mul(step_dur)
-        else:
-            upward_slack = pd.Series(0, index=dt_index)
-
-        # 6. Downward slack (MWh/step)
-        if balance_nodes and not v.q_state_down.empty:
-            down_nodes = v.q_state_down.columns.intersection(balance_nodes)
-            downward_slack = v.q_state_down[down_nodes].sum(axis=1).clip(lower=0)
-            downward_slack = downward_slack.mul(step_dur)
-        else:
-            downward_slack = pd.Series(0, index=dt_index)
-
-        # Multi-solve handoff: v.* / r.flow_dt span the full union of
-        # sub-solve dt axes, while ``dt_realize_dispatch`` is the
-        # post-roll "realized" subset.  Reindex every component series
-        # to ``dt_index`` so the per-(period, time) DataFrame below
-        # never raises "All arrays must be of the same length".
-        upward_slack = upward_slack.reindex(dt_index, fill_value=0).fillna(0)
-        downward_slack = downward_slack.reindex(dt_index, fill_value=0).fillna(0)
-        vre_flow_sum = vre_flow_sum.reindex(dt_index, fill_value=0)
-        potential_sum = potential_sum.reindex(dt_index, fill_value=0)
-        curtailed_vre = curtailed_vre.reindex(dt_index, fill_value=0)
-        group_inflow = group_inflow.reindex(dt_index, fill_value=0)
-        annualized_inflow = annualized_inflow.reindex(dt_index, fill_value=0)
-
-        # Step shares: curtailment against the potential, VRE against inflow
-        curtailed_vre_share = _safe_ratio(curtailed_vre, potential_sum)
-        vre_share = _safe_ratio(vre_flow_sum, group_inflow)
-
-        # Combine timestep results for this group
-        period_values = dt_index.get_level_values('period')
-        group_result_dt = pd.DataFrame({
-            'group': g,
-            'period': period_values,
-            'time': dt_index.get_level_values('time'),
-            '1. Loss of load': upward_slack.values,
-            '2. VRE generation': vre_flow_sum.values,
-            '3. Excess load': downward_slack.values,
-            '4. Curtailed VRE': curtailed_vre.values,
-            '5. Timestep inflow': group_inflow.values,
-            '6. Curtailed VRE of potential VRE': curtailed_vre_share.values,
-            '7. Annualized inflow': annualized_inflow.values,
-            '8. VRE share of demand': vre_share.values,
-        })
-        results_dt.append(group_result_dt)
-
-        w = weight.values
-        weighted_dt.append(pd.DataFrame({
-            'group': g,
-            'period': period_values,
-            'lol': upward_slack.values * w,
-            'vre': vre_flow_sum.values * w,
-            'excess': downward_slack.values * w,
-            'curt': curtailed_vre.values * w,
-            'inflow': group_inflow.values * w,
-            'pot': potential_sum.values * w,
-        }))
-
-    # Combine all groups for timestep level
-    result_flat_dt = pd.concat(results_dt, ignore_index=True)
-
-    # Create multi-index version for timestep level
-    results_dt_indexed = result_flat_dt.set_index(['group', 'period', 'time'])[
-        ['1. Loss of load', '2. VRE generation', '3. Excess load', '4. Curtailed VRE',
-         '5. Timestep inflow', '6. Curtailed VRE of potential VRE', '7. Annualized inflow', '8. VRE share of demand']
-    ]
-    results_dt_indexed.columns.name = "parameter"
-
-    results.append((results_dt_indexed, 'nodeGroup_gdt_p'))
-
-    # Period level: ratios of the weighted period sums (see the docstring)
-    sums_d = pd.concat(weighted_dt, ignore_index=True).groupby(['group', 'period'], sort=False).sum()
-    annualized_inflow_d = results_dt_indexed['7. Annualized inflow'].groupby(level=['group', 'period'], sort=False).sum()
-
-    results_d_indexed = pd.DataFrame({
-        '1. Loss of load share': _safe_ratio(sums_d['lol'], sums_d['inflow']),
-        '2. VRE share of demand': _safe_ratio(sums_d['vre'], sums_d['inflow']),
-        '3. Excess load share': _safe_ratio(sums_d['excess'], sums_d['inflow']),
-        '4. Curtailed VRE of demand': _safe_ratio(sums_d['curt'], sums_d['inflow']),
-        '5. Annualized inflow': annualized_inflow_d,
-        '6. Curtailed VRE of potential VRE': _safe_ratio(sums_d['curt'], sums_d['pot']),
-    })
-    results_d_indexed.columns.name = "parameter"
-
-    results.append((results_d_indexed, 'nodeGroup_gd_p'))
-
-    # Horizon: the same ratios of the energies over all periods, each period's
-    # weighted sum scaled to a year and times its years represented
-    # (Σ_d y_d·Σ_t w·X / share_d), and the inflow over the horizon.
-    sums_h = _horizon_sum(sums_d, par)
-    results_g = pd.DataFrame({
-        '1. Loss of load share': _safe_ratio(sums_h['lol'], sums_h['inflow']),
-        '2. VRE share of demand': _safe_ratio(sums_h['vre'], sums_h['inflow']),
-        '3. Excess load share': _safe_ratio(sums_h['excess'], sums_h['inflow']),
-        '4. Curtailed VRE of demand': _safe_ratio(sums_h['curt'], sums_h['inflow']),
-        '5. Inflow (horizon total)': sums_h['inflow'],
-        '6. Curtailed VRE of potential VRE': _safe_ratio(sums_h['curt'], sums_h['pot']),
-    })
-    results_g.index.name = 'group'
-    results_g.columns.name = "parameter"
-    results.append((results_g, 'nodeGroup_g_p'))
-
-    return results
+    by_period = shares(*sums_d, '5. Annualized inflow', annualized_inflow.sum_rows(["period"]))
+    horizon = shares(*sums_h, '5. Inflow (horizon total)', sums_h[4])
+    horizon = replace(horizon, rows=horizon.rows.select("group"))
+    return [(by_step, 'nodeGroup_gdt_p'), (by_period, 'nodeGroup_gd_p'), (horizon, 'nodeGroup_g_p')]
 
 
 def nodeGroup_VRE_share(par, s, v, r, debug):
@@ -280,300 +141,83 @@ def nodeGroup_VRE_share(par, s, v, r, debug):
     Time step: ``vre[d,t] / inflow[d,t]`` (0 where the inflow is 0).
     Period: ``Σ_t w[d,t]·vre[d,t] / Σ_t w[d,t]·inflow[d,t]`` with
     ``w = par.timestep_weight`` — a share of the period's inflow, not a mean
-    of the step shares.  The VRE energy comes from ``_group_vre_flow`` (as
+    of the step shares.  The VRE energy comes from ``_vre_flows`` (as
     for the indicators), so the period value equals '2. VRE share of demand'.
     Horizon (``nodeGroup_VRE_share_g``, one row ``total``): the total VRE
     energy over the total inflow, ``Σ_d y[d]·vre[d]/share[d] ÷
     Σ_d y[d]·inflow[d]/share[d]`` (equals '2.' of ``nodeGroup_g_p``).
     """
-
-    results = []
-
-    # Get timesteps and groups
-    timesteps = list(s.dt_realize_dispatch)
-
-    # Filter groups that have nodes with inflow
-    groups_with_inflow = [
-        g for g in s.nodeGroupIndicators
-        if _get_group_nodes_with_inflow(s, g)
-    ]
-
-    if not groups_with_inflow or not timesteps:
-        index = pd.MultiIndex.from_tuples([], names=['period', 'time'])
-        results_dt = pd.DataFrame(
-            index=index,
-            columns=pd.Index(groups_with_inflow, name='group'),
-        )
-        return [(results_dt, 'nodeGroup_VRE_share_dt_g')]
-
-    # Create index
-    index = pd.MultiIndex.from_tuples(timesteps, names=['period', 'time'])
-    group_columns = pd.Index(groups_with_inflow, name='group')
-    vre_dt = pd.DataFrame(index=index, columns=group_columns, dtype=float)
-    inflow_dt = pd.DataFrame(index=index, columns=group_columns, dtype=float)
-
-    for g in groups_with_inflow:
-        group_nodes = (
-            s.group_node[s.group_node.get_level_values('group') == g]
-            .get_level_values('node')
-            .tolist()
-        )
-        inflow_nodes = _get_group_nodes_with_inflow(s, g)
-        node_cols = [col for col in par.node_inflow.columns.get_level_values(0) if col in inflow_nodes]
-        # Inflow (demand) of the group's nodes [MWh/step], positive for demand
-        inflow_dt[g] = (-par.node_inflow[node_cols].sum(axis=1)).reindex(index, fill_value=0.0)
-        vre_dt[g] = _group_vre_flow(par, s, r, group_nodes).reindex(index, fill_value=0.0)
-
-    results_dt = _safe_ratio(vre_dt, inflow_dt)
-    results.append((results_dt, 'nodeGroup_VRE_share_dt_g'))
-
-    weight = realized_timestep_weight(par, index, what='Node group results')
-    vre_d = vre_dt.mul(weight, axis=0).groupby(level='period', sort=False).sum()
-    inflow_d = inflow_dt.mul(weight, axis=0).groupby(level='period', sort=False).sum()
-    results_d = _safe_ratio(vre_d, inflow_d)
-    results_d.columns.name = 'group'
-    results.append((results_d, 'nodeGroup_VRE_share_d_g'))
-
-    # Horizon: total VRE energy over total inflow (each period's weighted sums
-    # scaled to a year and times its years represented).
-    vre_h = _horizon_sum(vre_d, par)
-    inflow_h = _horizon_sum(inflow_d, par)
-    results_g = _safe_ratio(vre_h, inflow_h).to_frame('total').T
-    results_g.index.name = 'horizon'
-    results_g.columns.name = 'group'
-    results.append((results_g, 'nodeGroup_VRE_share_g'))
-
-    return results
+    with_inflow = _nodes_with_inflow(s)
+    groups, steps = s.nodeGroupIndicators.join(with_inflow, on="group", how="semi", maintain_order="left"), s.dt_realize_dispatch
+    if not groups.height or not steps.height:
+        none = ResultTable.of_matrix(steps.clear(), groups, [[]] * groups.height)
+        return [(none, 'nodeGroup_VRE_share_dt_g')]
+    # Inflow (demand) of the group's nodes, positive for demand, and the VRE generation into them [MWh/step]
+    inflow = _by_group(par.node_inflow, with_inflow, groups, steps).scaled(-1.0)
+    vre = _by_group(_vre_flows(s, r), s.group_node.unique(maintain_order=True), groups, steps, "sink").times(par.step_duration)
+    weight = realized_timestep_weight(par, steps, what='Node group results')
+    vre_d, inflow_d = (t.times(weight).sum_rows(["period"]) for t in (vre, inflow))
+    return [(_share(vre, inflow), 'nodeGroup_VRE_share_dt_g'), (_share(vre_d, inflow_d), 'nodeGroup_VRE_share_d_g'),
+            (_share(_horizon_sum(vre_d, par), _horizon_sum(inflow_d, par)), 'nodeGroup_VRE_share_g')]
 
 
 def nodeGroup_total_inflow(par, s, v, r, debug):
-    """Total inflow (par.node_inflow) summed over nodes in each group."""
+    """Total inflow (par.node_inflow) summed over nodes in each group: MWh per step, MWh a year per period."""
+    with_inflow = _nodes_with_inflow(s)
+    groups = s.nodeGroupIndicators.join(with_inflow, on="group", how="semi", maintain_order="left")
+    if not groups.height or not s.dt_realize_dispatch.height:
+        return []
+    inflow_dt = _by_group(par.node_inflow, with_inflow, groups, s.dt_realize_dispatch)
+    return [(inflow_dt, 'nodeGroup_flows_dt_g'), (annualized(inflow_dt, par, power=False), 'nodeGroup_flows_d_g')]
 
-    results = []
 
-    # Use node-based group membership (same as nodeGroup_VRE_share)
-    groups = [
-        g for g in s.nodeGroupIndicators
-        if _get_group_nodes_with_inflow(s, g)
-    ]
-
-    if not groups:
-        return results
-
-    timesteps = list(s.dt_realize_dispatch)
-    if not timesteps:
-        return results
-
-    # Calculate timestep-level results
-    index = pd.MultiIndex.from_tuples(timesteps, names=['period', 'time'])
-    result_multi_dt = pd.DataFrame(index=index, columns=groups, dtype=float)
-
-    for g in groups:
-        group_nodes = _get_group_nodes_with_inflow(s, g)
-        node_cols = [col for col in par.node_inflow.columns.get_level_values(0)
-                     if col in group_nodes]
-        if node_cols:
-            result_multi_dt[g] = par.node_inflow[node_cols].sum(axis=1)
-        else:
-            result_multi_dt[g] = 0.0
-
-    result_multi_dt.columns.name = 'group'
-    results.append((result_multi_dt, 'nodeGroup_flows_dt_g'))
-
-    # Aggregate to period level.  Weight each (d, t) by par.timestep_weight
-    # (=1.0 with no/uniform timeset_weights → byte-identical) before the
-    # period sum.  result_multi_dt is group inflow (already MWh/step), so no
-    # step_duration.
-    result_multi_d = annualize_dt_to_d(result_multi_dt, par.timestep_weight, par.complete_period_share_of_year)
-    result_multi_d.columns.name = 'group'
-    results.append((result_multi_d, 'nodeGroup_flows_d_g'))
-
-    return results
+#: The columns of ``nodeGroup_flows_*_gpe`` in their order within a group: the table of ``r``, the ``type``, the ``item`` (a level of the table,
+#: or a word), the sign (what leaves the group is negative) and whether the table is power (MW; the others are MWh/step).
+_GROUP_FLOWS: tuple[tuple[str, str, "str | pl.Expr", float, bool], ...] = (
+    ("group_node_up_slack__dt", "slack", pl.lit("upward"), 1.0, False),
+    ("nodeGroupDispatch__group_aggregate_Unit_to_group__dt", "from_unitGroup", "group_aggregate", 1.0, True),
+    ("nodeGroupDispatch__unit_to_node_not_in_aggregate__dt", "from_unit", "process", 1.0, True),
+    ("nodeGroupDispatch__from_connection_aggregate__dt", "from_connectionGroup", "group_aggregate", 1.0, True),
+    ("nodeGroupDispatch__from_connection_not_in_aggregate__dt", "from_connection", "process", 1.0, True),
+    ("nodeGroupDispatch__to_connection_not_in_aggregate__dt", "to_connection", "process", -1.0, True),
+    ("nodeGroupDispatch__to_connection_aggregate__dt", "to_connectionGroup", "group_aggregate", -1.0, True),
+    ("nodeGroupDispatch__group_aggregate_Group_to_unit__dt", "to_unitGroup", "group_aggregate", -1.0, True),
+    ("nodeGroupDispatch__node_to_unit_not_in_aggregate__dt", "to_unit", "process", -1.0, True),
+    ("group_node_inflow_dt", "inflow", "group", 1.0, False),
+    ("nodeGroupDispatch_Internal_connection_losses__dt", "internal_losses", pl.lit("connections"), 1.0, True),
+    ("nodeGroupDispatch_Internal_unit_losses__dt", "internal_losses", pl.lit("units"), 1.0, True),
+    ("group_node_state_losses__dt", "internal_losses", pl.lit("storages"), 1.0, True),
+    ("group_node_down_slack__dt", "slack", pl.lit("downward"), 1.0, False),
+)
 
 
 def nodeGroup_flows(par, s, v, r, debug):
-    """Group output flows for periods and time.
-
-    result_multi_dt combines sources that arrive in different units: slacks
-    and inflow are already MWh/step, but the v_flow-derived columns
-    (unit/connection flows, internal losses) are MW.  We multiply the
-    latter by step_duration at assignment so every column is MWh/step at
-    the timestep level.  The period-level output (nodeGroup_flows_d_gpe)
-    is then divided by complete_period_share_of_year so it reports
-    annualized MWh, matching node_d_ep and nodeGroup_flows_d_g.
+    """Group output flows for periods and time (:data:`_GROUP_FLOWS`): MWh/step at the step level, annualized MWh at the period level
+    (as node_d_ep and nodeGroup_flows_d_g).  A flow that is 0 in every step has no column.
     """
-
-    results = []
-
-    if s.nodeGroupDispatch.empty or s.dt_realize_dispatch.empty:
-        return results
-
-    step_dur = par.step_duration
-
-    def _to_energy(df: pd.DataFrame) -> pd.DataFrame:
-        """Multiply a (period, time)-indexed MW frame by step_duration → MWh/step.
-
-        Guards against empty placeholder frames whose index lacks 'period'/'time'
-        level names (pandas' align-on-index would raise).
-        """
-        if df.empty:
-            return df
-        return df.mul(step_dur, axis=0)
-
-    # Calculate timestep-level results first
-    result_multi_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['group', 'type', 'item']))
-
-    # Assign simple mappings for all groups at once (before group loop)
-    # Slack upward
-    r.group_node_up_slack__dt.columns = pd.MultiIndex.from_arrays([
-        r.group_node_up_slack__dt.columns,
-        ['slack'] * len(r.group_node_up_slack__dt.columns),
-        ['upward'] * len(r.group_node_up_slack__dt.columns)
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.group_node_up_slack__dt.columns] = r.group_node_up_slack__dt
-
-    # Unit aggregates (aggregateUnits to group)
-    r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt.columns.get_level_values('group'),
-        ['from_unitGroup'] * len(r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt.columns),
-        r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt.columns.get_level_values(1)
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt.columns] = _to_energy(r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt)
-
-    # Units not in aggregate (unit to group) - sum across nodes
-    r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt.columns.get_level_values('group'),
-        ['from_unit'] * len(r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt.columns),
-        r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt.columns.get_level_values('process')
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt.columns] = _to_energy(r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt)
-
-    # Connection aggregates (from connections to group) - sum across nodes
-    r.nodeGroupDispatch__from_connection_aggregate__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__from_connection_aggregate__dt.columns.get_level_values('group'),
-        ['from_connectionGroup'] * len(r.nodeGroupDispatch__from_connection_aggregate__dt.columns),
-        r.nodeGroupDispatch__from_connection_aggregate__dt.columns.get_level_values(1)
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__from_connection_aggregate__dt.columns] = _to_energy(r.nodeGroupDispatch__from_connection_aggregate__dt)
-
-    # Connections not in aggregate (from connections)
-    r.nodeGroupDispatch__from_connection_not_in_aggregate__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__from_connection_not_in_aggregate__dt.columns.get_level_values('group'),
-        ['from_connection'] * len(r.nodeGroupDispatch__from_connection_not_in_aggregate__dt.columns),
-        r.nodeGroupDispatch__from_connection_not_in_aggregate__dt.columns.get_level_values('process')
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__from_connection_not_in_aggregate__dt.columns] = _to_energy(r.nodeGroupDispatch__from_connection_not_in_aggregate__dt)
-
-    # Connections not in aggregate (to connections)
-    r.nodeGroupDispatch__to_connection_not_in_aggregate__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__to_connection_not_in_aggregate__dt.columns.get_level_values('group'),
-        ['to_connection'] * len(r.nodeGroupDispatch__to_connection_not_in_aggregate__dt.columns),
-        r.nodeGroupDispatch__to_connection_not_in_aggregate__dt.columns.get_level_values('process')
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__to_connection_not_in_aggregate__dt.columns] = -_to_energy(r.nodeGroupDispatch__to_connection_not_in_aggregate__dt)
-
-    # Connection aggregates (to connections) - sum across nodes
-    r.nodeGroupDispatch__to_connection_aggregate__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__to_connection_aggregate__dt.columns.get_level_values('group'),
-        ['to_connectionGroup'] * len(r.nodeGroupDispatch__to_connection_aggregate__dt.columns),
-        r.nodeGroupDispatch__to_connection_aggregate__dt.columns.get_level_values(1)
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__to_connection_aggregate__dt.columns] = -_to_energy(r.nodeGroupDispatch__to_connection_aggregate__dt)
-
-    # Group to aggregate units (negative)
-    r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt.columns.get_level_values('group'),
-        ['to_unitGroup'] * len(r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt.columns),
-        r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt.columns.get_level_values(1)
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt.columns] = -_to_energy(r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt)
-
-    # Node to unit not in aggregate (negative)
-    r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt.columns = pd.MultiIndex.from_arrays([
-        r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt.columns.get_level_values('group'),
-        ['to_unit'] * len(r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt.columns),
-        r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt.columns.get_level_values('process')
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt.columns] = -_to_energy(r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt)
-
-    # Inflow
-    r.group_node_inflow_dt.columns = pd.MultiIndex.from_arrays([
-        r.group_node_inflow_dt.columns,
-        ['inflow'] * len(r.group_node_inflow_dt.columns),
-        r.group_node_inflow_dt.columns
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.group_node_inflow_dt.columns] = r.group_node_inflow_dt
-
-    # Internal losses - connections (sum across processes, negate)
-    if not r.nodeGroupDispatch_Internal_connection_losses__dt.empty:
-        r.nodeGroupDispatch_Internal_connection_losses__dt = r.nodeGroupDispatch_Internal_connection_losses__dt.T.groupby('group').sum().T
-        r.nodeGroupDispatch_Internal_connection_losses__dt.columns = pd.MultiIndex.from_arrays([
-            r.nodeGroupDispatch_Internal_connection_losses__dt.columns,
-            ['internal_losses'] * len(r.nodeGroupDispatch_Internal_connection_losses__dt.columns),
-            ['connections'] * len(r.nodeGroupDispatch_Internal_connection_losses__dt.columns)
-        ], names=['group', 'type', 'item'])
-        result_multi_dt[r.nodeGroupDispatch_Internal_connection_losses__dt.columns] = _to_energy(r.nodeGroupDispatch_Internal_connection_losses__dt)
-
-    # Internal losses - units (sum across processes, negate)
-    if not r.nodeGroupDispatch_Internal_unit_losses__dt.empty:
-        r.nodeGroupDispatch_Internal_unit_losses__dt = r.nodeGroupDispatch_Internal_unit_losses__dt.T.groupby('group').sum().T
-        r.nodeGroupDispatch_Internal_unit_losses__dt.columns = pd.MultiIndex.from_arrays([
-            r.nodeGroupDispatch_Internal_unit_losses__dt.columns,
-            ['internal_losses'] * len(r.nodeGroupDispatch_Internal_unit_losses__dt.columns),
-            ['units'] * len(r.nodeGroupDispatch_Internal_unit_losses__dt.columns)
-        ], names=['group', 'type', 'item'])
-        result_multi_dt[r.nodeGroupDispatch_Internal_unit_losses__dt.columns] = _to_energy(r.nodeGroupDispatch_Internal_unit_losses__dt)
-
-    # Internal losses - storages (negate)
-    r.group_node_state_losses__dt.columns = pd.MultiIndex.from_arrays([
-        r.group_node_state_losses__dt.columns,
-        ['internal_losses'] * len(r.group_node_state_losses__dt.columns),
-        ['storages'] * len(r.group_node_state_losses__dt.columns)
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.group_node_state_losses__dt.columns] = _to_energy(r.group_node_state_losses__dt)
-
-    # Slack downward
-    r.group_node_down_slack__dt.columns = pd.MultiIndex.from_arrays([
-        r.group_node_down_slack__dt.columns,
-        ['slack'] * len(r.group_node_down_slack__dt.columns),
-        ['downward'] * len(r.group_node_down_slack__dt.columns)
-    ], names=['group', 'type', 'item'])
-    result_multi_dt[r.group_node_down_slack__dt.columns] = r.group_node_down_slack__dt
-
-    # Tidy: drop all-zero (group, type, item) columns.  The inflow,
-    # internal_losses storages and slack families are pre-allocated one
-    # column per group (filled with 0.0 even when a group has no inflow /
-    # no self-discharge node / no slack), unlike the join-built unit /
-    # connection families which only appear when non-empty.  Without this
-    # an ``elec`` group that is a single loss-free node still emits an
-    # ``internal_losses | storages`` column of zeros, which reads as a
-    # spurious participant in the plot legend.  ``result_multi_d`` is
-    # derived from ``result_multi_dt`` below, so both stay consistent.
-    if result_multi_dt.shape[1] > 0:
-        result_multi_dt = result_multi_dt.loc[:, (result_multi_dt != 0).any(axis=0)]
-    result_multi_dt = storage_group_flows(result_multi_dt, s, r, step_dur)
-
-    result_multi_dt.columns.names = ['group', 'type', 'item']
-    result_multi_dt = result_multi_dt.sort_index(axis=1, level='group', sort_remaining=False)
-
-    # Return timestep results
-    results.append((result_multi_dt, 'nodeGroup_flows_dt_gpe'))
-
-    # Aggregate to period level and annualize to match node_d_ep convention.
-    # result_multi_dt is already energy (MWh/step); weight each (d, t) by
-    # par.timestep_weight (=1.0 with no/uniform timeset_weights →
-    # byte-identical) before the period sum.
-    result_multi_d = annualize_dt_to_d(result_multi_dt, par.timestep_weight, par.complete_period_share_of_year)
-
-    # Return period results
-    results.append((result_multi_d, 'nodeGroup_flows_d_gpe'))
-
-    return results
+    steps = s.dt_realize_dispatch
+    if not s.nodeGroupDispatch.height or not steps.height:
+        return []
+    parts = []
+    for name, kind, item, sign, is_power in _GROUP_FLOWS:
+        table = getattr(r, name)
+        if not table.columns.height:
+            continue
+        table = table.with_levels(**{level or "group": level for level in table.columns.columns})      # the slacks name no level
+        table = table.with_levels(group="group", type=pl.lit(kind), item=item)
+        if table.columns.is_duplicated().any():          # a process at several nodes of the group, the losses of several processes
+            table = table.sum_columns(["group", "type", "item"])
+        table = table.on_rows(steps, missing="empty").scaled(sign)
+        parts.append(table.times(par.step_duration) if is_power else table)
+    # The inflow, the losses of the storages and the slacks have a column for every group, all 0 where the group has none of them.
+    # Left out, or it would look like a participant in the legend of the plot.
+    flows_dt = storage_group_flows(parts[0].beside(*parts[1:]).without_zero_columns(), s, r, par.step_duration).column_order("group")
+    return [(flows_dt, 'nodeGroup_flows_dt_gpe'), (annualized(flows_dt, par, power=False), 'nodeGroup_flows_d_gpe')]
 
 
 def nodeGroup_ramp_envelope(par, s, v, r, debug):
     """Ramp envelope of each dispatch node group (``print_dispatch``, ``calc_ramp_envelope``): the bands of the
     node envelope summed over the group's non-storage members, internal processes left out."""
-    if s.nodeGroupDispatch.empty:
+    if not s.nodeGroupDispatch.height:
         return []
     return [(r.nodeGroup_ramp_envelope_dt_gp, 'nodeGroup_ramp_envelope_dt_gp')]
