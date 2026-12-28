@@ -41,33 +41,14 @@ def _column(df: pl.DataFrame | None, index: int = 0) -> list[str]:
     return [str(v) for v in df.get_column(df.columns[index]).to_list() if v is not None and str(v) != ""]
 
 
-def _period_timelines(input_dir: Path, solve_data_dir: Path, *, provider) -> dict[str, list[str]]:
-    """``{period: its original timelines}``: ``solve_data/period__timeline_set`` (the current solve's periods), else
-    the timesets the periods use in any solve (``input/timesets_in_use`` → ``input/timesets__timeline``'s original
-    timeline).  The roll of a rolling solve is not a solve of ``timesets_in_use``, so its ``period__timeline_set`` is
-    empty and the second source gives its periods' timelines."""
+def _period_timelines(solve_data_dir: Path, *, provider) -> dict[str, list[str]]:
+    """``{period: its original timelines}`` of the solve (``solve_data/period__timeline_set``)."""
     out: dict[str, list[str]] = {}
     ptl = _frame(provider, solve_data_dir / "period__timeline_set.csv")
     if ptl is not None:
         for d, tl in ptl.select(ptl.columns[:2]).iter_rows():
             if d is not None and tl is not None:
                 out.setdefault(str(d), []).append(str(tl))
-    if out:
-        return out
-    tt = _frame(provider, input_dir / "timesets__timeline.csv")
-    spt = _frame(provider, input_dir / "timesets_in_use.csv")
-    if tt is None or spt is None:
-        return out
-    col = "original_timeline" if "original_timeline" in tt.columns else tt.columns[1]
-    tl_of: dict[str, list[str]] = {}
-    for ts, tl in tt.select(tt.columns[0], col).iter_rows():
-        if ts is not None and tl is not None:
-            tl_of.setdefault(str(ts), []).append(str(tl))
-    for _s, d, ts in spt.select(spt.columns[:3]).iter_rows():
-        if d is not None and ts is not None:
-            for tl in tl_of.get(str(ts), ()):
-                if tl not in out.setdefault(str(d), []):
-                    out[str(d)].append(tl)
     return out
 
 
@@ -137,7 +118,7 @@ def derive_capacity_margin_peak(input_dir: Path, solve_data_dir: Path, *, provid
                  .select(pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8)).iter_rows()):
         if d in anchors and b not in parent:
             parent[b] = d
-    timelines = _period_timelines(input_dir, solve_data_dir, provider=provider)
+    timelines = _period_timelines(solve_data_dir, provider=provider)
     tl_df = _frame(provider, input_dir / "timeline.csv")
     if tl_df is None:
         return None

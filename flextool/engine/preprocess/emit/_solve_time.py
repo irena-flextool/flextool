@@ -91,7 +91,7 @@ def run(
     na_window = state.solve.operational_window_for(solve_name)
     na_invest_window = state.solve.invest_tie_periods_for(solve_name)
     _per_solve.emit_per_solve_sets(
-        solve_data_dir, provider=provider, na_window=na_window,
+        solve_data_dir, provider=provider, solve_name=solve_name, na_window=na_window,
         na_invest_window=na_invest_window,
     )
     _ck("per_solve_sets")

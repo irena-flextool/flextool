@@ -91,6 +91,6 @@ def test_p_online_dt_rows_follow_process_online_order() -> None:
     provider = FlexDataProvider()
     provider.put("solve_data/process_online", pl.DataFrame({"process": processes}))
     provider.put("solve_data/steps_in_use", pl.DataFrame({"period": ["p1", "p1", "p1"], "time": ["t1", "t2", "t1"]}))
-    emit_per_solve_sets(Path("solve_data"), provider=provider)
+    emit_per_solve_sets(Path("solve_data"), provider=provider, solve_name="s1")
     got = provider.get("solve_data/p_online_dt_set")
     assert got.rows() == [(p, "p1", t) for p in processes for t in ("t1", "t2")]

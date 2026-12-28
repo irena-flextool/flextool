@@ -121,6 +121,7 @@ def emit_per_solve_sets(
     solve_data_dir: Path,
     *,
     provider,
+    solve_name: str,
     na_window: "list | None" = None,
     na_invest_window: "list | None" = None,
 ) -> None:
@@ -129,6 +130,9 @@ def emit_per_solve_sets(
     :func:`_emit` (dual-key registration).  *solve_data_dir* is retained
     because the function still reads sister CSVs from disk via the
     Provider-only read helpers (which derive keys from the path).
+
+    *solve_name* is the complete solve: ``input/timesets_in_use`` lists the solves, not their rolls
+    (``solve_data/solve_current``).
 
     *na_window* is the solve's operational non-anticipativity window
     (``SolveConfig.operational_window_for``).  It drives the
@@ -195,8 +199,6 @@ def emit_per_solve_sets(
 
     spt = _read_csv(input_dir / "timesets_in_use.csv",
                     ["solve", "period", "timeset"], provider=provider)
-    cur_solve = _read_csv(solve_data_dir / "solve_current.csv", ["solve"], provider=provider)
-    cur_solve_set = frozenset(v for v in cur_solve["solve"].to_list() if v)
     # period__timeline_set names the ORIGINAL timeline (the one input/timeline.csv, p_timeline_duration_in_years
     # and the time set use) also when a solve-level new_stepduration re-pointed the timeset to an aggregated one.
     tt = _read_csv(input_dir / "timesets__timeline.csv",
@@ -213,11 +215,16 @@ def emit_per_solve_sets(
     for s, d, tb in zip(spt["solve"].to_list(),
                         spt["period"].to_list(),
                         spt["timeset"].to_list()):
-        if s in cur_solve_set:
+        if s == solve_name:
             for tl in tb_to_tl.get(tb, ()):
                 key = (d, tl)
                 if key not in pt_seen:
                     pt_seen[key] = None
+    # A stochastic branch period has the timeline of the period it branches from.
+    for anchor, branch in branch_pairs:
+        for d, tl in list(pt_seen):
+            if d == anchor:
+                pt_seen[branch, tl] = None
     _emit_tuples(provider, "solve_data/period__timeline_set.csv",
                  ("period", "timeline"), list(pt_seen.keys()))
 
