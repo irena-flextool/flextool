@@ -56,8 +56,8 @@ _WHOLE: tuple[str, ...] = (
     "na_market_ties",
     # the periods of the run, the steps that the solve does not realize, and the CO2 carry share of the solve's periods
     "run_periods", "look_ahead_steps", "p_co2_f_d_k",
-    # the N-1 case (the DC lines in service) of each step
-    "n_1_case",
+    # the N-1 case (the DC lines in service) of each step, what each outage is
+    "n_1_case", "n_1_outage",
     # lookup tables: commodity, profile, storage, reserve
     "p_commodity_price", "p_co2_content", "p_profile_value", "storage_unit_conversion", "reserve_released_dt",
     "commodity_with_ladder", "commodity_with_ladder_annual", "commodity_with_ladder_cumulative",
@@ -103,7 +103,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "process_source_inertia", "process_sink_nonSync", "p_process_sink_inertia_constant",
     "p_process_source_inertia_constant", "process_delayed", "process_delayed__duration", "process_source_delayed",
     "process_source_undelayed", "p_delay_history_input", "p_process_delay_weight", "connection_dc_power_flow", "dc_line_period", "dc_line_out",
-    "n_1_pair", "n_1_outage_arc", "n_1_line_group", "p_post_outage_rating_ratio",
+    "n_1_pair", "n_1_outage_arc", "n_1_line_group", "n_1_unaffected", "n_1_split", "p_post_outage_rating_ratio",
     "p_connection_susceptance", "p_pdt_varCost_source", "p_pdt_varCost_sink", "p_pdt_varCost_process",
     # start-up input draws (STARTUP_FIELDS): their nodes are the unit's region's or shared (_validate_startup_nodes)
     "process_startup_node", "p_startup_energy", "startup_to_balance", "startup_from_commodity",

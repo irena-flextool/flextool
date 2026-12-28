@@ -228,6 +228,11 @@ def write_outputs_for_solve(
 
     write_reserve_report(sol, flex_data, block=block, solve_name=roll_name, provider=provider)
 
+    # N-1 security: the worst outage of each protected line and what the outages that split the network lose.
+    from flextool.engine.output._n_1_report import write_n_1_report
+
+    write_n_1_report(sol, flex_data, block=block, solve_name=roll_name, provider=provider)
+
     # The compliance fees of the priced limits: the deviations and their fees over the realized rows (unioned with
     # the last solve winning a row).
     from flextool.engine.output._priced_limits_report import write_priced_limits_report

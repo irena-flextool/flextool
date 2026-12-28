@@ -205,7 +205,8 @@ SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,
 }
 N_1_FIELDS: tuple[str, ...] = (
-    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
+    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_unaffected", "n_1_split", "n_1_outage",
+    "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
 )
 #: FlexData fields cleared (set to None) by each ``reduce_network_detail_method`` value.
 NETWORK_FIELDS: dict[str, tuple[str, ...]] = {"none": (), "n_1": N_1_FIELDS, "dc_power_flow": DC_FIELDS + N_1_FIELDS}
@@ -930,7 +931,7 @@ def summary_line(report: ReduceReport, d: "FlexData", solve: str) -> str:
 #: online variables and their cells (:func:`output_entities`).
 OUTPUT_FEATURES: dict[str, tuple[str, ...]] = {
     "online": ("process_online", "process_online_linear", "process_online_integer"), "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS,
-    "non_synchronous": NON_SYNC_FIELDS, "dc_power_flow": DC_FIELDS,
+    "non_synchronous": NON_SYNC_FIELDS, "n_1": N_1_FIELDS, "dc_power_flow": DC_FIELDS,
 }
 
 

@@ -827,6 +827,10 @@ class FlexData:
     n_1_case: pl.DataFrame | None = None                         # (d, t, c)
     n_1_outage_arc: pl.DataFrame | None = None                   # (o, p, source, sink, sign)
     n_1_line_group: pl.DataFrame | None = None                   # (p, g)
+    # For the results only: an outage without effect per line, the outages that split the network, what each outage is.
+    n_1_unaffected: pl.DataFrame | None = None                   # (p, d, c, o)
+    n_1_split: pl.DataFrame | None = None                        # (o, p, source, sink, sign, share, d, c)
+    n_1_outage: pl.DataFrame | None = None                       # (o, kind)
     p_post_outage_rating_ratio: Param | None = None              # (p[, d][, t])
     pdGroup_penalty_n_1_overload: Param | None = None            # (g, d)
     p_connection_susceptance: Param | None = None                # (p,)

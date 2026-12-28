@@ -79,3 +79,17 @@ def variable_frame(sol, name: str, dims: tuple[str, ...]) -> pl.DataFrame:
     if frame.width != len(dims) + 1:
         raise ValueError(f"variable '{name}' has the index ({', '.join(frame.columns[:-1])}), not ({', '.join(dims)})")
     return frame.rename(dict(zip(frame.columns, dims)))
+
+
+def step_hours(flex_data) -> pl.DataFrame:
+    """``(d, t, hours)`` (labels Utf8): the hours that each step of the solve counts for in the costs and the energies of its
+    period, step_duration · timestep_weight."""
+    def values(param, name: str) -> pl.DataFrame:
+        return param.frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias(name))
+
+    hours = values(flex_data.p_step_duration, "hours")
+    weight = getattr(flex_data, "p_timestep_weight", None)
+    if weight is None or weight.frame.height == 0:
+        return hours
+    return (hours.join(values(weight, "__weight"), on=["d", "t"], how="left", maintain_order="left")
+            .select("d", "t", hours=pl.col("hours") * pl.col("__weight").fill_null(1.0)))

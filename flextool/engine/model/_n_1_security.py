@@ -22,6 +22,7 @@ from flextool.engine.model import _capacity, _coarse_flows
 from flextool.engine.model._common import _has_rows, _var_view, net_flow
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.preprocess._line_graph import network_of
+from flextool.engine.preprocess.flex_data import coarse_row_partition
 from flextool.engine.preprocess.flex_data._line_capacity import from_zero, line_capacity
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
 from flextool.run_record import write_log_only
@@ -51,7 +52,7 @@ def _on_steps(param: "Param | None", procs: pl.DataFrame, d, default: float) -> 
     return grid.join(rows, on=["p", "d", "t"], how="left").with_columns(pl.col("value").cast(pl.Float64).fill_null(default))
 
 
-def _rates(d, procs: pl.DataFrame) -> pl.DataFrame:
+def line_rates(d, procs: pl.DataFrame) -> pl.DataFrame:
     """``(p, d, t, available, rate)`` (p Utf8): ``availability`` and ``availability · post_outage_rating_ratio``, the capacity and
     the rating after an outage per unit of capacity.  Those of a coarse process are the means over its coarse step, in every
     row: its flow is constant over the step, and its capacity holds for that mean (maxFlow_coarse)."""
@@ -77,14 +78,14 @@ def rows_to_write(d: "FlexData") -> pl.DataFrame:
     * the lines with unlimited capacity (existing inf), and
     * the rows that cannot bind while the flows before the outage are within the capacities C (they are, by maxFlow):
       ``|factor| · max_t C[o] ≤ min_t (r − 1) · C[p]`` for another line, r = the rating after an outage divided by the capacity
-      (both of :func:`_rates`, as in the rows),
+      (both of :func:`line_rates`, as in the rows),
       and ``own ≤ min_t r · share`` for the circuits left of the line itself.  Not with a capacity that this solve can
       raise (o: an investment, a life extension) or lower (p: a retirement).
     """
     pairs = d.n_1_pair.with_columns(pl.col("p").cast(pl.Utf8), pl.col("o").cast(pl.Utf8), pl.col("d").cast(pl.Utf8))
     failing = d.n_1_outage_arc.select(pl.col("o").cast(pl.Utf8), pl.col("p").cast(pl.Utf8)).unique()
     procs = pl.concat([pairs.select("p"), failing.select("p")]).unique()
-    limits = (_rates(d, procs)
+    limits = (line_rates(d, procs)
               .with_columns(pl.col("d").cast(pl.Utf8))
               .filter(pl.col("available") > 0.0)    # out of service at 0: no row of the line in the step
               .group_by("p", "d").agg(least=(pl.col("rate") - pl.col("available")).min(),
@@ -149,7 +150,7 @@ def add_variables(b: "_Build") -> None:
     if size["rows"] > MANY_ROWS:
         run_warnings.note("W-0409", [solve], per_run=True, **size)
     index = rows.select("p", "d", "t").unique().sort("p", "d", "t")
-    b.n_1_partition = _partition(b, rows)
+    b.n_1_partition = _partition(d, rows)
 
     # ─── VAR. ─── vq_n_1_overload_forward / vq_n_1_overload_back ─────────────
     # ─────────────────────────────────────────────────────────────────────────
@@ -157,27 +158,35 @@ def add_variables(b: "_Build") -> None:
     # Flow of line p after the worst outage above its rating after an outage, MW, in the direction of the line
     # and against it.  Any overload means that the network is not N-1 secure.  A line whose every row is averaged
     # over coarse steps has one per coarse step.
-    steps = _line_steps(b, rows)
+    steps = _line_steps(rows, b.n_1_partition)
     b.vq_n_1_overload = tuple(
         _coarse_flows.alias(b, b.m.add_var(name, ("p", "d", "t"), _coarse_flows.domain(b, index, steps), lower=0.0),
                             index, steps)
         for name in ("vq_n_1_overload_forward", "vq_n_1_overload_back"))
 
 
-def _partition(b: "_Build", rows: pl.DataFrame) -> "pl.DataFrame | None":
-    """The coarse steps ``(p, o, d, b_first, t, w)`` of the rows whose line and failing part are both coarse."""
-    if not b.has_coarse_proc:
+def _partition(d: "FlexData", rows: pl.DataFrame) -> "pl.DataFrame | None":
+    """The coarse steps ``(p, o, d, b_first, t, w)`` of the rows whose line and failing part are both coarse, the keys in the
+    dtypes of *rows*."""
+    if not _has_rows(getattr(d, "processCoarse", None)) or not _has_rows(getattr(d, "process_coarse_step", None)):
         return None
     keys = rows.select(pl.col("p").cast(pl.Utf8), pl.col("o").cast(pl.Utf8)).unique()
-    failing = b.d.n_1_outage_arc.select(pl.col("o").cast(pl.Utf8), pl.col("p").cast(pl.Utf8).alias("e")).unique()
+    failing = d.n_1_outage_arc.select(pl.col("o").cast(pl.Utf8), pl.col("p").cast(pl.Utf8).alias("e")).unique()
     members = pl.concat([keys.with_columns(kind=pl.lit("p"), e=pl.col("p")),
                          keys.join(failing, on="o").select("p", "o", kind=pl.lit("p"), e="e")]).sort("p", "o", "kind", "e")
-    return _coarse_flows.row_partition(b, members, rows)
+    steps = coarse_row_partition(d, "n_1_rating", members)
+    return steps.with_columns(pl.col(c).cast(rows.schema[c]) for c in ("p", "o", "d", "t")) if steps.height > 0 else None
 
 
-def _line_steps(b: "_Build", rows: pl.DataFrame) -> pl.DataFrame:
-    """``(p, d, b_first, t)`` of the lines whose every row is in the partition; empty without any."""
-    part = b.n_1_partition
+def overload_steps(d: "FlexData") -> pl.DataFrame:
+    """``(p, d, b_first, t)`` of the lines with one overload per coarse step (the readers of the solution:
+    ``output/_coarse_flows.coarse_steps``); empty without any."""
+    rows = rows_to_write(d)
+    return _line_steps(rows, _partition(d, rows))
+
+
+def _line_steps(rows: pl.DataFrame, part: "pl.DataFrame | None") -> pl.DataFrame:
+    """``(p, d, b_first, t)`` of the lines whose every row is in the partition *part*; empty without any."""
     if part is None or part.height == 0:
         return pl.DataFrame(schema={c: pl.Utf8 for c in ("p", "d", "b_first", "t")})
     covered = _coarse_flows.covered_steps(rows, part)
@@ -234,7 +243,7 @@ def add_constraints(b: "_Build") -> None:
     d, rows = b.d, b.n_1_rows
     lines = rows.select("p").unique()
     share = _coefficient(d, rows, "share")
-    rate = _rates(d, lines).select(pl.col("p").cast(rows.schema["p"]), "d", "t", value="rate")
+    rate = line_rates(d, lines).select(pl.col("p").cast(rows.schema["p"]), "d", "t", value="rate")
     rating = Param(("p", "d", "t"), rate) * d.p_unitsize
 
     # ─── EQ. ─── n_1_rating_forward / n_1_rating_back ────────────────────────
@@ -246,7 +255,7 @@ def add_constraints(b: "_Build") -> None:
     #   f[p,d,t] = (v_flow − v_flow_back)[p,s,k,d,t] · unitsize[p], the flow before the outage, first to second node, MW
     #   f[o,d,t] = Σ_{(o,q,s,k) ∈ n_1_outage_arc} sign · (v_flow − v_flow_back)[q,s,k,d,t] · unitsize[q]
     #   R[p,d,t] = post_outage_rating_ratio[p,d,t] · availability[p,d,t] · unitsize[p], of a coarse line the
-    #              Δt-weighted mean of it over the coarse step of t (_rates), in the rows per solve step too
+    #              Δt-weighted mean of it over the coarse step of t (line_rates), in the rows per solve step too
     #   own, factor, share: FlexData.n_1_pair in the case of the step (preprocess/flex_data/_n_1_security.py)
     # The flow of a protected line after an outage, with the dispatch of before it, stays within the line's rating
     # after an outage, or the overload is priced.  All rows of a line, direction and step share one overload: the one

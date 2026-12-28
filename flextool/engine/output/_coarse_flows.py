@@ -47,13 +47,16 @@ COARSE_VARS: dict[str, str] = {
     "vq_flow_fix": "copy",
     # the slack of a coarse process's market reserve award: a level per coarse step, as its reserve
     "vq_reserve_fix": "copy",
+    # the overload of a coarse line after an outage: a level per coarse step where all its rows are averaged over it
+    "vq_n_1_overload_forward": "copy", "vq_n_1_overload_back": "copy",
 }
 
 #: The variables of :data:`COARSE_VARS` that are not keyed by a process -> whose coarse steps they take: the
 #: coarse-angle nodes (``flex_data.coarse_angle_steps``) or the row partition of a row-rule family
-#: (``flex_data.coarse_row_partition``: the slack has the steps of its row).  The others take the coarse
-#: processes' steps.
-COARSE_VAR_STEPS: dict[str, str] = {"v_angle": "angle", "vq_inertia": "inertia", "vq_non_synchronous": "non_sync"}
+#: (``flex_data.coarse_row_partition``: the slack has the steps of its row), or the lines whose every N-1 row is averaged
+#: (``model._n_1_security.overload_steps``).  The others take the coarse processes' steps.
+COARSE_VAR_STEPS: dict[str, str] = {"v_angle": "angle", "vq_inertia": "inertia", "vq_non_synchronous": "non_sync",
+                                    "vq_n_1_overload_forward": "n_1_overload", "vq_n_1_overload_back": "n_1_overload"}
 
 
 def coarse_steps(flex_data, name: "str | None" = None) -> "pl.DataFrame | None":
@@ -72,6 +75,11 @@ def coarse_steps(flex_data, name: "str | None" = None) -> "pl.DataFrame | None":
         from flextool.engine.preprocess.flex_data import coarse_angle_steps
 
         steps, cols = coarse_angle_steps(flex_data), ("n", "d", "b_first", "t")
+    elif kind == "n_1_overload":
+        from flextool.engine.model._n_1_security import has_feature, overload_steps
+
+        steps = overload_steps(flex_data) if has_feature(flex_data) else None
+        cols = ("p", "d", "b_first", "t")
     else:
         from flextool.engine.preprocess.flex_data import coarse_row_partition
 

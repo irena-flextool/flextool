@@ -12,6 +12,11 @@ its steps (``dc_line_period`` without ``dc_line_out``).  FlexData fields:
 * ``n_1_outage_arc`` ``(o, p, source, sink, sign)``: the flow arcs of what fails; f[o] = Σ sign · flow, from the first node to the
   second (as a DC power-flow line), of an ``is_DC`` connection the power it delivers.
 * ``n_1_line_group`` ``(p, g)``: the group of each monitored line, whose penalty it has.
+* ``n_1_unaffected`` ``(p, d, c, o)``: the first outage by name that leaves the flow of the monitored line p as it was, of a line
+  that has one.  No row needs it; the largest loading after an outage does (``engine/output/_n_1_report.py``).
+* ``n_1_split`` ``(o, p, source, sink, sign, share, d, c)``: the outages that split the network, with the flow arcs of what fails (as
+  ``n_1_outage_arc``) and the share of their flow that the outage takes.  They have no pair: no factor gives the flows after them.
+* ``n_1_outage`` ``(o, kind)``: what each outage of the fields above is (``input_derivation._n_1_security.KINDS``).
 * ``p_post_outage_rating_ratio`` and ``pdGroup_penalty_n_1_overload``, read from the database *source*.
 
 The name of an outage o is the name of what fails, with ``__all_circuits`` when all circuits of a line (all units of an
@@ -37,6 +42,8 @@ from flextool.engine.preprocess.params._direct._process import p_post_outage_rat
 from flextool.input_derivation._n_1_security import ALL_CIRCUITS, CIRCUIT, LINE, LINK, LINK_ALL_UNITS, LINK_UNIT
 
 ALL_CIRCUITS_SUFFIX = "__all_circuits"
+_UNAFFECTED = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "o": pl.Utf8}
+_SPLIT = {"o": pl.Utf8, "p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8, "sign": pl.Float64, "share": pl.Float64, "d": pl.Utf8, "c": pl.Int64}
 _PAIR = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
 
 
@@ -131,8 +138,15 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     susceptance = _susceptances(flex_data)
     link_units = _link_units(flex_data)
     circuits = _circuits(flex_data, provider, source, set(arcs["p"].to_list()))
+    line_arcs = arcs.select("p", "source", "sink", sign=pl.lit(1.0))
+    failing_arcs: dict[str, list[tuple]] = {}
+    for p, *arc in pl.concat([line_arcs, link_arcs]).iter_rows():
+        failing_arcs.setdefault(p, []).append(tuple(arc))
     pairs: list[pl.DataFrame] = []
+    unaffected: dict[tuple[str, str, int], str] = {}
     split: dict[str, None] = {}
+    split_rows: list[tuple] = []
+    kinds: dict[str, str] = {}
     steps, cases = _cases(flex_data)
     for d, c, in_service in cases:
         there = arcs.filter(pl.col("p").is_in(sorted(in_service))).sort("p")
@@ -153,18 +167,21 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
             protected = [row[p] for p in monitored.filter(pl.col("group") == group)["process"].to_list() if p in row]
             names, columns = [], []     # one (own, factor, share) of the protected lines per outage
             for p, kind in listed.select("process", "kind").iter_rows():
+                outage = p + ALL_CIRCUITS_SUFFIX if kind in (ALL_CIRCUITS, LINK_ALL_UNITS) else p
                 if kind in (LINK, LINK_UNIT, LINK_ALL_UNITS):
-                    ends = link_ends.get(p)
-                    if ends is None or network[ends[0]] != network[ends[1]]:
-                        split[p] = None
-                        continue
-                    # The power is no longer taken at the first node and no longer delivered at the second.
                     units = link_units.get((p, d), 1.0)
                     if kind == LINK_ALL_UNITS and units == 1.0:
                         continue                                # one unit: its outage is there already
                     n = units if kind == LINK_UNIT else 1.0
+                    kinds[outage] = kind
+                    ends = link_ends.get(p)
+                    if ends is None or network[ends[0]] != network[ends[1]]:
+                        split[p] = None
+                        split_rows += [(outage, p, *arc, 1.0 / n, d, c) for arc in failing_arcs.get(p, ())]
+                        continue
+                    # The power is no longer taken at the first node and no longer delivered at the second.
                     ones = np.ones(len(protected))
-                    names.append(p + ALL_CIRCUITS_SUFFIX if kind == LINK_ALL_UNITS else p)
+                    names.append(outage)
                     columns.append((ones, (phi[protected, at[ends[0]]] - phi[protected, at[ends[1]]]) / n, ones))
                     continue
                 k = row.get(p)
@@ -173,44 +190,58 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
                 share, factor, left = failing_share[CIRCUIT if kind == CIRCUIT else LINE]
                 if kind == ALL_CIRCUITS and one_circuit[k] == 1.0:
                     continue                                    # one circuit: the outage of the line is there already
+                kinds[outage] = kind
                 if share[k] == 1.0 and p in splitting:
                     split[p] = None
+                    split_rows += [(outage, p, *arc, 1.0, d, c) for arc in failing_arcs[p]]
                     continue
                 itself = np.array(protected) == k
-                names.append(p + ALL_CIRCUITS_SUFFIX if kind == ALL_CIRCUITS else p)
+                names.append(outage)
                 columns.append((np.where(itself, left[k], 1.0), factor[protected, k], np.where(itself, 1.0 - share[k], 1.0)))
             if names:
-                pairs.append(_pairs([lines[r][0] for r in protected], names, d, c, columns))
+                with_effect, without = _pairs([lines[r][0] for r in protected], names, d, c, columns)
+                pairs.append(with_effect)
+                for p, o in without:
+                    unaffected[p, d, c] = min(o, unaffected.get((p, d, c), o))
     if split:
         run_warnings.note("W-0410", sorted(split), per_run=True)
-    if not pairs:
+    if not kinds:
         return
-    frame = pl.concat(pairs).unique(subset=["p", "o", "d", "c"], maintain_order=True)
+    flex_data.n_1_case = steps
+    flex_data.n_1_outage = pl.DataFrame(sorted(kinds.items()), schema={"o": pl.Utf8, "kind": pl.Utf8}, orient="row")
+    flex_data.p_post_outage_rating_ratio = _filter_param_by_periods(
+        p_post_outage_rating_ratio_from_source(source, period_filter=flex_data.dt), flex_data.dt)
+    if unaffected:
+        flex_data.n_1_unaffected = pl.DataFrame([(*at, o) for at, o in sorted(unaffected.items())], schema=_UNAFFECTED, orient="row")
+    if split_rows:
+        flex_data.n_1_split = pl.DataFrame(sorted(set(split_rows)), schema=_SPLIT, orient="row")
+    frame = pl.concat(pairs or [pl.DataFrame(schema=_PAIR)]).unique(subset=["p", "o", "d", "c"], maintain_order=True)
     if frame.height == 0:
         return
     flex_data.n_1_pair = frame.sort("p", "o", "d", "c")
-    flex_data.n_1_case = steps
     failing = frame.select("o").unique().sort("o").with_columns(p=pl.col("o").str.strip_suffix(ALL_CIRCUITS_SUFFIX))
-    line_arcs = arcs.select("p", "source", "sink", sign=pl.lit(1.0))
     flex_data.n_1_outage_arc = (failing.join(pl.concat([line_arcs, link_arcs]), on="p", how="inner")
                                 .select("o", "p", "source", "sink", "sign").sort("o", "source", "sink"))
     flex_data.n_1_line_group = (monitored.select(pl.col("process").alias("p"), pl.col("group").alias("g"))
                                 .join(frame.select("p").unique(), on="p", how="semi")
                                 .unique(subset=["p"], keep="first", maintain_order=True).sort("p"))
-    flex_data.p_post_outage_rating_ratio = _filter_param_by_periods(
-        p_post_outage_rating_ratio_from_source(source, period_filter=flex_data.dt), flex_data.dt)
     flex_data.pdGroup_penalty_n_1_overload = _filter_param_by_periods(
         pdGroup_penalty_n_1_overload_from_source(source, period_filter=flex_data.dt), flex_data.dt)
 
 
-def _pairs(lines: list[str], outages: list[str], d: str, c: int, columns: list[tuple]) -> pl.DataFrame:
-    """The pairs of the case *c* of period *d* with an effect; a line without a circuit left has none."""
+def _pairs(lines: list[str], outages: list[str], d: str, c: int, columns: list[tuple]) -> tuple[pl.DataFrame, list[tuple[str, str]]]:
+    """The pairs of the case *c* of period *d* with an effect, and ``(line, outage)`` with the first outage by name that has none on
+    the line.  A line without a circuit left is in neither."""
     own, factor, share = (np.column_stack(parts) for parts in zip(*columns))
     factor = np.where(np.abs(factor) < ZERO, 0.0, factor)
-    at, by = np.nonzero((share > 0.0) & ((own != 1.0) | (factor != 0.0) | (share != 1.0)))
+    effect = (own != 1.0) | (factor != 0.0) | (share != 1.0)
+    at, by = np.nonzero((share > 0.0) & effect)
+    by_name = np.argsort(np.array(outages, dtype=object), kind="stable")
+    idle = ((share > 0.0) & ~effect)[:, by_name]
+    without = [(line, outages[by_name[first]]) for line, first, any_idle in zip(lines, idle.argmax(axis=1), idle.any(axis=1)) if any_idle]
     return pl.DataFrame({"p": np.array(lines, dtype=object)[at].tolist(), "o": np.array(outages, dtype=object)[by].tolist(),
                          "d": [d] * len(at), "c": [c] * len(at), "own": own[at, by], "factor": factor[at, by], "share": share[at, by]},
-                        schema=_PAIR)
+                        schema=_PAIR), without
 
 
 __all__ = ["ALL_CIRCUITS_SUFFIX", "apply_n_1_security"]
