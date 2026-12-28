@@ -365,7 +365,8 @@ def test_write_variable_round_trip(tmp_path: Path) -> None:
 
 
 def test_a_quantity_of_several_lp_families_is_their_sum(tmp_path: Path) -> None:
-    """The families p and n hold different entities, and u is in both: 1 + 10.  A family without a row adds nothing."""
+    """The families p and n hold different entities, and u is in both: 1 + 10.  A family without a row adds nothing.  The
+    columns are in the order of their names, also when one family has rows only (n1 is after u in the LP)."""
     rows = {"cap_p": (_INVEST, [("u", "d1", 1.0), ("w", "d1", 2.0)]), "cap_n": (("n", "d"), [("u", "d1", 10.0), ("n1", "d1", 3.0)])}
     fd = SimpleNamespace(realized_dispatch=pl.DataFrame({"period": ["d1"], "step": ["t1"]}))
     with raw_files(tmp_path, "s1") as block:
@@ -374,6 +375,7 @@ def test_a_quantity_of_several_lp_families_is_their_sum(tmp_path: Path) -> None:
             write_variable(hand_solution(rows), spec, solve_name="s1", block=block, flex_data=fd)
     assert read_lean_parquet(tmp_path / "both__s1.parquet").loc[("s1", "d1")].to_dict() == {"u": 11.0, "w": 2.0, "n1": 3.0}
     assert read_lean_parquet(tmp_path / "one__s1.parquet").loc[("s1", "d1")].to_dict() == {"u": 10.0, "n1": 3.0}
+    assert [list(read_lean_parquet(tmp_path / f"{name}__s1.parquet")) for name in ("both", "one")] == [["n1", "u", "w"], ["n1", "u"]]
 
 
 def test_a_ladder_purchase_is_written_as_its_realized_part(tmp_path: Path) -> None:

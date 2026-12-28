@@ -125,3 +125,34 @@ def test_the_variable_cost_of_an_arc():
     assert list(out.columns) == [("u", "a", "u"), ("u", "u", "b"), ("c", "c", "y")]
     #                (p2, t9)  (p2, t10)  (p10, t9)
     np.testing.assert_array_equal(out.to_numpy().T, [[2.0, 2.0, 2.0], [13.0, 3.0, 10.0], [5.0, 5.0, 5.0]])
+
+
+@pytest.mark.parametrize("files", [False, True], ids=["one_file", "csv_dump"])
+def test_a_series_without_a_value_in_any_solve_is_empty(tmp_path, files):
+    """Two solves that realize a period but have no value of the parameter: a series without a row, not an error."""
+    store = RollStore(tmp_path, files=files)
+    table = SolveTable("x", None, PERIOD)
+    for solve in ("r1", "r2"):
+        block = store.begin(solve)
+        block.parameter(table, cells_of([table], DT, {"x": DT.select("d")})["x"])
+        store.finish(block)
+    out = StoredRolls(tmp_path, written_by=store).table("x")
+    assert isinstance(out, pd.Series) and out.empty and out.name == "value" and list(out.index.names) == ["solve", "period"]
+
+
+def test_a_table_of_few_rows_takes_no_room_for_the_rows_of_another():
+    """400 units with a value in the first of 2,000 steps, placed beside a unit with a value in every step: 400 + 2,000 cells
+    (one matrix for both had 401 * 2,000, 6.4 MB)."""
+    import tracemalloc
+
+    dt = pl.DataFrame({"d": ["p"] * 2000, "t": [f"t{i}" for i in range(2000)]})
+    few = dt.head(1).join(pl.DataFrame({"p": [f"u{i:03d}" for i in range(400)]}), how="cross").with_columns(value=pl.lit(1.0))
+    tables = [SolveTable("few", few, STEP, UNIT),
+              SolveTable("all", dt.with_columns(p=pl.lit("u"), value=pl.int_range(2000).cast(pl.Float64)), STEP, UNIT)]
+    tracemalloc.start()
+    cells = cells_of(tables, dt)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert cells["few"].values.shape == (400, 1) and cells["few"].rows == [["p"], ["t0"]] and (cells["few"].values == 1.0).all()
+    assert cells["all"].values.tolist() == [[float(i) for i in range(2000)]]
+    assert peak < 3_000_000

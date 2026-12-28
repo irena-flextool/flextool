@@ -85,8 +85,8 @@ def _without_cells(table: SolveTable, kept: "pl.DataFrame | None") -> Cells:
         if kept is not None:
             frame = frame.join(kept, on=kept.columns, how="semi", maintain_order="left")
         rows = [frame[d].to_list() for d in dims]
-    keys = [tuple(k) for k in table.first_columns or ()]
-    return Cells(rows, keys, ["str"] * max(1, len(table.columns)), np.zeros((len(keys) if table.columns else 1, len(rows[0]))))
+    keys = [tuple(k) for k in table.first_columns or ()] if table.columns else [("value",)]
+    return Cells(rows, keys, ["str"] * max(1, len(table.columns)), np.zeros((len(keys), len(rows[0]))))
 
 
 def _series(table: SolveTable, kept: "pl.DataFrame | None") -> Cells:
@@ -130,22 +130,28 @@ def _place(tables: list[SolveTable], rows: tuple, dt: "pl.DataFrame | None",
     columns, lines, placed = pl.collect_all([columns, lines, placed])
 
     at, line = placed["__column"].to_numpy().astype(np.int64), placed["__row"].to_numpy()
-    values = np.full((columns.height, lines.height), np.nan)
-    values[at, line] = placed["__value"].to_numpy()
-    if len(np.unique(at * max(1, lines.height) + line)) != len(at):
-        raise ValueError(f"a parameter has two values for one cell; among {[t.name for t in tables]}")
+    of_table = placed["__table"].to_numpy()
     present = np.zeros((len(tables), lines.height), dtype=bool)
-    present[placed["__table"].to_numpy(), line] = True
+    present[of_table, line] = True
     names = [lines[r].to_list() for r in row]
     first = np.searchsorted(columns["__table"].to_numpy(), np.arange(len(tables) + 1))
+    # One array for the cells of all tables, each table with its own rows only: a table of many columns may have few rows.
+    heights = present.sum(axis=1)
+    starts = np.concatenate([[0], np.cumsum(np.diff(first) * heights)])
+    own_line = np.cumsum(present, axis=1) - 1
+    cell = starts[of_table] + (at - first[of_table]) * heights[of_table] + own_line[of_table, line]
+    if len(np.unique(cell)) != len(cell):
+        raise ValueError(f"a parameter has two values for one cell; among {[t.name for t in tables]}")
+    values = np.full(starts[-1], np.nan)
+    values[cell] = placed["__value"].to_numpy()
     texts = list(zip(*(columns[k].to_list() for k in key)))
 
     out = {}
     for i, table in enumerate(tables):
-        own, there = values[first[i]:first[i + 1]], present[i]
+        own, there = values[starts[i]:starts[i + 1]].reshape(first[i + 1] - first[i], heights[i]), present[i]
         own_names = names
         if not there.all():
-            own, own_names = own[:, there], [[n for n, is_there in zip(level, there) if is_there] for level in names]
+            own_names = [[n for n, is_there in zip(level, there) if is_there] for level in names]
         keys = [k[:len(table.columns)] for k in texts[first[i]:first[i + 1]]]
         places = list(range(len(keys)))
         if len(table.columns) == 1:

@@ -5,6 +5,7 @@ Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package doc
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import logging
 from pathlib import Path
@@ -384,13 +385,17 @@ def write_variable(
         period_source=spec.period_source,
     ) for source in spec.derived_from or (spec.name,)]
     # An output quantity that is the sum of several LP families (e.g. a two-tier slack): the sources have the same rows; a
-    # column of only one of them is that one's.
+    # column of only one of them is that one's.  The columns are in the order of their names, also when only one family has
+    # rows in this solve.
     found = [cells for cells in sources if cells.keys] or sources[:1]
     if len(found) > 1:
         frames = [_wide(cells, names, solve_name, has_period=spec.has_period, has_time=spec.has_time) for cells in found]
         block.variable(output, functools.reduce(lambda a, b: a.add(b, fill_value=0.0), frames))
         return
     (cells,) = found
+    if len(sources) > 1:
+        order = sorted(range(len(cells.keys)), key=cells.keys.__getitem__)
+        cells = dataclasses.replace(cells, keys=[cells.keys[i] for i in order], values=cells.values[order])
     if spec.realized_part and realized_shares is not None:
         cells.values *= _realized_part(cells, names, realized_shares)
     block.variable_cells(output, rows, names, cells)

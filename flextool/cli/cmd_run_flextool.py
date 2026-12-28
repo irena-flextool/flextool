@@ -1083,7 +1083,6 @@ def main():
         logging.warning(*msg)
     _restore_signals = _install_termination_handlers()
     state, exit_code, error = "succeeded", 0, None
-    raw_results_before = _raw_results_state(work_folder)
     try:
         _run_scenario(
             args=args, run_options=run_options, rec=rec, scenario_name=scenario_name,
@@ -1115,7 +1114,7 @@ def main():
         raise
     finally:
         if state != "succeeded":
-            _say_how_to_look_at_raw_results(work_folder, csv_dump=args.csv_dump, before=raw_results_before)
+            _say_how_to_look_at_raw_results(work_folder, csv_dump=args.csv_dump)
         rec.finish(state, exit_code=exit_code, error=error)
         _cleanup_run_record()
         _restore_signals()
@@ -1130,23 +1129,14 @@ EXIT_OUTPUT_FAILED = 3
 EXIT_OUTPUT_INFO_FAILED = 5
 
 
-def _raw_results_state(work_folder: Path) -> "tuple[int, int] | None":
-    """The time and size of the file of raw results in *work_folder*; None without one."""
-    try:
-        stat = (work_folder / 'output_raw' / 'rolls.arrows').stat()
-    except OSError:
-        return None
-    return stat.st_mtime_ns, stat.st_size
-
-
-def _say_how_to_look_at_raw_results(work_folder: Path, *, csv_dump: bool, before: "tuple[int, int] | None") -> None:
+def _say_how_to_look_at_raw_results(work_folder: Path, *, csv_dump: bool) -> None:
     """One line about the raw results that a run which did not finish leaves in its work folder (with ``--csv-dump`` they are
-    also there as one file per table and solve).  Nothing about those of an earlier run: *before* is their state at the
-    start of this one (:func:`_raw_results_state`)."""
-    from flextool.process_outputs.roll_store import HOW_TO_LOOK_INSIDE, STORE_FILE
-    path = work_folder / 'output_raw' / STORE_FILE
-    if not csv_dump and _raw_results_state(work_folder) not in (None, before):
-        logging.info("The results of the solves that finished are in %s, which only FlexTool can read.  %s", path,
+    also there as one file per table and solve).  Nothing about those of another run: an earlier one, or one that took over
+    the folder."""
+    from flextool.process_outputs.roll_store import HOW_TO_LOOK_INSIDE, STORE_FILE, holds_results_of_this_process
+    folder = work_folder / 'output_raw'
+    if not csv_dump and holds_results_of_this_process(folder):
+        logging.info("The results of the solves that finished are in %s, which only FlexTool can read.  %s", folder / STORE_FILE,
                      HOW_TO_LOOK_INSIDE)
 
 

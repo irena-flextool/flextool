@@ -34,6 +34,7 @@ import uuid
 import zlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import BinaryIO
 
@@ -53,6 +54,9 @@ HOW_TO_LOOK_INSIDE = "To look at the results of single solves, repeat the run wi
 
 #: Write the per-roll files in every run, not only with ``--csv-dump``.  For the tests that read them.
 FILES_IN_EVERY_RUN = False
+
+#: The runs whose stores this process made.
+_RUNS: set[str] = set()
 
 #: The most values (of 8 bytes) of one part of the file, unless a single column has more.
 BATCH_VALUES = 4_000_000
@@ -255,6 +259,7 @@ class RollStore:
         self.folder = Path(folder)
         self.path = self.folder / STORE_FILE
         self.run = uuid.uuid4().hex
+        _RUNS.add(self.run)
         self.files = files or FILES_IN_EVERY_RUN
         self.blocks = 0
         #: Whether the solves write their parameters and sets: the output stage reads them in a run of several solves only (a
@@ -371,6 +376,17 @@ def _parts(file: BinaryIO, path: Path, end: int) -> Iterator[tuple[int, dict, by
             raise damaged(f"block {whole + 1} is damaged (its checksum does not fit)")
         yield kind, json.loads(facts), data, (file.tell() - n_data, n_data)
         whole += kind == END
+
+
+def holds_results_of_this_process(folder: "Path | str") -> bool:
+    """Whether the file of raw results in *folder* (``output_raw/``) was begun by a :class:`RollStore` of this process: not by
+    an earlier run, nor by another one that took over the folder."""
+    path = Path(folder) / STORE_FILE
+    try:
+        with _open(path) as file:
+            return any(facts["run"] in _RUNS for _, facts, _, _ in islice(_parts(file, path, path.stat().st_size), 1))
+    except (OSError, RollStoreError):
+        return False
 
 
 def _batch(data: bytes, fields: list[int]) -> pa.RecordBatch:
@@ -604,4 +620,5 @@ class StoredRolls:
         return [reports[solve] for solve in self.solves if solve in reports]
 
 
-__all__ = ["HOW_TO_LOOK_INSIDE", "RollBlock", "RollStore", "RollStoreError", "STORE_FILE", "StoredRolls"]
+__all__ = ["HOW_TO_LOOK_INSIDE", "RollBlock", "RollStore", "RollStoreError", "STORE_FILE", "StoredRolls",
+           "holds_results_of_this_process"]
