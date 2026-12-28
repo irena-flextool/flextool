@@ -14,8 +14,9 @@ import pytest
 
 from flextool.engine import InMemoryReader
 from flextool.engine.preprocess.params import _derived
-from tests.engine._lp_rows import coef, row_bounds, row_terms
-from tests.engine._unit_db import FLEXTOOL_ROOT, COAL, PLANT, b64, build, demand, flow, make_db, run, solve, utf8
+from tests.db_utils import named_apart
+from tests.engine._lp_rows import assert_same_part, coef, row_bounds, row_terms
+from tests.engine._unit_db import FLEXTOOL_ROOT, COAL, PLANT, RunCache, b64, build, demand, flow, solve, utf8
 
 PERIOD = "p2020"
 
@@ -107,17 +108,29 @@ def test_state_existing_capacity_fallback_is_capacity(existing_shape, active_sol
 
 # ---------------------------------------------------------------------------
 # Semantic pins on solved models.  tests.json (2day: 48 hourly steps t0001-t0048, period p2020), chain init, west,
-# coal; coal_plant (coal_market -> west, efficiency 0.4, fuel 20 / 0.4 = 50 €/MWh) and a constant west demand of
-# 800 MW with penalty_up 10000.  capacity = existing × virtual_unitsize, unitsize = virtual_unitsize, existing count
-# = capacity / unitsize = existing; flow in MW = v_flow × unitsize, storage in MWh = v_state × state_unitsize.
+# coal.  Each case is a plant of its own (coal_market, efficiency 0.4, fuel 20 / 0.4 = 50 €/MWh) with a town of its own
+# (penalty_up 10000); one model without an investment, one with, one with whole units online.  capacity = existing ×
+# virtual_unitsize, unitsize = virtual_unitsize, existing count = capacity / unitsize = existing; flow in MW = v_flow ×
+# unitsize, storage in MWh = v_state × state_unitsize.
 # ---------------------------------------------------------------------------
 
 STEPS = 48
 _BASE = ["init", "west", "coal"]
 
 
-def _pinned_values(*extra: list) -> list:
-    return [demand("west", 800.0), ["node", "west", "penalty_up", b64(10000.0, "float")], *extra]
+def _plant(case: str, mw: float, unit: dict) -> tuple[list, list]:
+    """The plant ``p_<case>`` with the values of *unit*, and its ``town_<case>`` with a constant demand of *mw*."""
+    entities = [["unit", "p", None], ["node", "town", None], ["unit__inputNode", ["p", COAL], None], ["unit__outputNode", ["p", "town"], None]]
+    values = [demand("town", mw), ["node", "town", "node_type", b64("balance", "str")],
+              ["node", "town", "penalty_up", b64(10000.0, "float")], ["node", "town", "penalty_down", b64(800.0, "float")],
+              ["unit", "p", "efficiency", b64(0.4, "float")],
+              *(["unit", "p", k, v if isinstance(v, list) else b64(v, "str" if isinstance(v, str) else "float")] for k, v in unit.items())]
+    return named_apart(f"_{case}", entities, values)
+
+
+def _solved(tmp_path_factory, alt: str, plants: list, *values: list, chain: list = _BASE):
+    return solve(tmp_path_factory, alt=alt, base_chain=chain, entities=[e for ents, _v in plants for e in ents],
+                 values=[*values, *(v for _e, vals in plants for v in vals)])
 
 
 def _value(param, **keys) -> float:
@@ -140,143 +153,132 @@ def _unmet(step, node: str) -> list[float]:
     return _var(step, "vq_state_up", n=node)["value"].to_list()
 
 
+@pytest.fixture(scope="module")
+def existing(tmp_path_factory):
+    """The model without an investment: three plants, the battery and the network of the fixture.  coal_plant (5000 MW, no
+    virtual_unitsize) keeps west supplied."""
+    counted = {"existing": 2.0, "virtual_unitsize": 250.0}
+    plants = [_plant("count", 800.0, counted), _plant("mw", 800.0, {"existing": 500.0}),
+              _plant("map", 800.0, {**counted, "existing": _period_map("p2020", 2.0)})]
+    return _solved(tmp_path_factory, "count_existing", plants, ["unit", PLANT, "existing", b64(5000.0, "float")],
+                   ["storage", "battery", "number_of_existing_storages", b64(3.0, "float")],
+                   ["storage", "battery", "unit_size_energy", b64(100.0, "float")],
+                   ["storage", "battery", "storage_state_start", b64(0.5, "float")],
+                   ["connection", "west_east", "existing", b64(2.0, "float")],
+                   ["connection", "west_east", "virtual_unitsize", b64(50.0, "float")],
+                   ["connection", "west_north", "existing", b64(0.0, "float")],
+                   ["connection", "east_north", "existing", b64(0.0, "float")], chain=_BASE + ["battery", "network"])
+
+
 @pytest.mark.solver
-def test_unit_capacity_is_count_times_virtual_unitsize(tmp_path_factory):
-    """coal_plant existing 2, virtual_unitsize 250 (2 × 250 MW) and its twin existing 500 MW without
+@pytest.mark.parametrize("case, count, size", [("count", 2.0, 250.0), ("mw", 1.0, 500.0), ("map", 2.0, 250.0)])
+def test_unit_capacity_is_count_times_virtual_unitsize(existing, case, count, size):
+    """A plant with existing 2, virtual_unitsize 250 (2 × 250 MW) and its twin existing 500 MW without
     virtual_unitsize (unitsize 500, count 1): both have 500 MW, the LP differs only by the unitsize scaling.  At
-    800 MW demand both run at 500 MW every step and leave 300 MW unserved."""
-    cases = {
-        "count": ([["unit", PLANT, "existing", b64(2.0, "float")],
-                   ["unit", PLANT, "virtual_unitsize", b64(250.0, "float")]], 2.0, 250.0),
-        "mw": ([["unit", PLANT, "existing", b64(500.0, "float")]], 1.0, 500.0),
-    }
-    for alt, (vals, count, size) in cases.items():
-        step = solve(tmp_path_factory, alt=f"count_unit_{alt}", values=_pinned_values(*vals), base_chain=_BASE)
-        fd = step.flex_data
-        assert _value(fd.p_process_existing_count, p=PLANT) == pytest.approx(count)
-        assert _value(fd.p_unitsize, p=PLANT) == pytest.approx(size)
-        assert _value(fd.p_entity_all_existing, e=PLANT) == pytest.approx(500.0)
-        out = _var(step, "v_flow", p=PLANT, source=COAL, sink="west")
-        assert out.height == STEPS
-        assert out["value"].to_list() == pytest.approx([count] * STEPS, rel=1e-9)
-        assert flow(step, PLANT, COAL, "west").to_list() == pytest.approx([500.0] * STEPS, rel=1e-9)
-        assert _unmet(step, "west") == pytest.approx([300.0] * STEPS, rel=1e-9)
+    800 MW demand both run at 500 MW every step and leave 300 MW unserved.  So does the plant whose existing is a
+    period map."""
+    fd, plant = existing.flex_data, f"p_{case}"
+    assert _value(fd.p_process_existing_count, p=plant) == pytest.approx(count)
+    assert _value(fd.p_unitsize, p=plant) == pytest.approx(size)
+    assert _value(fd.p_entity_all_existing, e=plant) == pytest.approx(500.0)
+    out = _var(existing, "v_flow", p=plant, source=COAL, sink=f"town_{case}")
+    assert out.height == STEPS
+    assert out["value"].to_list() == pytest.approx([count] * STEPS, rel=1e-9)
+    assert flow(existing, plant, COAL, f"town_{case}").to_list() == pytest.approx([500.0] * STEPS, rel=1e-9)
+    assert _unmet(existing, f"town_{case}") == pytest.approx([300.0] * STEPS, rel=1e-9)
 
 
 @pytest.mark.solver
-def test_storage_capacity_is_count_times_unit_size_energy(tmp_path_factory):
+def test_storage_capacity_is_count_times_unit_size_energy(existing):
     """battery number_of_existing_storages 3, unit_size_energy 100: 300 MWh in 100 MWh units, so maxState caps
     v_state at 3.
     fix_start 0.5 with the fixture's bind_within_timeblock pins the wrap target, the last step of the timeblock:
     v_state(t0048) = 0.5 × 300 / 100 = 1.5 units = 150 MWh."""
-    step = solve(tmp_path_factory, alt="count_battery", base_chain=_BASE + ["battery"], values=_pinned_values(
-        ["storage", "battery", "number_of_existing_storages", b64(3.0, "float")],
-        ["storage", "battery", "unit_size_energy", b64(100.0, "float")],
-        ["storage", "battery", "storage_state_start", b64(0.5, "float")]))
-    fd = step.flex_data
+    fd = existing.flex_data
     assert _value(fd.p_state_existing_capacity, n="battery", d="p2020") == pytest.approx(300.0)
     su = _value(fd.p_state_unitsize, n="battery")
     assert su == pytest.approx(100.0)
     bounds = row_bounds(build(fd), "maxState", "battery,")
     assert len(bounds) == STEPS
     assert [ub for _, ub in bounds.values()] == pytest.approx([3.0] * STEPS)
-    state = _var(step, "v_state", n="battery")
+    state = _var(existing, "v_state", n="battery")
     assert float(state["value"].max()) * su <= 300.0 + 1e-6
     end = state.filter(pl.col("t") == "t0048")["value"][0]
     assert end * su == pytest.approx(150.0, rel=1e-9)
 
 
 @pytest.mark.solver
-def test_connection_capacity_is_count_times_virtual_unitsize(tmp_path_factory):
-    """west_east existing 2, virtual_unitsize 50 (100 MW).  coal_plant 5000 MW (no virtual_unitsize) keeps west
-    supplied, north is cut off (west_north, east_north existing 0).  East (300 MW demand, penalty 500 €/MWh, no own
-    supply) values each delivered MW at 500 €/MWh, more than the 50 / 0.9 €/MWh it costs at west, so the connection
-    runs at its 100 MW every step.  A connection's flow is the flow into its sink (nodeBalance_eq: the source gives
-    flow / efficiency), so east gets 100 MW and 300 − 100 = 200 MW stay unserved."""
-    step = solve(tmp_path_factory, alt="count_network", base_chain=_BASE + ["network"], values=_pinned_values(
-        ["unit", PLANT, "existing", b64(5000.0, "float")],
-        ["connection", "west_east", "existing", b64(2.0, "float")],
-        ["connection", "west_east", "virtual_unitsize", b64(50.0, "float")],
-        ["connection", "west_north", "existing", b64(0.0, "float")],
-        ["connection", "east_north", "existing", b64(0.0, "float")]))
-    fd = step.flex_data
+def test_connection_capacity_is_count_times_virtual_unitsize(existing):
+    """west_east existing 2, virtual_unitsize 50 (100 MW); north is cut off (west_north, east_north existing 0).  East
+    (300 MW demand, penalty 500 €/MWh, no own supply) values each delivered MW at 500 €/MWh, more than the 50 / 0.9
+    €/MWh it costs at west, so the connection runs at its 100 MW every step.  A connection's flow is the flow into its
+    sink (nodeBalance_eq: the source gives flow / efficiency), so east gets 100 MW and 300 − 100 = 200 MW stay
+    unserved."""
+    fd = existing.flex_data
     assert _value(fd.p_process_existing_count, p="west_east") == pytest.approx(2.0)
     assert _value(fd.p_unitsize, p="west_east") == pytest.approx(50.0)
     rows = row_bounds(build(fd), "maxFlow", "west_east,")
     arcs = {tuple(nm[nm.index("[") + 1:].split(",")[1:3]) for nm in rows}
     assert arcs == {("west", "east"), ("east", "west")}
     assert [ub for _, ub in rows.values()] == pytest.approx([2.0] * len(rows))
-    assert flow(step, "west_east", "west", "east").to_list() == pytest.approx([100.0] * STEPS, rel=1e-9)
-    assert flow(step, "west_east", "east", "west").to_list() == pytest.approx([0.0] * STEPS, abs=1e-9)
-    assert _unmet(step, "east") == pytest.approx([200.0] * STEPS, rel=1e-9)
+    assert flow(existing, "west_east", "west", "east").to_list() == pytest.approx([100.0] * STEPS, rel=1e-9)
+    assert flow(existing, "west_east", "east", "west").to_list() == pytest.approx([0.0] * STEPS, abs=1e-9)
+    assert _unmet(existing, "east") == pytest.approx([200.0] * STEPS, rel=1e-9)
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize(("west_mw", "units", "out_mw", "unmet_mw"),
-                         [(800.0, 3.0, 600.0, 200.0), (450.0, 3.0, 450.0, 0.0), (100.0, 1.0, 100.0, 0.0)])
-def test_binary_online_commits_whole_units_of_virtual_unitsize(tmp_path_factory, west_mw, units, out_mw, unmet_mw):
-    """coal_plant binary online, existing 3, virtual_unitsize 200 (three 200 MW units), min_load 0.4: at most 3
+def test_binary_online_commits_whole_units_of_virtual_unitsize(tmp_path_factory):
+    """Plants with binary online, existing 3, virtual_unitsize 200 (three 200 MW units), min_load 0.4: at most 3
     units online, each between 80 and 200 MW.  800 MW: 3 units at 600 MW, 200 MW unserved.  450 MW: 200·on ≥ 450
     needs on = 3 (floor 240 ≤ 450).  100 MW: on = 1 (on = 2 would force 160 MW, dumped at penalty_down 800)."""
-    step = solve(tmp_path_factory, alt=f"count_binary_{int(west_mw)}", base_chain=_BASE, values=[
-        demand("west", west_mw), ["node", "west", "penalty_up", b64(10000.0, "float")],
-        ["unit", PLANT, "existing", b64(3.0, "float")],
-        ["unit", PLANT, "virtual_unitsize", b64(200.0, "float")],
-        ["unit", PLANT, "startup_method", b64("integer", "str")],
-        ["unit", PLANT, "min_load", b64(0.4, "float")]])
-    fd = step.flex_data
-    pb = build(fd)
-    online_ub = row_bounds(pb, "maxOnline_integer", f"{PLANT},")
-    assert len(online_ub) == STEPS
-    assert [ub for _, ub in online_ub.values()] == pytest.approx([3.0] * STEPS)
-    floors = row_terms(pb, "minFlow_minload_integer", f"{PLANT},")
-    assert len(floors) == STEPS
-    for terms in floors.values():
-        # v_flow (units of 200 MW) ≥ 0.4 · v_online: 80 MW per unit online.
-        ratio = coef(terms, "v_online_integer[") / coef(terms, "v_flow[")
-        assert ratio == pytest.approx(-0.4, rel=1e-12)
-    on = _var(step, "v_online_integer", p=PLANT)["value"].to_list()
-    assert on == pytest.approx([units] * STEPS, abs=1e-6)
-    assert flow(step, PLANT, COAL, "west").to_list() == pytest.approx([out_mw] * STEPS, rel=1e-9, abs=1e-6)
-    assert _unmet(step, "west") == pytest.approx([unmet_mw] * STEPS, abs=1e-6)
+    cases = {"high": (800.0, 3.0, 600.0, 200.0), "middle": (450.0, 3.0, 450.0, 0.0), "low": (100.0, 1.0, 100.0, 0.0)}
+    step = _solved(tmp_path_factory, "count_binary", [_plant(case, mw, {
+        "existing": 3.0, "virtual_unitsize": 200.0, "startup_method": "integer", "min_load": 0.4}) for case, (mw, *_rest) in cases.items()])
+    pb = build(step.flex_data)
+    for case, (_mw, units, out_mw, unmet_mw) in cases.items():
+        plant = f"p_{case}"
+        online_ub = row_bounds(pb, "maxOnline_integer", f"{plant},")
+        assert len(online_ub) == STEPS
+        assert [ub for _, ub in online_ub.values()] == pytest.approx([3.0] * STEPS)
+        floors = row_terms(pb, "minFlow_minload_integer", f"{plant},")
+        assert len(floors) == STEPS
+        for terms in floors.values():
+            # v_flow (units of 200 MW) ≥ 0.4 · v_online: 80 MW per unit online.
+            ratio = coef(terms, "v_online_integer[") / coef(terms, "v_flow[")
+            assert ratio == pytest.approx(-0.4, rel=1e-12)
+        on = _var(step, "v_online_integer", p=plant)["value"].to_list()
+        assert on == pytest.approx([units] * STEPS, abs=1e-6), case
+        assert flow(step, plant, COAL, f"town_{case}").to_list() == pytest.approx([out_mw] * STEPS, rel=1e-9, abs=1e-6)
+        assert _unmet(step, f"town_{case}") == pytest.approx([unmet_mw] * STEPS, abs=1e-6)
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize(("invest_max_mw", "v_invest"), [(500.0, 2.0), (400.0, 1.6)])
-def test_investment_limit_is_mw_and_units_are_continuous(tmp_path_factory, invest_max_mw, v_invest):
-    """coal_plant existing 1, virtual_unitsize 250 (250 MW), invest_total with invest_max_total in MW and a
+def test_investment_limit_is_mw_and_units_are_continuous(tmp_path_factory):
+    """Plants with existing 1, virtual_unitsize 250 (250 MW), invest_total with invest_max_total in MW and a
     cheap invest_cost.  maxInvest_entity_total: 250·v_invest ≤ invest_max_total, so v_invest ≤ 2 (500 MW) or ≤ 1.6
     (400 MW, not a whole number).  maxInvest_var_bound caps v_invest at (existing capacity + invest_max_total) /
     unitsize = 3 (2.6): the existing capacity is in it.  Unserved load is worth far more than the annuity, so the
     model builds to the limit: 250 + 250·v_invest MW (750 or 650) runs every step, the rest of 800 MW is unmet."""
-    step = solve(tmp_path_factory, alt=f"count_inv_{int(invest_max_mw)}", base_chain=_BASE, values=_pinned_values(
-        ["unit", PLANT, "existing", b64(1.0, "float")],
-        ["unit", PLANT, "virtual_unitsize", b64(250.0, "float")],
-        ["unit", PLANT, "invest_method", b64("invest_total", "str")],
-        ["unit", PLANT, "invest_max_total", b64(invest_max_mw, "float")],
-        ["unit", PLANT, "invest_cost", b64(1.0, "float")],
-        ["unit", PLANT, "lifetime_technical", b64(30.0, "float")],
-        ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
-        ["unit", PLANT, "discount_rate", b64(0.05, "float")],
-        ["solve", "y2020_2day_dispatch", "invest_periods",
-         b64({"type": "array", "value_type": "str", "data": ["p2020"]}, "array")],
-        ["solve", "y2020_2day_dispatch", "realized_invest_periods",
-         b64({"type": "array", "value_type": "str", "data": ["p2020"]}, "array")]))
-    fd = step.flex_data
-    assert _value(fd.p_process_existing_count, p=PLANT) == pytest.approx(1.0)
-    pb = build(fd)
-    var_bound = row_bounds(pb, "maxInvest_var_bound", f"{PLANT},")
-    assert [ub for _, ub in var_bound.values()] == [pytest.approx((250.0 + invest_max_mw) / 250.0)]
-    total_terms = row_terms(pb, "maxInvest_entity_total", f"{PLANT}")
-    total_bounds = row_bounds(pb, "maxInvest_entity_total", f"{PLANT}")
-    assert len(total_terms) == 1
-    (name, terms), = total_terms.items()
-    assert total_bounds[name][1] / coef(terms, "v_invest_p[") == pytest.approx(invest_max_mw / 250.0, rel=1e-12)
-    inv = _var(step, "v_invest_p", p=PLANT)["value"].to_list()
-    assert inv == pytest.approx([v_invest], rel=1e-9)
-    built = 250.0 + 250.0 * v_invest
-    assert flow(step, PLANT, COAL, "west").to_list() == pytest.approx([built] * STEPS, rel=1e-9)
-    assert _unmet(step, "west") == pytest.approx([800.0 - built] * STEPS, rel=1e-9)
+    cases = {"whole": (500.0, 2.0), "part": (400.0, 1.6)}
+    periods = b64({"type": "array", "value_type": "str", "data": ["p2020"]}, "array")
+    step = _solved(tmp_path_factory, "count_invest", [_plant(case, 800.0, {
+        "existing": 1.0, "virtual_unitsize": 250.0, "invest_method": "invest_total", "invest_max_total": mw, "invest_cost": 1.0,
+        "lifetime_technical": 30.0, "lifetime_method": "reinvest_automatic",  # the default before data version 86
+        "discount_rate": 0.05}) for case, (mw, _units) in cases.items()],
+        ["solve", "y2020_2day_dispatch", "invest_periods", periods], ["solve", "y2020_2day_dispatch", "realized_invest_periods", periods])
+    pb = build(step.flex_data)
+    for case, (invest_max_mw, v_invest) in cases.items():
+        plant = f"p_{case}"
+        assert _value(step.flex_data.p_process_existing_count, p=plant) == pytest.approx(1.0)
+        var_bound = row_bounds(pb, "maxInvest_var_bound", f"{plant},")
+        assert [ub for _, ub in var_bound.values()] == [pytest.approx((250.0 + invest_max_mw) / 250.0)]
+        ((name, terms),) = row_terms(pb, "maxInvest_entity_total", plant).items()
+        limit = row_bounds(pb, "maxInvest_entity_total", plant)[name][1]
+        assert limit / coef(terms, "v_invest_p[") == pytest.approx(invest_max_mw / 250.0, rel=1e-12)
+        assert _var(step, "v_invest_p", p=plant)["value"].to_list() == pytest.approx([v_invest], rel=1e-9)
+        built = 250.0 + 250.0 * v_invest
+        assert flow(step, plant, COAL, f"town_{case}").to_list() == pytest.approx([built] * STEPS, rel=1e-9)
+        assert _unmet(step, f"town_{case}") == pytest.approx([800.0 - built] * STEPS, rel=1e-9)
 
 
 _FIXTURES = FLEXTOOL_ROOT / "tests" / "fixtures"
@@ -284,10 +286,12 @@ _ROLLING = (_FIXTURES / "rolling_separate_dispatch.json", ["init", "base", "syst
 _STOCH = (_FIXTURES / "stoch_t0_commit.json", ["init", "base", "stoch"])
 
 
+_RUNS = RunCache()
+
+
 def _fixture_steps(tmp_path_factory, alt: str, fixture: tuple, values: list) -> dict:
     fixture_json, chain = fixture
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, fixture_json=fixture_json)
-    return run(tmp_path_factory, url, scen)
+    return _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, fixture_json=fixture_json)[0]
 
 
 @pytest.mark.solver
@@ -326,9 +330,8 @@ def _period_map(period: str, value: float) -> list:
 
 
 _SHAPE_CASES = {
-    "single": (None, [(PLANT, "p2020", 2.0)], [["unit", PLANT, "virtual_unitsize", b64(250.0, "float")]]),
-    "rolling": (_ROLLING, [("coal_plant", "period1", 3.0), ("gas_plant", "period1", 2.0)], []),
-    "stochastic": (_STOCH, [("peaker", "p2035", 2.0)], []),
+    "rolling": (_ROLLING, [("coal_plant", "period1", 3.0), ("gas_plant", "period1", 2.0)]),
+    "stochastic": (_STOCH, [("peaker", "p2035", 2.0)]),
 }
 
 
@@ -336,19 +339,15 @@ _SHAPE_CASES = {
 @pytest.mark.parametrize("solve_kind", list(_SHAPE_CASES))
 def test_existing_count_constant_and_period_map_give_the_same_lp(tmp_path_factory, solve_kind):
     """With virtual_unitsize, existing as a constant and as the equivalent period map give the same count in
-    every period, so every step's LP is the same in a single, a rolling and a stochastic solve."""
-    fixture, units, extra = _SHAPE_CASES[solve_kind]
+    every period, so every step's LP is the same in a rolling and a stochastic solve.  The constant counts of the
+    rolling fixture are its own."""
+    fixture, units = _SHAPE_CASES[solve_kind]
     lps = {}
     for shape in ("constant", "map"):
-        values = list(extra) + [
-            ["unit", unit, "existing", b64(v, "float") if shape == "constant" else _period_map(period, v)]
-            for unit, period, v in units]
-        alt = f"count_{solve_kind}_{shape}"
-        if fixture is None:
-            url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_BASE)
-            steps = run(tmp_path_factory, url, scen)
-        else:
-            steps = _fixture_steps(tmp_path_factory, alt, fixture, values)
+        values = [["unit", unit, "existing", b64(v, "float") if shape == "constant" else _period_map(period, v)] for unit, period, v in units]
+        if (solve_kind, shape) == ("rolling", "constant"):
+            values = []
+        steps = _fixture_steps(tmp_path_factory, f"count_{solve_kind}_{shape}", fixture, values)
         for unit, period, v in units:
             count = utf8(list(steps.values())[0].flex_data.p_process_existing_count.frame)
             assert count.filter((pl.col("p") == unit) & (pl.col("d") == period))["value"].to_list() == [v]
@@ -356,3 +355,9 @@ def test_existing_count_constant_and_period_map_give_the_same_lp(tmp_path_factor
     assert list(lps["constant"]) == list(lps["map"])
     for name in lps["constant"]:
         assert lps["constant"][name] == lps["map"][name], name
+
+
+@pytest.mark.solver
+def test_existing_count_constant_and_period_map_are_the_same_plant(existing):
+    """The two plants of 2 × 250 MW, one with existing as a period map, have the same part of the LP of a single solve."""
+    assert_same_part(existing, "_count", "_map")
