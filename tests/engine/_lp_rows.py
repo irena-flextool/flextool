@@ -103,6 +103,19 @@ def assert_same_part(model, a: str, b: str, *, rel: float | None = None) -> None
             assert value == (of_b[name] if rel is None else pytest.approx(of_b[name], rel=rel)), (name, a, b)
 
 
+def cost_of_part(step, suffix: str) -> float:
+    """The cost in the solution of *step* of the entities whose names end with *suffix*: the objective coefficient times the
+    value of every column that names one.  Systems side by side that share no entity add up to the objective."""
+    import polars as pl
+
+    columns, total = lp_by_name(step)[1], 0.0
+    for var in step.solution._vars:
+        for *names, value in step.solution.value(var).with_columns(pl.exclude("value").cast(pl.Utf8)).iter_rows():
+            if value and any(name.endswith(suffix) for name in names):
+                total += value * columns[f"{var}[{','.join(names)}]"][2]
+    return total
+
+
 def lp_snapshot():
     """``tools/lp_snapshot.py`` as a module (the MPS capture, the canonical LP diff and the patches of its fixtures)."""
     name = "_lp_snapshot_for_tests"
