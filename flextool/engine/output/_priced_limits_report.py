@@ -94,7 +94,7 @@ def _expanded_coarse(frame: pl.DataFrame, flex_data, family: str, key: str,
     (the coarse steps of ``family``'s rows, :func:`coarse_row_partition`; with the rows ``over`` (key, d, t) of the
     family, only the steps they cover whole, which are the coarse rows, :func:`_coarse_flows.covered_steps`)."""
     from flextool.engine.model._coarse_flows import covered_steps
-    from flextool.engine.output._coarse_flows import _expand
+    from flextool.engine.output._coarse_flows import expand_steps
     from flextool.engine.preprocess.flex_data import coarse_row_partition
 
     if getattr(flex_data, "process_coarse_step", None) is None:
@@ -105,7 +105,7 @@ def _expanded_coarse(frame: pl.DataFrame, flex_data, family: str, key: str,
     if over is not None:
         steps = covered_steps(over, steps)
     steps = steps.select(*(pl.col(c).cast(pl.Utf8) for c in (key, "d", "b_first", "t")))
-    return _expand(frame, steps, mode="copy", p=key, d="d", t="t", value="value")
+    return expand_steps(frame, steps, mode="copy", p=key, d="d", t="t")
 
 
 def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
