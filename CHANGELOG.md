@@ -111,16 +111,21 @@ changes in the results, see the first two sections below.
   - Now every hour is in the results once, and each roll continues from the one before.  Run such models again.
 - **`rolling_duration` of a rolling storage solve also ends the dispatch solve in it.**  Before, the dispatch went on to the
   end of the last `rolling_solve_jump`, without a storage plan: with 30 h and a jump of 12 h it covered 36 h.
-- **Two kinds of nesting that cannot give right results stop with an input error that says what works.**  The how-to on solve
+- **Kinds of nesting that cannot give right results stop with an input error that says what works.**  The how-to on solve
   sequences says which solve can contain which.
   - A *single_solve* in a rolling solve with several rolls.  It ran again in each roll, over whole periods, and usually the run
     ended without results.
-  - A dispatch solve in two solves that hand down the same time to it, for example two single storage solves that each have
-    half of a period.  It ran twice over that time, and the storage levels of the second run could be wrong.
+  - A dispatch solve in two solves that have the same period, where one of them has only a part of it, for example two single
+    storage solves that each have half of the period.  It ran twice over that time, and the storage levels of the second run
+    could be wrong.
+  - The same with whole periods where the solves do not follow the time, for example first p2 and p3, then p1 and p2.  The
+    storage levels then jumped from one period to the next.  Storage solves that overlap in the order of time, p1 and p2, then
+    p2 and p3, run as before: the later run of p2 counts (W-0506).
 - **`storage_nested_method` *fix_usage* now holds with a rolling storage solve between an investment solve and the dispatch.**
   Each roll of the storage solve got its cap on the use of the storage as if the rolls before it had used nothing.  So a later
   roll could draw energy that the upper plan keeps for later, or the run stopped as infeasible.  Now the cap counts what the
-  dispatch in the earlier rolls used.  Run such models again.
+  dispatch in the earlier rolls used.  Run such models again.  A run that finished can now stop as infeasible, where the steps
+  of the upper solve are longer than the rolls: use steps that the rolls divide, or *follow_quantity*.
 - **A warning says when the results lack hours that a solve should realize** (W-0560), for example when a storage solve does
   not cover the time, or a whole period, of the dispatch solve in it.
 - **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a

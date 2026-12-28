@@ -188,6 +188,7 @@ def native_run_model(state, solver) -> int:
         active_time_lists.update(result.active_time_lists)
         plan_time_lists.update(result.plan_time_lists)
         realized_time_lists.update(copy.deepcopy(result.realized_time_lists))
+    solve_builder.check_shared_time()
 
     # ------------------------------------------------------------------
     # 1b. The rolls of an author-declared rolling realization solve run right after the rolls they realize, with

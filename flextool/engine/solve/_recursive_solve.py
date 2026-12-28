@@ -61,9 +61,10 @@ Behavioural quirks
 from __future__ import annotations
 
 import bisect
+import itertools
 import logging
 from collections import namedtuple
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from flextool.engine.input._market_config import MARKET_DESIGN
 from flextool.engine.input._solve_state import (
@@ -99,6 +100,15 @@ ParentSolveInfo = namedtuple("ParentSolveInfo", ["solve", "roll"])
 * ``roll``: parent's per-roll name, or ``None`` if the parent is single-
   solve mode (or the call is top-level).
 """
+
+
+class _HandedDown(NamedTuple):
+    """The time of one period that a solve hands down to a rolling solve that it contains."""
+
+    steps: set[int]             # the steps of the contained solve in it (their index), over all rolls of the solve above
+    names: tuple[str, str]      # the solve above and the contained one, as they run
+    whole: list                 # all steps of the contained solve in the period
+    rolls: bool                 # the solve above rolls: it hands down the time that it has, a single solve whole periods
 
 
 # ---------------------------------------------------------------------------
@@ -138,8 +148,8 @@ class RecursiveSolveBuilder:
         self.steps_to_run: dict[str, dict[str, list]] = {}
         #: ``{period: the steps that a rolling_duration cuts off}``, of whichever solve has it.
         self.cut_off: dict[str, list] = {}
-        # ``{(contained solve, period): [(the solve that contains it, the steps that it hands down), ...]}``.
-        self._handed_down: dict[tuple[str, str], list[tuple[str, list]]] = {}
+        # ``{contained rolling solve: {the solve that contains it: {period: what it hands down}}}``, in run order.
+        self._handed_down: dict[str, dict[str, dict[str, _HandedDown]]] = {}
 
     # ------------------------------------------------------------------
     # Rolling expansion
@@ -694,27 +704,60 @@ class RecursiveSolveBuilder:
         self.logger.error(message)
         raise FlexToolConfigError(message)
 
-    def _check_time_once(self, solve: str, parent: str, time_list: dict) -> None:
-        """Stop the run when *parent* hands time to the rolling solve *solve* that another containing solve did already
-        (*time_list*, the steps of *solve* in it).
+    def check_shared_time(self) -> None:
+        """After the last tree: stop the run when several solves hand down the same time to a rolling solve, and its results
+        would not continue from each other.
 
-        The rolls of the second run would take the place of those of the first; and a solve that does not roll hands down
-        whole periods, so two that each have a part of a period would each start the period again, with a plan for a part.
+        The rolls of a later run take the place of those of an earlier one (W-0500 or W-0506 says so).  That is right where
+        each solve has the whole of the shared period, so that it is planned and dispatched again from its start, and where
+        the runs follow the time: what comes after the shared period is dispatched again too, and what comes before it was
+        there at its first run.  So storage solves may overlap by some periods.
         """
-        for period, steps in time_list.items():
-            earlier = self._handed_down.setdefault((solve, period), [])
-            for first, handed in earlier:
-                if first != parent and not {step.index for step in handed}.isdisjoint(step.index for step in steps):
-                    message = (
-                        f"Solve '{solve}' is contained in '{first}' and in '{parent}', and both hand down the same time of "
-                        f"period {period} to it: it would run over that time twice, and the second run would replace the "
-                        f"results of the first. Let each containing solve realize a period of its own, or contain a "
-                        f"different solve in each. Two containing solves can also share a period when both have solve_mode "
-                        f"rolling_window and their timesets do not overlap."
-                    )
-                    self.logger.error(message)
-                    raise FlexToolConfigError(message)
-            earlier.append((parent, steps))
+        for solve, above in self._handed_down.items():
+            runs: dict[str, list[str]] = {}         # {period: the containing solves that have it, in run order}
+            for name, periods in above.items():
+                for period in periods:
+                    runs.setdefault(period, []).append(name)
+            order = [period for period in self.steps_to_run[solve] if period in runs]
+            at = {name: k for k, name in enumerate(above)}
+            for k, period in enumerate(order):
+                pairs = [(one, other) for one, other in itertools.combinations(runs[period], 2)
+                         if not above[one][period].steps.isdisjoint(above[other][period].steps)]
+                for pair in pairs:
+                    if part := [name for name in pair if not self._has_whole(name, period, above[name][period])]:
+                        self._stop_shared_time(solve, pair, period, (
+                            f"{' and '.join(map(repr, part))} {'has' if len(part) == 1 else 'have'} only a part of the period: "
+                            f"the second run would replace the results of the first without continuing from them. Give both "
+                            f"the whole period, leave the period out of one of them, or contain a different solve in each. "
+                            f"Two containing solves can each have a part of a period when both have solve_mode "
+                            f"rolling_window and their timesets do not overlap."))
+                if not pairs:
+                    continue
+                first, last = at[runs[period][0]], at[runs[period][-1]]
+                breaks = [(before, period) for before in order[:k] if first < at[runs[before][0]] <= last]
+                breaks += [(period, after) for after in order[k + 1:] if first <= at[runs[after][-1]] < last]
+                if breaks:
+                    earlier, later = breaks[0]
+                    self._stop_shared_time(solve, (runs[period][0], runs[period][-1]), period, (
+                        f"they do not follow the time: period {later} would not continue from the last results of period "
+                        f"{earlier}. Put the containing solves in the order of their periods, and let a solve that "
+                        f"has a period again also have the later periods of the solves before it; or leave the period out of "
+                        f"one of them."))
+        self._hours_of_steps.clear()
+
+    def _stop_shared_time(self, solve: str, above: tuple[str, str], period: str, why: str) -> None:
+        message = (f"Solve '{solve}' is contained in '{above[0]}' and in '{above[1]}', and both hand down the same time of "
+                   f"period {period} to it, but {why}")
+        self.logger.error(message)
+        raise FlexToolConfigError(message)
+
+    def _has_whole(self, above: str, period: str, handed: _HandedDown) -> bool:
+        """Whether the solve *above* has all the time that the solve below it has in *period*."""
+        if handed.rolls:
+            return len(handed.steps) == len(handed.whole)
+        parent, solve = handed.names
+        held = self._steps_in_roll(solve, {period: handed.whole}, parent, {period: self.steps_to_run[above][period]})
+        return len(held.get(period, ())) == len(handed.whole)
 
     def _kept_name_message(self, name: str, first_parent: str, parent: str) -> str:
         """The error of a contained single solve that shares several periods with each of two solves."""
@@ -856,7 +899,11 @@ class RecursiveSolveBuilder:
             # A solve inside a rolling solve covers what the roll realizes; its own rolling_duration is not read.
             duration = -1.0 if roll_steps is not None else float(self.state.solve.rolling_times[new_name][2])
             if above:
-                self._check_time_once(solve, above, full_active_time_list)
+                handed = self._handed_down.setdefault(solve, {}).setdefault(above, {})
+                for period, steps in full_active_time_list.items():
+                    handed.setdefault(period, _HandedDown(
+                        set(), (parent_info.solve, new_name), full_active_time_list_own[period], roll_steps is not None,
+                    )).steps.update(step.index for step in steps)
             result = self._process_rolling_solve(new_name, solve, full_active_time_list, parent_info, duration)
         else:
             if parent_info.solve:

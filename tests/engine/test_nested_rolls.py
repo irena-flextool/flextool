@@ -59,6 +59,7 @@ def _tree(tmp_path, solves: dict[str, dict], top: tuple[str, ...]):
         assert len({*active, *result.solves}) == len(active) + len(result.solves), "two sub-solves have one name"
         active |= {name: result.active_time_lists[name] for name in result.solves}
         realized |= {name: result.realized_time_lists[name] for name in result.solves}
+    builder.check_shared_time()
     return builder, active, realized
 
 
@@ -185,10 +186,38 @@ _IN_ROLLS = ("Solve '{0}' is contained in the rolling solve '{1}' and is no roll
              "single_solve.")
 
 
-_SAME_TIME = ("Solve 'dp' is contained in 's1' and in 's2', and both hand down the same time of period p1 to it: it would run "
-              "over that time twice, and the second run would replace the results of the first. Let each containing solve "
-              "realize a period of its own, or contain a different solve in each. Two containing solves can also share a "
-              "period when both have solve_mode rolling_window and their timesets do not overlap.")
+_SAME_TIME = "Solve 'dp' is contained in '{0}' and in '{1}', and both hand down the same time of period {2} to it, but "
+_IN_PART = _SAME_TIME + (
+    "{3} only a part of the period: the second run would replace the results of the first without continuing from them. Give "
+    "both the whole period, leave the period out of one of them, or contain a different solve in each. Two containing solves "
+    "can each have a part of a period when both have solve_mode rolling_window and their timesets do not overlap.")
+_NOT_IN_ORDER = _SAME_TIME + (
+    "they do not follow the time: period {4} would not continue from the last results of period {3}. Put the containing "
+    "solves in the order of their periods, and let a solve that has a period again also have the later periods of the solves "
+    "before it; or leave the period out of one of them.")
+
+
+def _above(*periods: tuple[str, ...], **more) -> dict[str, dict]:
+    """Storage solves s1, s2, … with these periods over one rolling dispatch of p1 to p3."""
+    return {**{f"s{k}": {"contains": "dp", "periods": own, **more} for k, own in enumerate(periods, 1)},
+            "dp": rolling(8, periods=("p1", "p2", "p3"))}
+
+
+@pytest.mark.parametrize("kind", [pytest.param({}, id="single"), pytest.param(rolling(8), id="rolling")])
+@pytest.mark.parametrize(("periods", "runs"), [
+    pytest.param([("p1", "p2"), ("p2", "p3")], "p1 p2 p2 p3", id="overlap"),
+    pytest.param([("p1", "p2"), ("p2",), ("p2", "p3")], "p1 p2 p2 p2 p3", id="three"),
+    pytest.param([("p1", "p2", "p3"), ("p2", "p3")], "p1 p2 p3 p2 p3", id="the_later_periods_again"),
+    # p3 follows the first p2 until the third solve dispatches it again.
+    pytest.param([("p1", "p2", "p3"), ("p2",), ("p3",)], "p1 p2 p3 p2 p3", id="one_after_the_other"),
+])
+def test_storage_solves_may_share_whole_periods(tmp_path, kind, periods, runs) -> None:
+    """The dispatch of a shared period runs again, from its start, below the second solve."""
+    solves = _above(*periods, **kind)
+    _builder, _active, realized = _tree(tmp_path, solves, tuple(s for s in solves if s != "dp"))
+    assert [p for name, held in realized.items() if name.startswith("dp") for p in held] == runs.split()
+    assert all([step.timestep for step in steps] == HOURS for name, held in realized.items() if name.startswith("dp")
+               for steps in held.values())
 
 
 @pytest.mark.parametrize(("solves", "top", "message"), [
@@ -208,9 +237,23 @@ _SAME_TIME = ("Solve 'dp' is contained in 's1' and in 's2', and both hand down t
                  id="two_containing_solves"),
     # A single solve hands down whole periods, also the half that it does not have; two rolling ones each their own time.
     pytest.param({"s1": {"contains": "dp", "timeset": "first"}, "s2": {"contains": "dp", "timeset": "second"},
-                  "dp": rolling(1)}, ("s1", "s2"), _SAME_TIME, id="rolling_dispatch_in_two_single_solves"),
+                  "dp": rolling(1)}, ("s1", "s2"), _IN_PART.format("s1", "s2", "p1", "'s1' and 's2' have"),
+                 id="rolling_dispatch_in_two_single_solves"),
     pytest.param({"s1": rolling(2, contains="dp"), "s2": rolling(2, contains="dp", timeset="late"), "dp": rolling(1)},
-                 ("s1", "s2"), _SAME_TIME, id="rolling_dispatch_in_two_rolling_solves_that_overlap"),
+                 ("s1", "s2"), _IN_PART.format("s1", "s2", "p1", "'s2' has"),
+                 id="rolling_dispatch_in_two_rolling_solves_that_overlap"),
+    # The first has p1 whole, but its duration ends in p2.
+    pytest.param({"s1": rolling(4, contains="dp", periods=BOTH, rolling_duration=12.0), "s2": {"contains": "dp", "periods": ("p2",)},
+                  "dp": rolling(4, periods=BOTH)}, ("s1", "s2"), _IN_PART.format("s1", "s2", "p2", "'s1' has"),
+                 id="a_duration_ends_in_the_shared_period"),
+    # Whole periods, but the levels of the dispatch would jump: p2 ran before p1 and starts anew also the second time ...
+    pytest.param(_above(("p2", "p3"), BOTH), ("s1", "s2"), _NOT_IN_ORDER.format("s1", "s2", "p2", "p1", "p2"),
+                 id="shared_period_in_reverse_order"),
+    pytest.param(_above(("p2", "p3"), ("p1", "p2", "p3")), ("s1", "s2"), _NOT_IN_ORDER.format("s1", "s2", "p2", "p1", "p2"),
+                 id="a_period_before_the_shared_ones"),
+    # ... or p3 keeps the results that followed the first p2.
+    pytest.param(_above(("p1", "p2", "p3"), ("p2",)), ("s1", "s2"), _NOT_IN_ORDER.format("s1", "s2", "p2", "p2", "p3"),
+                 id="the_period_after_the_shared_one_is_not_run_again"),
     # Each containing solve has two of its periods, so it keeps its name in both.
     pytest.param({"s1": {"contains": "dp", "periods": BOTH}, "s2": {"contains": "dp", "periods": ("p3", "p4")},
                   "dp": {"periods": (*BOTH, "p3", "p4")}}, ("s1", "s2"),
@@ -271,7 +314,8 @@ def _hours(values, rest: float = 0.0) -> list:
 
 def _run(tmp_path_factory, solves: dict[str, dict], top: list[str], timesets: dict[str, tuple[str, float]], *,
          demand=DEMAND, battery: dict = BATTERY, coal: dict = ONE_UNIT):
-    """``(steps, work folder)`` of the model above with *solves*: ``{solve: its parameters}``, ``timeset`` among them (all)."""
+    """``(steps, work folder)`` of the model above with *solves*: ``{solve: its parameters}``, ``timeset`` (all) and
+    ``periods`` (p2020) among them."""
     from flextool.engine import run_chain_from_db
 
     vals = [["model", "flexTool", "solves", b64(top)], inactive("unit", "coal_chp"),
@@ -285,11 +329,12 @@ def _run(tmp_path_factory, solves: dict[str, dict], top: list[str], timesets: di
                  ["timeset", ts, "timeset_duration", b64_map({first: hours}, "time")]]
     for name, given in solves.items():
         parameters = {"solve_mode": "single_solve", **given}
-        vals += [["solve", name, "period_timeset", b64_map({"p2020": parameters.pop("timeset", "all")})],
-                 ["solve", name, "years_represented", b64_map({"p2020": 5.0})]]
+        periods = parameters.pop("periods", ["p2020"])
+        vals += [["solve", name, "period_timeset", b64_map(dict.fromkeys(periods, parameters.pop("timeset", "all")))],
+                 ["solve", name, "years_represented", b64_map(dict.fromkeys(periods, 5.0))]]
         inner = parameters.pop("contains", None)
-        parameters |= {"realized_periods": ["p2020"]} if inner is None else {
-            "plans_to_lower_solve_periods": ["p2020"], "contains_solves": [inner]}
+        parameters |= {"realized_periods": periods} if inner is None else {
+            "plans_to_lower_solve_periods": periods, "contains_solves": [inner]}
         vals += [["solve", name, p, b64(v)] for p, v in parameters.items()]
     url, scenario = make_db(tmp_path_factory, alt="rolls", values=vals, entities=entities,
                             base_chain=["init", "west", "coal", "battery", "bind_battery_forward"])
@@ -336,6 +381,37 @@ def test_the_dispatch_goes_on_over_every_edge(tmp_path_factory, solves, top) -> 
     assert _by_hour(steps, "v_state", 60.0, n="battery") == pytest.approx(LEVEL, abs=1e-6)
     assert _by_hour(steps, "v_online_integer", p="coal_plant") == pytest.approx(ONLINE, abs=1e-6)
     assert _by_hour(steps, "v_flow", 100.0, p="coal_plant") == pytest.approx(COAL, abs=1e-6)
+
+
+@pytest.mark.solver
+def test_a_shared_period_runs_again_from_the_period_before_it(tmp_path_factory) -> None:
+    """Three periods of 8 h with a demand of 60 MWh in the 7th hour and 10 in the others, a battery of 140 MWh, half full.
+
+    The battery serves the first hours, 10 MWh each.  Once it is empty the demand of 10 MWh is not served (9 000 CUR; the unit
+    would spill 30 MWh, 24 000).  In the 7th hour the unit starts, 60 to west and 10 to the battery, and it has to stay on in
+    the 8th, 10 to each.  So a period adds 20 MWh at its end, and what it starts with shows in its first hours:
+    70 MWh in p2020, the 30 left by it in p2025, the 20 left by that in p2030.
+    Below the second storage solve p2025 starts from the 30 MWh again, not from the 20 of its own first run."""
+    steps, _work = _run(tmp_path_factory, {
+        "s1": {"contains": "dp", "periods": ["p2020", "p2025"]}, "s2": {"contains": "dp", "periods": ["p2025", "p2030"]},
+        "dp": rolling(1, periods=["p2020", "p2025", "p2030"])}, ["s1", "s2"], {"all": ("t0001", 8.0)},
+        demand=(10.0,) * 6 + (60.0, 10.0), battery={**BATTERY, "unit_size_energy": 140.0})
+    levels = [60.0, 50.0, 40.0, 30.0, 20.0, 10.0, 20.0, 30.0,
+              20.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 20.0,
+              10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 20.0]
+    online = ([0.0] * 6 + [1.0] * 2) * 3
+    dispatch = [step for name, step in steps.items() if name.startswith("dp")]
+    assert len(dispatch) == 32
+
+    def last(variable: str, size: float, **keys) -> list[float]:
+        found = {}
+        for step in dispatch:
+            frame = utf8(step.solution.value(variable)).filter(*(pl.col(k) == v for k, v in keys.items()))
+            found.update({(d, t): size * value for d, t, value in frame.select("d", "t", "value").iter_rows()})
+        return [found[at] for at in sorted(found)]
+
+    assert last("v_state", 140.0, n="battery") == pytest.approx(levels, abs=1e-6)
+    assert last("v_online_integer", 1.0, p="coal_plant") == pytest.approx(online, abs=1e-6)
 
 
 _NESTINGS = [pytest.param(False, id="two_levels"), pytest.param(True, id="three_levels")]

@@ -691,6 +691,10 @@ Engine wiring:
   all steps of each solve of the run with those that the sub-solves
   realize, and W-0560 reports what the results will lack of its
   `realized_periods`.
+- After the last tree, `check_shared_time` stops the run when solves
+  share a period of the rolling solve they contain and its runs would
+  not continue from each other (a part of the period, or not in the
+  order of time).
 - The parent's realised capacity / storage state rides
   `SolveHandoff.realized_cohort` / `realized_retire` /
   `fix_storage` / `plan_timesteps`.
