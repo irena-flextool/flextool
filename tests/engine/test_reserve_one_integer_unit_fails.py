@@ -14,6 +14,10 @@ loses, its own reserve included, is min(x + own, 100), x = the output of the pla
 * **a coarse step**: one flow, one number of units online and one reserve per day, so one decision per day.
 * **built in the same solve**, 2 units and one more built, load 240: the new capacity fails with the unit, 240 − 100 = 140 (the linear rule: 120).  The
   dispatch solve after it has 3 units: 100.
+* **a consumer**, downward reserve: efficiency 0.5, 0.4 at the minimum output 0.4, so a unit online draws 5/3 per MW of output and 1/3 of its 100 MW.
+  A full unit draws 200 MW.  Output 120 with two units: 200 + 200/3 = 266.7, so 200.  Output 50 with one: 250/3 + 100/3 = 116.7.
+* **two outputs** with ``large_failure_ratio`` 1 and 0.5: a full unit has all of its 100 MW at the first, so 100.  150 + 100 MW: 200, so 100.  50 + 60 MW:
+  80.
 * **random plants** against a mixed-integer model of the test's own: per plant and step a choice between "all of the output and of the reserve" and
   "one full unit", written without the number of units.
 """
@@ -30,7 +34,7 @@ from tests.db_utils import named_apart
 from tests.engine._lp_rows import assert_same_lp, lp_by_name
 from tests.engine._unit_db import RunCache, b64, build, utf8
 from tests.engine.test_reserve_one_unit_fails import (
-    AVAILABLE, PROVIDER, ROLLING, SOLVE, _mw, _near, _report, _steps, _times, _town,
+    AVAILABLE, PROVIDER, ROLLING, SOLVE, _consumer, _mw, _near, _report, _steps, _times, _town,
 )
 
 pytestmark = pytest.mark.solver
@@ -81,6 +85,28 @@ def _with_minimum() -> tuple[list, list]:
     values += [["profile", "floor", "profile", b64(0.4)],
                ["unit__node__profile", ["plant", "town", "floor"], "profile_method", b64("lower_limit")]]
     return entities, values
+
+
+def _consumer_and_heat() -> dict:
+    entities, values = _consumer()
+    changed = {("sea", "inflow"): _times([-120.0, -50.0]), ("town", "inflow"): b64(-100.0), ("g2", "existing"): b64(1000.0),
+               ("plant", "startup_method"): b64("integer")}
+    consumer = entities, [[*v[:3], changed.get((v[1], v[2]), v[3])] if isinstance(v[1], str) else v for v in values]
+    entities, values = _plant([150.0, 50.0])
+    heat = [entities + [["node", "fuel", None], ["unit__inputNode", ["plant", "fuel"], None], ["node", "heat", None],
+                        ["group__node", ["g", "heat"], None], ["unit__outputNode", ["plant", "heat"], None],
+                        [PROVIDER, ["rs", "up", "plant", "heat"], None]],
+            values + [["node", "fuel", "node_type", b64("balance")], ["node", "fuel", "inflow", b64(500.0)], ["node", "fuel", "penalty_down", b64(0.0)],
+                      ["node", "heat", "node_type", b64("balance")], ["node", "heat", "inflow", _times([-100.0, -60.0])],
+                      [PROVIDER, ["rs", "up", "plant", "heat"], "large_failure_ratio", b64(0.5)],
+                      [PROVIDER, ["rs", "up", "plant", "heat"], "max_share", b64(0.0)]]]
+    return {"draw": consumer, "heat": tuple(heat)}
+
+
+def test_the_draw_and_the_outputs_of_a_full_unit(tmp_path_factory) -> None:
+    (step,) = _run(tmp_path_factory, "oif_flows", _consumer_and_heat(), 2).values()
+    assert _report(step, "draw", "requirement_n_1") == _near(200.0, 350.0 / 3.0)
+    assert _report(step, "heat", "requirement_n_1") == _near(100.0, 80.0)
 
 
 TWO_STEPS = {
