@@ -12,6 +12,7 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._solve_state import ActiveTimeEntry, FlexToolConfigError
+from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.engine.solve._run_model._step_weights import StepWeights
 from tests.engine._unit_db import unitsize, utf8, write_run_outputs
 from tests.engine.test_rolling_timeset_weights import HALF, _coal, _map, _run
@@ -145,6 +146,19 @@ def test_steps_that_the_first_solve_does_not_have(tmp_path_factory, b, own, weig
     assert list(_values(second, "p_timestep_weight").values()) == pytest.approx(weights)
     assert [first.obj, second.obj] == pytest.approx([657_000.0, 613_200.0], rel=1e-6)
     assert _reached(first) == pytest.approx(6 / 8) and _reached(second) == pytest.approx(1.0)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("own, late", [(None, [1.0] * 4), ({"t5": 1.0, "t6": 1.0, "t7": 3.0, "t8": 3.0}, [0.5, 0.5, 1.5, 1.5])],
+                         ids=["no_weights", "own_weights"])
+def test_steps_that_weigh_nothing_in_the_first_solve(tmp_path_factory, own, late):
+    """A has weights for t1-t4 only, so these four stand for its 8 h (weight 2, 0 for t5-t8).  B keeps its own 4 h for t5-t8: the
+    period is 12 h.  A: 40 * 2 * 10 * 8760 / 12 = 584,000; B: 40 * 10 * 730 = 292,000; together the 876,000 of the year."""
+    a, b = _run(tmp_path_factory, first=1.0, solves={"A": _solve("early"), "B": _solve("late")}, timesets={
+        "early": ("t1", 8, dict.fromkeys(["t1", "t2", "t3", "t4"], 1.0)), "late": ("t5", 4, own)}).values()
+    assert list(_values(b, "p_timestep_weight").values()) == pytest.approx(late)
+    assert [a.obj, b.obj] == pytest.approx([584_000.0, 292_000.0], rel=1e-6)
+    assert _reached(a) == pytest.approx(8 / 12) and _reached(b) == pytest.approx(1.0)
 
 
 LOOK_AHEAD = {"solve_mode": "rolling_window", "rolling_solve_jump": 2.0, "rolling_solve_horizon": 4.0}
@@ -288,6 +302,48 @@ def test_solves_that_share_no_step_and_equal_weights_keep_their_own():
 def test_representative_periods_and_unequal_weights_have_no_common_weight(rp):
     other = "B" if rp == "A" else "A"
     steps = {"A": T, "B": T[4:]}
-    of = {s: (steps[s], dict(zip(steps[s], (1.0, 1.0, 1.0, 5.0))) if s == other else None) for s in ("A", "B")}
+    of = {s: (steps[s], dict(zip(steps[s], (1.0, 1.0, 1.0, 5.0) * 2)) if s == other else None) for s in ("A", "B")}
     with pytest.raises(FlexToolConfigError, match=f"period 'p'.*timeset '{rp}' of solve '{rp}' has representative_period_weights"):
         _weights(of, rp=(rp,)).share({"p": ["A", "B"]}, _span)
+
+
+def test_only_solves_that_hold_the_same_steps_need_a_common_weight():
+    """A (representative periods) and B (no weights) share t5-t6.  C has unequal weights, on t7-t8 only: nothing stops.  D, unequal
+    too, takes t5 from A: the message names A and D, not B or C."""
+    late, more = {"t7": 1.0, "t8": 3.0}, {"t5": 1.0, "t6": 3.0}
+    of = {"A": (T[:6], None), "B": (T[4:6], None), "C": (T[6:], late)}
+    weights = _weights(of, rp=("A",))
+    weights.share({"p": ["A", "B", "C"]}, _span)
+    assert [weights.hours("B", "p", _step(t)) for t in T[4:6]] == [1.0, 1.0]
+    assert [weights.hours("C", "p", _step(t)) for t in T[6:]] == [0.5, 1.5]
+    with pytest.raises(FlexToolConfigError, match="^Solves 'A', 'D' realize"):
+        _weights({**of, "D": (T[4:6], more)}, rp=("A",)).share({"p": ["A", "B", "C", "D"]}, _span)
+
+
+# ---------------------------------------------------------------------------
+# load_flextool outside a run
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("own, weights", [({}, [0.5] * 4 + [1.5] * 4), ({"new_stepduration": 3.0}, [0.5, 7 / 6, 1.5])], ids=["1h", "3h"])
+def test_a_load_without_the_weights_of_the_run_reads_the_database(tmp_path_factory, own, weights):
+    """Steps of 3 h: t1-t3 0.5, t4-t6 (0.5 + 1.5 + 1.5) / 3, t7-t8 1.5."""
+    from flextool.engine import load_flextool, run_chain_from_db
+    from flextool.engine.input._spinedb_reader import SpineDbReader
+    from tests._support.load import clone_provider
+
+    def without_frame(solve: dict) -> tuple:
+        url = _run(tmp_path_factory, first=1.0, solve=solve, just_db=True)
+        step = list(run_chain_from_db(url, "s", work_folder=tmp_path_factory.mktemp("w"), keep_solutions=True).values())[-1]
+        provider = FlexDataProvider()
+        for key, frame in clone_provider(step.flex_data_provider).items():
+            if key != "solve_data/timestep_weight":
+                provider.put(key, frame)
+        return tmp_path_factory.mktemp("load"), provider, SpineDbReader(url, scenario="s")
+
+    folder, provider, reader = without_frame(own)
+    loaded = load_flextool(folder, provider=provider, db_reader=reader)
+    assert loaded.p_timestep_weight.frame["value"].to_list() == pytest.approx(weights, rel=1e-12)
+    folder, provider, reader = without_frame({**own, "solve_mode": "rolling_window", "rolling_solve_jump": 6.0, "rolling_solve_horizon": 6.0})
+    with pytest.raises(ValueError, match="solve_data/timestep_weight"):    # a roll does not know its solve's weights
+        load_flextool(folder, provider=provider, db_reader=reader)

@@ -82,6 +82,7 @@ from flextool.engine.preprocess.params._derived._time import (
     bookkeeping_periods,
     p_years_represented_d_from_source,
     p_timestep_weight_from_source,
+    timestep_weight_without_run,
     apply_derived_a,
 )
 from flextool.engine.preprocess.params._derived._process_flows import (
@@ -182,6 +183,7 @@ __all__ = [
     "bookkeeping_periods",
     "p_years_represented_d_from_source",
     "p_timestep_weight_from_source",
+    "timestep_weight_without_run",
     "apply_derived_a",
     "p_flow_constraint_coef_from_source",
     "p_slope_from_source",

@@ -88,6 +88,8 @@ one set of weights for the period:
   a later solve have no effect on such a time step. Example: solve A holds and realizes t1-t8 with weight 1 for t1-t4 and 3 for t5-t8, so
   that they count 0.5 and 1.5. Solve B realizes t5-t8 again: they count 1.5 in B too, and A's t1-t4 (2 h) and B's
   t5-t8 (6 h) add up to the 8 h of the period.
+- If all the time steps that a later solve takes over weigh 0 in the earlier one, the earlier solve does not stand for them: they
+  count as time steps that the later solve adds.
 - Time steps that a later solve adds to the period stand for their own hours, divided between them by the weights of that solve.
 - Steps of different length (`new_stepduration`) are compared by time: a longer step has the mean weight of the time it covers.
 - A solve that only plans the period and realizes nothing of it (an investment solve before a dispatch solve) keeps its own weights.

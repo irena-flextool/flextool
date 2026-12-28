@@ -29,6 +29,7 @@ from flextool.engine.preprocess.params._per_solve_sets import (
     timeset_duration_lf,
     timeset_timeline_lf,
 )
+from flextool.engine.input._solve_step_aggregation import active_base_steps, aggregate_if_active, base_steps_of
 from flextool.engine.input._param_shapes import resolve_param_shape
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ from flextool.engine.preprocess.params._derived._scope import (
     _provider_has_key,
     _provider_frame,
     _read_active_solve,
+    _solve_in_spine,
     _try_param,
     _try_param_explicit,
 )
@@ -456,8 +458,8 @@ def p_timestep_weight_from_source(
          default 1.0.
       A run does not call this: its solves have the emitted weights,
       which also hold for ``new_stepduration`` and for a period that
-      several solves realize.  The calibrator reads the weights of a
-      solve without running it.
+      several solves realize.  The calibrator and a load without a run
+      (:func:`timestep_weight_without_run`) do.
 
     RP path (``representative_period_weights`` set):
       Representative-period weights are folded into
@@ -583,6 +585,35 @@ def p_timestep_weight_from_source(
     if out.height == 0:
         return None
     return Param(("d", "t"), out)
+
+
+def timestep_weight_without_run(source: "InputSource", dt: pl.DataFrame, active_solve: str | None) -> Param:
+    """``p_timestep_weight`` of a load without the run's ``solve_data/timestep_weight``: the solve's own ``timeset_weights`` from
+    the database, mean 1 over its steps (over the original steps with ``new_stepduration``).  Whether other solves share its
+    periods only a run knows.  Raises where the database alone does not tell the weights: a roll or another sub-solve that is
+    no solve of the database, and representative periods."""
+    given, rp = (set() if (frame := _try_param_explicit(source, "timeset", name)) is None or frame.height == 0
+                 else set(frame["name"].cast(pl.Utf8)) for name in ("timeset_weights", "representative_period_weights"))
+    if not given and not rp:
+        return Param(("d", "t"), dt.select("d", "t").with_columns(value=pl.lit(1.0)))
+    steps, base = dt.select("d", "t"), active_base_steps()
+    if base is not None:
+        steps = (dt.select("d", new_step=pl.col("t").cast(pl.Utf8))
+                 .join(base_steps_of(base, dt["t"]).select("time", "new_step"), on="new_step", maintain_order="left_right")
+                 .select("d", alias_to_axis("time", "t")))
+    pairs = solve_period_timeset_frame(source, active_solve) if _solve_in_spine(source, active_solve) else None
+    weight = (None if pairs is None or rp & set(pairs["ts"].cast(pl.Utf8))
+              else p_timestep_weight_from_source(source, steps, active_solve))
+    if weight is None:
+        raise ValueError(
+            f"The input data of solve '{active_solve}' has no frame solve_data/timestep_weight, and the weights of its time steps "
+            "do not follow from the database (a roll, a sub-solve or representative periods). Load it with the data provider "
+            "that the run made for the solve.")
+    if base is None:
+        return weight
+    of_step = aggregate_if_active(weight.frame.with_columns(pl.col("t").cast(pl.Utf8)), ("timeset", "timeset_weights"), steps=dt["t"])
+    return Param(("d", "t"), dt.select("d", "t").with_columns(__t=pl.col("t").cast(pl.Utf8)).join(
+        of_step.rename({"t": "__t"}), on=["d", "__t"], how="left", maintain_order="left").select("d", "t", "value"))
 
 
 # ---------------------------------------------------------------------------

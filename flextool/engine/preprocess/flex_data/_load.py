@@ -811,6 +811,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
                                           handoff=handoff, ctx=ctx,
                                           provider=provider)
 
+        if not provider.has("solve_data/timestep_weight") and getattr(flex_data, "dt", None) is not None:
+            from flextool.engine.preprocess.params._derived import timestep_weight_without_run
+            flex_data.p_timestep_weight = timestep_weight_without_run(
+                db_reader, flex_data.dt, ctx.solve_name if ctx is not None else None)
+
         # ``p_window_fraction``: the share of each period's complete-solve hours that this sub-solve's
         # dt covers.  ``apply_derived_a`` sets it to 1.0 next to ``p_period_share``; the sub-solves that
         # skip it (rolls, synthetic nested sub-solves) get it here from their own step durations and the

@@ -106,9 +106,11 @@ class StepWeights:
         ``_realized_overlap.spans_of_time_index``); a step of another length has the mean w and the sum of h of the original
         steps it covers.  The steps that a solve adds to the period stand for their own hours, by the solve's own weights
         (mean 1 over the added original steps).  So the hours of the period are the hours of time in it, whichever solve
-        realizes them.  Nothing changes in a period without unequal weights."""
+        realizes them.  When all the steps that a solve could take weigh 0 in the earlier ones, these do not stand for them, and
+        they count as added.  Nothing changes in a period without unequal weights."""
         for period, solves in sharers.items():
-            if not any(p == period for solve in solves for p, _t in self._of_solve(solve)[1]):
+            unequal = {solve for solve in solves if any(p == period for p, _t in self._of_solve(solve)[1])}
+            if not unequal:
                 continue
             held: dict[Any, tuple[float, float, str]] = {}   # original step: w, h, the solve they come from
             for solve in solves:
@@ -118,9 +120,11 @@ class StepWeights:
                 own = self._original_weights(solve, timeset, steps)
                 at = {t: key for step, of in zip(steps, originals) for (t, _h), key in zip(of, _places(span, period, step, of))}
                 lengths = dict(cell for of in originals for cell in of)
-                added = _mean_one({t: own.get(t, 1.0) for t in at if at[t] not in held}, zero=0.0)
                 taken = {t: held[at[t]] for t in at if at[t] in held}
-                self._check_no_representative_periods(period, solve, {source for _w, _h, source in taken.values()})
+                if not any(w > 0.0 for w, _h, _source in taken.values()):
+                    taken = {}    # the earlier solves do not stand for these steps
+                self._check_common_weights(period, solve, {source for _w, _h, source in taken.values()}, unequal)
+                added = _mean_one({t: own.get(t, 1.0) for t in at if t not in taken}, zero=0.0)
                 held.update({at[t]: (added[t], h, solve) for t, h in
                              zip(added, _counted([(w, lengths[t]) for t, w in added.items()]))})
                 if not taken:
@@ -131,17 +135,18 @@ class StepWeights:
                 hours.update({(period, step.timestep): sum(h_of[t] for t, _h in of) for step, of in zip(steps, originals)})
                 self._mean[solve, period] = sum(w_of.values()) / len(w_of)
 
-    def _check_no_representative_periods(self, period: str, solve: str, earlier: set[str]) -> None:
-        """Stop the run where a step of a shared period has the weight of a representative period in one solve and
-        ``timeset_weights`` in another: the two do not say the same about it."""
-        for name in sorted(earlier | {solve}) if earlier else ():
-            timeset = dict(self._solves.timesets_used_by_solves[name])[period]
-            if timeset in self._timeline.rp_weights:
-                raise FlexToolConfigError(
-                    f"Solves {', '.join(repr(s) for s in (*sorted(earlier), solve))} realize parts of period '{period}' and hold "
-                    f"the same time steps, but timeset '{timeset}' of solve '{name}' has representative_period_weights and another "
-                    "one has unequal timeset_weights, so these time steps have no common weight. Let one solve realize the "
-                    "period (realized_periods), or use the same kind of weights in the timesets of these solves.")
+    def _check_common_weights(self, period: str, solve: str, earlier: set[str], unequal: set[str]) -> None:
+        """Stop the run where a step of a shared period has the weight of a representative period in *solve* or in one of the
+        *earlier* solves that hold it and *unequal* ``timeset_weights`` in another: the two do not say the same about it."""
+        for other in sorted(earlier):
+            for rp, weighted in ((other, solve), (solve, other)):
+                timeset = dict(self._solves.timesets_used_by_solves[rp])[period]
+                if weighted in unequal and timeset in self._timeline.rp_weights:
+                    raise FlexToolConfigError(
+                        f"Solves '{other}', '{solve}' realize parts of period '{period}' and hold the same time steps, but "
+                        f"timeset '{timeset}' of solve '{rp}' has representative_period_weights and that of solve '{weighted}' "
+                        "unequal timeset_weights, so these time steps have no common weight. Let one solve realize the period "
+                        "(realized_periods), or use the same kind of weights in the timesets of both solves.")
 
     def period_hours(self, solve: str) -> dict[str, float]:
         """``{period: Σ h}`` of the periods in which *solve* has the weights of earlier solves (:meth:`share`)."""
