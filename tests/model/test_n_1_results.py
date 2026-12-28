@@ -134,6 +134,25 @@ def test_overload(tmp_path_factory, coded_log) -> None:
     assert f"solve '{SOLVE}' is not N-1 secure: 3 lines, 2 steps, worst 50 MW on ab after ac" in line
 
 
+def test_the_costs_with_an_overload_add_up_to_the_objective(tmp_path_factory) -> None:
+    """The model of the overload above.  gA: 150 MW x 20 CUR/MWh in both hours, 150 x 20 x 8760 = 26.28 MCUR a year.  Overload: 10 and
+    50 MW on each of 3 lines x 1000 CUR/MWh = 30 000 and 150 000 CUR in the hours, 180 000 x 4380 = 788.4 MCUR a year, a third on each
+    line.  One year without discounting: their sum is the objective."""
+    [step], folder = _run(tmp_path_factory, "n1r_over", _overloaded(), write_methods=("parquet", "csv"))
+    assert _cells(folder, "costs_dt_p")["N-1 overload penalty"] == pytest.approx(dict(zip(STEPS, (30e3, 150e3))), rel=1e-6)
+    costs = {column: value["p2020"] for column, value in _cells(folder, "annualized_costs_d_p").items() if value["p2020"]}
+    assert costs == {"other operational": pytest.approx(26.28, rel=1e-6), "N-1 overload penalty": pytest.approx(788.4, rel=1e-6)}
+    by_line = read_lean_parquet(folder / "cost_connection_annualized_d_ec.parquet").without_first_level()
+    place = by_line.columns["category"].to_list().index("N-1 overload penalty")
+    found = dict(zip(by_line.rows["connection"].to_list(), by_line.values[f"c{place}"].to_list(), strict=True))
+    assert {line: value for line, value in found.items() if value} == dict.fromkeys(("ab", "ac", "cb"), pytest.approx(262.8, rel=1e-6))
+    discounted = read_lean_parquet(folder / "costs_discounted_d_p.parquet")
+    assert sum(discounted.values[c].sum() for c in discounted.values.columns) == pytest.approx(step.solution.obj / 1e6, rel=1e-9)
+    # A run without an overload has no such line.
+    _, secure = _run(tmp_path_factory, "n1r_tri_1.0", triangle(ratio=1.0))
+    assert "N-1 overload penalty" not in _cells(secure, "costs_dt_p")
+
+
 def test_rolls_are_one_solve(tmp_path_factory, coded_log) -> None:
     """Each hour from its own roll: the table and the one line of the run log are those of the single solve."""
     steps, folder = _run(tmp_path_factory, "n1r_rolls", _overloaded(extra=ROLLING))

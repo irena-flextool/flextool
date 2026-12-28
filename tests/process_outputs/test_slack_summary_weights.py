@@ -64,7 +64,7 @@ def _run(reserve_cols=None, q_reserve=None, scale=None, penalty=None, steps=STEP
         node_inflow=pd.DataFrame(index=STEPS),
     )
     s = SimpleNamespace(groupNonSync=["g"], groupCapacityMargin=pd.Index(["g"], name="group"),
-                        period_in_use=PERIODS,
+                        period_in_use=PERIODS, dt_realize_dispatch=STEPS,
                         group_node=pd.MultiIndex.from_tuples([], names=["group", "node"]))
     r = SimpleNamespace(flow_dt=pd.DataFrame(index=STEPS, columns=pd.MultiIndex.from_tuples(
         [], names=["process", "source", "sink"]), dtype=float))

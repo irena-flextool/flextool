@@ -8,6 +8,7 @@ import polars as pl
 from flextool.process_outputs._annualize import on_both, periods_of
 from flextool.process_outputs.out_fees import fee_cost_lines
 from flextool.process_outputs.out_market import fix_slack_cost_lines, fix_slack_process_costs
+from flextool.process_outputs.out_n_1_security import COST_LINE as N_1_LINE
 from flextool.process_outputs.out_storage import by_storage, storage_flows
 from flextool.result_table import ResultTable
 
@@ -75,6 +76,8 @@ def cost_summaries(par, s, v, r, debug):
         "downward reserve slack penalty": _up_down(reserve, "updown", "down").sum_columns([]),
         # The last-resort slacks of the fixes of a market design's stages (out_market): a line only in a run that used one.
         **fix_slack_cost_lines(v, steps),
+        # The overloads of N-1 security (out_n_1_security): a line only in a run with one.
+        **({N_1_LINE: r.costPenalty_n_1_overload_dt.sum_columns([])} if r.costPenalty_n_1_overload_dt.columns.height else {}),
         # The compliance fees (out_fees): a line only in a run with a fee, so the tables of the other runs keep their
         # columns.  Not slack penalties: their own lines.
         **fee_cost_lines(v, par, steps)[0]}
@@ -141,7 +144,7 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
     per-entity table over its entities reconciles against the system summary
     (``annualized_costs_d_p`` / ``costs_discounted_d_p``); the compliance fees
     are the exception (their own per-constraint / per-group tables).  Ten tables: unit,
-    connection (each with its market fix slack penalties), node (its balance slack penalties), storage (its
+    connection (each with its market fix slack penalties, a connection with its N-1 overload penalty), node (its balance slack penalties), storage (its
     state node's other costs, under the storage's name), group (its reserve, inertia, non-synchronous and
     capacity margin penalties) — in annualized (M CUR/a) and discounted (M CUR) flavours.
 
@@ -160,7 +163,8 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
                     "co2": r.cost_process_co2_dt, "other operational": r.cost_process_other_operational_cost_dt, "starts": r.cost_startup_dt,
                     "ramps": r.cost_ramp_dt,
                     # The last-resort slacks of the market stages' fixes, by the process whose fix the slack broke (out_market).
-                    **fix_slack_process_costs(v, s.dt_realize_dispatch)}
+                    **fix_slack_process_costs(v, s.dt_realize_dispatch),
+                    N_1_LINE: r.costPenalty_n_1_overload_dt}
     # The slack penalties of every balance node, not of the storage nodes only.
     of_nodes = {"upward slack penalty": _up_down(slack, "upDown", "up"), "downward slack penalty": _up_down(slack, "upDown", "down")}
     # A group's reserve slacks summed over its reserves; its capacity margin penalty is per period and discounted already.

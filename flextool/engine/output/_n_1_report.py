@@ -89,11 +89,12 @@ def _checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
 
 
 def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame | None":
-    """The rows of ``n_1_line`` ``(period, time, connection, flow_after, rating_after, overload, outage, outage_kind, hours)``:
+    """The rows of ``n_1_line`` ``(period, time, connection, flow_after, rating_after, overload, outage, outage_kind, hours, cost)``:
 
         flow_after   = own[l,o] · f_l + factor[l,o] · f_o     MW, first to second node, with the flows f before the outage
         rating_after = share[l,o] · R_l                       MW, R_l as in the rows of the model
         overload     = vq_n_1_overload_forward + _back        MW, what the model priced
+        cost         = overload · penalty_n_1_overload[g(l)] · hours      CUR, g(l) the group of the line
 
     of the outage o with the largest |flow_after| / rating_after (|flow_after| where the rating is 0); of equal ones the first by
     name.  A line has no row in a step without a checked outage, and none at all with an unlimited capacity.  ``hours`` are those
@@ -146,12 +147,17 @@ def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame 
         return None
     overload = sum(steps.grid(var_values(sol, d, f"vq_n_1_overload_{side}"), lines) for side in ("forward", "back"))
     hours = steps.frame.select("d", "t").join(step_hours(d), on=["d", "t"], how="left", maintain_order="left")["hours"]
+    price = np.zeros(rating.shape)
+    if d.n_1_line_group is not None and d.pdGroup_penalty_n_1_overload is not None:
+        price = steps.grid(_named(d.n_1_line_group, "p", "g").join(_named(d.pdGroup_penalty_n_1_overload.frame, "g", "d", "value"), on="g"),
+                           lines, per=("d",))
     kinds = outages.join(_named(d.n_1_outage, "o", "kind"), on="o", how="left", maintain_order="left")
     at = (line, step)
     return pl.DataFrame({
         "period": steps.frame["d"][step], "time": steps.frame["t"][step], "connection": lines["p"][line],
         "flow_after": flow_after[at], "rating_after": (share_left * rating)[at], "overload": overload[at],
-        "outage": kinds["o"][after_outage[at]], "outage_kind": kinds["kind"][after_outage[at]], "hours": hours[step]})
+        "outage": kinds["o"][after_outage[at]], "outage_kind": kinds["kind"][after_outage[at]], "hours": hours[step],
+        "cost": (overload * price)[at] * hours[step].to_numpy()})
 
 
 def lost_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame | None":

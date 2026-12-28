@@ -47,6 +47,7 @@ class Slack:
     # (table, {key in the entry: quantity}): values of a period table with the slack's column levels plus a
     # ``quantity`` level, shown in each entry next to the slack (the requirement the slack falls short of).
     beside: tuple[str, dict[str, str]] | None = None
+    parameter: str | None = None           # the one parameter of the table (its level ``parameter``) that is the slack
 
 
 SLACKS: tuple[Slack, ...] = (
@@ -83,6 +84,11 @@ SLACKS: tuple[Slack, ...] = (
           "step, and nodeGroup_capacity_margin_entity_d_g what each unit, connection and node counts.",
           ("group.capacity_margin_absolute", "group.capacity_margin_relative", "group.penalty_capacity_margin"),
           detail_tables=("nodeGroup_capacity_margin_d_g", "nodeGroup_capacity_margin_entity_d_g")),
+    Slack("vq_n_1_overload", "n_1_loading_d_e",
+          "Flow of a line above its rating after its worst outage (N-1 security), annualized. n_1_worst_outage_d_e names the "
+          "outage and the time step with the largest loading; n_1_loading_dt_e and n_1_worst_outage_dt_e have them per step.",
+          ("group.penalty_n_1_overload", "connection.post_outage_rating_ratio", "connection.existing"),
+          detail_tables=("n_1_worst_outage_d_e", "n_1_loading_dt_e", "n_1_worst_outage_dt_e"), parameter="overload_energy"),
 )
 
 
@@ -194,14 +200,20 @@ def slack_summary(ctx: AssistantContext, run: str, *, min_value: float, max_rows
         table = _query.open_table(rr.folder, spec.table, where=rr.folder.name)
         if not table.layout.physical:
             continue
-        long = _long(table).filter(_kept(pl.col("value"), min_value))
+        columns = [p for p, label in zip(table.layout.physical, table.layout.columns)
+                   if spec.parameter is None or label[-1] == spec.parameter]
+        measures = [table.measure_of()[p] for p in columns]
+        long = _long(table)
+        if spec.parameter is not None:
+            long = long.filter(pl.col("parameter") == spec.parameter).drop("parameter")
+        long = long.filter(_kept(pl.col("value"), min_value))
         if long.height == 0:
             continue
         entity_levels = [c for c in long.columns if c not in ("period", "value")]
         long = long.sort("value", descending=True, maintain_order=True)
         entries = [{"entity": [row[c] for c in entity_levels], "period": row.get("period"),
                     "value": _query._number(row["value"])} for row in long.head(max_rows).iter_rows(named=True)]
-        scaling = table_scaling(_query._units(table, list(table.layout.physical)), table.measures, table.row_units)
+        scaling = table_scaling(_query._units(table, columns), measures, table.row_units)
         totals = _totals(table, long, entity_levels, max_rows)
         if scaling is not None:
             _add_scaled(entries, totals, *scaling)
@@ -211,7 +223,7 @@ def slack_summary(ctx: AssistantContext, run: str, *, min_value: float, max_rows
             "slack": spec.slack,
             "table": spec.table,
             "meaning": spec.meaning,
-            "unit": shown_unit(table.measures[0].unit) if table.measures else None,
+            "unit": shown_unit(measures[0].unit) if measures else None,
             **totals,
             "entries": entries,
             "entries_shown": f"{len(entries)} of {long.height}",

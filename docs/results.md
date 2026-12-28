@@ -208,6 +208,8 @@ df = pd.DataFrame(table.values.to_numpy().reshape(table.rows.height, table.colum
       stage of a market design fixed but a later stage could hold only in part (at the node's `penalty_up` /
       `penalty_down`, the reserve's `penalty_reserve`; see [Market stages](#market-stages)); only in a run that
       used such a slack in a realized time step.
+    - *N-1 overload penalty* — M[CUR] cost of the flows above the lines' ratings after an outage, at `penalty_n_1_overload`
+      (see [N-1 security](#n-1-security)); only in a run with such an overload in a realized time step.
     - *user constraint fee* / *user constraint period fee* — M[CUR] compliance fees of the user constraints with a
       `fee_above` / `fee_below`, of their rows per time step / per period (see [Compliance fees](#compliance-fees));
       only in a run with a fee. They are part of the total cost, not of the slack penalties.
@@ -320,6 +322,7 @@ The categories mirror the system [Costs](#costs) decomposition, restricted to th
 - in the *annualized* tables every category is the discounted one divided by the period's discount factor, as in the system [Costs](#costs)
 - *upward slack penalty* / *downward slack penalty* (`node` table only) — M[CUR] cost of involuntary demand reduction / increase at the node
 - *flow fix slack penalty* / *reserve fix slack penalty* (`unit`, `connection` and `storage` tables) — M[CUR] cost of the part of a flow or reserve award fixed by a stage of a market design that a later stage could not hold, on the unit or connection whose fix it is (a storage's built-in connection in the `storage` table); only in a run that used such a slack
+- *N-1 overload penalty* (`connection` table only) — M[CUR] cost of the line's flow above its rating after its worst outage; only in a run with such an overload
 - *upward / downward reserve slack penalty*, *inertia slack penalty*, *non-synchronous slack penalty* and *capacity margin penalty* (`group` table only) — M[CUR] the cost of not meeting the group's reserve requirements (summed over its reserves), inertia limit, non-synchronous limit and capacity margin; the capacity margin penalty is the `penalty_cost` of `capacity_margin__d` in the realized investment periods
 
 Attribution rules (matching the LP objective):

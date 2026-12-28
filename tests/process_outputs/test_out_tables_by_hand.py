@@ -266,7 +266,7 @@ def _cost_case() -> tuple:
     r = SimpleNamespace(
         cost_commodity_dt=dt({"coal": [1 * m, 2 * m, 3 * m]}, "commodity"), sales_commodity_dt=dt({"elec": [0.0, 0.0, 1 * m]}, "commodity"),
         cost_co2_dt=pd.Series([1 * m, 0.0, 0.0], index=STEPS), cost_process_other_operational_cost_dt=dt({"u": [0.0, 1 * m, 0.0], "S|flow": [0.0, 0.0, 1 * m]}, "process"),
-        **_no_costs("cost_startup_dt", "cost_ramp_dt"), **_no_costs("costPenalty_inertia_dt", "costPenalty_non_synchronous_dt", level="group"),
+        **_no_costs("cost_startup_dt", "cost_ramp_dt", "costPenalty_n_1_overload_dt"), **_no_costs("costPenalty_inertia_dt", "costPenalty_non_synchronous_dt", level="group"),
         costPenalty_node_state_upDown_dt=up, costPenalty_reserve_upDown_dt=dt({("r", "up", "g"): [1 * m, 0.0, 0.0], ("q", "up", "g"): [1 * m, 0.0, 0.0]}, "reserve", "updown", "node_group"),
         costLines_d=lines, costFixedPreExisting_d=fixed.sum(axis=1), costFixedInvested_d=invested.sum(axis=1), costFixedDivested_d=none.sum(axis=1),
         costPenalty_capacity_margin_d=margin.sum(axis=1), costPenalty_capacity_margin_dg=margin,

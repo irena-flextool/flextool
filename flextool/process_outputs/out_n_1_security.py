@@ -15,6 +15,8 @@ from flextool.result_table import ResultTable
 LOADING_PARAMETERS = ("loading", "flow_after", "rating_after", "overload")
 PERIOD_PARAMETERS = ("loading_max", "overload_hours", "overload_energy")
 WORST_PARAMETERS = ("outage", "outage_kind", "time")
+#: The line of the cost tables with the price of the overloads.
+COST_LINE = "N-1 overload penalty"
 #: Loadings closer than this are equal: the period shows the first step of them.
 TIE = 1e-6
 
@@ -66,6 +68,17 @@ def warn_overloads(report: pl.DataFrame) -> None:
         run_warnings.warn_grouped(
             "W-0411", lines, solve=solve, lines=len(lines), steps=rows.select("period", "time").n_unique(),
             worst=f"{worst['overload']:.4g}", line=worst["connection"], outage=worst["outage"])
+
+
+def overload_penalty(v, steps: pl.DataFrame) -> ResultTable:
+    """The price of the overloads: CUR in each of *steps* (step_duration and timestep_weight in it) by line (level ``process``), 0 in a
+    step without one.  Without a column in a run without an overload, so that the cost tables of such a run keep their columns."""
+    lines = getattr(v, "n_1_line", None)
+    if lines is None:
+        lines = pl.DataFrame(schema={"period": pl.String, "time": pl.String, "connection": pl.String, "cost": pl.Float64})
+    paid = lines.filter(pl.col("cost") != 0.0).rename({"connection": "process"})
+    return ResultTable.from_long(paid, rows=["period", "time"], columns=["process"], value="cost", all_rows=steps,
+                                 all_columns=paid.sort("process"), name=COST_LINE).filled(0.0)
 
 
 def n_1_security(par, s, v, r, debug):

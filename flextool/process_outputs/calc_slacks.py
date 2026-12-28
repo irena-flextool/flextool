@@ -4,6 +4,7 @@ from __future__ import annotations
 import polars as pl
 
 from flextool.process_outputs._annualize import annualized, on_both, realized_timestep_weight, weighted_period_average
+from flextool.process_outputs.out_n_1_security import overload_penalty
 from flextool.result_table import ResultTable, labels_of_both
 
 
@@ -112,6 +113,9 @@ def compute_slacks(par, s, v, r) -> None:
     r.q_non_synchronous_dt = v.q_non_synchronous
     r.q_non_synchronous_d_sample, r.q_non_synchronous_d = sample(r.q_non_synchronous_dt), annualized(r.q_non_synchronous_dt, par, power=True)
     r.costPenalty_non_synchronous_dt = of_groups(r.q_non_synchronous_dt, par.group_penalty_non_synchronous)
+
+    # The overloads of N-1 security, which the engine reports with their cost.
+    r.costPenalty_n_1_overload_dt = overload_penalty(v, s.dt_realize_dispatch).on_rows(steps, missing="empty")
 
     # Capacity margin: per-period event; no step_duration, no rp_weight.
     # vq × penalty × 1000 × inflation.

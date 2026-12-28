@@ -93,6 +93,7 @@ categories:
     upward reserve slack penalty:          '#c1272d'   # dark red
     downward reserve slack penalty:        '#ff9896'   # salmon
     capacity margin penalty:               '#7b0828'   # deep wine red
+    N-1 overload penalty:                  '#ff5da2'   # bright pink
   # Capacity components produced by
   # flextool/process_outputs/out_capacity.py (unit / connection / node
   # capacity by period).  ``invested`` is the capacity that comes online in

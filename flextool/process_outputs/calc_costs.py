@@ -22,7 +22,8 @@ OPERATING_COSTS: tuple[tuple[str, float], ...] = (
     ("cost_ramp_dt", 1.0), ("cost_co2_dt", 1.0))
 #: The penalties of the slacks: the per-step tables of ``r`` (CUR).
 PENALTY_COSTS: tuple[str, ...] = (
-    "costPenalty_node_state_upDown_dt", "costPenalty_inertia_dt", "costPenalty_non_synchronous_dt", "costPenalty_reserve_upDown_dt")
+    "costPenalty_node_state_upDown_dt", "costPenalty_inertia_dt", "costPenalty_non_synchronous_dt", "costPenalty_reserve_upDown_dt",
+    "costPenalty_n_1_overload_dt")
 #: The columns of the cost lines (:func:`cost_lines`).
 _LINE = {"period": pl.String, "entity": pl.String, "line": pl.String, "value": pl.Float64}
 

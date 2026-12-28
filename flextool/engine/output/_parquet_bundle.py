@@ -278,7 +278,7 @@ del _key, _cols, _idx, _note
 
 # -- raw / N-1 security of the DC power flow (engine.output._n_1_report) ------------------------------------
 for _key, _cols, _idx, _note in (
-    ("n_1_line", ("flow_after", "rating_after", "overload", "outage", "outage_kind", "hours"),
+    ("n_1_line", ("flow_after", "rating_after", "overload", "outage", "outage_kind", "hours", "cost"),
      ("solve", "period", "time", "connection"),
      "each protected line after its worst outage per realized step of the solve; only with N-1 security."),
     ("n_1_lost", ("lost",), ("solve", "period", "time", "outage"),

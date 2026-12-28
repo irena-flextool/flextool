@@ -429,6 +429,27 @@ def test_get_slack_summary_with_feeding_entities(tmp_path: Path, tests_db: Path)
     assert _call(ctx, "get_slack_summary", run="clean_1")["none_found"] is True
 
 
+def test_the_slack_summary_has_the_overload_of_n_1_security(tmp_path: Path, tests_db: Path) -> None:
+    """Of the period table of the loadings only the energy of the overload is a slack [MWh/a], not the loading and the hours beside
+    it."""
+    import pandas as pd
+
+    from tests.assistant.results_tables import PERIODS, succeed_writing, write_result
+
+    def tables(folder: Path) -> None:
+        columns = pd.MultiIndex.from_product([["ab", "ac"], ["loading_max", "overload_hours", "overload_energy"]],
+                                             names=["connection", "parameter"])
+        frame = pd.DataFrame([[1.5, 8760.0, 300.0, 1.1, 20.0, 40.0], [0.9, 0.0, 0.0, 0.8, 0.0, 0.0]],
+                             index=pd.Index(PERIODS, name="period"), columns=columns)
+        write_result(folder, "n_1_loading_d_e", frame, "coal")
+
+    project = make_project(tmp_path, tests_db)
+    record_run(project, "coal_1", "coal", succeed_writing(tables))
+    [slack] = _call(make_context(project), "get_slack_summary", run="coal_1")["slacks"]
+    assert (slack["slack"], slack["unit"], slack["total"]) == ("vq_n_1_overload", "MWh/a", {"p2020": 340.0})
+    assert [(e["entity"], e["value"]) for e in slack["entries"]] == [(["ab"], 300.0), (["ac"], 40.0)]
+
+
 def test_get_slack_summary_needs_a_successful_run(ctx) -> None:
     out = call_tool(ctx, "get_slack_summary", {"run": "coal_chp_1"})
     assert not out.ok and out.message.startswith('The latest run of "coal_chp_1" failed')
