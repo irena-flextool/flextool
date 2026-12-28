@@ -16,6 +16,8 @@ import pytest
 
 from flextool.engine import run_chain_from_db
 from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
+from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.engine.preprocess.params._derived import _invest_apply
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests._support.coded_warnings import capture_coded
 from tests.engine._lp_rows import assert_same_part
@@ -224,6 +226,17 @@ def test_investment_that_never_operates_is_not_offered(constants) -> None:
     assert log.detail("W-0522", "new_7_previous") == (
         "unit: investments decided in p2030 (lifetime_technical 7 years, end_of_life_method previous_seam)")
     assert len(log.lines("W-0522")) == 1
+
+
+def test_the_investment_window_after_a_stochastic_run_in_the_same_process(tmp_path_factory, monkeypatch) -> None:
+    """A stochastic run leaves its period years (here of one period, ``other``) in the process.  The next run counts in its
+    own: lifetime 7 at the closest seam is in service in its decision period only."""
+    earlier = FlexDataProvider()
+    earlier.put("solve_data/p_years_d", pl.DataFrame({"period": ["other"], "value": [0.0]}))
+    monkeypatch.setattr(_invest_apply, "_FAN_WALK_PROVIDER", earlier)
+    monkeypatch.setattr(_invest_apply, "_FAN_WALK_WORKDIR", tmp_path_factory.mktemp("eol_earlier_run"))
+    (step,), _log = _run(tmp_path_factory, "eol_after_stochastic", solve_values(invest=PERIODS), [_offer("new_7", 7.0)])
+    assert in_service(step, "new_7") == OWN
 
 
 def test_a_run_of_which_every_investment_never_operates_solves(tmp_path_factory) -> None:
