@@ -203,18 +203,33 @@ def test_a_file_of_4_8_3_and_one_of_today_hold_the_same_table(tmp_path: Path) ->
     assert b"flextool" not in (pq.read_schema(new).metadata or {})
 
 
-def test_the_recipe_of_the_documentation_gives_the_dataframe(tmp_path: Path) -> None:
+def _documented_kinds() -> dict[str, pd.DataFrame]:
+    """A table of each kind that a run writes: several column levels, one, no column, no row, one row level, a set of names, and a scenario
+    with the name of a row level."""
+    several = _result_frame()
+    one = pd.DataFrame({"S1": [1.0, 2.0]}, index=pd.Index(["starts", "co2"], name="category")).rename_axis("scenario", axis=1)
+    members = pd.DataFrame(index=pd.MultiIndex.from_tuples([("g", "n1"), ("g", "n2")], names=["group", "node"]))
+    return {"several": several, "one": one, "no_columns": several.iloc[:, :0], "no_rows": several.iloc[:0], "members": members,
+            "same_name": one.rename(columns={"S1": "category"})}
+
+
+@pytest.mark.parametrize("kind", list(_documented_kinds()))
+def test_the_recipe_of_the_documentation_gives_the_dataframe(tmp_path: Path, kind: str) -> None:
     """The code of ``docs/results.md`` that makes a pandas table of a result file, for a script of a user."""
-    frame = _result_frame()
-    write_lean_parquet(frame, tmp_path / "unit_outputNode_dt_ee.parquet")
+    expected = _documented_kinds()[kind]
+    lean_parquet.write_result_table(table(expected.index if kind == "members" else expected), tmp_path / "unit_outputNode_dt_ee.parquet")
     text = (Path(__file__).parents[1] / "docs" / "results.md").read_text(encoding="utf-8")
     recipes = re.findall(r"```python\n(.*?)```", text, flags=re.S)
     assert len(recipes) == 2
-    for recipe in recipes:
+    for recipe in recipes[:1] if kind == "members" else recipes:
         found: dict = {}
         exec(recipe.replace("output_parquet/my_scenario", tmp_path.as_posix()), found)
-        pd.testing.assert_frame_equal(found["df"], frame, check_names="flextool" in recipe)
-        assert found["df"].index.names == ["period", "time"]
+        df = found["df"]
+        assert [tuple(x) if isinstance(x, tuple) else (x,) for x in df.index] == [x if isinstance(x, tuple) else (x,) for x in expected.index]
+        assert [x if isinstance(x, tuple) else (x,) for x in df.columns] == [x if isinstance(x, tuple) else (x,) for x in expected.columns]
+        assert list(df.index.names) == list(expected.index.names)
+        assert kind == "members" or list(df.columns.names) == list(expected.columns.names)
+        assert df.shape == expected.shape and (df.to_numpy() == expected.to_numpy()).all()
 
 
 @pytest.mark.parametrize("name", ["category", "__index_level_0__", "value", "scenario"])

@@ -124,27 +124,38 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
 
 ## Result files in a Python script
 
-A parquet file has a column per column of the result table, named by its labels, for example `('my_scenario', 'coal_plant', 'west')`, and after them the row labels (`period`, `time`) as columns of their own. With pandas alone, a script rebuilds the row and column headings like this:
+A parquet file has a column per column of the result table, named by its labels, for example `('my_scenario', 'coal_plant', 'west')` (a table with one row of headings: `my_scenario`), and after them the row labels (`period`, `time`) as columns of their own. The names of the headings are in the metadata of the file. Without FlexTool, a script rebuilds the row and column headings of any result table like this (pandas reads parquet files with pyarrow, so both are there):
 
 ```python
 import ast
+import json
 import pandas as pd
+import pyarrow.parquet as pq
 
-df = pd.read_parquet("output_parquet/my_scenario/unit_outputNode_dt_ee.parquet").set_index(["period", "time"])
-df.columns = pd.MultiIndex.from_tuples([ast.literal_eval(column) for column in df.columns])
+path = "output_parquet/my_scenario/unit_outputNode_dt_ee.parquet"
+df = pd.read_parquet(path)
+headings = json.loads(pq.read_metadata(path).metadata[b"flextool"])
+rows = headings.get("idx", list(df.columns))              # a set of names (group_node) has row labels only
+df = df.set_index(list(df.columns[len(df.columns) - len(rows):])).rename_axis(rows)
+if "col" in headings:
+    df.columns = pd.MultiIndex.from_tuples([ast.literal_eval(column) for column in df.columns], names=headings["col"])
+else:
+    df.columns.name = headings.get("col_name")
 ```
 
-`read_lean_parquet` of FlexTool also knows the names of the headings. It returns FlexTool's own table (`flextool.result_table.ResultTable`), which has the row labels, the column labels and the values as three polars tables: `rows`, `columns` and `values`. As a pandas table:
+`read_lean_parquet` of FlexTool does this. It returns FlexTool's own table (`flextool.result_table.ResultTable`), which has the row labels, the column labels and the values as three polars tables: `rows`, `columns` and `values`. As a pandas table:
 
 ```python
 import pandas as pd
 from flextool.lean_parquet import read_lean_parquet
 
 table = read_lean_parquet("output_parquet/my_scenario/unit_outputNode_dt_ee.parquet")
-df = pd.DataFrame(table.values.to_numpy(),
+df = pd.DataFrame(table.values.to_numpy().reshape(table.rows.height, table.columns.height),
                   index=pd.MultiIndex.from_tuples(table.rows.rows(), names=table.rows.columns),
                   columns=pd.MultiIndex.from_tuples(table.columns.rows(), names=table.columns.columns))
 ```
+
+(A set of names has row labels only: `table.rows`.)
 
 ## Costs
 
