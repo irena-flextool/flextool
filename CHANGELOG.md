@@ -43,6 +43,19 @@
   nodes with the `inflow_method` *scale_to_annual_flow* or *scale_to_annual_and_peak_flow*.
   Before, each roll used the weights of its own time steps, so the same demand was scaled differently from roll to roll and
   not as in a single solve.  The inflow, and with it the results, change in these models only.
+- **`inflow_method` *scale_in_proportion* gave a node no demand in rolling solves, market stages and forecasts.**  The inflow of
+  the node was 0 in every roll, without a message, so the results had too little demand and too low costs.  This was so in all
+  4.x releases up to 4.8.2.  Now every roll has the inflow of the single solve.
+  - Affected: each rolling solve, also one that another solve contains, each stage of a market design (the single solve ones
+    too), and the forecast periods of a solve with `stochastic_branches`.  Single solves without forecasts were right.
+  - Run the scenarios with such nodes and solves again.
+- **Forecasts on a timeset with gaps treated its time blocks as one.**  Ramp limits, minimum up and down times and storages that
+  are bound within a time block ran across the gap from one block to the next, without a message.  This could give penalties or
+  too high costs, for example 14 times the cost in a small test.  This was so at least from 4.4.0 to 4.8.2.
+  - Affected: solves with `stochastic_branches` whose timeset has gaps, when all periods on that timeline are forecasts.
+    This is so when the forecasts start at the first time step of the solve, and also when they start in a later period that
+    has a timeline of its own.
+  - Run these scenarios again.
 - **`--save-memory` frees each solve before the next one is prepared.**  Since 4.0.0 the input data and the solution of every
   solve or roll stayed in memory until the end of the run, so a long rolling run needed more and more memory.  The same
   held for a cold run from Python (`warm=False`).  The results do not change.  The development variable
