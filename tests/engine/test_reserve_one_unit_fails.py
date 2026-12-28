@@ -309,3 +309,64 @@ def test_capacity_of_the_same_solve_is_no_further_unit(tmp_path_factory, existin
     assert [_mw(s, "plant_b") for s in (build_step, dispatch)] == [_near(240.0), _near(240.0)]
     assert _report(build_step, "b", "requirement_n_1") == _near(first)
     assert _report(dispatch, "b", "requirement_n_1") == _near(100.0)
+
+
+# ─── coarse steps and forecasts ────────────────────────────────────────────
+
+
+def test_a_plant_with_coarse_steps(tmp_path_factory) -> None:
+    """``liquefier_A`` (4 units of 50 MW, linear) between daily nodes of an hourly solve: one flow and one number of units online per day.
+    ``min_load`` is 0.2 in the first twelve hours of each day and 0.4 in the others: the day's output is only bound by the mean, 0.3, so
+    each hour counts the least, 0.2 (< 1/4): 10 MW per unit online."""
+    from tests.engine.test_coarse_flows import LH2, _tmap_lh2
+    from tests.db_utils import scenario_chain
+
+    group, provider = ["rs", "up", "g"], ["rs", "up", "liquefier_A", "lh2_A"]
+    entities = [["upDown", "up", None], ["reserve", "rs", None], ["group", "g", None], ["group__node", ["g", "lh2_A"], None],
+                ["reserve__upDown__group", group, None], [PROVIDER, provider, None]]
+    values = [["unit", "liquefier_A", "startup_method", b64("linear")], ["unit", "liquefier_A", "existing", b64(4.0)],
+              ["unit", "liquefier_A", "min_load", _tmap_lh2(lambda h: 0.2 if h % 24 < 12 else 0.4)],
+              ["unit", "liquefier_A", "virtual_unitsize", b64(50.0)],
+              ["reserve__upDown__group", group, "reserve_method", b64("large_failure_only")],
+              [PROVIDER, provider, "large_failure_ratio", b64(1.0)], [PROVIDER, provider, "max_share", b64(0.0)]]
+    solved, _folder, _scenario = _RUNS.get(tmp_path_factory, alt="ouf_coarse", base_chain=scenario_chain(LH2, "lh2_three_region"),
+                                           entities=entities, values=values, fixture_json=LH2)
+    (step,) = solved.values()
+    assert "liquefier_A" in utf8(step.flex_data.process_coarse_step)["p"].to_list()
+    rows = row_terms(build(step.flex_data), "reserve_failure_online_up")
+    assert len(rows) == 168
+    assert all(-v == pytest.approx(10.0) for terms in rows.values() for c, v in terms.items() if c.startswith("v_online"))
+    _summary, _provider, violations = reserve_requirement_report(step.flex_data, step.solution)
+    assert violations.height == 0
+
+
+def test_forecasts_have_the_units_of_their_period(tmp_path_factory) -> None:
+    """A two-day solve with forecasts: every step of every forecast counts 2 of 4 units with ``availability`` 0.5 as a constant, a period map
+    or a time map, and gives one LP."""
+    from tests.db_utils import scenario_chain
+    from tests.engine.test_coarse_flows import STOCH
+
+    group, provider = ["rs", "up", "g"], ["rs", "up", "coal_plant", "demand_node"]
+    entities = [["upDown", "up", None], ["reserve", "rs", None], ["group", "g", None], ["group__node", ["g", "demand_node"], None],
+                ["reserve__upDown__group", group, None], [PROVIDER, provider, None],
+                [PROVIDER, ["rs", "up", "gas_plant", "demand_node"], None]]
+    shapes = {"constant": b64(0.5), "period": b64({"index_type": "str", "index_name": "period", "data": [["period1", 0.5]]}, "map"),
+              "time": b64({"index_type": "str", "index_name": "time", "data": [[f"t{h:04d}", 0.5] for h in range(1, 8761)]}, "map")}
+    models = {}
+    for shape, availability in shapes.items():
+        solved, _folder, _scenario = _RUNS.get(
+            tmp_path_factory, alt=f"ouf_stoch_{shape}", base_chain=scenario_chain(STOCH, "2_day_stochastic_dispatch"),
+            entities=entities, fixture_json=STOCH, values=[
+                ["unit", "coal_plant", "existing", b64(4.0)], ["unit", "coal_plant", "virtual_unitsize", b64(100.0)],
+                ["unit", "coal_plant", "availability", availability],
+                ["reserve__upDown__group", group, "reserve_method", b64("large_failure_only")],
+                [PROVIDER, provider, "large_failure_ratio", b64(1.0)]])
+        models[shape] = list(solved.values())
+    first = models["constant"][0]
+    rows = row_terms(build(first.flex_data), "reserveBalance_up_n_1_eq")
+    assert first.flex_data.dt["d"].n_unique() > 1 and len(rows) == first.flex_data.dt.height
+    assert all(-v == pytest.approx(50.0) for terms in rows.values() for c, v in terms.items() if c.startswith("v_flow["))
+    for shape in ("period", "time"):
+        assert len(models[shape]) == len(models["constant"])
+        for a, b in zip(models["constant"], models[shape]):
+            assert_same_lp(a, b)
