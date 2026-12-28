@@ -7,6 +7,11 @@
   connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
   are read faster too.  This does not change the results.
 
+### Fixes
+- `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
+  has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
+  columns `dual` and `reduced_cost` are empty.
+
 ## Unreleased
 
 Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter

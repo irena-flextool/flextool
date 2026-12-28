@@ -109,6 +109,11 @@ def _realized_expr(name: str, dims: list[str], keys: tuple[pl.Series, pl.Series,
     return pl.col("d").is_in(d_only.implode())
 
 
+def _returned_duals(sol: "Solution") -> bool:
+    """False for a solver that returns none: ``row_dual`` is empty for Gurobi, COPT and Xpress."""
+    return sol.row_dual is not None and len(sol.row_dual) > 0
+
+
 def _duals_valid(sol: "Solution") -> bool:
     if any(getattr(v, "integer", False) for v in sol._vars.values()):
         return False
@@ -119,7 +124,7 @@ def _duals_valid(sol: "Solution") -> bool:
                 return False
         except Exception:  # noqa: BLE001
             pass
-    return sol.row_dual is not None
+    return _returned_duals(sol)
 
 
 def _key_frame(frame: "pl.DataFrame | None", dims: list[str], n_rows: int, solve_name: str) -> pl.DataFrame:
@@ -205,7 +210,7 @@ def write_horizon_parts(
         _logger.error("raw horizon dump for solve '%s': no constraint keys; constraints not dumped", solve_name)
         return written
     total = sum(1 if over is None else int(over.height) for _name, over in cstr_keys)
-    n_rows = len(sol.row_dual) if sol.row_dual is not None else total
+    n_rows = len(sol.row_dual) if _returned_duals(sol) else total
     if total != n_rows:
         raise ValueError(
             f"raw horizon dump for solve '{solve_name}': {total} snapshot constraint rows but the solution has "
