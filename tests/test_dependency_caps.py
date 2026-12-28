@@ -37,7 +37,7 @@ _PYPROJECT = """\
 [project]
 name = "demo"
 dependencies = [
-    "polar-high>=3.16.1,<3.17",
+    "polar-high>=3.17,<3.18",
     "highspy>=1.15.1,<1.16",
     # a comment mentioning polars<3 is left alone
     "polars>=1.40,<3",
@@ -60,14 +60,14 @@ def test_lift_drops_caps_in_core_and_in_extras(tmp_path, caps_module):
 
     data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     assert data["project"]["dependencies"] == [
-        "polar-high>=3.16.1", "highspy>=1.15.1", "polars>=1.40", "numpy>=1.26"]
+        "polar-high>=3.17", "highspy>=1.15.1", "polars>=1.40", "numpy>=1.26"]
     extras = data["project"]["optional-dependencies"]
     assert extras["compat"] == ["polars[rtcompat]>=1.40"]
     assert extras["viewer"] == ["networkx>=3.0"]
     assert extras["dev"] == ["pytest>=8.0"]
     assert "# a comment mentioning polars<3 is left alone" in pyproject.read_text(encoding="utf-8")
     # One entry per package: polars is recorded once, from the core list.
-    assert caps == {"polar-high": ">=3.16.1,<3.17", "highspy": ">=1.15.1,<1.16", "polars": ">=1.40,<3"}
+    assert caps == {"polar-high": ">=3.17,<3.18", "highspy": ">=1.15.1,<1.16", "polars": ">=1.40,<3"}
     assert json.loads(caps_out.read_text(encoding="utf-8")) == caps
 
 
@@ -117,12 +117,12 @@ def test_lift_of_the_repository_pyproject_keeps_compat_in_step_with_core(tmp_pat
 
 def test_the_canary_reports_a_new_minor_version_past_the_limit(tmp_path, caps_module, monkeypatch, capsys):
     """With a green run, so that the limit is raised: the issue names the package.  A fix release is no news."""
-    caps = {"polar-high": ">=3.16.1,<3.17"}
+    caps = {"polar-high": ">=3.17,<3.18"}
     log = tmp_path / "pytest.log"
     log.write_text("= 9 passed in 1.00s =\n", encoding="utf-8")
-    for version, past in (("3.16.9", False), ("3.17.0", True)):
+    for version, past in (("3.17.9", False), ("3.18.0", True)):
         monkeypatch.setattr(caps_module, "_installed", {"polar-high": version}.get)
-        assert caps_module.drift_rows(caps) == [("polar-high", ">=3.16.1,<3.17", version, past)]
+        assert caps_module.drift_rows(caps) == [("polar-high", ">=3.17,<3.18", version, past)]
         caps_module.issue(caps, True, True, log, "https://example.test/run", dry_run=True)
         out = capsys.readouterr().out
         assert ("Newer releases than FlexTool allows are available for: `polar-high`" in out) is past

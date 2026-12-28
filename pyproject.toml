@@ -95,9 +95,11 @@ dependencies = [
     # factor X of a user-scaled solve, which the W-0540 note gives.
     # 3.16.1: write_mps writes an explicit PL bound for an integer column [0, +inf] (MPS reads a column
     # without one as binary, so an --save-memory / commercial solve capped it at 1).
+    # 3.17.0 adds duals and reduced costs as frames with their index columns (Solution.dual, reduced_cost,
+    # Problem.cstr_index, Solution(constraints=)) and Solution.release_frames: the result writers read them.
     # Capped below the next minor until a FlexTool release has been tested with it (the weekly canary tries the
-    # newest); fixes (3.16.x) need no FlexTool release.
-    "polar-high>=3.16.1,<3.17",
+    # newest); fixes (3.17.x) need no FlexTool release.
+    "polar-high>=3.17,<3.18",
     # Autoscale Layer 3 drives HiGHS' power-of-two objective conditioning
     # through the ``user_objective_scale`` option.  HiGHS renamed the older
     # ``user_cost_scale`` to ``user_objective_scale`` after 1.10.0, so older
