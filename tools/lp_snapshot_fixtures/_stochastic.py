@@ -170,6 +170,16 @@ def _patch_co2_period_stoch_rolling(data: dict) -> dict:
                 ["group", "co2_limit", "co2_max_annual", _pmap({"period1": 2.0e6})]])
 
 
+def _patch_scale_in_proportion_stoch_rolling(data: dict) -> dict:
+    """scale_in_proportion on the rolling stochastic week: demand_node has a constant -3000 MW on a timeline of a whole
+    year (8760 h), so ``annual_flow`` 13,140,000 MWh halves it to -1500 MW in every step of every roll, of its forecast
+    periods and of the realization rolls."""
+    return _overlay(
+        data, name="scale_in_proportion_stoch_rolling", base="1_week_rolling_wind",
+        values=[["node", "demand_node", "inflow_method", "scale_in_proportion"],
+                ["node", "demand_node", "annual_flow", 13_140_000.0]])
+
+
 def _patch_ladder_cum_stoch_rolling(data: dict) -> dict:
     """price_ladder_cumulative on gas (tier 1 at 5 up to 5e7 per year, tier 2 at 7 unlimited) on the rolling
     stochastic week: each stochastic roll keeps one cumulative tier cap per forecast path, RHS

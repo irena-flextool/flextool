@@ -10,6 +10,7 @@ import polars as pl
 from polar_high import Problem
 from flextool.engine import build_flextool
 from tests._support.load import load_scenario
+from tests._support.result_files import raw_files
 import pytest
 
 pytestmark = pytest.mark.solver
@@ -44,7 +45,6 @@ def test_coarse_node_dual_broadcast(scenario_run):
     build_flextool(pb, data)
     sol = pb.solve(keep_solver=True)
     assert sol.optimal
-    h = sol.highs
 
     from flextool.process_outputs.read_highs_solution import (
         extract_variable, write_v_dual_node_balance,
@@ -53,7 +53,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
     from flextool.engine.output._prices import price_weight_dt
     from flextool.process_outputs.read_sets import read_sets
 
-    out = work / "output_raw"
+    out = work / "node_prices"
     sd = work / "solve_data"
     sc = sd / "solve_current.csv"
     solve = pl.read_csv(sc)["solve"][0] if sc.exists() else "solve"
@@ -64,12 +64,13 @@ def test_coarse_node_dual_broadcast(scenario_run):
     # data)`` built this LP at the default ``scale_the_objective=1.0``
     # (``build_flextool``'s default), so that is the scale to pass explicitly, not the
     # (removed) work-folder read, which only happened to cancel out before.
-    p = write_v_dual_node_balance(
-        h, solve_name=solve, output_dir=out,
-        realized_dispatch_csv=rd, flex_data=data,
-        scale_the_objective=1.0,
-    )
-    dual = pd.read_parquet(p).set_index(["solve", "period", "time"])
+    with raw_files(out, solve) as block:
+        write_v_dual_node_balance(
+            sol, solve_name=solve, block=block,
+            realized_dispatch_csv=rd, flex_data=data,
+            scale_the_objective=1.0,
+        )
+    dual = pd.read_parquet(out / f"v_dual_node_balance__{solve}.parquet").set_index(["solve", "period", "time"])
     cols = set(dual.columns)
 
     coarse_nodes = sorted(data.nodeCoarse["n"].cast(pl.Utf8).to_list())
@@ -81,7 +82,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
     # tw · inflation / period_share (+dual: the coarse row has the orientation of nodeBalance_eq).
     inv = _resolve_inv_scale_the_objective(scale_the_objective=1.0)
     raw = extract_variable(
-        h, "nodeBalanceCoarse_eq", ("node",), solve_name=solve,
+        sol, "nodeBalanceCoarse_eq", ("node",), solve_name=solve,
         has_time=True, source="row_dual", value_scale=inv,
         realized_dispatch_csv=rd, flex_data=data,
     )

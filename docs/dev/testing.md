@@ -514,8 +514,10 @@ autoscale mode is on for every test (`tests/conftest.py`); a test never sets it.
 
 ## Result files
 
-A run writes about 115 files into `output_raw/`, up to a fifth of its time, and
-most tests read the solution in memory. So `run`, `RunCache.get`,
+A run writes its results to `output_raw/rolls.arrows`. In the tests it also writes
+the files of `--csv-dump`, about 115 per solve (`<table>__<solve>.parquet`,
+`roll_store.FILES_IN_EVERY_RUN`), which many tests read; that takes up to a fifth
+of its time, and most tests read the solution in memory. So `run`, `RunCache.get`,
 `scenario_run` and `scenario_workdir` leave them out. A test that reads them
 says so:
 

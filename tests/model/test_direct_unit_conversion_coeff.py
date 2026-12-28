@@ -26,7 +26,7 @@ import pytest
 
 from tests.db_utils import b64
 from tests.engine._lp_rows import assert_same_part
-from tests.engine._unit_db import PLANT_CHAIN, RunCache, utf8, write_run_outputs
+from tests.engine._unit_db import PLANT_CHAIN, RunCache, make_db, run, utf8, write_run_outputs
 
 pytestmark = pytest.mark.solver
 
@@ -35,6 +35,7 @@ SOLVE = "y2020_2day_dispatch"
 ROLLS = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
          ["solve", SOLVE, "rolling_solve_jump", b64(24.0)]]
 CURVE = {"conversion_method": "min_load_efficiency", "startup_method": "linear", "min_load": 0.3}
+STEEP = {"min_load": 0.4, "efficiency": 0.5, "efficiency_at_min_load": 0.4}
 
 #: unit -> (its parameters, k_src and k_sink, slope, section), by hand:
 #: constant  1 / 0.4 · 0.5 / 2 = 0.625, the slope of efficiency 1.6
@@ -42,6 +43,9 @@ CURVE = {"conversion_method": "min_load_efficiency", "startup_method": "linear",
 #:           slope = 860/441 · 0.25 = 215/441, section = 20/147 = 60/441.  The same curve has the efficiencies
 #:           1 / (215/441 + 60/441) = 441/275 at full load and 0.3 / (0.3 · 215/441 + 60/441) = 132.3/124.5 = 441/415 at
 #:           minimum load.
+#: steep     section0 = 0.4 · (1/0.4 − 1/0.5) / 0.6 = 1/3, slope0 = 2 − 1/3 = 5/3; slope = 5/3 · 3/2 = 2.5, section = 1/6.
+#:           A coefficient of 0 leaves both unscaled.  Without an efficiency at minimum load the curve is flat: 2 and 0.
+#: no_efficiency  the default efficiency is 1.
 UNITS = {
     "constant_coeff": ({"efficiency": 0.4}, (2.0, 0.5), 0.625, None),
     "constant_twin": ({"efficiency": 1.6}, None, 0.625, None),
@@ -49,6 +53,10 @@ UNITS = {
     "curve_twin": ({**CURVE, "efficiency": 441 / 275, "efficiency_at_min_load": 441 / 415}, None, 215 / 441, 60 / 441),
     "cop_3": ({"efficiency": 3.0}, None, 1 / 3, None),
     "m3_per_mwh_250": ({"efficiency": 250.0}, None, 0.004, None),
+    "curve_scaled_up": ({**CURVE, **STEEP}, (2.0, 3.0), 2.5, 1 / 6),
+    "curve_zero_coeff": ({**CURVE, **STEEP}, (0.0, 3.0), 5 / 3, 1 / 3),
+    "curve_flat": ({**CURVE, "min_load": 0.4, "efficiency": 0.5}, None, 2.0, 0.0),
+    "no_efficiency": ({}, None, 1.0, None),
 }
 
 
@@ -101,3 +109,32 @@ def test_efficiency_above_one_gives_input_output_over_efficiency(tmp_path_factor
         assert len(out) == 48 and list(fuel.index) == list(out.index)
         assert out.min() > 0.0, "the unit must produce for the ratio to be tested"
         assert fuel.to_list() == pytest.approx((out / efficiency).to_list(), rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+def test_the_csv_dump_shows_the_curves_of_the_solve(tmp_path_factory, tmp_path, rolling) -> None:
+    """``--csv-dump`` writes ``pdtProcess_slope.csv`` and ``pdtProcess_section.csv`` of the last sub-solve from the values
+    its LP used."""
+    step = list(_run(tmp_path_factory, rolling)[0].values())[-1]
+    step.flex_data.dump_csvs(tmp_path)
+    for name, column in (("slope", 2), ("section", 3)):
+        dump = pl.read_csv(tmp_path / "solve_data" / f"pdtProcess_{name}.csv")
+        assert dump.columns == ["process", "period", "time", "value"]
+        for unit, row in UNITS.items():
+            found = dump.filter(pl.col("process") == unit)["value"].to_list()
+            want = [] if row[column] is None else [row[column]] * (24 if rolling else 48)
+            assert found == pytest.approx(want, rel=1e-9), (name, unit)
+
+
+def test_a_zero_coefficient_is_reported_once_in_a_run(tmp_path_factory, caplog) -> None:
+    """Two rolls, one warning that names the unit with a ``conversion_flow_coeff`` of 0."""
+    unit = "zero_coeff"
+    ends = [["unit__inputNode", [unit, "coal_market"]], ["unit__outputNode", [unit, "west"]]]
+    url, scenario = make_db(tmp_path_factory, alt="zero_coeff_rolls", base_chain=PLANT_CHAIN,
+                            entities=[["unit", unit, None], *([*end, None] for end in ends)],
+                            values=[["unit", unit, "existing", b64(100.0)],
+                                    [*ends[0], "conversion_flow_coeff", b64(0.0)], *ROLLS])
+    with caplog.at_level("WARNING", logger="flextool"):
+        assert len(run(tmp_path_factory, url, scenario)) == 2
+    found = [r.getMessage() for r in caplog.records if "conversion_flow_coeff is 0" in r.getMessage()]
+    assert len(found) == 1 and f"['{unit}']" in found[0]

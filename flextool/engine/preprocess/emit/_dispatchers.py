@@ -4,12 +4,12 @@ This module owns the two top-level "dispatcher" preprocessing functions
 that contain inline derivations (loops, projections, unions, gated
 constructions) rather than delegating to sibling emitters.
 
-* :func:`emit_process_arc_unions` — emits the 14-set L1 arc-union
+* :func:`emit_process_arc_unions` — emits the 13-set L1 arc-union
   batch in dependency order: ``process__profileProcess__toSink``,
   ``process__source__toProfileProcess``, ``process_profile``,
   ``process_source_toProcess``, ``process_process_toSink``,
   ``process_source_sink_eff``, ``process_source_sink_noEff``,
-  ``process_online``, ``process_minload``,
+  ``process_online``,
   ``process__commodity__node_co2``, ``process_co2``,
   ``process_source_sink``, ``process_source_sink_alwaysProcess``,
   ``process__source__sink__profile__profile_method_direct``.
@@ -240,19 +240,6 @@ def _compute_process_online(solve_data_dir: Path,
     return _to_frame([(p,) for p in seen.keys()], ("process",))
 
 
-# ---- (9) process_minload ---------------------------------------------------
-
-def _compute_process_minload(inp: dict, solve_data_dir: Path,
-                              *, provider: "object | None" = None) -> pl.DataFrame:
-    ctm = _read_pairs(solve_data_dir / "process__ct_method.csv",
-                       provider=provider)
-    p_with_min_load = frozenset(
-        p for p, m in ctm if m == "min_load_efficiency"
-    )
-    minload = [p for p in inp["processes"] if p in p_with_min_load]
-    return _to_frame([(p,) for p in minload], ("process",))
-
-
 # ---- (12) process_source_sink ----------------------------------------------
 
 def _compute_process_source_sink(
@@ -345,7 +332,7 @@ def _compute_process__source__sink__profile__profile_method_direct(
 def emit_process_arc_unions(input_dir: Path, solve_data_dir: Path,
                              *, provider) -> None:
     """Emit ``process_arc_unions`` to the Provider.
-    Emits 7 live frames under ``solve_data/<basename>`` keys via
+    Emits 6 live frames under ``solve_data/<basename>`` keys via
     :func:`_emit` (dual-key registration); 7 reader-less frames (the
     toSink/toProcess/profile projections + the process_co2 pair) were
     pruned as dead.  *solve_data_dir* is retained
@@ -361,8 +348,6 @@ def emit_process_arc_unions(input_dir: Path, solve_data_dir: Path,
           _compute_process_source_sink_noEff(inp, disk))
     _emit(provider, "solve_data/process_online.csv",
           _compute_process_online(solve_data_dir, provider=provider))
-    _emit(provider, "solve_data/process_minload.csv",
-          _compute_process_minload(inp, solve_data_dir, provider=provider))
     _emit(provider, "solve_data/process_source_sink.csv",
           _compute_process_source_sink(inp, disk))
     _emit(provider, "solve_data/process_source_sink_alwaysProcess.csv",

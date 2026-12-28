@@ -34,7 +34,7 @@ def pdtReserve_upDown_group_reservation_from_source(
     columns to ``(r, ud, g)``.  ``filter_zero=False`` because an
     explicit zero row is authoring-meaningful (legacy CSV path
     preserved zero rows for this param); an entity with no key in the
-    active solve (the silent-label per-entity fallback, #168) is absent
+    active solve (an unnamed map is read by its own keys, #168) is absent
     entirely, the same as the None default.
     """
     resolved = resolve_param_shape(

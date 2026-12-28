@@ -25,7 +25,6 @@ from flextool.engine.solve._subprocess_solve._common import (
     _check_command_lines,
     _col_names_from_vars,
     _remove_old_results,
-    _set_objective_constant,
     _SolHighsShim,
 )
 
@@ -619,6 +618,7 @@ def _solve_highs_subprocess(
 
         canonical = problem.canonicalise()
         n_lp_cols = int(canonical.n_cols)
+        constraints = problem.cstr_index()   # for ``Solution.dual``; the release drops it too
         real_row_names = pl.Series("row_names", canonical.row_names, dtype=pl.String)
         del canonical
         # Generic, whitespace-safe names in the file (see the docstring);
@@ -883,10 +883,8 @@ def _solve_highs_subprocess(
             )
 
         # Parse the .sol directly — no parent-side ``Highs.readModel``.
-        # On large LPs the old path's ``readModel(mps)`` spiked +33 GB
-        # of RSS purely to satisfy ``allVariableNames()`` / ``getSolution()``
-        # on downstream writers.  The .sol carries the primal + duals under
-        # the generic names; each value goes to the col_id / row id its
+        # The .sol carries the primal + duals under the generic names; each
+        # value goes to the col_id / row id its
         # name encodes, and any name or count that does not line up with
         # the LP raises (never a silent shift onto other variables).
         col_names = _col_names_from_vars(problem)
@@ -903,12 +901,9 @@ def _solve_highs_subprocess(
         )
         obj = _read_objective_from_sol(sol_path)
         h = _SolHighsShim(
-            col_names=col_names,
-            row_names=row_names,
             col_value=col_value,
             col_dual=col_dual,
             row_dual=row_dual,
-            objective=obj,
         )
 
         sol = Solution(
@@ -921,8 +916,9 @@ def _solve_highs_subprocess(
             row_names=row_names,
             vars=dict(problem._vars),
             highs=h,
+            obj_offset=obj_offset,
+            constraints=constraints,
         )
-        _set_objective_constant(sol, obj_offset)
         # The child exits 0 for kOptimal, 1 otherwise; a non-optimal solve
         # is told apart by the status and primal lines of its solution file
         # (``Solution limit reached`` + ``Feasible``: a MIP stopped at its

@@ -58,7 +58,7 @@ def run_one_solve(
 
     The in-process HiGHS path is a direct call to
     ``problem.solve(keep_solver=True)``, which preserves streaming and the
-    live ``Solution.highs`` (consumed by the output writer adapter).  Both
+    live ``Solution.highs``.  Both
     HiGHS paths (in-process and ``save_memory`` subprocess) solve with the
     options already stored on *problem* (``set_solver_options`` with the
     resolved set, then autoscale Layer 3); *solver_config* selects the
@@ -136,8 +136,7 @@ def run_one_solve(
     polar_high.Solution
         The native polar-high Solution.  On the subprocess paths the
         contained ``highs`` is a :class:`_SolHighsShim` holding the parsed
-        primal / duals and the real column / row names (no
-        ``highspy.Highs`` is built in the parent).
+        primal / duals (no ``highspy.Highs`` is built in the parent).
 
     Raises
     ------

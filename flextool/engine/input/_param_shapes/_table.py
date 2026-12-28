@@ -413,7 +413,7 @@ PERIOD_TIME_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
 # The PERIOD_TIME_PARAMS keys whose schema type list has map rank 3 (stochastic time: branch,
 # analysis_time, time; ``spinedb_schema.json`` ``parameter_types``, docs/reference/ "stochastic time").
 # An entity authoring such a map gets its values from the per-solve emit, which folds ``pbt_*`` onto the
-# solve's (d, t) (emit ``_pdt_params`` PdtLookup / ``_reserve_sets._resolve_pdtReserve``).  Value: (emit
+# solve's (d, t) (emit ``_pdt_params`` PdtLookup / ``_reserve_sets.derive_pdtReserve_upDown_group``).  Value: (emit
 # provider key, emit entity columns in class-dim order).  Pinned against the schema and the pbt specs by
 # tests/engine/test_param_shapes_stochastic_time.py.
 #

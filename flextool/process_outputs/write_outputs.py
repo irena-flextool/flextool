@@ -86,11 +86,8 @@ from flextool.process_outputs.read_parameters import (
 )
 from flextool.process_outputs.read_sets import read_sets_static
 from flextool.process_outputs.read_variables import read_variables
-from flextool.process_outputs.union_realized_slice import (
-    has_persisted_slices,
-    union_params,
-    union_sets,
-)
+from flextool.process_outputs.persist_realized_slice import over_all_solves
+from flextool.process_outputs.roll_store import StoredRolls
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.process_outputs.write_spinedb import write_spinedb
 from flextool.sqlite_url import sqlite_url_string
@@ -371,7 +368,7 @@ def _rp_block_first(flex_data) -> "pd.MultiIndex | None":
 
 
 def _read_outputs(
-    output_dir,
+    rolls,
     *,
     flex_data=None,
     solution=None,
@@ -382,39 +379,13 @@ def _read_outputs(
     """Read solver output files and return (par, s, v).
 
     ``flex_data`` + ``solution`` are required for the in-memory
-    parameter / set reading.  Variables (parquets) are read from
-    ``output_raw/`` where the polars-LP write path emits them.
+    parameter / set reading.  Variables are read from *rolls*, the results
+    the solves wrote (:mod:`flextool.process_outputs.roll_store`).
 
-    A multi-solve run (rolls, nested sub-solves) assembles ``par`` / ``s``
-    from the per-roll realized slices persisted to ``output_dir``; a
+    A multi-solve run (rolls, nested sub-solves) takes ``par`` / ``s``
+    from the realized slices of all solves in *rolls*; a
     single solve reads ``flex_data`` directly.
     """
-    # Multi-solve output union (stage 3) — when the per-roll realized
-    # param/set slices have been persisted to ``output_dir`` (the
-    # ``keep_solutions=False`` memory-flat normal flow,
-    # ``persist_realized_slice``), assemble ``par`` / ``s`` by unioning
-    # those parquets instead of holding every roll's flex_data/solution
-    # in memory (the persisted slices are already realized-filtered +
-    # post-hack; prior steps' flex_data/solution are nulled on the default
-    # flow).  The last step's ``flex_data`` / ``solution`` supply the static
-    # (solve-invariant) attrs + the per-attr shape template.
-    if (
-        flex_data is not None
-        and solution is not None
-        and has_persisted_slices(output_dir)
-    ):
-        last_par = read_parameters_static(
-            flex_data, solution, solve_name=solve_name or "solve"
-        )
-        last_s = read_sets_static(
-            flex_data, solution, solve_name=solve_name or "solve"
-        )
-        p = union_params(last_par, output_dir)
-        s = union_sets(last_s, output_dir)
-        _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
-                       dispatch_required=dispatch_required)
-        return p, s, v
     if flex_data is None or solution is None:
         raise ValueError(
             "_read_outputs requires flex_data and solution; "
@@ -422,8 +393,12 @@ def _read_outputs(
         )
     p = read_parameters_static(flex_data, solution, solve_name=solve_name or "solve")
     s = read_sets_static(flex_data, solution, solve_name=solve_name or "solve")
-    _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-    v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
+    # More than one solve with results: the slices of all of them, else the solve's own (not cut to the realized part).
+    if len(rolls.solves_with("dt_realize_dispatch")) > 1 and rolls.solves_with("step_duration"):
+        p = over_all_solves(p, rolls)
+        s = over_all_solves(s, rolls)
+    _backfill_group_indicator_sets(s, str(rolls.path.parent), provider=flex_data_provider)
+    v = read_variables(rolls, group_entity_invest=_group_entity_invest(flex_data_provider),
                        dispatch_required=dispatch_required)
     return p, s, v
 
@@ -601,7 +576,7 @@ def _note_parquet_written(parquet_dir: str) -> None:
     _note_parquet(parquet_dir, written=True)
 
 
-def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
+def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False, roll_store=None):
     """
     Write FlexTool outputs to various formats.
 
@@ -619,8 +594,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                        for processing a single result. Overrides config file.
         settings_db_url: URL of the settings database (optional, fills in unset params)
         fallback_output_location: Used as output_location if not set by caller or settings DB
-        raw_output_dir: Path to the directory containing solver raw output CSV files
+        raw_output_dir: Path to the directory with the raw results of the solves (``rolls.arrows``)
             (default: 'output_raw' relative to CWD)
+        roll_store: The ``RollStore`` that wrote them (``OrchestrationStep.roll_store``): a file that does not hold
+            all results of that run is an error.  ``None``: not checked.
         flex_data: FlexData (polars input bundle) — required for the
             in-memory parameter / set reading.  Pass-through from the
             orchestration step's last solve.
@@ -756,8 +733,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
     # Read original raw outputs from FlexTool
     else:
+        rolls = StoredRolls(raw_output_dir or 'output_raw', written_by=roll_store)
         par, s, v = _read_outputs(
-            raw_output_dir or 'output_raw',
+            rolls,
             flex_data=flex_data,
             solution=solution,
             solve_name=solve_name or scenario_name,
@@ -768,7 +746,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # The periods of Benders solves without their final solve result (their markers).  No solve of the run has
         # a dispatch and such a Benders solve gave the results: only the tables of INVESTMENT_ONLY_OUTPUTS.
         from flextool.process_outputs._no_dispatch_periods import read_benders_periods
-        benders_periods = read_benders_periods(raw_output_dir or 'output_raw')
+        benders_periods = read_benders_periods(rolls)
         no_dispatch = bool(benders_periods) and len(s.dt_realize_dispatch) == 0
         if no_dispatch:
             output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
@@ -779,7 +757,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # The steps and periods of solves that left a feature out (reduce_*_detail_method), from the solve-keyed
         # sets before post-processing drops the solve level: their cells of that feature stay empty.
         from flextool.process_outputs.reduced_cells import read_reduced_markers, reduced_cells_of
-        s.reduced_cells = reduced_cells_of(s, read_reduced_markers(raw_output_dir or 'output_raw'))
+        s.reduced_cells = reduced_cells_of(s, read_reduced_markers(rolls))
 
         # Pre-process results to be closer to what needed for output writing
         r = post_process_results(par, s, v)
@@ -1136,20 +1114,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                           unit_ctx=unit_ctx)
         start = log_time('Wrote to SpineDB', start, timing_recorder)
 
-    # Write manifest.json describing the output bundle.
-    # Idempotent (safe to call multiple times); rooted at the work
-    # folder (parent of output_raw/).
-    #
-    # Skip on the parquet-replay path: the manifest documents the raw
-    # SOLVE bundle (output_raw/ LP-variable shards), which does not exist
-    # when re-creating outputs from processed parquet — running it there
-    # only emits a stray output_raw/ scaffold and warns about every
-    # (legitimately absent) raw shard.
-    if not read_parquet_dir:
+    # Write manifest.json describing the per-roll files of the solves, when the run writes them (``--csv-dump``).
+    raw_dir = raw_output_dir or 'output_raw'
+    if not read_parquet_dir and any(Path(raw_dir).glob("*.parquet")):
         from flextool.engine.output._parquet_bundle import write_manifest
-        raw_dir = raw_output_dir or 'output_raw'
-        bundle_root = os.path.dirname(raw_dir) or '.'
-        write_manifest(bundle_root)
+        write_manifest(os.path.dirname(raw_dir) or '.')
         start = log_time('Wrote manifest.json', start, timing_recorder)
     viewer_failures.raise_collected()
     return summary_text

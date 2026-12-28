@@ -449,6 +449,5 @@ def _build_warm_problem(
     if solver_options:
         pb.set_solver_options(solver_options)
     # LP names stay in Python (Solution.col_names / row_names) and go to
-    # HiGHS only when a HiGHS option writes a file that carries them; the
-    # output writer reads them through _NamedHighsView otherwise.
+    # HiGHS only when a HiGHS option writes a file that carries them.
     return WarmProblem(pb, highs_names="auto")

@@ -21,8 +21,8 @@ Failure mode: every helper raises loudly when a FlexData field is
 absent or has an unexpected shape — authoring bugs surface at the
 call-site instead of producing silently-empty outputs.
 
-The pandas pivots of FlexData fields live in :mod:`._param_pivots`; the attributes derived from several fields (ramp
-envelope, always-process variable cost, entity capacity) in :mod:`._derived_params`.
+The parameters that vary by solve are defined in :mod:`._solve_parameters`, for this module and for the per-roll
+results.
 """
 from __future__ import annotations
 
@@ -32,38 +32,15 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import polars as pl
 
-from flextool.engine.input._axis_enums import filter_isin
-from flextool.process_outputs._inmemory_helpers import (
-    series_with_index,
-    series_with_multi_index,
-    wide_per_entity,
-    with_solve_column,
-)
-from flextool.process_outputs.calc_piecewise import piecewise_input_and_excess
+from flextool.process_outputs._derived_params import entity_capacity_long as entity_capacity_long
+from flextool.process_outputs._inmemory_helpers import series_with_index, series_with_multi_index
+from flextool.process_outputs._solve_parameters import entity_universe, solve_parameters
+from flextool.process_outputs._solve_tables import cells_of, to_pandas
 
 if TYPE_CHECKING:
     from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
-
-from flextool.process_outputs._derived_params import (
-    _build_pssdt_varCost_alwaysProcess,
-    _entity_all_capacity,
-    entity_capacity_long as entity_capacity_long,
-    ramp_envelope_params,
-)
-from flextool.process_outputs._param_pivots import (
-    _empty_pdtX_per_entity,
-    _lines_per_entity,
-    _pdX_multi_col,
-    _pdX_per_entity,
-    _pd_series_solve_period,
-    _pdtX_multi_col,
-    _pdtX_per_entity,
-    _pdt_long_multi_col,
-    _pdt_series_solve_period_time,
-    _ramp_cost_by_period,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +147,7 @@ def _build_p_process_per_arc(
     # Distinct (process, <side>) pairs.  ``process_source_sink`` carries
     # ``(p, source, sink)``; we want unique (process, source) for source
     # and unique (process, sink) for sink.
-    pdf = pss.select("p", side_dim).unique().to_pandas()
+    pdf = pss.select("p", side_dim).unique().sort(pl.col("p", side_dim).cast(pl.Utf8)).to_pandas()
     pairs = list(zip(pdf["p"], pdf[side_dim]))
     cols = pd.MultiIndex.from_tuples(
         pairs, names=["process", side_dim]
@@ -208,131 +185,6 @@ def _build_p_process_per_arc(
 # ---------------------------------------------------------------------------
 
 
-def _build_entity_universe(flex_data: "FlexData") -> list[str]:
-    """Build the densify entity universe for the (entity, period) wide
-    frames (``entity_fixed_cost``, ``entity_annual_discounted``, ...).
-
-    The cost calculations index those frames by ``v.invest.columns`` /
-    ``v.divest.columns`` — the cross-solve column union — so every column
-    they reach must be present.  The returned
-    list is the order-preserving, de-duplicated union of:
-
-    * ``nodeBalance`` nodes,
-    * ``process_source_sink`` processes + their source / sink nodes,
-    * every invest / divest variable entity (``ed_invest_set`` /
-      ``ed_divest_set``), and
-    * the solve-invariant ``p_all_entity_unitsize`` carrier (unit ∪ node
-      ∪ connection over the WHOLE-model cascade — the same superset that
-      backs ``entity_unitsize`` after 896263be).
-
-    The carrier is the crucial last source: the per-solve sets above only
-    see the entities active in THIS sub-solve, but ``v.invest`` /
-    ``v.divest`` carry the cross-solve union.  An entity that is
-    invest-eligible in some other roll (e.g. ``CaboVerde_wind``) is
-    otherwise absent from every step's universe and so missing from the
-    concatenated columns, raising ``KeyError`` when ``calc_costs`` indexes
-    by ``v.invest.columns``.  Densifying over the carrier's full entity list
-    zero-fills those cells, matching the legacy CSV path's full-universe
-    coverage.
-    """
-    universe: list[str] = []
-    if (flex_data.nodeBalance is not None
-            and flex_data.nodeBalance.height > 0):
-        universe.extend(flex_data.nodeBalance["n"].to_list())
-    if (flex_data.process_source_sink is not None
-            and flex_data.process_source_sink.height > 0):
-        universe.extend(
-            flex_data.process_source_sink.select("p").unique(maintain_order=True)
-                .to_pandas()["p"].tolist()
-        )
-    # Also include any commodity nodes that show up in process_source_sink
-    # (sources / sinks) — these can be invest entities too.
-    if (flex_data.process_source_sink is not None
-            and flex_data.process_source_sink.height > 0):
-        for col in ("source", "sink"):
-            extra = flex_data.process_source_sink.select(col).unique(maintain_order=True).to_pandas()[col].tolist()
-            universe.extend(extra)
-    # Every invest / divest variable entity.  ``ed_invest_set`` /
-    # ``ed_divest_set`` carry the (e, d) variable index that becomes the
-    # ``v_invest`` / ``v_divest`` column set.  An
-    # entity can be invest-eligible (``invest_method`` set) without
-    # appearing in ``process_source_sink`` — e.g. a connection that has
-    # invest parameters but no ``connection__node__node`` endpoints, so it
-    # carries no source/sink rows.  It still produces a (degenerate,
-    # always-zero) ``v_invest`` column.
-    for invest_set in (flex_data.ed_invest_set, flex_data.ed_divest_set):
-        if invest_set is not None and invest_set.height > 0:
-            universe.extend(
-                invest_set.select("e").unique(maintain_order=True).to_pandas()["e"].tolist()
-            )
-    # Solve-invariant whole-model carrier (covers cross-solve invest
-    # candidates absent from this sub-solve's sets — see docstring).
-    carrier = getattr(flex_data, "p_all_entity_unitsize", None)
-    if (carrier is not None
-            and getattr(carrier, "frame", None) is not None
-            and carrier.frame.height > 0):
-        universe.extend(
-            carrier.frame.select("e").unique(maintain_order=True).to_pandas()["e"].tolist()
-        )
-    # Deduplicate while keeping insertion order.
-    return list(dict.fromkeys(universe))
-
-
-def _with_fan_label_rows(param, flex_data: "FlexData"):
-    """``param`` (dims ``(e, d)``) with the rows of its fan branch periods also at their label, in a solve that
-    decides investments in the branches (recourse: the reported investment costs of a fan are at its label,
-    :mod:`._fan_labels`)."""
-    from flextool.process_outputs._fan_labels import recourse_branch_labels, with_label_rows
-
-    branch_of = recourse_branch_labels(flex_data)
-    if param is None or not branch_of:
-        return param
-    frame = with_label_rows(param.frame, branch_of, ("d",))
-    return param if frame is param.frame else SimpleNamespace(frame=frame)
-
-
-def _run_field(flex_data: "FlexData", name: str):
-    """The run-level field ``<name>_run`` of the reported costs, or the solve's own ``<name>`` when the run field
-    is not set (a FlexData built by hand)."""
-    run = getattr(flex_data, f"{name}_run", None)
-    return run if run is not None else getattr(flex_data, name, None)
-
-
-def _node_state_start(flex_data: "FlexData", solution: "Solution", *, solve_name: str) -> pd.DataFrame:
-    """``node_state_start[(solve, period, time), node]`` (MWh): the level each storage node's first step in the
-    solve starts from (``model._self_discharge.start_levels``, as the solve's handoff ``cycle_start_state``: the
-    fix_start state, the roll carry, ...), at the node's first steps (``nodeState_first_dt``).  Empty (over the
-    solve's (d, t)) without storage or without a solved v_state."""
-    from flextool.engine.preprocess.flex_data._handoff_storage import _storage_start_and_level
-
-    first = getattr(flex_data, "nodeState_first_dt", None)
-    start = None
-    if first is not None and first.height > 0:
-        start = _storage_start_and_level(solution, flex_data, None, {})[0]
-    if start is not None:
-        start = (first.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
-                 .unique(maintain_order=True)
-                 .join(start.select(pl.col("node").cast(pl.Utf8).alias("n"), "value"), on="n", how="inner"))
-    if start is None or start.height == 0:
-        return _empty_pdtX_per_entity(flex_data=flex_data, solve_name=solve_name, col_name="node")
-    return wide_per_entity(with_solve_column(start, solve_name), row_dims=("solve", "d", "t"), col_dim="n",
-                           dt=flex_data.dt, row_names=("solve", "period", "time"), col_name="node")
-
-
-def _ladder_price(flex_data: "FlexData", solve_name: str) -> pd.DataFrame:
-    """The price of each tier of the price ladder that a commodity's ``price_method`` selects (it may have both
-    ladders), ``(solve, period)`` × ``(commodity, tier)``."""
-    from polar_high import Param
-
-    frames = []
-    for price, commodities in ((flex_data.p_ladder_ann_price, flex_data.commodity_with_ladder_annual),
-                               (flex_data.p_ladder_cum_price, flex_data.commodity_with_ladder_cumulative)):
-        if price is not None and commodities is not None:
-            frames.append(filter_isin(price.frame, "c", commodities["c"]).select("c", "i", "d", "value"))
-    return _pdX_multi_col(Param(("c", "i", "d"), pl.concat(frames)) if frames else None, solve_name=solve_name,
-                          col_dims=("c", "i"), col_names=("commodity", "tier"), flex_data=flex_data)
-
-
 def read_parameters(
     flex_data: "FlexData",
     solution: "Solution",
@@ -366,15 +218,10 @@ def read_parameters(
     """
     p = SimpleNamespace()
 
-    # Entity universe — used to densify the (entity, period) wide frames
-    # so the cost calculations find every invest entity in their columns
-    # (the legacy CSV path emitted zero-filled rows for every entity).
-    _entity_universe = _build_entity_universe(flex_data)
-
     # ─── Write-once static params (entity-level scalars / per-arc tables) ──
     p.node = _build_p_node(flex_data)
     p.entity_unitsize = _build_entity_unitsize_series(
-        flex_data, entity_universe=_entity_universe,
+        flex_data, entity_universe=entity_universe(flex_data),
     )
 
     # commodity_co2_content — Series indexed by commodity (legacy used
@@ -428,96 +275,13 @@ def read_parameters(
             ),
         )
 
-    # ─── Per-(solve, period, time) parameters ───────────────────────────────
-    p.step_duration = _pdt_series_solve_period_time(
-        flex_data.p_step_duration, solve_name=solve_name,
-    )
-    p.timestep_weight = _pdt_series_solve_period_time(
-        flex_data.p_timestep_weight, solve_name=solve_name,
-    )
-
-
     # process_source / process_sink — wide rows-by-param frames.
     p.process_source = _build_p_process_per_arc(flex_data, side="source")
     p.process_sink = _build_p_process_per_arc(flex_data, side="sink")
 
-    # process_slope / process_section / process_availability —
-    # (solve, period, time) × process.
-    p.process_slope = _pdtX_per_entity(
-        flex_data.p_slope, solve_name=solve_name,
-        entity_dim="p", col_name="process", flex_data=flex_data,
-    )
-    p.process_section = _pdtX_per_entity(
-        flex_data.p_section, solve_name=solve_name,
-        entity_dim="p", col_name="process", flex_data=flex_data,
-    )
-    p.process_availability = _pdtX_per_entity(
-        flex_data.p_process_availability, solve_name=solve_name,
-        entity_dim="p", col_name="process", flex_data=flex_data,
-    )
-
-    # The per-solve inputs of the ramp envelope (calc_ramp_envelope, _ramp_inputs).
-    for attr, frame in ramp_envelope_params(flex_data, solve_name).items():
-        setattr(p, attr, frame)
-
-    # process_source_sink_varCost — (solve, period, time) × (process, source, sink).
-    #
-    # The post-processing in calc_costs.py multiplies this against
-    # ``r.flow_dt`` whose columns are keyed by
-    # ``process_source_sink_alwaysProcess`` tuples (each direct-method
-    # unit contributes one ``(p, source, p)`` source-side column and one
-    # ``(p, p, sink)`` sink-side column).  Therefore the varCost frame
-    # must use the same ``_alwaysProcess`` keying — NOT the LP's
-    # pss-keyed ``p_pssdt_varCost`` Param (which the .mod uses only for
-    # the ``pssdt_varCost_noEff`` objective term).  For
-    # ``min_load_efficiency`` (``eff_unit_source``) units the source-side
-    # cost lives on the ``(p, source, p)`` tuple alongside the
-    # slope+section fuel flow in ``r.flow_dt``; without the rekey, the
-    # column intersection is empty and the bucket is silently zero
-    # (regression guard:
-    # ``tests/test_cost_aggregation_semantics.TestMinLoadEfficiencySectionTerm``).
-    p.process_source_sink_varCost = _build_pssdt_varCost_alwaysProcess(
-        flex_data, solve_name=solve_name,
-    )
-
-    # node_self_discharge_loss / node_penalty_up / node_penalty_down /
-    # node_inflow / commodity_price / group_co2_price / profile.
-    # p_state_self_discharge is (n, d, t) (a scalar is broadcast over the solve's steps by the reader).
-    p.node_self_discharge_loss = _pdtX_per_entity(
-        flex_data.p_state_self_discharge, solve_name=solve_name,
-        entity_dim="n", col_name="node", flex_data=flex_data,
-    )
-
-    p.node_state_start = _node_state_start(flex_data, solution, solve_name=solve_name)
-
-    p.node_penalty_up = _pdtX_per_entity(
-        flex_data.p_penalty_up, solve_name=solve_name,
-        entity_dim="n", col_name="node", flex_data=flex_data,
-    )
-    p.node_penalty_down = _pdtX_per_entity(
-        flex_data.p_penalty_down, solve_name=solve_name,
-        entity_dim="n", col_name="node", flex_data=flex_data,
-    )
-    p.node_inflow = _pdtX_per_entity(
-        flex_data.p_inflow, solve_name=solve_name,
-        entity_dim="n", col_name="node", flex_data=flex_data,
-    )
-    p.commodity_price = _pdtX_per_entity(
-        flex_data.p_commodity_price, solve_name=solve_name,
-        entity_dim="c", col_name="commodity", flex_data=flex_data,
-    )
-    p.group_co2_price = _pdtX_per_entity(
-        flex_data.p_co2_price, solve_name=solve_name,
-        entity_dim="g", col_name="group", flex_data=flex_data,
-    )
-
-    # Commodity price ladder (#57): tier prices priced from v_trade, not the
-    # flat commodity_price term.  ladder_price: (solve, period) × (commodity,
-    # tier), of the ladder that each commodity's price_method selects.
     # commodity_unitsize is the v_trade → MWh scale, defaulting to 1.0 for
     # every ladder commodity when unset (same default
     # _commodity_unitsize_param applies in the LP).
-    p.ladder_price = _ladder_price(flex_data, solve_name)
     _cwl = getattr(flex_data, "commodity_with_ladder", None)
     _unitsize = getattr(flex_data, "p_commodity_unitsize", None)
     if _unitsize is not None and _unitsize.frame.height > 0:
@@ -529,253 +293,11 @@ def read_parameters(
     else:
         p.commodity_unitsize = pd.Series(dtype=float, index=pd.Index([], name="commodity"))
 
-    # reserve_upDown_group_reservation — multi-column (r, ud, g).
-    p.reserve_upDown_group_reservation = _pdtX_multi_col(
-        flex_data.pdtReserve_upDown_group_reservation, solve_name=solve_name,
-        col_dims=("r", "ud", "g"),
-        col_names=("reserve", "upDown", "node_group"),
-        densify_col_tuples=getattr(flex_data, "reserve_upDown_group", None),
-        flex_data=flex_data,
-    )
-
-    # reserve_upDown_group_shortfall_scale — the vq_reserve multiplier the
-    # LP uses in the reserve balances and the penalty (largest possible
-    # requirement; the reservation for timeseries groups).  The reserve
-    # shortfall in MW and its penalty cost are rebuilt with it.
-    from flextool.engine.model._reserve import reserve_shortfall_scale
-    p.reserve_upDown_group_shortfall_scale = _pdtX_multi_col(
-        reserve_shortfall_scale(flex_data), solve_name=solve_name,
-        col_dims=("r", "ud", "g"),
-        col_names=("reserve", "upDown", "node_group"),
-        densify_col_tuples=getattr(flex_data, "reserve_upDown_group", None),
-        flex_data=flex_data,
-    )
-
-    # profile — (solve, period, time) × profile.
-    p.profile = _pdtX_per_entity(
-        flex_data.p_profile_value, solve_name=solve_name,
-        entity_dim="f", col_name="profile", flex_data=flex_data,
-    )
-
-    # ─── Per-(solve, period) scalar params ──────────────────────────────────
-    # years_represented_d — Series.  FlexData carries ``p_years_represented_d`` (Param, (d,) → R width sum;
-    # populated by ``_derived.apply_derived_a`` from ``solve.years_represented``).
-    if (flex_data.p_period_share is not None
-            and flex_data.p_period_share.frame.height > 0):
-        # p_period_share is (d,) → use d set as the period axis.
-        periods = flex_data.p_period_share.frame.select("d").to_pandas()["d"].tolist()
-    else:
-        periods = []
-    if periods:
-        idx = pd.MultiIndex.from_arrays(
-            [[solve_name] * len(periods), periods], names=["solve", "period"],
-        )
-        # Per-period R width sum from FlexData when populated; fall back
-        # to 1.0 per period when the source carries no
-        # ``solve.years_represented`` rows (single-year fixtures).
-        yr_widths = [1.0] * len(periods)
-        yr_param = flex_data.p_years_represented_d
-        if yr_param is not None and yr_param.frame.height > 0:
-            yr_map = {
-                str(d): float(v)
-                for d, v in zip(
-                    yr_param.frame["d"].to_list(),
-                    yr_param.frame["value"].to_list(),
-                )
-            }
-            yr_widths = [yr_map.get(str(d), 1.0) for d in periods]
-        p.years_represented_d = pd.Series(yr_widths, index=idx, name="value")
-    else:
-        empty_idx = pd.MultiIndex.from_arrays([[], []], names=["solve", "period"])
-        p.years_represented_d = pd.Series(dtype=float, index=empty_idx, name="value")
-
-    # entity_all_existing / entity_pre_existing — (solve, period) × entity.  Densify across the entity universe
-    # so downstream lookups by ``v.invest.columns`` find every entity.
-    p.entity_all_existing = _pdX_per_entity(
-        flex_data.p_entity_all_existing, solve_name=solve_name,
-        entity_dim="e", col_name="entity", flex_data=flex_data,
-        densify_entities=_entity_universe,
-    )
-
-    # entity_pre_existing — the existing capacity column of the capacity tables: the user's existing capacity in
-    # service in the period (``p_entity_pre_existing``: its lifetime and a period-varying ``existing``), before any
-    # retirement, also one an earlier solve of a chain realized (retirements are the divested column of their
-    # period), and without the carried investments and life extensions (a carried life extension is an extension
-    # cohort of its own).  So every solve holding a period gives it the same value.  Without the cohort fields (a
-    # FlexData built by hand): ``entity_all_existing`` minus ``p_entity_previously_invested_capacity`` (the carried
-    # investments in service, net of their own carried retirements).  Single solve: identical to
-    # entity_all_existing.
-    if getattr(flex_data, "p_entity_pre_existing", None) is not None:
-        p.entity_pre_existing = _pdX_per_entity(
-            flex_data.p_entity_pre_existing, solve_name=solve_name,
-            entity_dim="e", col_name="entity", flex_data=flex_data,
-            densify_entities=_entity_universe,
-        )
-    elif (flex_data.p_entity_previously_invested_capacity is not None
-            and flex_data.p_entity_previously_invested_capacity.frame.height > 0):
-        # Subtract from p_entity_all_existing if both populated.
-        all_lf = flex_data.p_entity_all_existing.frame.lazy() if (
-            flex_data.p_entity_all_existing is not None
-            and flex_data.p_entity_all_existing.frame.height > 0
-        ) else None
-        prev_lf = flex_data.p_entity_previously_invested_capacity.frame.lazy()
-        if all_lf is not None:
-            pre_existing = (
-                all_lf.join(
-                    prev_lf.rename({"value": "prev"}), on=["e", "d"], how="left",
-                )
-                .with_columns(
-                    value=pl.col("value") - pl.col("prev").fill_null(0.0),
-                )
-                .select("e", "d", "value")
-                .collect()
-            )
-        else:
-            pre_existing = prev_lf.select("e", "d", "value").collect()
-        from polar_high import Param  # local import — Param is heavy
-        p.entity_pre_existing = _pdX_per_entity(
-            Param(("e", "d"), pre_existing), solve_name=solve_name,
-            entity_dim="e", col_name="entity", flex_data=flex_data,
-            densify_entities=_entity_universe,
-        )
-    else:
-        p.entity_pre_existing = _pdX_per_entity(
-            flex_data.p_entity_all_existing, solve_name=solve_name,
-            entity_dim="e", col_name="entity", flex_data=flex_data,
-            densify_entities=_entity_universe,
-        )
-
-    # entity_user_existing — the reported fixed cost of existing capacity is charged on the user's existing
-    # capacity aged over its lifetime (``p_entity_pre_existing``, set for the reported costs, the same as
-    # ``entity_pre_existing``): the capacity carried from earlier solves is charged in the lump of the solve that
-    # invested in it, a retirement's saving in the lump of the retirement.
-    p.entity_user_existing = p.entity_pre_existing
-
-    # entity_all_capacity — post-solve derived.
-    p.entity_all_capacity = _entity_all_capacity(
-        flex_data, solution, solve_name=solve_name,
-    )
-
-    # process_piecewise_input_dt / process_piecewise_excess_dt — (solve, period, time) × process: the weighted
-    # input of each multi-line piecewise_linear unit and its part above the curve [MW], post-solve (calc_piecewise;
-    # the post-solve warning W5).  No columns without such a unit.
-    pw = piecewise_input_and_excess(flex_data, solution)
-    for attr, col in (("process_piecewise_input_dt", "input"), ("process_piecewise_excess_dt", "excess")):
-        setattr(p, attr, _pdt_long_multi_col(
-            None if pw is None else pw.select("p", "d", "t", pl.col(col).alias("value")),
-            solve_name=solve_name, col_dims=("p",), col_names=("process",), flex_data=flex_data))
-
-    # process_startup_cost — (solve, period) × process.
-    p.process_startup_cost = _pdX_per_entity(
-        flex_data.p_startup_cost, solve_name=solve_name,
-        entity_dim="p", col_name="process", flex_data=flex_data,
-    )
-
-    # process_node_startup_energy — (solve, period) × (process, node): MWh per MW started that a unit's start-up
-    # takes from its start-up input node (unit__inputNode.startup_input_method / startup_energy).
-    p.process_node_startup_energy = _pdX_multi_col(
-        getattr(flex_data, "p_startup_energy", None), solve_name=solve_name,
-        col_dims=("p", "n"), col_names=("process", "node"), flex_data=flex_data,
-    )
-
-    # process_ramp_cost — (solve, period) × (process, source, sink): the ramp cost of each arc (CUR/MW of
-    # change, p_ramp_cost_arc), constant over the periods.
-    p.process_ramp_cost = _pdX_multi_col(
-        _ramp_cost_by_period(flex_data), solve_name=solve_name,
-        col_dims=("p", "source", "sink"), col_names=("process", "source", "sink"), flex_data=flex_data,
-    )
-
-    # entity_fixed_cost — densified across the full entity universe (calc_costs prices the capacity of every
-    # entity in service with it).
-    p.entity_fixed_cost = _pdX_per_entity(
-        flex_data.p_ed_fixed_cost, solve_name=solve_name,
-        entity_dim="e", col_name="entity", flex_data=flex_data,
-        densify_entities=_entity_universe,
-    )
-
-    # group_penalty_inertia / group_penalty_non_synchronous /
-    # group_penalty_capacity_margin / group_inertia_limit (per time step).
-    #
-    # SCEN-6: ``calc_slacks.py`` indexes ``par.group_penalty_capacity_margin
-    # [s.groupCapacityMargin]`` and raises ``KeyError`` on a group of
-    # ``groupCapacityMargin`` without a penalty column.  The penalty frame
-    # is dense over every group with the schema default (5000) since #62,
-    # but an explicit ``penalty_capacity_margin = 0`` drops the group's
-    # rows (no slack term in ``_group_slack``: the violation is free).
-    # Densify here with the matching zero-fill: missing penalty ⇒ 0 (no
-    # slack-cost contribution, as in the LP).
-    if (flex_data.groupCapacityMargin is not None
-            and flex_data.groupCapacityMargin.height > 0):
-        _group_cap_margin_universe = (
-            flex_data.groupCapacityMargin.select("g").unique()
-                .to_pandas()["g"].tolist()
-        )
-    else:
-        _group_cap_margin_universe = []
-    p.group_penalty_inertia = _pdX_per_entity(
-        flex_data.pdGroup_penalty_inertia, solve_name=solve_name,
-        entity_dim="g", col_name="group", flex_data=flex_data,
-    )
-    p.group_penalty_non_synchronous = _pdX_per_entity(
-        flex_data.pdGroup_penalty_non_synchronous, solve_name=solve_name,
-        entity_dim="g", col_name="group", flex_data=flex_data,
-    )
-    p.group_penalty_capacity_margin = _pdX_per_entity(
-        flex_data.pdGroup_penalty_capacity_margin, solve_name=solve_name,
-        entity_dim="g", col_name="group", flex_data=flex_data,
-        densify_entities=_group_cap_margin_universe,
-    )
-    # The inertia limit is per (period, time step): constant, period, time or period + time map.
-    p.group_inertia_limit = _pdtX_per_entity(
-        flex_data.pdtGroup_inertia_limit, solve_name=solve_name,
-        entity_dim="g", col_name="group", flex_data=flex_data,
-    )
-
-    # entity_annuity / entity_annual_discounted / entity_divest_salvage.
-    # entity_annuity is undiscounted; we use discounted as a stand-in
-    # (only consumed in debug mode; the legacy distinction is preserved
-    # for compatibility).
-    p.entity_annuity = _pdX_per_entity(
-        flex_data.ed_entity_annual_discounted, solve_name=solve_name,
-        entity_dim="e", col_name="entity", flex_data=flex_data,
-        densify_entities=_entity_universe,
-    )
-    p.entity_annual_discounted = _pdX_per_entity(
-        _with_fan_label_rows(_run_field(flex_data, "ed_entity_annual_discounted"), flex_data), solve_name=solve_name,
-        entity_dim="e", col_name="entity", flex_data=flex_data,
-        densify_entities=_entity_universe,
-    )
-    # The cost lines (CUR per MW, ``_npv`` / ``params._cost_lines``) of a MW of each investment decision (the run
-    # lump split by event) and of each retirement of existing capacity (rows (solve, period_decision, line,
-    # period_report)), and of a MW of existing capacity in a period (rows (solve, period, line, period_report): the
-    # pre-existing constants): the reported investment-type costs, each line in the period it happens.
-    p.entity_invest_lines = _lines_per_entity(getattr(flex_data, "edl_invest_lines_run", None), solve_name=solve_name,
-                                              flex_data=flex_data, decision="period_decision")
-    p.entity_divest_lines = _lines_per_entity(getattr(flex_data, "edl_divest_lines", None), solve_name=solve_name,
-                                              flex_data=flex_data, decision="period_decision")
-    existing = [f for f in (getattr(flex_data, "edl_existing_credit_lines", None),
-                            getattr(flex_data, "edl_existing_replacement_lines", None)) if f is not None]
-    p.entity_existing_lines = _lines_per_entity(pl.concat(existing, how="vertical_relaxed") if existing else None,
-                                                solve_name=solve_name, flex_data=flex_data, decision="period")
-
-    # inflation factors — Series((solve, period)).  The reported costs discount from the start of the run
-    # (``p_inflation_*_run``); ``inflation_factor_operations_solve`` is the solve's own factor, the one its
-    # objective and duals carry (the CO2 price of a period is its dual ÷ this factor of the realizing solve).
-    p.inflation_factor_operations_yearly = _pd_series_solve_period(
-        _run_field(flex_data, "p_inflation_op"), solve_name=solve_name,
-    )
-    p.inflation_factor_investment_yearly = _pd_series_solve_period(
-        flex_data.p_inflation_inv_run if getattr(flex_data, "p_inflation_inv_run", None) is not None
-        else flex_data.p_inflation_op, solve_name=solve_name,
-    )
-    p.inflation_factor_operations_solve = _pd_series_solve_period(
-        flex_data.p_inflation_op, solve_name=solve_name,
-    )
-
-    # complete_period_share_of_year — Series((solve, period)).
-    p.complete_period_share_of_year = _pd_series_solve_period(
-        flex_data.p_period_share, solve_name=solve_name,
-    )
+    # The solve-keyed parameters.
+    tables = solve_parameters(flex_data, solution)
+    cells = cells_of(tables, flex_data.dt)
+    for table in tables:
+        setattr(p, table.name, to_pandas(table, cells.pop(table.name), solve_name))
 
     return p
 

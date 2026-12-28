@@ -103,9 +103,9 @@ def test_constant_delay_equals_single_entry_map(tmp_path_factory) -> None:
         assert a == pytest.approx(b, rel=1e-9, abs=1e-9)
 
 
-def test_weighted_map_delay(tmp_path_factory) -> None:
+def test_weighted_map_delay(tmp_path_factory, tmp_path) -> None:
     """Map ``{1: 0.25, 2: 0.75}``: ``out[t] = 0.9 · (0.25 · coal[t − 1] +
-    0.75 · coal[t − 2])``."""
+    0.75 · coal[t − 2])``.  ``--csv-dump`` writes the weights the LP used."""
     step = list(_solve(tmp_path_factory, "dly_w",
                        _delay_map([(1.0, 0.25), (2.0, 0.75)])).values())[-1]
     out, coal = _out_and_coal(step)
@@ -113,6 +113,10 @@ def test_weighted_map_delay(tmp_path_factory) -> None:
     expected = [EFF * (0.25 * a + 0.75 * b)
                 for a, b in zip(_shifted(coal, 1), _shifted(coal, 2))]
     assert out == pytest.approx(expected, rel=1e-6)
+    step.flex_data.dump_csvs(tmp_path)
+    dump = pl.read_csv(tmp_path / "solve_data" / "p_process_delay_weight.csv")
+    assert dump.columns == ["process", "delay_duration", "value"]
+    assert sorted(dump.rows()) == [(CHP, 1.0, 0.25), (CHP, 2.0, 0.75)]
 
 
 def test_a_delay_of_zero_is_no_delay(tmp_path_factory) -> None:

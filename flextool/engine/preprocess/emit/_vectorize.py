@@ -34,6 +34,7 @@ __all__ = [
     "build_entity_dt_grid",
     "build_entity_period_grid",
     "lift_dict_to_lookup",
+    "_value_lookup",
     "build_fold_frame",
     "coalesce_value",
     "collect_value_frame",
@@ -237,7 +238,7 @@ def build_entity_period_grid(
 
 
 # ---------------------------------------------------------------------------
-# Lookup frames — lift a cascade dict to a Float64-valued lookup frame.
+# Lookup frames — a Float64-valued lookup frame from a cascade dict or straight from a long frame.
 # ---------------------------------------------------------------------------
 
 def lift_dict_to_lookup(
@@ -278,6 +279,38 @@ def lift_dict_to_lookup(
             value_col: pl.Float64,
         },
     )
+
+
+def _value_lookup(df: "pl.DataFrame | None", key_cols: tuple[int, ...], val_col: int, names: list[str],
+                  value_col: str, *, param: "tuple[int, str] | None" = None,
+                  nonempty_keys: bool = False) -> pl.DataFrame:
+    """A lookup frame (Utf8 *names* + Float64 *value_col*) from the long-format frame *df*, positional columns.
+
+    Keys are the cells' text (a null cell is ``""``); with *param* ``(column, name)`` only the rows whose column
+    holds *name*; with *nonempty_keys* only rows whose every key is non-empty.  A value that does not parse as a
+    number (or is null) drops its row.  One row per key, the value of the key's last row, in the order of the
+    keys' first rows.  ``None`` or a frame narrower than the columns gives the empty lookup.
+    """
+    schema = {**{n: pl.Utf8 for n in names}, value_col: pl.Float64}
+    need = max(key_cols + (val_col,) + ((param[0],) if param is not None else ()))
+    if df is None or df.width <= need:
+        return pl.DataFrame(schema=schema)
+    cols = df.columns
+
+    def text(i: int) -> pl.Expr:
+        return pl.col(cols[i]).cast(pl.Utf8).fill_null("")
+
+    out = df.select(
+        *[text(c).alias(n) for c, n in zip(key_cols, names)],
+        pl.col(cols[val_col]).cast(pl.Utf8).str.strip_chars().cast(pl.Float64, strict=False).alias(value_col),
+        *([text(param[0]).alias("__param")] if param is not None else []),
+    )
+    if param is not None:
+        out = out.filter(pl.col("__param") == param[1]).drop("__param")
+    if nonempty_keys:
+        out = out.filter(pl.all_horizontal([pl.col(n) != "" for n in names]))
+    return (out.filter(pl.col(value_col).is_not_null())
+            .group_by(names, maintain_order=True).agg(pl.col(value_col).last()))
 
 
 # ---------------------------------------------------------------------------

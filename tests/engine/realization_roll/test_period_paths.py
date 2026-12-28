@@ -284,12 +284,12 @@ def test_nested_fix_usage_gets_no_plan(tmp_path, monkeypatch, designated):
         assert plans == [{}]
 
 
-def test_step_weights_one_scale_over_the_path(tmp_path, monkeypatch):
-    """T-cw weighted: ``test_split_roll_lp._tcw`` with timeset weights 2, 1, 1.  One scale over the path p1 t01 +
-    p1_f t02-t03 (= the roll without forecasts): 3 / 4 -> 1.5, 0.75, 0.75.  R_0 = 2920 x (1.5 x 10 + 0.25 x 0.75 x
+def test_step_weights_are_those_of_the_complete_solve(tmp_path, monkeypatch):
+    """T-cw weighted: ``test_split_roll_lp._tcw`` with timeset weights 2, 1, 1: 1.5, 0.75, 0.75 over the
+    complete solve, in every roll and on the label and the forecasts alike.  R_0 = 2920 x (1.5 x 10 + 0.25 x 0.75 x
     (10 + 10) + 0.75 x 0.75 x (20 + 20)) = 2920 x 41.25 = 120 450 (per name: 1 on the label, 1, 1 on a tail ->
-    131 400).  R_1 = p1 t02 + tails t03 (weights 1, 1 -> scale 1): 2920 x (10 + 0.5 x 10 + 0.5 x 10) = 58 400; R_2 =
-    p1 t03 (weight 1 -> 1): 29 200."""
+    131 400).  R_1 = p1 t02 + tails t03: 2920 x 0.75 x (10 + 0.5 x 10 + 0.5 x 10) = 43 800; R_2 =
+    p1 t03: 2920 x 0.75 x 10 = 21 900."""
     spec = sr._tcw()
     spec["parameter_values"].append(["timeset", "ts", "timeset_weights",
                                      b64(pmap([("t01", 2.0), ("t02", 1.0), ("t03", 1.0)], index_name="time"),
@@ -298,7 +298,7 @@ def test_step_weights_one_scale_over_the_path(tmp_path, monkeypatch):
     assert sr.ts._values(datas[0], "p_timestep_weight", "d", "t") == {
         ("p1", "t01"): 1.5, ("p1_A", "t02"): 0.75, ("p1_A", "t03"): 0.75,
         ("p1_B", "t02"): 0.75, ("p1_B", "t03"): 0.75}
-    assert sr._objectives(steps) == pytest.approx([120_450.0, 58_400.0, 29_200.0], rel=1e-9)
+    assert sr._objectives(steps) == pytest.approx([120_450.0, 43_800.0, 21_900.0], rel=1e-9)
 
 
 def test_period_total_fee_of_a_split_roll_is_reported_on_the_label(tmp_path, monkeypatch):

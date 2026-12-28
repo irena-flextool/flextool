@@ -33,6 +33,8 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
   repository is missing, and an absent constraint under a name that no constraint of the model has.
 * pandas in ``flextool/plot_outputs/``: the package plots from polars tables (``long_table``), and the pandas results of
   a run come in through one adapter, ``process_outputs/_plot_frames.py``.
+* ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
+  that misses one shows only when a run gets there.
 """
 from __future__ import annotations
 
@@ -551,6 +553,78 @@ def test_plot_outputs_does_not_import_pandas():
     assert not hits, (
         f"pandas imported in flextool/plot_outputs/ at {hits}.  The package works on polars: read a result with "
         "long_table.read_wide_table, and turn a pandas table into a long one in process_outputs/_plot_frames.py.")
+
+
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _statements(body: list[ast.stmt], *, inside_definitions: bool):
+    """The statements of ``body`` and of the blocks in it; those of functions and classes with ``inside_definitions``.
+    Expressions are not walked (statement blocks only: the whole package in a few seconds)."""
+    for stmt in body:
+        yield stmt
+        if isinstance(stmt, _DEFINITIONS) and not inside_definitions:
+            continue
+        for part in ("body", "orelse", "finalbody", "handlers", "cases"):
+            block = getattr(stmt, part, None) or []
+            if part in ("handlers", "cases"):
+                block = [inner for clause in block for inner in clause.body]
+            yield from _statements(block, inside_definitions=inside_definitions)
+
+
+def _bound_names(tree: ast.Module) -> set[str]:
+    """The names that a module binds when it is imported (``*`` for a star import), and those a function declares
+    ``global``."""
+    names = {n for stmt in _statements(tree.body, inside_definitions=True) if isinstance(stmt, ast.Global) for n in stmt.names}
+    for stmt in _statements(tree.body, inside_definitions=False):
+        if isinstance(stmt, _DEFINITIONS):
+            names.add(stmt.name)
+        elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            names |= {alias.asname or alias.name.split(".")[0] for alias in stmt.names}
+        else:
+            targets = [*getattr(stmt, "targets", []), getattr(stmt, "target", None),
+                       *(item.optional_vars for item in getattr(stmt, "items", []))]
+            names |= {node.id for t in targets if t is not None for node in ast.walk(t) if isinstance(node, ast.Name)}
+    return names
+
+
+def _missing_imports(files: dict[str, str]) -> list[str]:
+    """``path:line: module.name`` of every name that a module of ``files`` (path → text) imports from another of them, at
+    the top or inside a function, and that is neither bound there nor a module of it."""
+    modules = {path.removesuffix(".py").removesuffix("/__init__").replace("/", "."): path for path in files}
+    bound: dict[str, set[str]] = {}
+    imports: dict[str, list[ast.ImportFrom]] = {}
+    for name, path in modules.items():      # one tree at a time: thousands of live nodes slow the garbage collector
+        tree = ast.parse(files[path])
+        bound[name] = _bound_names(tree)
+        imports[name] = [s for s in _statements(tree.body, inside_definitions=True) if isinstance(s, ast.ImportFrom)]
+    missing = []
+    for name, path in modules.items():
+        package = name if path.endswith("/__init__.py") else name.rpartition(".")[0]
+        for node in imports[name]:
+            base = package.split(".")[:len(package.split(".")) - node.level + 1] if node.level else []
+            source = ".".join([*base, *([node.module] if node.module else [])])
+            if source.split(".")[0] != "flextool":
+                continue
+            if source not in modules:
+                missing.append(f"{path}:{node.lineno}: module {source}")
+            elif not bound[source] & {"*", "__getattr__"}:
+                missing += [f"{path}:{node.lineno}: {source}.{alias.name}" for alias in node.names
+                            if alias.name != "*" and alias.name not in bound[source] and f"{source}.{alias.name}" not in modules]
+    return missing
+
+
+def test_every_name_imported_from_a_flextool_module_exists():
+    files = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in _tracked_python("flextool")}
+    missing = _missing_imports(files)
+    assert not missing, "Imports of names that the module does not have (renamed or removed?):\n" + "\n".join(missing)
+
+
+def test_an_import_of_a_renamed_function_inside_a_function_is_found():
+    files = {"flextool/__init__.py": "", "flextool/a.py": "def expand_steps(): ...\nif True:\n    LIMIT = 1\n",
+             "flextool/b.py": "def f():\n    from flextool.a import _expand\n    from flextool import a\n"
+                              "    from .a import LIMIT, expand_steps\n    from flextool.gone import x\n"}
+    assert _missing_imports(files) == ["flextool/b.py:2: flextool.a._expand", "flextool/b.py:5: module flextool.gone"]
 
 
 #: The one module that reads FlexTool's version from the package metadata.

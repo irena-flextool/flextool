@@ -4,8 +4,8 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_capacity_margin_report` evaluates the solve's capacity-margin rows
 (:func:`capacity_margin_report`) and
 
-* writes ``output_raw/capacity_margin_report__<solve>.parquet`` (one row per group and investment period, at its
-  binding step) and ``output_raw/capacity_margin_entity__<solve>.parquet`` (each unit's, connection's and node's
+* writes the report ``capacity_margin_report`` (one row per group and investment period, at its
+  binding step) and the report ``capacity_margin_entity`` (each unit's, connection's and node's
   contribution at that step).  They are kept per solve, over every investment period of the solve (look-ahead and
   forecast branch periods included), not filtered to the realized periods: :func:`read_capacity_margin_parts`
   concatenates them in solve order without dedup, so an invest solve's shortfall stays under its own name when a
@@ -17,7 +17,6 @@ live, :func:`write_capacity_margin_report` evaluates the solve's capacity-margin
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -31,9 +30,12 @@ from flextool.engine.model._group_slack import (
     has_capacity_margin, resolve_capacity_margin,
 )
 from flextool.engine.input._axis_enums import non_value_utf8
+from flextool.engine.output._solution_frames import family_duals
 
 if TYPE_CHECKING:
     from polar_high import Solution
+
+    from flextool.process_outputs.roll_store import RollBlock, StoredRolls
 
 _logger = logging.getLogger(__name__)
 
@@ -111,22 +113,6 @@ def with_units_in_service(d, sol, frame: pl.DataFrame) -> pl.DataFrame:
         part = part if part is not None else pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
         out = out.join(part.rename({"value": alias}), on=["p", "d"], how="left")
     return out
-
-
-def _row_duals(sol, family: str, step: str) -> "pl.DataFrame | None":
-    """``(g, d, <step>, dual)`` (Utf8 keys) of the rows ``family[g,d,step]``; None without the family.  The key
-    is split from the right, so a group name may hold a comma; quotes (a timestamp step) are stripped."""
-    try:
-        raw = sol.constraint_dual(family)
-    except KeyError:
-        return None
-    if raw is None or raw.height == 0 or "key" not in raw.columns:
-        return None
-    parts = raw.select(pl.col("key").cast(pl.Utf8).str.extract_groups(r"^(.*),([^,]*),([^,]*)$").alias("k"),
-                       pl.col("dual").cast(pl.Float64)).unnest("k")
-    names = parts.columns[:3]
-    return (parts.drop_nulls(names)
-            .select(*(pl.col(c).str.strip_chars("'").alias(a) for c, a in zip(names, ("g", "d", step))), "dual"))
 
 
 def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None,
@@ -326,7 +312,8 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
                            * pl.col("infl_run").fill_null(1.0) / 1e6)
     price = None
     if duals_valid:
-        duals = [f for f in (_row_duals(sol, "capacityMargin", "t"), _row_duals(sol, "capacityMargin_coarse", "t"))
+        duals = [f.rename(dict(zip(f.columns, ("g", "d", "t", "dual"))))
+                 for f in (family_duals(sol, "capacityMargin"), family_duals(sol, "capacityMargin_coarse"))
                  if f is not None]
         if duals:
             bw = _capacity_margin_branch_weight(d)
@@ -358,7 +345,7 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
     return summary, entity
 
 
-def write_capacity_margin_report(sol: "Solution", flex_data, *, output_dir: Path, solve_name: str,
+def write_capacity_margin_report(sol: "Solution", flex_data, *, block: "RollBlock", solve_name: str,
                                  scale_the_objective: "float | None" = None) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
     """Evaluate, persist and print the capacity margin of one solve (module docstring); returns ``(summary,
     entity)`` with a leading ``solve`` column, or None when the solve has no capacity margin."""
@@ -371,10 +358,8 @@ def write_capacity_margin_report(sol: "Solution", flex_data, *, output_dir: Path
     if report is None:
         return None
     summary, entity = (frame.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), pl.all()) for frame in report)
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    summary.write_parquet(output_dir / f"{REPORT_PREFIX}__{solve_name}.parquet")
-    entity.write_parquet(output_dir / f"{ENTITY_PREFIX}__{solve_name}.parquet")
+    block.report(REPORT_PREFIX, summary)
+    block.report(ENTITY_PREFIX, entity)
     found = shortfalls(summary)
     if found:
         from flextool import run_warnings
@@ -382,17 +367,8 @@ def write_capacity_margin_report(sol: "Solution", flex_data, *, output_dir: Path
     return summary, entity
 
 
-def read_capacity_margin_parts(output_dir: Path, prefix: str, solve_order: "dict[str, int] | None" = None
-                               ) -> "pl.DataFrame | None":
-    """The per-solve parquets ``<prefix>__<solve>.parquet`` of ``output_dir`` concatenated in solve order (no
-    dedup: each solve keeps its own rows); None without any."""
-    parts = sorted(Path(output_dir).glob(f"{prefix}__*.parquet"))
-    if not parts:
-        return None
-    frames = [pl.read_parquet(p) for p in parts]
-    frames = [f for f in frames if f.height > 0]
-    if not frames:
-        return None
-    order = solve_order or {}
-    frames.sort(key=lambda f: order.get(str(f["solve"][0]), -1))
-    return pl.concat(frames, how="vertical_relaxed")
+def read_capacity_margin_parts(rolls: "StoredRolls", prefix: str) -> "pl.DataFrame | None":
+    """The report *prefix* of the solves of *rolls* one after the other, in solve order (no dedup: each solve keeps its
+    own rows); None without any row."""
+    frames = [f for f in rolls.reports(prefix) if f.height > 0]
+    return pl.concat(frames, how="vertical_relaxed") if frames else None

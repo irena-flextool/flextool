@@ -25,6 +25,7 @@ import polars as pl
 import pytest
 
 from tests.db_utils import scenario_chain
+from tests._support.result_files import raw_files
 from tests.engine._unit_db import FLEXTOOL_ROOT, FULLYEAR_DAY_ROLLS, RunCache, b64, fullyear_first_periods, make_db, utf8
 
 pytestmark = pytest.mark.solver
@@ -86,7 +87,6 @@ def _node_prices_over_all_lp_steps(step, wf: Path) -> dict[tuple[str, str, str],
     forecasts-only fan) has no rows in its normal price output."""
     import dataclasses
 
-    from flextool.engine.output._writer import highs_with_names
     from flextool.process_outputs.read_highs_solution import write_v_dual_node_balance
 
     rows = (utf8(step.solution.value("v_flow")).select(pl.col("d").alias("period"), pl.col("t").alias("step"))
@@ -94,8 +94,9 @@ def _node_prices_over_all_lp_steps(step, wf: Path) -> dict[tuple[str, str, str],
     fd = dataclasses.replace(step.flex_data, realized_dispatch=rows)
     scale = float(pl.read_csv(Path(wf) / "solve_data" / "scale_the_objective.csv")["value"][0])
     out_dir = Path(wf) / "all_lp_steps"
-    write_v_dual_node_balance(highs_with_names(step.solution), solve_name=step.solve_name,
-                              output_dir=out_dir / "output_raw", flex_data=fd, scale_the_objective=scale)
+    with raw_files(out_dir / "output_raw", step.solve_name) as block:
+        write_v_dual_node_balance(step.solution, solve_name=step.solve_name,
+                                  block=block, flex_data=fd, scale_the_objective=scale)
     return _node_prices(out_dir, step.solve_name)
 
 

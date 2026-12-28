@@ -179,6 +179,8 @@ class InMemoryReader:
         frame lacks the rows of ``entities`` (class-dim value tuples).  Index columns that only those rows
         populated are dropped, as a database without those values would not have them."""
         df = self.parameter(entity_class, parameter_name)
+        if not entities:
+            return self
         ent_cols = [c for c in self._entity_columns(entity_class) if c in df.columns]
         drop = pl.DataFrame([list(e) for e in sorted(entities)], schema=ent_cols, orient="row")
         kept = (df.with_row_index("__row")
@@ -189,6 +191,38 @@ class InMemoryReader:
                  if c not in ent_cols and c != "value" and kept.get_column(c).null_count() == kept.height]
         params = dict(self._parameters)
         params[(entity_class, parameter_name)] = kept.drop(empty)
+        return InMemoryReader(self._entities, params, startup_arcs=self._startup_arcs)
+
+    def outer_keys(self, entity_class: str, parameter_name: str, entities):
+        """Mirror of :meth:`SpineDbReader.outer_keys`: the values of each entity's first index column."""
+        df = self.parameter(entity_class, parameter_name)
+        ent_cols = [c for c in self._entity_columns(entity_class) if c in df.columns]
+        paths = self.parameter_entity_label_paths(entity_class, parameter_name)
+        keys: "dict[tuple[str, ...], list[str]]" = {tuple(e): [] for e in entities}
+        for row in df.iter_rows(named=True):
+            ent = tuple(str(row[c]) for c in ent_cols)
+            if ent in keys and row[paths[ent][0]] is not None:
+                keys[ent].append(str(row[paths[ent][0]]))
+        return (([ent], ks) for ent, ks in keys.items())
+
+    def with_index_names(self, entity_class: str, parameter_name: str,
+                         names: "dict[tuple[str, ...], tuple[str, ...]]") -> "InMemoryReader":
+        """Mirror of :meth:`SpineDbReader.with_index_names`: a copy whose ``(entity_class, parameter_name)`` frame has the
+        index values of the entities of *names* in the columns ``period`` / ``t`` of their levels' names."""
+        df = self.parameter(entity_class, parameter_name)
+        ent_cols = [c for c in self._entity_columns(entity_class) if c in df.columns]
+        idx_cols = [c for c in df.columns if c not in ent_cols and c != "value"]
+        paths = self.parameter_entity_label_paths(entity_class, parameter_name)
+        column = {"period": "period", "time": "t", "t": "t"}
+        keys: "dict[str, list]" = {"period": [], "t": []}
+        for row in df.select(ent_cols + idx_cols).iter_rows(named=True):
+            ent = tuple(str(row[c]) for c in ent_cols)
+            level_of = {column.get(n, n): row[c] for n, c in zip(names.get(ent, paths[ent]), paths[ent])}
+            for axis, cells in keys.items():
+                cells.append(None if level_of.get(axis) is None else str(level_of[axis]))
+        used = [pl.Series(axis, cells, dtype=pl.Utf8) for axis, cells in keys.items() if any(c is not None for c in cells)]
+        params = dict(self._parameters)
+        params[(entity_class, parameter_name)] = df.select(ent_cols).with_columns(used).with_columns(df.get_column("value"))
         return InMemoryReader(self._entities, params, startup_arcs=self._startup_arcs)
 
     def parameter_shape_variants(self, entity_class: str,

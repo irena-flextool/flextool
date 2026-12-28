@@ -8,9 +8,8 @@ is reported last".  Projects created earlier still have that ``highs.opt``;
 the engine drops those keys from the ``highs.opt`` layer.  A solution file
 requested through the solve's ``solver_arguments`` (a plain file name, written
 in the solve's work folder) is still honoured, and
-then HiGHS' writer mangles spaces in the live LP's names — so the
-``_restore_space_mangled_names`` repair must keep entity names with spaces
-intact in the outputs.
+then HiGHS' writer mangles spaces in the live LP's names; the outputs, read from
+the ``Solution``, keep them.
 
 Fixture: ``tests.json`` (built from JSON, never a checked-in DB) with the
 unit ``coal_chp`` renamed to ``coal chp`` (a space in an entity name).

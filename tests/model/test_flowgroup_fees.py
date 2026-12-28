@@ -38,6 +38,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.process_outputs.roll_store import StoredRolls
 from tests.engine import _solve_copy_models as scm
 from tests.engine._lp_rows import lp_by_name, lp_snapshot
 from tests.engine._unit_db import b64, write_run_outputs
@@ -92,7 +93,7 @@ def _report(folder, solve: str | None = None) -> pl.DataFrame:
     raw = folder / "w" / "output_raw"
     if solve is not None:
         return pl.read_parquet(raw / f"priced_limits__{solve}.parquet")
-    return read_priced_limits_parts(raw)
+    return read_priced_limits_parts(StoredRolls(raw))
 
 
 # ---------------------------------------------------------------------------

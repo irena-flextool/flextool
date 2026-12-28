@@ -81,3 +81,20 @@ def test_exhausted_level_highs_released_before_next_build(
             f"objective for {k} changed under keep_solutions=False "
             f"(release/eviction altered results): {sub_obj[k]} vs {ref_obj[k]}"
         )
+
+
+def test_the_frames_of_an_earlier_solve_are_released(scenario_workdir, monkeypatch) -> None:
+    """The cascade keeps the frames of the last solve only: reading an earlier one's values or duals says so, instead of
+    giving an empty table."""
+    from polar_high import Solution
+
+    released: list = []
+    real = Solution.release_frames
+    monkeypatch.setattr(Solution, "release_frames", lambda self: (released.append(self), real(self))[1])
+    steps = list(run_chain_from_db(scenario_workdir(SCEN) / "tests.sqlite", scenario_name=SCEN).values())
+    assert len(steps) == 2
+    assert len({id(s) for s in released}) == 1
+    for read in (lambda s: s.value("v_flow"), lambda s: s.dual("nodeBalance_eq")):
+        with pytest.raises(RuntimeError, match="release_frames"):
+            read(released[0])
+        assert read(steps[-1].solution).height > 0

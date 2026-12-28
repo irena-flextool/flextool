@@ -187,7 +187,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "co2_period_order",),
     "from the DB overlay; the dump has the run's own table of the same name (snapshot_processed_inputs)": (
         "e_invest_max_total", "ed_divest_max_period", "ed_invest_max_period", "groupCapacityMargin", "groupNonSync",
-        "p_process_delay_weight", "pssdt_varCost_eff_connection", "pssdt_varCost_eff_unit_sink",
+        "pssdt_varCost_eff_connection", "pssdt_varCost_eff_unit_sink",
         "pssdt_varCost_eff_unit_source", "pssdt_varCost_noEff", "process_delayed__duration"),
     f"{_OVERLAY} (follows from process_source_sink, group_node and groupNonSync)": ("process_group_inside_nonSync",),
     f"{_OVERLAY} (run-level costs, discounting)": (
@@ -215,7 +215,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_ramp_speed_up_source", "p_ramp_speed_down_source"),
     f"{_OVERLAY} (minimum up / down time)": (
         "pdt_uptime_set", "pdt_downtime_set", "uptime_lookback", "downtime_lookback", "uptime_carry",
-        "downtime_carry", "p_section"),
+        "downtime_carry"),
     f"{_OVERLAY} (storage blocks)": ("dtttdt_block_lag", "period_block", "period_block_succ", "period_block_time",
                                      "dtttdt_block_interior"),
     f"{_OVERLAY} (annual CO2 cap, node profiles)": ("p_co2_max_annual", "node_profile_upper", "node_profile_lower",

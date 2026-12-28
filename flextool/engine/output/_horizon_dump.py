@@ -24,8 +24,7 @@ in ``solve_data/realized_invest_periods_of_current_solve``; other ``d`` rows whe
 family without a ``d`` dim.  A fan solve's cells are ``False`` while the same cells are ``True`` in its realization
 solve's dump, and period rows repeated across rolls are ``True`` in every roll (normal output keeps the last).
 
-Constraint row keys come from a build-time snapshot of ``Problem._cstrs`` (:func:`snapshot_cstr_keys`), taken
-before the solve releases it: HiGHS row names are not a reliable key source (commas in entity names, synthesized
+Constraint row keys come from ``Problem.cstr_index()``, taken before the solve releases the constraints: HiGHS row names are not a reliable key source (commas in entity names, synthesized
 ``r*`` names on the subprocess path).  Rows are numbered in declaration order, ``over.height`` rows per family
 (one for a family without ``over``), as polar-high builds them.
 """
@@ -43,7 +42,7 @@ import polars as pl
 from flextool.safe_names import require_strictly_inside
 
 if TYPE_CHECKING:
-    from polar_high import Problem, Solution
+    from polar_high import Solution
 
 _logger = logging.getLogger(__name__)
 
@@ -70,14 +69,6 @@ def output_horizon_enabled(work_folder: "Path | str | None", *, provider: "objec
     frame = provider.get(name)
     # One column of flag names (its header is not part of the contract).
     return "output_horizon" in {str(v) for v in frame.to_series(0).to_list() if v is not None}
-
-
-def snapshot_cstr_keys(pb: "Problem") -> CstrKeys:
-    """``[(name, over)]`` of every constraint family of a built ``Problem``, in declaration order.
-
-    Holds references only (no copies).  Taken before the solve, which clears ``Problem._cstrs``.
-    """
-    return [(name, over) for name, _proto, over in pb._cstrs]
 
 
 def _provider_frame(provider: "object | None", name: str) -> "pl.DataFrame | None":
@@ -118,6 +109,11 @@ def _realized_expr(name: str, dims: list[str], keys: tuple[pl.Series, pl.Series,
     return pl.col("d").is_in(d_only.implode())
 
 
+def _returned_duals(sol: "Solution") -> bool:
+    """False for a solver that returns none: ``row_dual`` is empty for Gurobi, COPT and Xpress."""
+    return sol.row_dual is not None and len(sol.row_dual) > 0
+
+
 def _duals_valid(sol: "Solution") -> bool:
     if any(getattr(v, "integer", False) for v in sol._vars.values()):
         return False
@@ -128,7 +124,7 @@ def _duals_valid(sol: "Solution") -> bool:
                 return False
         except Exception:  # noqa: BLE001
             pass
-    return sol.row_dual is not None
+    return _returned_duals(sol)
 
 
 def _key_frame(frame: "pl.DataFrame | None", dims: list[str], n_rows: int, solve_name: str) -> pl.DataFrame:
@@ -145,14 +141,6 @@ def _part_path(work_folder: Path, lp_name: str, seq: int, roll_name: str) -> Pat
     return folder / f"{seq:05d}__{roll_name}.parquet"
 
 
-def _manifest_seq(work_folder: Path) -> int:
-    """The line count of ``output_raw/_solve_order.txt`` (this sub-solve's 1-based position in the run)."""
-    path = work_folder / "output_raw" / "_solve_order.txt"
-    if not path.exists():
-        return 0
-    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-
-
 def write_horizon_parts(
     sol: "Solution",
     cstr_keys: "CstrKeys | None",
@@ -160,12 +148,13 @@ def write_horizon_parts(
     work_folder: "Path | str",
     solve_name: str,
     roll_name: str,
+    number: int,
     scale_the_objective: "float | None",
     provider: "object | None",
 ) -> int:
     """Write this sub-solve's raw parts (one per non-empty family); returns the number of parts written.
 
-    Call after ``append_solve_order`` so the part sequence number is this sub-solve's manifest position.  Each
+    *number* is this sub-solve's position among those that write results (the parts are put together in that order).  Each
     family is built, written and dropped in turn (RAM bounded by one family).  ``cstr_keys`` ``None`` skips the
     constraints (logged at ERROR: the caller did not take the build-time snapshot).
     """
@@ -173,7 +162,6 @@ def write_horizon_parts(
 
     work_folder = Path(work_folder)
     inv_scale = _resolve_inv_scale_the_objective(scale_the_objective)
-    seq = _manifest_seq(work_folder)
     keys = _realized_keys(provider)
     duals_ok = _duals_valid(sol)
     col_value = np.asarray(sol.col_value, dtype=np.float64)
@@ -189,7 +177,7 @@ def write_horizon_parts(
     def _emit(name: str, frame: pl.DataFrame) -> int:
         if frame.height == 0:
             return 0
-        frame.write_parquet(_part_path(work_folder, name, seq, roll_name))
+        frame.write_parquet(_part_path(work_folder, name, number, roll_name))
         return 1
 
     def _tagged(frame: "pl.DataFrame | None", n_rows: int, name: str, dims: list[str]) -> pl.DataFrame:
@@ -214,7 +202,7 @@ def write_horizon_parts(
         _logger.error("raw horizon dump for solve '%s': no constraint keys; constraints not dumped", solve_name)
         return written
     total = sum(1 if over is None else int(over.height) for _name, over in cstr_keys)
-    n_rows = len(sol.row_dual) if sol.row_dual is not None else total
+    n_rows = len(sol.row_dual) if _returned_duals(sol) else total
     if total != n_rows:
         raise ValueError(
             f"raw horizon dump for solve '{solve_name}': {total} snapshot constraint rows but the solution has "

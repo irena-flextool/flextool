@@ -41,17 +41,17 @@ preprocessing.  When it finishes, the parent reads the solution back:
   imported from polar-high's ``_mps_fallback`` (copied verbatim so the
   parsers stay free of the ``LpView`` materialisation polar-high uses
   upstream of them), then maps the generic-named primal/dual back by
-  *index* onto the real names rebuilt from the Problem's surviving
-  ``_vars`` (:func:`_col_names_from_vars`) and pre-release ``_cstrs``
-  (:func:`_row_names_from_cstrs`).
+  *index*; the real column names are rebuilt from the Problem's surviving
+  ``_vars`` (:func:`_col_names_from_vars`).  On both paths the constraint
+  index (``Problem.cstr_index()``) is taken before the release and goes
+  into the ``Solution``, whose ``dual(family)`` needs it.
 
 Neither path re-reads the MPS through :meth:`highspy.Highs.readModel`
 in the parent: that used to spike tens of GB of RSS on large LPs, and
 hard-failed on FlexTool's own free-format MPS whenever an entity name
 contained a space.  Instead both wrap the parsed arrays in a
-:class:`_SolHighsShim`, giving downstream output writers a uniform
-``Solution.highs`` shape — they keep doing
-``h.allVariableNames() + h.getSolution()`` regardless of which solver
+:class:`_SolHighsShim`, the ``Solution.highs`` of such a solve; the
+output writers read the ``Solution``, which is the same whichever solver
 produced the result.
 
 Loses warm-LP reuse for the cascade — ``write_mps(release=True)``
@@ -87,7 +87,6 @@ from flextool.engine.solve._subprocess_solve._common import (
     _col_names_from_vars as _col_names_from_vars,
     _generic_col_id as _generic_col_id,
     _generic_row_id as _generic_row_id,
-    _row_names_from_cstrs as _row_names_from_cstrs,
     _SolHighsShim as _SolHighsShim,
 )
 from flextool.engine.solve._subprocess_solve._highs_subprocess import (

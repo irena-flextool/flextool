@@ -56,7 +56,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "later keeps those time steps; the earlier solve's results for them are not reported. The line counts "
             "the time steps and periods over all levels of the two solves (the rolls of a rolling solve count as "
             "that solve). This is expected when, for example, a dispatch solve is nested inside an investment "
-            "solve.\n\n"
+            "solve. If each keeps a part of a period, a time step that both hold has the `timeset_weights` of the earlier "
+            "solve in both.\n\n"
             "**How to fix:** if the overlap is not meant, check the `realized_periods` of the two solves (and, "
             "for rolling solves, `rolling_jump` / `rolling_horizon`) so that each time step is realized by one "
             "solve."
@@ -253,7 +254,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "(over periods, time or both) from their depth and keys. The debug log says how each entity's maps "
             "were read.\n\n"
             "**How to fix:** name the index levels of the maps (for example `period` and `time`) to make the "
-            "reading explicit."
+            "reading explicit. You can do this for some entities only: each entity's map is read by its own index "
+            "names and keys."
         ),
     ),
     WarningSpec(

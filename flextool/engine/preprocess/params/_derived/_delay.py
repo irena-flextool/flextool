@@ -11,6 +11,7 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import schema_dtype
+from flextool.engine.input._constants import HOURS_PER_YEAR
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -223,6 +224,14 @@ def _whole_periods(flex_data, steps: dict, split: set[str]) -> set[str]:
                                      pl.col(realized.columns[1]).cast(pl.Utf8).alias("t")).unique()
                      .group_by("d").len().iter_rows()):
             count[d] = n
+    # By its own hours too: a window can hold all that counts of a period (p_window_fraction 1) without its steps of
+    # weight 0.
+    share = getattr(flex_data, "p_period_share", None)
+    if wf is not None and share is not None:
+        hours = {d: sum(h for _t, h in cells) / HOURS_PER_YEAR for d, cells in steps.items()}
+        for d, s in share.frame.select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64)).iter_rows():
+            if d in hours and s > 0.0:
+                frac[d] = min(frac.get(d, 1.0), hours[d] / s)
     return {d for d in steps if d not in split and frac.get(d, 1.0) >= 1.0 - _EPS
             and count.get(d, 0) in (0, len(steps[d]))}
 

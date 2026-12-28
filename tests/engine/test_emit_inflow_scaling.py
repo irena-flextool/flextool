@@ -159,6 +159,7 @@ def _synthetic_provider():
     # period with NO timeline.  Handled by the dedicated cpsoy/tdy sub-test.
     put("solve_data", "period__timeline_set", pl.DataFrame({
         "period": ["d1"], "timeline": ["tlA"]}))
+    put("input", "timeline", pl.DataFrame({"timeline": ["tlA", "tlA"], "step": ["t1", "t2"]}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d1", "d1"], "time": ["t1", "t2"]}))
     return provider
@@ -408,8 +409,9 @@ def test_inflow_scaling_synthetic_new_step_base_steps():
 def test_inflow_scaling_synthetic_absorbed_steps_get_no_constant():
     """On a solve with ``new_stepduration`` the constant inflow −3 of ``propC`` is in the combined steps t1, t3
     (−6 each); the original steps t2, t4 they absorb get 0, and u1 — a step of another timeline, not combined —
-    keeps the constant.  By hand: Σ_t = −6 + 0 − 6 + 0 − 3 = −15, so the scale_in_proportion multiplier is
-    annual_flow / (|Σ| / timeline years) = 50 / (15 / 1) = 3.333…  Before: t2 and t4 counted −3 again (Σ −21)."""
+    keeps the constant.  By hand, over the steps of d1's timeline: Σ_t = −6 + 0 − 6 + 0 = −12, so the
+    scale_in_proportion multiplier is annual_flow / (|Σ| / timeline years) = 50 / (12 / 1) = 4.166…  Not −18 (t2 and t4
+    counted −3 again), and not −15 (u1, a step of another timeline, counted too)."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
     provider = FlexDataProvider()
@@ -430,6 +432,7 @@ def test_inflow_scaling_synthetic_absorbed_steps_get_no_constant():
     put("solve_data", "complete_period_share_of_year_calc", pl.DataFrame({"period": ["d1"], "value": [0.5]}))
     put("solve_data", "p_timeline_duration_in_years", pl.DataFrame({"timeline": ["tlA"], "value": [1.0]}))
     put("solve_data", "period__timeline_set", pl.DataFrame({"period": ["d1"], "timeline": ["tlA"]}))
+    put("input", "timeline", pl.DataFrame({"timeline": ["tlA"] * 4 + ["tlU"], "step": ["t1", "t2", "t3", "t4", "u1"]}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({"period": ["d1", "d1"], "time": ["t1", "t3"]}))
     put("solve_data", "new_step_base_steps", pl.DataFrame({
         "time": ["t1", "t2", "t3", "t4"], "new_step": ["t1", "t1", "t3", "t3"], "value": [2.0] * 4}))
@@ -438,7 +441,7 @@ def test_inflow_scaling_synthetic_absorbed_steps_get_no_constant():
     pti = {r[1]: float(r[2]) for r in out["ptNode_inflow.csv"].iter_rows()}
     assert pti == {"t1": -6.0, "t2": 0.0, "t3": -6.0, "t4": 0.0, "u1": -3.0}
     mult = _cells(out["period_flow_proportional_multiplier.csv"])
-    assert mult[("propC", "d1")] == pytest.approx(50.0 / 15.0, rel=1e-12)
+    assert mult[("propC", "d1")] == pytest.approx(50.0 / 12.0, rel=1e-12)
 
 
 def test_inflow_scaling_synthetic_peak_per_period():

@@ -23,14 +23,16 @@ from __future__ import annotations
 import copy
 import weakref
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import polars as pl
 
 from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll, first_branch
+from flextool.engine.input._spinedb_reader._unroll import (
+    _ValueUnroll, first_branch, holds_nothing, keys_digest, level_keys, renamed_levels, same_keys,
+)
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     load_axis_contract,
@@ -174,8 +176,15 @@ class SpineDbReader(_ValueUnroll):
             self._param_rows: dict[tuple[int, int], list[tuple[int, Any]]] = (
                 defaultdict(list)
             )
+            # An empty map of a parameter with a shape entry holds no number: it is a null (no value for its entity),
+            # so that it cannot tell the shape of the other entities' values.
+            from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
+            shaped = {pdef["id"] for (cls_id, name), pdef in self._pdef_by_class_name.items()
+                      if (self._class_id_to_name.get(cls_id), name) in PARAM_ALLOWED_SHAPES}
             for r in db.query(db.parameter_value_sq).all():
                 v = from_database(r.value, r.type)
+                if r.parameter_definition_id in shaped and holds_nothing(v):
+                    v = None
                 self._param_rows[(r.entity_class_id, r.parameter_definition_id)] \
                     .append((r.entity_id, v))
 
@@ -704,10 +713,40 @@ class SpineDbReader(_ValueUnroll):
         drop = {tuple(e) for e in entities}
         dims_of = self._dims_by_entity_id(cls_id)
         key = (cls_id, pdef["id"])
+        return self._view_with_rows(key, [(eid, v) for eid, v in self._param_rows.get(key, [])
+                                          if dims_of.get(eid) not in drop])
+
+    def outer_keys(self, entity_class: str, parameter_name: str,
+                   entities: "Iterable[tuple[str, ...]]") -> "Iterator[tuple[list[tuple[str, ...]], list[str]]]":
+        """``(entities, keys)`` for each distinct key list among the maps of *entities* (class-dim value tuples): the keys of
+        the first level as text, straight from the values, with no frame.  One list exists at a time."""
+        cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
+        dims_of, wanted = self._dims_by_entity_id(cls_id), set(entities)
+        alike: "dict[Any, tuple[list[tuple[str, ...]], Any]]" = {}
+        digest = last = None
+        for eid, v in self._param_rows.get((cls_id, pdef["id"]), []):
+            if dims_of.get(eid) in wanted:
+                if last is None or not same_keys(v, last):
+                    digest = keys_digest(v)
+                alike.setdefault(digest, ([], v))[0].append(dims_of[eid])
+                last = v
+        return ((same, level_keys(v)) for same, v in alike.values())
+
+    def with_index_names(self, entity_class: str, parameter_name: str,
+                         names: "dict[tuple[str, ...], tuple[str, ...]]") -> "SpineDbReader":
+        """A view of this reader in which the map of each entity of *names* (class-dim value tuples) has these index names,
+        one per level; the maps of this reader keep theirs (:func:`._param_shapes._unnamed.named_view`)."""
+        cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
+        dims_of = self._dims_by_entity_id(cls_id)
+        key = (cls_id, pdef["id"])
+        return self._view_with_rows(key, [(eid, renamed_levels(v, names[dims_of[eid]]) if dims_of.get(eid) in names else v)
+                                          for eid, v in self._param_rows.get(key, [])])
+
+    def _view_with_rows(self, key: "tuple[int, int]", rows: "list[tuple[int, Any]]") -> "SpineDbReader":
+        """A shallow copy whose value rows of the (class id, definition id) *key* are *rows*, with memos of its own."""
         view = copy.copy(self)
         view._param_rows = defaultdict(list, self._param_rows)
-        view._param_rows[key] = [(eid, v) for eid, v in self._param_rows.get(key, [])
-                                 if dims_of.get(eid) not in drop]
+        view._param_rows[key] = rows
         view._run_memo = {}
         view._frame_memo = {}
         view._views = weakref.WeakSet()

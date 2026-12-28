@@ -1,4 +1,4 @@
-"""``pdtProfile`` and the conversion trio (``pdtProcess_section`` / ``_slope``)."""
+"""``pdtProfile``."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,10 +9,10 @@ from flextool.engine.preprocess._provider_io import (
     _cell_str,
     _emit,
     _provider_key,
+    _read_keyed4_float,
     _read_pairs,
     _read_pairs_to_dict,
     _read_singles,
-    _read_triples,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -21,13 +21,12 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     read_fan_for_d,
 )
 from flextool.engine.preprocess.emit._vectorize import (
+    _value_lookup,
     build_entity_dt_grid,
     build_fold_frame,
     coalesce_value,
     collect_value_frame,
-    lift_dict_to_lookup,
 )
-from flextool.engine.preprocess.emit._period_params._common import _utf8_frame
 
 
 def _check_profile_roll_coverage(pbt_profile: dict[tuple[str, str, str, str], float],
@@ -74,53 +73,18 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
     ``(profile, tb, ts, t)`` (NO param), so the fold key cols are the
     single ``["profile"]`` column.
 
-    The vectorized lookups are lifted from the de-duplicated reader dicts (``pbt`` / ``pt`` / ``p``, the three
-    fold-index dicts and the stochastic-profile union over process / node / process_node bindings).
+    The lookups hold one row per key, the last value (``_value_lookup``).  ``pbt`` stays a dict: the coverage checks
+    read it.
     """
     profiles = _read_singles(input_dir / "profile.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
 
     # pbt / pt / p loaders.
-    pbt_profile: dict[tuple[str, str, str, str], float] = {}
-    pbt_path = solve_data_dir / "pbt_profile.csv"
-    pbt_df = provider.get(_provider_key(pbt_path))
-    if pbt_df is not None:
-        for row in pbt_df.iter_rows():
-            if len(row) < 5:
-                continue
-            c0, c1, c2, c3 = (_cell_str(row[0]), _cell_str(row[1]),
-                              _cell_str(row[2]), _cell_str(row[3]))
-            if c0 and c1 and c2 and c3:
-                try:
-                    pbt_profile[(c0, c1, c2, c3)] = float(row[4])
-                except (ValueError, TypeError):
-                    continue
-    pt_profile: dict[tuple[str, str], float] = {}
-    pt_path = solve_data_dir / "pt_profile.csv"
-    pt_df = provider.get(_provider_key(pt_path))
-    if pt_df is not None:
-        for row in pt_df.iter_rows():
-            if len(row) < 3:
-                continue
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 and c1:
-                try:
-                    pt_profile[(c0, c1)] = float(row[2])
-                except (ValueError, TypeError):
-                    continue
-    p_profile: dict[str, float] = {}
-    p_path = input_dir / "p_profile.csv"
-    p_df = provider.get(_provider_key(p_path))
-    if p_df is not None:
-        for row in p_df.iter_rows():
-            if len(row) < 2:
-                continue
-            c0 = _cell_str(row[0])
-            if c0:
-                try:
-                    p_profile[c0] = float(row[1])
-                except (ValueError, TypeError):
-                    continue
+    pbt_profile = _read_keyed4_float(solve_data_dir / "pbt_profile.csv", provider=provider)
+    pt_lookup = _value_lookup(provider.get(_provider_key(solve_data_dir / "pt_profile.csv")), (0, 1), 2,
+                              ["profile", "time"], "v_pt", nonempty_keys=True)
+    p_lookup = _value_lookup(provider.get(_provider_key(input_dir / "p_profile.csv")), (0,), 1,
+                             ["profile"], "v_p", nonempty_keys=True)
 
     # Branch indices.
     ts_for_d = _read_pairs_to_dict(
@@ -189,9 +153,6 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
     grid = build_entity_dt_grid(
         [(p,) for p in profiles], dt, key_cols=key_cols)
 
-    pt_df_lk = lift_dict_to_lookup(pt_profile, ["profile", "time"], "v_pt")
-    p_df_lk = lift_dict_to_lookup(p_profile, ["profile"], "v_p")
-
     fold = build_fold_frame(
         pbt=pbt_profile,
         pbt_key_cols=["profile"],
@@ -207,8 +168,8 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
 
     out = (
         grid
-        .join(pt_df_lk, on=["profile", "time"], how="left")
-        .join(p_df_lk, on=["profile"], how="left")
+        .join(pt_lookup, on=["profile", "time"], how="left")
+        .join(p_lookup, on=["profile"], how="left")
     )
     if fold is not None:
         out = out.join(fold, on=out_cols, how="left")
@@ -237,194 +198,3 @@ def emit_pdtProfile(input_dir: Path, solve_data_dir: Path,
     _emit(provider, "solve_data/pdtProfile.csv",
           derive_pdtProfile(
               input_dir, solve_data_dir, provider=provider))
-
-
-# ---------------------------------------------------------------------------
-# write_pdtConversion_rate_section_slope — flextool.mod L1390-1400 (3 outputs).
-# ---------------------------------------------------------------------------
-
-
-def _derive_conversion_trio(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider: "object | None" = None,
-) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
-    """Build the three ``pdtConversion_rate`` / ``pdtProcess_section`` /
-    ``pdtProcess_slope`` frames in a single pass.
-
-    Unrounded and in the float operations of the single-solve producers
-    (``_derived.p_slope_from_source`` / ``p_section_from_source`` via
-    ``_derived._process_flows._mle_slope``), so a rolling sub-solve reads the same slope and
-    section as the single solve and slope + section = 1/eta (#140):
-
-        conv_rate = 1/eta
-        section⁰  = min_load · (1/eta_min − 1/eta) · (1 / (1 − min_load))  (min_load_efficiency only; min_load 0 → 0)
-        slope⁰    = 1/eta − section⁰                                  (min_load_efficiency)
-                  = conv_rate                                        (other processes)
-        slope = slope⁰·k_sink/k_src, section = section⁰/k_src        (#10 / Q12: direct units only)
-
-    The slope and section values are computed for the second frame; we share
-    the intermediate dicts here so the work isn't duplicated across three independent
-    ``derive_*`` calls.
-    """
-    processes = _read_singles(input_dir / "process.csv", provider=provider)
-    process_minload = frozenset(
-        _read_singles(solve_data_dir / "process_minload.csv",
-                      provider=provider)
-    )
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-
-    # #10 / Q12: direct-unit conversion_flow_coeff ratio, keyed on p — same direct-set definition
-    # (process_unit ∩ p of process_source_sink_eff) as _arithmetic._direct_flow_coef_ratio.  A zero
-    # coefficient keeps its uncapped-edge meaning (ratio 1.0, unfolded); no warning here — the
-    # DB-direct producer (p_slope_from_source) already logs the one zero-coefficient warning.
-    process_unit_set = frozenset(
-        _read_singles(input_dir / "process_unit.csv", provider=provider)
-    )
-    pss_eff_arcs = {
-        p: (src, snk) for (p, src, snk) in
-        _read_triples(solve_data_dir / "process_source_sink_eff.csv", provider=provider)
-    }
-    src_coef = _read_pair_value_dict(
-        input_dir / "p_process_source_conversion_flow_coeff.csv", provider=provider)
-    sink_coef = _read_pair_value_dict(
-        input_dir / "p_process_sink_conversion_flow_coeff.csv", provider=provider)
-    direct_ratio: dict[str, tuple[float, float]] = {}
-    for p in process_unit_set & pss_eff_arcs.keys():
-        src, snk = pss_eff_arcs[p]
-        k_src = src_coef.get((p, src), 1.0)
-        k_sink = sink_coef.get((p, snk), 1.0)
-        direct_ratio[p] = (1.0, 1.0) if (k_src == 0.0 or k_sink == 0.0) else (k_src, k_sink)
-
-    eff: dict[tuple[str, str, str], float] = {}
-    min_load: dict[tuple[str, str, str], float] = {}
-    eff_min: dict[tuple[str, str, str], float] = {}
-    pdt_path = solve_data_dir / "pdtProcess.csv"
-    pdt_df = provider.get(_provider_key(pdt_path))
-    if pdt_df is not None:
-        for row in pdt_df.iter_rows():
-            if len(row) < 5:
-                continue
-            c0 = _cell_str(row[0])
-            if not c0:
-                continue
-            try:
-                v = float(row[4])
-            except (ValueError, TypeError):
-                continue
-            c1, c2, c3 = _cell_str(row[1]), _cell_str(row[2]), _cell_str(row[3])
-            key = (c0, c2, c3)  # (process, period, time)
-            if c1 == "efficiency":
-                eff[key] = v
-            elif c1 == "min_load":
-                min_load[key] = v
-            elif c1 == "efficiency_at_min_load":
-                eff_min[key] = v
-
-    # pdtConversion_rate columns + intermediate conv_rate dict.
-    conv_rate: dict[tuple[str, str, str], float] = {}
-    cr_p: list[str] = []
-    cr_d: list[str] = []
-    cr_t: list[str] = []
-    cr_v: list[str] = []
-    for p in processes:
-        for (d, t) in dt:
-            e = eff.get((p, d, t), 0.0)
-            v = 1.0 / e if e else 0.0
-            conv_rate[(p, d, t)] = v
-            cr_p.append(p)
-            cr_d.append(d)
-            cr_t.append(t)
-            cr_v.append(repr(v))
-    conv_frame = _utf8_frame({
-        "process": cr_p, "period": cr_d, "time": cr_t, "value": cr_v,
-    })
-
-    # pdtProcess_section + intermediate slope dict (min_load_efficiency cells).
-    mle_slope: dict[tuple[str, str, str], float] = {}
-    sec_p: list[str] = []
-    sec_d: list[str] = []
-    sec_t: list[str] = []
-    sec_v: list[str] = []
-    for p in processes:
-        if p not in process_minload:
-            continue
-        k_src, k_sink = direct_ratio.get(p, (1.0, 1.0))
-        for (d, t) in dt:
-            cr = conv_rate.get((p, d, t), 0.0)
-            ml = min_load.get((p, d, t), 0.0)
-            # No efficiency_at_min_load in this cell (pdtProcess resolves an unauthored one to 0, and 0 is
-            # no usable efficiency): the efficiency (a flat curve, section 0), as ``_derived._process_flows._mle_eta_min``.
-            em = eff_min.get((p, d, t)) or eff.get((p, d, t), 0.0)
-            denom = 1.0 - ml
-            # The float operations of ``_derived._process_flows._mle_section`` / ``_mle_slope`` in their order (byte parity with
-            # the single solve); a flat curve (em = eff) gives a section of exactly 0.  Fold the direct-unit
-            # ratio onto the unfolded section⁰/slope⁰ afterwards (#10 / Q12), same order as
-            # ``_derived.p_section_from_source`` / ``p_slope_from_source``.
-            v = ml * ((1.0 / em if em else 0.0) - cr) * (1.0 / denom) if (ml != 0.0 and denom) else 0.0
-            slope0 = cr - v
-            mle_slope[(p, d, t)] = slope0 * k_sink / k_src
-            sec_p.append(p)
-            sec_d.append(d)
-            sec_t.append(t)
-            sec_v.append(repr(v / k_src))
-    section_frame = _utf8_frame({
-        "process": sec_p, "period": sec_d, "time": sec_t, "value": sec_v,
-    })
-
-    # pdtProcess_slope.
-    sl_p: list[str] = []
-    sl_d: list[str] = []
-    sl_t: list[str] = []
-    sl_v: list[str] = []
-    for p in processes:
-        in_min = p in process_minload
-        k_src, k_sink = direct_ratio.get(p, (1.0, 1.0))
-        for (d, t) in dt:
-            cr = conv_rate.get((p, d, t), 0.0)
-            v = mle_slope.get((p, d, t), cr * k_sink / k_src) if in_min else cr * k_sink / k_src
-            sl_p.append(p)
-            sl_d.append(d)
-            sl_t.append(t)
-            sl_v.append(repr(v))
-    slope_frame = _utf8_frame({
-        "process": sl_p, "period": sl_d, "time": sl_t, "value": sl_v,
-    })
-
-    return conv_frame, section_frame, slope_frame
-
-
-def emit_pdtConversion_rate_section_slope(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider,
-) -> None:
-    """Emit ``pdtConversion_rate_section_slope`` to the Provider."""
-    _conv, sec, slope = _derive_conversion_trio(
-        input_dir, solve_data_dir, provider=provider,
-    )
-    _emit(provider, "solve_data/pdtProcess_section.csv", sec)
-    _emit(provider, "solve_data/pdtProcess_slope.csv", slope)
-
-
-def _read_pair_value_dict(path: Path,
-                          *, provider: "object | None" = None,
-                          ) -> dict[tuple[str, str], float]:
-    """Read a ``(process, node, value)`` CSV into ``dict[(process, node)] = float(value)``.
-
-    Mirrors :func:`_read_triples` but parses the third column as a float; used for the
-    direct-unit ``conversion_flow_coeff`` fold (#10 / Q12) in :func:`_derive_conversion_trio`.
-    """
-    out: dict[tuple[str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 3:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if not (c0 and c1):
-            continue
-        try:
-            out[(c0, c1)] = float(row[2])
-        except (ValueError, TypeError):
-            continue
-    return out

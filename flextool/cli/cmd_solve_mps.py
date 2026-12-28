@@ -345,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
                 "model_status": str(model_status),
                 # The MPS objective: the file carries no objective constant
                 # (``Problem.write_mps``); the parent's Solution adds
-                # ``Problem._obj_offset`` back (``_set_objective_constant``).
+                # ``Problem._obj_offset`` back.
                 "objective": float(h.getObjectiveValue()),
                 "warm_basis_used": warm_basis_used,
                 "run_time": run_time,

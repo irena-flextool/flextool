@@ -74,6 +74,8 @@ class DispatchOverlap:
 #: ``(period, step, duration) → (base timeline, base index of the step's start, base index after it)`` of a step, or
 #: None when the step cannot be placed on its period's base timeline.
 Span = Callable[[str, str, Any], "tuple[str, int, int] | None"]
+#: ``(complete solve, period, step) → the hours the step counts for`` (``_run_model._step_weights.StepWeights.hours``).
+HoursOf = Callable[[str, str, Any], float]
 
 
 @dataclass(frozen=True)
@@ -371,24 +373,30 @@ def warn_unrealized_steps(missing: Mapping[str, Mapping[str, Sequence[Any]]]) ->
 _SPLIT_HOURS_TOL = 1e-6
 
 
+def _duration(_solve: str, _period: str, step: Any) -> float:
+    """What a step counts for without weights: its hours."""
+    return float(step.duration)
+
+
 def split_period_hours(
     realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
     complete_solve: Mapping[str, str],
     realized_periods_by_solve: Mapping[str, Collection[str]],
+    hours_of: HoursOf = _duration,
 ) -> dict[str, dict[str, float]]:
     """``{complete solve: {period: hours}}``: the periods that the solves of the run split, for each complete solve
     that realizes a part of one.
 
     Call it on the resolved lists (:func:`resolve_realized_dispatch_overlap`): each realized ``(period, timestep)``
     then belongs to one sub-solve.  A period is split when sub-solves of two or more complete solves realize steps
-    of it (the solves of a chain that each declare a part of the period); its hours are the step durations
-    (``entry.duration``) the whole run realizes of it.  That is the length of the period: every solve that
+    of it (the solves of a chain that each declare a part of the period); its hours are those (*hours_of*: the step
+    durations, weighted by the ``timeset_weights`` of the complete solve) the whole run realizes of it.  That is the length of the period: every solve that
     realizes a part of it weighs its hours as hours of that length (``emit/_period_calc``, ``_derived/_time``).
     A period realized by one complete solve (a single or rolling solve, a nested dispatch, a realized-dispatch
     sibling that took its parent's steps) is not split; nor is a period in a solve that sees it but realizes none of
     it (an investment sample before the dispatch solve): its own hours stand for the period.
     """
-    by_solve = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve)
+    by_solve = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve, hours_of)
     out: dict[str, dict[str, float]] = {}
     for period in dict.fromkeys(p for periods in by_solve.values() for p in periods):
         solves = [cs for cs, periods in by_solve.items() if period in periods]
@@ -401,16 +409,18 @@ def realized_period_hours(
     realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
     complete_solve: Mapping[str, str],
     realized_periods_by_solve: Mapping[str, Collection[str]],
+    hours_of: HoursOf = _duration,
 ) -> dict[str, dict[str, float]]:
-    """``{complete solve: {period: hours}}``: the hours (``entry.duration``) that each complete solve realizes of each
+    """``{complete solve: {period: hours}}``: the hours (*hours_of*) that each complete solve realizes of each
     period, of the resolved lists (:func:`resolve_realized_dispatch_overlap`)."""
     out: dict[str, dict[str, float]] = {}
     for solve, time_list in realized_time_lists.items():
         realized = realized_periods_by_solve.get(solve, ())
         for period, entries in time_list.items():
             if period in realized and entries:
-                of_solve = out.setdefault(complete_solve.get(solve, solve), {})
-                of_solve[period] = of_solve.get(period, 0.0) + sum(float(entry.duration) for entry in entries)
+                cs = complete_solve.get(solve, solve)
+                of_solve = out.setdefault(cs, {})
+                of_solve[period] = of_solve.get(period, 0.0) + sum(hours_of(cs, period, entry) for entry in entries)
     return out
 
 
@@ -469,6 +479,7 @@ def period_hours(
     plans: Mapping[str, Sequence[str]],
     ahead: Mapping[str, Mapping[str, Sequence[Any]]],
     parent: Mapping[str, "str | None"],
+    hours_of: HoursOf = _duration,
 ) -> dict[str, dict[str, PeriodHours]]:
     """``{sub-solve: {period: PeriodHours}}`` for every period that a solve of the run holds, sub-solves in run order.
 
@@ -477,7 +488,8 @@ def period_hours(
     (:func:`resolve_realized_dispatch_overlap`): each hour is then realized once.  Steps compare by time (*span*), so a
     solve with aggregated steps holds again what an hourly solve realized; a step *span* cannot place, by its name.
     *plans* ``{sub-solve: the earlier sub-solves whose plan it realizes}`` (``_realization.plans_realized``); *ahead*:
-    :func:`look_ahead_steps`; *parent* ``{sub-solve: the sub-solve that contains it}``."""
+    :func:`look_ahead_steps`; *parent* ``{sub-solve: the sub-solve that contains it}``; *hours_of*: what a step of a
+    complete solve counts for (its duration, weighted by the solve's ``timeset_weights``)."""
     placed: dict[tuple, frozenset] = {}
 
     def cells(period: str, step: Any) -> frozenset:
@@ -487,10 +499,10 @@ def period_hours(
             placed[key] = frozenset([step.timestep] if at is None else [(at[0], k) for k in range(at[1], at[2])])
         return placed[key]
 
-    def hours(steps: Iterable[Any]) -> float:
-        return float(sum(float(step.duration) for step in steps))
+    def hours(cs: str, period: str, steps: Iterable[Any]) -> float:
+        return float(sum(hours_of(cs, period, step) for step in steps))
 
-    by_solve = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve)
+    by_solve = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve, hours_of)
     periods = list(dict.fromkeys(p for solve in all_solves for p in windows.get(solve, ())))
     realizers = {p: [cs for cs, of_solve in by_solve.items() if p in of_solve] for p in periods}
     run = {p: float(sum(by_solve[cs][p] for cs in realizers[p])) for p in periods}
@@ -512,7 +524,7 @@ def period_hours(
         if cs not in unrealized:
             unrealized[cs] = {p: [step for step in steps if not held_by_any[p].isdisjoint(cells(p, step))]
                               for p, steps in complete_time_list(cs).items() if p in held_by_any}
-            complete[cs] = {p: hours(steps) for p, steps in unrealized[cs].items()}
+            complete[cs] = {p: hours(cs, p, steps) for p, steps in unrealized[cs].items()}
         rows = out[solve] = {}
         for p in periods:
             held = windows.get(solve, {}).get(p, ())
@@ -520,19 +532,19 @@ def period_hours(
             length = left = complete[cs].get(p, 0.0)
             if held and done[p] and not own:
                 unrealized[cs][p] = [step for step in unrealized[cs][p] if done[p].isdisjoint(cells(p, step))]
-                left = hours(unrealized[cs][p])
+                left = hours(cs, p, unrealized[cs][p])
             rows[p] = PeriodHours(
-                run=run[p], before=before[p], window=hours(held), length=length, left=left,
+                run=run[p], before=before[p], window=hours(cs, p, held), length=length, left=left,
                 planned=max((share_reached(out[plan][p])[0] for plan in plans.get(solve, ())), default=0.0),
                 realizes=own, again=any(not done[p].isdisjoint(cells(p, step)) for step in held),
-                own=hours(held) - hours(ahead.get(solve, {}).get(p, ())), furthest=0.0)
+                own=hours(cs, p, held) - hours(cs, p, ahead.get(solve, {}).get(p, ())), furthest=0.0)
             instance = (cs, parent.get(solve), p)
             furthest[instance] = max(furthest.get(instance, 0.0), share_reached(rows[p])[0])
             rows[p] = rows[p]._replace(furthest=furthest[instance])
         for p, steps in realized_time_lists.get(solve, {}).items():
             if p in realized_periods_by_solve.get(solve, ()):
                 done[p].update(*(cells(p, step) for step in steps))
-                before[p] += hours(steps)
+                before[p] += hours(cs, p, steps)
     return out
 
 

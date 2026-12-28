@@ -121,6 +121,7 @@ def emit_per_solve_sets(
     solve_data_dir: Path,
     *,
     provider,
+    solve_name: str,
     na_window: "list | None" = None,
     na_invest_window: "list | None" = None,
 ) -> None:
@@ -129,6 +130,9 @@ def emit_per_solve_sets(
     :func:`_emit` (dual-key registration).  *solve_data_dir* is retained
     because the function still reads sister CSVs from disk via the
     Provider-only read helpers (which derive keys from the path).
+
+    *solve_name* is the complete solve: ``input/timesets_in_use`` lists the solves, not their rolls
+    (``solve_data/solve_current``).
 
     *na_window* is the solve's operational non-anticipativity window
     (``SolveConfig.operational_window_for``).  It drives the
@@ -195,8 +199,6 @@ def emit_per_solve_sets(
 
     spt = _read_csv(input_dir / "timesets_in_use.csv",
                     ["solve", "period", "timeset"], provider=provider)
-    cur_solve = _read_csv(solve_data_dir / "solve_current.csv", ["solve"], provider=provider)
-    cur_solve_set = frozenset(v for v in cur_solve["solve"].to_list() if v)
     # period__timeline_set names the ORIGINAL timeline (the one input/timeline.csv, p_timeline_duration_in_years
     # and the time set use) also when a solve-level new_stepduration re-pointed the timeset to an aggregated one.
     tt = _read_csv(input_dir / "timesets__timeline.csv",
@@ -213,11 +215,16 @@ def emit_per_solve_sets(
     for s, d, tb in zip(spt["solve"].to_list(),
                         spt["period"].to_list(),
                         spt["timeset"].to_list()):
-        if s in cur_solve_set:
+        if s == solve_name:
             for tl in tb_to_tl.get(tb, ()):
                 key = (d, tl)
                 if key not in pt_seen:
                     pt_seen[key] = None
+    # A stochastic branch period has the timeline of the period it branches from.
+    for anchor, branch in branch_pairs:
+        for d, tl in list(pt_seen):
+            if d == anchor:
+                pt_seen[branch, tl] = None
     _emit_tuples(provider, "solve_data/period__timeline_set.csv",
                  ("period", "timeline"), list(pt_seen.keys()))
 
@@ -365,18 +372,12 @@ def emit_per_solve_sets(
     ))
     # Online variables live on every step of the solve, like the flows they bound (a unit or connection in a
     # coarse new_stepduration group too: membership has no effect on time resolution).
-    su_df = _read_csv(solve_data_dir / "steps_in_use.csv",
-                      ["period", "time"], provider=provider)
-    steps = [(d, t) for d, t in zip(su_df["period"].to_list(), su_df["time"].to_list()) if d and t]
-    online_rows: list[tuple[str, str, str]] = []
-    for p in proc_online:
-        seen_pdt: set[tuple[str, str]] = set()
-        for d, t in steps:
-            if (d, t) not in seen_pdt:
-                seen_pdt.add((d, t))
-                online_rows.append((p, d, t))
-    _emit_tuples(provider, "solve_data/p_online_dt_set.csv",
-                 ("process", "period", "step"), online_rows)
+    steps = (_read_csv(solve_data_dir / "steps_in_use.csv", ["period", "step"], provider=provider)
+             .select(pl.col("period", "step").cast(pl.Utf8))
+             .filter((pl.col("period") != "") & (pl.col("step") != ""))
+             .unique(maintain_order=True))
+    _emit(provider, "solve_data/p_online_dt_set.csv",
+          pl.DataFrame({"process": proc_online}, schema={"process": pl.Utf8}).join(steps, how="cross"))
 
 
 # ---------------------------------------------------------------------------
@@ -391,9 +392,17 @@ def _invest_window(source, solve_data_dir: Path, provider, ed_invest_pairs: list
     """``[(e, d_invest, d)]``: :func:`._cohorts.invest_alive` of the investment cohorts of ``ed_invest_pairs``
     (:func:`._cohorts.invest_cohorts`, with the start of operation of the decisions with a construction lead time),
     ordered by the cohorts' lifetime_method (reinvest_choice, reinvest_automatic, no_reinvestment), then entity
-    (``entity_set``), decision (``period_with_history``) and period (``period_in_use``)."""
+    (``entity_set``), decision (``period_with_history``) and period (``period_in_use``).
+
+    The period walks take the years of a solve with branch periods from the solve that the process last entered
+    (:func:`._invest_apply._enter_recourse_anchor_scope`): the emit runs before the load of its solve, so it enters
+    its own solve, or a stochastic solve before it, of this run or an earlier one, would give the years."""
     from flextool.engine.preprocess.params._cohorts import KIND_INVEST, as_names, invest_alive, invest_cohorts
-    from flextool.engine.preprocess.params._derived._invest_apply import _build_commission_lf
+    from flextool.engine.preprocess.params._derived._invest_apply import (
+        _build_commission_lf,
+        _enter_recourse_anchor_scope,
+        _reset_recourse_scope,
+    )
     from flextool.engine.preprocess.params._derived._scope import _read_active_solve
     if not ed_invest_pairs or not period_in_use:
         return []
@@ -404,11 +413,15 @@ def _invest_window(source, solve_data_dir: Path, provider, ed_invest_pairs: list
     active = _read_active_solve(workdir, provider=provider)
     ed_invest = pl.DataFrame(ed_invest_pairs, schema={"e": pl.Utf8, "d": pl.Utf8}, orient="row")
     ed_invest = ed_invest.pipe(rename_to_axis, {"e": "e", "d": "d"})
-    commission_lf = _build_commission_lf(source, active, ed_invest.lazy(), list(period_in_use), workdir,
-                                         provider=provider)
-    rows, alive = invest_cohorts(source, active, ed_invest, list(period_in_use), workdir, provider=provider,
-                                 commission_lf=commission_lf,
-                                 eol_methods=eol_methods_of(provider.get(RUN_EXISTING_COHORT_KEY)))
+    _enter_recourse_anchor_scope(workdir, provider=provider)
+    try:
+        commission_lf = _build_commission_lf(source, active, ed_invest.lazy(), list(period_in_use), workdir,
+                                             provider=provider)
+        rows, alive = invest_cohorts(source, active, ed_invest, list(period_in_use), workdir, provider=provider,
+                                     commission_lf=commission_lf,
+                                     eol_methods=eol_methods_of(provider.get(RUN_EXISTING_COHORT_KEY)))
+    finally:
+        _reset_recourse_scope()
     edd = as_names(invest_alive(alive), ["e", "d_invest", "d"])
     lm_for_e: dict[str, set[str]] = {}
     for e, m in rows.filter(pl.col("kind") == KIND_INVEST).select(pl.col("e").cast(pl.Utf8), "method").iter_rows():

@@ -1,3 +1,107 @@
+## Release 4.8.3 (28.12.2026) — rolling runs write their results much faster; wrong results fixed in inflow scaling, `timeset_weights` of rolling and coarse-step solves, maps without an index name and forecasts on timesets with gaps (data version 90)
+
+Data version 90, as in 4.8.2: databases of 4.8.2 need no upgrade.
+
+### Behaviour changes — read before upgrading
+- **Rolling solves with unequal `timeset_weights` weigh each time step as a single solve does.**  Before, the weights had a mean of
+  1 within each roll, so the differences in weight between the rolls were lost: a roll in a season of high weight counted no more
+  than one in a season of low weight.
+  - Affected: rolling solves whose timeset has `timeset_weights` that are not the same for every time step, market stages
+    included, and solves that realize a part of such a period.  Costs, annual results and the chosen dispatch can change.  Run these
+    scenarios again.
+  - Annual limits (`co2_max_annual`, `price_ladder_annual`, *period_total* constraints) and limits over several periods are shared
+    between the rolls by the weighted hours, so each roll may use as large a part of a limit as before.
+  - Where several solves of a sequence realize parts of one period, a time step has the weight of the first of these solves that holds
+    it, whichever solve realizes it, so the parts add up to the period; before, each solve used its own weights.  The run stops
+    with an error if one of these solves has `representative_period_weights` and another unequal `timeset_weights` for the same
+    time steps.
+
+### Improvements
+- **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for a
+  problem matrix of 286,000 × 243,000.  The results do not change.
+- **The input data of a solve is prepared faster**, by 0.7 s for the same solve: the efficiency curves of the units and
+  connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
+  are read faster too.  This does not change the results.
+- **Rolling runs write and read their results much faster.**  A year of daily rolls takes 2.3 minutes instead of 6.4: its
+  results are written and read back in 22 s instead of 247 s.  The rolls add their results to one file in the work folder
+  instead of about 115 files each.  The results do not change.  `--csv-dump` (GUI: **Debug: Full**) still writes the files
+  per table and roll in `output_raw/`, without six tables that nothing read.  A run that fails without it leaves the one
+  file, which only FlexTool can read, and says so.
+- **The rolls of a rolling solve are prepared faster** when the model has `timeset_weights`, contained solves or market
+  stages: the inflow scaling (`inflow_method`) is calculated again only when its inputs change, not in every roll.
+- FlexTool requires polar-high 3.17 (`polar-high>=3.17,<3.18`).  A new installation gets it, an existing one with
+  `pip install --upgrade "polar-high<3.18"`.
+
+### Fixes
+- **Two runs at a time in the same work folder no longer give wrong results without a message.**  When a second run started
+  in the work folder of a running rolling or nested run and was stopped, the first one finished successfully, but with the
+  results of its later solves only.  Since 4.0.0.  Now the first run stops and says that a work folder is for one run at a
+  time.  The GUI and Spine Toolbox give each run a folder of its own and were not affected.
+- **An empty map is no value for its own entity, and changes nothing for the others.**  When one entity had an empty map
+  without an index name and the others had constants, none of them kept its value: two commodities with a price of 20 beside
+  one with an empty `price` map were all without a price, without a message.  An empty map named `period` or `time` stopped
+  the run with an internal error ("datatypes of join keys don't match").  This concerns the parameters that take a map over
+  periods or over time, in all 4.x releases up to 4.8.2.
+- **A time map without an index name is used in a solve with `new_stepduration` also when it has only time steps inside the
+  coarse steps**, for example values at t2 and t4 with steps of 2 h that begin at t1 and t3.  Since 4.4.0 such a map gave the
+  default or no value, for example no price, without a message, while the same map named `time` was used.
+- **A map without an index name no longer changes the values of other entities.**  This concerns parameters that take a map
+  over periods or over time, such as `efficiency`, `availability`, `price`, `other_operational_cost`, `co2_price`, penalties,
+  limits and fees.
+  - Affected were models where one entity has a map without an index name (Spine Toolbox shows it as `x`) and another entity
+    has a map of the other kind with one: time steps beside `period`, or periods beside `time`.  Models where all maps of the
+    parameter have names, or none has, were read right.
+  - Either the map without a name was not used and the entity got the default, for example an efficiency of 1 (all 4.x releases
+    up to 4.8.2), or the map with a name gave one value for all steps (4.2.0 to 4.8.2).  Often there was no message; for some
+    parameters the run stopped with an internal error or said that a value was missing.
+  - Now each entity's map is read by its own index names and keys.  A map without a name whose keys are both periods and time
+    steps (a period with the name of a time step) stops the run with a message that names the entity.  Before, it could run
+    or stop beside a named map, depending on the order in the database.
+  - A limit such as `max_instant_flow` with a time map without a name, beside a period map of another flow group, no longer
+    stops a rolling solve with "the period map has no value for period(s)" in a roll that has none of its time steps.
+  - A limit with a period map without a name that lacks a period of the solve now stops the run, as with a named map.  Before,
+    depending on the maps of the other entities, there was no limit in that period, without a message.
+- **`output_horizon` with Gurobi, COPT or Xpress no longer stops the run after the solve** ("... snapshot constraint rows but
+  the solution has 0 rows"), as it did since 4.2.0.  FlexTool gets no duals from these solvers, so the columns `dual` and
+  `reduced_cost` of the output are empty; the values and all rows are there.
+- **A rolling solve with unequal `timeset_weights` scales the inflow in every roll as the complete solve does.**  This concerns
+  nodes with the `inflow_method` *scale_to_annual_flow* or *scale_to_annual_and_peak_flow*.
+  Before, each roll used the weights of its own time steps, so the same demand was scaled differently from roll to roll and
+  not as in a single solve.  The inflow, and with it the results, change in these models only.
+- **Unequal `timeset_weights` in a solve with `new_stepduration`: the scaled inflow meets `annual_flow`.**  A coarse step now has the
+  mean weight of its time steps everywhere: in the inflow scaling, the costs and the results, of single and rolling solves.
+  - The inflow scaling, and the costs and results of rolling solves, took the weight of the first time step (since 4.4.0; until then single
+    solves did so everywhere).
+  - *scale_to_annual_flow* did not use the weights at all in such a solve (since 4.2.0).  It now scales by the weighted
+    inflow of the period, also with representative periods of unequal weight.  Periods whose steps weigh the same are scaled as before.
+- **Unequal `timeset_weights` in a solve with a `new_stepduration` that does not divide the time blocks evenly** (10 h in steps of
+  4 h: 4, 4 and 2 h) no longer change how many hours a year the period stands for.  The weights had a mean of 1 over the coarse steps,
+  so the shorter last step counted as much as the others: with weight 1 for the first 8 h and 3 for the last 2 h, the operating
+  costs were 16 % too low.  This was so at least from 4.2.2 to 4.8.2.  The weights now have a mean of 1 over the original time
+  steps, and a coarse step has the mean of its own.  A time step without a weight counts as 0 in it, as in a solve without `new_stepduration`.
+- **`inflow_method` *scale_in_proportion* gave a node no demand in rolling solves, market stages and forecasts.**  The inflow of
+  the node was 0 in every roll, without a message, so the results had too little demand and too low costs.  This was so in all
+  4.x releases up to 4.8.2.  Now every roll has the inflow of the single solve.
+  - Affected: each rolling solve, also one that another solve contains, each stage of a market design (the single solve ones
+    too), and the forecast periods of a solve with `stochastic_branches`.  Single solves without forecasts were right.
+  - Run the scenarios with such nodes and solves again.
+  - A node with a scaling `inflow_method`, an inflow and an `annual_flow` that gets no scaling factor in a period of the solve now
+    stops the run with a message that names the node and the period.
+- **`inflow_method` *scale_in_proportion* with more than one timeline in the scenario** divided `annual_flow` by the inflow of all
+  timelines, not only by that of the period's own.  The demand was too low, for example 6.7 instead of 20 MW with a second timeline of
+  twice the inflow, also in single solves, without a message.  This was so in all 4.x releases up to 4.8.2.
+- **Forecasts on a timeset with gaps treated its time blocks as one.**  Ramp limits, minimum up and down times and storages that
+  are bound within a time block ran across the gap from one block to the next, without a message.  This could give penalties or
+  too high costs, for example 14 times the cost in a small test.  This was so at least from 4.4.0 to 4.8.2.
+  - Affected: solves with `stochastic_branches` whose timeset has gaps, when all periods on that timeline are forecasts.
+    This is so when the forecasts start at the first time step of the solve, and also when they start in a later period that
+    has a timeline of its own.
+  - Run these scenarios again.
+- **`--save-memory` frees each solve before the next one is prepared.**  Since 4.0.0 the input data and the solution of every
+  solve or roll stayed in memory until the end of the run, so a long rolling run needed more and more memory.  The same
+  held for a cold run from Python (`warm=False`).  The results do not change.  The development variable
+  `FLEXTOOL_COLD_KEEP_PROVIDER`, which had no effect, is removed.
+
 ## Release 4.8.2 (28.12.2026) — wrong results fixed in nested rolling solves, storages, cumulative CO2 caps and price ladders, reserves and lossless connections; easier FlexTool window; faster plots; changed parameter defaults stop the run (data version 90)
 
 Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter

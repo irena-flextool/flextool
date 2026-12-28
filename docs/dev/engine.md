@@ -108,7 +108,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
 
     The cells of a left-out feature in a reduced solve's steps are emptied after the tables are built
     (`process_outputs.reduced_cells`): the cascade sets `reduced_output_features` on the reduced data, the per-roll
-    writer writes it as `output_raw/reduced_detail__<roll>.parquet`, and `write_outputs` maps the markers onto
+    writer writes it as the report `reduced_detail`, and `write_outputs` maps the markers onto
     the realised steps and periods (from the solve-keyed sets before `drop_levels`) and empties the rows of the
     feature tables (`FEATURE_TABLES`). Unreduced solves write no marker, so their tables are unchanged.
 
@@ -740,7 +740,7 @@ Representative entries:
 | `_period_calc.py` | `p_period_share`, `complete_period_share_of_year`, `p_timeline_duration_in_years`. |
 | `_reserve_sets.py` | Reserve-up / reserve-down set machinery for `_reserve.py`. |
 | `_provider_io.py` (in `preprocess/`) | The shared Provider helpers every emitter routes through: `_emit` (register a frame), `_provider_key` (path → key), `_provider_get` (frame or None; `nonempty=True` also treats an empty frame as missing) / `_provider_has_key` / `_provider_frame` (provider-only frame reads), `_provider_column` (one renamed column, None when missing or empty), `_provider_lookup_positional` (provider-only read with positional column rename), the frame-cell helper `_cell_str`, `_read_csv` (positional frame, empty all-Utf8 on a miss), `_drop_blank_rows`, the readers that keep the frame's cells as they are (`_read_raw_singles`, `_read_raw_pairs`) and the native-frame row readers (`_read_singles`, `_read_pairs`, `_read_triples`, `_read_n_col`, `_read_pairs_to_dict`, `_read_keyed_float` … `_read_keyed5_float`).  An emitter imports these; it does not keep a private copy. |
-| `_vectorize.py` | Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying `__eo` / `__to` / `__po` order keys), the dict→lookup lift, the stochastic / parent-period fold, the `repr()`-based value rendering and the all-Utf8 output frames (`_to_utf8_frame`, `_rows_to_frame`, `_empty_value_frame`, `_ordered_value_frame`). |
+| `_vectorize.py` | Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying `__eo` / `__to` / `__po` order keys), the dict→lookup lift, `_value_lookup` (a lookup straight from a long frame: last value per key), the stochastic / parent-period fold, the `repr()`-based value rendering and the all-Utf8 output frames (`_to_utf8_frame`, `_rows_to_frame`, `_empty_value_frame`, `_ordered_value_frame`). |
 
 ### Vectorized per-roll emit
 
@@ -1013,7 +1013,7 @@ Spine shape — `SCALAR` → `(entity,)`, `MAP_PERIOD` → `(entity, d)`,
 `MAP_PERIOD_TIME` → `(entity, d, t)`. `polar_high` broadcasts lower-dim
 Params lazily in the LP, but a parquet writer that pivots a Param must not
 assume `(entity, d, t)`: every pivot of
-`read_parameters` (`flextool/process_outputs/_param_pivots.py`) checks `param.dims` for `"d"`
+`solve_parameters` (`flextool/process_outputs/_solve_parameters.py`) checks `param.dims` for `"d"`
 and `"t"` and, when either is missing, promotes the Param against
 `flex_data.dt` with `_param_shapes.promote_param_to_dt` before the pivot.
 Empty Params take the empty-frame fallback.
@@ -1143,7 +1143,8 @@ realization solve: the solve it realizes, which runs right before it).
 | `fix_storage_price` | `[node, period, step, p_fix_storage_price]` | Parent's storage dual fed into `p_storage_state_reference_price`. |
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
 
-**A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
+**A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one set of
+`timeset_weights` (a step has the weight of the first of the solves that holds it, `_step_weights.StepWeights.share`) and one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
 `solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
 `complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's
@@ -1188,7 +1189,7 @@ The running totals are held there (`TOTALS`):
 | `own_co2` | `[group, period, represented]` | `handoff/own_co2` | The represented tonnes of `co2` again, per solve instance: what the earlier rolls of the reading solve emitted.  `co2_max_cumulative` keeps a solve to the CO2 debt of its own rolls (removal planned for later), not to that of other solves. |
 | `co2_rounding` | `[group, period, value, represented]` | `handoff/co2_rounding` | What the solvers' tolerance leaves open in `co2`: the feasibility tolerance × the gross tonnes (emissions and removal added up; `emit/_co2_accumulators.rounding_of`).  A right side of `co2_max_annual` / `co2_max_cumulative` that asks for removal is that much looser, and W-0655 starts from it. |
 | `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh, represented]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (`_handoff_commodity.ladder_realized_shares`), in MWh of the solved hours (annual ladder) and × `years_represented` / `period_share` of the realizing solve (cumulative ladder). |
-| `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
+| `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap), weighted by unequal `timeset_weights` so that they add up to the period's hours (`_period_reach.counted_hours`, `solve._run_model._step_weights`). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 | `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew, themselves or through the solves contained in them (`TotalSpec.nested`). |
 | `user_constraint` | `[constraint, period, value, hours]` | `handoff/cumulative_user_constraint` | Realized flow and online terms (Σ step_duration · timestep_weight · terms) and hours of each `period_total` user constraint (`emit/_user_constraint_accumulators`).  Read as `user_constraint_realized` into the carry of the `process_constraint_*_period_total` rows of a solve that holds a period in part: constant × f_d_k − R / period_share, the capacity terms × (H + Hr / period_share), a fee's deviation × f_d_k. |
@@ -1905,12 +1906,6 @@ API of the other packages is in architecture.md
 - **Fail loud on schema surprises.** Prefer `FlexToolConfigError` /
   `ValueError` / `NotImplementedError` over silent fallbacks: the engine
   walks back to the input the moment a shape doesn't match.
-- **Terms that polar-high before 3.16.2 built in the wrong rows**, without an error. The common one: a `Where`
-  that adds a dimension, then a `Param` over it. `Where(var * share, rows) * factor`, with `t` only in `rows`
-  and `factor`, stood in every row that `factor` has. Write `Sum(Where(var * share, rows), over=()) * factor`,
-  or put the factor inside the `Where`. Also: a `Where` that filters on a dimension that an earlier `Where`
-  added, a `Sum` over a dimension that the constraint has too, and `Sum(..., where=)`. Every model that the tests
-  build is still checked for them (`tests/_support/lost_where.py`, which says what to write instead).
 - **LP determinism.** `flextool/engine/__init__.py::_install_polar_high_determinism`
   makes `add_var` / `add_cstr` sort their domains before assigning column /
   row ids; a script that builds an LP with `polar_high` directly must call

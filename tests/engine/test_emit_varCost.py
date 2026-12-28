@@ -325,7 +325,7 @@ def test_value_lookup_reads_like_the_row_scan():
         pA other_operational_cost p1 t1 "2.5"   -> (pA, p1, t1) = 2.5 (last wins)
         pC other_operational_cost p1 null "3"   -> (pC, p1, "") = 3.0
     """
-    from flextool.engine.preprocess.emit._period_params._entity_period import _value_lookup
+    from flextool.engine.preprocess.emit._vectorize import _value_lookup
 
     df = pl.DataFrame({
         "process": ["pA", "pA", "pB", "pA", "pC"],

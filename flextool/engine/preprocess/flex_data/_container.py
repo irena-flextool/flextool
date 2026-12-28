@@ -937,7 +937,7 @@ class FlexData:
         See :mod:`flextool.engine.output._dump_csvs` for the full mapping.
         The dump is for inspection: nothing reads it back.
 
-        ``include_heavy`` (default ``None``) controls whether the eight
+        ``include_heavy`` (default ``None``) controls whether the seven
         gigabyte-scale CSVs (``p_flow_max.csv`` and friends) are
         written.  ``None`` honours the ``FLEXTOOL_DUMP_CSVS`` env var
         (off by default); pass ``True`` to force-write them.

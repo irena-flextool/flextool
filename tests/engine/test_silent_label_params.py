@@ -9,9 +9,9 @@ Items of specs/github_issues.md:
 
 * 167: a silent-label period Map with no key in the solve resolves to nothing (``pen``).
 * 168: one ambiguous silent-label entity drops the whole parameter for its class (``avail``, ``varcost``; the
-  unconditional-write field ``self_discharge_loss``, ``sd``, is fixed by the per-entity fallback in
-  ``flextool/engine/input/_param_shapes/_resolve.py`` -- ``resolve_param_shape`` now drops only the entity with no key
-  in the solve instead of the whole parameter).  ``sd_lab`` and ``sd_const_vs_map`` extend the fix's coverage
+  unconditional-write field ``self_discharge_loss``, ``sd``, is right since each unnamed map is
+  read by itself, ``flextool/engine/input/_param_shapes/_unnamed.py``: only the entity with no key in the solve has no value,
+  not the whole parameter).  ``sd_lab`` and ``sd_const_vs_map`` extend the fix's coverage
   (T168-2).  Keys that are periods of NO solve of the database (``p2050``, ``p_none``; T168-2's former
   ``roll_sd`` / ``roll_const_vs_map`` / ``stoch_eff`` / ``stoch_const_vs_map``) now stop the run with the
   period-key error (``validate_period_keys``): ``test_silent_map_keyed_by_no_period_stops_the_run``.
@@ -40,8 +40,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db, storage_rows
+from tests.db_utils import b64, b64_map, new_db, storage_rows
 from tests.engine._lp_rows import lp_snapshot
+from tests.engine._unit_db import PLANT_CHAIN, RunCache, utf8
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -325,3 +326,139 @@ def test_roll_p2030_present_only_in_the_rolls_holding_it(cases):
     assert (len(with_p2030), len(without_p2030)) == (2, 2), "the rolls of fullYear_roll changed"
     assert all(with_p2030), f"sd_probe should be present in every roll holding p2030: {with_p2030}"
     assert not any(without_p2030), f"sd_probe should be absent from every roll NOT holding p2030: {without_p2030}"
+
+
+# ---------------------------------------------------------------------------
+# An unnamed map beside named maps: each unit and commodity has its own values, single and rolling
+# ---------------------------------------------------------------------------
+
+_RUNS = RunCache()
+SOLVE_2DAY = "y2020_2day_dispatch"
+T48 = [f"t{i:04d}" for i in range(1, 49)]
+#: 0.40, 0.41, ... 0.46, repeating.  60 MWh per step at these efficiencies burn 60 / E: 6721.622 MWh in 48 steps.
+EFF = {t: round(0.40 + 0.01 * (i % 7), 2) for i, t in enumerate(T48)}
+#: 20, 21, ... 26, repeating: 1101 in 48 steps.
+PRICE = {t: 20.0 + i % 7 for i, t in enumerate(T48)}
+_ROLLS = [["solve", SOLVE_2DAY, "solve_mode", b64("rolling_window")],
+          ["solve", SOLVE_2DAY, "rolling_solve_horizon", b64(24.0)],
+          ["solve", SOLVE_2DAY, "rolling_solve_jump", b64(24.0)]]
+
+
+def _mixed_run(tmp_path_factory, *, order: str, rolling: bool, name: str | None) -> dict:
+    """Units a-d on nodes of their own (inflow -60 per step), each fed by a commodity.  ``efficiency``: a has EFF unnamed
+    (*name* None; ``time`` for the twin), b {p2020: 0.6} named ``period``, c and d EFF named ``time``; d has
+    ``min_load_efficiency`` (min_load 0.5, efficiency there 0.25).  ``price``: a {p2020: 30} named, b PRICE unnamed, c
+    and d 20.  *order* of the rows, so of the values in the database: as listed or reversed."""
+    eff = {"a": b64_map(EFF, name), "b": b64_map({"p2020": 0.6}), "c": b64_map(EFF, "time"), "d": b64_map(EFF, "time")}
+    price = {"a": b64_map({"p2020": 30.0}), "b": b64_map(PRICE, name), "c": b64(20.0), "d": b64(20.0)}
+    entities, links, values = [], [], []
+    for x in eff:
+        unit, node, fuel, com = f"unit_{x}", f"node_{x}", f"fuel_{x}", f"com_{x}"
+        entities += [["node", node, None], ["node", fuel, None], ["unit", unit, None], ["commodity", com, None]]
+        links += [["unit__inputNode", [unit, fuel], None], ["unit__outputNode", [unit, node], None],
+                  ["commodity__node", [com, fuel], None]]
+        values += [["node", node, "node_type", b64("balance")], ["node", node, "inflow", b64(-60.0)],
+                   ["node", fuel, "node_type", b64("commodity")], ["commodity", com, "price", price[x]],
+                   ["unit", unit, "existing", b64(100.0)], ["unit", unit, "efficiency", eff[x]]]
+    values += [["unit", "unit_d", "conversion_method", b64("min_load_efficiency")],
+               ["unit", "unit_d", "startup_method", b64("linear")], ["unit", "unit_d", "min_load", b64(0.5)],
+               ["unit", "unit_d", "efficiency_at_min_load", b64(0.25)]]
+    if order == "reversed":
+        entities, links, values = entities[::-1], links[::-1], values[::-1]
+    steps, _folder, _scenario = _RUNS.get(
+        tmp_path_factory, alt="mixed_maps", base_chain=PLANT_CHAIN, entities=entities + links,
+        values=values + (_ROLLS if rolling else []))
+    return steps
+
+
+def _by_step(param, entity: str, dt: pl.DataFrame) -> dict:
+    """``{step: value}`` of *entity* (the first dimension) over the solve's ``dt``; one value per step."""
+    frame = utf8(param.frame)
+    dt = utf8(dt).select("d", "t")
+    on = [c for c in ("d", "t") if c in frame.columns]
+    frame = frame.join(dt, on=on) if on else frame.join(dt, how="cross")
+    rows = frame.filter(pl.col(frame.columns[0]) == entity).select("t", "value").rows()
+    assert len(dict(rows)) == len(rows), f"{entity}: several values in one step"
+    return dict(rows)
+
+
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+@pytest.mark.parametrize("order", ["as_listed", "reversed"])
+def test_unnamed_map_beside_named_maps_keeps_every_value(tmp_path_factory, order, rolling):
+    """Before, in a single solve: as listed, unit_c had 0.40 in every step and com_b no price; reversed, unit_a had an
+    efficiency of 1.  In rolls, as listed, com_b had no price and unit_d a wrong part-load curve."""
+    steps = _mixed_run(tmp_path_factory, order=order, rolling=rolling, name=None)
+    assert len(steps) == (2 if rolling else 1)
+    slopes: dict = {u: {} for u in "abcd"}
+    sections: dict = {}
+    prices: dict = {c: {} for c in "abcd"}
+    for step in steps.values():
+        fd = step.flex_data
+        for x in "abcd":
+            slopes[x] |= _by_step(fd.p_slope, f"unit_{x}", fd.dt)
+            prices[x] |= _by_step(fd.p_commodity_price, f"com_{x}", fd.dt)
+        sections |= _by_step(fd.p_section, "unit_d", fd.dt)
+    want = {t: 1 / e for t, e in EFF.items()}
+    assert slopes["a"] == pytest.approx(want)
+    assert slopes["b"] == pytest.approx(dict.fromkeys(T48, 1 / 0.6))
+    assert slopes["c"] == pytest.approx(want)
+    # The line through (0.5, 0.5 / 0.25) and (1, 1 / E), in fuel per unit of capacity: slope 2 (1/E - 2), section 4 - 1/E.
+    assert slopes["d"] == pytest.approx({t: 2 * (1 / e - 2) for t, e in EFF.items()})
+    assert sections == pytest.approx({t: 4 - 1 / e for t, e in EFF.items()})
+    assert prices["a"] == dict.fromkeys(T48, 30.0)
+    assert prices["b"] == PRICE
+    # 60 MWh per step: a and c burn 6721.622 MWh in the two days.
+    assert sum(60 * v for v in slopes["c"].values()) == pytest.approx(6721.622, abs=1e-3)
+
+    twin = _mixed_run(tmp_path_factory, order=order, rolling=rolling, name="time")
+    assert [s.solution.obj for s in steps.values()] == pytest.approx([s.solution.obj for s in twin.values()], rel=1e-9)
+
+
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+def test_fuel_per_output_of_an_unnamed_time_map_beside_a_period_and_a_time_map(tmp_path_factory, rolling):
+    """Fuel per output is 1 / efficiency, in a single solve and in the rolls, which read it from the database too: a (unnamed)
+    and c (named ``time``) 1 / 0.40, 1 / 0.41, ... 1 / 0.46 and again from the eighth step, b 1 / 0.60.  The second roll
+    starts at t0025, the fourth value of the row.  Before: c had 1 / 0.40 in every step."""
+    seven = [2.5, 2.4390244, 2.3809524, 2.3255814, 2.2727273, 2.2222222, 2.1739130]
+    steps = list(_mixed_run(tmp_path_factory, order="as_listed", rolling=rolling, name=None).values())
+    starts = [0, 24] if rolling else [0]
+    assert len(steps) == len(starts)
+    for step, start in zip(steps, starts):
+        fd = step.flex_data
+        slope = {u: _by_step(fd.p_slope, f"unit_{u}", fd.dt) for u in "abc"}
+        ts = T48[start:start + 24] if rolling else T48
+        want = {t: seven[(start + i) % 7] for i, t in enumerate(ts)}
+        assert slope["a"] == pytest.approx(want, abs=1e-6)
+        assert slope["c"] == pytest.approx(want, abs=1e-6)
+        assert slope["b"] == pytest.approx(dict.fromkeys(ts, 1.6666667), abs=1e-6)
+
+
+def test_empty_maps_leave_the_values_of_the_other_entities(tmp_path_factory):
+    """Commodity c's price is an empty map without a name, unit c's efficiency one named ``period`` and its availability
+    one named ``time``: no values.  The prices of a and b stay 20, their efficiencies 0.5, and the run equals the one
+    without c's three values.  Before: no commodity had a price, or the run stopped with a polars error."""
+    def model(empties: bool) -> dict:
+        entities, links, values = [], [], []
+        for x in "abc":
+            unit, node, fuel, com = f"unit_{x}", f"node_{x}", f"fuel_{x}", f"com_{x}"
+            entities += [["node", node, None], ["node", fuel, None], ["unit", unit, None], ["commodity", com, None]]
+            links += [["unit__inputNode", [unit, fuel], None], ["unit__outputNode", [unit, node], None],
+                      ["commodity__node", [com, fuel], None]]
+            values += [["node", node, "node_type", b64("balance")], ["node", node, "inflow", b64(-60.0)],
+                       ["node", fuel, "node_type", b64("commodity")], ["unit", unit, "existing", b64(100.0)]]
+            if x != "c":
+                values += [["commodity", com, "price", b64(20.0)], ["unit", unit, "efficiency", b64(0.5)]]
+        if empties:
+            values += [["commodity", "com_c", "price", b64_map({}, None)], ["unit", "unit_c", "efficiency", b64_map({})],
+                       ["unit", "unit_c", "availability", b64_map({}, "time")]]
+        steps, _folder, _scenario = _RUNS.get(tmp_path_factory, alt="empty_maps", base_chain=PLANT_CHAIN,
+                                              entities=entities + links, values=values)
+        return steps
+
+    (step,), (twin,) = model(True).values(), model(False).values()
+    fd = step.flex_data
+    for x in "ab":
+        assert _by_step(fd.p_commodity_price, f"com_{x}", fd.dt) == dict.fromkeys(T48, 20.0)
+        assert _by_step(fd.p_slope, f"unit_{x}", fd.dt) == dict.fromkeys(T48, 2.0)
+    assert _by_step(fd.p_commodity_price, "com_c", fd.dt) == {}
+    assert step.solution.obj == pytest.approx(twin.solution.obj, rel=1e-9)

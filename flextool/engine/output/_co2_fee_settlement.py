@@ -33,6 +33,7 @@ import polars as pl
 
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._axis_enums import keys_utf8
+from flextool.engine.preprocess._period_reach import counted_hours, run_periods_reached
 
 #: The families of the CO2 caps' fees in the priced-limits report.
 CO2_ANNUAL_CAP = "annual CO2 cap"
@@ -63,13 +64,13 @@ def _realized_hours(flex_data, provider) -> pl.DataFrame:
     realized = flex_data.realized_dispatch
     steps = (keys_utf8(realized.select(realized.columns[0], realized.columns[1]))
              .rename({realized.columns[0]: "d", realized.columns[1]: "t"}).unique())
-    duration = _param(flex_data.p_step_duration)
+    duration = counted_hours(provider, _param(flex_data.p_step_duration))
     parts.append(steps.join(duration, on=["d", "t"], how="inner").group_by("d").agg(pl.col("value").sum().alias("H")))
     return pl.concat(parts, how="vertical_relaxed").group_by("d").agg(pl.col("H").sum())
 
 
-def _hours_held(flex_data) -> dict[str, float]:
-    """``{period: hours}``: this solve's steps of each period up to and including its last realized step."""
+def _hours_held(flex_data, provider) -> dict[str, float]:
+    """``{period: hours}``: the hours (``_period_reach.counted_hours``) of this solve's steps of each period up to and including its last realized step."""
     from flextool.engine.preprocess._step_relations import step_position
 
     order = step_position(flex_data.dt).rename({"pos": "__i"})
@@ -79,7 +80,8 @@ def _hours_held(flex_data) -> dict[str, float]:
     last = order.join(steps, on=["d", "t"], how="semi")["__i"].max()
     if last is None:
         return {}
-    own = order.filter(pl.col("__i") <= last).join(_param(flex_data.p_step_duration), on=["d", "t"], how="inner")
+    own = order.filter(pl.col("__i") <= last).join(
+        counted_hours(provider, _param(flex_data.p_step_duration)), on=["d", "t"], how="inner")
     return dict(own.group_by("d").agg(pl.col("value").sum()).iter_rows())
 
 
@@ -135,7 +137,6 @@ def _total_rows(flex_data, carrier: pl.DataFrame, *, provider) -> list:
     from flextool.engine.model._run_totals import by_period, run_totals
     from flextool.engine.model.core._co2 import co2_totals, falling_total
     from flextool.engine.output._priced_limits_report import SETTLED_RUN, settle_ladder
-    from flextool.engine.preprocess._period_reach import run_periods_reached
     from flextool.engine.preprocess._total_periods import stretch_shares
 
     fee = _param(getattr(flex_data, "p_co2_fee_above_max_cumulative", None))
@@ -143,7 +144,7 @@ def _total_rows(flex_data, carrier: pl.DataFrame, *, provider) -> list:
     groups = getattr(flex_data, "group_co2_max_cumulative", None)
     if fee is None or quantity is None or groups is None or groups.height == 0:
         return []
-    done = dataclasses.replace(flex_data, run_periods=run_periods_reached(provider, _hours_held(flex_data)))
+    done = dataclasses.replace(flex_data, run_periods=run_periods_reached(provider, _hours_held(flex_data, provider)))
     years, reached = by_period(done, "years"), by_period(done, "reached")
     emitted = {(g, d): value for g, d, value in carrier.select("g", "d", "R_rep").iter_rows()}
     excess: dict[str, float] = {}

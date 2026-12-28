@@ -2,34 +2,31 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import polars as pl
 
-from flextool.engine.output._prices import node_period_prices
-from flextool.lean_parquet import write_lean_parquet
+from flextool.engine.output._prices import node_duals, node_period_prices
 from flextool.process_outputs.read_highs_solution import (
     _load_canonical_d_order,
     _resolve_inv_scale_the_objective,
-    _solution_frame,
 )
 
 if TYPE_CHECKING:
-    import highspy
+    from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
+    from flextool.process_outputs.roll_store import RollBlock
 
 
 def write_v_dual_node_balance_period(
-    h: "highspy.Highs",
+    sol: "Solution",
     *,
     solve_name: str,
-    output_dir: Path | str,
+    block: "RollBlock",
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
-    row_names_cache: Sequence[str] | None = None,
-    row_dual: "object | None" = None,
 ) -> "Path | None":
     """Write ``v_dual_node_balance_period__{solve}.parquet`` (``price_period``) of the ``balance_within_period`` nodes.
 
@@ -46,11 +43,10 @@ def write_v_dual_node_balance_period(
     if flex_data is None or nbp is None or nbp.height == 0:
         return None
     periods = _load_canonical_d_order(solve_name, flex_data=flex_data) or []
-    names = row_names_cache if row_names_cache is not None else h.getLp().row_names_
-    values = row_dual if row_dual is not None else h.getSolution().row_dual
-    raw = (_solution_frame(names, values, "nodeBalancePeriod_eq", ("n", "d"))
-           .rename({"value": "dual"})
-           .filter(pl.col("d").is_in(periods)))
+    raw = node_duals(sol, "nodeBalancePeriod_eq", ("n", "d"))
+    if raw is None:
+        return None
+    raw = raw.filter(pl.col("d").is_in(periods))
     if raw.height == 0:
         return None
     inv_scale = _resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective)
@@ -63,7 +59,4 @@ def write_v_dual_node_balance_period(
     index = pd.MultiIndex.from_tuples([(solve_name, d) for d in rows], names=["solve", "period"])
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
 
-    path = Path(output_dir) / f"v_dual_node_balance_period__{solve_name}.parquet"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_lean_parquet(out, path)
-    return path
+    block.variable("v_dual_node_balance_period", out)

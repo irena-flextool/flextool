@@ -1057,8 +1057,7 @@ def unscale_solution(sol: Any, plan: Layer2Plan) -> None:
 
     Mutates ``sol.col_value``, ``sol.col_dual``, ``sol.row_dual``.  Also
     mirrors the unscaled values onto ``sol.highs`` (the live solver
-    handle) so downstream writers that read ``h.getSolution().col_value``
-    see physical-coordinate values rather than the scaled solver state.
+    handle), so that it does not keep the scaled solver state.
     ``sol.obj`` is invariant under the (c→c/cf, x→cf·x) substitution
     and is left untouched.
 
@@ -1119,17 +1118,15 @@ def _push_unscaled_to_highs(
 ) -> None:
     """Mirror the unscaled values onto ``sol.highs``.
 
-    Downstream output writers (``process_outputs.read_highs_solution``)
-    consume ``h.getSolution().col_value`` directly off the solver handle;
-    without this push they would see the scaled solver state and write
-    physically-meaningless values.  Two handle types appear in practice:
+    The result writers read ``sol``; the push keeps the handle in line with it,
+    in physical units.  Two handle types appear in practice:
 
     * The duck-typed ``_SolHighsShim`` (cold HiGHS subprocess path) —
       direct attribute assignment on its ``_SolutionView``.
     * A real :class:`highspy.Highs` (in-process warm path) — round-trip
       through a fresh ``HighsSolution`` pushed via ``setSolution``.
 
-    On a real handle three things need care (items 194, 239):
+    On a real handle three things need care (item 194):
 
     * ``setSolution`` clears the basis-valid flag (the statuses stay).  A
       later re-run of the handle after a data change would then start
@@ -1139,13 +1136,9 @@ def _push_unscaled_to_highs(
     * HiGHS recomputes ``col_dual`` (and ``row_value``) from the pushed
       ``row_dual`` with the handle's *scaled* cost and matrix, whatever
       ``col_dual`` the pushed solution carries, so
-      ``h.getSolution().col_dual`` is wrong after the push.  The unscaled
-      reduced costs are kept on the handle as
-      ``_flextool_unscaled_col_dual``; the output readers take them via
-      :func:`flextool.process_outputs.read_highs_solution.handle_col_dual`
-      while the handle is unsolved since the push (model status
-      ``kNotset``).  ``row_value`` is not read by any writer.
-    * ``setSolution`` zeroes ``getObjectiveValue()`` (see below).
+      ``h.getSolution().col_dual`` is wrong after the push: read
+      ``sol.col_dual``.
+    * ``setSolution`` zeroes ``getObjectiveValue()``: read ``sol.obj``.
     """
     h = getattr(sol, "highs", None)
     if h is None:
@@ -1171,29 +1164,9 @@ def _push_unscaled_to_highs(
     # setSolution.  ``setSolution`` after ``run`` overwrites the solver's
     # stored solution — pinned by
     # ``tests/engine/autoscale/test_layer2_roundtrip.py``
-    # (``test_layer2_unscale_handle_*``).
-    #
-    # BUG (fixed): ``setSolution`` AFTER ``run`` also resets HiGHS's cached
-    # ``getObjectiveValue()`` to 0.0 (verified empirically against highspy
-    # 1.14.0).  ``write_v_obj`` reads that very value to derive
-    # ``v_obj__{solve}.parquet`` / ``total_cost.val``, so without the
-    # rescue path below the post-autoscale objective collapses to zero
-    # whenever Layer 2 fires on a warm-path solve (this manifested as
-    # the three ``test_commodity_ladder_rolling`` failures in v56).  Stash
-    # the pre-setSolution objective on the handle so the writer can
-    # prefer it over the zeroed-out cache.
+    # (``test_layer2_unscale_*``).
     import highspy
-    # Capture HiGHS's post-run objective BEFORE setSolution wipes it.
-    # ``sol.obj`` may already be the unscaled-by-Layer-2 value
-    # (Layer 2 cost-side substitution is c -> c / cf, x -> cf · x,
-    # so c^T x is invariant; ``sol.obj`` is left untouched by
-    # ``unscale_solution``).  Read straight off the handle so the
-    # rescue path captures whatever the live HiGHS just reported,
-    # including HiGHS's own user_bound_scale unscale.
-    # Plus the objective constant the handle leaves out (polar-high keeps
-    # it out of HiGHS; ``Solution.obj_offset``).
-    pre_obj = float(h.getObjectiveValue()) + float(getattr(sol, "obj_offset", 0.0) or 0.0)
-    # ``setSolution`` also resets the model status to ``kNotset`` and the
+    # ``setSolution`` resets the model status to ``kNotset`` and the
     # info counters (infeasibilities, primal-dual objective error) to "not
     # computed".  Keep a snapshot of the solve's diagnostics on the
     # Solution, so the accept/reject gate (``classify_acceptance``) judges
@@ -1233,17 +1206,6 @@ def _push_unscaled_to_highs(
             h.setBasis(basis)
         except Exception as exc:  # pragma: no cover — version-specific
             _logger.debug("Layer 2 unscale: basis not restored on the handle: %s", exc)
-    # The unscaled reduced costs, which HiGHS cannot hold (it recomputed
-    # ``col_dual`` in scaled coordinates inside ``setSolution``).
-    cd_push = new_col_dual if new_col_dual is not None else getattr(sol, "col_dual", None)
-    if cd_push is not None:
-        cd_arr = np.asarray(cd_push, dtype=np.float64)
-        if cd_arr.shape[0] == len(hs.col_value):
-            h._flextool_unscaled_col_dual = cd_arr  # type: ignore[attr-defined]
-    # Re-attach the captured objective so writers (see
-    # ``process_outputs.read_highs_solution.write_v_obj``) can
-    # bypass the zeroed ``getObjectiveValue()`` cache.
-    h._flextool_unscaled_objective = pre_obj  # type: ignore[attr-defined]
 
 
 __all__ = [

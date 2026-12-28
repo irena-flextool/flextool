@@ -396,6 +396,15 @@ def test_split_period_hours_sums_the_realized_parts_of_two_complete_solves():
     assert split_period_hours(lists, complete, realized) == {"s1": {"p1": 12.0}, "s2": {"p1": 12.0}}
 
 
+def test_split_period_hours_count_the_weights_of_each_solve():
+    """s1 realizes the first 3 steps of p1, which weigh a half in it, s2 the other 9 at weight 1: 1.5 + 9 = 10.5 h, so the
+    weighted uses of both add up to one year of the period."""
+    lists = {"s1": {"p1": _window(1, 3)}, "s2": {"p1": _window(4, 12)}}
+    hours = split_period_hours(lists, {"s1": "s1", "s2": "s2"}, {s: {"p1"} for s in lists},
+                               lambda solve, _period, step: float(step.duration) * (0.5 if solve == "s1" else 1.0))
+    assert hours == {"s1": {"p1": 10.5}, "s2": {"p1": 10.5}}
+
+
 def test_split_period_hours_ignores_a_period_a_solve_does_not_realize():
     """s2 lists p1's steps but does not realize p1: only s1 realizes it, so nothing is split."""
     lists = {"s1": {"p1": _window(1, 2)}, "s2": {"p1": _window(3, 4)}}

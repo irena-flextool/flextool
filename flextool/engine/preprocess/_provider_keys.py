@@ -74,7 +74,9 @@ SOLVE_DATA_P_ENTITY_INVESTED = "solve_data/p_entity_invested"
 SOLVE_DATA_ROLL_PERIOD_WHOLE = "solve_data/roll_period_whole"
 # (period, value) the periods that the solves of the run split (two or more complete solves realize parts of them)
 # and that this sub-solve's complete solve realizes a part of, with the hours the run realizes of each: the period's
-# length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Header-only for a
+# length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Where the solve has the
+# weights of earlier solves (_step_weights.StepWeights.share), also its forecasts of the period and a stochastic solve that
+# only plans it, with the solve's own weighted hours.  Header-only for a
 # sub-solve without such a period (written for every sub-solve, the level Provider is shared).
 SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
 # (solve, period) the periods that each complete solve of the run holds, in the order of the solve, look-ahead included
@@ -156,6 +158,13 @@ SOLVE_DATA_RP_BLOCK_FIRST = "solve_data/rp_block_first"
 SOLVE_DATA_RP_BLOCK_START_LAST = "solve_data/rp_block_start_last"
 SOLVE_DATA_RP_PERIOD_PREVIOUS = "solve_data/rp_period_previous"
 SOLVE_DATA_RP_WEIGHTS = "solve_data/rp_weights"
+# (period, time, weight) as ``timestep_weight``, but over the steps of the complete solve: the same in all its rolls.
+# The inflow scaling sums the complete solve's inflow with it (_run_model._step_weights).
+SOLVE_DATA_COMPLETE_TIMESTEP_WEIGHT = "solve_data/complete_timestep_weight"
+# (period, time, hours) the weighted hours of the sub-solve's steps in the periods with unequal timeset_weights: what a step
+# counts for in the share of its period (_run_model._step_weights; read by _period_reach.counted_hours).  Header-only
+# without them.
+SOLVE_DATA_STEP_HOURS = "solve_data/step_hours"
 
 
 # ---------------------------------------------------------------------------

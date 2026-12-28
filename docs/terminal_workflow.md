@@ -220,7 +220,7 @@ solver's native output and any crash dump.
 | Flag | Description |
 |---|---|
 | `--debug [LEVEL]` | `off` (default): user-facing messages only. `basic` (bare `--debug`): DEBUG log level and a memory checkpoint trace. `full`: `basic` plus tracemalloc-backed memory diagnostics, `solve_data/memory_diagnostics.csv`; it slows allocation-heavy phases 2-5 times |
-| `--csv-dump` | Preserve cascade debug artefacts on disk: `input/`, `solve_data/`, `cross_solve/`, and `output_raw/` mirrors. Off by default (these directories are normally cleaned up after the run) |
+| `--csv-dump` | Preserve cascade debug artefacts on disk: `input/`, `solve_data/`, `cross_solve/`, and `output_raw/` with the results of every solve or roll, one parquet file per table and solve (`<table>__<solve>.parquet`). Off by default (these directories are normally cleaned up after the run). A run that fails without it leaves the results of its finished solves in one file, `output_raw/rolls.arrows`, which only FlexTool reads; repeat the run with `--csv-dump` to look at them |
 
 **Scaling and solver tuning:**
 

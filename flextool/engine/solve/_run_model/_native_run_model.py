@@ -6,7 +6,6 @@ import csv
 import os
 import time
 from collections import defaultdict
-from pathlib import Path
 
 import polars as pl
 
@@ -40,6 +39,7 @@ from flextool.engine.solve._realized_overlap import (
     resolve_realized_dispatch_overlap,
     spans_of_time_index,
     run_solve_periods,
+    realized_period_hours,
     split_period_hours,
     unrealized_steps,
     warn_realized_dispatch_overlaps,
@@ -72,6 +72,7 @@ from flextool.engine.input._timeline import (
 
 from flextool.engine.solve._run_model._storage_frames import _RollingStorage, _frame_nodes, _restore_methods
 from flextool.engine.solve._run_model._step_clock import StepClock
+from flextool.engine.solve._run_model._step_weights import StepWeights
 from flextool.engine.solve._run_model._nested_co2 import (
     check_co2_plan_sources,
     co2_plan_quota,
@@ -412,7 +413,17 @@ def native_run_model(state, solver) -> int:
         spans_of_time_index(_time_index)))
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
-    _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names)
+    _step_weights = StepWeights(state.solve, state.timeline, state.logger)
+    _realizers: dict[str, list[str]] = {}
+    for _cs, _periods in realized_period_hours(realized_time_lists, complete_solve, _realized_period_names).items():
+        for _p in _periods:
+            _realizers.setdefault(_p, []).append(_cs)
+    # A stochastic solve weighs a shared period as the realization solve that realizes it.
+    _planner = _realization.planning_solves(all_solves, complete_solve, realization_parent)
+    _step_weights.share({_p: list(dict.fromkeys(_s for _cs in _by for _s in (_planner.get(_cs, _cs), _cs)
+                                                if _p in dict(state.solve.timesets_used_by_solves.get(_s, []))))
+                         for _p, _by in _realizers.items() if len(_by) > 1}, spans_of_time_index(_time_index))
+    _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names, _step_weights.hours)
     # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
     # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
     _run_solve_periods = run_solve_periods(all_solves, _sub_solve_periods, complete_solve)
@@ -426,6 +437,7 @@ def native_run_model(state, solver) -> int:
                                    state.timeline.timelines, state.timeline.timesets__timeline),
         realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
         _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls), _look_ahead, parent_roll,
+        _step_weights.hours,
     ) if _with_total else {}
 
     # Investment-period overlap: a period's investments should be
@@ -672,7 +684,10 @@ def native_run_model(state, solver) -> int:
     for _clock in market_clocks.values():
         _clock.place(realized_timeline.cell)
     state.market_clocks = market_clocks
-    state.market_report = (MarketReport(market_clocks, realized_timeline, Path(wf) / "output_raw",
+    # A run of one solve needs no realized slices of its parameters and sets, except for the per-roll files.
+    if state.roll_store is not None:
+        state.roll_store.wants_slices = len(all_solves) > 1 or state.roll_store.files
+    state.market_report = (MarketReport(market_clocks, realized_timeline, state.roll_store,
                                         {s: i for i, s in enumerate(all_solves)}) if market_clocks else None)
 
     # ------------------------------------------------------------------
@@ -690,6 +705,7 @@ def native_run_model(state, solver) -> int:
     previous_complete_solve = None
     last_captured_solve: str | None = None
     cached_complete_active_time_lists: dict = {}
+    cached_complete_weights: dict = {}   # {complete solve: complete_timestep_weight}
     cached_complete_step_jumps: dict = {}
     _warned_rolling_blocks: set = set()
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
@@ -943,7 +959,10 @@ def native_run_model(state, solver) -> int:
                                pl.DataFrame({"value": [bool(storage_solve_at_solve_end[i])]
                                              if state.solve.solve_modes.get(cs) == "rolling_window" else []},
                                             schema={"value": pl.Boolean}))
-        _split = _split_hours.get(cs, {})
+        # A forecast of such a period, and a stochastic solve that plans it, keep the solve's own hours of it, as they count.
+        _own_hours = _step_weights.period_hours(cs)
+        _split = {**_own_hours, **{pair[1]: _own_hours[pair[0]] for pair in period__branch_lists.get(solve, []) if pair[0] in _own_hours},
+                  **_split_hours.get(cs, {})}
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_SPLIT_PERIOD_HOURS,
                                pl.DataFrame({"period": list(_split), "value": list(_split.values())},
                                             schema={"period": pl.Utf8, "value": pl.Float64}))
@@ -1284,6 +1303,7 @@ def native_run_model(state, solver) -> int:
         # The storage plans this solve hands to the solves it contains, checked before it is solved.
         _check_nested_storage_plan(state=state, complete_solve_name=complete_solve[solve], rp_periods=rp_periods,
                                    provider=sub_solve_provider)
+        _roll_weights, _roll_hours = _step_weights.roll_frames(cs, active_time_lists[solve], period__branch_lists.get(solve, []))
         if rp_periods:
             _check_rp_solve(
                 complete_solve_name=complete_solve[solve],
@@ -1302,17 +1322,12 @@ def native_run_model(state, solver) -> int:
                     state.timeline.timeset_durations[ts_name],
                     timeline_steps,
                 ))
-            non_rp_time = {p: active_time_lists[solve][p] for p in _period_order if p not in rp_periods}
-            extra_weight_rows, _ = solve_writers._compute_timeset_cost_weight_rows(
-                non_rp_time, timesets_used, state.timeline.timeset_weights,
-                period__branch_lists.get(solve, []),
-            )
             solve_writers.emit_rp_data(
                 per_period_inputs,
                 provider=sub_solve_provider,
                 period_previous=_rp_period_previous(
                     jump_lists[solve], active_time_lists[solve], rp_periods, _period_order),
-                extra_timestep_weight_rows=extra_weight_rows,
+                extra_timestep_weights=_roll_weights.filter(~pl.col("period").is_in(rp_periods)),
             )
         else:
             # The per-solve downgrade above has already rewritten any blended-weights node to its non-RP
@@ -1321,13 +1336,16 @@ def native_run_model(state, solver) -> int:
             solve_writers.emit_empty_rp_data(
                 provider=sub_solve_provider,
             )
-            solve_writers.emit_timeset_cost_weight(
-                active_time_list=active_time_lists[solve],
-                timesets_used_by_solve=timesets_used,
-                timeset_weights=state.timeline.timeset_weights,
-                provider=sub_solve_provider,
-                period__branch=period__branch_lists.get(solve, []),
-            )
+            if _roll_weights.height > 0:
+                sub_solve_provider.put("solve_data/timestep_weight", _roll_weights)
+        # The weights over the complete solve (representative periods, which do not roll, have theirs in the frame above) and
+        # what each step counts for in the share of a period that is reached.
+        if cs not in cached_complete_weights:
+            cached_complete_weights[cs] = pl.concat([
+                sub_solve_provider.get("solve_data/timestep_weight").filter(pl.col("period").is_in(rp_periods)),
+                _step_weights.complete_frame(cs).filter(~pl.col("period").is_in(rp_periods))])
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_COMPLETE_TIMESTEP_WEIGHT, cached_complete_weights[cs])
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_STEP_HOURS, _roll_hours)
 
         state.logger.debug("Starting model creation")
 
@@ -1417,7 +1435,7 @@ def native_run_model(state, solver) -> int:
             parent_complete=complete_solve.get(parent_roll.get(solve)), parent_handoff=parent_handoff,
             active_time_lists=active_time_lists, complete_active_time_list=complete_active_time_lists,
             period_branch=period__branch_lists[solve], time_index=_time_index, provider=sub_solve_provider,
-            warned=_co2_plan_warned, own_steps=_own_steps.get(_instance_of[solve], {}))
+            warned=_co2_plan_warned, own_steps=_own_steps.get(_instance_of[solve], {}), hours_of=_step_weights.hours)
         # A later solve of a sequence that reaches the end of the model returns the free start the model began
         # forward chains at (the rolls of a rolling solve do so in _anchor_cyclic_in_rolling).
         if state.solve.solve_modes.get(complete_solve[solve]) != "rolling_window":

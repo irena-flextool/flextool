@@ -7,7 +7,10 @@ Hours that an earlier solve realized count once, by what was realized in them; t
 plans them.  Nothing of that plan is realized, so it counts nothing, whatever sample of the period it stands on.
 
 A solve that realizes what another one planned over more time (the realization of a stochastic solve, a later stage of
-a market design) has got as far as that plan: with less it could not follow it."""
+a market design) has got as far as that plan: with less it could not follow it.
+
+An hour counts by the ``timeset_weights`` of its step (:func:`counted_hours`), as the use that a limit adds up: a roll over
+steps of twice the weight uses, and may use, twice as much.  The hours of a period add up to its length all the same."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -22,7 +25,7 @@ _HOURS_TOL = 1e-6
 
 
 class PeriodHours(NamedTuple):
-    """The hours of a period in one sub-solve (``solve._realized_overlap.period_hours``).
+    """The hours of a period in one sub-solve (``solve._realized_overlap.period_hours``), as they count (:func:`counted_hours`).
 
     ``run``: what the whole run realizes of the period; ``before``: what the sub-solves before this one realized of it;
     ``window``: what this sub-solve holds of it, look-ahead included; ``length``: what its complete solve holds of it,
@@ -52,6 +55,25 @@ PERIOD_HOURS_SCHEMA = {"period": pl.Utf8, **dict.fromkeys(("run", "before", "win
                        **dict.fromkeys(("realizes", "again"), pl.Boolean), "own": pl.Float64, "furthest": pl.Float64}
 
 
+def counted_hours(provider, durations: pl.DataFrame) -> pl.DataFrame:
+    """*durations* ``[d, t, value]`` of a sub-solve's steps with the hours that each step counts for in the share of its
+    period: its duration weighted by the ``timeset_weights`` over the complete solve (``solve_data/step_hours``,
+    ``solve._run_model._step_weights``).  *durations* itself without unequal weights."""
+    weighted = provider.get(K.SOLVE_DATA_STEP_HOURS) if provider is not None and provider.has(K.SOLVE_DATA_STEP_HOURS) else None
+    if weighted is None or weighted.height == 0:
+        return durations
+    lookup = weighted.select(pl.col("period").cast(pl.Utf8).alias("_d"), pl.col("time").cast(pl.Utf8).alias("_t"),
+                             pl.col("hours").cast(pl.Float64).alias("_h"))
+    return (durations.with_columns(pl.col("d").cast(pl.Utf8).alias("_d"), pl.col("t").cast(pl.Utf8).alias("_t"))
+            .join(lookup, on=["_d", "_t"], how="left", maintain_order="left")
+            .with_columns(value=pl.coalesce("_h", pl.col("value").cast(pl.Float64))).drop("_d", "_t", "_h"))
+
+
+def whole(share: float) -> float:
+    """*share* of a period, exactly 1 when only the rounding of the sum of its hours keeps it from it."""
+    return 1.0 if abs(share - 1.0) <= 1e-9 else share
+
+
 def share_reached(hours: PeriodHours) -> tuple[float, float]:
     """``(reached, weight)`` of a period in a sub-solve.
 
@@ -76,7 +98,7 @@ def share_reached(hours: PeriodHours) -> tuple[float, float]:
     finished = hours.before > 0.0 and not hours.realizes and rest <= _HOURS_TOL
     if hours.window <= 0.0 or hours.again or finished:
         reached, weight = (hours.before / hours.run if hours.run > 0.0 else 0.0), 0.0
-    elif hours.realizes:
+    elif hours.realizes and hours.run > 0.0:
         reached, weight = (hours.before + hours.window) / hours.run, 1.0
     elif hours.before <= 0.0:
         reached, weight = hours.window / hours.length, 1.0

@@ -24,15 +24,15 @@ class SnapshotSolution:
     """Lightweight Solution-API stand-in carrying only some decision-variable frames: the investment carrier of a
     Benders solve without an accepted final solve (the cascade, ``output._benders_slice``).
 
-    The wrapper only satisfies the duck-typed contract that
-    ``_entity_all_capacity`` needs:
+    It has what the readers of the investment decisions use:
 
     * ``solution._vars`` — dict-like with the captured names as keys
       (supports ``"v_invest_p" in solution._vars``).
     * ``solution.value(name)`` — returns the captured polars long-form
       DataFrame.
+    * ``solution.obj`` — the objective in solver units (``v_obj``).
 
-    All other ``Solution`` attributes (``obj``, ``optimal``, ``highs``,
+    All other ``Solution`` attributes (``optimal``, ``highs``,
     ``col_value``, …) are intentionally absent; callers that need
     those should read the live :attr:`OrchestrationStep.solution`
     (last step only by default, or every step under
@@ -43,9 +43,15 @@ class SnapshotSolution:
     #: The noise floors the values were snapped with (``output._solution_noise.NoiseFloors``; read by
     #: ``family_threshold``), ``None`` when unknown.
     flextool_noise_floors: object = None
+    #: The objective in solver units; ``None`` when the holder of the frames does not write it.
+    obj: float | None = None
 
     def value(self, name: str) -> "pl.DataFrame":
         return self._vars[name]
+
+    def release_frames(self) -> None:
+        """Drop the frames, as ``polar_high.Solution.release_frames``."""
+        self._vars = {}
 
 
 @dataclass
@@ -153,6 +159,9 @@ class OrchestrationStep:
     or a Benders solve without an incumbent).  ``optimal`` of a Benders step stays the Benders
     convergence (``near_optimal`` ``False``), whatever the final solve gave, so the CLI exit-code scan still
     reports a non-converged Benders solve."""
+    roll_store: object | None = None
+    """What wrote the raw results of the run (``process_outputs.roll_store.RollStore``), the same on every step: the
+    output stage checks with it that the file holds all of them."""
 
 
 # ---------------------------------------------------------------------------

@@ -575,7 +575,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_unitsize                = proc["unitsize"],
             p_all_entity_unitsize     = all_entity_unitsize_param,
             p_flow_upper_existing     = p_flow_upper_existing,
-            p_slope                   = proc["slope"],
             p_commodity_price         = proc["commodity_price"],
             pd_neg_cap                = pd_neg_cap,
 
@@ -734,7 +733,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # their owning structural set is present.  ``_apply_db_overrides``
         # produces these in ``apply_derived_b`` / ``apply_derived_e``, but
         # the synthetic-solve early-return skips passes 3-10 entirely (the
-        # same gap class as RESERVE-1 / SECTION-1 documented in that
+        # same gap class as RESERVE-1 / CURVE-1 documented in that
         # function).  On a synthetic / rolling sub-solve they are then left
         # ``None`` while the ctor-built index sets (``flow_constraint_idx``,
         # ``process_source_sink``, ``nodeState``) are populated — and the
@@ -796,7 +795,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         from flextool.engine.preprocess.params._piecewise import apply_piecewise_curves
         apply_piecewise_curves(flex_data, db_reader, provider)
         # One-variable connections: an efficiency that is not a unit conversion is not used.
-        _drv_k1.apply_one_variable_efficiency(flex_data, db_reader, provider)
+        _drv_k1.apply_one_variable_efficiency(flex_data, db_reader)
 
         # The investment-chain carriers from the provider's handoff keys (:func:`_overlay_handoff`, override first):
         # the divested capacity on every database-read sub-solve (an override can reach the first one too), the
@@ -812,6 +811,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
                                           handoff=handoff, ctx=ctx,
                                           provider=provider)
 
+        if not provider.has("solve_data/timestep_weight") and getattr(flex_data, "dt", None) is not None:
+            from flextool.engine.preprocess.params._derived import timestep_weight_without_run
+            flex_data.p_timestep_weight = timestep_weight_without_run(
+                db_reader, flex_data.dt, ctx.solve_name if ctx is not None else None)
+
         # ``p_window_fraction``: the share of each period's complete-solve hours that this sub-solve's
         # dt covers.  ``apply_derived_a`` sets it to 1.0 next to ``p_period_share``; the sub-solves that
         # skip it (rolls, synthetic nested sub-solves) get it here from their own step durations and the
@@ -820,7 +824,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                 and flex_data.p_step_duration is not None and flex_data.p_period_share is not None):
             from flextool.engine.preprocess.params._derived import p_window_fraction_from_shares
             flex_data.p_window_fraction = p_window_fraction_from_shares(
-                flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share)
+                flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share, provider=provider)
 
         # The delay's time shift over this sub-solve's steps and the inflow its delayed units realized before it
         # (handoff/delay_history, solve._realized_delay), now that the window fractions are known.

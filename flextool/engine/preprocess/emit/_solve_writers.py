@@ -31,8 +31,7 @@ terminator preserved through the snapshot path matches the legacy
 
 The scaling CSVs use ``%.17g`` repr formatting for round-trip safety.
 ``emit_rp_data`` preserves the canonical ordering and the
-``weight > 1e-10`` epsilon filter.  ``emit_timeset_cost_weight`` uses
-``%.10g`` for the normalised float.
+``weight > 1e-10`` epsilon filter.
 """
 from __future__ import annotations
 
@@ -1101,21 +1100,17 @@ def emit_rp_data(
     ),
     *, provider,
     period_previous: "list[tuple[str, str]] | None" = None,
-    extra_timestep_weight_rows: "list[tuple[Any, ...]] | None" = None,
+    extra_timestep_weights: "pl.DataFrame | None" = None,
 ) -> None:
     """Emit the representative-period frames of a solve (:func:`_compute_rp_frames`) to the Provider.
 
-    ``extra_timestep_weight_rows`` are ``(period, time, weight)`` rows of the solve's periods without
-    representative periods (their ``timeset_weights``), appended to ``timestep_weight`` as rendered by
-    :func:`_compute_timeset_cost_weight_rows`.
+    ``extra_timestep_weights`` are the ``(period, time, weight)`` rows of the solve's periods without
+    representative periods (their ``timeset_weights``, ``_run_model._step_weights``), appended to ``timestep_weight``.
     """
     frames = _compute_rp_frames(per_period_inputs, period_previous)
-    if extra_timestep_weight_rows:
+    if extra_timestep_weights is not None and extra_timestep_weights.height > 0:
         frames["timestep_weight.csv"] = pl.concat(
-            [frames["timestep_weight.csv"],
-             _to_utf8_frame(("period", "time", "weight"), extra_timestep_weight_rows)],
-            how="vertical",
-        )
+            [frames["timestep_weight.csv"], extra_timestep_weights], how="vertical")
     for basename, df in frames.items():
         _emit(provider, _RP_BASENAME_TO_PROVIDER_KEY[basename], df)
 
@@ -1137,59 +1132,6 @@ def _with_branch_period_timesets(
                 out.append((branch, timeset))
                 own.add(branch)
     return out
-
-
-def _compute_timeset_cost_weight_rows(
-    active_time_list: dict[str, list],
-    timesets_used_by_solve: list[tuple[str, str]],
-    timeset_weights: dict[str, dict[str, float]],
-    period__branch: "list[tuple[str, str]] | None" = None,
-) -> tuple[list[tuple[Any, ...]], bool]:
-    """Shared compute for :func:`emit_timeset_cost_weight`.
-    Returns ``(rows, any_written)``.  The stochastic branch periods of ``period__branch``
-    (``(anchor, branch)`` rows) take their anchor period's timeset weights.  Each name's weights are scaled to mean
-    1 over its steps, except under a split realization roll (an anchor with steps): one scale over the path, the
-    anchor's jump steps and a branch period's tail (the same roll without forecasts; every tail has the same steps).
-    """
-    rows: list[tuple[Any, ...]] = []
-    any_written = False
-    tail_of = {a: b for a, b in reversed(period__branch or ()) if a != b and active_time_list.get(a)}
-    jump_of = {b: a for a, b in (period__branch or ()) if a in tail_of and a != b}
-    for period, timeset in _with_branch_period_timesets(timesets_used_by_solve, period__branch):
-        weights = timeset_weights.get(timeset)
-        active_steps = active_time_list.get(period, [])
-        if weights is None or not active_steps:
-            continue
-        raw = [float(weights.get(step.timestep, 0.0)) for step in active_steps]
-        path = [*active_time_list.get(jump_of.get(period), []), *active_steps,
-                *active_time_list.get(tail_of.get(period), [])]
-        total = sum(float(weights.get(step.timestep, 0.0)) for step in path)
-        n = len(path)
-        if total <= 0 or n == 0:
-            continue
-        scale = n / total
-        for step, w in zip(active_steps, raw):
-            rows.append((period, step.timestep, f"{w * scale:.10g}"))
-        any_written = True
-    return rows, any_written
-
-
-def emit_timeset_cost_weight(
-    active_time_list: dict[str, list],
-    timesets_used_by_solve: list[tuple[str, str]],
-    timeset_weights: dict[str, dict[str, float]],
-    *, provider,
-    period__branch: "list[tuple[str, str]] | None" = None,
-) -> bool:
-    """Emit ``timeset_cost_weight`` to the Provider."""
-    rows, any_written = _compute_timeset_cost_weight_rows(
-        active_time_list, timesets_used_by_solve, timeset_weights, period__branch,
-    )
-    if not any_written:
-        return False
-    _emit(provider, "solve_data/timestep_weight.csv",
-                   _to_utf8_frame(("period", "time", "weight"), rows))
-    return True
 
 
 _EMPTY_RP_HEADERS: dict[str, tuple[str, ...]] = {

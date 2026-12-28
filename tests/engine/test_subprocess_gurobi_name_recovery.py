@@ -43,7 +43,6 @@ from flextool.engine.solve._subprocess_solve import (
     _col_names_from_vars,
     _generic_col_id,
     _generic_row_id,
-    _row_names_from_cstrs,
     _SolHighsShim,
     _solve_commercial_subprocess,
 )
@@ -119,33 +118,6 @@ def test_col_names_recoverable_after_release(tmp_path: Path) -> None:
     pb.write_mps(str(tmp_path / "m.mps"), release=True, emit_names=False)
     assert getattr(pb, "_released", False) is True
     assert _col_names_from_vars(pb) == _expected_names(["A", "B", "C"])
-
-
-def test_row_names_from_cstrs_before_release() -> None:
-    """Row names mirror the ``family[dims]`` format, in declaration /
-    row-id order — and must be read BEFORE release drops ``_cstrs``."""
-    pb = _cost_lp(["A", "B"], costs=[1.0, 2.0])
-    # The single scalar-``over`` constraint 'bal' has no dims → bare name.
-    assert _row_names_from_cstrs(pb) == ["bal"]
-
-    # A dimensioned constraint yields one row name per row.
-    idx = pl.DataFrame({"node": ["A", "B"], "period": ["p0", "p0"]})
-    pb2 = Problem()
-    y = pb2.add_var("y", ("node", "period"), idx, lower=0.0)
-    pb2.add_cstr(
-        "cap", over=idx, sense="<=",
-        lhs_terms={"y": y}, rhs_terms={"c": 5.0},
-    )
-    pb2.set_objective(Sum(y, over=("node", "period")))
-    assert _row_names_from_cstrs(pb2) == ["cap[A,p0]", "cap[B,p0]"]
-
-
-def test_row_names_dropped_by_release(tmp_path: Path) -> None:
-    pb = _cost_lp(["A", "B"], costs=[1.0, 2.0])
-    pb.write_mps(str(tmp_path / "m.mps"), release=True, emit_names=False)
-    # _cstrs is cleared on release → empty; this is WHY the path snapshots
-    # row names before writing the MPS.
-    assert _row_names_from_cstrs(pb) == []
 
 
 def test_col_names_scalar_var_uses_bare_family_name() -> None:
@@ -263,7 +235,7 @@ def test_commercial_path_maps_generic_primal_by_index(
     assert sol.optimal is True
     assert isinstance(sol.highs, _SolHighsShim)
     # Real (space-bearing) names recovered from _vars, primal by index.
-    assert list(sol.highs.allVariableNames()) == _expected_names(nodes)
+    assert sol.col_names == _expected_names(nodes)
     np.testing.assert_allclose(sol.col_value, [10.0, 5.0, 0.0])
     assert sol.row_names == []          # Gurobi .sol carries no duals
     assert sol.row_dual.size == 0
@@ -468,8 +440,8 @@ def test_real_commercial_solver_handles_spaces(
 
     assert sol.optimal is True
     assert isinstance(sol.highs, _SolHighsShim)
-    assert list(sol.highs.allVariableNames()) == _expected_names(nodes)
-    by_name = dict(zip(sol.highs.allVariableNames(), sol.col_value))
+    assert sol.col_names == _expected_names(nodes)
+    by_name = dict(zip(sol.col_names, sol.col_value))
     # cheapest-first fill: coal 10, gas 5, wind 0 — mapped onto real names.
     assert by_name["x[coal fired,p0]"] == pytest.approx(10.0, abs=1e-6)
     assert by_name["x[gas,p0]"] == pytest.approx(5.0, abs=1e-6)
@@ -679,6 +651,37 @@ def test_gurobi_text_result_without_a_status_line_is_not_optimal(tmp_path, monke
     assert (sol.shim_status, sol.optimal) == ("NO_STATUS", False)
     acc = classify_acceptance(sol, ranges_post=None, solve_name="unit")
     assert not acc.accepted and "LogToConsole 1" in acc.message and "(solver status NO_STATUS)" in acc.message
+
+
+@posix_stub
+def test_cplex_duals_are_read_by_constraint_family(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """min x[A] + 2 x[B] with ``bal`` x[A] + x[B] >= 5 and ``floor[n]`` x >= 1.  x[B] stays at its floor 1 and x[A] = 4,
+    cost 6.  One more unit of ``bal`` comes from x[A]: 1.  The floor of x[B] costs 2 - 1 = 1, that of x[A] is slack: 0.
+    The file lists the rows by generic name, in another order; ``R0000001`` would be the objective, so ``bal`` is
+    ``R0000002``."""
+    n = pl.DataFrame({"n": ["A", "B b"]})
+    pb = Problem()
+    x = pb.add_var("x", "n", n, lower=0.0)
+    pb.add_cstr("bal", sense=">=", lhs_terms={"x": Sum(x, over=("n",))}, rhs_terms={"need": 5.0})
+    pb.add_cstr("floor", over=n, sense=">=", lhs_terms={"x": x}, rhs_terms={"min": 1.0})
+    pb.set_objective(Sum(x * Param(("n",), n.with_columns(value=pl.Series([1.0, 2.0]))), over=("n",)))
+    solution = ('<?xml version="1.0"?>\n<CPLEXSolution version="1.2">\n'
+                ' <header objectiveValue="6" solutionStatusValue="1" solutionStatusString="optimal"/>\n'
+                ' <linearConstraints><constraint name="R0000004" index="2" dual="1"/>'
+                '<constraint name="R0000002" index="0" dual="1"/><constraint name="R0000003" index="1" dual="0"/>'
+                '</linearConstraints>\n'
+                ' <variables><variable name="C0000001" index="0" value="4"/>'
+                '<variable name="C0000002" index="1" value="1"/></variables>\n</CPLEXSolution>\n')
+    stub = tmp_path / "fake_cplex"
+    stub.write_text(f"#!{sys.executable}\nimport re, sys\n"
+                    "path = re.search(r'^write (.+) sol$', sys.stdin.read(), re.M).group(1)\n"
+                    f"open(path, 'w').write({solution!r})\n", encoding="utf-8")
+    stub.chmod(stub.stat().st_mode | stat.S_IRWXU)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
+    sol = _solve_commercial_subprocess(pb, "cplex", options=None, solve_name="unit", logger=None, work_folder=None)
+    assert sol.value("x").rows() == [("A", 4.0), ("B b", 1.0)]
+    assert sol.dual("bal").rows() == [(1.0,)]
+    assert sol.dual("floor").rows() == [("A", 0.0), ("B b", 1.0)]
 
 
 def _cplex_file(tmp_path: Path, status_string: str, status_value: str | None) -> Path:

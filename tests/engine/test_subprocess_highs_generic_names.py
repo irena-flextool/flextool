@@ -126,6 +126,8 @@ def test_entity_name_with_a_space_solves_as_in_process() -> None:
     assert sol.value("x").sort("u").rows() == [("Battery Farm", pytest.approx(6.0)), ("Grid", pytest.approx(2.0))]
     assert sol.obj == pytest.approx(12.0)
     assert sol.row_dual.tolist() == pytest.approx([1.0, 3.0])
+    assert sol.dual("need").rows() == [("Battery Farm", pytest.approx(1.0)), ("Grid", pytest.approx(3.0))]
+    assert sol.reduced_cost("x").rows() == [("Battery Farm", pytest.approx(0.0)), ("Grid", pytest.approx(0.0))]
 
     ref = _spaced_name_problem().solve()
     assert _values(sol, "x") == pytest.approx(_values(ref, "x"))

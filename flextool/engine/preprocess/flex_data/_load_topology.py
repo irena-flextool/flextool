@@ -199,7 +199,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
                                        "flow_to_n","flow_from_n",
                                        "flow_from_commodity_eff",
                                        "flow_from_commodity_noEff",
-                                       "unitsize","slope","commodity_price",
+                                       "unitsize","commodity_price",
                                        "pss_source_canonical","pss_sink_canonical")}
 
     from flextool.engine.preprocess.params._projection import process_source_sink_canonical, _try_entities
@@ -299,12 +299,6 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
     unitsize_p = (unitsize_long.pipe(rename_to_axis, {"e": "p"})
                        .filter(pl.col("p").is_in(pss["p"].unique())))
 
-    # ``p_slope`` is produced by ``apply_derived_b.p_slope_from_source``; this provider seed is kept for
-    # synthetic per-sub-solve names. The DB overlay normally wins.
-    slope_long = _read_long_per_entity(sd / "pdtProcess_slope.csv",
-                                         rename={"entity":"p"},
-                                         provider=provider)
-
     return dict(
         pss = pss,
         pss_eff = pss_eff,
@@ -320,7 +314,6 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
         pss_source_canonical = pss_source_canonical,
         pss_sink_canonical   = pss_sink_canonical,
         unitsize = Param(("p",), unitsize_p.select("p","value")),
-        slope = Param(("p","d","t"), slope_long.select("p","d","t","value")),
         # ``p_commodity_price`` comes from ``params._direct``; the model/core ``PROCESSES`` invariant needs the
         # field non-None, so the seed is an empty Param (its joins give no rows, as zero prices would).
         commodity_price = Param(("c","d","t"), pl.DataFrame(schema={

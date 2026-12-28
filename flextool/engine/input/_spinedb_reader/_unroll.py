@@ -4,6 +4,8 @@ TimeSeries, Array) into per-column lists, places the period / time levels of the
 parameters row by row, casts the frame against the axis contract and materialises it."""
 from __future__ import annotations
 
+import copy
+import hashlib
 import logging
 from typing import Any
 
@@ -113,6 +115,54 @@ def first_branch(level: Any) -> Any:
     """The value of a non-empty map level that tells the depth and the labels of the levels below it: the first one,
     an empty map passed over where it can be (it holds no value, so it says nothing about them)."""
     return next((v for v in level.values if not (hasattr(v, "indexes") and len(v.values) == 0)), level.values[0])
+
+
+def holds_nothing(value: Any) -> bool:
+    """Whether *value* is a map without a value in it: empty, or with empty maps only."""
+    from spinedb_api.parameter_value import Map
+    return isinstance(value, Map) and all(isinstance(v, Map) and holds_nothing(v) for v in value.values)
+
+
+def _text_keys(value: Any) -> "np.ndarray | None":
+    """The bytes of the first level's keys when they are an array of texts, else None."""
+    keys = value.indexes
+    if isinstance(keys, np.ndarray) and keys.dtype.kind == "U":
+        return np.ascontiguousarray(keys).view(np.ndarray).view(np.uint8)
+    return None
+
+
+def same_keys(a: Any, b: Any) -> bool:
+    """Whether two maps certainly have the same keys on the first level (a comparison of the arrays' bytes)."""
+    x, y = _text_keys(a), _text_keys(b)
+    return x is not None and y is not None and a.indexes.dtype == b.indexes.dtype and np.array_equal(x, y)
+
+
+def keys_digest(value: Any) -> Any:
+    """Equal for maps with the same keys on the first level (as a rule all series of a model), at a tenth of the cost of
+    their texts; the map's own identity when its keys are not an array of texts."""
+    keys = _text_keys(value)
+    if keys is None:
+        return id(value)
+    return value.indexes.dtype.str, hashlib.blake2b(keys, digest_size=16).digest()
+
+
+def level_keys(value: Any) -> "list[str]":
+    """The keys of the first level of an indexed *value*, as the texts that the unrolled frame has."""
+    keys = value.indexes.tolist() if isinstance(value.indexes, np.ndarray) and value.indexes.dtype.kind == "U" else list(
+        value.indexes)
+    return keys if set(map(type, keys)) <= {str} else [str(_coerce_index(k)) for k in keys]
+
+
+def renamed_levels(value: Any, names: "tuple[str, ...]") -> Any:
+    """A copy of the map *value* whose levels have the index *names*; its keys and numbers are shared."""
+    from spinedb_api.parameter_value import Map
+    if not names or not isinstance(value, Map):
+        return value
+    out = copy.copy(value)
+    out.index_name = names[0]
+    if len(names) > 1:
+        out.values = [renamed_levels(v, names[1:]) for v in value.values]
+    return out
 
 
 class _ValueUnroll:

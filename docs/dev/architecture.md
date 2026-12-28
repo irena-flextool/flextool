@@ -59,8 +59,7 @@ Key invariants:
   before the engine sees it.
 - **Lazy polars, in-memory.** Frames stay as `LazyFrame` until they reach
   `polar_high`, which assembles the HiGHS matrix. Solver variables / duals
-  are read back from the live `highspy.Highs` instance — no intermediate
-  solver files.
+  are read back from the `polar_high.Solution` of the solve, in memory.
 - **Parquet is the canonical output.** CSV / Excel / PNG / GUI plots all
   read from the parquets the cascade just wrote. Scenario comparison loads
   multi-scenario parquet sets and emits combined renderings.
@@ -333,7 +332,7 @@ packages rely on.
 
 The output cascade has the same contract as the loader: every writer —
 `flextool/process_outputs/read_highs_solution/`,
-`flextool/process_outputs/{handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py`
+`flextool/process_outputs/{handoff_writers,read_variables,roll_store,persist_realized_slice,write_outputs}.py`
 and `engine/output/_writer.py` — sources its values from the sub-solve's
 `FlexData`, `FlexDataProvider` or `OutputWriterState` (cross-solve writer
 scratch: `divested`, `existing` / `invested`, `mirrors_written`), never from `input/` or `solve_data/` on the
@@ -352,16 +351,30 @@ handoff-mirror CSVs under `solve_data/` (`p_entity_divested`,
 write-only `--csv-dump` debug output.
 
 Because nothing reads the work folder back, **FlexTool supports exactly one run per work folder at a time**: a
-second concurrent cascade into the same folder is not supported (its parquets would interleave with the first's,
-and whichever run finishes first deletes the other's stash). `run_orchestration`'s `_bootstrap_dirs` clears the
-*previous* run's own leftovers at the start of every cascade — `output_raw/` (`rmtree` + recreate: the per-roll
-parquet stash, `_solve_order.txt`, `manifest.json`) and the `solve_data/` handoff-mirror basenames
+second concurrent cascade into the same folder is not supported (the first one stops at its next write to
+`rolls.arrows`, or in its output stage, because the file is no longer its own). `run_orchestration`'s `_bootstrap_dirs` clears the
+*previous* run's own leftovers at the start of every cascade — `output_raw/` (`rmtree` + recreate: `rolls.arrows` and the
+files of a `--csv-dump` run) and the `solve_data/` handoff-mirror basenames
 (`handoff_writers.MIRROR_FILES`) — so a reused folder (the CLI-in-cwd rerun case, e.g. after a failed run or a
 `--csv-dump` run) cannot leak a prior run's output into this one
-(`union_realized_slice.has_persisted_slices` would otherwise union stale per-roll parquets into the fresh run).
+(the new results would be added after the old ones).
 `input/` and every other `solve_data/*` file (dump / debug output) are left alone. A symlinked `output_raw/` is
 refused rather than followed. The GUI and Spine Toolbox give each job / execution a fresh work folder, so
 this clearing is a no-op there. `ExecutionManager` starts at most one job per output folder ("Run record").
+
+#### Results of the solves (`rolls.arrows`)
+
+Every solve or roll adds its results as one block to `output_raw/rolls.arrows`
+(`process_outputs/roll_store.py`: variables, duals, the realized parameter and set slices, the reports), and
+`write_outputs` reads the file once at the end, so the results of the rolls are never all in memory. The order of
+the blocks is the order of the solves. A block is a row of parts of limited size, each with a checksum, so a large
+solve is not in memory twice and a file that was cut off, damaged or lost a solve is an error, never a wrong table;
+`write_outputs(roll_store=...)` checks that the file holds every block of this run. The file is closed after each
+write, so Windows has no open handle between the solves. A new result of a solve
+goes through `RollBlock` (`.variable_cells`, `.parameter`, `.set`, `.report`), never into a file of its own. A run of one
+solve writes no parameters and sets: the output stage has them in memory. The file is deleted after a
+successful run. With `--csv-dump` every block is also unpacked into `output_raw/<table>__<roll>.parquet`, for
+looking at single solves; no program reads these files.
 
 #### CSV dump
 
@@ -381,7 +394,7 @@ author's `index_name`, defaulting to the silent `"x"` when unset — so a column
 misclassifies a time series as a scalar and broadcasts it with a `how="cross"` Cartesian product against the full
 `(d,t)` grid. On long timelines that overflows polars' 2³² row index; on short ones it silently flattens the time
 variation via a downstream `unique([...])`. Route every param→`(d,t)` broadcast through `resolve_param_shape`
-(DB-metadata shape + value-domain probing) → `broadcast_to_period_time` (keeps the Param at its authored shape, no
+(DB-metadata shape, unnamed levels named by their keys) → `broadcast_to_period_time` (keeps the Param at its authored shape, no
 cross-product) → `promote_param_to_dt` (narrowing inner-join on the carried axis). A new parameter that needs this
 must be added to `PARAM_ALLOWED_SHAPES` (scalar, `1d_map[period]`, `1d_map[time]`, `2d_map[period,time]`, …); a
 mismatch raises `FlexToolConfigError`.
@@ -419,18 +432,22 @@ shown, then "and N more"), and refuses a step that combines `inf` and `-inf` (it
 `tests/engine/test_limit_inf_no_limit.py` (LP with `inf` = LP with a non-binding value minus that period's rows,
 single / rolling / stochastic).
 
-##### Silent-label Maps are resolved per entity, not per parameter
+##### Unnamed map levels are named first, each value by itself
 
-When a Map has no explicit `index_name` (`"x"` or empty) and the registry admits both a period and a time shape at
-that depth, `resolve_param_shape` first probes the union of every entity's keys against the solve's `(d, t)`. When
-that stays ambiguous (no entity's keys overlap the solve, or different entities overlap different axes) each silent
-entity is classified on its own (`_silent_entity_axes`): an entity never decides another entity's shape. An entity
-with no key in the active solve has no value in that solve — it is removed from the frame as if it had authored
-nothing (the parameter's default applies); when every entity is removed the frame falls through to the source's
-default-broadcast path. An entity whose keys match both axes raises, naming it. Tests:
-`tests/engine/test_param_shapes_silent_per_entity.py`, `tests/engine/test_silent_label_params.py`.
+Spine stores a Map level without an `index_name` as `"x"` (or empty). The reader places a named level by its name and an
+unnamed one by position, so `resolve_param_shape` reads the parameter from a view in which every level has a name
+(`_param_shapes/_unnamed.py`, `named_view`; `with_index_names` of the readers). A level takes the only name that the
+allow-list has for it at its value's depth; the one level of a map that may be over periods or over time is named by its
+own keys (`_axis_by_keys`): `time` when a key is a step of a timeline, else `period`; keys that are both a period (of any
+solve of the scenario) and a step raise `FlexToolConfigError`, naming the entity. An entity never decides another
+entity's shape, and neither does the order in the database, the roll or the solve: an unnamed map gives what the same map with
+the name gives, coverage errors of limits and coarse steps (`new_stepduration`) included. A source without a timeline
+(`InMemoryReader` in tests) has the active solve's periods and steps only: there a map without a key in the solve has no
+value. Parameters with one shape per depth and maps of one depth are read by position as they are. Tests:
+`tests/engine/test_mixed_shape_dual_axis.py`, `tests/engine/test_param_shapes_silent_per_entity.py`,
+`tests/engine/test_silent_label_params.py`.
 
-##### Every entity's index path is checked; unnamed maps of different depths are read per depth
+##### Every entity's index path is checked
 
 Before any shape is resolved, `_check_entity_label_paths` checks each entity's own raw label path
 (`parameter_entity_label_paths`): a depth that is not the `shape_rank` of an allowed shape, or an explicit name that
@@ -438,16 +455,11 @@ no allowed shape of that depth has on that level (`period` / `time`; for the pri
 ladder is the period and the tier and price / quantity levels may not be named `period` / `time`), raises
 `FlexToolConfigError` in plain words (`allowed_shapes_in_words`): *"commodity 'coal', parameter 'price': the value
 has 2 index levels; this parameter takes a constant, or a map over periods or over time (1 level)"*. A depth that
-stays ambiguous between allowed shapes is accepted; value-domain probing decides it. `shape_rank(shape)` =
+stays ambiguous between allowed shapes is accepted; the keys decide it (`_axis_by_keys`). `shape_rank(shape)` =
 `len(_SHAPE_LABELS[shape])` is the one source of a shape's depth (also the schema's map rank,
 `tests/engine/test_schema_shape_consistency.py`).
 
-When a non-ladder parameter's entities have maps of more than one depth and some level is unnamed, the reader's
-single positional unroll cannot place them, so `_resolve_by_depth` resolves each depth group on a `_view_without`
-the others (as `resolve_facet_groups` does for ladders) and unions the groups into one `[entities, period, t,
-value]` frame (`_axis_frame_resolved`). It raises only where those rules cannot place a group: keys on both axes,
-or an ambiguous group without a `period_filter`. With every level named, the reader places rows by label. When an
-unnamed map's shape was read from its depth or keys, `resolve_param_shape` prints one coded note per (class,
+When an unnamed map's shape was read from its depth or keys, `resolve_param_shape` prints one coded note per (class,
 parameter) and run (`run_warnings`); ladders are left out.
 
 ##### Solve-step aggregation (`new_stepduration` of a solve)
@@ -545,10 +557,9 @@ Spine DB the engine consumes.
 Three-layer architecture:
 
 ```
-Solution extraction (in-memory, from highspy.Highs):
+Solution extraction (in-memory, from polar_high.Solution):
   read_highs_solution/           VARIABLE_SPECS (_specs.py) — variables, row duals,
-                                 column duals harvested directly from
-                                 the live solver instance.
+                                 column duals of the solve.
 
 Post-processing (parquet-backed calculations):
   drop_levels.py                 Strip 'solve' level from time-indexed objects.
@@ -560,7 +571,12 @@ Post-processing (parquet-backed calculations):
   calc_group_flows.py            Group-level flow aggregations.
   process_results.py             Coordinator: calls calc_* in order.
   handoff_writers.py             SolveHandoff CSV mirrors (csv_dump only).
-  solve_order.py                 Solve-sequence reconstruction.
+  roll_store.py                  The results of all solves in one file (rolls.arrows): writer, reader.
+  _solve_parameters.py           The parameters that vary by solve, one list for the whole solve and its realized part.
+  _solve_sets.py                 The sets that vary by solve, in the same way.
+  _solve_tables.py               Places the cells of those parameters (polars frames -> matrices).
+  persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
+  solve_order.py                 Solve labels of the per-period tables.
 
 Output formatting:
   out_capacity.py                Unit / connection / node capacity tables.
@@ -1056,12 +1072,16 @@ unit-commitment continuity rule and the recipe for a new handoff carrier are in
 ## Solution extraction
 
 `process_outputs.read_highs_solution._specs.VARIABLE_SPECS` declares every
-variable and dual to harvest from the live `highspy.Highs` instance:
+variable and dual to harvest from the solve's `polar_high.Solution`:
 `v_flow`, `v_state`, `v_invest`, `v_divest`, `vq_*`, period / total /
 cumulative invest-cap duals, `co2_max_*` duals, the discount-factor-adjusted
 `v_dual_node_balance`, and so on. Each `VariableSpec` carries a
 `value_scale` multiplier (for duals the solve's `1 / scale_the_objective`, read at write time) so the
 objective scaling is undone before the parquet is written.
+
+Values, reduced costs and constraint duals are read as polars frames with
+the index columns of the variable or constraint (`engine/output/_solution_frames.py`),
+not by LP names.
 
 To add a new variable or dual: append a `VariableSpec` to `VARIABLE_SPECS`.
 No other changes required.

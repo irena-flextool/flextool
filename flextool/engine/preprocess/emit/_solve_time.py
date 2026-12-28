@@ -91,7 +91,7 @@ def run(
     na_window = state.solve.operational_window_for(solve_name)
     na_invest_window = state.solve.invest_tie_periods_for(solve_name)
     _per_solve.emit_per_solve_sets(
-        solve_data_dir, provider=provider, na_window=na_window,
+        solve_data_dir, provider=provider, solve_name=solve_name, na_window=na_window,
         na_invest_window=na_invest_window,
     )
     _ck("per_solve_sets")
@@ -104,7 +104,7 @@ def run(
     _ck("entity_period_calc_params")
     # ── L1 batch 17: node-inflow scaling family ───────────────────────
     _inflow_scaling.emit_node_inflow_scaling_params(input_dir, solve_data_dir, provider=provider,
-                                                    source=state.input_source)
+                                                    solve_name=solve_name)
     _ck("node_inflow_scaling_params")
     # ── the existing capacity from the cohorts (the retirement options of the investment sets below read it) ──
     from flextool.engine.preprocess.emit import _chain_params as _chain
@@ -212,15 +212,9 @@ def run(
     # ── L0 batch 55 ───────────────────────────────────────────────────
     _period.emit_pdtProfile(input_dir, solve_data_dir, provider=provider)
     _ck("pdtProfile")
-    # ── L1/L2/L3 batch 57 ─────────────────────────────────────────────
-    _period.emit_pdtConversion_rate_section_slope(input_dir, solve_data_dir, provider=provider)
-    _ck("pdtConversion_rate_section_slope")
     # ── L9/L10 batch 60: capacity max chain ───────────────────────────
     _chain.emit_p_entity_capacity_max_chain(input_dir, solve_data_dir, provider=provider)
     _ck("p_entity_capacity_max_chain")
-    # ── L0/L1 batch 63: delay weight ──────────────────────────────────
-    _arc.emit_p_process_delay_weight(input_dir, solve_data_dir, provider=provider)
-    _ck("p_process_delay_weight")
     # ── L0/L1 batch 65: small set derivations ─────────────────────────
     _arc.emit_small_set_derivations(solve_data_dir, provider=provider)
     _ck("small_set_derivations")

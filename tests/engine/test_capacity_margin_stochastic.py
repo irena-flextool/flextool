@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine._unit_db import b64, build, make_db, run, utf8
+from flextool.process_outputs.roll_store import StoredRolls
 
 REPO = Path(__file__).resolve().parents[2]
 RECOURSE_JSON = REPO / "tests" / "fixtures" / "stoch_two_period_invest.json"
@@ -110,7 +111,7 @@ def test_fan_capacity_margin_table_has_one_row_per_forecast_branch_period(tmp_pa
                         fixture_json=RECOURSE_JSON, entities=CM_G)
     work = tmp_path_factory.mktemp("cm_stoch_out_w")
     run_chain_from_db(url, scen, work_folder=work)
-    table = read_capacity_margin_parts(work / "output_raw", REPORT_PREFIX)
+    table = read_capacity_margin_parts(StoredRolls(work / "output_raw"), REPORT_PREFIX)
     assert sorted(table["period"].to_list()) == list(FAN)
     assert table["group"].unique().to_list() == ["cm_g"]
     for row in table.iter_rows(named=True):

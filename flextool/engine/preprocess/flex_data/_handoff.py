@@ -410,7 +410,7 @@ def build_handoff_from_solution(
     #     s = scale_the_objective of this solve (the ``scale_the_objective`` argument; None = 1, as build_flextool)
     #
     # CUR/MWh, as the child's storage_reference_price term (_obj_storage_reference_price) uses it with its own
-    # weights.  polar_high's ``constraint_dual`` is the HiGHS shadow price ∂obj/∂rhs, so a storage node whose
+    # weights.  polar_high's ``Solution.dual`` is the HiGHS shadow price ∂obj/∂rhs, so a storage node whose
     # energy is worth +C has dual +C·s·w and price +C.  A step with zero weight has no price (dropped).  This
     # overrides the parent passthrough above whenever this solve has a fix_price node with a price at a fix step.
     fp_nodes: set[str] = set()

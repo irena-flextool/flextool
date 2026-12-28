@@ -24,6 +24,8 @@ import numpy as np
 import polars as pl
 import pytest
 
+from flextool.engine.output._horizon_dump import write_horizon_parts
+from tests._support.solutions import hand_solution
 from tests.db_utils import scenario_chain
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db
 
@@ -254,3 +256,19 @@ def test_benders_solve_is_dumped_by_its_final_solve(final, tmp_path_factory, cap
     assert len(msgs) == len(benders) and all(any(b in m for m in msgs) for b in benders)
     assert capfd.readouterr().out.count("raw horizon dump is not available for Benders solves") == 1
     assert rolls == set(others)
+
+
+@pytest.mark.parametrize("no_duals", [None, np.zeros(0)], ids=["missing", "empty"])
+def test_a_solver_that_returns_no_duals_gives_empty_dual_cells(tmp_path, no_duals) -> None:
+    """Gurobi, COPT and Xpress: the values and every row are dumped, the duals and reduced costs are empty.  Before, an
+    empty list of duals stopped the run ("2 snapshot constraint rows but the solution has 0 rows")."""
+    rows = [("nA", "d1", "t1", 1.0), ("nB", "d1", "t1", 2.0)]
+    sol = hand_solution({"v_state": (("n", "d", "t"), rows)}, duals={"nodeBalance_eq": (("n", "d", "t"), rows)})
+    sol.row_dual = no_duals
+    keys = [("nodeBalance_eq", pl.DataFrame({"n": ["nA", "nB"], "d": ["d1", "d1"], "t": ["t1", "t1"]}))]
+    assert write_horizon_parts(sol, keys, work_folder=tmp_path, solve_name="s", roll_name="s", number=1,
+                               scale_the_objective=1.0, provider=None) == 2
+    state, balance = (pl.read_parquet(tmp_path / "output_raw" / "horizon" / name / "*.parquet")
+                      for name in ("v_state", "nodeBalance_eq"))
+    assert state["value"].to_list() == [1.0, 2.0] and state["reduced_cost"].to_list() == [None, None]
+    assert balance["n"].to_list() == ["nA", "nB"] and balance["dual"].to_list() == [None, None]

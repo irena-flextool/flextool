@@ -1,25 +1,12 @@
-"""Per-entity silent-label fallback in ``resolve_param_shape`` (#167, #168).
+"""Unnamed maps are read per entity by ``resolve_param_shape`` (#167, #168), here from a source without a timeline.
 
-``resolve_param_shape`` classifies a whole ``(entity_class, parameter_name)`` frame at once: when the
-registry admits both ``MAP_PERIOD`` and ``MAP_TIME`` at depth 1 (the 21 keys of ``PARAM_ALLOWED_SHAPES``
-that do) and the DB carried no ``index_name`` label, the whole-frame value-domain probe
-(``_disambiguate_shape_by_value_domain``) looks at the UNION of every entity's keys.  When that union
-still cannot decide (no overlap at all, or overlap on both axes), the parameter resolved to ``None`` for
-EVERY entity -- including a scalar entity that authored nothing ambiguous at all.
+When a parameter takes a period map and a time map and the database holds no ``index_name`` (Spine's ``"x"``), each map is
+judged by its own keys (``flextool/engine/input/_param_shapes/_unnamed.py``).  A reader made of frames has no timeline, only
+the active solve's periods and steps (*period_filter*): a map without a key in the solve then has no value in it (dropped,
+same as "not authored").  With a timeline the map keeps its axis: ``tests/engine/test_mixed_shape_dual_axis.py``.
 
-The fix is per entity (``_silent_entity_axes`` + ``_per_entity_resolved``, ``flextool/engine/input/
-_param_shapes/_resolve.py``): an entity whose silent-label map has no key that is a period or a timestep of the
-active solve has no value in this solve (dropped, same as "not authored"); when the remaining entities
-split across both axes, the frame is built directly from each entity's own classified axis.
-
-Uses ``InMemoryReader`` frames with a literal ``"x"`` column (Spine's silent-default ``index_name``,
-mirroring :meth:`SpineDbReader.parameter_entity_label_paths`'s raw-label contract) and a 1-period x
-3-step ``period_filter``.  Several cases below note that the WHOLE-FRAME probe already resolves them
-before reaching the per-entity fallback at all -- i.e. they are guards on existing behaviour, not a
-fail-before for the new code; each such case says so explicitly.  The real regression (one silent
-no-key entity dropped) needs the union of every entity's authored keys to miss both the solve's periods
-and its timesteps, or to hit both (two entities on different axes) -- otherwise the existing whole-frame
-probe already resolves the parameter directly and :func:`_silent_entity_axes` never runs.
+Uses ``InMemoryReader`` frames with a literal ``"x"`` column (mirroring :meth:`SpineDbReader.parameter_entity_label_paths`'s
+raw-label contract) and a 1-period x 3-step ``period_filter``.
 """
 from __future__ import annotations
 
@@ -34,11 +21,11 @@ from flextool.engine.input._param_shapes import (
     deactivate_stochastic_time_source,
     resolve_param_shape,
 )
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess.params._branch import (
     activate_branch_anchor_pairs,
     deactivate_branch_anchor_pairs,
 )
-from flextool.spinedb_backend._axis_enums import FlexDataIntegrityError
 
 # 1 period (p1), 3 timesteps (t1..t3) -- matches the design's "1-period x 3-step period_filter".
 DT = pl.DataFrame({"d": ["p1", "p1", "p1"], "t": ["t1", "t2", "t3"]})
@@ -65,7 +52,7 @@ def _values_by_entity(frame: pl.DataFrame, ent_cols: "tuple[str, ...]" = ("name"
 
 def test_a_scalar_plus_silent_no_key_resolves_scalar_only() -> None:
     """A is scalar (no map); B's silent key ("p_other") matches neither the solve's period nor its
-    timesteps -- dropped.  Before the fix: ``None`` for the whole frame (the union probe sees only
+    timesteps -- dropped.  Before the fix: ``None`` for the whole frame (the keys of all maps together gave only
     "p_other", which matches neither vocabulary either)."""
     frame = pl.DataFrame({"name": ["A", "B"], "x": [None, "p_other"], "value": [5.0, 7.0]})
     resolved = resolve_param_shape(_reader(frame), "node", "penalty_up", period_filter=DT)
@@ -74,22 +61,16 @@ def test_a_scalar_plus_silent_no_key_resolves_scalar_only() -> None:
     assert _values_by_entity(resolved.frame) == {("A",): 5.0}
 
 
-def test_b_silent_period_plus_silent_no_key_is_a_guard_not_a_fail_before() -> None:
-    """A's key is "p1" (a solve period); B's is "p_other".  The UNION {"p1", "p_other"} already overlaps
-    the period vocabulary and not the timestep one, so the EXISTING whole-frame probe
-    (``_disambiguate_shape_by_value_domain``) resolves this to ``MAP_PERIOD`` directly -- the new
-    per-entity fallback never runs.  B's "p_other" row is still in the raw resolved frame (resolver-level
-    filtering by period membership is not this function's job); it is dropped later by the period-filter
-    join inside ``broadcast_to_period_time``, both before and after the fix.  So this case is a guard on
-    existing behaviour, not a fail-before for #167/#168 -- recorded per the design's instruction."""
+def test_b_silent_period_plus_silent_no_key() -> None:
+    """A's key is "p1" (a solve period); B's is "p_other".  This source has no timeline, so B's key cannot be told apart:
+    B has no value in this solve, whatever A has."""
     frame = pl.DataFrame({"name": ["A", "B"], "x": ["p1", "p_other"], "value": [5.0, 7.0]})
     resolved = resolve_param_shape(_reader(frame), "node", "penalty_up", period_filter=DT)
     assert resolved is not None
     assert resolved.shape is Shape.MAP_PERIOD
-    assert _values_by_entity(resolved.frame, ("name", "period")) == {("A", "p1"): 5.0, ("B", "p_other"): 7.0}, (
-        "raw frame still carries B; unfiltered")
+    assert _values_by_entity(resolved.frame, ("name", "period")) == {("A", "p1"): 5.0}
     out = broadcast_to_period_time(resolved, "n", DT)
-    assert set(out.frame["n"].to_list()) == {"A"}, "B's key never matches DT's period in the join either"
+    assert set(out.frame["n"].to_list()) == {"A"}
 
 
 def test_c_silent_period_and_silent_time_and_silent_no_key() -> None:
@@ -111,10 +92,10 @@ def test_c_silent_period_and_silent_time_and_silent_no_key() -> None:
 
 def test_d_both_axes_on_one_entity_raises() -> None:
     """D's silent map carries one key matching the period vocabulary and another matching the timestep
-    vocabulary: ambiguous for a single entity, same rule ``SpineDbReader._classify_pt_level`` already
-    raises for one row.  Before the fix: ``None`` (silently wrong), not an error."""
+    vocabulary: ambiguous for a single entity, an input error that names it.  Before the fix: ``None`` (silently
+    wrong), not an error."""
     frame = pl.DataFrame({"name": ["D", "D"], "x": ["p1", "t1"], "value": [1.0, 2.0]})
-    with pytest.raises(FlexDataIntegrityError, match="D.*BOTH"):
+    with pytest.raises(FlexToolConfigError, match="node 'D', parameter 'penalty_up': the map keys match both periods"):
         resolve_param_shape(_reader(frame), "node", "penalty_up", period_filter=DT)
 
 

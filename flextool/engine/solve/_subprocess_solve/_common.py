@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Iterable
 import numpy as np
 
 if TYPE_CHECKING:
-    from polar_high import Problem, Solution
+    from polar_high import Problem
 
 
 def _remove_old_results(paths: Iterable[Path | None]) -> None:
@@ -38,29 +38,16 @@ def _remove_old_results(paths: Iterable[Path | None]) -> None:
             ) from exc
 
 
-def _set_objective_constant(sol: "Solution", obj_offset: float) -> None:
-    """Record on *sol* the objective constant its ``obj`` includes and its
-    ``highs`` shim's ``getObjectiveValue()`` leaves out (the MPS file has
-    none), as polar-high's own ``Solution.obj_offset`` does."""
-    sol.obj_offset = float(obj_offset)
-
-
 # ---------------------------------------------------------------------------
 # HiGHS .sol direct parser + lightweight Highs-shim
 # ---------------------------------------------------------------------------
 #
-# The cold (``--save-memory``) path used to re-load the *entire* MPS via
-# ``highspy.Highs.readModel`` in the parent process — purely to satisfy
-# downstream writers that call ``h.allVariableNames()`` / ``h.getSolution()``
-# / ``h.getLp().row_names_``.  On large LPs (DES: ~10 M rows, 7 M cols)
-# that ``readModel`` accounts for the +33 GB RSS spike at the per-solve
-# ``Solver`` checkpoint — and immediately gets thrown away after the
-# writers finish.  We sidestep it: parse the HiGHS style=0 .sol file
-# directly (it carries primal + dual values under the generic ``C…`` /
-# ``R…`` names of the MPS), place them by generic-name index into dense
-# arrays, take the real names from the Problem, and wrap the arrays in a
-# duck-typed shim that exposes exactly the API surface the writers use.
-# No 33 GB sidecar Highs instance.
+# The HiGHS style=0 .sol file of the subprocess carries primal + dual values
+# under the generic ``C…`` / ``R…`` names of the MPS.  It is parsed directly
+# and the values are placed by generic-name index into dense arrays; the
+# real names come from the Problem.  Loading the whole MPS back into a
+# ``highspy.Highs`` in the parent (``readModel``) would cost +33 GB of RSS
+# on large LPs (DES: ~10 M rows, 7 M cols).
 
 def _col_names_from_vars(problem: "Problem") -> list[str]:
     """Rebuild the dense, ``col_id``-indexed column-name list from a
@@ -118,46 +105,6 @@ def _col_names_from_vars(problem: "Problem") -> list[str]:
     return col_names
 
 
-def _row_names_from_cstrs(problem: "Problem") -> list[str]:
-    """Rebuild the ``row_id``-ordered constraint-name list from a Problem's
-    ``_cstrs`` families — the row analogue of :func:`_col_names_from_vars`.
-
-    Same ``"<family>[<d0>,<d1>,…]"`` format polar-high emits for
-    ``Solution.row_names`` (bare family name for a scalar constraint),
-    walking ``_cstrs`` in declaration order — which is the exact order the
-    canonical matrix assigns row ids (mirrors
-    ``polar_high.engine.Problem._canonicalise``'s row-name pass).
-
-    Unlike ``_vars``, ``_cstrs`` is **dropped** by
-    ``write_mps(release=True)``, so callers that need the real constraint
-    names (to map a solver's ``.sol`` duals back by name) must call this
-    *before* releasing.  Only the dual-returning commercial parsers
-    (:data:`_DUAL_CAPABLE_SOLVERS`) need it; Gurobi / COPT / Xpress ``.sol``
-    files carry no duals, so their path skips this entirely.
-    """
-    import polars as pl
-
-    names: list[str] = []
-    for cname, _proto, over in getattr(problem, "_cstrs", []) or []:
-        if over is None:
-            names.append(cname)
-            continue
-        axis_cols = list(over.columns)
-        names.extend(
-            over.select(
-                pl.format(
-                    "{}[{}]",
-                    pl.lit(cname),
-                    pl.concat_str(
-                        [pl.col(d).cast(pl.String) for d in axis_cols],
-                        separator=",",
-                    ),
-                ).alias("__rn")
-            )["__rn"].to_list()
-        )
-    return names
-
-
 # polar-high's ``write_mps(emit_names=False)`` emits generic, whitespace-safe
 # column / row names in strict id order: column ``col_id=j`` → ``f"C{j+1:07d}"``
 # and constraint ``row_id=i`` → ``f"R{i+2:07d}"`` (the objective row is the
@@ -210,28 +157,16 @@ class SubprocessSolutionMismatch(RuntimeError):
 
 
 class _SolHighsShim:
-    """Duck-typed stand-in for ``highspy.Highs`` for the cold-path writers.
+    """Stand-in for the ``highspy.Highs`` handle of a solve that ran in another process (``Solution.highs``).
 
-    The flextool writers under ``process_outputs/`` consume the solver
-    instance via a small, stable surface:
+    ``getSolution()`` gives the arrays parsed from the solver's result file: an object with ``col_value`` /
+    ``col_dual`` / ``row_dual`` (numpy arrays).
 
-    * ``allVariableNames()`` — list[str] of column names.
-    * ``getSolution()`` — object with ``col_value`` / ``col_dual``
-      / ``row_dual`` attributes (numpy arrays).
-    * ``getLp().row_names_`` — list[str] of constraint names.
-    * ``passColName(cid, name)`` — in-place rename of a column.
-
-    This shim wraps the arrays parsed from the subprocess ``.sol`` file
-    and exposes exactly those four entry points.  Sidesteps the parent-
-    side ``highspy.Highs.readModel`` whose +33 GB RSS bump used to spike
-    at the per-solve ``Solver`` checkpoint on large LPs.
-
-    Memory cost: O(n_cols + n_rows) Python strings + the four numpy
-    arrays — typically a few hundred MB on a 10 M-cell LP vs the tens
-    of GB the full Highs sidecar took.
+    It has no ``getInfo`` / ``getModelStatus``, by which the acceptance check and the solver-outcome note tell it from
+    a live handle.  The result writers read the ``Solution`` itself, with its variables' index columns.
     """
 
-    __slots__ = ("_col_names", "_row_names", "_solution", "_lp", "_obj")
+    __slots__ = ("_solution",)
 
     class _SolutionView:
         __slots__ = ("col_value", "col_dual", "row_dual")
@@ -246,55 +181,17 @@ class _SolHighsShim:
             self.col_dual = col_dual
             self.row_dual = row_dual
 
-    class _LpView:
-        __slots__ = ("row_names_",)
-
-        def __init__(self, row_names: list[str]):
-            self.row_names_ = row_names
-
     def __init__(
         self,
         *,
-        col_names: list[str],
-        row_names: list[str],
         col_value: np.ndarray,
         col_dual: np.ndarray,
         row_dual: np.ndarray,
-        objective: float = 0.0,
     ):
-        self._col_names = col_names
-        self._row_names = row_names
         self._solution = self._SolutionView(col_value, col_dual, row_dual)
-        self._lp = self._LpView(row_names)
-        self._obj = objective
-
-    # --- writer-facing API ------------------------------------------------
-
-    def allVariableNames(self) -> list[str]:
-        return self._col_names
 
     def getSolution(self) -> "_SolHighsShim._SolutionView":
         return self._solution
-
-    def getLp(self) -> "_SolHighsShim._LpView":
-        return self._lp
-
-    def passColName(self, col_id: int, new_name: str) -> None:
-        # Mirror highspy's in-place rename onto the shim's name array.
-        self._col_names[col_id] = new_name
-
-    def getNumCol(self) -> int:
-        return len(self._col_names)
-
-    def getNumRow(self) -> int:
-        return len(self._row_names)
-
-    def getObjectiveValue(self) -> float:
-        # Used by ``write_v_obj`` (scaled value, the writer un-scales).
-        # Backed by the value we parsed from the ``Objective`` line in
-        # the .sol file: the MPS objective, without the objective constant
-        # (``Solution.obj_offset``), as a live polar-high HiGHS handle.
-        return self._obj
 
     # Silence / status helpers a few code paths invoke defensively.
     def silent(self) -> None:  # pragma: no cover - trivial

@@ -6,10 +6,10 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
-    _cell_str,
     _emit,
     _provider_key,
     _read_keyed2_float,
+    _read_keyed4_float,
     _read_pairs,
     _read_pairs_to_dict,
     _read_singles,
@@ -26,6 +26,7 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     read_fan_for_d,
 )
 from flextool.engine.preprocess.emit._vectorize import (
+    _value_lookup,
     build_entity_dt_grid,
     build_fold_frame,
     coalesce_value,
@@ -81,14 +82,14 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
                                     provider: "object | None" = None,
                                     engine: str = "eager",
                                     steps: "list[tuple[str, str]] | None" = None,
-                                    pt_inflow: "dict[tuple[str, str], float] | None" = None,
+                                    pt_inflow: "pl.DataFrame | None" = None,
                                     pbt_path: "Path | None" = None,
                                     per_original_step: bool = False) -> pl.DataFrame:
     """Materialise the ``pdtNodeInflow`` frame.
 
     The keyword overrides evaluate the same inflow on another grid (the capacity margin's peak demand over the
     period's original timeline, :mod:`._capacity_margin_peak`): ``steps`` replaces the ``(period, time)`` grid of
-    ``steps_in_use``, ``pt_inflow`` the ``(node, time)`` inflow of ``ptNode_inflow``, ``pbt_path`` the stochastic
+    ``steps_in_use``, ``pt_inflow`` (``node, time, v_pti``, one row per key) the inflow of ``ptNode_inflow``, ``pbt_path`` the stochastic
     ``pbt_node_inflow`` frame, and ``per_original_step`` counts the peak section once per step (every step is an
     original step).  Without them the output is the solve's ``pdtNodeInflow``.
 
@@ -109,7 +110,7 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
     sum, which is always non-null (its 0.0 floor for non-balance / no-
     method nodes), so ``coalesce(v_fold, v_b3)`` gives the fold priority.
 
-    The vectorized lookups are lifted from the de-duplicated reader dicts (not re-read from the CSVs).
+    The lookups hold one row per key, the last value (``_value_lookup``, or lifted from the reader dicts).
     """
     # --- Step 1: readers ----
     nodes = _read_singles(input_dir / "node.csv", provider=provider)
@@ -150,59 +151,19 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
     )
 
     # pbt_node_inflow{(n, branch, ts, t) → value}
-    pbt_inflow: dict[tuple[str, str, str, str], float] = {}
     if pbt_path is None:
         pbt_path = solve_data_dir / "pbt_node_inflow.csv"
-    pbt_df = provider.get(_provider_key(pbt_path))
-    if pbt_df is not None:
-        for row in pbt_df.iter_rows():
-            if len(row) < 5:
-                continue
-            c0, c1, c2, c3 = (_cell_str(row[0]), _cell_str(row[1]),
-                              _cell_str(row[2]), _cell_str(row[3]))
-            if c0 and c1 and c2 and c3:
-                try:
-                    pbt_inflow[(c0, c1, c2, c3)] = float(row[4])
-                except (ValueError, TypeError):
-                    continue
+    pbt_inflow = _read_keyed4_float(pbt_path, provider=provider)
 
     # ptNode_inflow{(n, t) → value}
-    pti_df = None
     if pt_inflow is None:
-        pt_inflow = {}
-        pti_path = solve_data_dir / "ptNode_inflow.csv"
-        pti_df = provider.get(_provider_key(pti_path))
-    if pti_df is not None:
-        for row in pti_df.iter_rows():
-            if len(row) < 3:
-                continue
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 and c1:
-                try:
-                    pt_inflow[(c0, c1)] = float(row[2])
-                except (ValueError, TypeError):
-                    continue
+        pt_inflow = _value_lookup(provider.get(_provider_key(solve_data_dir / "ptNode_inflow.csv")), (0, 1), 2,
+                                  ["node", "time"], "v_pti", nonempty_keys=True)
 
-    # pdNode lookup limited to (annual_flow, peak_inflow).
-    pdNode_af: dict[tuple[str, str], float] = {}
-    pdNode_pk: dict[tuple[str, str], float] = {}
-    pdn_path = solve_data_dir / "pdNode.csv"
-    pdn_df = provider.get(_provider_key(pdn_path))
-    if pdn_df is not None:
-        for row in pdn_df.iter_rows():
-            if len(row) < 4:
-                continue
-            c0 = _cell_str(row[0])
-            if c0:
-                try:
-                    v = float(row[3])
-                except (ValueError, TypeError):
-                    continue
-                c1, c2 = _cell_str(row[1]), _cell_str(row[2])
-                if c1 == "annual_flow":
-                    pdNode_af[(c0, c2)] = v
-                elif c1 == "peak_inflow":
-                    pdNode_pk[(c0, c2)] = v
+    # pdNode lookups of annual_flow and peak_inflow.
+    pd_node = provider.get(_provider_key(solve_data_dir / "pdNode.csv"))
+    af_df = _value_lookup(pd_node, (0, 2), 3, ["node", "period"], "v_af", param=(1, "annual_flow"))
+    pk_df = _value_lookup(pd_node, (0, 2), 3, ["node", "period"], "v_pk", param=(1, "peak_inflow"))
 
     pfa = _read_keyed2_float(solve_data_dir / "period_flow_annual_multiplier.csv", provider=provider)
     pfp = _read_keyed2_float(solve_data_dir / "period_flow_proportional_multiplier.csv", provider=provider)
@@ -243,15 +204,12 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
     )
 
     # --- Step 3: branch 3 — deterministic gated additive sum --------------
-    # Lift the Float64 value lookups from the deduped dicts.
-    pti_df_lk = lift_dict_to_lookup(pt_inflow, ["node", "time"], "v_pti")
+    # The period multipliers and step counts, lifted from the reader dicts.
     pfa_df = lift_dict_to_lookup(pfa, ["node", "period"], "v_pfa")
     pfp_df = lift_dict_to_lookup(pfp, ["node", "period"], "v_pfp")
     slope_df = lift_dict_to_lookup(nos_slope, ["node", "period"], "v_slope")
     sect_df = lift_dict_to_lookup(nos_section, ["node", "period"], "v_sect")
     nstep_df = lift_dict_to_lookup(n_of, ["time"], "v_nstep")
-    af_df = lift_dict_to_lookup(pdNode_af, ["node", "period"], "v_af")
-    pk_df = lift_dict_to_lookup(pdNode_pk, ["node", "period"], "v_pk")
 
     # Per-node Boolean membership frames with EXPLICIT schema (an empty set
     # must NOT yield an all-Null frame).  The four ``has_*`` gates are
@@ -284,7 +242,7 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
         .join(m_prop_df, on=["node"], how="left")
         .join(m_peak_df, on=["node"], how="left")
         .join(m_orig_df, on=["node"], how="left")
-        .join(pti_df_lk, on=["node", "time"], how="left")
+        .join(pt_inflow, on=["node", "time"], how="left")
         .join(pfa_df, on=["node", "period"], how="left")
         .join(pfp_df, on=["node", "period"], how="left")
         .join(slope_df, on=["node", "period"], how="left")

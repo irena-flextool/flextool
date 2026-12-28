@@ -8,7 +8,7 @@ vacuously because the multiplier is *constructed* to invert the
 aggregation, so it would not catch a wrong formula).
 
 The load-bearing number is ``period_flow_annual_multiplier`` (``M``): A1
-builds it from the WEIGHTED sum ``Σ_t I·w`` (``w = p_timestep_weight``).
+builds it from the WEIGHTED sum ``Σ_t I·w`` (``w``: the weights of the complete solve).
 Pinning ``M`` to its hand value catches a regression to the old uniform
 annualisation (which would give a different ``M``).  We also replay the A4
 output aggregation (``Σ scaled·w / cpsoy``) and check it lands on the hand
@@ -42,7 +42,7 @@ def _provider(
     hours: float | None = None,
 ) -> tuple[FlexDataProvider, list[str]]:
     """One node ``annN`` over one period ``d1`` with ``len(inflow)``
-    timesteps.  ``weights=None`` → no ``timestep_weight.csv`` (``w ≡ 1``);
+    timesteps.  ``weights=None`` → no ``complete_timestep_weight.csv`` (``w ≡ 1``);
     a list → the per-(period, time) representative weight.  ``hours``
     → ``complete_hours_in_period[d1]`` (absent: the scaling falls back to
     ``cpsoy · 8760``).
@@ -90,7 +90,7 @@ def _provider(
         "period": ["d1"] * len(times), "time": times}))
 
     if weights is not None:
-        put("solve_data", "timestep_weight", pl.DataFrame({
+        put("solve_data", "complete_timestep_weight", pl.DataFrame({
             "period": ["d1"] * len(weights),
             "time": times,
             "weight": weights}))

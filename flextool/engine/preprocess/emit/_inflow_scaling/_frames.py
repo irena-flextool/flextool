@@ -3,6 +3,7 @@
 """
 from __future__ import annotations
 
+import weakref
 from pathlib import Path
 
 import polars as pl
@@ -18,8 +19,11 @@ from flextool.engine.preprocess._provider_io import (
 )
 from flextool.engine.preprocess.emit._base_steps import (
     base_steps_of_solve_steps,
+    complete_step_weights,
     complete_steps_by_period,
     read_new_step_base_steps,
+    timeline_steps_by_period,
+    unequal_weight_periods,
 )
 from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
 from flextool.engine.preprocess.emit._vectorize import (
@@ -104,7 +108,8 @@ def _compute_inflow_scaling_frames(
         provider=provider,
     )
     # Full-timeline annualised inflow energy per node — the
-    # timeset-independent ``scale_to_annual_flow`` denominator.  Emitted
+    # timeset-independent ``scale_to_annual_flow`` denominator of the periods
+    # whose steps weigh the same.  Emitted
     # by ``create_averaged_timeseries`` only for coarsened
     # (``new_stepduration``) solves; absent → the per-solve formula.
     ftf = _read_keyed_float(
@@ -112,15 +117,13 @@ def _compute_inflow_scaling_frames(
         provider=provider,
     )
 
-    # Representative weight w[(d, t)] = p_timestep_weight[d, t] (the param
-    # the cost objective already uses), from the per-solve
-    # ``timestep_weight.csv`` (period, time, weight) that ``emit_rp_data`` /
-    # ``emit_empty_rp_data`` emit before this batch runs.  DEFAULT 1.0 for
+    # Representative weight w[(d, t)] over the steps of the complete solve
+    # (``_solve_writers.complete_timestep_weight``), as the sums below run over
+    # them: the same in every roll.  In a solve that does not roll it is
+    # p_timestep_weight, the param of the cost objective.  DEFAULT 1.0 for
     # any (d, t) not present: without timeset_weights the frame is empty
     # (non-RP solve) or all-1.0, so every weighted sum below is unweighted.
-    w_dt = _read_keyed2_float(
-        solve_data_dir / "timestep_weight.csv", provider=provider,
-    )
+    w_dt = complete_step_weights(solve_data_dir, period_in_use, provider=provider)
 
     period_timeline = _read_pairs(solve_data_dir / "period__timeline_set.csv",
                                    provider=provider)
@@ -346,15 +349,16 @@ def _compute_inflow_scaling_frames(
     # ── Stage 6: period_flow_proportional_multiplier (Tier B) ──────────
     # Domain: scale_in_proportion AND af != 0; DROP if tdy_sum==0 OR
     # time_sum==0.  value = af / (abs(time_sum) / tdy_sum).
-    # Per-(node, period) WEIGHTED time-axis sum over the WHOLE time_set (A2):
-    # each term is pti[(n,t)] · w[d,t] (fill 1.0).  The iteration domain
-    # stays the full time_set (period-independent), so with w ≡ 1.0 the sum
-    # is byte-identical to the former per-node ``sum(pti) over time_set``.
+    # Per-(node, period) WEIGHTED time-axis sum over the period's WHOLE
+    # timeline (A2), the one tdy_sum is the length of: each term is
+    # pti[(n,t)] · w[d,t] (fill 1.0).  Steps of the other timelines of the
+    # database are not part of it.
     time_sum_df = (
         proportion_eo.select("node")
         .join(pti_series, on="node", how="inner")
-        .join(period_po.select("period"), how="cross")
-        .join(w_lk, on=["period", "time"], how="left")
+        .join(timeline_steps_by_period(input_dir, solve_data_dir, provider=provider), on="time", how="inner",
+              maintain_order="left")
+        .join(w_lk, on=["period", "time"], how="left", maintain_order="left")
         .with_columns(
             (pl.col("v_pti") * pl.col("v_w").fill_null(1.0)).alias("v_term"),
         )
@@ -424,7 +428,10 @@ def _compute_inflow_scaling_frames(
     )
     # Full-timeline energy lookup: when present (coarsened solve) its
     # branch overrides the legacy cpsoy/psaf denominator with the
-    # timeset-independent ``af / abs(full_timeline_flow)``.
+    # timeset-independent ``af / abs(full_timeline_flow)``.  Not in a period
+    # whose steps have unequal weights: the weights say how the steps stand for
+    # the year, so its weighted sum is the annual flow (cpsoy/psaf).
+    unequal = sorted(unequal_weight_periods(dt_complete_pairs, w_dt))
     ftf_lk = pl.DataFrame(
         {"node": list(ftf.keys()), "v_ftf": list(ftf.values())},
         schema={"node": pl.Utf8, "v_ftf": pl.Float64},
@@ -439,6 +446,7 @@ def _compute_inflow_scaling_frames(
         # (c) cpsoy numerator → survive-with-0.
         .join(cpsoy_lk, on="period", how="left")
         .join(ftf_lk, on="node", how="left")
+        .with_columns(pl.when(pl.col("period").is_in(unequal)).then(None).otherwise(pl.col("v_ftf")).alias("v_ftf"))
         # (b) Full-timeline branch (v_ftf != 0) survives regardless of
         # psaf; legacy branch keeps the psaf miss-OR-exact-0 → DROP gate.
         .filter(
@@ -687,10 +695,7 @@ def _compute_inflow_scaling_frames(
     return out
 
 
-def emit_node_inflow_scaling_params(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider, source: "object | None" = None,
-) -> None:
+def emit_node_inflow_scaling_params(input_dir: Path, solve_data_dir: Path, *, provider, solve_name: str = "") -> None:
     """Emit ``node_inflow_scaling_params`` to the Provider.
 
     Emits the 5 consumed frames under ``solve_data/<basename>`` keys via
@@ -703,12 +708,10 @@ def emit_node_inflow_scaling_params(
     annualisation that differs from an even-sample one by ``|f - 1| > 1%``.
     The diagnostic is NOT part of the scaling-frame dict.
 
-    With ``source`` (the run's reader), the frames of the last call are kept on the reader's run memo with the
-    Provider frames that call read, and given again while every one of those frames is unchanged
-    (:func:`_inflow_scaling_outputs`): the rolls of a solve read the same solve-level data, so the scaling is
-    computed once per solve.
+    The rolls of the complete solve *solve_name* share their Provider and read the same solve-level data, so the
+    scaling is computed once for them (:func:`_inflow_scaling_outputs`).
     """
-    for key, df in _inflow_scaling_outputs(input_dir, solve_data_dir, provider, source).items():
+    for key, df in _inflow_scaling_outputs(input_dir, solve_data_dir, provider, solve_name).items():
         _emit(provider, key, df)
 
 
@@ -742,22 +745,27 @@ def _same_reads(provider, reads: dict[tuple[str, str], object]) -> bool:
     return True
 
 
+# ``{Provider: {complete solve: (reads, outputs)}}`` of the last computation for each living Provider.  The rolls of a
+# solve share one Provider (``_solve_state.compute_level_key``), and so do the stages of a market design, whose rolls
+# alternate.  The entries go with the Provider, so no solve's frames outlive it here.
+_LAST_CALLS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
 def _inflow_scaling_outputs(input_dir: Path, solve_data_dir: Path, provider,
-                            source: "object | None") -> dict[str, pl.DataFrame]:
+                            solve_name: str = "") -> dict[str, pl.DataFrame]:
     """``{provider key: frame}`` of :func:`emit_node_inflow_scaling_params`.
 
     The computation reads the Provider only (no reader value, no solve state), so its result is a function of the
-    frames it reads: with ``source`` the last call's reads and result are kept on the run memo, and a call whose
-    Provider answers every one of those reads alike (:func:`_same_reads`) gets that result.  The warnings of
-    the computation are once per run, so a call that reuses the result has none to give."""
-    from flextool.engine.input._param_shapes import _run_memo
-    last = _run_memo(source, ("inflow_scaling_last_call",), dict) if source is not None else {}
-    hit = last.get("entry")
+    frames it reads: the last reads and result of each solve are kept (:data:`_LAST_CALLS`), and a call that would
+    read the same (:func:`_same_reads`) gets that result.  The warnings of the computation are once per run, so a
+    call that reuses the result has none to give."""
+    of_solve = _LAST_CALLS.setdefault(provider, {})
+    hit = of_solve.get(solve_name)
     if hit is not None and _same_reads(provider, hit[0]):
         return hit[1]
     recorder = _ReadRecorder(provider)
     out = _compute_inflow_scaling_outputs(input_dir, solve_data_dir, recorder)
-    last["entry"] = (recorder.reads, out)
+    of_solve[solve_name] = (recorder.reads, out)
     return out
 
 

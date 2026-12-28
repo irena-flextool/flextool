@@ -12,12 +12,13 @@ from flextool.engine.preprocess._provider_io import (
     _read_singles,
 )
 from flextool.engine.preprocess.emit._base_steps import (
+    complete_step_weights,
     complete_steps_by_period,
 )
 
 
 # Scaling inflow methods whose annualisation depends on the per-(d, t)
-# representative weight ``w = p_timestep_weight``.  ``use_original`` /
+# representative weight ``w`` of the complete solve (``complete_timestep_weight``).  ``use_original`` /
 # ``no_inflow`` do not annualise, so they carry no f diagnostic.
 _SCALING_METHODS = (
     "scale_to_annual_flow",
@@ -93,11 +94,9 @@ def _compute_inflow_scaling_diagnostics(
 
     pdNode = _read_keyed3_float(solve_data_dir / "pdNode.csv", provider=provider)
 
-    # Representative weight w[(d, t)] = p_timestep_weight[d, t]; DEFAULT 1.0
+    # Representative weight w[(d, t)] over the complete solve; DEFAULT 1.0
     # for any (d, t) absent → f == 1.0 when weights are uniform/absent.
-    w_dt = _read_keyed2_float(
-        solve_data_dir / "timestep_weight.csv", provider=provider,
-    )
+    w_dt = complete_step_weights(solve_data_dir, period_in_use, provider=provider)
 
     # dt_complete from steps_complete_solve.csv — (period, step) pairs.
     # A stochastic branch period's complete steps are its parent's (the

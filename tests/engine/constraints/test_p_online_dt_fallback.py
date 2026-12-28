@@ -81,7 +81,7 @@ def test_p_online_dt_fallback_for_uc_without_process_block(
 
 def test_p_online_dt_rows_follow_process_online_order() -> None:
     """The ``p_online_dt_set`` rows come in ``process_online`` row order, step by step: the same frame in every
-    process (a set's iteration order changes with the interpreter's hash seed)."""
+    process (a set's iteration order changes with the interpreter's hash seed).  A repeated step counts once."""
     import polars as pl
 
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
@@ -90,7 +90,7 @@ def test_p_online_dt_rows_follow_process_online_order() -> None:
     processes = ["u7", "u3", "u9", "u1", "u5", "u2", "u8", "u4"]
     provider = FlexDataProvider()
     provider.put("solve_data/process_online", pl.DataFrame({"process": processes}))
-    provider.put("solve_data/steps_in_use", pl.DataFrame({"period": ["p1", "p1"], "time": ["t1", "t2"]}))
-    emit_per_solve_sets(Path("solve_data"), provider=provider)
+    provider.put("solve_data/steps_in_use", pl.DataFrame({"period": ["p1", "p1", "p1"], "time": ["t1", "t2", "t1"]}))
+    emit_per_solve_sets(Path("solve_data"), provider=provider, solve_name="s1")
     got = provider.get("solve_data/p_online_dt_set")
     assert got.rows() == [(p, "p1", t) for p in processes for t in ("t1", "t2")]

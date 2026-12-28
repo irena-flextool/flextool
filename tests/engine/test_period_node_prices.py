@@ -21,6 +21,7 @@ import polars as pl
 import pytest
 
 from tests.db_utils import scenario_chain
+from tests._support.result_files import raw_files
 from tests.engine._unit_db import FLEXTOOL_ROOT, FULLYEAR_DAY_ROLLS, b64, fullyear_first_periods, make_db, utf8
 
 pytestmark = pytest.mark.solver
@@ -169,7 +170,6 @@ def test_period_price_stochastic_branch_not_probability_weighted(tmp_path_factor
     writer is called with every period of its LP as realized."""
     import dataclasses
 
-    from flextool.engine.output._writer import highs_with_names
     from flextool.process_outputs.period_node_prices import write_v_dual_node_balance_period
 
     steps, wf, _scen = _run(tmp_path_factory, "pp_stoch", scenario_chain(STOCH, "2_day_stochastic_dispatch_no_storage"),
@@ -184,8 +184,9 @@ def test_period_price_stochastic_branch_not_probability_weighted(tmp_path_factor
     fd = dataclasses.replace(step.flex_data, realized_dispatch=rows)
     scale = float(pl.read_csv(Path(wf) / "solve_data" / "scale_the_objective.csv")["value"][0])
     out = Path(wf) / "all_lp_periods"
-    write_v_dual_node_balance_period(highs_with_names(step.solution), solve_name=step.solve_name,
-                                     output_dir=out / "output_raw", flex_data=fd, scale_the_objective=scale)
+    with raw_files(out / "output_raw", step.solve_name) as block:
+        write_v_dual_node_balance_period(step.solution, solve_name=step.solve_name,
+                                         block=block, flex_data=fd, scale_the_objective=scale)
     prices = _period_prices(out)
     assert len(prices) == 4, prices
     values = [row["demand_node"] for row in prices.values()]

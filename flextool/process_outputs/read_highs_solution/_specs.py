@@ -13,24 +13,22 @@ from typing import NamedTuple
 
 
 class VariableSpec(NamedTuple):
-    """Describes one HiGHS result quantity for parquet extraction.
+    """Describes one result quantity of a solved LP for parquet extraction.
 
-    Covers three source arrays on the solved ``Highs`` instance:
+    Covers three arrays of the solve's ``Solution``:
 
-    * ``col_value`` (default) — primal variable values, keyed by
-      ``allVariableNames()``.
-    * ``col_dual`` — variable reduced costs, same keying as
-      ``col_value``.  Used for ``v_invest.dual`` / ``v_divest.dual``.
-    * ``row_dual`` — constraint dual values, keyed by
-      ``getLp().row_names_``.  Used for investment-cap duals,
+    * ``col_value`` (default) — primal variable values.
+    * ``col_dual`` — variable reduced costs.  Used for ``v_invest.dual``.
+    * ``row_dual`` — constraint dual values.  Used for investment-cap duals,
       ``nodeBalance_eq``, CO2-limit duals, …
 
     Attributes
     ----------
     name:
-        Name as it appears in the MPS.  Variable name for
-        ``col_value``/``col_dual`` sources; constraint name for
-        ``row_dual``.  Must match the prefix in ``<name>[idx1,...]``.
+        Name in the LP: the variable for the ``col_value`` / ``col_dual``
+        sources, the constraint for ``row_dual``.  ``v_invest`` / ``v_divest``
+        stand for their process and storage parts
+        (``_solution_frames.SPLIT_FAMILIES``).
     col_names:
         Names of the leading "column" indices before the trailing
         ``period[, time]`` (or just ``period``, or nothing — see
@@ -44,7 +42,7 @@ class VariableSpec(NamedTuple):
         by the column fields (e.g. ``maxInvest_entity_total[e]``) — in that case
         the row index collapses to just ``(solve,)``.
     source:
-        Which HiGHS array the values come from — one of
+        Which array the values come from — one of
         ``"col_value"`` (default), ``"col_dual"``, ``"row_dual"``.
     value_scale:
         Multiplier applied to every raw value.  Typically ``1e6``

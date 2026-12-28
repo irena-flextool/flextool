@@ -23,7 +23,6 @@ from __future__ import annotations
 
 from typing import Sequence
 
-import numpy as np
 import pandas as pd
 import polars as pl
 
@@ -76,110 +75,6 @@ def _to_pandas(frame_pl: "pl.DataFrame") -> pd.DataFrame:
     if frame_pl is None:
         raise ValueError("expected a polars DataFrame, got None")
     return frame_pl.to_pandas()
-
-
-def rows_in_dt_order(frame: pd.DataFrame, row_dims: Sequence[str], dt: "pl.DataFrame | None") -> pd.DataFrame:
-    """``frame`` with its rows in the solve's time order: by the position of ``(d, t)`` in ``dt`` when ``row_dims``
-    has ``d`` and ``t``, by the period's first position in ``dt`` when it has only ``d``.  Rows not in ``dt`` come
-    after, in their order in ``frame``; none are added or dropped.
-
-    A pandas pivot sorts its rows as text (``p10`` before ``p2``, ``t10`` before ``t9``), while the frames built
-    from ``dt`` (an empty Param's rows, the ``v.*`` results) follow the time order; two frames in different orders
-    cannot meet in ``level=`` arithmetic (pandas: "Join on level between two MultiIndex objects is ambiguous").
-    """
-    if dt is None or dt.height == 0 or "d" not in row_dims or len(frame.index) < 2:
-        return frame
-    d_at = list(row_dims).index("d")
-    if "t" in row_dims:
-        t_at = list(row_dims).index("t")
-        keys = dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique(maintain_order=True)
-        order = pd.MultiIndex.from_arrays([keys["d"].to_list(), keys["t"].to_list()])
-        rows = pd.MultiIndex.from_arrays([frame.index.get_level_values(d_at).astype(str),
-                                          frame.index.get_level_values(t_at).astype(str)])
-    else:
-        order = pd.Index(dt.get_column("d").cast(pl.Utf8).unique(maintain_order=True).to_list())
-        rows = frame.index.get_level_values(d_at).astype(str)
-    position = order.get_indexer(rows)
-    position = np.where(position < 0, len(order), position)
-    if (np.diff(position) >= 0).all():
-        return frame
-    return frame.iloc[np.argsort(position, kind="stable")]
-
-
-def wide_per_entity(
-    frame_pl: "pl.DataFrame",
-    *,
-    row_dims: Sequence[str],
-    col_dim: str,
-    dt: "pl.DataFrame | None",
-    value: str = "value",
-    row_names: Sequence[str] | None = None,
-    col_name: str | None = None,
-) -> pd.DataFrame:
-    """Pivot a polars long-form frame to a single-level-column pandas
-    DataFrame.
-
-    Parameters
-    ----------
-    frame_pl : polars.DataFrame
-        Source frame; must carry ``row_dims + (col_dim, value)``.
-    row_dims : sequence of str
-        Dim columns that become the (multi-)row-index.
-    col_dim : str
-        Dim column that becomes the column header.
-    dt : polars.DataFrame or None
-        The solve's ``(d, t)`` (``flex_data.dt``): the rows follow its order (:func:`rows_in_dt_order`).
-    value : str, default "value"
-        Column carrying the numeric values.
-    row_names : sequence of str, optional
-        If supplied, the row index level names are set to these.
-        Otherwise the source dim names are used (translated via
-        :data:`DIM_NAMES`).
-    col_name : str, optional
-        Column index name (e.g. ``"node"``, ``"entity"``).  Defaults
-        to the translated ``col_dim``.
-    """
-    pdf = _to_pandas(frame_pl)
-    pivoted = rows_in_dt_order(pdf.pivot(index=list(row_dims), columns=col_dim, values=value), row_dims, dt)
-    pivoted = pivoted.astype(float)
-    if row_names is not None:
-        pivoted.index.names = list(row_names)
-    else:
-        pivoted.index.names = [long_dim(d) for d in row_dims]
-    pivoted.columns.name = col_name if col_name is not None else long_dim(col_dim)
-    return pivoted
-
-
-def wide_multi_col(
-    frame_pl: "pl.DataFrame",
-    *,
-    row_dims: Sequence[str],
-    col_dims: Sequence[str],
-    dt: "pl.DataFrame | None",
-    value: str = "value",
-    row_names: Sequence[str] | None = None,
-    col_names: Sequence[str] | None = None,
-) -> pd.DataFrame:
-    """Pivot a polars long-form frame to a wide-column pandas DataFrame
-    where the columns are a MultiIndex of ``col_dims``, the rows in the
-    order of ``dt`` (:func:`rows_in_dt_order`).
-
-    Used for ``process_source_sink_varCost`` /
-    ``reserve_upDown_group_reservation`` (column MultiIndex of 3 levels).
-    """
-    pdf = _to_pandas(frame_pl)
-    pivoted = rows_in_dt_order(pdf.pivot(index=list(row_dims), columns=list(col_dims), values=value),
-                               row_dims, dt)
-    pivoted = pivoted.astype(float)
-    if row_names is not None:
-        pivoted.index.names = list(row_names)
-    else:
-        pivoted.index.names = [long_dim(d) for d in row_dims]
-    if col_names is not None:
-        pivoted.columns.names = list(col_names)
-    else:
-        pivoted.columns.names = [long_dim(d) for d in col_dims]
-    return pivoted
 
 
 def series_with_index(
@@ -270,52 +165,9 @@ def empty_multi_index(names: Sequence[str]) -> pd.MultiIndex:
     return pd.MultiIndex.from_arrays([[]] * len(names), names=list(names))
 
 
-# ---------------------------------------------------------------------------
-# Solve-name injection
-# ---------------------------------------------------------------------------
-
-
-def with_solve_column(frame_pl: "pl.DataFrame", solve_name: str) -> "pl.DataFrame":
-    """Return ``frame_pl`` with a leading ``solve`` column = ``solve_name``.
-
-    FlexData fields drop the ``solve`` column at load time (see
-    ``flex_data/_readers.py:_read_long`` family).  The legacy pandas namespace
-    keeps it as the leftmost index level.  Inject it back in so the
-    pivoted DataFrame's row MultiIndex starts with ``solve``.
-    """
-    if frame_pl is None:
-        return None
-    return frame_pl.with_columns(pl.lit(solve_name).alias("solve"))
-
-
-def add_solve_to_pandas(df: "pd.DataFrame | pd.Series", solve_name: str) -> "pd.DataFrame | pd.Series":
-    """Prepend a constant ``solve`` level to the row index.
-
-    Used when the frame already carries other dims and we want to
-    inject the solve level *after* pivoting (so wide-column pivots
-    don't wear the constant column unnecessarily).
-    """
-    if isinstance(df.index, pd.MultiIndex):
-        new = pd.MultiIndex.from_arrays(
-            [[solve_name] * len(df.index)] + [df.index.get_level_values(i) for i in range(df.index.nlevels)],
-            names=["solve"] + list(df.index.names),
-        )
-    else:
-        new = pd.MultiIndex.from_arrays(
-            [[solve_name] * len(df.index), list(df.index)],
-            names=["solve", df.index.name],
-        )
-    out = df.copy()
-    out.index = new
-    return out
-
-
 __all__ = [
     "DIM_NAMES",
     "long_dim",
-    "rows_in_dt_order",
-    "wide_per_entity",
-    "wide_multi_col",
     "series_with_index",
     "series_from_two_dim",
     "series_with_multi_index",
@@ -323,6 +175,4 @@ __all__ = [
     "to_multi_index",
     "empty_index",
     "empty_multi_index",
-    "with_solve_column",
-    "add_solve_to_pandas",
 ]

@@ -5,7 +5,6 @@ Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package doc
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Sequence, TYPE_CHECKING
 
@@ -109,11 +108,6 @@ def _load_realized_invest_periods_list(
     if seeded is None:
         return None
     return list(seeded["period"].cast(str).to_list())
-
-
-def _name_regex(var_name: str) -> re.Pattern[str]:
-    """Return a compiled regex matching ``<var_name>[...]``."""
-    return re.compile(rf"^{re.escape(var_name)}\[(.+)\]$")
 
 
 def _load_canonical_dt_order(

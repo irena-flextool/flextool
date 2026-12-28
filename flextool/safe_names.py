@@ -130,8 +130,9 @@ def output_name_problem(name: object, *, windows: bool | None = None) -> str | N
 
 def lp_name_problem(name: str) -> str | None:
     """Why the entity name *name* cannot be an index of the model's variables and constraints (``None`` when it can):
-    the results read ``v_flow[a,b,...]`` back by splitting at commas and stripping the quotes the solver file puts
-    around a name with a colon, so a comma or a leading or trailing ``'`` would lose or rename the entity's results."""
+    a comma or an edge ``'`` makes the LP names ``v_flow[a,b,...]`` ambiguous (the solver's messages, a saved LP, the
+    keys of a kept start basis).  The results are read by index columns, but no later step has been checked with such a
+    name."""
     if "," in name:
         return "holds a comma"
     if name.startswith("'") or name.endswith("'"):

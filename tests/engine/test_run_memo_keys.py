@@ -3,7 +3,7 @@ for the same state.
 
 A wrong key is a silent wrong result, so each memo is checked on the state it must key on: the anchor objects of
 ``_run_memo_on`` (the axis-enum vocabulary, the process classification frames), the active branch-anchor pairs of
-``generation_prices``, and the Provider frames the inflow scaling read.
+``generation_prices``, and the Provider frames the inflow scaling read (kept per Provider, not on the run memo).
 """
 from __future__ import annotations
 
@@ -116,10 +116,9 @@ def test_inflow_scaling_memo_recomputes_when_a_read_frame_changes(monkeypatch):
         has_cap = provider.has("solve_data/node_full_timeline_flow")
         return {"solve_data/ptNode_inflow": series.with_columns(pl.col("value") * (2.0 if has_cap else 1.0))}
     monkeypatch.setattr(_frames, "_compute_inflow_scaling_outputs", compute)
-    reader = _Reader()
     provider = FlexDataProvider()
     provider.put("solve_data/pt_node_inflow", pl.DataFrame({"node": ["n1"], "time": ["t1"], "value": [5.0]}))
-    run = lambda: _frames._inflow_scaling_outputs(Path("input"), Path("solve_data"), provider, reader)  # noqa: E731
+    run = lambda: _frames._inflow_scaling_outputs(Path("input"), Path("solve_data"), provider)  # noqa: E731
     first = run()
     # A later roll writes an equal frame (a new object): the result is reused.
     provider.put("solve_data/pt_node_inflow", pl.DataFrame({"node": ["n1"], "time": ["t1"], "value": [5.0]}))

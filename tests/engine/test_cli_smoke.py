@@ -131,6 +131,32 @@ def test_cli_csv_dump_keeps_output_raw(
         f"output_raw/ should survive --csv-dump but is missing/empty: "
         f"{output_raw}"
     )
+    assert list(output_raw.glob("v_flow__*.parquet")), "the results of the solve are a file per table"
+
+
+@pytest.mark.parametrize("csv_dump, of, says", [
+    (False, "this run", True), (True, "this run", False), (False, "another run", False), (False, "no run", False)])
+def test_a_run_that_did_not_finish_says_how_to_look_at_its_results(tmp_path, monkeypatch, caplog, csv_dump, of, says) -> None:
+    """Without ``--csv-dump`` the finished solves are in one file that only FlexTool reads: one line names it and the
+    option.  Nothing with the option (the files are there), when no solve finished, or when the file is of another run: an
+    earlier one, or one that took over the folder and stopped this one."""
+    import polars as pl
+
+    from flextool.cli.cmd_run_flextool import _say_how_to_look_at_raw_results
+    from flextool.process_outputs import roll_store
+
+    if of != "no run":
+        store = roll_store.RollStore(tmp_path / "output_raw")
+        block = store.begin("s1")
+        block.report("r", pl.DataFrame({"x": [1]}))
+        store.finish(block)
+    if of == "another run":
+        monkeypatch.setattr(roll_store, "_RUNS", {"this run"})      # the other run has a process of its own
+    with caplog.at_level("INFO"):
+        _say_how_to_look_at_raw_results(tmp_path, csv_dump=csv_dump)
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) == int(says)
+    assert all("rolls.arrows" in line and "repeat the run with --csv-dump" in line for line in lines)
 
 
 # ---------------------------------------------------------------------------

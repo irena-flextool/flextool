@@ -29,7 +29,7 @@ from flextool.engine.preprocess.params._per_solve_sets import (
     timeset_duration_lf,
     timeset_timeline_lf,
 )
-from flextool.engine.input._solve_step_aggregation import aggregate_if_active
+from flextool.engine.input._solve_step_aggregation import active_base_steps, aggregate_if_active, base_steps_of
 from flextool.engine.input._param_shapes import resolve_param_shape
 
 if TYPE_CHECKING:
@@ -43,6 +43,7 @@ from flextool.engine.preprocess.params._derived._scope import (
     _provider_has_key,
     _provider_frame,
     _read_active_solve,
+    _solve_in_spine,
     _try_param,
     _try_param_explicit,
 )
@@ -313,9 +314,11 @@ def p_window_fraction_from_shares(
     dt: pl.DataFrame,
     step_dur: Param,
     period_share: Param,
+    *, provider: "object | None" = None,
 ) -> Param | None:
-    """``p_window_fraction[d] = (Σ_{t in dt[d]} step_duration[d,t] / 8760) / p_period_share[d]``.
+    """``p_window_fraction[d] = (Σ_{t in dt[d]} hours[d,t] / 8760) / p_period_share[d]``.
 
+    ``hours`` is the step duration, weighted by unequal ``timeset_weights`` (``_period_reach.counted_hours``).
     The share of each period's complete-solve hours that the sub-solve's own ``dt`` covers (the
     window sum runs over the steps of ``dt`` only, see :func:`p_period_share_from_source`).  In a
     roll of a rolling solve ``p_period_share`` is the complete (parent) solve's share, so the
@@ -324,7 +327,10 @@ def p_window_fraction_from_shares(
     the ``co2_max_annual`` RHS bit for bit.  A dt period without a ``p_period_share`` row raises: the
     share is inconsistent with dt (a loader bug), and the operational costs (``op_factor``) and the cap's RHS of that period would be lost.
     """
-    window = p_period_share_from_source(None, dt, step_dur)
+    from flextool.engine.preprocess._period_reach import counted_hours
+
+    counted = counted_hours(provider, step_dur.frame)
+    window = p_period_share_from_source(None, dt, step_dur if counted is step_dur.frame else Param(("d", "t"), counted))
     if window is None:
         return None
     share = period_share.frame.select(
@@ -421,26 +427,6 @@ def p_years_represented_d_from_source(
 # ---------------------------------------------------------------------------
 
 
-def solve_has_rp_timeset(source: "InputSource", active_solve: str | None) -> bool:
-    """True when a timeset in ``active_solve``'s ``period_timeset`` has ``representative_period_weights``.
-
-    Such a solve's per-step weights come from the writer's ``solve_data/timestep_weight`` frame
-    (``_solve_writers._compute_rp_frames``): the folded representative-period weights of its rp periods and
-    the ``timeset_weights`` rows of its other periods, so no derived value may replace them.
-    """
-    if active_solve is None:
-        return False
-    rpw = _try_param_explicit(source, "timeset", "representative_period_weights")
-    if rpw is None or rpw.height == 0 or "name" not in rpw.columns:
-        return False
-    pt = solve_period_timeset_frame(source, active_solve)
-    if pt is None:
-        return False
-    active_ts = set(pt.get_column("ts").cast(pl.Utf8).to_list())
-    rp_ts = {str(n) for n in rpw.get_column("name").to_list()}
-    return bool(active_ts & rp_ts)
-
-
 def p_timestep_weight_from_source(
     source: "InputSource",
     dt: pl.DataFrame,
@@ -454,7 +440,7 @@ def p_timestep_weight_from_source(
     Map, RP scenarios) in flextool.
 
     Algorithm (mirrors
-    :func:`._solve_writers.emit_timeset_cost_weight` for the non-RP
+    :class:`flextool.engine.solve._run_model._step_weights.StepWeights` for the non-RP
     path and :func:`._solve_writers.emit_rp_data` for the RP path):
 
     Non-RP path (``timeset_weights`` set on a timeset):
@@ -470,9 +456,10 @@ def p_timestep_weight_from_source(
          reproduce the trivial default 1.0 per step.
       4. Periods without a ``timeset_weights`` row keep the trivial
          default 1.0.
-      The scale is per period name.  A split realization roll is a
-      synthetic sub-solve (no derived pass), so its emitted weights, one
-      scale over the label's jump plus a tail, are the ones used.
+      A run does not call this: its solves have the emitted weights,
+      which also hold for ``new_stepduration`` and for a period that
+      several solves realize.  The calibrator and a load without a run
+      (:func:`timestep_weight_without_run`) do.
 
     RP path (``representative_period_weights`` set):
       Representative-period weights are folded into
@@ -482,12 +469,8 @@ def p_timestep_weight_from_source(
       ``flex_data.p_timestep_weight`` by the CSV loader
       (``flex_data/_load_topology.py`` ``_load_time``).  When the ACTIVE solve's
       ``period_timeset`` references a timeset carrying
-      ``representative_period_weights``, this helper returns ``None`` so
-      the call site (guarded) PRESERVES that folded CSV value instead of
-      clobbering it with the dense 1.0 default.  This keeps a single
-      source of truth (``_compute_rp_frames``) shared by every consumer
-      — objective, outputs, inflow scaling — rather than re-folding the
-      weights against ``source`` here.
+      ``representative_period_weights``, this helper returns ``None``
+      (the caller folds them with ``_compute_rp_frames``).
 
     The ``active_solve`` argument lets the helper
     filter ``solve.period_timeset`` to the right solve when running in
@@ -529,11 +512,6 @@ def p_timestep_weight_from_source(
     # resolved and validated by the shape registry; any other shape raises.
     resolved_tw = resolve_param_shape(source, "timeset", "timeset_weights")
     tw = resolved_tw.frame if resolved_tw is not None else None
-    if tw is not None and tw.height > 0:
-        # A solve with new_stepduration: one weight per solve step, the step mean (_solve_step_aggregation).
-        tw = aggregate_if_active(
-            tw.select("name", resolved_tw.time_index_column, pl.col("value").cast(pl.Float64)),
-            ("timeset", "timeset_weights"), time_col=resolved_tw.time_index_column, steps=dt.get_column("t"))
     if tw is None or tw.height == 0:
         # No flat ``timeset_weights`` — but this may be an RP solve.
         # ``representative_period_weights`` are folded into
@@ -541,9 +519,8 @@ def p_timestep_weight_from_source(
         # (``_solve_writers._compute_rp_frames``) and already loaded
         # into ``flex_data.p_timestep_weight`` by the CSV loader.  If the
         # ACTIVE solve's ``period_timeset`` references a timeset carrying
-        # RP weights, return None so the guarded call site preserves that
-        # folded value instead of clobbering it with the dense 1.0
-        # default.  Filter to the active timesets so a stray RP param on
+        # RP weights, return None: the dense 1.0 default would be wrong.
+        # Filter to the active timesets so a stray RP param on
         # an UNUSED timeset cannot suppress the legitimate dense default
         # for a genuinely non-RP solve.
         rpw = _try_param_explicit(
@@ -610,6 +587,35 @@ def p_timestep_weight_from_source(
     return Param(("d", "t"), out)
 
 
+def timestep_weight_without_run(source: "InputSource", dt: pl.DataFrame, active_solve: str | None) -> Param:
+    """``p_timestep_weight`` of a load without the run's ``solve_data/timestep_weight``: the solve's own ``timeset_weights`` from
+    the database, mean 1 over its steps (over the original steps with ``new_stepduration``).  Whether other solves share its
+    periods only a run knows.  Raises where the database alone does not tell the weights: a roll or another sub-solve that is
+    no solve of the database, and representative periods."""
+    given, rp = (set() if (frame := _try_param_explicit(source, "timeset", name)) is None or frame.height == 0
+                 else set(frame["name"].cast(pl.Utf8)) for name in ("timeset_weights", "representative_period_weights"))
+    if not given and not rp:
+        return Param(("d", "t"), dt.select("d", "t").with_columns(value=pl.lit(1.0)))
+    steps, base = dt.select("d", "t"), active_base_steps()
+    if base is not None:
+        steps = (dt.select("d", new_step=pl.col("t").cast(pl.Utf8))
+                 .join(base_steps_of(base, dt["t"]).select("time", "new_step"), on="new_step", maintain_order="left_right")
+                 .select("d", alias_to_axis("time", "t")))
+    pairs = solve_period_timeset_frame(source, active_solve) if _solve_in_spine(source, active_solve) else None
+    weight = (None if pairs is None or rp & set(pairs["ts"].cast(pl.Utf8))
+              else p_timestep_weight_from_source(source, steps, active_solve))
+    if weight is None:
+        raise ValueError(
+            f"The input data of solve '{active_solve}' has no frame solve_data/timestep_weight, and the weights of its time steps "
+            "do not follow from the database (a roll, a sub-solve or representative periods). Load it with the data provider "
+            "that the run made for the solve.")
+    if base is None:
+        return weight
+    of_step = aggregate_if_active(weight.frame.with_columns(pl.col("t").cast(pl.Utf8)), ("timeset", "timeset_weights"), steps=dt["t"])
+    return Param(("d", "t"), dt.select("d", "t").with_columns(__t=pl.col("t").cast(pl.Utf8)).join(
+        of_step.rename({"t": "__t"}), on=["d", "__t"], how="left", maintain_order="left").select("d", "t", "value"))
+
+
 # ---------------------------------------------------------------------------
 # Integration entrypoint
 # ---------------------------------------------------------------------------
@@ -628,13 +634,12 @@ def apply_derived_a(
 
     Assignment is unconditional for the helpers that are
     authoritative producers (``p_penalty_up``, ``p_penalty_down``).
-    ``p_timestep_weight`` and ``p_process_existing_count`` keep a
-    conditional assignment (see the comment at each call site);
-    ``p_inflow`` keeps the seed value (step 6).
+    ``p_process_existing_count`` keeps a conditional assignment (see the
+    comment at its call site); ``p_timestep_weight`` (step 4) and
+    ``p_inflow`` (step 6) keep the seed value.
 
     Dependency order:
-        dt / p_step_duration → p_period_share,
-        p_timestep_weight, p_inflow
+        dt / p_step_duration → p_period_share, p_inflow
         → p_process_existing_count, p_profile_value (high-risk, last).
     """
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
@@ -696,7 +701,7 @@ def apply_derived_a(
             if split:
                 flex_data.p_period_share = with_split_period_share(flex_data.p_period_share, split)
                 flex_data.p_window_fraction = p_window_fraction_from_shares(
-                    usable_dt, sd_for_share, flex_data.p_period_share)
+                    usable_dt, sd_for_share, flex_data.p_period_share, provider=provider)
             else:
                 flex_data.p_window_fraction = Param(
                     ("d",), flex_data.p_period_share.frame.with_columns(value=pl.lit(1.0, dtype=pl.Float64)))
@@ -712,19 +717,9 @@ def apply_derived_a(
         source, active_solve, bookkeeping_periods(usable_dt, workdir, ctx=ctx, provider=provider),
         provider=provider)
 
-    # 4. p_timestep_weight — GUARDED (the one helper whose result is
-    #    assigned conditionally).  None means "no override — keep the CSV-loaded
-    #    value".  On RP solves the helper returns None so the folded
-    #    ``solve_data/timestep_weight.csv`` weights survive (the loader
-    #    always populates a non-None Param, at minimum the dense 1.0
-    #    default, so arithmetic stays safe).  Non-RP ``timeset_weights``
-    #    solves still take the helper's computed Param unchanged.
-    #    An rp solve keeps the writer's frame even when timeset_weights exist: it holds the rp periods'
-    #    folded weights and the other periods' timeset_weights rows (solve_has_rp_timeset).
-    tsw_new = p_timestep_weight_from_source(
-        source, usable_dt, active_solve)
-    if tsw_new is not None and not solve_has_rp_timeset(source, active_solve):
-        flex_data.p_timestep_weight = tsw_new
+    # 4. p_timestep_weight keeps the emitted value (``solve_data/timestep_weight``): the weights of the complete solve, a
+    #    period that several solves share and new_stepduration included (``_run_model._step_weights``), or the folded
+    #    representative-period weights.
 
     # 5. pd_branch_weight / pdt_branch_weight: apply_derived_g (``_branch.apply_branch_weights``).
 
