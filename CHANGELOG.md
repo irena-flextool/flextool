@@ -59,6 +59,11 @@
     solves did so everywhere).
   - *scale_to_annual_flow* did not use the weights at all in such a solve (since 4.2.0).  It now scales by the weighted
     inflow of the period, also with representative periods of unequal weight.  Periods whose steps weigh the same are scaled as before.
+- **Unequal `timeset_weights` in a solve with a `new_stepduration` that does not divide the time blocks evenly** (10 h in steps of
+  4 h: 4, 4 and 2 h) no longer change how many hours a year the period stands for.  The weights had a mean of 1 over the coarse steps,
+  so the shorter last step counted as much as the others: with weight 1 for the first 8 h and 3 for the last 2 h, the operating
+  costs were 16 % too low.  This was so at least from 4.2.2 to 4.8.2.  The weights now have a mean of 1 over the original time
+  steps, and a coarse step has the mean of its own.  A time step without a weight counts as 0 in it, as in a solve without `new_stepduration`.
 - **`inflow_method` *scale_in_proportion* gave a node no demand in rolling solves, market stages and forecasts.**  The inflow of
   the node was 0 in every roll, without a message, so the results had too little demand and too low costs.  This was so in all
   4.x releases up to 4.8.2.  Now every roll has the inflow of the single solve.

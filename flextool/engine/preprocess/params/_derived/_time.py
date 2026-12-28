@@ -29,7 +29,7 @@ from flextool.engine.preprocess.params._per_solve_sets import (
     timeset_duration_lf,
     timeset_timeline_lf,
 )
-from flextool.engine.input._solve_step_aggregation import aggregate_if_active
+from flextool.engine.input._solve_step_aggregation import active_base_steps
 from flextool.engine.input._param_shapes import resolve_param_shape
 
 if TYPE_CHECKING:
@@ -475,8 +475,10 @@ def p_timestep_weight_from_source(
          reproduce the trivial default 1.0 per step.
       4. Periods without a ``timeset_weights`` row keep the trivial
          default 1.0.
-      A roll is a synthetic sub-solve (no derived pass): it uses its emitted
-      weights, those of the complete solve.
+      A solve with ``new_stepduration`` keeps the emitted weights
+      (returns ``None``): the means over its original steps, which *dt*
+      does not have.  So does a roll, a synthetic sub-solve without a
+      derived pass: it has those of the complete solve.
 
     RP path (``representative_period_weights`` set):
       Representative-period weights are folded into
@@ -533,11 +535,8 @@ def p_timestep_weight_from_source(
     # resolved and validated by the shape registry; any other shape raises.
     resolved_tw = resolve_param_shape(source, "timeset", "timeset_weights")
     tw = resolved_tw.frame if resolved_tw is not None else None
-    if tw is not None and tw.height > 0:
-        # A solve with new_stepduration: one weight per solve step, the step mean (_solve_step_aggregation).
-        tw = aggregate_if_active(
-            tw.select("name", resolved_tw.time_index_column, pl.col("value").cast(pl.Float64)),
-            ("timeset", "timeset_weights"), time_col=resolved_tw.time_index_column, steps=dt.get_column("t"))
+    if tw is not None and tw.height > 0 and active_base_steps() is not None:
+        return None
     if tw is None or tw.height == 0:
         # No flat ``timeset_weights`` — but this may be an RP solve.
         # ``representative_period_weights`` are folded into

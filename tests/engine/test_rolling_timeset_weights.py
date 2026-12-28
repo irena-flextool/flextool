@@ -18,7 +18,6 @@ from tests.engine._unit_db import run, unitsize, utf8
 
 pytestmark = pytest.mark.solver
 
-STEPS = [f"t{i}" for i in range(1, 9)]
 ROLLS = {"solve_mode": "rolling_window", "rolling_solve_jump": 4.0, "rolling_solve_horizon": 4.0}
 HALF = 43_800.0     # half of what coal only would use or emit in a year
 
@@ -28,8 +27,11 @@ def _map(rows: dict, name: str) -> api.Map:
 
 
 def _run(tmp_path_factory, *, first: float, solve: dict = ROLLS, entities: list = (), values: list = (),
-         solves: "dict | None" = None) -> dict:
-    """The toy with weight *first* in t1-t4 and 4 - *first* in t5-t8, *solve* as its one solve or *solves*."""
+         solves: "dict | None" = None, light_hours: "int | None" = None) -> dict:
+    """The toy with weight *first* in t1-t4 and 4 - *first* in t5-t8, *solve* as its one solve or *solves*.  With
+    *light_hours*, 10 steps: that many of weight *first*, then 4 - *first*."""
+    n, change = (8, 4) if light_hours is None else (10, light_hours)
+    steps = [f"t{i}" for i in range(1, n + 1)]
     common = {"solve_mode": "single_solve", "period_timeset": _map({"p1": "ts"}, "period"),
               "years_represented": _map({"p1": 1.0}, "period"), "realized_periods": api.Array(["p1"])}
     solves = {name: {**common, **own} for name, own in (solves or {"s1": solve}).items()}
@@ -38,10 +40,10 @@ def _run(tmp_path_factory, *, first: float, solve: dict = ROLLS, entities: list 
                 ("unit__inputNode", ("coal", "mine")), ("unit__outputNode", ("coal", "e")),
                 ("unit__outputNode", ("clean", "e")), *(("solve", s) for s in solves), *entities]
     values = [("model", "flextool", "solves", api.Array([next(iter(solves))])),
-              ("timeline", "tl", "timestep_duration", _map(dict.fromkeys(STEPS, 1.0), "time")),
+              ("timeline", "tl", "timestep_duration", _map(dict.fromkeys(steps, 1.0), "time")),
               *((("timeset", ts, name, value)) for ts in ("ts", "ts_up") for name, value in (
-                  ("timeline", "tl"), ("timeset_duration", _map({"t1": 8.0}, "time")),
-                  ("timeset_weights", _map({t: first if i < 4 else 4.0 - first for i, t in enumerate(STEPS)}, "time")))),
+                  ("timeline", "tl"), ("timeset_duration", _map({"t1": float(n)}, "time")),
+                  ("timeset_weights", _map({t: first if i < change else 4.0 - first for i, t in enumerate(steps)}, "time")))),
               ("node", "e", "node_type", "balance"), ("node", "e", "inflow", -10.0),
               ("node", "e", "penalty_up", 10_000.0), ("node", "e", "penalty_down", 10_000.0),
               ("node", "mine", "node_type", "commodity"), ("commodity", "fuel", "co2_content", 1.0),
@@ -135,3 +137,39 @@ def test_a_plan_of_a_coarser_solve_is_followed_by_weight(tmp_path_factory, first
                          ("unit__outputNode", ("clean", "e"), "max_share_of_capacity", 0.1)])
     assert len(steps) == 3
     assert [_coal(s) for s in steps.values()] == pytest.approx([40.0, 20.0, 20.0], rel=1e-6)
+
+
+#: Ten hours in steps of 4, 4 and 2 h.  ``light_hours``: the weight of each step, the mean of its hours' weights of mean 1 over the
+#: ten: 8 of 1 and 2 of 3 have mean 1.4; 7 of 1 and 3 of 3 have mean 1.6, and the second step 3 of 1 and 1 of 3.
+UNEVEN = {8: [1 / 1.4, 1 / 1.4, 3 / 1.4], 7: [1 / 1.6, 1.5 / 1.6, 3 / 1.6]}
+
+
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolls"])
+@pytest.mark.parametrize("light_hours", UNEVEN)
+@pytest.mark.parametrize("scaled", [False, True], ids=["as_given", "scale_to_annual_flow"])
+def test_a_shorter_last_step_loses_no_hours(tmp_path_factory, scaled, light_hours, rolling):
+    """Demand of 10 MW, or 87,600 MWh a year scaled to the same: 10 * 8760 * 10 CUR = 876,000 in the hours and in the coarse
+    steps, and a step of weight w and h hours costs w * h * 10 MW * 10 CUR * 876."""
+    solve = {"new_stepduration": 4.0, **(ROLLS if rolling else {})}
+    values = [("node", "e", "inflow_method", "scale_to_annual_flow"), ("node", "e", "annual_flow", 87_600.0)] if scaled else []
+    steps = list(_run(tmp_path_factory, first=1.0, light_hours=light_hours, solve=solve, values=values).values())
+    weights = [w for s in steps for w in utf8(s.flex_data.p_timestep_weight.frame).sort(pl.col("t").str.slice(1).cast(pl.Int64))["value"]]
+    assert weights == pytest.approx(UNEVEN[light_hours], rel=1e-9)
+    costs = [w * h * 10 * 10 * 876 for w, h in zip(UNEVEN[light_hours], (4, 4, 2))]
+    assert sum(costs) == pytest.approx(876_000.0)
+    assert [s.obj for s in steps] == pytest.approx(costs if rolling else [sum(costs)], rel=1e-6)
+    assert sum(_coal(s) for s in steps) == pytest.approx(100.0, rel=1e-6)
+
+
+def test_the_plan_of_uneven_steps_is_enough_for_the_rolls(tmp_path_factory):
+    """Half the emissions allowed and a clean unit of 5 MW: coal gives 5 MW in every step of the plan (4, 4 and 2 h), and
+    in the hourly rolls that follow it."""
+    solves = {"up": {"new_stepduration": 4.0, "period_timeset": _map({"p1": "ts_up"}, "period"),
+                     "contains_solves": api.Array(["low"]), "realized_periods": api.Array([]),
+                     "plans_to_lower_solve_periods": api.Array(["p1"])}, "low": ROLLS}
+    steps = _run(tmp_path_factory, first=1.0, light_hours=8, solves=solves,
+                 entities=[("group", "g"), ("group__node", ("g", "mine"))],
+                 values=[("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", HALF),
+                         ("group", "g", "co2_max_nested_method", "cap_from_upper_level"),
+                         ("unit__outputNode", ("clean", "e"), "max_share_of_capacity", 0.1)])
+    assert [_coal(s) for s in steps.values()] == pytest.approx([50.0, 20.0, 20.0, 10.0], rel=1e-6)

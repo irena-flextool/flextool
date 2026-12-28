@@ -122,6 +122,32 @@ def test_the_weights_and_counted_hours_of_a_roll():
         ("p1_a", "t1"): 0.5, ("p1_a", "t2"): 0.5, ("p1_a", "t3"): 2.0, ("p1_a", "t4"): 1.0}
 
 
+class _Coarse(_Timeline):
+    """The same steps in two solve steps: t1-t3 (3 h) and t4 (2 h)."""
+    new_step_durations = {"s": 3.0}
+    timelines = {"tl": [("t1", "3.0"), ("t4", "2.0")]}
+    timeset_durations = {"ts": [("t1", 2)], "plain": [("t1", 2)]}
+    solve_step_notes = None
+
+    @staticmethod
+    def base_steps_of_solve(_solve, _config, _logger) -> pl.DataFrame:
+        return pl.DataFrame({"time": ["t1", "t2", "t3", "t4"], "new_step": ["t1", "t1", "t1", "t4"],
+                             "value": [3.0, 3.0, 3.0, 1.0], "duration": [1.0, 1.0, 1.0, 2.0], "pos": [0, 1, 2, 3]})
+
+
+@pytest.mark.parametrize("given, first, last", [
+    ({"t1": 1.0, "t2": 1.0, "t3": 4.0, "t4": 5.0}, 2 / 2.75, 5 / 2.75),
+    ({"t1": 1.0, "t4": 3.0}, 1 / 3, 3.0)], ids=["all", "steps_left_out"])
+def test_a_coarse_step_weighs_the_mean_of_its_original_steps(monkeypatch, given, first, last):
+    """Mean 1 over the four original steps (11 / 4 = 2.75): the first three give 2 / 2.75, the last 5 / 2.75.  A step without a value weighs 0:
+    1, 0, 0, 3 have mean 1 and give 1/3 and 3.  Weight times hours: 3 * 1/3 + 2 * 3 = 7, as 1 * 1 + 2 * 3."""
+    monkeypatch.setattr(_Coarse, "timeset_weights", {"ts": given})
+    weights = StepWeights(_Solves, _Coarse, None)
+    rows = weights.complete_frame("s").rows()
+    assert [row[:2] for row in rows] == [("p1", "t1"), ("p1", "t4")]
+    assert [float(w) for _p, _t, w in rows] == pytest.approx([first, last], rel=1e-15)
+
+
 @pytest.mark.solver
 def test_rolls_at_a_period_change_get_their_own_periods(tmp_path_factory, calculations):
     """Six rolls over two periods of 72 h, a day each with a 36 h window: the third looks 12 h into p2025.  The
