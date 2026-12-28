@@ -4,7 +4,9 @@
 - **Writing the results of a run takes less time**, most of all as CSV files: a dispatch of one full year with CSV files takes 12.4 s
   instead of 15.9 s, and the results of a model with 110 unit flows over 14,280 time steps are written in 12 s instead of 30 s.  The
   results do not change.  In the CSV files the last of the eight digits can differ by one.
-- **The parquet files in `output_parquet/` take half the space.**  `pandas.read_parquet` gives the same table as before.  FlexTool's own
+- **The parquet files in `output_parquet/` take half the space.**  `pandas.read_parquet` gives the same columns, order and values as
+  before.  Two types no longer depend on the data: a column of numbers is always `float64` (some columns of `nodeGroup_gdt_p` were
+  `int64` when they held only zeros), and a label column of a table without rows is text.  FlexTool's own
   notes in the file (units, names of the levels) are now in the metadata of the file only, no longer in its Arrow schema: a script
   that reads them finds them in `pyarrow.parquet.ParquetFile(path).metadata.metadata`.
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
