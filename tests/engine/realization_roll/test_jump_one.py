@@ -11,9 +11,10 @@ t_k is 0.80 + 0.01k at every step it covers (t_k..t04), ``lower`` (weight 3) 0.2
 integer units of 5 MW (``virtual_unitsize`` 5, ``existing`` 2), 20 EUR/MWh, ``startup_cost`` 1 EUR/MW (5 EUR per
 unit start), no min load (except T-a2).
 
-Three systems stand side by side, each with a node, wind and units of its own (:data:`SYSTEMS`): the toy, the toy with
-an outage of coal (``_outage`` after its names; the market design only) and the minimum up-time toy (``_min_up``).  Their
-costs are read apart.
+Three systems, each with a node, wind and units of its own: the toy, the toy with an outage of coal (``_outage`` after its
+names; the market design only) and the minimum up-time toy (``_min_up``).  In the market design they stand side by side and
+their costs are read apart.  With ``within_solve`` each is alone, so the units online are carried also where no unit has a
+min load (the toy), and the minimum up-time where none has a start-up cost.
 
 Hand rules of the toy (weights 1 / 3 -> 0.25 / 0.75):
 * Jump step on R: wind 5, coal 5 MWh -> 100 EUR.
@@ -129,8 +130,7 @@ def _weights(step) -> dict[tuple[str, str], float]:
 
 @pytest.fixture(scope="module")
 def within(tmp_path_factory):
-    return scm.run_spec(_model("within_solve", {"": _toy("within_solve"), "_min_up": _min_up_toy("within_solve")}),
-                        tmp_path_factory.mktemp("jump1_within"))
+    return scm.run_spec(_model("within_solve", {"": _toy("within_solve")}), tmp_path_factory.mktemp("jump1_within"))
 
 
 @pytest.fixture(scope="module")
@@ -199,8 +199,8 @@ def test_within_solve_jump_one(within):
     _check_realization_rolls(rolls, [p for _, p, _ in built])
     for r in range(3):
         carry = rolls[r].realized_end.roll_end_online.with_columns(pl.col("process").cast(pl.Utf8))
-        assert dict(carry.filter(pl.col("process") == "coal").select("process", "value").rows()) == {"coal": pytest.approx(2.0, abs=1e-9)}, r
-    assert _costs(steps) == pytest.approx(REALIZATION, rel=1e-9)
+        assert dict(carry.select("process", "value").rows()) == {"coal": pytest.approx(2.0, abs=1e-9)}, r
+    assert srl._objectives(steps) == pytest.approx(REALIZATION, rel=1e-9)
 
 
 def test_two_stage_design_jump_one(separate):
@@ -282,7 +282,7 @@ def _min_up_toy(method: str) -> tuple[list, list, list]:
     return entities, active, values
 
 
-def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(within):
+def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(tmp_path):
     """T-w2, minimum up-time (hand, factor 2190 per MWh-hour).  Roll 0: t01 on R (wind 10 MW covers demand), tails
     t02 on the forecasts (wind 10): coal stays offline (online would force its 5 MW min load): 0.  Roll 1: jump t02
     on R has no wind; coal (200 at 10 MWh) beats peak (1000), so coal starts at t02.  Its min up-time (2 h: a start
@@ -291,7 +291,7 @@ def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(within):
     tail, weights 0.25 / 0.75: 300 -> 657 000.  Roll 2: t03 on R (wind 10), the start at t02 carried from roll 1's
     realized jump keeps coal online at t03 at min load: 100; tails t04: offline (2 h done): 219 000 (without the
     carry: 0).  Roll 3: t04 on R, offline: 0."""
-    built, steps = within
+    built, steps = scm.run_spec(_model("within_solve", {"_min_up": _min_up_toy("within_solve")}), tmp_path)
     assert len(built) == 4 and not any("realized_dispatch" in s for s, _, _ in built)
     rolls = list(steps.values())
     online = [_cells(s, "v_online_integer", "coal_min_up") for s in rolls]
@@ -299,7 +299,7 @@ def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(within):
                                       abs=1e-9)
     assert online[2][("p1", "t03")] == pytest.approx(1.0, abs=1e-9)
     assert _cells(rolls[2], "v_flow", "coal_min_up")[("p1", "t03")] == pytest.approx(0.5, abs=1e-9)  # 5 MW / unit size 10
-    assert _costs(steps, "coal_min_up") == pytest.approx([0.0, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
+    assert srl._objectives(steps) == pytest.approx([0.0, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
 
 
 def test_min_uptime_across_the_rolls_of_a_stochastic_stage(separate):

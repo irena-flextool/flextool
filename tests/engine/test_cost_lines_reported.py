@@ -3,8 +3,8 @@
 Model: ``tests.json``, the single solve over p2020 … p2035 (5-year periods, run years 0, 5, 10, 15, horizon end 20),
 social_discount_rate i = 5 %, discount_offset_investment 1 (each year's payment at its end): v = 1/1.05, the
 investment factor of a period F(d) = Σ_{k in d} v^(k+1), S[a, b) = Σ_{k=a}^{b−1} v^(k+1), D(t) = v^t.  Each case is a
-plant like coal_plant (which is left out), in one of three models (:data:`MODELS`): no existing capacity and no automatic
-replacement, replacements of new capacity, existing capacity.  Without existing capacity (unless stated), fixed_cost 0, invest_cost 1000 CUR/kW (C = 1e6 CUR/MW), net_salvage_value
+plant like coal_plant (which is left out), in one of three models (:data:`MODELS`): no automatic replacement, replacements
+of new capacity, a replacement of existing capacity.  Without existing capacity (unless stated), fixed_cost 0, invest_cost 1000 CUR/kW (C = 1e6 CUR/MW), net_salvage_value
 200 CUR/kW (S = 2e5), lifetime_technical L = payback 10, discount_rate r; 100 MW built at p2020 (pinned), af(r, n) =
 r / (1 − (1+r)^−n), A = C·af(r, L), a_salv = S·(1+r)^−L·af(r, L).  Per the objective (invest_cost_p,
 divest_built_cost_p), the oracle in each docstring:
@@ -84,11 +84,11 @@ def _values(plant: str, *, r: float = RATE, method: str = "reinvest_choice", lif
 #: model: {plant: its case, as arguments of :func:`_values`}.
 MODELS = {
     "choice": {"invest": {}, "loan_5": dict(retired={"p2025": MW}), "loan_8": dict(r=0.08, retired={"p2025": MW}),
-               "past_horizon": dict(life=15.0, built="p2030"), "with_fixed_cost": dict(retired={"p2025": MW}, fixed=10.0)},
+               "past_horizon": dict(life=15.0, built="p2030"), "with_fixed_cost": dict(retired={"p2025": MW}, fixed=10.0),
+               "existing_aged": dict(built="", existing=MW, age=5.0)},
     "automatic": {"automatic": dict(method="reinvest_automatic"),
                   "auto_retired": dict(method="reinvest_automatic", retired={"p2025": MW})},
-    "existing": {"existing_auto_retired": dict(method="reinvest_automatic", built="", existing=MW, retired={"p2025": MW}, age=0.0),
-                 "existing_aged": dict(built="", existing=MW, age=5.0)}}
+    "existing": {"existing_auto_retired": dict(method="reinvest_automatic", built="", existing=MW, retired={"p2025": MW}, age=0.0)}}
 
 
 @pytest.fixture(scope="module")
@@ -122,10 +122,14 @@ def _summary(out) -> dict[str, float]:
     return rows
 
 
+def _model_of(plant: str) -> str:
+    (model,) = [m for m, plants in MODELS.items() if plant in plants]
+    return model
+
+
 def _table(reported, plant: str) -> pd.DataFrame:
     """The rows of *plant* in ``cost_unit_discounted__d``, by period."""
-    (model,) = [m for m, plants in MODELS.items() if plant in plants]
-    table = reported(model)[0]
+    table = reported(_model_of(plant))[0]
     return table[table["unit"] == plant].set_index("period")
 
 
@@ -137,7 +141,7 @@ def _assert_lines(reported, plant: str) -> None:
     table, in_table = _table(reported, plant), {}
     for (d, line), amount in WANT[plant].items():
         in_table[(d, shown(line))] = in_table.get((d, shown(line)), 0.0) + amount
-    lines = INVEST_LINES + (PRE_EXISTING if plant in MODELS["existing"] else ())
+    lines = INVEST_LINES + (PRE_EXISTING[_model_of(plant)] if plant.startswith("existing_") else ())
     for d in PERIODS:
         for line in dict.fromkeys(shown(li) for li in lines):
             got = table.loc[d, line] * MEGA if d in table.index else 0.0
@@ -151,7 +155,8 @@ def _assert_objective(summary: dict[str, float]) -> None:
 
 INVEST_LINES = ("investment", "replacement", "retirement", "salvage end of life", "salvage replaced",
                 "salvage economic")
-PRE_EXISTING = ("investment pre-existing", "salvage pre-existing")
+#: The lines of existing capacity per model: an investment only where a replacement of it can come online.
+PRE_EXISTING = {"choice": ("salvage pre-existing",), "existing": ("investment pre-existing", "salvage pre-existing")}
 _RETIRED = {("p2020", "investment"): 100.0, ("p2025", "retirement"): 0.0, ("p2025", "salvage economic"): -15.670523}
 #: The lines of each plant, M CUR; derived in the module docstring and in the tests.
 WANT = {
@@ -175,7 +180,7 @@ def test_summary_has_each_line_and_the_objective(reported, model) -> None:
     """``summary_solve.csv``: each line's total over the periods and the plants, each salvage cause apart, and a total that is
     the solver's objective."""
     summary = reported(model)[1]
-    for line in INVEST_LINES + (PRE_EXISTING if model == "existing" else ()):
+    for line in INVEST_LINES + PRE_EXISTING.get(model, ()):
         total = sum(amount for plant in MODELS[model] for (_, li), amount in WANT[plant].items() if li == line)
         assert summary[f"{line[0].upper()}{line[1:]} (M CUR)"] == pytest.approx(total, rel=1e-6, abs=1e-6), line
     _assert_objective(summary)
@@ -244,7 +249,7 @@ def test_salvage_credit_of_existing_capacity(reported) -> None:
     assert -MW * a_x * span(0, 5) / MEGA == pytest.approx(-15.670523, abs=1e-6)
     _assert_lines(reported, "existing_aged")
     table = _table(reported, "existing_aged")
-    pre_existing = {c: table[c].sum() for c in ("fixed cost pre-existing", *PRE_EXISTING) if c in table.columns}
+    pre_existing = {c: table[c].sum() for c in ("fixed cost pre-existing", *PRE_EXISTING["existing"]) if c in table.columns}
     assert pre_existing.pop("salvage pre-existing") == pytest.approx(-15.670523, rel=1e-6)
     assert not any(pre_existing.values())
 

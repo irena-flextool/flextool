@@ -32,6 +32,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import polars as pl
@@ -282,6 +283,19 @@ def test_branch_periods_inherit_realized_mwh_carry(uniform) -> None:
                 {d: min(mwh, 0.7 * CAP) for d, mwh in BOUGHT.items()}, rel=1e-6), carried
     finally:
         fd.p_ladder_cum_realized_mwh = before
+
+
+def test_ladders_without_a_limit_have_no_cap_row(uniform) -> None:
+    """The same data with every quantity unlimited, as in a model whose only ladder has no limit: no tier is capped, and
+    each branch buys all of its need in tier 1."""
+    from polar_high import Param
+
+    fd = replace(uniform.flex_data, p_ladder_ann_quantity=Param(
+        ("c", "i", "d"), uniform.flex_data.p_ladder_ann_quantity.frame.with_columns(value=pl.lit(math.inf))))
+    assert row_bounds(build(uniform.flex_data), "ladder_tier_cap_annual_roll", "") and not row_bounds(build(fd), "ladder_tier_cap_annual_roll", "")
+    trade = utf8(build(fd).solve().value("v_trade")).filter((pl.col("c") == "coal_label_cap") & (pl.col("value") > 0.0))
+    assert {(d, i): v for d, i, v in trade.select("d", "i", "value").iter_rows()} == pytest.approx(
+        {(d, "1"): mwh for d, mwh in BOUGHT.items()}, rel=1e-6)
 
 
 def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:

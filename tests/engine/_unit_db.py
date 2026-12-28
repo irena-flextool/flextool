@@ -197,8 +197,6 @@ def write_run_outputs(steps: dict, work_folder: Path, scenario: str, out: Path, 
     return next(out.rglob("output_parquet")) / scenario
 
 
-#: Name suffix of the realization solve the engine adds after a stochastic solve with a ``realized: yes``
-#: designation (``solve._orchestration._guards._spawn_realized_dispatch_siblings``); its rolls are ``<name>_roll_<k>``.
 def add_linear_twin(data: dict, mw: float, units: tuple[str, ...]) -> None:
     """Adds to ``rolling_separate_dispatch.json`` (*data*, packed, in place) a node ``town`` with a constant demand of *mw* and the
     twins ``<name>_linear`` of *units* (``wind_plant``, ``coal_plant``, ``gas_plant``): the values they have in *data*, but
@@ -221,6 +219,8 @@ def add_linear_twin(data: dict, mw: float, units: tuple[str, ...]) -> None:
     data["parameter_values"] += rows
 
 
+#: Name suffix of the realization solve the engine adds after a stochastic solve with a ``realized: yes``
+#: designation (``solve._orchestration._guards._spawn_realized_dispatch_siblings``); its rolls are ``<name>_roll_<k>``.
 REALIZATION_SUFFIX = "__realized_dispatch"
 
 

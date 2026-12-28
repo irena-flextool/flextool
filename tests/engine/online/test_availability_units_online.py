@@ -6,7 +6,7 @@ a unit online has its full capacity); maxOnline: v_online ≤ the units built (n
 derated capacity, its units online by min_load · v_online ≤ that output.
 
 Fixture: ``tests.json``, 48 one-hour steps; each case is a plant (coal, efficiency 0.4) with a town of its own, in two
-models: availabilities over time, and constant ones beside plants without any.  A plant has
+models: linear units online with availabilities over time, and constant ones in a model without linear units online.  A plant has
 ``virtual_unitsize`` 125 MW and ``existing`` 4 (units): 500 MW, ``startup_cost`` 100 (start-ups cost, so the LP does not
 start and stop units for nothing).  Its town asks for 1000 MW in every step, above what the plant can give
 (penalty_up 900 €/MWh, far above its fuel and start-up costs), so the plant runs at the most it can.  Flows are in
@@ -66,17 +66,18 @@ def _solve(tmp_path_factory, alt: str, plants: list):
 
 @pytest.fixture(scope="module")
 def over_time(tmp_path_factory):
-    """Linear units online; every availability is a time series."""
-    return _solve(tmp_path_factory, "av_over_time", [_plant("high", "linear", OUTAGE), _plant("half", "linear", OUTAGE, min_load=0.5)])
+    """Linear units online; the availability is a time series, 1, or not given."""
+    return _solve(tmp_path_factory, "av_over_time", [_plant("high", "linear", OUTAGE), _plant("half", "linear", OUTAGE, min_load=0.5),
+                                                     _plant("one", "linear", 1.0), _plant("none", "linear", None)])
 
 
 @pytest.fixture(scope="module")
 def constant(tmp_path_factory):
-    """Every availability is a constant; two plants have none."""
+    """Every availability is a constant, or not given; whole units online, and no linear ones in the model."""
     return _solve(tmp_path_factory, "av_constant", [
         _plant("three", "integer", 0.75), _plant("less", "integer", 0.7), _plant("single", "integer", 0.95, min_load=0.5, units=None),
         _plant("no_online", "no_startup", 0.75, min_load=None),
-        *(_plant(f"{kind}_{name}", kind, value) for kind in ("linear", "integer") for name, value in (("one", 1.0), ("none", None)))])
+        _plant("one", "integer", 1.0), _plant("none", "integer", None)])
 
 
 def _by_t(step, var: str, case: str) -> dict[str, float]:
@@ -142,12 +143,14 @@ def test_single_integer_unit_stays_online_derated(constant) -> None:
 
 
 def test_unit_without_online_variables_is_derated(constant) -> None:
-    assert "p_no_online" not in utf8(constant.flex_data.process_online_linear)["p"].to_list()
+    linear = constant.flex_data.process_online_linear
+    assert linear is None or linear.height == 0
+    assert "p_no_online" not in utf8(constant.flex_data.process_online_integer)["p"].to_list()
     flow = _by_t(constant, "v_flow", "no_online")
     for t in STEPS:
         assert flow[t] == pytest.approx(3.0, abs=1e-6), t
 
 
-@pytest.mark.parametrize("kind", ["linear", "integer"])
-def test_availability_one_is_no_availability(constant, kind) -> None:
-    assert_same_part(constant, f"_{kind}_one", f"_{kind}_none")
+@pytest.mark.parametrize("model", ["over_time", "constant"], ids=["linear", "integer"])
+def test_availability_one_is_no_availability(request, model) -> None:
+    assert_same_part(request.getfixturevalue(model), "_one", "_none")

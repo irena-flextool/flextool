@@ -34,6 +34,7 @@ import polars as pl
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests._support.coded_warnings import capture_coded
 from tests.db_utils import new_db
 
 TEST_DIR = Path(__file__).parent
@@ -443,8 +444,6 @@ def nested_coarse_run(tmp_path_factory):
     steps) with coal unit commitment (linear, min_load 0.4, min_uptime 8 h, ramp limit 0.002).  The second storage
     roll starts at the 6-h step (p2020, t0025); the dispatch realized before it ends with the 1-h (p2020, t0024).  Two of
     the fixture's four periods."""
-    import contextlib
-    import io
 
     from tests.engine._unit_db import b64, fullyear_first_periods, make_db
 
@@ -469,11 +468,10 @@ def nested_coarse_run(tmp_path_factory):
               # the min up time applies only with its minimum_time_method
               v("unit", "coal_plant", "minimum_time_method", "min_uptime")]
     url, scen = make_db(tmp_path_factory, alt="nested_coarse_continues_fine", values=values, base_chain=chain)
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    with capture_coded() as coded:
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("nested_coarse_run"),
                                   keep_solutions=True)
-    return steps, out.getvalue()
+    return steps, coded.codes()
 
 
 def test_coarser_solve_continues_the_finer_dispatch_by_position(nested_coarse_run):
@@ -481,8 +479,8 @@ def test_coarser_solve_continues_the_finer_dispatch_by_position(nested_coarse_ru
     realized before it ends with the 1-h t0024 (base hour 24).  Both end at base hour 24, so the storage roll
     continues that step: the ramp carry comes from (p2020, t0024) with its 1-h duration, and the minimum up time
     carry at t0025 is the realized start-ups of that dispatch within L = 8 h of its end: hours_to_end (from a step's
-    start to the end of t0024) = 25 - k for t00k, < 8 for k = 18..24.  No cut-short look-back warning."""
-    steps, printed = nested_coarse_run
+    start to the end of t0024) = 25 - k for t00k, < 8 for k = 18..24.  No cut-short look-back warning (W-0504)."""
+    steps, codes = nested_coarse_run
     names = list(steps)
     storage = "storage_fullYear_6h_roll_1"
     assert storage in names, names
@@ -503,4 +501,4 @@ def test_coarser_solve_continues_the_finer_dispatch_by_position(nested_coarse_ru
     uc = fd.uptime_carry.with_columns(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "t"))
     at_root = uc.filter((pl.col("p") == UNIT) & (pl.col("d") == "p2020") & (pl.col("t") == "t0025"))
     assert at_root["value"].to_list() == [pytest.approx(expected, abs=1e-6)]
-    assert "covers only 0 hours" not in printed
+    assert "W-0504" not in codes
