@@ -31,6 +31,8 @@
     or stop beside a named map, depending on the order in the database.
   - A limit such as `max_instant_flow` with a time map without a name, beside a period map of another flow group, no longer
     stops a rolling solve with "the period map has no value for period(s)" in a roll that has none of its time steps.
+  - A limit with a period map without a name that lacks a period of the solve now stops the run, as with a named map.  Before,
+    depending on the maps of the other entities, there was no limit in that period, without a message.
 - `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
   has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
   columns `dual` and `reduced_cost` are empty.

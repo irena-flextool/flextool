@@ -233,7 +233,7 @@ def _resolved_penalty(source: "InputSource", parameter_name: str,
     None when the resolver cannot classify the value (or nothing is authored and there is no default).  A
     node authoring a stochastic-time (rank 3) value is carried in ``stochastic_entities``; its values come
     from the solve's emit fold in :func:`broadcast_to_period_time`.  ``dt`` only serves the resolver's
-    value-domain probe of a silent-label map.
+    vocabulary of a source without a timeline.
     """
     return resolve_param_shape(source, "node", parameter_name, period_filter=dt)
 

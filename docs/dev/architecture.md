@@ -380,7 +380,7 @@ author's `index_name`, defaulting to the silent `"x"` when unset — so a column
 misclassifies a time series as a scalar and broadcasts it with a `how="cross"` Cartesian product against the full
 `(d,t)` grid. On long timelines that overflows polars' 2³² row index; on short ones it silently flattens the time
 variation via a downstream `unique([...])`. Route every param→`(d,t)` broadcast through `resolve_param_shape`
-(DB-metadata shape + value-domain probing) → `broadcast_to_period_time` (keeps the Param at its authored shape, no
+(DB-metadata shape, unnamed levels named by their keys) → `broadcast_to_period_time` (keeps the Param at its authored shape, no
 cross-product) → `promote_param_to_dt` (narrowing inner-join on the carried axis). A new parameter that needs this
 must be added to `PARAM_ALLOWED_SHAPES` (scalar, `1d_map[period]`, `1d_map[time]`, `2d_map[period,time]`, …); a
 mismatch raises `FlexToolConfigError`.
@@ -418,21 +418,22 @@ shown, then "and N more"), and refuses a step that combines `inf` and `-inf` (it
 `tests/engine/test_limit_inf_no_limit.py` (LP with `inf` = LP with a non-binding value minus that period's rows,
 single / rolling / stochastic).
 
-##### Silent-label Maps are resolved per entity, not per parameter
+##### Unnamed map levels are named first, each value by itself
 
-When a Map has no explicit `index_name` (`"x"` or empty) and the registry admits both a period and a time shape at
-that depth, `resolve_param_shape` first probes the union of every entity's keys against the solve's `(d, t)`. When
-that stays ambiguous (no entity's keys overlap the solve, or different entities overlap different axes) each silent
-entity is classified on its own (`_silent_entity_axes`): an entity never decides another entity's shape. An entity
-with no key in the active solve has no value in that solve — it is removed from the frame as if it had authored
-nothing (the parameter's default applies); when every entity is removed the frame falls through to the source's
-default-broadcast path. An entity whose keys match both axes (a period named like a time step) raises
-`FlexToolConfigError`, naming it, also when every named map of the parameter is over one axis: what stands beside it does
-not decide, and neither does the order in the database. Tests:
-`tests/engine/test_param_shapes_silent_per_entity.py`, `tests/engine/test_silent_label_params.py`,
-`tests/engine/test_mixed_shape_dual_axis.py`.
+Spine stores a Map level without an `index_name` as `"x"` (or empty). The reader places a named level by its name and an
+unnamed one by position, so `resolve_param_shape` reads the parameter from a view in which every level has a name
+(`_param_shapes/_unnamed.py`, `named_view`; `with_index_names` of the readers). A level takes the only name that the
+allow-list has for it at its value's depth; the one level of a map that may be over periods or over time is named by its
+own keys (`_axis_by_keys`): `time` when a key is a step of a timeline, else `period`; keys that are both a period (of any
+solve of the scenario) and a step raise `FlexToolConfigError`, naming the entity. An entity never decides another
+entity's shape, and neither does the order in the database, the roll or the solve: an unnamed map gives what the same map with
+the name gives, coverage errors of limits and coarse steps (`new_stepduration`) included. A source without a timeline
+(`InMemoryReader` in tests) has the active solve's periods and steps only: there a map without a key in the solve has no
+value. Parameters with one shape per depth and maps of one depth are read by position as they are. Tests:
+`tests/engine/test_mixed_shape_dual_axis.py`, `tests/engine/test_param_shapes_silent_per_entity.py`,
+`tests/engine/test_silent_label_params.py`.
 
-##### Every entity's index path is checked; unnamed maps are read apart from the maps they do not fit
+##### Every entity's index path is checked
 
 Before any shape is resolved, `_check_entity_label_paths` checks each entity's own raw label path
 (`parameter_entity_label_paths`): a depth that is not the `shape_rank` of an allowed shape, or an explicit name that
@@ -440,21 +441,11 @@ no allowed shape of that depth has on that level (`period` / `time`; for the pri
 ladder is the period and the tier and price / quantity levels may not be named `period` / `time`), raises
 `FlexToolConfigError` in plain words (`allowed_shapes_in_words`): *"commodity 'coal', parameter 'price': the value
 has 2 index levels; this parameter takes a constant, or a map over periods or over time (1 level)"*. A depth that
-stays ambiguous between allowed shapes is accepted; value-domain probing decides it. `shape_rank(shape)` =
+stays ambiguous between allowed shapes is accepted; the keys decide it (`_axis_by_keys`). `shape_rank(shape)` =
 `len(_SHAPE_LABELS[shape])` is the one source of a shape's depth (also the schema's map rank,
 `tests/engine/test_schema_shape_consistency.py`).
 
-The reader places a named level by its name and an unnamed one by position, so an unnamed level can land in the wrong
-column next to a map of another axis or depth. `_separate_map_groups` therefore groups the entities of a non-ladder
-parameter: constants and maps with every level named, and per depth the maps with an unnamed level. When the groups
-have maps of several depths, or one-level maps over both axes in this solve (`_group_axes_differ`), `_resolve_by_group`
-resolves each on a `_view_without` the others (as `resolve_facet_groups` does for ladders) and unions them into one
-`[entities, period, t, value]` frame (`_axis_frame_resolved`); a group without a key in the solve adds nothing, not the
-parameter's default. An unnamed map without a key in the solve is told by the steps of the whole timeline
-(`_keyed_axes`), so a time map of another roll is not taken for a period map without a value. Maps over one axis stay in one frame, where a limit's map without the solve's period still meets
-the coverage check. The union raises only where those rules cannot place a group: keys on both axes,
-or an ambiguous group without a `period_filter`. With every level named, the reader places rows by label. When an
-unnamed map's shape was read from its depth or keys, `resolve_param_shape` prints one coded note per (class,
+When an unnamed map's shape was read from its depth or keys, `resolve_param_shape` prints one coded note per (class,
 parameter) and run (`run_warnings`); ladders are left out.
 
 ##### Solve-step aggregation (`new_stepduration` of a solve)

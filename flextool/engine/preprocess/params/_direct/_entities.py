@@ -28,7 +28,7 @@ def p_state_self_discharge_from_source(source: "InputSource",
     Uses :func:`._param_shapes.resolve_param_shape` → ``broadcast_to_period_time`` (shapes: scalar /
     1d_map[period] / 1d_map[time] / 2d_map[period,time]; stochastic branch periods inherit their anchor).
     Explicit rows only (the schema default is None: no loss); a step a map leaves out has no row (no
-    loss), and an entity with no key in the active solve (the silent-label per-entity fallback, #168)
+    loss), and an entity with no key in the active solve (an unnamed map is read by its own keys, #168)
     is absent entirely, which is the same "no loss" outcome.
     """
     resolved = resolve_param_shape(source, "node", "self_discharge_loss", period_filter=period_filter)

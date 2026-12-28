@@ -97,6 +97,7 @@ Modules
 * ``_labels`` — raw ``index_name`` label paths: normalisation, allow-list checks and their user messages.
 * ``_stochastic_time`` — stochastic-time entities and the load's folded emit frames.
 * ``_resolve`` — :func:`resolve_param_shape`.
+* ``_unnamed`` — the names of map levels stored without one, per value.
 * ``_facets`` — price ladders and part-load curves.
 * ``_broadcast`` — :func:`broadcast_to_period_time`, :func:`broadcast_to_period` and the other broadcasters.
 

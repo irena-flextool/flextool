@@ -108,17 +108,19 @@ def _build_db_of(path: Path, keys: list[tuple[str, str]], rows: list[tuple[str, 
     return url
 
 
-def _add_timeline(url: str, timesteps=TIMESTEPS) -> None:
-    """Add the timeline of *timesteps* (one hour each) to a database of :func:`_build_db_of`."""
+def _add_timeline(url: str, timesteps=TIMESTEPS, periods=PERIODS) -> None:
+    """Add the timeline of *timesteps* (one hour each) and a solve over *periods* to a database of :func:`_build_db_of`."""
     from spinedb_api.parameter_value import to_database
 
-    value, kind = to_database(_m(timesteps, [1.0] * len(timesteps), "time"))
     with open_database_mapping(url) as db:
-        db.add_entity_class(name="timeline")
-        db.add_parameter_definition(entity_class_name="timeline", name="timestep_duration")
-        db.add_entity(entity_class_name="timeline", name="tl")
-        db.add_parameter_value(entity_class_name="timeline", entity_byname=("tl",), value=value, type=kind,
-                               parameter_definition_name="timestep_duration", alternative_name="Base")
+        for cls, par, name, value in (("timeline", "timestep_duration", "tl", _m(timesteps, [1.0] * len(timesteps), "time")),
+                                      ("solve", "period_timeset", "s1", _m(periods, ["ts"] * len(periods), "period"))):
+            packed, kind = to_database(value)
+            db.add_entity_class(name=cls)
+            db.add_parameter_definition(entity_class_name=cls, name=par)
+            db.add_entity(entity_class_name=cls, name=name)
+            db.add_parameter_value(entity_class_name=cls, entity_byname=(name,), value=packed, type=kind,
+                                   parameter_definition_name=par, alternative_name="Base")
         db.commit_session("timeline")
 
 
@@ -573,20 +575,6 @@ def test_unnamed_map_without_a_key_in_the_solve_beside_a_period_time_map(tmp_pat
 
 
 @pytest.mark.parametrize("order", ORDERS)
-def test_unnamed_period_map_beside_a_named_one_keeps_the_coverage_error(tmp_path, order):
-    """GUARD: a limit whose unnamed period map lacks the solve's period p2030, beside a map named ``period``, still
-    stops with the missing-value error: maps over one axis stay in one frame."""
-    url = _build_db(tmp_path / "db.sqlite", "flowGroup", "max_instant_flow",
-                    [("a", _m(PERIODS[:1], [50.0])), ("b", _m(PERIODS, [50.0, 60.0], "period"))], order=order)
-    reader, _ = _reader(url, "no_enums")
-    dt = _dt(None, periods=PERIODS[1:])
-    resolved = resolve_param_shape(reader, "flowGroup", "max_instant_flow", period_filter=dt)
-    with pytest.raises(FlexToolConfigError, match="flowGroup 'a'.*no value for period.*p2030"):
-        require_period_coverage_time(resolved, "g", dt, entity_class="flowGroup", parameter_name="max_instant_flow",
-                                     need_periods=PeriodNeed(frozenset({"p2030"})))
-
-
-@pytest.mark.parametrize("order", ORDERS)
 def test_unnamed_map_with_keys_of_both_axes_beside_named_maps_stops(tmp_path, order):
     """Keys that are periods and time steps of the solve cannot be placed: the input error names the entity, whatever
     maps stand beside it."""
@@ -597,8 +585,8 @@ def test_unnamed_map_with_keys_of_both_axes_beside_named_maps_stops(tmp_path, or
     with pytest.raises(FlexToolConfigError) as err:
         resolve_param_shape(reader, "node", "penalty_up", period_filter=_dt(None))
     assert str(err.value) == (
-        "node 'a', parameter 'penalty_up': the map keys match both periods and time steps of the solve; set the "
-        "map's index name to 'period' or 'time'.")
+        "node 'a', parameter 'penalty_up': the map keys match both periods and time steps; set the map's "
+        "index name to 'period' or 'time'.")
 
 
 @pytest.mark.parametrize("order", ORDERS)
@@ -646,7 +634,7 @@ def test_a_key_that_is_a_period_and_a_step_stops_whatever_stands_beside_it(tmp_p
     url = _build_db(tmp_path / "db.sqlite", "unit", "efficiency", rows, order=order)
     reader, _ = _reader(url, "no_enums")
     with pytest.raises(FlexToolConfigError, match="unit 'b', parameter 'efficiency': the map keys match both periods and "
-                                                  "time steps of the solve"):
+                                                  "time steps;"):
         resolve_param_shape(reader, "unit", "efficiency", period_filter=_dt(None, periods=["t01"]))
 
 
@@ -667,28 +655,45 @@ def test_unnamed_time_map_of_another_roll_beside_a_period_map(tmp_path, order, p
     assert _cells(param.frame, periods=PERIODS[:1], timesteps=TIMESTEPS[:1], entity="g") == {"a": [50.0]}
 
 
-@pytest.mark.parametrize("order", ORDERS)
-def test_unnamed_period_map_of_another_solve_beside_a_time_map(tmp_path, order):
-    """GUARD: with a timeline in the database, an unnamed period map without a value for the solve's period still stops
-    beside a map named ``period`` (it is a period map), and has no value beside one named ``time``."""
+def _read_limit(url: str, dt: pl.DataFrame) -> dict:
+    """``{flow group: [limit per (d, t)]}`` of ``max_instant_flow`` in the solve *dt*, with its coverage check."""
     limit = ("flowGroup", "max_instant_flow")
-    dt = _dt(None, periods=PERIODS[1:])
-    for name, other, stops in (("p", _m(PERIODS, [50.0, 60.0], "period"), True),
-                               ("t", _m(TIMESTEPS, [1.0, 2.0], "time"), False)):
-        url = _build_db_of(tmp_path / f"{name}.sqlite", [limit], [("a", _m(PERIODS[:1], [50.0])), ("b", other)],
-                           order=order)
-        _add_timeline(url)
-        reader, _ = _reader(url, "no_enums")
-        resolved = resolve_param_shape(reader, *limit, period_filter=dt)
+    periods, steps = (dt.get_column(c).unique(maintain_order=True).to_list() for c in ("d", "t"))
+    resolved = resolve_param_shape(_reader(url, "no_enums")[0], *limit, period_filter=dt)
+    param = require_period_coverage_time(resolved, "g", dt, entity_class=limit[0], parameter_name=limit[1],
+                                         need_periods=PeriodNeed(frozenset(periods)))
+    return {} if param is None else _cells(param.frame, periods=periods, timesteps=steps, entity="g")
 
-        def covered(resolved=resolved):
-            return require_period_coverage_time(resolved, "g", dt, entity_class=limit[0], parameter_name=limit[1],
-                                                need_periods=PeriodNeed(frozenset(PERIODS[1:])))
-        if stops:
-            with pytest.raises(FlexToolConfigError, match="flowGroup 'a'.*no value for period.*p2030"):
-                covered()
-        else:
-            assert _cells(covered().frame, periods=PERIODS[1:], entity="g") == {"b": [1.0, 2.0]}
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("beside", [
+    pytest.param([], id="alone"),
+    pytest.param([("a", _m(PERIODS, [7.0, 8.0], "period")), ("c", _m(["t01"], [3.0]))], id="step-of-another-roll"),
+    pytest.param([("a", _m(PERIODS, [7.0, 8.0], "period")), ("c", _m(["t02"], [3.0]))], id="step-of-this-roll"),
+    pytest.param([("a", _m(PERIODS, [7.0, 8.0])), ("c", _m(["t01"], [3.0]))], id="all-unnamed"),
+    pytest.param([("c", _m(TIMESTEPS, [1.0, 2.0], "time"))], id="named-time")])
+def test_a_limit_without_the_period_stops_whatever_stands_beside_it(tmp_path, order, beside):
+    """The solve is p2030 with the step t02.  b's unnamed limit has p2025 only: the error names b, and b alone, as if its
+    map were named ``period``.  Before, a time map beside it (or no other map) made b's limit disappear without a word."""
+    url = _build_db_of(tmp_path / "db.sqlite", [("flowGroup", "max_instant_flow")],
+                       [("b", _m(["p2025"], [5.0])), *beside], order=order)
+    _add_timeline(url)
+    dt = _dt(None, periods=["p2030"], timesteps=["t02"])
+    with pytest.raises(FlexToolConfigError, match="flowGroup 'b'.*no value for period.*p2030") as err:
+        _read_limit(url, dt)
+    assert "flowGroup 'a'" not in str(err.value) and "flowGroup 'c'" not in str(err.value)
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_a_key_that_is_a_period_of_the_run_and_a_step_of_another_roll_stops(tmp_path, order):
+    """The run has the periods t01 and p2; the solve is p2 with the step t02.  b's unnamed {t01} is a period and a step of the
+    run, neither of this solve: it stops as in the roll that holds them.  Before: b had no limit here, without a word."""
+    url = _build_db_of(tmp_path / "db.sqlite", [("flowGroup", "max_instant_flow")],
+                       [("a", _m(["t01", "p2"], [7.0, 8.0], "period")), ("b", _m(["t01"], [5.0]))], order=order)
+    _add_timeline(url, periods=["t01", "p2"])
+    with pytest.raises(FlexToolConfigError, match="flowGroup 'b', parameter 'max_instant_flow': the map keys match both "
+                                                  "periods and time steps; set the map's index name"):
+        _read_limit(url, _dt(None, periods=["p2"], timesteps=["t02"]))
 
 
 @pytest.mark.parametrize("order", ORDERS)

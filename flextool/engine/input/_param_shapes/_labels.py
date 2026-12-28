@@ -1,5 +1,5 @@
 """The raw ``index_name`` labels of a parameter's values: label normalisation, the label path of a value
-against the allow-list (and its user message), the value-domain probe for silent labels, and reading the
+against the allow-list (and its user message), the vocabulary of a solve for silent labels, and reading the
 labels from the source.
 
 Part of :mod:`flextool.engine.input._param_shapes` (see the package docstring)."""
@@ -27,15 +27,8 @@ def _allowed_shape_names(allowed: "set[Shape]") -> str:
     return ", ".join(sorted(s.value for s in allowed))
 
 
-# Labels that the spinedb_api default-fills when the author didn't
-# specify ``index_name`` on a Map.  Treated as "silent default" — when the whole parameter stays
-# ambiguous even after value-domain probing, the resolver no longer gives up on every entity: each
-# silent entity is classified on its own (:func:`_silent_entity_axes`), and only an entity with no key
-# in the solve falls through to the seed / leaves the field unset (the same thing an un-authored entity
-# does).  The caller never sees this per-entity work directly — it only ever gets back the same
-# ``ResolvedShape | None`` contract.  Per the user advice, the error path (raising) applies to
-# *explicit* mismatches, not authoring oversights — that still holds per entity (one entity's keys
-# matching both axes raises, naming it, instead of silently returning None for the whole parameter).
+# Labels that the spinedb_api default-fills when the author didn't specify ``index_name`` on a Map ("silent"): the
+# resolver names such a level itself, per value (:mod:`._unnamed`).
 _SILENT_DEFAULT_LABELS: frozenset[str] = frozenset(("x", ""))
 
 
@@ -404,8 +397,7 @@ def _period_time_vocab(
     a silent-label row against the same, wider universe keeps the silent and the labelled path from
     diverging.  Timesteps are the active solve's own ``t``, unchanged.
 
-    Shared by :func:`_disambiguate_shape_by_value_domain` (the whole-parameter probe) and
-    :func:`_silent_entity_axes` (the per-entity fallback) so the two cannot disagree.  Either element is
+    Read by :func:`._unnamed._axis_by_keys` and by the profile reader.  Either element is
     ``None`` when *period_filter* is ``None`` or lacks that column.
     """
     if period_filter is None:
@@ -438,94 +430,6 @@ def _period_time_vocab(
                          .to_list()
         )
     return periods_set, timesteps_set
-
-
-def _disambiguate_shape_by_value_domain(
-    df: "pl.DataFrame",
-    ent_cols: "list[str]",
-    resolved_labels: "list[str | None]",
-    allowed: "set[Shape]",
-    period_filter: "pl.DataFrame | None",
-) -> "Shape | None":
-    """Value-domain probing fallback for silent-default ``index_name`` Maps.
-
-    When the registry permits multiple shapes at the observed depth
-    (e.g. ``("group", "co2_price")`` admits both ``MAP_PERIOD`` and
-    ``MAP_TIME``) and the DB carried no ``index_name`` label, we
-    cannot decide structurally.  Mirroring the legacy CSV pipeline
-    (``_timeline.separate_period_and_timeseries_data``), we look at
-    the Map's actual index values: a Map keyed by ``y2019, y2020, ...``
-    is :class:`Shape.MAP_PERIOD`; a Map keyed by ``t0001, t0002, ...``
-    is :class:`Shape.MAP_TIME`.
-
-    Requires *period_filter* with columns ``d`` (periods) and ``t``
-    (timesteps); the period universe also includes the active stochastic
-    branch-anchor periods (:func:`_period_time_vocab`), so a labelled and
-    a silent-default map of the same entity never disagree.  Returns
-    ``None`` when probing is impossible (no filter, no candidates, mixed
-    values matching neither set).
-
-    Currently only handles depth-1 ambiguity (a single Map level).  For
-    depth-2 Maps we don't yet probe — the registry's allow-list usually
-    fixes the ordering by allowing only one 2d shape at a time, so the
-    silent-default case there is rare; the standard structural pathway
-    handles every fixture observed in the cascade gate as of 2026-05.
-    """
-    if period_filter is None:
-        return None
-    depth = len(resolved_labels)
-    if depth != 1:
-        return None
-    # Identify the silent-default level (the only position with None
-    # in resolved_labels — every other depth-1 case yielded a definite
-    # shape above and never reached this fallback).
-    if resolved_labels[0] is not None:
-        return None
-    # The candidate set at depth 1 is the intersection of *allowed* with
-    # depth-1 shapes: at most MAP_PERIOD and MAP_TIME.
-    candidates = {s for s in allowed
-                  if len(_SHAPE_LABELS[s]) == 1
-                  and s in (Shape.MAP_PERIOD, Shape.MAP_TIME)}
-    if not candidates:
-        return None
-    # Locate the index column (the first non-entity, non-value column).
-    non_ent_cols = [
-        c for c in df.columns if c not in ent_cols and c != "value"
-    ]
-    if len(non_ent_cols) != 1:
-        # Defensive: depth-1 frame should carry exactly one index column.
-        return None
-    idx_col = non_ent_cols[0]
-    # Get distinct index values from the frame.
-    try:
-        idx_values = (
-            df.lazy()
-              .select(pl.col(idx_col).cast(pl.Utf8))
-              .unique()
-              .collect()
-              .get_column(idx_col)
-              .to_list()
-        )
-    except Exception:
-        return None
-    if not idx_values:
-        return None
-    idx_set = {str(v) for v in idx_values if v is not None}
-    # Build the period / timestep universes from period_filter (+ active branch anchors).
-    periods_set, timesteps_set = _period_time_vocab(period_filter)
-    # Intersects-and-not-the-other: the index must overlap exactly one
-    # universe and not the other.  We use intersection (not subset) so a
-    # Map authored with more periods than the active solve realises still
-    # resolves cleanly — extra (inactive-period) keys are dropped
-    # downstream by ``_filter_param_by_periods``.  Mixed (overlaps both)
-    # or no-overlap → genuinely ambiguous → don't guess.
-    hits_periods   = bool(periods_set)   and bool(idx_set & periods_set)
-    hits_timesteps = bool(timesteps_set) and bool(idx_set & timesteps_set)
-    if hits_periods and not hits_timesteps and Shape.MAP_PERIOD in candidates:
-        return Shape.MAP_PERIOD
-    if hits_timesteps and not hits_periods and Shape.MAP_TIME in candidates:
-        return Shape.MAP_TIME
-    return None
 
 
 def _read_index_names_from_source(

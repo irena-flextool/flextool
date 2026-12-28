@@ -39,12 +39,10 @@ def _view_without(source: "InputSource", entity_class: str, parameter_name: str,
     * ``"stochastic_time_view"`` (:func:`_stochastic_view`) — the entity set is solve-agnostic (every
       stochastic-time entity of the parameter, independent of the active roll), so one view serves every
       call of a run.
-    * ``"no_key_in_solve"`` (the silent-label fallback, :func:`resolve_param_shape`) — the entity set is
-      the active solve's own drop set (:func:`_silent_entity_axes`), so it is recomputed, and a fresh view
-      memoised, on every roll; the number of distinct views is bounded by the number of distinct drop sets,
-      at most one per solve.
-    * ``"map_group"`` (:func:`_resolve_by_group`) — the other groups of :func:`_separate_map_groups`, which come from
-      the authored index names, so one view per group serves every call of a run.
+    * ``"unnamed_maps"`` (:func:`._unnamed._axis_by_keys`) — every entity but those whose one-level map has no name;
+      solve-agnostic.
+    * ``"no_key_in_solve"`` (:func:`._unnamed.named_view`) — only from a source without a timeline: the entities whose
+      unnamed map has no key in the active solve, so at most one view per solve.
 
     Raises :class:`FlexToolConfigError` when the source has no ``without_entities`` (every production
     reader does; a test stub that doesn't is not expected to reach a caller).

@@ -4,6 +4,7 @@ TimeSeries, Array) into per-column lists, places the period / time levels of the
 parameters row by row, casts the frame against the axis contract and materialises it."""
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any
 
@@ -119,6 +120,18 @@ def holds_nothing(value: Any) -> bool:
     """Whether *value* is a map without a value in it: empty, or with empty maps only."""
     from spinedb_api.parameter_value import Map
     return isinstance(value, Map) and all(isinstance(v, Map) and holds_nothing(v) for v in value.values)
+
+
+def renamed_levels(value: Any, names: "tuple[str, ...]") -> Any:
+    """A copy of the map *value* whose levels have the index *names*; its keys and numbers are shared."""
+    from spinedb_api.parameter_value import Map
+    if not names or not isinstance(value, Map):
+        return value
+    out = copy.copy(value)
+    out.index_name = names[0]
+    if len(names) > 1:
+        out.values = [renamed_levels(v, names[1:]) for v in value.values]
+    return out
 
 
 class _ValueUnroll:
