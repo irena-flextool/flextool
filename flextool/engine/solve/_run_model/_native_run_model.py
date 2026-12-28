@@ -405,7 +405,7 @@ def native_run_model(state, solver) -> int:
         _dispatch_overlaps,
         silent_pairs={(_par, _sib) for _sib, _par in realization_parent.items()},
     )
-    # Time that a solve is run for and nobody realizes: the results would lack it.
+    # Time that a solve is to realize and nobody does: the results would lack it.
     warn_unrealized_steps(unrealized_steps(
         solve_builder.steps_to_run, solve_builder.cut_off, _sub_solve_realized, complete_solve, _realized_period_names,
         spans_of_time_index(_time_index)))

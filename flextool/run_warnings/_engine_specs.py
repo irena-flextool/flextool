@@ -849,12 +849,13 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         body=(
             "The named solve has periods in its `realized_periods` with time steps that no roll of it, and no other solve "
             "of the run, realizes. The results have no values for these time steps, and their costs and energy are not in "
-            "the totals. This happens when the solve is contained in a rolling solve (`contains_solves`) whose time steps "
-            "do not cover it: a contained solve gets the time that the rolls above it realize. The debug log gives the "
-            "time steps. The time that a `rolling_duration` cuts off is not reported.\n\n"
-            "**How to fix:** give the containing solve a timeset that covers the time of the contained solve "
-            "(`period_timeset`; its time steps may be longer, `new_stepduration`), or give the contained solve only the "
-            "time that it should realize."
+            "the totals. This happens when the solve is contained in another one (`contains_solves`) that does not have "
+            "that time: a contained solve gets the time that the rolls above it realize, and the periods that a single "
+            "solve above it realizes or hands down (`plans_to_lower_solve_periods`). The debug log gives the time steps. "
+            "The time that a `rolling_duration` cuts off is not reported.\n\n"
+            "**How to fix:** give the containing solve the missing periods, and a timeset that covers the time of the "
+            "contained solve (`period_timeset`; its time steps may be longer, `new_stepduration`). If the time is left out "
+            "on purpose, take it out of the contained solve (`realized_periods`, `period_timeset`)."
         ),
     ),
     WarningSpec(

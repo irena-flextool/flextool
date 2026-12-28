@@ -133,8 +133,8 @@ class RecursiveSolveBuilder:
         # The hours from the start of the timeline to each step, of two solves in a period (:meth:`_steps_in_roll`);
         # kept while a tree is walked.
         self._hours_of_steps: dict[tuple[str, str, str], tuple[dict[str, float], dict[str, float]]] = {}
-        #: ``{complete solve: {period: its steps}}`` of the periods that it is run for: what its rolls are to realize
-        #: together, of the periods that it realizes (``_realized_overlap.unrealized_steps``).
+        #: ``{complete solve: {period: its steps}}`` of the solves of the run, all their periods: what its rolls are to
+        #: realize together, of the periods that it realizes (``_realized_overlap.unrealized_steps``).
         self.steps_to_run: dict[str, dict[str, list]] = {}
         #: ``{period: the steps that a rolling_duration cuts off}``, of whichever solve has it.
         self.cut_off: dict[str, list] = {}
@@ -825,13 +825,7 @@ class RecursiveSolveBuilder:
 
         # Full active time list for this solve (every timestep it
         # could potentially use).
-        full_active_time_list_own = get_active_time(
-            new_name,
-            self.state.solve.timesets_used_by_solves,
-            self.state.timeline.timeset_durations,
-            self.state.timeline.timelines,
-            self.state.timeline.timesets__timeline,
-        )
+        full_active_time_list_own = self._active_time(new_name)
 
         # Restrict to parent scope when applicable.
         if not parent_scope_periods:
@@ -841,8 +835,9 @@ class RecursiveSolveBuilder:
                 full_active_time_list_own, parent_scope_periods
             )
 
-        for period, steps in full_active_time_list.items():
-            self.steps_to_run.setdefault(solve, {}).setdefault(period, steps)
+        if solve not in self.steps_to_run:
+            # All its periods, also one that no solve above hands down: the results lack it then.
+            self.steps_to_run[solve] = full_active_time_list_own if new_name == solve else self._active_time(solve)
 
         solve_mode = self.state.solve.solve_modes.get(new_name, "single_solve")
         above = self._renamed_from.get(parent_info.solve, parent_info.solve)
@@ -870,6 +865,12 @@ class RecursiveSolveBuilder:
         if not parent_info.solve:
             self._check_found_in_rolls()
         return result
+
+    def _active_time(self, solve: str) -> dict:
+        """``{period: [ActiveTimeEntry, ...]}``: every time step of *solve*."""
+        timeline = self.state.timeline
+        return get_active_time(solve, self.state.solve.timesets_used_by_solves, timeline.timeset_durations,
+                               timeline.timelines, timeline.timesets__timeline)
 
     def _check_found_in_rolls(self) -> None:
         """The end of a tree: stop the run when a rolling solve of it contains a solve that has no time step in any of its

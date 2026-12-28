@@ -122,7 +122,7 @@ changes in the results, see the first two sections below.
   roll could draw energy that the upper plan keeps for later, or the run stopped as infeasible.  Now the cap counts what the
   dispatch in the earlier rolls used.  Run such models again.
 - **A warning says when the results lack hours that a solve should realize** (W-0560), for example when a storage solve does
-  not cover the time of the dispatch solve in it.
+  not cover the time, or a whole period, of the dispatch solve in it.
 - **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
   connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
   commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its

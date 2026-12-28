@@ -17,9 +17,9 @@ Two kinds of overlap can occur between the solves of one model run
   that realizes only a part of an earlier solve's step is an error: the
   step's results cannot be split by hour.
 
-* **Time that nobody realizes.**  A solve is run for a period, but some of
-  its time steps are in no roll (a containing solve whose time steps do not
-  cover them).  :func:`unrealized_steps` finds them and
+* **Time that nobody realizes.**  A solve of the run realizes a period, but
+  some of its time steps are in no roll (a containing solve that does not
+  have them, or not the period at all).  :func:`unrealized_steps` finds them and
   :func:`warn_unrealized_steps` reports them (W-0560).
 
 * **Investment overlap.**  Two solves both list the same period in
@@ -313,7 +313,7 @@ def unrealized_steps(steps_to_run: Mapping[str, Mapping[str, Sequence[Any]]], cu
                      span: Span) -> dict[str, dict[str, list[Any]]]:
     """``{complete solve: {period: [its steps that no sub-solve of the run realizes]}}``, without the empty ones.
 
-    *steps_to_run* ``{complete solve: {period: steps}}``: the periods that the run solves it for, whole
+    *steps_to_run* ``{complete solve: {period: steps}}``: all periods of the solves of the run, whole
     (``RecursiveSolveBuilder.steps_to_run``); only those that it realizes count.  Call it on the *realized_time_lists* of
     the solve tree, before the stochastic pass leaves out the time that a fan of forecasts holds.  A step that the solve
     itself does not realize counts as realized when the steps of the run cover its time (*span*), whichever solves they are

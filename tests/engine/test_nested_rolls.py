@@ -151,12 +151,32 @@ def test_a_look_ahead_ends_with_the_roll_above(tmp_path) -> None:
 ])
 def test_a_duration_explains_only_the_time_that_it_cuts_off(tmp_path, solves, top, lacks) -> None:
     """What the results lack in the eyes of W-0560.  Before, any ``rolling_duration`` silenced it."""
+    assert _missing(tmp_path, solves, top, P1) == ({"p1": lacks} if lacks else {})
+
+
+def _missing(tmp_path, solves: dict, top: tuple[str, ...], realized_periods: tuple[str, ...]) -> dict[str, list[str]]:
+    """``{period: the steps}`` that the results lack of dp, which realizes *realized_periods*."""
     builder, _active, realized = _tree(tmp_path, solves, top)
     complete = {name: name.split("_")[0] for name in realized}
     missing = unrealized_steps(builder.steps_to_run, builder.cut_off, realized, complete,
-                               {name: {"p1"} if solve == "dp" else set() for name, solve in complete.items()},
+                               {name: set(realized_periods) if solve == "dp" else set() for name, solve in complete.items()},
                                lambda _period, _step, _duration: None)
-    assert [step.timestep for step in missing.get("dp", {}).get("p1", [])] == lacks
+    assert missing.keys() <= {"dp"}
+    return {period: [step.timestep for step in steps] for period, steps in missing.get("dp", {}).items()}
+
+
+@pytest.mark.parametrize(("solves", "top", "realized_periods", "lacks"), [
+    # Before, a period that no containing solve hands down was not reported.
+    pytest.param({"st": rolling(4, contains="dp"), "dp": rolling(2, periods=BOTH)}, ("st",), BOTH, ("p2",), id="rolling"),
+    pytest.param({"st": {"contains": "dp"}, "dp": rolling(2, periods=BOTH)}, ("st",), BOTH, ("p2",), id="single"),
+    pytest.param({"st": {"contains": "dp"}, "dp": rolling(2, periods=BOTH)}, ("st",), P1, (), id="not_a_realized_period"),
+    pytest.param({"s1": {"contains": "dp"}, "s2": {"contains": "dp", "periods": ("p2",)}, "dp": rolling(2, periods=BOTH)},
+                 ("s1", "s2"), BOTH, (), id="a_later_solve_has_it"),
+    pytest.param({"st": rolling(4, contains="dp", periods=BOTH, rolling_duration=8.0), "dp": rolling(2, periods=BOTH)},
+                 ("st",), BOTH, (), id="cut_off_by_a_duration"),
+])
+def test_a_realized_period_that_nobody_hands_down_is_missing(tmp_path, solves, top, realized_periods, lacks) -> None:
+    assert _missing(tmp_path, solves, top, realized_periods) == {period: HOURS for period in lacks}
 
 
 _IN_ROLLS = ("Solve '{0}' is contained in the rolling solve '{1}' and is no rolling solve itself: it would run in more than "

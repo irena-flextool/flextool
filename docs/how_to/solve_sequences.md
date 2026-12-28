@@ -358,7 +358,7 @@ Which solve can contain which (`solve_mode`):
 - **Not a *single_solve* in a *rolling_window* solve that has several rolls**: it would run again in each roll, each time over whole periods, and replace its own results. FlexTool stops with an error that names the two solves. Give the contained solve `solve_mode` *rolling_window*, or make the containing solve a *single_solve*.
 - **One dispatch solve in several storage solves** that follow each other in `model`: `solves`: let each storage solve have periods of its own. They can also share a period, each with a part of its time, when the storage solves and the dispatch solve are all *rolling_window* solves. Otherwise the dispatch would run twice over the same time, and FlexTool stops with an error.
 
-A rolling solve can contain one solve only. The timeset of the containing solve must cover the time of the contained solve; its time steps can be longer. Time that a rolling containing solve does not have is not dispatched, and the results lack it. The log and the row of the run in Executed scenarios then say so ([W-0560](../reference/warnings.md#w-0560)).
+A rolling solve can contain one solve only. The timeset of the containing solve must cover the time of the contained solve; its time steps can be longer. Time that a rolling containing solve does not have is not dispatched, and the results lack it. The same holds for a period that no containing solve realizes or hands down. The log and the row of the run in Executed scenarios then say so ([W-0560](../reference/warnings.md#w-0560)).
 
 To create a storage solve:
 
