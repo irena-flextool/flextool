@@ -186,6 +186,9 @@ def _plant(name: str, existing, *, lifetime: float = 30.0, method: str = "reinve
 
 #: ``existing`` of the plant *idle*: it falls inside the horizon.
 FALLING = {"p2020": 500.0, "p2025": 500.0, "p2030": 200.0, "p2035": 200.0}
+#: The plant *fresh*, without existing capacity, may build and retire.
+FRESH = [*_plant("fresh", 0.0), ["unit", "fresh", "invest_method", b64("invest_retire_no_limit", "str")],
+         ["unit", "fresh", "net_salvage_value", b64(SALVAGE, "float")]]
 PLANTS, PLANT_VALUES = beside_coal_plant(["ended", "idle", "scrapped", "fresh"])
 PLANT_VALUES += (
     _lifetime("reinvest_choice", 15.0) + _retire() + uc(PLANT, 0.3)
@@ -193,8 +196,7 @@ PLANT_VALUES += (
     + _plant("idle", FALLING) + _retire(400.0, pinned=False, entity="idle")
     + [["unit", "idle", "availability", b64(0.0, "float")]]
     + _plant("scrapped", 500.0) + _retire(500.0, "p2020", entity="scrapped")
-    + _plant("fresh", 0.0) + [["unit", "fresh", "invest_method", b64("invest_retire_no_limit", "str")],
-                              ["unit", "fresh", "net_salvage_value", b64(SALVAGE, "float")]])
+    + FRESH)
 
 
 @pytest.fixture(scope="module")
@@ -254,24 +256,32 @@ def test_no_reinvestment_lifetime_ends_the_retirement(plants) -> None:
 
 
 @pytest.mark.solver
-def test_retired_capacity_stays_within_the_existing_capacity(plants) -> None:
+def test_retired_capacity_stays_within_the_existing_capacity(plants, tmp_path_factory) -> None:
     """reinvest_automatic, ``existing`` 500 / 500 / 200 / 200 MW, up to 400 MW retirable in p2025, availability
     0 (the plant never runs, so retiring it only earns the salvage value and saves fixed cost: the solve retires
     as much as it may).  The retirement counts in p2025 … p2035, so maxRetired_existing_p caps it at the smallest
     existing capacity there, 200 MW (the p2030 and p2035 rows bind); the solve retires exactly 200 MW (before:
-    no such row, and with availability 0 no capacity row held the retirement back)."""
-    step, pb, _, _ = plants
-    assert _divest_mw(step, "idle")["p2025"] == pytest.approx(200.0, rel=1e-9)
-    capped = _rows_by_period(pb, "maxRetired_existing_p", "idle")
-    assert {d: rows[0][1][1] for d, rows in capped.items()} == pytest.approx(FALLING, rel=1e-12)
+    no such row, and with availability 0 no capacity row held the retirement back).  The same for coal_plant in a model where
+    nothing else retires: no lifetime ends there, and capacity given per period has no salvage value, so the fixed cost alone
+    pays for the retirement."""
+    values = _retire(400.0, pinned=False) + [["unit", PLANT, "existing", b64_map(FALLING)],
+                                             ["unit", PLANT, "availability", b64(0.0, "float")]]
+    (alone,) = _RUNS.get(tmp_path_factory, alt="ret_limit", values=values, base_chain=KINDS["single"])[0].values()
+    assert alone.optimal
+    assert set(utf8(alone.flex_data.cohort)["method"].to_list()) == {"reinvest_automatic"}
+    for step, pb, plant in ((plants[0], plants[1], "idle"), (alone, build(alone.flex_data), PLANT)):
+        assert _divest_mw(step, plant)["p2025"] == pytest.approx(200.0, rel=1e-9), plant
+        capped = _rows_by_period(pb, "maxRetired_existing_p", plant)
+        assert {d: rows[0][1][1] for d, rows in capped.items()} == pytest.approx(FALLING, rel=1e-12), plant
 
 
 @pytest.mark.solver
 def test_entity_without_existing_capacity_has_no_retirement(plants, tmp_path_factory) -> None:
     """*fresh*, existing 0, may invest and retire (invest_retire_no_limit, reinvest_automatic): it has no retirement of
-    existing capacity, but the capacity it builds can be retired, so no warning names it.  coal_plant with existing 0 and
-    retire_no_limit (no investment) has nothing to retire: no retirement variable at all in any solve of the chain, and
-    one warning in the run, not one per solve."""
+    existing capacity, but the capacity it builds can be retired, so no warning names it: beside plants that retire
+    existing capacity, and in a chain where nothing does.  There coal_plant with existing 0 and retire_no_limit (no
+    investment) has nothing to retire: no retirement variable at all in any solve, and one warning in the run, not one per
+    solve."""
     step, _, _, log = plants
     assert utf8(step.solution.value("v_invest_p")).filter(pl.col("p") == "fresh").height == len(PERIODS)
     fd = step.flex_data
@@ -279,10 +289,11 @@ def test_entity_without_existing_capacity_has_no_retirement(plants, tmp_path_fac
     assert utf8(fd.cd_divest_built).filter(pl.col("e") == "fresh").height > 0
     assert log.names("W-0584") == []
 
-    values = [["unit", PLANT, "existing", b64(0.0, "float")],
-              ["unit", PLANT, "invest_method", b64("retire_no_limit", "str")],
-              ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")]]
-    url, scen = make_db(tmp_path_factory, alt="ret_nothing", values=values, base_chain=KINDS["chain"])
+    entities, values = beside_coal_plant(["fresh"])
+    values += [["unit", PLANT, "existing", b64(0.0, "float")],
+               ["unit", PLANT, "invest_method", b64("retire_no_limit", "str")],
+               ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")], *FRESH]
+    url, scen = make_db(tmp_path_factory, alt="ret_nothing", values=values, entities=entities, base_chain=KINDS["chain"])
     with capture_coded() as log:
         steps = run(tmp_path_factory, url, scen)
     assert len(steps) == 4
@@ -290,8 +301,8 @@ def test_entity_without_existing_capacity_has_no_retirement(plants, tmp_path_fac
         assert step.optimal, name
         assert "v_divest_p" not in step.solution._vars, name
         fd = step.flex_data
-        assert fd.pd_divest_set is None or utf8(fd.pd_divest_set).filter(pl.col("p") == PLANT).height == 0, name
-        assert fd.cd_divest_built is None or utf8(fd.cd_divest_built).filter(pl.col("e") == PLANT).height == 0, name
+        assert fd.pd_divest_set is None or fd.pd_divest_set.height == 0, name
+        assert set(utf8(fd.cd_divest_built)["e"].to_list()) == {"fresh"}, name
     assert log.lines("W-0584") == ["Warning: retirement option without existing capacity or an investment option "
                                    f"('{PLANT}') [W-0584]"]
 

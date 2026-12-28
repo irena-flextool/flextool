@@ -406,15 +406,18 @@ def _values_roll(as_map: bool) -> list:
         ["unit", "hydro_plant", "efficiency", v(1.5)],
         ["profile", "wind", "profile", v(0.35)],
         ["solve", "1week_rolling", "rolling_duration", b64(72.0)],
+        ["solve", "1week_rolling", "rolling_solve_horizon", b64(48.0)],
     ]
 
 
 def test_rolling_period_maps_equal_scalars(tmp_path_factory) -> None:
-    """Three stochastic rolls (72 h, the first two look ahead with forecasts), every parameter a period map keyed by the
+    """Three stochastic rolls (72 h; the first two look 24 h ahead with forecasts, the first of them not to the end of the
+    solve), every parameter a period map keyed by the
     anchor period, the wind profile too: each roll has the LP of the scalars."""
     maps = _steps(tmp_path_factory, "c6_roll_maps", _values_roll(True), scenario=CHAIN_ROLL_SCENARIO)
     scalars = _steps(tmp_path_factory, "c6_roll_scalars", _values_roll(False), scenario=CHAIN_ROLL_SCENARIO)
     assert list(maps) == list(scalars) and len(without_realization(maps)) == 3
+    assert [s.flex_data.storage_solve_at_model_end for s in maps.values()] == [False, True, True]
     for (name, s_map), s_scalar in zip(maps.items(), scalars.values()):
         slope = _by_period(s_map.flex_data.p_slope, p="coal_plant")
         assert slope and all(v == {2.0} for v in slope.values()), (name, slope)

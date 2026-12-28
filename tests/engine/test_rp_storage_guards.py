@@ -24,6 +24,7 @@ t13, weight 3).  The charger ``gen`` (10 MW, 1 CUR/MWh) is available only in A, 
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 
 import polars as pl
@@ -31,9 +32,10 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests._support.coded_warnings import capture_coded
 from tests.engine import test_rolling_storage_scopes as T
 from tests.engine._lp_rows import assert_same_lp
-from tests.engine._unit_db import utf8
+from tests.engine._unit_db import build, utf8
 from tests.update_flextool._rerun import upgrade_from_89
 
 LOAD_B = {t: 5.0 for t in ("t09", "t10", "t11", "t12")}
@@ -180,7 +182,8 @@ def test_rolling_solve_on_representative_periods_is_an_error(tmp_path):
 def test_storage_slack_beside_a_hard_balance_is_warned_once(tmp_path, coded_log):
     """A tank (balance slack on) feeds its load node through a unit: with penalty_method off on the load node (*hard*)
     the tank's slack can serve the load at the tank's penalty, one warning line for the rolling solve (its four rolls) names
-    the storage node and, in the details, the pair.  The system whose load node has a slack (*soft*) is not named."""
+    the storage node and, in the details, the pair.  The system whose load node has a slack (*soft*) is not named; where no
+    load node of the model has a slack, both tanks are."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -194,21 +197,27 @@ def test_storage_slack_beside_a_hard_balance_is_warned_once(tmp_path, coded_log)
             ("node", f"load{x}", "penalty_method", method, T.ALT) for x, method in (("_hard", "off"), ("_soft", "regular"))])
         assert not errors, errors
         db.commit_session("penalty method")
-    assert len(run_chain_from_db(url, T.SCENARIO, work_folder=tmp_path / "work", keep_solutions=True)) == 4
+    steps = run_chain_from_db(url, T.SCENARIO, work_folder=tmp_path / "work", keep_solutions=True)
+    assert len(steps) == 4
     log = coded_log()
     hits = [line for line in log.splitlines() if line.endswith("[W-0537]")]
     assert hits == ["Warning: storage slack in solve 'st' can bypass a linked hard balance ('tank_hard') [W-0537]"], log
     assert "W-0537 tank_hard: linked to penalty_method off node(s) load_hard" in log
 
+    data = copy.copy(next(iter(steps.values())).flex_data)              # the first roll with both load nodes hard
+    data.nodeBalance_penalty_off = pl.DataFrame({"n": ["load_hard", "load_soft"]}, schema=data.nodeBalance_penalty_off.schema)
+    with capture_coded() as got:
+        build(data)
+    assert got.names("W-0537") == ["tank_hard", "tank_soft"]
+
 
 def _run_nested(tmp_path, *, tank: dict, bat: dict, timeset: str = "rp", plans: bool = True,
-                other_timeline: bool = False, before_run=None, more: dict[str, dict] | None = None) -> dict:
+                other_timeline: bool = False, before_run=None) -> dict:
     """The tank model with the single solve ``inv`` over p1 on ``timeset`` that contains the rolling solve ``disp``
     on ``full`` (horizon 6 h, jump 4 h), and a built-in round_trip storage ``bat`` (20 MWh, 10 MW) on ``load``.
     ``tank`` / ``bat``: their storage_binding_method and storage_nested_method.  ``inv`` has
     plans_to_lower_solve_periods [p1] when ``plans``; with ``other_timeline`` ``disp`` uses ``full2``, a timeset of a
-    second timeline ``tl2`` with the same steps.  *more*: ``{suffix: storage values}`` of further tanks with their own loads.
-    *before_run*: called with the database's URL."""
+    second timeline ``tl2`` with the same steps.  *before_run*: called with the database's URL."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -221,8 +230,7 @@ def _run_nested(tmp_path, *, tank: dict, bat: dict, timeset: str = "rp", plans: 
     disp = {"solve_mode": "rolling_window", "rolling_solve_horizon": 6.0, "rolling_solve_jump": 4.0,
             "period_timeset": T.tmap({"p1": "full2" if other_timeline else "full"}, "period"), **p1}
     url = T.build_db(tmp_path, {"inv": inv, "disp": disp}, top=["inv"],
-                     systems={x: {"tank": {"storage_start_end_method": "fix_nothing", **values}, "load": LOAD_B, "gen": GEN_A}
-                              for x, values in {"": tank, **(more or {})}.items()},
+                     systems={"": {"tank": {"storage_start_end_method": "fix_nothing", **tank}, "load": LOAD_B, "gen": GEN_A}},
                      timesets={"rp": {"t01": 4.0, "t09": 4.0}})
     rpw = api.Map(list(WEIGHTS), [api.Map([rep], [w], index_name="representative_period")
                                   for rep, w in WEIGHTS.values()], index_name="base_period")
@@ -306,19 +314,18 @@ def test_rp_plan_on_another_timeline_is_an_error(tmp_path):
                     other_timeline=True)
 
 
-@pytest.mark.parametrize("case", ["with_plans", "no_plans", "no_rp"])
+@pytest.mark.parametrize("case", ["with_plans", "fix_nothing", "no_plans", "no_rp"])
 def test_rp_hand_off_that_sl1_follows_runs(tmp_path, case):
     """What the narrowed guard lets through (every solve optimal): both storages blended with fix_quantity and
-    follow_quantity (the level plan), beside a plain-binding tank with fix_nothing; a plain-binding fix_usage storage that
-    ``inv`` hands nothing for (it has no plans_to_lower_solve_periods); and ``inv`` on the chronological timeset ``coarse``,
-    whose plain-binding fix_usage storage it hands as before."""
-    more = {}
+    follow_quantity (the level plan); a plain-binding storage that ``inv`` hands nothing for (fix_nothing, where no storage
+    of the model is blended or has a plan, or fix_usage and ``inv`` without plans_to_lower_solve_periods); and ``inv`` on the
+    chronological timeset ``coarse``, whose plain-binding fix_usage storage it hands as before."""
     if case == "with_plans":
         tank = {"storage_binding_method": _BLENDED, "storage_nested_method": "fix_quantity"}
         bat = {"storage_binding_method": _BLENDED, "storage_nested_method": "follow_quantity"}
-        more = {"_plain": {"storage_binding_method": "bind_within_period", "storage_nested_method": "fix_nothing"}}
     else:
-        tank = bat = {"storage_binding_method": "bind_within_period", "storage_nested_method": "fix_usage"}
+        tank = bat = {"storage_binding_method": "bind_within_period",
+                      "storage_nested_method": "fix_nothing" if case == "fix_nothing" else "fix_usage"}
     steps = _run_nested(tmp_path, tank=tank, bat=bat, timeset="coarse" if case == "no_rp" else "rp",
-                        plans=case != "no_plans", more=more)
+                        plans=case != "no_plans")
     assert any(str(name).startswith("disp") for name in steps), list(steps)

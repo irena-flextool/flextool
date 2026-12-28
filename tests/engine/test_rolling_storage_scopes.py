@@ -463,6 +463,26 @@ def test_fix_quantity_interpolated_inside_an_upper_step(under_two_hour_rolls):
         assert "fix_quantity" not in kinds(r, "tank_level")
 
 
+def test_first_roll_of_a_free_storage_ends_and_starts_at_the_upper_level(tmp_path):
+    """The only storage of the model (fix_quantity, bind_within_period) has a free start, and the first roll (jump 2 h,
+    horizon 6 h) ends at t06, inside the upper step t05-t08.  It starts from the level that the upper solve starts from and
+    ends at the level of the end of t04 less half of the 20 MWh that the load draws in t05-t08."""
+    solves, tank = nested("fix_quantity", {"rolling_solve_jump": 2.0, "rolling_solve_horizon": 6.0})
+    steps = run(tmp_path, solves, top=["up"], tank={**tank, "storage_binding_method": "bind_within_period",
+                                                    "storage_start_end_method": "fix_nothing"})
+    up, rs = steps["up"], rolls(steps)
+    for frame in (up.flex_data.storage_fix_start, up.handoff.fix_storage_usage):
+        assert frame is None or frame.height == 0
+    planned = levels(up)
+    assert planned[("p1", "t01")] - planned[("p1", "t05")] == pytest.approx(20.0, abs=1e-6)       # t01-t04, t05-t08
+    assert kinds(rs[0]) == ["fix_quantity", "scope_anchor", "scope_carry"]
+    assert carry(rs[0]) == pytest.approx(_start_level(up), abs=1e-6)
+    (key, bounds), = row_bounds(build(rs[0].flex_data), "node_balance_fix_quantity_eq_lower", "tank").items()
+    assert key.endswith(",p1,t06]")
+    assert bounds == (pytest.approx(planned[("p1", "t01")] - 10.0),) * 2
+    assert levels(rs[-1])[("p1", "t16")] == pytest.approx(planned[max(planned)], abs=1e-6)
+
+
 def test_upper_level_interpolation_helper():
     """_upper_level_interp: linear inside a step from the level the step starts at (the step before, or the upper
     start level for the first step) to its end; the end level where a step ends; the start at the first step."""
