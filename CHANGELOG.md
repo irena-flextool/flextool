@@ -1,6 +1,7 @@
 ## Unreleased (4.9.0) (data version 91)
 
-**Data version 91.**  The upgrade renames two choices; the results do not change.
+**Data version 91.**  The upgrade renames two choices; the results do not change, but for a smaller reserve requirement in some models (see
+*One unit fails* below).
 
 ### Improvements
 - **N-1 security of a DC power-flow network**: with the new `transfer_method` *dc_power_flow_n_1* of a group, the flows after the
@@ -22,6 +23,15 @@
   without the DC power flow.
   - The upgrade moves the values, and each scenario leaves out what it left out before.  The upgrade prints the solves.
   - In a database without *transfer physics* the *dc_power_flow* part had no effect; the upgrade drops it and says so.
+- **One unit fails in the large_failure reserve requirement**, not the whole plant, where a unit or connection has both
+  `large_failure_ratio` and `virtual_unitsize`, and where a storage has several units.  The requirement of these plants becomes smaller: a
+  plant of 3 × 100 MW that produces 240 MW asks for 80 MW of reserve, before 240 MW.
+  - It is the flow divided by the units available in the time step (`availability`).  With *linear* start-ups the minimum output of the
+    units online counts too.  Of the plant's own reserve only the share of the failing unit is left out.
+  - This is right at full output and too low at part load, when one unit runs full beside others that stand still.  A higher
+    `large_failure_ratio` gives a margin.
+  - Plants with *integer* start-ups still fail as a whole, and so does a plant that is built in the same solve.
+  - The upgrade prints the names of the plants it concerns.
 
 ### Fixes
 - **A DC power-flow line that cannot carry anything no longer changes the flows of the other lines**, where that is known before

@@ -131,8 +131,8 @@ def _failure_text(what: str, unit: str, detail: str = "") -> tuple[str, str]:
     head = (f"[-] Share of the {what}'s flow whose loss the reserve must cover, e.g. 1.\n"
             f"- **Works only** with a `reserve_method` that has `large_failure`.\n{detail}")
     return (head + "- Its **own reserve** does not count.\n- Constant.",
-            head + f"- {unit}: the flow divided by the units available.\n"
-            "- At **part load** one unit can lose more than that; a higher ratio gives a margin.\n"
+            head + f"- {unit}: flow / units available.\n"
+            "- That is too low at **part load**. A higher ratio gives a margin.\n"
             "- The own reserve of the **failing unit** does not count.\n- Constant.")
 
 
@@ -142,7 +142,7 @@ V91_TEXTS.update({
     ("reserve__upDown__connection__node", "large_failure_ratio"): _failure_text(
         "connection", "With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit"),
     ("reserve__upDown__storage", "large_failure_ratio"): _failure_text(
-        "storage", "**One** of the `number_of_existing_storages` fails",
+        "storage", "**One** of several storages fails",
         "- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n"),
 })
 

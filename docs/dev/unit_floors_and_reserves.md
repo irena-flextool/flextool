@@ -246,7 +246,8 @@ objective penalty and in `process_outputs` (`calc_slacks`):
 * dynamic: `Σ p_flow_upper·unitsize·increase_reserve_ratio` over the flows
   of the dynamic RHS (sink and source side);
 * n-1: `max_f Σ p_flow_upper·unitsize·large_failure_ratio`, the sum over
-  the failing flows of one process f, maximised over the failing processes
+  the failing flows of one process f, × 1/n where one of its n units fails
+  (`_failure.failing_share`), maximised over the failing processes
   (`_flow_requirement_bound(per_process_max=True)`): the largest single
   n-1 row;
 * source side (a flow out of the group's node, dynamic and n-1 down): the
@@ -294,6 +295,22 @@ g and a flow into, for up, or out of, for down, that node). LHS:
 node of g (× unitsize × reliability) plus the group's shared
 `vq_reserve · scale`; RHS: `p_fail`'s failing flows × unitsize × ratio. The
 shared slack prices the largest deficit once (.mod parity).
+
+How much fails is decided in `_failure.py`: one of the `n = max(1,
+availability · p_process_existing_count)` units of a process in
+`process_reserve_failing_unit` (a `large_failure_ratio` and a
+`virtual_unitsize`), so its flows and its own reserve are × 1/n; n = 1 for
+all others and for integer units online. A process with linear units online
+and a minimum output has a second lower bound, `c · v_online_linear`
+(`_failure.online_minimum`). Two requirement rows per process would do, but
+the reserve price sums the duals of the one family `reserveBalance_*_n_1_eq`
+per `p_fail`, so these processes get the variable `v_reserve_failure` (what
+one failing unit takes away: its flow and its own reserve) with the rows
+`reserve_failure_share_*` and `reserve_failure_online_*`, and their
+requirement row is `v_reserve_total + vq · scale ≥ v_reserve_failure`. The
+online bound has N, the units that can be online (built, whatever their
+availability: `maxOnline`), not n, and does not add own reserve: a unit at
+full output holds none.
 
 `v_reserve_total` (POWER column, no cost) exists for every group with an
 n-1 row and at least one provider; `reserve_total_upper` bounds it by the
