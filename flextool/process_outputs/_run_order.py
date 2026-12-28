@@ -47,6 +47,6 @@ class RunOrder:
             step = rows.select("period", "time").join(self._steps, on=["period", "time"], how="left", maintain_order="left")["__step"]
             if not step.null_count():
                 keys = keys.with_columns(step)
-        if keys.select(pl.struct(pl.all()).is_sorted()).item():
+        if keys.select(pl.struct(pl.all())).to_series().is_sorted():     # of a Series: polars 1.41 has no expression for it
             return table
         return table.at_rows(keys.select(pl.arg_sort_by(keys.columns, maintain_order=True)).to_series())
