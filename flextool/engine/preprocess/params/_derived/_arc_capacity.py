@@ -387,8 +387,8 @@ def wire_arc_capacity_params(flex_data, source: "InputSource") -> None:
     For the synthetic sub-solve path (rolling rolls ``<solve>_roll_<n>``,
     nested per-period sub-solves) that skips ``apply_derived_b..g``: the
     producers are solve-agnostic (they read unit / edge parameters,
-    the process topology, ``dt``, the CSV-seeded ``p_slope`` /
-    ``p_section`` and the sub-solve's capacity frames), so the result equals
+    the process topology, ``dt``, the ``p_slope`` / ``p_section`` that
+    ``_apply_db_overrides`` (CURVE-1) sets just before, and the sub-solve's capacity frames), so the result equals
     the full-cascade path.  Without this the roll sub-solves dropped the
     output ``max_share_of_capacity``, treated ``conversion_flow_coeff = 0``
     edges as capped, and left the indirect input arcs without their limit.
