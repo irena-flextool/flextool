@@ -14,7 +14,7 @@ import pytest
 import spinedb_api as api
 
 from tests.db_utils import new_db
-from tests.engine._unit_db import run, unitsize, utf8
+from tests.engine._unit_db import run, unitsize, utf8, write_run_outputs
 
 pytestmark = pytest.mark.solver
 
@@ -180,3 +180,55 @@ def test_the_plan_of_uneven_steps_is_enough_for_the_rolls(tmp_path_factory):
                          ("group", "g", "co2_max_nested_method", "cap_from_upper_level"),
                          ("unit__outputNode", ("clean", "e"), "max_share_of_capacity", 0.1)])
     assert [_coal(s) for s in steps.values()] == pytest.approx([50.0, 20.0, 20.0, 10.0], rel=1e-6)
+
+
+#: A group that reports the CO2 of the coal; its cap has no effect.
+CO2_GROUP = {"entities": [("group", "g"), ("group__node", ("g", "mine"))],
+             "values": [("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", 1e6)]}
+
+
+def check_the_results_of_the_year(tmp_path_factory, url: str, objectives: dict, solve_of_step: list) -> None:
+    """Run the toy and read its output files: 876,000 CUR (0.876 M in summary_solve.csv, beside the *objectives*), 87,600 MWh
+    and t of CO2, a price of 10 in every step, each from its solve (*solve_of_step*)."""
+    from flextool.engine import run_chain_from_db
+
+    work, out = tmp_path_factory.mktemp("work"), tmp_path_factory.mktemp("out")
+    steps = run_chain_from_db(url, "s", work_folder=work, keep_solutions=True)
+    folder = write_run_outputs(steps, work, "s", out, write_methods=("parquet", "csv"))
+
+    def table(name: str) -> pl.DataFrame:
+        return pl.read_parquet(folder / f"{name}.parquet")
+
+    assert table("CO2_d_g")["('s', 'g')"].to_list() == pytest.approx([87_600.0], rel=1e-6)
+    assert table("unit_outputNode_d_ee")["('s', 'coal', 'e')"].to_list() == pytest.approx([87_600.0], rel=1e-6)
+    prices = table("node_prices_dt_e")
+    assert prices["solve"].to_list() == solve_of_step
+    assert prices["('s', 'e')"].to_list() == pytest.approx([10.0] * 8, rel=1e-6)
+    summary = next(out.rglob("summary_solve.csv")).read_text(encoding="utf-8").splitlines()
+    given = {line.split(",")[0].strip('"'): line.split(",")[1] for line in summary if "," in line}
+    assert {s: float(given[s]) for s in objectives} == pytest.approx(objectives, rel=1e-6)
+    assert float(given["Operational costs for realized periods (M CUR)"]) == pytest.approx(0.876, rel=1e-6)
+
+
+@pytest.mark.parametrize("ahead", [False, True], ids=["no_look_ahead", "look_ahead"])
+def test_the_results_of_the_rolls_are_the_year(tmp_path_factory, ahead):
+    """The realized parts of the rolls, 219,000 and 657,000 CUR.  A first roll that looks ahead to t8 has the 876,000 as its
+    objective."""
+    url = _run(tmp_path_factory, first=1.0, solve={**ROLLS, "rolling_solve_horizon": 8.0 if ahead else 4.0}, just_db=True, **CO2_GROUP)
+    check_the_results_of_the_year(tmp_path_factory, url, {"s1_roll_0": 0.876 if ahead else 0.219, "s1_roll_1": 0.657},
+                                  ["s1_roll_0"] * 4 + ["s1_roll_1"] * 4)
+
+
+@pytest.mark.parametrize("solve", [{}, ROLLS], ids=["single", "rolls"])
+def test_the_co2_fee_in_the_results_is_that_of_the_year(tmp_path_factory, solve):
+    """Coal only emits 87,600 t a year, 43,800 above the cap, at 20 CUR/t: 876,000 CUR, settled over both rolls."""
+    from flextool.engine import run_chain_from_db
+
+    group = {**CO2_GROUP, "values": [("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", HALF),
+                                     ("group", "g", "fee_above_co2_max_annual", 20.0)]}
+    url = _run(tmp_path_factory, first=1.0, solve=solve, just_db=True, **group)
+    work = tmp_path_factory.mktemp("work")
+    steps = run_chain_from_db(url, "s", work_folder=work, keep_solutions=True)
+    fees = pl.read_parquet(write_run_outputs(steps, work, "s", tmp_path_factory.mktemp("out")) / "group_fee_d_glstp.parquet")
+    for value, expected in (("deviation", HALF), ("cost", 876_000.0)):
+        assert fees[f"('s', 'g', 'annual', 'above', '1', '{value}')"].to_list() == pytest.approx([expected], rel=1e-6)

@@ -14,8 +14,9 @@ import spinedb_api as api
 from flextool.engine.input._solve_state import ActiveTimeEntry, FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.engine.solve._run_model._step_weights import StepWeights
-from tests.engine._unit_db import unitsize, utf8, write_run_outputs
-from tests.engine.test_rolling_timeset_weights import HALF, _coal, _map, _run
+from tests.engine._unit_db import unitsize, utf8
+from tests.engine.test_rolling_timeset_weights import (
+    CO2_GROUP, HALF, _coal, _map, _run, check_the_results_of_the_year)
 
 MWH = 8760 / 8
 #: Clean power only in t5-t8.
@@ -206,26 +207,8 @@ def test_a_forecast_of_a_shared_period_counts_once(tmp_path_factory):
 def test_the_results_of_a_shared_period(tmp_path_factory, first):
     """The realized parts make the year of a single solve: 876,000 CUR (0.876 M in summary_solve.csv, where the objectives of A and B
     are 0.876 and 0.657 or 0.219), 87,600 MWh and t of CO2; coal sets the price of 10 in every step."""
-    from flextool.engine import run_chain_from_db
-
-    url = _chain(tmp_path_factory, first=first, just_db=True, entities=[("group", "g"), ("group__node", ("g", "mine"))],
-                 values=[("group", "g", "co2_method", "annual"), ("group", "g", "co2_max_annual", 1e6)])
-    work, out = tmp_path_factory.mktemp("work"), tmp_path_factory.mktemp("out")
-    steps = run_chain_from_db(url, "s", work_folder=work, keep_solutions=True)
-    folder = write_run_outputs(steps, work, "s", out, write_methods=("parquet", "csv"))
-
-    def table(name: str) -> pl.DataFrame:
-        return pl.read_parquet(folder / f"{name}.parquet")
-
-    assert table("CO2_d_g")["('s', 'g')"].to_list() == pytest.approx([87_600.0], rel=1e-6)
-    assert table("unit_outputNode_d_ee")["('s', 'coal', 'e')"].to_list() == pytest.approx([87_600.0], rel=1e-6)
-    prices = table("node_prices_dt_e")
-    assert prices["solve"].to_list() == ["A"] * 4 + ["B"] * 4
-    assert prices["('s', 'e')"].to_list() == pytest.approx([10.0] * 8, rel=1e-6)
-    summary = next(out.rglob("summary_solve.csv")).read_text(encoding="utf-8").splitlines()
-    given = {line.split(",")[0].strip('"'): line.split(",")[1] for line in summary if "," in line}
-    assert [float(given[s]) for s in ("A", "B")] == pytest.approx([0.876, 0.657 if first == 1.0 else 0.219], rel=1e-6)
-    assert float(given["Operational costs for realized periods (M CUR)"]) == pytest.approx(0.876, rel=1e-6)
+    url = _chain(tmp_path_factory, first=first, just_db=True, **CO2_GROUP)
+    check_the_results_of_the_year(tmp_path_factory, url, {"A": 0.876, "B": 0.657 if first == 1.0 else 0.219}, ["A"] * 4 + ["B"] * 4)
 
 
 @pytest.mark.solver
