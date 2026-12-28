@@ -72,3 +72,18 @@ def test_a_construction_time_is_realized_with_its_decision() -> None:
     """Decided in p2 (realized), in operation from p10 (look-ahead): kept; decided in p10: not."""
     frame = pl.DataFrame({"e": ["u", "u"], "d_invest": ["p2", "p10"], "d": ["p10", "p10"]})
     assert _realized(_data(edd_invest_commission=frame))["edd_invest_commission"] == [("u", "p2", "p10")]
+
+
+def test_the_wind_and_solar_units_have_one_order(scenario_run) -> None:
+    """``process_VRE`` in the order of the names, whatever the order of the arcs: results are sums over it."""
+    from dataclasses import replace
+
+    from flextool.process_outputs.read_sets import read_sets
+    from tests._support.load import load_scenario
+
+    data = load_scenario(scenario_run("test_a_lot"))
+    given = data.process_profile_upper
+    arcs = pl.concat([given, given.with_columns(pl.lit("more").alias("p")),
+                      given.with_columns(pl.lit("a_first").alias("p"))], how="vertical_relaxed")
+    made = [read_sets(replace(data, process_profile_upper=frame), None).process_VRE.tolist() for frame in (arcs, arcs.reverse())]
+    assert made[0] == made[1] == sorted(made[0]) and len(made[0]) >= 3

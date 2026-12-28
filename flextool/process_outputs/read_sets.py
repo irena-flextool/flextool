@@ -459,8 +459,9 @@ def read_sets(
             ent_dim = "source"
         else:
             ent_dim = cols[1] if len(cols) > 1 else cols[0]
-        pdf = (flex_data.process_profile_upper.select("p", ent_dim)
-               .unique().to_pandas())
+        # In the order of the names: the sums over the set are the same to the last digit in every run.
+        pdf = (flex_data.process_profile_upper.select(pl.col("p", ent_dim).cast(pl.Utf8))
+               .unique().sort("p", ent_dim).to_pandas())
         s.process_VRE = pd.MultiIndex.from_frame(
             pdf, names=["process", "node"],
         )
