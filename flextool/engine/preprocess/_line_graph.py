@@ -1,4 +1,4 @@
-"""The graph of the DC power-flow lines: its connected networks."""
+"""The graph of the DC power-flow lines: its connected networks and its bridges."""
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -23,4 +23,41 @@ def network_of(nodes: Iterable[str], lines: Iterable[tuple[str, str]]) -> dict[s
     return {n: root(n) for n in parent}
 
 
-__all__ = ["network_of"]
+def bridges(lines: Iterable[tuple[str, str, str]]) -> set[str]:
+    """The names of the lines ``(name, node, node)`` whose outage splits their network: no other path joins their two
+    nodes.  Two lines between the same nodes are a path for each other."""
+    ends: dict[str, list[tuple[str, str]]] = {}
+    for name, a, b in lines:
+        ends.setdefault(a, []).append((name, b))
+        ends.setdefault(b, []).append((name, a))
+    order: dict[str, int] = {}
+    low: dict[str, int] = {}
+    found: set[str] = set()
+    for start in sorted(ends):
+        if start in order:
+            continue
+        order[start] = low[start] = len(order)
+        # Depth first: (node, the line that led to it, the lines still to follow).
+        stack = [(start, None, iter(ends[start]))]
+        while stack:
+            node, via, todo = stack[-1]
+            for name, other in todo:
+                if name == via:
+                    continue
+                if other in order:
+                    low[node] = min(low[node], order[other])
+                else:
+                    order[other] = low[other] = len(order)
+                    stack.append((other, name, iter(ends[other])))
+                    break
+            else:
+                stack.pop()
+                if stack:
+                    parent = stack[-1][0]
+                    low[parent] = min(low[parent], low[node])
+                    if low[node] > order[parent]:
+                        found.add(via)
+    return found
+
+
+__all__ = ["bridges", "network_of"]
