@@ -1,4 +1,4 @@
-## 4.8.3 (unreleased)
+## Unreleased
 
 ### Behaviour changes — read before upgrading
 - **Rolling solves with unequal `timeset_weights` weigh each time step as a single solve does.**  Before, the weights had a mean of
@@ -10,7 +10,8 @@
   - Annual limits (`co2_max_annual`, `price_ladder_annual`, *period_total* constraints) and limits over several periods are shared
     between the rolls by the weighted hours, so each roll may use as large a part of a limit as before.
   - Where several solves of a sequence realize parts of one period, a time step has the weight of the first of these solves that holds
-    it, whichever solve realizes it, so the parts add up to the period; before, each solve used its own weights.
+    it, whichever solve realizes it, so the parts add up to the period; before, each solve used its own weights.  The run stops with an error if one of these solves
+    has `representative_period_weights` and another unequal `timeset_weights` for the same time steps.
 
 ### Improvements
 - **Writing the variables and prices of a large solve takes less time**: 0.5 s instead of 2.1 s for one of 286,000 × 243,000.  The
@@ -89,7 +90,7 @@
   held for a cold run from Python (`warm=False`).  The results do not change.  The development variable
   `FLEXTOOL_COLD_KEEP_PROVIDER`, which had no effect, is removed.
 
-## Unreleased
+## Release 4.8.2 (28.12.2026) — wrong results fixed in nested rolling solves, storages, cumulative CO2 caps and price ladders, reserves and lossless connections; easier FlexTool window; faster plots; changed parameter defaults stop the run (data version 90)
 
 Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter
 groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,

@@ -74,6 +74,11 @@ def _changed(schema_db_url: str, tmp_path: Path, changes: dict, version: int | N
     return url
 
 
+def _shown_path(url: str) -> str:
+    """The path of the database *url* as the message writes it: with the separators of this system."""
+    return str(Path(url.removeprefix("sqlite:///")))
+
+
 def _check(url: str) -> None:
     with open_database_mapping(url) as db:
         check_defaults(db)
@@ -82,7 +87,7 @@ def _check(url: str) -> None:
 def _message(url: str) -> str:
     with pytest.raises(FlexToolConfigError) as err:
         _check(url)
-    return str(err.value).replace(url.removeprefix("sqlite:///"), "DB")
+    return str(err.value).replace(_shown_path(url), "DB")
 
 
 # ── the message ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -410,7 +415,7 @@ def test_the_run_stops_with_the_message_only(tests_db, tmp_path) -> None:
     result = _run_cli(tests_db, tmp_path)
     assert result.returncode == 1, result.stdout[-2000:] + result.stderr[-2000:]
     expected = ("The input database has 1 default that differs from FlexTool's:\n  unit.efficiency: 0.9 (FlexTool: 1)\n"
-                + WHY + REMEDY + BOTH.replace("DB", tests_db.removeprefix("sqlite:///")))
+                + WHY + REMEDY + BOTH.replace("DB", _shown_path(tests_db)))
     status = read_status_file(tmp_path / "out" / "output_parquet" / "coal")
     assert status["state"] == "failed" and status["exit_code"] == 1
     assert status["error"] == {"type": "FlexToolConfigError", "message": expected}
@@ -438,7 +443,7 @@ def test_a_calibration_stops_with_the_message(tests_db, tmp_path, capsys) -> Non
     err = capsys.readouterr().err
     assert err.endswith("calibration failed: The input database has 1 default that differs from FlexTool's:\n"
                         "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY
-                        + BOTH.replace("DB", tests_db.removeprefix("sqlite:///")) + "\n")
+                        + BOTH.replace("DB", _shown_path(tests_db)) + "\n")
 
 
 def test_the_database_reader_refuses(tests_db) -> None:
