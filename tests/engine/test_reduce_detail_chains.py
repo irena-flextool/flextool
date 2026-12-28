@@ -435,6 +435,7 @@ def test_reduced_cells_rules() -> None:
     import pandas as pd
 
     from flextool.process_outputs.reduced_cells import mask_reduced_cells, reduced_cells_of
+    from tests._support.result_frames import frame, frames, tables
 
     dt = pd.MultiIndex.from_tuples([("a", "p1", "t1"), ("a", "p1", "t2"), ("b", "p1", "t2"), ("b", "p2", "t3"),
                                     ("b", "p3", "t4"), ("a", "p3", "t5")], names=["solve", "period", "time"])
@@ -452,13 +453,15 @@ def test_reduced_cells_rules() -> None:
     results = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0] * 5}, index=step_idx),
                "unit_online_average_d_e": pd.DataFrame({"g1": [1.0] * 3}, index=period_idx),
                "process_reserve_upDown_node_dt_eppe": pd.DataFrame({"g1": [5.0] * 5}, index=step_idx)}
+    results = tables(results)
     mask_reduced_cells(results, cells)
+    results = frames(results)
     assert np.isnan(results["unit_online_dt_e"]["g1"].to_numpy()).tolist() == [False, True, True, True, False]
     assert np.isnan(results["unit_online_average_d_e"]["g1"].to_numpy()).tolist() == [False, True, False]
     assert results["process_reserve_upDown_node_dt_eppe"]["g1"].tolist() == [5.0] * 5
-    untouched = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0]}, index=step_idx[:1])}
+    untouched = tables({"unit_online_dt_e": pd.DataFrame({"g1": [1.0]}, index=step_idx[:1])})
     mask_reduced_cells(untouched, reduced_cells_of(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp), {}))
-    assert untouched["unit_online_dt_e"]["g1"].tolist() == [1.0]
+    assert frame(untouched["unit_online_dt_e"])["g1"].tolist() == [1.0]
 
 
 SAME_STEPS = {"sA": "tsA", "sB": "tsA"}

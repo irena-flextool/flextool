@@ -31,8 +31,8 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
   upgrade that starts at the current version, a comparison with the newest version number, a skip where a file of the
   repository is missing, and an absent constraint under a name that no constraint of the model has.
-* pandas in ``flextool/plot_outputs/``: the package plots from polars tables (``long_table``), and the pandas results of
-  a run come in through one adapter, ``process_outputs/_plot_frames.py``.
+* pandas in ``flextool/plot_outputs/``: the package plots from polars tables (``long_table``), which it makes from the
+  result tables of a run or of a file (``flextool.result_table``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
 """
@@ -552,7 +552,7 @@ def test_plot_outputs_does_not_import_pandas():
                 hits.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
     assert not hits, (
         f"pandas imported in flextool/plot_outputs/ at {hits}.  The package works on polars: read a result with "
-        "long_table.read_wide_table, and turn a pandas table into a long one in process_outputs/_plot_frames.py.")
+        "long_table.read_wide_table, or take the ResultTable of the run (long_table.plot_tables).")
 
 
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)

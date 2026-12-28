@@ -21,8 +21,13 @@ from flextool.plot_outputs.format_helpers import (
 )
 from flextool.process_outputs._timeline_breaks import timeline_breaks
 from flextool.scenario_comparison.step_frames import insert_timeline_breaks
+from tests._support.result_frames import labels
 
 LINK = ["period", "time", "period_previous", "time_previous"]
+
+
+def _breaks(dt: pd.MultiIndex, link: pd.MultiIndex, block_first: "pd.MultiIndex | None" = None, **options) -> list[tuple[str, str]]:
+    return timeline_breaks(labels(dt), labels(link), block_first=None if block_first is None else labels(block_first), **options)
 
 
 def _dt(rows) -> pd.MultiIndex:
@@ -37,10 +42,6 @@ def _chain(d, ts):
     return [(d, b, d, a) for a, b in zip(ts, ts[1:])]
 
 
-def _pairs(idx: pd.MultiIndex) -> list[tuple[str, str]]:
-    return list(idx)
-
-
 # ---------------------------------------------------------------------------
 # the break rule
 
@@ -49,42 +50,42 @@ def test_step_after_a_gap_breaks():
     """t1-t3 and t5-t6 of one period (no link into t5): break at t5 only."""
     dt = _dt([("p", t) for t in ("t1", "t2", "t3", "t5", "t6")])
     link = _link(_chain("p", ["t1", "t2", "t3"]) + _chain("p", ["t5", "t6"]))
-    assert _pairs(timeline_breaks(dt, link)) == [("p", "t5")]
+    assert _breaks(dt, link) == [("p", "t5")]
 
 
 def test_adjacent_representative_blocks_break():
     """Two adjacent representative blocks t1-t2 and t3-t4: the second start has no link, so it breaks."""
     dt = _dt([("p", t) for t in ("t1", "t2", "t3", "t4")])
     link = _link(_chain("p", ["t1", "t2"]) + _chain("p", ["t3", "t4"]))
-    assert _pairs(timeline_breaks(dt, link)) == [("p", "t3")]
+    assert _breaks(dt, link) == [("p", "t3")]
 
 
 def test_continuing_period_is_joined():
     """p2 continues p1 (a cross-period link into p2's first step): no break."""
     dt = _dt([("p1", "t1"), ("p1", "t2"), ("p2", "t3"), ("p2", "t4")])
     link = _link(_chain("p1", ["t1", "t2"]) + [("p2", "t3", "p1", "t2")] + _chain("p2", ["t3", "t4"]))
-    assert _pairs(timeline_breaks(dt, link)) == []
+    assert _breaks(dt, link) == []
 
 
 def test_period_that_does_not_continue_breaks():
     """p2 reuses p1's hours (no link into its first step): break at (p2, t1)."""
     dt = _dt([("p1", "t1"), ("p1", "t2"), ("p2", "t1"), ("p2", "t2")])
     link = _link(_chain("p1", ["t1", "t2"]) + _chain("p2", ["t1", "t2"]))
-    assert _pairs(timeline_breaks(dt, link)) == [("p2", "t1")]
+    assert _breaks(dt, link) == [("p2", "t1")]
 
 
 def test_roll_seam_with_a_carry_is_joined():
     """The second roll's first step t3 is carried from the previous roll's realized t2: no break."""
     dt = _dt([("p", t) for t in ("t1", "t2", "t3", "t4")])
     link = _link([("p", "t2", "p", "t1"), ("p", "t3", "p", "t2"), ("p", "t4", "p", "t3")])
-    assert _pairs(timeline_breaks(dt, link)) == []
+    assert _breaks(dt, link) == []
 
 
 def test_link_from_a_step_that_is_not_realized_breaks():
     """A link whose predecessor is not a realized step (a look-ahead step of another roll) is a break."""
     dt = _dt([("p", t) for t in ("t1", "t2", "t5", "t6")])
     link = _link([("p", "t2", "p", "t1"), ("p", "t5", "p", "t4"), ("p", "t6", "p", "t5")])
-    assert _pairs(timeline_breaks(dt, link)) == [("p", "t5")]
+    assert _breaks(dt, link) == [("p", "t5")]
 
 
 def test_first_row_never_breaks_and_rule_is_order_free():
@@ -92,20 +93,20 @@ def test_first_row_never_breaks_and_rule_is_order_free():
     rows = [("p1", "t1"), ("p1", "t2"), ("p2", "t3"), ("p2", "t4")]
     link = _link(_chain("p1", ["t1", "t2"]) + [("p2", "t3", "p1", "t2")] + _chain("p2", ["t3", "t4"]))
     swapped = _dt(rows[2:] + rows[:2])
-    assert _pairs(timeline_breaks(swapped, link)) == [("p1", "t1")]
-    assert _pairs(timeline_breaks(_dt(rows[:1]), _link([]))) == []
+    assert _breaks(swapped, link) == [("p1", "t1")]
+    assert _breaks(_dt(rows[:1]), _link([])) == []
 
 
 def test_empty_link_gives_no_breaks_and_logs_info(caplog):
     """No adjacency known: no breaks (not every step), an INFO note; none when every step starts a block."""
     dt = _dt([("p", t) for t in ("t1", "t2", "t3")])
     with caplog.at_level(logging.INFO, logger="flextool.process_outputs._timeline_breaks"):
-        assert len(timeline_breaks(dt, _link([]), scenario="s1")) == 0
+        assert len(_breaks(dt, _link([]), scenario="s1")) == 0
     notes = [r for r in caplog.records if "step adjacency unavailable" in r.getMessage()]
     assert len(notes) == 1 and notes[0].levelno == logging.INFO
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="flextool.process_outputs._timeline_breaks"):
-        assert len(timeline_breaks(dt, _link([]), block_first=dt)) == 0
+        assert len(_breaks(dt, _link([]), block_first=dt)) == 0
     assert not [r for r in caplog.records if "step adjacency unavailable" in r.getMessage()]
 
 

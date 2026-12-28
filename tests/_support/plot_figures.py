@@ -13,7 +13,7 @@ from flextool.plot_outputs.orchestrator import (
 )
 from flextool.plot_outputs.plan import PlotPlan, compute_live_plan
 from flextool.plot_outputs.plan._members import member_plans
-from flextool.process_outputs._plot_frames import long_table, plot_tables
+from tests._support.result_frames import long_table, plot_tables
 
 
 def year_weights(weights: pd.Series | pd.DataFrame | None) -> pl.DataFrame | None:

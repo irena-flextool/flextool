@@ -21,15 +21,17 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pandas as pd
+import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-if TYPE_CHECKING:
-    import polars as pl
+from flextool.result_table import ResultTable
 
+#: The footer keys of the names of the row and column levels, and of the description of each column of values.
+_LAYOUT_KEY = b"flextool"
+_COLUMNS_KEY = b"flextool_columns"
 #: The footer key of :func:`write_lean_parquet`'s *write_id*.
 WRITE_ID_KEY = b"flextool_write_id"
 #: Footer key of the ``{period: solve}`` labels of a table whose frame does not carry them (#210).
@@ -103,9 +105,9 @@ def write_lean_parquet(
     # Swap the bulky pandas blob for our compact one.
     meta = dict(table.schema.metadata or {})
     meta.pop(b"pandas", None)
-    meta[b"flextool"] = json.dumps(info).encode()
+    meta[_LAYOUT_KEY] = json.dumps(info).encode()
     if column_metadata:
-        meta[b"flextool_columns"] = json.dumps(column_metadata).encode()
+        meta[_COLUMNS_KEY] = json.dumps(column_metadata).encode()
     if write_id is not None:
         meta[WRITE_ID_KEY] = write_id.encode()
     if solve_labels:
@@ -117,21 +119,74 @@ def write_lean_parquet(
     pq.write_table(table, str(path))
 
 
+def write_result_table(
+    table: ResultTable, path: str | Path, *, column_metadata: "dict | None" = None,
+    solve_labels: "dict[str, str] | None" = None, row_units: "dict[str, dict[str, str]] | None" = None,
+) -> None:
+    """Write *table* to the parquet file *path*: a column per column of values, named by the text of its label (the label itself
+    with one level, else that of the tuple), then the row levels.  *column_metadata*, *solve_labels* and *row_units* as in
+    :func:`write_lean_parquet`.  :func:`read_result_table` gives the table back; ``pandas.read_parquet`` the plain columns."""
+    rows, columns = table.rows, table.columns
+    info: dict[str, list | str] = {}
+    if table.is_set:
+        frame = rows
+    else:
+        info["idx"] = [level or None for level in rows.columns]
+        if columns.width > 1:
+            info["col"] = [level or None for level in columns.columns]
+        elif columns.columns != [""]:
+            info["col_name"] = columns.columns[0]
+        names = [str(label) for label in table.column_labels]
+        frame = pl.concat([table.values.rename(dict(zip(table.values.columns, names, strict=True))),
+                           rows.rename({"": f"__index_level_{rows.columns.index('')}__"} if "" in rows.columns else {})],
+                          how="horizontal")
+    footer = {_LAYOUT_KEY.decode(): json.dumps(info)}
+    for key, content in ((_COLUMNS_KEY, column_metadata), (SOLVE_LABELS_KEY, solve_labels), (ROW_UNITS_KEY, row_units)):
+        if content:
+            footer[key.decode()] = json.dumps(content)
+    frame.write_parquet(path, metadata=footer)
+
+
+def read_result_table(path: str | Path) -> ResultTable:
+    """The table in the parquet file *path*, named as the file.  A level without a name is ""."""
+    path = Path(path)
+    layout = lean_parquet_layout(path, unnamed="")
+    wide = read_lean_parquet_wide(path, layout=layout)
+    rows = wide.select(_label_texts(wide.get_column(level)) for level in layout.idx)
+    if not layout.col:
+        return ResultTable.set_of(rows, path.stem)
+    if not layout.idx:
+        rows = pl.DataFrame({"level_0": [str(i) for i in range(len(wide))]}, schema={"level_0": pl.String})
+    columns = pl.DataFrame(list(layout.columns), schema=dict.fromkeys(layout.col, pl.String), orient="row")
+    values = wide.select(layout.physical)
+    if set(values.dtypes) != {pl.String}:
+        values = values.select(pl.all().cast(pl.Float64).fill_nan(None))
+    return ResultTable(rows, columns, values, path.stem)
+
+
+def _label_texts(labels: pl.Series) -> pl.Series:
+    """*labels* as text: ``str()`` of each distinct label (polars writes a small number in another way)."""
+    if labels.dtype == pl.String:
+        return labels
+    distinct_labels = labels.unique().drop_nulls()
+    return labels.replace_strict(distinct_labels, [str(v) for v in distinct_labels], default=None, return_dtype=pl.String)
+
+
 def read_lean_parquet_column_meta(path: str | Path) -> dict | None:
     """Return the per-column metadata blob written by :func:`write_lean_parquet`.
 
     Reads only the file footer (cheap).  Returns ``{leaf_column: {...}}`` or
     ``None`` when the file carries no ``flextool_columns`` metadata.
     """
-    file_meta = pq.ParquetFile(str(path)).schema_arrow.metadata or {}
-    blob = file_meta.get(b"flextool_columns")
+    file_meta = _footer(pq.ParquetFile(str(path)))
+    blob = file_meta.get(_COLUMNS_KEY)
     return json.loads(blob) if blob else None
 
 
 def read_lean_parquet_row_units(path: str | Path) -> "dict[str, dict[str, str]] | None":
     """The ``{row entity: {column: unit}}`` :func:`write_lean_parquet` stored in the file at *path* (``None``
     without them).  Reads only the footer."""
-    file_meta = pq.ParquetFile(str(path)).schema_arrow.metadata or {}
+    file_meta = _footer(pq.ParquetFile(str(path)))
     blob = file_meta.get(ROW_UNITS_KEY)
     return json.loads(blob) if blob else None
 
@@ -139,7 +194,7 @@ def read_lean_parquet_row_units(path: str | Path) -> "dict[str, dict[str, str]] 
 def read_lean_parquet_solve_labels(path: str | Path) -> dict[str, str]:
     """The ``{period: solve}`` labels :func:`write_lean_parquet` stored in the file at *path* (``{}`` without
     them).  Reads only the footer."""
-    file_meta = pq.ParquetFile(str(path)).schema_arrow.metadata or {}
+    file_meta = _footer(pq.ParquetFile(str(path)))
     blob = file_meta.get(SOLVE_LABELS_KEY)
     return {str(k): str(v) for k, v in json.loads(blob).items()} if blob else {}
 
@@ -148,8 +203,7 @@ def read_lean_parquet_write_id(path: str | Path) -> str | None:
     """The ``write_id`` :func:`write_lean_parquet` stored in the file at *path* (``None`` without one).  Reads
     only the footer."""
     with pq.ParquetFile(_open_source(Path(path))) as pf:
-        meta = pf.schema_arrow.metadata or {}
-    return _write_id_of(meta)
+        return _write_id_of(_footer(pf))
 
 
 def _write_id_of(meta: dict) -> str | None:
@@ -169,13 +223,13 @@ def read_lean_parquet(path: str | Path) -> pd.DataFrame:
 
     # Peek at file-level key-value metadata (cheap — reads only the footer).
     pf = pq.ParquetFile(path_str)
-    file_meta = pf.schema_arrow.metadata or {}
+    file_meta = _footer(pf)
 
-    if b"flextool" not in file_meta:
+    if _LAYOUT_KEY not in file_meta:
         # Old-format file with standard pandas metadata.
         return pd.read_parquet(path_str)
 
-    info: dict = json.loads(file_meta[b"flextool"])
+    info: dict = json.loads(file_meta[_LAYOUT_KEY])
 
     # Read all columns as a flat DataFrame (no pandas metadata to guide it).
     # pyarrow will create a default RangeIndex.
@@ -273,8 +327,13 @@ class LeanLayout:
                 if all(test(key[i]) for i, test in tests)]
 
 
-def _level_names(names: list, prefix: str) -> tuple[str, ...]:
-    return tuple(str(n) if n is not None else f"{prefix}_{i}" for i, n in enumerate(names))
+def _level_names(names: list, prefix: str, unnamed: "str | None" = None) -> tuple[str, ...]:
+    return tuple(str(n) if n is not None else f"{prefix}_{i}" if unnamed is None else unnamed for i, n in enumerate(names))
+
+
+def _footer(file: pq.ParquetFile) -> dict[bytes, bytes]:
+    """The key-value metadata of *file*: polars writes FlexTool's keys there, pyarrow there and into the Arrow schema."""
+    return {**(file.schema_arrow.metadata or {}), **(file.metadata.metadata or {})}
 
 
 def _tuple_of(physical: str, n_levels: int) -> tuple[str, ...] | None:
@@ -307,8 +366,9 @@ def _open_source(path: Path) -> "pa.BufferReader | str":
     return str(path)
 
 
-def lean_parquet_layout(path: str | Path) -> LeanLayout:
-    """The layout of the parquet table at *path*, from its footer only.
+def lean_parquet_layout(path: str | Path, *, unnamed: "str | None" = None) -> LeanLayout:
+    """The layout of the parquet table at *path*, from its footer only.  *unnamed*: the name of a level without one (default:
+    by its place, ``level_<i>`` or ``column_level_<i>``).
 
     Reads FlexTool's ``flextool`` footer (``write_lean_parquet``), else the pandas metadata of a file written by
     ``DataFrame.to_parquet``, else treats every column as a row level (a flat table).  Raises
@@ -318,21 +378,21 @@ def lean_parquet_layout(path: str | Path) -> LeanLayout:
     with pq.ParquetFile(_open_source(path)) as pf:
         schema = pf.schema_arrow
         num_rows = pf.metadata.num_rows
+        meta = _footer(pf)
     names = list(schema.names)
-    meta = schema.metadata or {}
-    column_meta = json.loads(meta[b"flextool_columns"]) if meta.get(b"flextool_columns") else None
-    if b"flextool" in meta:
-        info = json.loads(meta[b"flextool"])
+    column_meta = json.loads(meta[_COLUMNS_KEY]) if meta.get(_COLUMNS_KEY) else None
+    if _LAYOUT_KEY in meta:
+        info = json.loads(meta[_LAYOUT_KEY])
         raw_idx = list(info.get("idx") or [])
         index_physical = [n if n is not None else f"__index_level_{i}__" for i, n in enumerate(raw_idx)]
-        idx = _level_names(raw_idx, "level")
+        idx = _level_names(raw_idx, "level", unnamed)
         tuple_text = bool(info.get("col"))                # written from a MultiIndex column axis
         if info.get("col"):
-            col = _level_names(list(info["col"]), "column_level")
+            col = _level_names(list(info["col"]), "column_level", unnamed)
         elif info.get("col_name") is not None:
             col = (str(info["col_name"]),)
         elif raw_idx:
-            col = ("column",)
+            col = ("column" if unnamed is None else unnamed,)
         else:
             col = ()
         lean = True
@@ -363,11 +423,9 @@ def lean_parquet_layout(path: str | Path) -> LeanLayout:
 
 
 def read_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None,
-                           layout: LeanLayout | None = None) -> "pl.DataFrame":
+                           layout: LeanLayout | None = None) -> pl.DataFrame:
     """The table at *path* as a wide polars frame: the row levels (named as in the layout) and the physical data
     columns *keep* (all when ``None``), in file order.  Only those columns are read."""
-    import polars as pl
-
     path = Path(path)
     layout = layout if layout is not None else lean_parquet_layout(path)
     wanted = set(layout.physical if keep is None else keep)
@@ -385,8 +443,6 @@ def read_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None,
 def _value_kind(dtype) -> str | None:
     """What kind of values a data column of *dtype* holds: ``numbers``, ``text``, the dtype's name for any other,
     ``None`` for a column with no values (``Null``)."""
-    import polars as pl
-
     if dtype == pl.Null:
         return None
     if dtype.is_numeric():
@@ -396,14 +452,12 @@ def _value_kind(dtype) -> str | None:
     return str(dtype.base_type())
 
 
-def to_long(wide: "pl.DataFrame", layout: LeanLayout, *, value_name: str = "value") -> "pl.DataFrame":
+def to_long(wide: pl.DataFrame, layout: LeanLayout, *, value_name: str = "value") -> pl.DataFrame:
     """*wide* (columns from :func:`read_lean_parquet_wide`, possibly reduced) with one row per (row, data column):
     its row levels, one column per column level, and *value_name*.  Meant for frames already reduced or
     filtered: a large table's long form has rows × columns rows.  Numbers come out as ``Float64``, text as
     text; data columns that mix kinds (numbers and text) or a level that is both a row and a column level raise
     ``ValueError``."""
-    import polars as pl
-
     if not layout.col:
         return wide
     keys = dict(zip(layout.physical, layout.columns))

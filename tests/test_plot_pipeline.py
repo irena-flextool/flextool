@@ -14,7 +14,7 @@ import pytest
 
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
-from flextool.process_outputs._plot_frames import long_table
+from tests._support.result_frames import long_table
 from tests._support.plot_figures import live_plan, result_figures, save_plans, write_plots, year_weights
 
 
@@ -197,7 +197,7 @@ class TestImageFiles:
         plans the image files are drawn from are the ones saved.  Without it only the active one is computed."""
         from flextool.plot_outputs.orchestrator import compute_all_plot_plans, write_plot_files
         from flextool.plot_outputs.plan import _compute, load_plot_plan
-        from flextool.process_outputs._plot_frames import plot_tables
+        from tests._support.result_frames import plot_tables
 
         computed = []
         real = _compute.member_plans

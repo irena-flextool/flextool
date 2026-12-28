@@ -34,9 +34,9 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     complete_period_share_of_year = par.complete_period_share_of_year
 
     # Get period sets (in the run's order)
-    from flextool.process_outputs.drop_levels import in_period_order
+    from flextool.process_outputs._run_order import RunOrder
 
-    period_in_use = in_period_order(complete_period_share_of_year.rename_axis('period'), s).index
+    period_in_use = RunOrder(s).periods(complete_period_share_of_year.index)
     d_realized_period = s.d_realized_period
 
     f = io.StringIO()

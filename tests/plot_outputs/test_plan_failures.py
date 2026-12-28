@@ -11,7 +11,7 @@ import pytest
 
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.plot_outputs.orchestrator import YEARS_TABLE, compute_all_plot_plans, write_plot_files
-from flextool.process_outputs._plot_frames import plot_tables
+from tests._support.result_frames import plot_tables
 
 PERIODS = pd.Index(["p1", "p2"], name="period")
 BARS = {"map_dimensions_for_plots": ["d_e", "b_g"]}

@@ -12,11 +12,15 @@ that node to the storage (``s.storage_state_node``, from the storage view's ``st
 entities of the built-in storages (``s.storage_internal``) are hidden from every other table by
 :func:`hide_internal_entities`, so a result table shows only the storage.
 """
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
+import polars as pl
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
 from flextool.process_outputs._solver_noise import snap_within
+from flextool.result_table import ResultTable
 
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
@@ -300,8 +304,8 @@ def storage_group_flows(frame: pd.DataFrame, s, r, step_duration) -> pd.DataFram
     return out
 
 
-def hide_internal_entities(results: dict, s) -> None:
-    """Drop, in place, the rows and columns of the result tables, and the members of the index-valued sets, whose
+def hide_internal_entities(results: dict[str, ResultTable], s) -> None:
+    """Drop, in place, the rows and columns of the result tables, and the members of the sets, whose
     entity levels (:data:`ENTITY_LEVELS`, by level name) hold an internal entity of a built-in storage
     (``s.storage_internal``).  The ``storage_*`` tables and :data:`ENGINE_NAMED_TABLES` are not filtered; the sets of
     :data:`STORAGE_NAMED_SETS` name the internal connection by its storage first."""
@@ -311,32 +315,19 @@ def hide_internal_entities(results: dict, s) -> None:
     names = {p: storage for storage, p in storage_flows(s)}
     for name in STORAGE_NAMED_SETS & results.keys():
         results[name] = _storage_named(results[name], names)
-    for name, frame in list(results.items()):
-        if name.startswith("storage_") or name in ENGINE_NAMED_TABLES:
-            continue
-        if isinstance(frame, pd.DataFrame):
-            results[name] = frame.loc[_visible(frame.index, internal), _visible(frame.columns, internal)]
-        elif isinstance(frame, pd.Series):
-            results[name] = frame.loc[_visible(frame.index, internal)]
-        elif isinstance(frame, pd.Index):
-            results[name] = frame[_visible(frame, internal)]
+    for name, table in list(results.items()):
+        if not name.startswith("storage_") and name not in ENGINE_NAMED_TABLES:
+            results[name] = table.where(rows=_visible(table.rows, internal), columns=_visible(table.columns, internal))
 
 
-def _storage_named(index, names: dict[str, str]):
-    """*index* (a set, a MultiIndex) with each internal connection of its ``process`` / ``connection`` levels named
-    by its storage (*names*: ``{connection: storage}``); anything else as it is."""
-    if not isinstance(index, pd.MultiIndex) or len(index) == 0:
-        return index
-    at = {i for i, level in enumerate(index.names) if level in ("process", "connection")}
-    return pd.MultiIndex.from_tuples(
-        [tuple(names.get(str(x), x) if i in at else x for i, x in enumerate(row)) for row in index], names=index.names)
+def _storage_named(table: ResultTable, names: dict[str, str]) -> ResultTable:
+    """The set *table* with each internal connection of its ``process`` / ``connection`` levels named by its storage (*names*:
+    ``{connection: storage}``)."""
+    levels = [level for level in table.rows.columns if level in ("process", "connection")]
+    return replace(table, rows=table.rows.with_columns(pl.col(levels).replace(names))) if levels else table
 
 
-def _visible(index: pd.Index, internal: set[str]):
-    """Boolean mask of the labels of *index* with no internal entity in an entity level."""
-    keep = np.ones(len(index), dtype=bool)
-    for i, level in enumerate(index.names):
-        if level in ENTITY_LEVELS:
-            values = index.get_level_values(i) if isinstance(index, pd.MultiIndex) else index
-            keep &= ~pd.Index(values).astype(str).isin(internal)
-    return keep
+def _visible(labels: pl.DataFrame, internal: set[str]) -> "pl.Expr | None":
+    """The condition that no entity level of *labels* holds an internal entity, None without an entity level."""
+    levels = [level for level in labels.columns if level in ENTITY_LEVELS]
+    return pl.all_horizontal(~pl.col(level).is_in(list(internal)).fill_null(False) for level in levels) if levels else None

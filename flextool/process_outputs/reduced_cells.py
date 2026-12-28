@@ -25,12 +25,14 @@ import polars as pl
 
 if TYPE_CHECKING:
     from flextool.process_outputs.roll_store import RollBlock, StoredRolls
+    from flextool.result_table import ResultTable
 
 #: The report that marks what a sub-solve left out.
 MARKER = "reduced_detail"
 
 #: The output tables each left-out feature empties.  Costs stay (a left-out feature costs nothing in the objective
-#: of the solve), and so do the flows, ramps and the VRE share (the dispatch has them whatever the detail).
+#: of the solve), and so do the flows, ramps and the VRE share (the dispatch has them whatever the detail).  A new table of a
+#: feature is one name here.
 FEATURE_TABLES: dict[str, tuple[str, ...]] = {
     "online": ("unit_online_dt_e", "unit_online_average_d_e", "unit_startup_d_e", "unit_startup_energy_dt_ee",
                "unit_startup_energy_d_ee",
@@ -126,20 +128,22 @@ def reduced_cells_of(s, markers: dict[str, frozenset]) -> ReducedCells:
     return cells
 
 
-def _row_mask(df: pd.DataFrame, feature: "str | tuple[str, str]", cells: ReducedCells) -> np.ndarray:
-    names = set(df.index.names or ())
-    if "solve" in names:
-        return np.asarray(_str_level(df.index, "solve").isin(list(cells.solves.get(feature, ()))), dtype=bool)
-    if "time" in names:
-        return cells.step_mask(feature, df.index)
-    if "period" in names:
-        periods = cells.periods.get(feature, pd.Index([]))
-        return np.asarray(_str_level(df.index, "period").isin(periods), dtype=bool)
-    return np.zeros(len(df), dtype=bool)
+def _row_mask(rows: pl.DataFrame, feature: "str | tuple[str, str]", cells: ReducedCells) -> pl.Series:
+    """Per row of the labels *rows* whether it belongs to a sub-solve that left *feature* out."""
+    if "solve" in rows.columns:
+        return rows["solve"].is_in(list(cells.solves.get(feature, ())))
+    if "time" in rows.columns:
+        steps = cells.steps.get(feature, ())
+        left_out = pl.DataFrame(list(steps), schema={"period": pl.String, "time": pl.String}, orient="row").unique()
+        return rows.join(left_out.with_columns(__left_out=True), on=["period", "time"], how="left",
+                         maintain_order="left")["__left_out"].fill_null(False)
+    if "period" in rows.columns:
+        return rows["period"].is_in(list(cells.periods.get(feature, ())))
+    return pl.repeat(False, rows.height, eager=True)
 
 
-def mask_reduced_cells(results: dict, cells: ReducedCells) -> None:
-    """Empty (NaN), in place, the rows of :data:`FEATURE_TABLES` that belong to a sub-solve that left the feature
+def mask_reduced_cells(results: "dict[str, ResultTable]", cells: ReducedCells) -> None:
+    """Empty, in place, the rows of the *results* of :data:`FEATURE_TABLES` that belong to a sub-solve that left the feature
     out.  A no-op without reduced solves."""
     if not cells:
         return
@@ -147,28 +151,15 @@ def mask_reduced_cells(results: dict, cells: ReducedCells) -> None:
         if feature not in cells.solves:
             continue
         for name in tables:
-            df = results.get(name)
-            if df is None:
-                continue
-            assert isinstance(df, pd.DataFrame), f"{name}: a feature table must be a DataFrame to be masked"
-            if df.empty or df.shape[1] == 0:
-                continue
-            mask = _row_mask(df, feature, cells)
-            if mask.any():
-                df = df.astype(float)
-                df.loc[mask, :] = np.nan
-                results[name] = df
+            table = results.get(name)
+            if table is not None and not table.is_empty:
+                results[name] = table.emptied(_row_mask(table.rows, feature, cells))
     # A feature left out for some entities only: their column, in the rows of the solves that left them out.
     for key in cells.solves:
         if not isinstance(key, tuple):
             continue
         feature, entity = key
         for name in FEATURE_TABLES.get(feature, ()):
-            df = results.get(name)
-            if df is None or df.empty or entity not in df.columns:
-                continue
-            mask = _row_mask(df, key, cells)
-            if mask.any():
-                df = df.astype(float)
-                df.loc[mask, entity] = np.nan
-                results[name] = df
+            table = results.get(name)
+            if table is not None and not table.is_empty:      # the entity is on the first column level
+                results[name] = table.emptied(_row_mask(table.rows, key, cells), (table.columns.to_series() == entity).arg_true())

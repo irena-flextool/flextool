@@ -34,12 +34,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lp_snapshot import own_engine_path, own_tree_env  # noqa: E402  (puts this checkout first on sys.path)
 
 #: Fixtures whose tables cover the result code: the first fifteen have rows in every table that some fixture of
-#: ``lp_snapshot`` fills (148); the others add rolls inside rolls, forecasts, features a solve left out, online units.
+#: ``lp_snapshot`` fills (148); the others add rolls inside rolls, forecasts, features a solve left out, online units, and
+#: (``plot_snapshot``'s fixture) periods and steps whose order in the run is not that of their names.
 FIXTURES: tuple[str, ...] = (
     "storage_ties", "test_a_lot", "market_fixes", "dc_opf_test", "capacity_margin", "lh2_three_region_rp_invest", "profile_fees_soft",
     "co2_period_rolling", "network_coal_wind_reserve_n_1", "user_constraint_capacity_fees", "user_constraint_senses",
     "coarse_nonsync_internal_dc", "co2_cap_minload", "chp_misc", "nested_follow_quantity",
     "nested_rolling_storage_uc", "stochastic_1_week_rolling_wind", "reduce_online_w2", "uc_midhorizon_input", "conn_online_regular",
+    "relabelled_multi_year",
 )
 #: Benders solves without a result of their final solve, by their name in ``tests/engine/test_benders_final_solve.RUNS``: a run
 #: with investments only, and one after a solve with a dispatch.
@@ -83,10 +85,11 @@ def _keep_worker(folder: Path, arguments: list[str]) -> None:
                         "--write-methods", "parquet", "--threads", "1", "--highs-threads", "1"]
             run()
             return
-        from output_snapshot import TESTS_DIR, _build_fixture_db, _fixture_by_name, _run_cli_like
+        from output_snapshot import TESTS_DIR, _build_fixture_db, _run_cli_like
+        from plot_snapshot_parts.fixtures import fixture as fixture_named
 
         sys.path.insert(0, str(TESTS_DIR))
-        fixture = _fixture_by_name(folder.name)
+        fixture = fixture_named(folder.name)
         url, _ = _build_fixture_db(fixture, Path(tmp), "fixture")
         (Path(tmp) / "solver_config").mkdir()
         shutil.copy(TESTS_DIR / "highs.opt", Path(tmp) / "solver_config" / "highs.opt")

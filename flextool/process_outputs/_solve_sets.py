@@ -125,7 +125,7 @@ def _realized_periods(flex_data: "FlexData", fan_branch_of: dict[str, str]) -> l
               if allowed is None or d in allowed]
     # A solve that realizes no dispatch reports its realized investment periods (the period labels of a forecasts-only
     # fan).  In the solve's period order: the capacity, retirement and cost tables take their rows and "the period
-    # before" from this order (``drop_levels.run_periods``).
+    # before" from this order (``_run_order.run_periods``).
     rank = {d: i for i, d in enumerate(_solve_period_order(flex_data, fan_branch_of))}
     either = sorted(dict.fromkeys([*dispatch, *invest, *(map(str, also or ()) if not dispatch else ())]),
                     key=lambda d: rank.get(d, len(rank)))

@@ -33,8 +33,9 @@ from typing import Any, NamedTuple
 
 import polars as pl
 
-from flextool.plot_outputs.long_table import LongTable, TableLabels, WideTable, read_wide_table
+from flextool.plot_outputs.long_table import LongTable, long_table, read_wide_table
 from flextool.plot_outputs.ordering import SCENARIO_LEVEL, TIME_LEVELS, merged_rows
+from flextool.result_table import ResultTable
 
 
 logger = logging.getLogger(__name__)
@@ -206,7 +207,7 @@ def union_raw_data(
     scenarios, on the rows of all.  *merges*: the row orders merged for other tables of the comparison, to reuse.
     *required*: a table that cannot be read or stand beside the others is an error.
     """
-    read: dict[str, WideTable] = {}
+    read: dict[str, ResultTable] = {}
     unreadable = []
     for scenario, folder in member_dirs.items():
         path = Path(folder) / f"{result_key}.parquet"
@@ -220,27 +221,27 @@ def union_raw_data(
             logger.warning("union_raw_data: failed to read %s: %s", path, exc)
             unreadable.append(scenario)
             continue
-        levels = tuple(level for level in piece.labels.column_levels if level != SCENARIO_LEVEL)
-        columns = piece.labels.columns.with_columns(pl.lit(scenario).alias(SCENARIO_LEVEL)).select(SCENARIO_LEVEL, *levels)
-        read[scenario] = replace(piece, labels=replace(piece.labels, column_levels=tuple(columns.columns), columns=columns))
+        levels = tuple(level for level in piece.columns.columns if level != SCENARIO_LEVEL)
+        read[scenario] = replace(piece, columns=piece.columns.with_columns(pl.lit(scenario).alias(SCENARIO_LEVEL)).select(
+            SCENARIO_LEVEL, *levels))
     if not read:
         return None
     (row_levels, column_levels), others = common_levels(
-        {scenario: (piece.labels.row_levels, piece.labels.column_levels) for scenario, piece in read.items()})
+        {scenario: (piece.rows.columns, piece.columns.columns) for scenario, piece in read.items()})
     if others:
         message = f"{result_key}: {LEFT_OUT.format(', '.join(others))}"
         if required:
             raise ValueError(message)
         logger.warning(message)
     # A scenario of another FlexTool version may name a level differently, or have the levels in another order.
-    pieces: dict[str, WideTable] = {}
+    pieces: dict[str, ResultTable] = {}
     for scenario, piece in read.items():
         if scenario not in others:
             rows, columns = (labels.rename(matched_levels(labels.columns, levels)).select(levels) for labels, levels in
-                             ((piece.labels.rows, row_levels), (piece.labels.columns, column_levels)))
-            pieces[scenario] = WideTable(TableLabels(row_levels, column_levels, rows, columns), piece.values)
+                             ((piece.rows, row_levels), (piece.columns, column_levels)))
+            pieces[scenario] = ResultTable(rows, columns, piece.values, result_key)
 
-    labels = [piece.labels.rows for piece in pieces.values()]
+    labels = [piece.rows for piece in pieces.values()]
     rows, aligned = labels[0], all(other.equals(labels[0]) for other in labels[1:])
     if not aligned:
         rows = (RowMerges() if merges is None else merges).merged(labels, result_key)
@@ -250,11 +251,11 @@ def union_raw_data(
     values = []
     for i, piece in enumerate(drawn):
         part = piece.values if aligned else rows.join(
-            pl.concat([piece.labels.rows, piece.values], how="horizontal"), on=rows.columns, how="left",
+            pl.concat([piece.rows, piece.values], how="horizontal"), on=rows.columns, how="left",
             maintain_order="left").select(piece.values.columns)
         values.append(part.rename({name: f"{i}_{j}" for j, name in enumerate(part.columns)}))
-    columns = pl.concat([piece.labels.columns for piece in drawn])
-    table = WideTable(TableLabels(row_levels, column_levels, rows, columns), pl.concat(values, how="horizontal")).long()
+    columns = pl.concat([piece.columns for piece in drawn])
+    table = long_table(ResultTable(rows, columns, pl.concat(values, how="horizontal"), result_key))
     return replace(table, left_out=tuple(
         (why, tuple(names)) for why, names in (("other dimensions", others), ("cannot be read", unreadable)) if names))
 

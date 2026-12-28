@@ -1,7 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs._solver_noise import snap_within_expr
-from flextool.process_outputs.drop_levels import run_periods
+from flextool.process_outputs._run_order import run_periods
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
 from flextool.process_outputs.out_storage import (
     by_storage,

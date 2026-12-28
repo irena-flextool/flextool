@@ -17,11 +17,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pandas as pd
 import polars as pl
 
 if TYPE_CHECKING:
     from flextool.process_outputs.roll_store import RollBlock, StoredRolls
+    from flextool.result_table import ResultTable
 
 #: Input-set tables that only group or describe the dispatch (``out_ancillary.input_sets``).
 DISPATCH_SET_PREFIXES: tuple[str, ...] = ("nodeGroupDispatch", "nodeGroupIndicators", "flowGroupIndicators")
@@ -42,21 +42,13 @@ def read_benders_periods(rolls: "StoredRolls") -> set[str]:
     return {period for frame in rolls.reports(BENDERS_MARKER) for period in frame["period"].to_list()}
 
 
-def axis_names(table) -> tuple:
-    """The level names of a result table: an index (a dimension table), or a frame's / series' index and columns."""
-    if isinstance(table, pd.Index):
-        return tuple(table.names)
-    columns = table.columns.names if isinstance(table, pd.DataFrame) else ()
-    return (*table.index.names, *columns)
+def _dispatch_only(name: str, table: ResultTable) -> bool:
+    return name.startswith(DISPATCH_SET_PREFIXES) or "time" in (*table.rows.columns, *table.columns.columns)
 
 
-def _dispatch_only(name: str, table) -> bool:
-    return name.startswith(DISPATCH_SET_PREFIXES) or "time" in axis_names(table)
-
-
-def apply_no_dispatch_periods(results: dict, s, benders_periods: set[str], *, investment_tables: set[str],
-                              operational: set[str]) -> dict:
-    """*results* (``{table: frame}``) without dispatch rows for the Benders periods without dispatch.
+def apply_no_dispatch_periods(results: dict[str, ResultTable], s, benders_periods: set[str], *, investment_tables: set[str],
+                              operational: set[str]) -> dict[str, ResultTable]:
+    """*results* without dispatch rows for the Benders periods without dispatch.
 
     *benders_periods*: the realized investment periods of Benders solves without a final solve result
     (:func:`read_benders_periods`); those that no solve realizes the dispatch of (``s.dt_realize_dispatch``) lose
@@ -74,26 +66,23 @@ def apply_no_dispatch_periods(results: dict, s, benders_periods: set[str], *, in
     benders_only = not dispatch and realized <= no_dispatch
     out = {}
     for name, table in results.items():
-        if not dispatch and _dispatch_only(name, table) and (benders_only or len(table) == 0):
+        if not dispatch and _dispatch_only(name, table) and (benders_only or table.rows.height == 0):
             continue
-        if isinstance(table, pd.Index) or "period" not in table.index.names:
-            if benders_only and isinstance(table, pd.Series) and table.index.name == "category":
-                table = table.drop([c for c in table.index if c in operational])
-            out[name] = table
-            continue
-        rows = table.index.get_level_values("period").isin(no_dispatch)
-        if name not in investment_tables:
-            table = table[~rows]
-        elif isinstance(table, pd.DataFrame):
-            columns = [c for c in table.columns if c in operational]
-            if columns:
-                table = table.copy()
-                table.loc[rows, columns] = float("nan")
-                if benders_only:
-                    table = table.drop(columns=columns)
+        if table.is_set or "period" not in table.rows.columns:
+            if benders_only and table.is_total and table.rows.columns == ["category"]:
+                table = table.where(rows=~pl.col("category").is_in(list(operational)))
+        elif name not in investment_tables:
+            table = table.where(rows=~pl.col("period").is_in(list(no_dispatch)))
+        elif table.columns.width == 1 and not table.is_total:
+            category = table.columns.columns[0]
+            columns = table.columns[category].is_in(list(operational))
+            if benders_only:
+                table = table.where(columns=~pl.col(category).is_in(list(operational)))
+            else:
+                table = table.emptied(table.rows["period"].is_in(list(no_dispatch)), columns.arg_true())
         out[name] = table
     return out
 
 
-__all__ = ["BENDERS_MARKER", "DISPATCH_SET_PREFIXES", "apply_no_dispatch_periods", "axis_names",
-           "read_benders_periods", "write_benders_marker"]
+__all__ = ["BENDERS_MARKER", "DISPATCH_SET_PREFIXES", "apply_no_dispatch_periods", "read_benders_periods",
+           "write_benders_marker"]

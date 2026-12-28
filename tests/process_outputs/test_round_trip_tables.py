@@ -24,6 +24,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from tests._support.result_frames import frame
 from tests.engine._unit_db import RunCache, b64, write_run_outputs
 from tests.model.test_round_trip_storage import R1_BASE, R1_SIZES, _base, _round_trip, _tmap
 
@@ -282,9 +283,9 @@ def test_replay_reads_one_row_tables_in_their_solved_shape(tmp_path) -> None:
     groups = pd.Index(["electricity"], name="group").to_frame(index=False)
     groups.insert(0, "scenario", "scen")
     write_lean_parquet(groups, str(tmp_path / "g.parquet"))
-    back = _replay_table(str(tmp_path / "s.parquet"))
+    back = frame(_replay_table(str(tmp_path / "s.parquet")))
     assert isinstance(back, pd.Series) and back.to_dict() == {"p2020": 3.5}
-    back_groups = _replay_table(str(tmp_path / "g.parquet"))
+    back_groups = frame(_replay_table(str(tmp_path / "g.parquet")))
     assert isinstance(back_groups, pd.Index) and list(back_groups) == ["electricity"] and back_groups.name == "group"
 
 

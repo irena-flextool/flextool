@@ -13,9 +13,12 @@ from flextool import run_record
 from flextool._yaml_file import load_yaml_file
 from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOLVE_SUMMARY_START as SOLVE_SUMMARY_START
 
-from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_lean_parquet
+from flextool.lean_parquet import read_lean_parquet_solve_labels, read_result_table, write_result_table
 from flextool.process_outputs._sheet_names import excel_sheet_name
+from flextool.process_outputs._csv_tables import csv_header, value_headers, with_solves, write_table_csv
 from flextool.process_outputs._excel_writer import as_frame, reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._pandas_bridge import from_pandas, index_labels, to_pandas
+from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, period_solve_labels
 from flextool.process_outputs._output_meta import (
@@ -78,8 +81,6 @@ from flextool.process_outputs.out_storage import (
     storage_state_rp,
     storage_usage,
 )
-from flextool.process_outputs._solver_noise import without_negative_zero
-from flextool.process_outputs.drop_levels import in_period_order
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
     read_parameters_static,
@@ -89,6 +90,7 @@ from flextool.process_outputs.read_variables import read_variables
 from flextool.process_outputs.persist_realized_slice import over_all_solves
 from flextool.process_outputs.roll_store import StoredRolls
 from flextool.common_utils.viewer_failures import ViewerFailures
+from flextool.result_table import ResultTable
 from flextool.process_outputs.write_spinedb import write_spinedb
 from flextool.sqlite_url import sqlite_url_string
 
@@ -131,20 +133,15 @@ def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> st
     return csv_filename
 
 
-def _replay_table(path: str) -> "pd.DataFrame | pd.Series | pd.Index":
-    """A result table read back from its parquet in the shape the solve held it (the parquet writer below
-    prepends a ``scenario`` level to a frame or Series and a ``scenario`` column to an Index): a Series stays a
-    Series (without a name) also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
-    loses its ``scenario`` level."""
-    df = read_lean_parquet(path)
-    if list(df.columns.names) == ['scenario']:
-        return df.squeeze(axis='columns').rename(None)
-    if df.columns.nlevels == 1:
-        dims = df.drop(columns='scenario')
-        if dims.shape[1] == 1:
-            return pd.Index(dims.iloc[:, 0], name=dims.columns[0])
-        return pd.MultiIndex.from_frame(dims)
-    return df.droplevel('scenario', axis=1)
+def _replay_table(path: str) -> ResultTable:
+    """The result table in the parquet file *path* as the run held it: without the level ``scenario`` that the parquet writer
+    below adds."""
+    return read_result_table(path).without_first_level()
+
+
+def _steps_with_solves(s) -> pl.DataFrame:
+    """``(period, time, solve)``: the solve that realized each step, the last one that did."""
+    return index_labels(s.solve_period_time).select("period", "time", "solve").unique(subset=["period", "time"], keep="last")
 
 
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
@@ -358,13 +355,12 @@ def _group_entity_invest(provider) -> pd.DataFrame:
     return joined.select(["group", "entity"]).to_pandas()
 
 
-def _rp_block_first(flex_data) -> "pd.MultiIndex | None":
+def _rp_block_first(flex_data) -> "pl.DataFrame | None":
     """``(period, time)`` of the representative-block starts of the solve at hand (``None`` when unknown)."""
     frame = getattr(flex_data, "rp_block_first", None) if flex_data is not None else None
     if frame is None:
         return None
-    rows = frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique()
-    return pd.MultiIndex.from_arrays([rows["d"].to_list(), rows["t"].to_list()], names=["period", "time"])
+    return frame.select(pl.col("d").cast(pl.Utf8).alias("period"), pl.col("t").cast(pl.Utf8).alias("time")).unique()
 
 
 def _read_outputs(
@@ -774,15 +770,16 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # representative-block starts, periods that do not continue the previous one).
         from flextool.process_outputs._timeline_breaks import timeline_breaks
         break_index = timeline_breaks(
-            s.dt_realize_dispatch, s.ramp_link,
+            index_labels(s.dt_realize_dispatch), index_labels(s.ramp_link),
             block_first=_rp_block_first(flex_data), scenario=scenario_name)
 
         # Call the final processing functions for each category of outputs
         # and make a dict of dataframes to hold final results
         output_funcs = output_funcs or ALL_OUTPUTS
 
-        all_results = {}
+        all_results: dict[str, ResultTable] = {}
         investment_tables: set[str] = set()
+        order = RunOrder(s)
         for func in output_funcs:
             func_results = func(par, s, v, r, debug)
             if not func_results:
@@ -792,10 +789,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             if not isinstance(func_results, list):
                 func_results = [func_results]
 
-            for result_df, table_name in func_results:
-                # Use excel_sheet as the key to allow multiple outputs per function.  Period rows in the run's
-                # order, not by name (``p5`` before ``p10``); a zero is written without a sign.
-                all_results[table_name] = without_negative_zero(in_period_order(result_df, s))
+            for result, table_name in func_results:
+                # Period rows in the run's order, not by name (``p5`` before ``p10``); a zero is written without a sign.
+                all_results[table_name] = order.sorted(from_pandas(result, table_name)).without_negative_zero()
                 if func in INVESTMENT_ONLY_OUTPUTS:
                     investment_tables.add(table_name)
 
@@ -803,7 +799,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # dispatch no operation and penalty cost categories); a run without a dispatch period writes no dispatch
         # table that has no row.
         from flextool.process_outputs._no_dispatch_periods import apply_no_dispatch_periods
-        operational = set(getattr(all_results.get("costs_dt_p"), "columns", ())) | {"capacity margin penalty"}
+        costs = all_results.get("costs_dt_p")
+        operational = set(() if costs is None else costs.column_labels) | {"capacity margin penalty"}
         all_results = apply_no_dispatch_periods(all_results, s, benders_periods,
                                                 investment_tables=investment_tables, operational=operational)
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
@@ -841,29 +838,21 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 if os.path.isfile(file_path):
                     os.remove(file_path)
 
-        for name, df in results.items():
+        for name, table in results.items():
             col_meta = None
             table_row_units = None
-            if isinstance(df, (pd.MultiIndex, pd.Index)):
-                df = df.to_frame(index=False)
-                df.insert(0, 'scenario', scenario_name)
-            else:
-                # Derive per-column unit/semantics from the leaf columns
-                # (before the scenario level is prepended) so the keys match
-                # the logical column names, not arrow's flattened tuples.
-                # Series-valued outputs have no columns — skip them for now.
-                if isinstance(df, pd.DataFrame):
-                    derived = derive_column_meta(name, df.columns, ctx=unit_ctx, rows=df.index)
-                    if derived:
-                        col_meta = {k: v.as_dict() for k, v in derived.items()}
-                    table_row_units = row_units(name, df.index, df.columns, unit_ctx)
-                df = pd.concat({scenario_name: df}, axis=1, names=['scenario'])
+            if not table.is_set and not table.is_total:
+                # Per-column unit and semantics under the table's own column labels, without the scenario level.  A total has
+                # no column to describe.
+                derived = derive_column_meta(name, table.column_labels, ctx=unit_ctx, rows=table.row_labels)
+                if derived:
+                    col_meta = {k: v.as_dict() for k, v in derived.items()}
+                table_row_units = row_units(name, table.row_labels, table.column_labels, unit_ctx)
             # An investment table's solve label is not in its frame: keep it in the footer for a replay (#210).
             invest_labels = (period_solve_labels(None, getattr(s, 'solve_invest_period', None), table=name)
                              if name in INVESTMENT_PERIOD_TABLES else None)
-            write_lean_parquet(df, f'{parquet_dir}/{name}.parquet',
-                               column_metadata=col_meta, solve_labels=invest_labels,
-                               row_units=table_row_units)
+            write_result_table(table.under('scenario', scenario_name), f'{parquet_dir}/{name}.parquet',
+                               column_metadata=col_meta, solve_labels=invest_labels, row_units=table_row_units)
 
         # The plot break steps, written also when empty so a parquet replay knows there are none.
         from flextool.plot_outputs.format_helpers import write_timeline_breaks
@@ -909,7 +898,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # The failures of single plots are collected one by one inside; this item collects any other.
         with viewer_failures.item("the plot plans" + (" and the image files" if 'plot' in write_methods else "")):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
-            from flextool.process_outputs._plot_frames import plot_tables
+            from flextool.plot_outputs.long_table import plot_tables
             plots = compute_all_plot_plans(
                 plot_tables(results), settings.get('plots', {}), parquet_dir if saves_plans else None,
                 active_settings=active_configs if 'plot' in write_methods else (),
@@ -932,9 +921,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         os.makedirs(csv_dir, exist_ok=True)
         write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
 
-    # The CSV and Excel files and the results database are written from frames: a total per category is one column.
-    results = {k: as_frame(v) for k, v in results.items()}
-
     # Write to csv
     if 'csv' in write_methods:
         os.makedirs(csv_dir, exist_ok=True)
@@ -955,94 +941,34 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         dp_resources: list[dict] = []
         unit_rows: list[dict] = []
 
-        def _describe_csv(table_name, csv_filename, frame, written):
-            index_names, measure_cols = list(frame.index.names), list(frame.columns)
-            header = list(written.columns)
-            rows = frame.index
+        def _describe_csv(table_name, csv_filename, table):
+            index_names, measure_cols, header, rows = (
+                table.row_labels.names, value_headers(table), csv_header(table), table.row_labels)
             dp_resources.append(datapackage_resource(
                 table_name, csv_filename, index_names, measure_cols, header=header, ctx=unit_ctx, rows=rows))
             unit_rows.extend(units_rows(
                 table_name, csv_filename, header, len(index_names), measure_cols, ctx=unit_ctx, rows=rows))
 
-        # Different CSV writing logic depending on data source
         if read_parquet_dir:
-            # Simplified CSV writing from parquet (no par,s,v,r available)
             if os.path.isfile(os.path.join(csv_dir, SUMMARY_SOLVE_CSV)):
                 unit_rows.append(summary_solve_row())   # the run's summary, kept above
-            rename_raw = settings.get('rename', {})
-            used_csv_names = reserved_csv_names(with_summary=True)
-            for table_name, df in results.items():
-                csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
-                csv_path = os.path.join(csv_dir, csv_filename)
-                if isinstance(df, pd.Index):
-                    df = pd.DataFrame(index=df)     # a set: its members, as the run writes them
-                df_copy = df.reset_index()
-                df_copy.columns.names = [None] * df_copy.columns.nlevels
-                _describe_csv(table_name, csv_filename, df, df_copy)
-                df_copy.to_csv(csv_path, index=False, float_format='%.8g')
         else:
-            # Full CSV writing from output_raw (par,s,v,r available)
             write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
             unit_rows.append(summary_solve_row())
+            steps_with_solves = _steps_with_solves(s)
 
-            rename_raw = settings.get('rename', {})
-            used_csv_names = reserved_csv_names(with_summary=True)
-            for table_name, df in results.items():
-                is_set = isinstance(df, (pd.MultiIndex, pd.Index))
-                if is_set:
-                    df = pd.DataFrame(index=df)     # a set: its members as the columns, no row number
-                if not is_set and 'solve' not in df.index.names and 'period' in df.index.names:
-                    if 'time' in df.index.names:
-                        # Use per-timestep mapping for dispatch data (correct per-roll solve names)
-                        # Build a dict from (period, time) → solve to avoid sort-merge reordering
-                        spt = s.solve_period_time
-                        if spt.droplevel('solve').duplicated().any():
-                            spt = spt[~spt.droplevel('solve').duplicated(keep='last')]
-                        pt_to_solve = dict(zip(spt.droplevel('solve'), spt.get_level_values('solve')))
-                        # Key off the named 'period'/'time' levels, not positional
-                        # index slots — entity-first indexes (e.g. (unit, period, time))
-                        # otherwise read the wrong levels and miss every lookup.
-                        period_level = df.index.get_level_values('period')
-                        time_level = df.index.get_level_values('time')
-                        solve_vals = [pt_to_solve.get((p, t), '') for p, t in zip(period_level, time_level)]
-                        df.index = pd.MultiIndex.from_arrays(
-                            [solve_vals] + [df.index.get_level_values(n) for n in df.index.names],
-                            names=['solve'] + list(df.index.names)
-                        )
-                    else:
-                        # Period-only data: the last complete solve that realized the period (roll suffix removed);
-                        # the investment tables name the solve that realized the period's investments (#210).
-                        # Dict lookup preserves the index order (a join reorders alphabetically).
-                        period_to_solve = period_solve_labels(
-                            s.solve_period, getattr(s, 'solve_invest_period', None), table=table_name)
-                        if df.index.nlevels == 1:
-                            solve_vals = df.index.map(lambda p: period_to_solve.get(p, ''))
-                            df.index = pd.MultiIndex.from_arrays(
-                                [solve_vals, df.index],
-                                names=['solve', df.index.name]
-                            )
-                        else:
-                            period_level = df.index.get_level_values('period')
-                            solve_vals = period_level.map(lambda p: period_to_solve.get(p, ''))
-                            df.index = pd.MultiIndex.from_arrays(
-                                [solve_vals] + [df.index.get_level_values(n) for n in df.index.names],
-                                names=['solve'] + list(df.index.names)
-                            )
-                    names = list(df.index.names)
-                    solve_pos = names.index('solve')
-                    period_pos = names.index('period')
-                    names.pop(solve_pos)
-                    if solve_pos < period_pos:
-                        period_pos -= 1
-                    names.insert(period_pos, 'solve')
-                    df.index = df.index.reorder_levels(order=names)
-
-                csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
-                csv_path = os.path.join(csv_dir, csv_filename)
-                written = df.reset_index()
-                written.columns.names = [None] * written.columns.nlevels
-                _describe_csv(table_name, csv_filename, df, written)
-                written.to_csv(csv_path, index=False, float_format='%.8g')
+        rename_raw = settings.get('rename', {})
+        used_csv_names = reserved_csv_names(with_summary=True)
+        for table_name, table in results.items():
+            if not read_parquet_dir:
+                # The solve of each row: per step the solve (or roll) that realized it, per period the last complete solve that
+                # realized the period; the investment tables name the solve that realized its investments (#210).
+                # The Excel and results database writers below get the tables with this column too.
+                table = results[table_name] = with_solves(table, steps_with_solves, period_solve_labels(
+                    s.solve_period, getattr(s, 'solve_invest_period', None), table=table_name))
+            csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
+            _describe_csv(table_name, csv_filename, table)
+            write_table_csv(table, os.path.join(csv_dir, csv_filename))
 
         # Sidecar metadata for the CSV bundle (units + semantics).  A single-result
         # write replaces only its own table's entries in the existing sidecars.
@@ -1052,6 +978,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             write_units_csv(csv_dir, unit_rows, merge=bool(single_result))
 
         start = log_time('Wrote to csv', start, timing_recorder)
+
+    # The Excel and results database writers read pandas tables; a total per category is one column.
+    if 'excel' in write_methods or 'spinedb' in write_methods:
+        results = {name: as_frame(to_pandas(table)) for name, table in results.items()}
 
     # Write to excel
     if 'excel' in write_methods:

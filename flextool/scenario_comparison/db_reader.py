@@ -22,7 +22,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
-from flextool.process_outputs._plot_frames import index_labels
+from flextool.process_outputs._pandas_bridge import index_labels
 from flextool.scenario_comparison.plan_union import LEFT_OUT, RowMerges, common_levels, matched_levels
 from flextool.scenario_key import recorded_runs
 
@@ -311,8 +311,8 @@ def _in_merged_order(union: pd.DataFrame, pieces: list[pd.DataFrame], name: str,
     scenarios (:meth:`~flextool.scenario_comparison.plan_union.RowMerges.merged`)."""
     if all(piece.index.equals(union.index) for piece in pieces):
         return union
-    rows = merges.merged([index_labels(piece.index) for piece in pieces], name)
-    places = index_labels(union.index).with_row_index("__place")
+    rows = merges.merged([index_labels(piece.index, "level") for piece in pieces], name)
+    places = index_labels(union.index, "level").with_row_index("__place")
     return union.iloc[rows.join(places, on=rows.columns, how="left", maintain_order="left")["__place"].to_numpy()]
 
 

@@ -4,20 +4,20 @@
 of the table: :data:`ROW` is the row's position in the result table, and the column keys come in the table's column
 order.  Every cell is kept, an empty one as null (never 0), so a label without any value is still known.
 
-A table is read from its parquet file by :func:`read_wide_table`; the pandas results of a run come through
-``process_outputs._plot_frames``.
+A table is read from its parquet file by :func:`read_wide_table`; the tables of a run come through :func:`plot_tables`.
 """
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from functools import cached_property
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import cached_property, partial
 from pathlib import Path
 
 import polars as pl
 
-from flextool.lean_parquet import LeanLayout, lean_parquet_layout, read_lean_parquet_wide, to_long
+from flextool.lean_parquet import LeanLayout, read_result_table, to_long
+from flextool.result_table import ResultTable
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ class TableLabels:
 @dataclass(frozen=True)
 class LongTable:
     """A result table in long form: *frame* has the row levels, the column levels, :data:`ROW` and :data:`VALUE`, each
-    row label once (:meth:`WideTable.without_repeated_rows`).  *left_out*: the compared scenarios that are not in
+    row label once (:func:`long_table`).  *left_out*: the compared scenarios that are not in
     it, as ``(why, scenarios)``, for the plots to say so."""
 
     frame: pl.DataFrame
@@ -66,67 +66,60 @@ class LongTable:
             self.frame.select(self.column_levels).unique(maintain_order=True))
 
 
-@dataclass(frozen=True)
-class WideTable:
-    """A result table as its parquet file holds it: its *labels*, and in *values* one Float64 column per column key, in the
-    order of ``labels.columns`` (null = empty)."""
-
-    labels: TableLabels
-    values: pl.DataFrame
-
-    def without_repeated_rows(self, name: str) -> WideTable:
-        """This table (the result *name*) with one row per row label: of a label that occurs again (overlapping solve
-        windows) the last row stays, as the combined comparison tables keep it, but an empty cell never replaces a value.
-        Says so in the log, once for the table."""
-        rows = self.labels.rows
-        if not rows.is_duplicated().any():
-            return self
-        repeated = rows.filter(rows.is_duplicated()).unique(maintain_order=True)
-        logger.warning("%s: %d row labels occur more than once (first: %s); plotted with the last value of each", name,
-                       len(repeated), " | ".join(repeated.row(0)))
-        levels = rows.columns
-        kept = pl.concat([rows.with_row_index(ROW), self.values], how="horizontal").group_by(levels).agg(
-            pl.col(ROW).last(), pl.col(self.values.columns).drop_nulls().last()).sort(ROW)
-        return WideTable(replace(self.labels, rows=kept.select(levels)), kept.select(self.values.columns))
-
-    def without_column_level(self, level: str) -> WideTable:
-        """This table without the column level *level* (as it is when it has none); the columns stay."""
-        columns = self.labels.columns.drop(level, strict=False)
-        return replace(self, labels=replace(self.labels, column_levels=tuple(columns.columns), columns=columns))
-
-    def long(self) -> LongTable:
-        """The long form of this table (each row label once: :meth:`without_repeated_rows`)."""
-        labels = self.labels
-        index = (ROW, *labels.row_levels)
-        physical = [f"__column_{i}" for i in range(self.values.width)]
-        layout = LeanLayout(idx=index, index_physical=index, col=labels.column_levels, columns=tuple(labels.columns.rows()),
-                            physical=tuple(physical), column_meta=None, num_rows=len(labels.rows), lean=True)
-        wide = pl.concat([labels.rows.with_row_index(ROW), self.values.rename(dict(zip(self.values.columns, physical)))],
-                         how="horizontal")
-        return LongTable(to_long(wide, layout, value_name=VALUE), labels.row_levels, labels.column_levels)
+def long_table(table: ResultTable) -> LongTable:
+    """The long form of *table*, with one row per row label.  A level without a name gets one from its place; the column of a
+    total has the empty label.  Of a row label that occurs again (overlapping solve windows) the last row stays, as in the
+    combined comparison tables, but an empty cell never replaces a value; the log says so, once for the table.  Two levels of
+    one name are an error."""
+    table = _for_plots(table)
+    rows, columns = table.rows, table.columns
+    names = [*rows.columns, *columns.columns]
+    if len(set(names)) != len(names):
+        raise ValueError(f"a result table with two levels of the same name cannot be plotted: {names}")
+    index = (ROW, *rows.columns)
+    layout = LeanLayout(idx=index, index_physical=index, col=tuple(columns.columns), columns=tuple(columns.rows()),
+                        physical=tuple(table.values.columns), column_meta=None, num_rows=table.rows.height, lean=True)
+    wide = pl.concat([table.rows.with_row_index(ROW), table.values], how="horizontal")
+    return LongTable(to_long(wide, layout, value_name=VALUE), tuple(rows.columns), tuple(columns.columns))
 
 
-def read_wide_table(path: Path) -> WideTable:
-    """The result table in the parquet file *path*, each row label once.  Raises ``ValueError`` for a table that has no
-    values to plot (a set, whose columns are all labels)."""
-    layout = lean_parquet_layout(path)
-    if not layout.col:
-        raise ValueError(f"{path.name} has no columns of values")
-    wide = read_lean_parquet_wide(path, layout=layout)
-    rows = (wide.select(_label_texts(wide.get_column(level)) for level in layout.idx) if layout.idx
-            else pl.DataFrame({"level_0": [str(i) for i in range(len(wide))]}, schema={"level_0": pl.String}))
-    columns = pl.DataFrame(list(layout.columns), schema=dict.fromkeys(layout.col, pl.String), orient="row")
-    labels = TableLabels(tuple(rows.columns), layout.col, rows, columns)
-    values = wide.select(pl.col(layout.physical).cast(pl.Float64).fill_nan(None))
-    return WideTable(labels, values).without_repeated_rows(path.stem)
+def _for_plots(table: ResultTable) -> ResultTable:
+    """*table* with a name for every level and each row label once (:func:`long_table`)."""
+    def named(labels: pl.DataFrame, prefix: str) -> pl.DataFrame:
+        return labels.rename({"": f"{prefix}_{labels.columns.index('')}"}) if "" in labels.columns else labels
+
+    rows = named(table.rows, "level").with_columns(pl.all().fill_null("None"))
+    if table.columns.columns == [""] and table.columns.height == 1:     # one column of a level without a name: a total
+        table = ResultTable(rows, pl.DataFrame({"": [""]}), table.values, table.name)
+    table = ResultTable(rows, named(table.columns, "column_level"), table.values, table.name)
+    if not rows.is_duplicated().any():
+        return table
+    repeated = rows.filter(rows.is_duplicated()).unique(maintain_order=True)
+    logger.warning("%s: %d row labels occur more than once (first: %s); plotted with the last value of each",
+                   table.name or "a result", len(repeated), " | ".join(repeated.row(0)))
+    kept = pl.concat([rows.with_row_index(ROW), table.values], how="horizontal").group_by(rows.columns).agg(
+        pl.col(ROW).last(), pl.col(table.values.columns).drop_nulls().last()).sort(ROW)
+    return ResultTable(kept.select(rows.columns), table.columns, kept.select(table.values.columns), table.name)
 
 
-def _label_texts(labels: pl.Series) -> pl.Series:
-    """*labels* as text: ``str()`` of each distinct label."""
-    if labels.dtype != pl.String:
-        distinct_labels = labels.unique()
-        labels = labels.replace_strict(distinct_labels, [str(v) for v in distinct_labels], return_dtype=pl.String)
-    return labels.fill_null("None")
+def plot_tables(results: Mapping[str, ResultTable]) -> dict[str, Callable[[], LongTable | None]]:
+    """The result tables of a run as :func:`~flextool.plot_outputs.orchestrator.compute_all_plot_plans` takes them: per result
+    key a function that makes its long form (``None`` for a table without a cell).  Sets and text tables have nothing to
+    plot."""
+    return {key: partial(_long_or_none, table) for key, table in results.items() if not table.is_set and not table.is_text}
+
+
+def _long_or_none(table: ResultTable) -> LongTable | None:
+    return None if table.is_empty else long_table(table)
+
+
+def read_wide_table(path: Path) -> ResultTable:
+    """The result table in the parquet file *path*, each level with a name and each row label once.  Raises ``ValueError`` for a
+    table that has no values to plot (a set, or text)."""
+    table = read_result_table(path)
+    if table.is_set or table.is_text:
+        raise ValueError(f"{path.name} has no columns of numbers")
+    return _for_plots(table)
 
 
 def distinct(labels: Sequence) -> list:

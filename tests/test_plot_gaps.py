@@ -15,7 +15,7 @@ from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
 from flextool.plot_outputs.plan import build_figure_from_plan
 from tests._support.plot_figures import live_plan
-from flextool.process_outputs._plot_frames import long_table
+from tests._support.result_frames import long_table
 
 #: Rows 0-5 of one period; row 2 is empty in every column; a timeline break at t5.
 _TIMES = [f"t{i}" for i in range(6)]

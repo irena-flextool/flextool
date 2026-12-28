@@ -16,7 +16,7 @@ from flextool.plot_outputs.dimension_rules import apply_dimension_rules, with_ti
 from flextool.plot_outputs.format_helpers import break_pairs
 from flextool.plot_outputs.plan import build_figure_from_plan
 from tests._support.plot_figures import live_plan, year_weights
-from flextool.process_outputs._plot_frames import long_table
+from tests._support.result_frames import long_table
 
 ROWS = [("p1", "t1"), ("p1", "t2"), ("p1", "t3"), ("p2", "t1"), ("p2", "t2"), ("p2", "t3")]
 BREAKS = pd.MultiIndex.from_tuples([("p2", "t1")], names=["period", "time"])

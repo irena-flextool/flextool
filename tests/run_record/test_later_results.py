@@ -80,7 +80,7 @@ def test_replotting_a_later_folder_warns_and_reads_on(tmp_path: Path, monkeypatc
         read.append(path)
         raise RuntimeError("read")
 
-    monkeypatch.setattr(wo, "read_lean_parquet", stop_reading)
+    monkeypatch.setattr(wo, "read_result_table", stop_reading)
     with caplog.at_level(logging.WARNING):
         try:
             wo.write_outputs("base", output_location=str(tmp_path), subdir="base", read_parquet_dir=True,

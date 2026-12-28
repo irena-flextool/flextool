@@ -298,11 +298,15 @@ def _table_order(rows: pl.DataFrame, levels: list[str]) -> list[tuple[str, ...]]
     """The distinct labels of *levels* in the table rows *rows*, in one order that keeps the order they have for every
     label tuple of the other levels (the steps of every roll, period or group; :func:`ordering.merged_rows`)."""
     others = [level for level in rows.columns if level not in levels]
-    keys = rows.select(levels)
+    labels = rows.select(levels).unique(maintain_order=True)
     if not others:
-        return keys.unique(maintain_order=True).rows()
-    merged, contradicted = ordering.merged_rows(
-        part.select(levels).rows() for part in rows.partition_by(others, maintain_order=True))
+        return labels.rows()
+    # The orders as lists of places in *labels*, each once: thousands of rolls or periods mostly have the same few.
+    orders = (rows.lazy().join(labels.lazy().with_row_index("__place"), on=levels, how="left", maintain_order="left")
+              .group_by(others, maintain_order=True).agg(pl.col("__place").unique(maintain_order=True))
+              .select(pl.col("__place").unique(maintain_order=True)).collect()["__place"].to_list())
+    labels = labels.rows()
+    merged, contradicted = ordering.merged_rows([labels[place] for place in order] for order in orders)
     if contradicted:
         logger.info("The rows of a result have %s in different orders (%s ...): shown in the order first seen",
                     " | ".join(levels), ", ".join(" | ".join(label) for label in contradicted[:3]))

@@ -1,5 +1,17 @@
 # Output rules (`flextool/process_outputs/`)
 
+- **A result is a `ResultTable`** (`flextool/result_table.py`, whose docstring is the reference): text labels of the rows and
+  columns as polars frames, the values beside them; an empty cell is null, never NaN.  `write_outputs` puts it in the order
+  of the run and writes every file from it.  The modules still in pandas are converted one by one (`_pandas_bridge.py`,
+  which gets no new user); write new code on `ResultTable`.
+  - **A new table:** the engine hands `RollBlock.report` a long polars frame; an `out_*` function returns
+    `[(ResultTable.from_long(report, rows=["period", "time"], columns=["node"], value="value", name=NAME), NAME)]`.  Then
+    `ALL_OUTPUTS`, `OUTPUT_DIMS` / `OUTPUT_TRANSFORM`, `_output_descriptions`, and `reduced_cells.FEATURE_TABLES` when a solve
+    can leave the feature out.  Text (the name of an outage) goes into a table of its own.
+  - **Say what a missing partner means:** `missing="error"` (default), `"empty"` or `0`, in `times`, `ratio`, `plus`, `minus`,
+    `on_rows`, `times_column`, `pick`.  An empty cell of a partner that is there makes the result empty; sums skip empty cells.
+  - polars leaves out `+ 0.0`: use `without_negative_zero()`.  `group_by` and joins need `maintain_order`.
+  - Prove a change that should not change results with `tools/result_snapshot.py`.
 - **Vectorized, set-based calculations.** Build the column set first (`Index.intersection`, membership in
   `s.process_unit` / `s.process_connection` / `s.node_state`), then one vector op (`.mul`,
   `.groupby(level=...).sum()`).  No Python loops over entities, periods or time steps; the only accepted loop is over
@@ -13,8 +25,8 @@
   `_load_dispatch_data`), not the model scenario name in the parquet.  The run-index suffix flows to legends and file names on purpose.
 - **Row and column order is kept as built.** The plots show periods, steps and FlexTool's own categories in the order
   of the result table, so write them in timeline order (and categories in the order to show), never in text order.
-- **Plots read polars.** `flextool/plot_outputs/` does not import pandas; `_plot_frames.py` is the one adapter from the
-  pandas results of a run.  A change of what a plot shows or of the saved plan raises `PLAN_SCHEMA_VERSION`; prove a
+- **Plots read polars.** `flextool/plot_outputs/` does not import pandas; `long_table.plot_tables` takes the result tables of a
+  run.  A change of what a plot shows or of the saved plan raises `PLAN_SCHEMA_VERSION`; prove a
   change of the plot code with `tools/plot_snapshot.py`.
 - **Raw results of a solve go into its block.** A parameter or set that varies by solve is one entry in
   `_solve_parameters.py` / `_solve_sets.py`; a report goes to `RollBlock.report`.  They are read through `StoredRolls`

@@ -232,6 +232,9 @@ flextool/                          The installed Python package
 │                                    key (<source>|<scenario>), an input source's
 │                                    identity (its project-relative path) and a run's
 │                                    Output-info record.
+├── result_table.py                The one form of a result table (labels as
+│                                    polars frames beside the values) and its
+│                                    calculations.
 └── lean_parquet.py                Writer and reader of every result table's
                                      parquet (compact index metadata).
 
@@ -587,7 +590,10 @@ Output formatting:
                                  storage), hiding of built-in storages' internal entities.
   out_costs.py                   Cost summary, CO2, generic outputs.
   out_ancillary.py               Connection, reserve, inertia, slack, dual.
-  write_outputs.py               ALL_OUTPUTS list + orchestrator.
+  write_outputs.py               ALL_OUTPUTS list + orchestrator.  Every result is a ResultTable from here on.
+  _run_order.py                  Periods and steps of the tables in the order of the run.
+  _csv_tables.py                 The CSV file of a table.
+  _pandas_bridge.py              pandas <-> ResultTable, for the modules that still calculate in pandas.
   to_spine_db.py                 Result DataFrames → Spine output DB.
 ```
 
@@ -606,7 +612,7 @@ saves precomputed *plot plans* (a JSON + parquet pair per plot and file member) 
 | `orchestrator.py` | `compute_all_plot_plans` (every plan, computed once: saved for the viewer, returned for the images), `write_plot_files` (the image files, drawn from those plans). |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
 | `plan/` | `config_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
-| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`read_wide_table` from its parquet file; the pandas results of a run through `process_outputs/_plot_frames.py`), the plot's rules applied to it, the one order of the labels. |
+| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`long_table` of a `ResultTable`: `read_wide_table` from its parquet file, `plot_tables` for those of a run), the plot's rules applied to it, the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
 | `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
@@ -620,8 +626,8 @@ Rules that hold across these modules:
 - **One producer.** A plot is planned once (`compute_all_plot_plans`); the image files and the viewer both draw that
   plan (`build_figure_from_plan`), so they show the same. The viewer computes a plan itself (`compute_live_plan`, the
   same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.
-- **Polars inside.** The package does not import pandas (guard test). A table comes in from its parquet file or
-  through `process_outputs/_plot_frames.py`; an empty cell is null all the way, never 0.
+- **Polars inside.** The package does not import pandas (guard test). A table comes in as a `ResultTable`,
+  from its parquet file or from the run; an empty cell is null all the way, never 0.
 - **Order.** `ordering.py` alone orders labels: those listed in `plot_settings.yaml` (or `subplot_order`) first; then
   periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
   alphabetically without regard to case, numbers as numbers. Planners and renderers never sort.
