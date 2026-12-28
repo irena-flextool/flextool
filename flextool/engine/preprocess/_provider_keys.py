@@ -156,6 +156,9 @@ SOLVE_DATA_RP_BLOCK_FIRST = "solve_data/rp_block_first"
 SOLVE_DATA_RP_BLOCK_START_LAST = "solve_data/rp_block_start_last"
 SOLVE_DATA_RP_PERIOD_PREVIOUS = "solve_data/rp_period_previous"
 SOLVE_DATA_RP_WEIGHTS = "solve_data/rp_weights"
+# (period, time, weight) as ``timestep_weight``, but over the steps of the complete solve: the same in all its rolls.
+# The inflow scaling sums the complete solve's inflow with it (_solve_writers.complete_timestep_weight).
+SOLVE_DATA_COMPLETE_TIMESTEP_WEIGHT = "solve_data/complete_timestep_weight"
 
 
 # ---------------------------------------------------------------------------

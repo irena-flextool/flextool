@@ -38,7 +38,7 @@ def _base_provider(*, timestep_weight: dict[tuple[str, str], float] | None,
     """A minimal Provider with one scaling node (``annN``,
     scale_to_annual_flow) over a single period ``d1`` with four timesteps.
 
-    When *timestep_weight* is given it is authored as ``timestep_weight.csv``
+    When *timestep_weight* is given it is authored as ``complete_timestep_weight.csv``
     (period, time, weight); when ``None`` the file is absent → ``w ≡ 1.0``.
     Inflow profile is deliberately non-flat (1, 2, 3, 4) so a non-uniform
     weight moves the weighted sum away from the unweighted one.
@@ -77,7 +77,7 @@ def _base_provider(*, timestep_weight: dict[tuple[str, str], float] | None,
         "period": ["d1"] * 4, "time": times}))
 
     if timestep_weight is not None:
-        put("solve_data", "timestep_weight", pl.DataFrame({
+        put("solve_data", "complete_timestep_weight", pl.DataFrame({
             "period": [k[0] for k in timestep_weight],
             "time": [k[1] for k in timestep_weight],
             "weight": list(timestep_weight.values())}))

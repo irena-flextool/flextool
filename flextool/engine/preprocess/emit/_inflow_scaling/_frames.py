@@ -26,7 +26,7 @@ from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_
 from flextool.engine.preprocess.emit._vectorize import (
     _ordered_value_frame,
 )
-from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _SCALING_METHODS, _compute_inflow_scaling_diagnostics
+from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
 
 
 def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], provider) -> dict[str, float]:
@@ -113,14 +113,14 @@ def _compute_inflow_scaling_frames(
         provider=provider,
     )
 
-    # Representative weight w[(d, t)] = p_timestep_weight[d, t] (the param
-    # the cost objective already uses), from the per-solve
-    # ``timestep_weight.csv`` (period, time, weight) that ``emit_rp_data`` /
-    # ``emit_empty_rp_data`` emit before this batch runs.  DEFAULT 1.0 for
+    # Representative weight w[(d, t)] over the steps of the complete solve
+    # (``_solve_writers.complete_timestep_weight``), as the sums below run over
+    # them: the same in every roll.  In a solve that does not roll it is
+    # p_timestep_weight, the param of the cost objective.  DEFAULT 1.0 for
     # any (d, t) not present: without timeset_weights the frame is empty
     # (non-RP solve) or all-1.0, so every weighted sum below is unweighted.
     w_dt = _read_keyed2_float(
-        solve_data_dir / "timestep_weight.csv", provider=provider,
+        solve_data_dir / "complete_timestep_weight.csv", provider=provider,
     )
 
     period_timeline = _read_pairs(solve_data_dir / "period__timeline_set.csv",
@@ -708,16 +708,8 @@ def emit_node_inflow_scaling_params(input_dir: Path, solve_data_dir: Path, *, pr
         _emit(provider, key, df)
 
 
-_WEIGHTS = "solve_data/timestep_weight"
-_METHODS = "solve_data/node__inflow_method"
-
-
-class _ScalingInputs:
-    """A read-only view of a Provider for the inflow scaling, which records what it was asked (``has`` / ``get``)
-    and answered.
-
-    ``timestep_weight`` holds the steps of the roll, but a step without a row weighs 1.  The view gives only the
-    rows that change a sum (:func:`_weights_that_count`), so that rolls whose steps all weigh 1 read the same."""
+class _ReadRecorder:
+    """A read-only view of a Provider that records what it was asked (``has`` / ``get``) and answered."""
 
     def __init__(self, provider) -> None:
         self._provider = provider
@@ -730,27 +722,14 @@ class _ScalingInputs:
 
     def get(self, name: str) -> "pl.DataFrame | None":
         answer = self._provider.get(name)
-        if name == _WEIGHTS and answer is not None:
-            answer = _weights_that_count(answer, self._provider.get(_METHODS))
         self.reads.setdefault(("get", name), answer)
         return answer
 
 
-def _weights_that_count(weights: pl.DataFrame, methods: "pl.DataFrame | None") -> pl.DataFrame:
-    """The ``(period, time, weight)`` rows that change the inflow scaling: none when no node has a scaling method,
-    else the rows (the last one of a step, as the readers take it) with a weight other than exactly 1."""
-    if methods is None or not methods.get_column(methods.columns[1]).cast(pl.Utf8).is_in(_SCALING_METHODS).any():
-        return weights.clear()
-    period, time, weight = weights.columns[:3]
-    return (weights.unique(subset=[period, time], keep="last", maintain_order=True)
-            .filter(pl.col(weight).cast(pl.Float64, strict=False).ne_missing(1.0)))
-
-
 def _same_reads(provider, reads: dict[tuple[str, str], object]) -> bool:
-    """True when *provider* gives the scaling the recorded *reads* (frames equal in schema and values)."""
-    inputs = _ScalingInputs(provider)
+    """True when ``provider`` answers every recorded read as recorded (frames equal in schema and values)."""
     for (op, name), was in reads.items():
-        now = inputs.has(name) if op == "has" else inputs.get(name)
+        now = provider.has(name) if op == "has" else provider.get(name)
         if now is was:
             continue
         if not (isinstance(now, pl.DataFrame) and isinstance(was, pl.DataFrame)
@@ -777,9 +756,9 @@ def _inflow_scaling_outputs(input_dir: Path, solve_data_dir: Path, provider,
     hit = of_solve.get(solve_name)
     if hit is not None and _same_reads(provider, hit[0]):
         return hit[1]
-    inputs = _ScalingInputs(provider)
-    out = _compute_inflow_scaling_outputs(input_dir, solve_data_dir, inputs)
-    of_solve[solve_name] = (inputs.reads, out)
+    recorder = _ReadRecorder(provider)
+    out = _compute_inflow_scaling_outputs(input_dir, solve_data_dir, recorder)
+    of_solve[solve_name] = (recorder.reads, out)
     return out
 
 

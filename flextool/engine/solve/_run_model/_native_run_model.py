@@ -683,6 +683,7 @@ def native_run_model(state, solver) -> int:
     previous_complete_solve = None
     last_captured_solve: str | None = None
     cached_complete_active_time_lists: dict = {}
+    cached_complete_weights: dict = {}   # {(complete solve, its roll's branches): complete_timestep_weight}
     cached_complete_step_jumps: dict = {}
     _warned_rolling_blocks: set = set()
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
@@ -1321,6 +1322,14 @@ def native_run_model(state, solver) -> int:
                 provider=sub_solve_provider,
                 period__branch=period__branch_lists.get(solve, []),
             )
+        _branches = tuple(tuple(pair[:2]) for pair in period__branch_lists.get(solve, []))
+        if (cs, _branches) not in cached_complete_weights:
+            cached_complete_weights[cs, _branches] = solve_writers.complete_timestep_weight(
+                complete_active_time_lists, timesets_used, state.timeline.timeset_weights,
+                period__branch=list(_branches),
+                timestep_weight=sub_solve_provider.get("solve_data/timestep_weight"), rp_periods=rp_periods)
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_COMPLETE_TIMESTEP_WEIGHT,
+                               cached_complete_weights[cs, _branches])
 
         state.logger.debug("Starting model creation")
 

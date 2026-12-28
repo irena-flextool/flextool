@@ -17,7 +17,7 @@ from flextool.engine.preprocess.emit._base_steps import (
 
 
 # Scaling inflow methods whose annualisation depends on the per-(d, t)
-# representative weight ``w = p_timestep_weight``.  ``use_original`` /
+# representative weight ``w`` of the complete solve (``complete_timestep_weight``).  ``use_original`` /
 # ``no_inflow`` do not annualise, so they carry no f diagnostic.
 _SCALING_METHODS = (
     "scale_to_annual_flow",
@@ -93,10 +93,10 @@ def _compute_inflow_scaling_diagnostics(
 
     pdNode = _read_keyed3_float(solve_data_dir / "pdNode.csv", provider=provider)
 
-    # Representative weight w[(d, t)] = p_timestep_weight[d, t]; DEFAULT 1.0
+    # Representative weight w[(d, t)] over the complete solve; DEFAULT 1.0
     # for any (d, t) absent → f == 1.0 when weights are uniform/absent.
     w_dt = _read_keyed2_float(
-        solve_data_dir / "timestep_weight.csv", provider=provider,
+        solve_data_dir / "complete_timestep_weight.csv", provider=provider,
     )
 
     # dt_complete from steps_complete_solve.csv — (period, step) pairs.

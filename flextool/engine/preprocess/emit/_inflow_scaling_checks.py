@@ -121,7 +121,7 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
     scaled_nodes = sorted({n for n, _m in pairs})
     pti = (_value_lookup(frames.get("ptNode_inflow.csv"), (0, 1), 2, ["node", "time"], "value")
            .filter(pl.col("node").is_in(scaled_nodes)))
-    weights = _value_lookup(_frame(provider, solve_data_dir / "timestep_weight.csv"), (0, 1), 2, ["period", "time"],
+    weights = _value_lookup(_frame(provider, solve_data_dir / "complete_timestep_weight.csv"), (0, 1), 2, ["period", "time"],
                             "value")
     # A stochastic branch period's complete steps are its parent's (the mapping complete_hours_in_period uses).
     dtc_pairs = complete_steps_by_period(solve_data_dir, periods, provider=provider)

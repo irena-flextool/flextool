@@ -6,9 +6,8 @@
 - **The input data of a solve is prepared faster**, by 0.7 s for one of 286,000 × 243,000: the efficiency curves of the units and
   connections are calculated once, not twice.  Reserve requirements, inflows, profiles and online units of long time series
   are read faster too.  This does not change the results.
-- **The rolls of a rolling solve are prepared faster** when the model has `timeset_weights` that are the same for every time
-  step, contained solves or market stages: the inflow scaling (`inflow_method`) is calculated again only when its inputs
-  change, not in every roll.  This does not change the results.
+- **The rolls of a rolling solve are prepared faster** when the model has `timeset_weights`, contained solves or market
+  stages: the inflow scaling (`inflow_method`) is calculated again only when its inputs change, not in every roll.
 
 ### Fixes
 - **An empty map is no value for its own entity, and changes nothing for the others.**  When one entity had an empty map
@@ -33,6 +32,10 @@
 - `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
   has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
   columns `dual` and `reduced_cost` are empty.
+- **A rolling solve with unequal `timeset_weights` scales the inflow in every roll as the complete solve does.**  This concerns
+  nodes with the `inflow_method` *scale_to_annual_flow* or *scale_to_annual_and_peak_flow*.
+  Before, each roll used the weights of its own time steps, so the same demand was scaled differently from roll to roll and
+  not as in a single solve.  The inflow, and with it the results, change in these models only.
 - **`--save-memory` frees each solve before the next one is prepared.**  Since 4.0.0 the input data and the solution of every
   solve or roll stayed in memory until the end of the run, so a long rolling run needed more and more memory.  The same
   held for a cold run from Python (`warm=False`).  The results do not change.  The development variable

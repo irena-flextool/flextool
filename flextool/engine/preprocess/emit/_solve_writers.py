@@ -1192,6 +1192,35 @@ def emit_timeset_cost_weight(
     return True
 
 
+def complete_timestep_weight(
+    complete_active_time_list: dict[str, list],
+    timesets_used_by_solve: list[tuple[str, str]],
+    timeset_weights: dict[str, dict[str, float]],
+    *,
+    period__branch: list[tuple[str, str]],
+    timestep_weight: "pl.DataFrame",
+    rp_periods: list[str],
+) -> pl.DataFrame:
+    """The ``complete_timestep_weight`` frame: ``(period, time, weight)`` over the steps of the complete solve.
+
+    ``timestep_weight`` scales a period's ``timeset_weights`` to mean 1 over the steps of the roll; here they have mean 1
+    over all steps that the complete solve has of the period, so every roll reads the same.  A stochastic branch
+    period has the steps and weights of the period it branches from, as in the complete steps of the inflow scaling
+    (``_base_steps.complete_steps_by_period``).  *rp_periods* keep their *timestep_weight* rows (a solve with
+    representative periods does not roll)."""
+    timesets = [(p, ts) for p, ts in _with_branch_period_timesets(timesets_used_by_solve, period__branch)
+                if p not in rp_periods]
+    steps = dict(complete_active_time_list)
+    for anchor, branch, *_ in period__branch:
+        if branch not in steps and anchor in steps:
+            steps[branch] = steps[anchor]
+    rows, _any = _compute_timeset_cost_weight_rows(steps, timesets, timeset_weights)
+    frame = _to_utf8_frame(("period", "time", "weight"), rows)
+    if rp_periods:
+        frame = pl.concat([timestep_weight.filter(pl.col("period").is_in(rp_periods)), frame], how="vertical")
+    return frame
+
+
 _EMPTY_RP_HEADERS: dict[str, tuple[str, ...]] = {
     "rp_weights.csv": ("period", "base_start", "rep_start", "weight"),
     "rp_base_chain.csv": ("period", "base_start", "prev_base_start"),
