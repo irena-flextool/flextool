@@ -164,16 +164,6 @@ class RollBlock:
         """A variable or dual: 0 in the solves that lack one of its columns."""
         self._table(name, frame, VARIABLE)
 
-    def slice(self, name: str, table: "pd.DataFrame | pd.Series | pd.Index") -> None:
-        """The realized part of a parameter (empty in the solves that lack one of its columns) or a set."""
-        if isinstance(table, pd.Index):
-            self._new(name)
-            self._row(TABLE, name, self._axis(table, name), [], [SET])
-        elif isinstance(table, pd.Series):
-            self._table(name, table.to_frame(), SERIES)
-        else:
-            self._table(name, table, FRAME)
-
     def _table(self, name: str, frame: pd.DataFrame, form: str) -> None:
         self._new(name)
         columns = frame.columns
@@ -186,7 +176,7 @@ class RollBlock:
                     frame.to_numpy(dtype=float).T)
 
     def parameter(self, table: SolveTable, cells: Cells) -> None:
-        """The realized part *cells* of the parameter *table*, as :meth:`slice` without a pandas frame."""
+        """The realized part *cells* of the parameter *table*: empty in the solves that lack one of its columns."""
         self._placed(table.name, FRAME if table.columns else SERIES, ["solve", *(name for _, name in table.rows)],
                      [name for _, name in table.columns] or [None], cells)
 
@@ -205,7 +195,7 @@ class RollBlock:
                     cells.kinds if cells.keys else [_NO_TYPE] * len(column_names), cells.keys, cells.values)
 
     def set(self, name: str, members: pl.DataFrame) -> None:
-        """The realized *members* of a set, a text column per level, as :meth:`slice` without a pandas index."""
+        """The realized *members* of a set, a text column per level."""
         self._new(name)
         kind = "str" if members.height else _NO_TYPE
         axis = self._add_axis([("solve", kind, (self.solve,) * members.height),

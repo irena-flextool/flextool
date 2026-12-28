@@ -371,7 +371,8 @@ the blocks is the order of the solves. A block is a row of parts of limited size
 solve is not in memory twice and a file that was cut off, damaged or lost a solve is an error, never a wrong table;
 `write_outputs(roll_store=...)` checks that the file holds every block of this run. The file is closed after each
 write, so Windows has no open handle between the solves. A new result of a solve
-goes through `RollBlock.variable`, `.slice` or `.report`, never into a file of its own. The file is deleted after a
+goes through `RollBlock` (`.variable_cells`, `.parameter`, `.set`, `.report`), never into a file of its own. A run of one
+solve writes no parameters and sets: the output stage has them in memory. The file is deleted after a
 successful run. With `--csv-dump` every block is also unpacked into `output_raw/<table>__<roll>.parquet`, for
 looking at single solves; no program reads these files.
 
@@ -572,6 +573,7 @@ Post-processing (parquet-backed calculations):
   handoff_writers.py             SolveHandoff CSV mirrors (csv_dump only).
   roll_store.py                  The results of all solves in one file (rolls.arrows): writer, reader.
   _solve_parameters.py           The parameters that vary by solve, one list for the whole solve and its realized part.
+  _solve_sets.py                 The sets that vary by solve, in the same way.
   _solve_tables.py               Places the cells of those parameters (polars frames -> matrices).
   persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
   solve_order.py                 Solve labels of the per-period tables.

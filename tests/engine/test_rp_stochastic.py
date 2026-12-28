@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pandas as pd
 import polars as pl
 import pytest
 import spinedb_api as api
@@ -539,7 +540,9 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
         StoredRolls(work / "output_raw"), flex_data=step.flex_data, solution=step.solution, solve_name=step.solve_name,
         flex_data_provider=step.flex_data_provider)
     monkeypatch.setattr(dl, "_drop_unrealized_forecast_periods", lambda *_: None)
-    sets.dt_realize_dispatch = sets.dt
+    every_step = step.flex_data.dt.select(pl.col("d", "t").cast(pl.Utf8)).rows()
+    sets.dt_realize_dispatch = pd.MultiIndex.from_tuples([("sol", d, t) for d, t in every_step],
+                                                         names=["solve", "period", "time"])
     par, sets, v = dl.drop_levels(par, sets, v)
     # output_raw holds realized rows only: v_state of the forecast periods from the solution.
     v.state = (step.solution.value("v_state").to_pandas().astype({"n": str, "d": str, "t": str})

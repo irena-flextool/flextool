@@ -27,6 +27,16 @@ def _frame(rows: pd.MultiIndex, columns: dict) -> pd.DataFrame:
     return pd.DataFrame(columns, index=rows, columns=pd.Index(list(columns), name="process"), dtype=float)
 
 
+def _slice(block, name: str, table) -> None:
+    """The realized part of a parameter or set, from the pandas object that is read back."""
+    if isinstance(table, pd.Index):
+        block.set(name, pl.DataFrame({level: table.get_level_values(level).tolist() for level in table.names[1:]}))
+    elif isinstance(table, pd.Series):
+        block._table(name, table.to_frame(), roll_store.SERIES)
+    else:
+        block._table(name, table, roll_store.FRAME)
+
+
 def _two_rolls(folder, *, files: bool = False) -> RollStore:
     """Roll r1 realizes (p, t1), (p, t2) and has the column A = 2, 0; roll r2 realizes (p, t3) and has A = 5, B = 7."""
     store = RollStore(folder, files=files)
@@ -34,10 +44,10 @@ def _two_rolls(folder, *, files: bool = False) -> RollStore:
         block, rows = store.begin(solve), _rows(solve, *times)
         block.variable("v_x", _frame(rows, columns))
         block.variable("v_price", _frame(rows, columns))
-        block.slice("cost", _frame(rows, columns))
-        block.slice("empty_columns", _frame(rows, {}))
-        block.slice("hours", pd.Series([1.0] * len(rows), index=rows, name="value"))
-        block.slice("dt", rows)
+        _slice(block, "cost", _frame(rows, columns))
+        _slice(block, "empty_columns", _frame(rows, {}))
+        _slice(block, "hours", pd.Series([1.0] * len(rows), index=rows, name="value"))
+        _slice(block, "dt", rows)
         block.report("fees", pl.DataFrame({"solve": [solve], "entity": [None], "tier": [len(times)], "cost": [None],
                                            "kept": [True]},
                                           schema={"solve": pl.String, "entity": pl.String, "tier": pl.Int32,
@@ -77,7 +87,7 @@ def test_a_roll_without_a_row_adds_no_column_of_a_parameter(tmp_path) -> None:
     store = RollStore(tmp_path)
     for solve, times, columns in (("r1", (), {B: []}), ("r2", ("t1",), {A: [3.0]})):
         block = store.begin(solve)
-        block.slice("cost", _frame(_rows(solve, *times), columns))
+        _slice(block, "cost", _frame(_rows(solve, *times), columns))
         block.variable("v_x", _frame(_rows(solve, *times), columns))
         store.finish(block)
     rolls = StoredRolls(tmp_path)
@@ -90,7 +100,7 @@ def test_several_column_levels_and_whole_numbers_as_names(tmp_path) -> None:
     columns = pd.MultiIndex.from_tuples([("gas", 1), ("gas", 2)], names=["commodity", "tier"])
     store = RollStore(tmp_path)
     block = store.begin("s")
-    block.slice("ladder_price", pd.DataFrame([[20.0, 30.0]], index=_rows("s", "t1"), columns=columns))
+    _slice(block, "ladder_price", pd.DataFrame([[20.0, 30.0]], index=_rows("s", "t1"), columns=columns))
     store.finish(block)
     table = StoredRolls(tmp_path).table("ladder_price")
     assert list(table.columns) == [("gas", 1), ("gas", 2)] and list(table.columns.names) == ["commodity", "tier"]
@@ -178,7 +188,7 @@ def test_a_second_run_in_the_folder_stops_the_first_and_is_never_read_as_it(tmp_
     first = _two_rolls(tmp_path)
     (tmp_path / STORE_FILE).unlink()
     block = first.begin("r3")
-    block.slice("dt", _rows("r3", "t4"))
+    _slice(block, "dt", _rows("r3", "t4"))
     with pytest.raises(RollStoreError, match="changed or deleted while this run writes"):
         first.finish(block)
     second = _two_rolls(tmp_path)
@@ -258,7 +268,7 @@ def test_a_table_that_differs_between_the_solves_is_an_error(tmp_path, first, se
     store = RollStore(tmp_path)
     for solve, table in (("r1", first), ("r2", second)):
         block = store.begin(solve)
-        block.slice("cost", table)
+        _slice(block, "cost", table)
         store.finish(block)
     with pytest.raises(RollStoreError, match=f"the table 'cost' with different {what}"):
         StoredRolls(tmp_path).table("cost")
@@ -269,7 +279,7 @@ def test_an_empty_table_does_not_set_the_form(tmp_path, empty) -> None:
     store = RollStore(tmp_path)
     for solve, table in (("r1", empty), ("r2", pd.DataFrame([[4.0]], _rows("r2", "t1"), _MULTI))):
         block = store.begin(solve)
-        block.slice("cost", table)
+        _slice(block, "cost", table)
         store.finish(block)
     table = StoredRolls(tmp_path).table("cost")
     assert table.columns.equals(_MULTI) and list(table.columns.names) == ["process", "node"]
@@ -279,7 +289,7 @@ def test_an_empty_table_does_not_set_the_form(tmp_path, empty) -> None:
 def test_a_column_that_is_there_twice_is_an_error(tmp_path) -> None:
     block = RollStore(tmp_path).begin("r1")
     with pytest.raises(ValueError, match="the table 'cost' has the columns .'a'. more than once"):
-        block.slice("cost", pd.DataFrame([[1.0, 2.0]], _rows("r1", "t1"), ["a", "a"]))
+        _slice(block, "cost", pd.DataFrame([[1.0, 2.0]], _rows("r1", "t1"), ["a", "a"]))
 
 
 def test_a_report_keeps_large_whole_numbers_and_small_types(tmp_path) -> None:
@@ -308,4 +318,4 @@ def test_the_per_roll_files_show_what_the_store_holds(tmp_path) -> None:
 def test_a_name_that_is_neither_text_nor_a_whole_number_is_an_error(tmp_path, name) -> None:
     block = RollStore(tmp_path).begin("s")
     with pytest.raises(TypeError, match="cost, columns"):
-        block.slice("cost", pd.DataFrame([[1.0]], index=_rows("s", "t1"), columns=pd.Index([name], tupleize_cols=False)))
+        _slice(block, "cost", pd.DataFrame([[1.0]], index=_rows("s", "t1"), columns=pd.Index([name], tupleize_cols=False)))
