@@ -9,6 +9,9 @@ The ``dc_power_flow`` part of ``solve.reduce_system_detail_method`` (extension *
 leaves out what it left out before.  A database without *transfer physics* has no DC power flow to leave out: there the part
 is dropped, and a printed line names the solve.
 
+A ``large_failure_ratio`` now covers the failure of one unit of ``virtual_unitsize``, not of the whole plant.  No value changes, but
+the reserve requirement of these plants does: printed lines name them (:func:`_v91_failing_units`).
+
 One step, :func:`_migrate_v91_schema_batch`, run by ``db_migration``; a further change of the same release is a row in a
 table or a part of its own."""
 from __future__ import annotations
@@ -23,6 +26,7 @@ from flextool.update_flextool.db_migration.common import (
     _rename_choices,
     _upsert_definition,
     extension_installed,
+    numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v88_separate_dispatch import CONNECTION_STARTUP_TEXT
 from flextool.update_flextool.db_migration.v89 import V89_TEXTS
@@ -120,6 +124,60 @@ V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
         + _SYSTEM_TAIL,
         _SYSTEM_HEAD + _SYSTEM_TAIL),
 }
+
+
+def _failure_text(what: str, unit: str, detail: str = "") -> tuple[str, str]:
+    """The description of ``large_failure_ratio`` for *what* before and after version 91; *unit* is what fails."""
+    head = (f"[-] Share of the {what}'s flow whose loss the reserve must cover, e.g. 1.\n"
+            f"- **Works only** with a `reserve_method` that has `large_failure`.\n{detail}")
+    return (head + "- Its **own reserve** does not count.\n- Constant.",
+            head + f"- {unit}: the flow divided by the units available.\n"
+            "- At **part load** one unit can lose more than that; a higher ratio gives a margin.\n"
+            "- The own reserve of the **failing unit** does not count.\n- Constant.")
+
+
+V91_TEXTS.update({
+    ("reserve__upDown__unit__node", "large_failure_ratio"): _failure_text(
+        "unit", "With `virtual_unitsize`, **one unit** of that size fails"),
+    ("reserve__upDown__connection__node", "large_failure_ratio"): _failure_text(
+        "connection", "With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit"),
+    ("reserve__upDown__storage", "large_failure_ratio"): _failure_text(
+        "storage", "**One** of the `number_of_existing_storages` fails",
+        "- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n"),
+})
+
+
+def _v91_failing_units(db) -> None:
+    """Print the plants whose large-failure reserve requirement is smaller from this version on: units and connections with a
+    ``large_failure_ratio`` and a ``virtual_unitsize`` (all with *integer* start-ups in every alternative excepted: they still fail
+    whole) and storages with more than one unit.  Only where some reserve group has a large-failure method."""
+    def values(cls: str, name: str) -> list:
+        return db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name) if _pdef_or_none(db, cls, name) else []
+
+    def above(cls: str, name: str, limit: float) -> set[str]:
+        """The units, connections or storages of the rows of *cls* with a number above *limit* in some alternative."""
+        at = -1 if cls in ("unit", "connection", "storage", "reserve__upDown__storage") else -2
+        return {pv["entity_byname"][at] for pv in values(cls, name) if any(v > limit for v in numeric_leaves(pv["parsed_value"]))}
+
+    methods = {pv["parsed_value"] for pv in values("reserve__upDown__group", "reserve_method")}
+    if not any(isinstance(m, str) and (m == "all" or "large_failure" in m) for m in methods):
+        return
+    lines = []
+    for cls in ("unit", "connection"):
+        startup: dict[str, set] = {}
+        for pv in values(cls, "startup_method"):
+            startup.setdefault(pv["entity_byname"][0], set()).add(pv["parsed_value"])
+        failing = above(f"reserve__upDown__{cls}__node", "large_failure_ratio", 0.0) & above(cls, "virtual_unitsize", 0.0)
+        lines += [f"  {cls} {name}" for name in sorted(failing) if startup.get(name) != {"integer"}]
+    lines += [f"  storage {name}" for name in sorted(above("reserve__upDown__storage", "large_failure_ratio", 0.0)
+                                                     & above("storage", "number_of_existing_storages", 1.0))]
+    if lines:
+        print("v91: a large_failure_ratio now covers the failure of one unit (virtual_unitsize, one of several storages), before of the "
+              "whole plant.  The reserve requirement of these is smaller than before:")
+        print("\n".join(lines))
+        print("  It is the flow divided by the units available in the time step.  That is right at full output and too low at part load, "
+              "when one unit can run at full output beside others that stand still.  A higher large_failure_ratio gives a margin: "
+              "1.2 asks for 20 % more.")
 
 
 def _v91_n_1_definitions(db) -> None:
@@ -220,5 +278,6 @@ def _migrate_v91_schema_batch(db) -> None:
         _v91_network_definition(db)
     _v91_network_detail(db, has_network)
     _v91_texts(db)
+    _v91_failing_units(db)
     _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
                      "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method")

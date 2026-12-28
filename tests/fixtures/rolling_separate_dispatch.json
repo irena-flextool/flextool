@@ -3646,7 +3646,7 @@
         null
       ],
       null,
-      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Its **own reserve** does not count.\n- Constant.",
+      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit: the flow divided by the units available.\n- At **part load** one unit can lose more than that; a higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -3745,7 +3745,7 @@
         null
       ],
       null,
-      "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n- Its **own reserve** does not count.\n- Constant.",
+      "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n- **One** of the `number_of_existing_storages` fails: the flow divided by the units available.\n- At **part load** one unit can lose more than that; a higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -3789,7 +3789,7 @@
         null
       ],
       null,
-      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Its **own reserve** does not count.\n- Constant.",
+      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails: the flow divided by the units available.\n- At **part load** one unit can lose more than that; a higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
       "reserve"
     ],
     [
