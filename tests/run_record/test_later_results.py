@@ -17,7 +17,7 @@ from flextool.run_record import (
 )
 
 
-def _record(version: str | None = "4.9.0", results_format: int = 3, state: str = "succeeded") -> dict:
+def _record(version: str | None = "4.9.0", results_format: int = 4, state: str = "succeeded") -> dict:
     status: dict = {"state": state, "outputs": {"parquet_state": "written", "written_at": "2027-03-01T10:00:00+02:00",
                                                 "by": "run", "results_format": results_format}}
     if version is not None:
@@ -27,22 +27,22 @@ def _record(version: str | None = "4.9.0", results_format: int = 3, state: str =
 
 def _warning(writer: str) -> str:
     return (f"These results were written by a later FlexTool ({writer}; this is FlexTool {flextool_version_label()}, results "
-            "format 2): FlexTool shows them as far as it can, and some plots or tables may be missing or wrong; "
+            "format 3): FlexTool shows them as far as it can, and some plots or tables may be missing or wrong; "
             "update FlexTool to see them fully")
 
 
 def test_a_later_format_is_usable_with_a_warning_naming_both_versions() -> None:
     status = _record()
     assert results_usable(status) is True and unusable_code(status) is None
-    assert later_version_warning(status) == _warning("FlexTool 4.9.0, results format 3")
+    assert later_version_warning(status) == _warning("FlexTool 4.9.0, results format 4")
 
 
 def test_a_later_record_naming_no_version_gives_its_format() -> None:
-    assert later_version_warning(_record(None)) == _warning("results format 3")
+    assert later_version_warning(_record(None)) == _warning("results format 4")
 
 
 def test_the_current_format_and_unfinished_runs_get_no_warning() -> None:
-    assert later_version_warning(_record("4.8.0", 2)) is None
+    assert later_version_warning(_record("4.8.4", 3)) is None
     assert later_version_warning(_record(state="failed")) is None
     assert later_version_warning(_record("4.7.2", 1)) is None
     assert later_version_warning(None) is None
@@ -62,8 +62,8 @@ def _later_results_folder(base: Path, name: str) -> Path:
 
 def test_check_results_format_returns_the_warning_naming_the_folder(tmp_path: Path) -> None:
     folder = _later_results_folder(tmp_path, "base")
-    assert check_results_format(folder) == f"base: {_warning('FlexTool 4.9.0, results format 3')}"
-    write_status_atomic(folder, _record("4.8.0", 2))
+    assert check_results_format(folder) == f"base: {_warning('FlexTool 4.9.0, results format 4')}"
+    write_status_atomic(folder, _record("4.8.4", 3))
     assert check_results_format(folder) is None
     assert check_results_format(tmp_path / "no_record") is None
 
@@ -99,7 +99,7 @@ def test_a_comparison_with_a_later_member_warns(tmp_path: Path, caplog) -> None:
 
     _later_results_folder(tmp_path, "A")
     current = _later_results_folder(tmp_path, "B")
-    write_status_atomic(current, _record("4.8.0", 2))
+    write_status_atomic(current, _record("4.8.4", 3))
     folders = build_scenario_folders_from_dir(tmp_path / "output_parquet", ["A", "B"])
     config = tmp_path / "plots.yaml"
     config.write_text("plots: {}\n", encoding="utf-8")
@@ -108,7 +108,7 @@ def test_a_comparison_with_a_later_member_warns(tmp_path: Path, caplog) -> None:
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
             dispatch_plots=False, scenario_folders=folders)
     texts = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert f"A: {_warning('FlexTool 4.9.0, results format 3')}" in texts
+    assert f"A: {_warning('FlexTool 4.9.0, results format 4')}" in texts
     assert not any(t.startswith("B: ") for t in texts)
 
 
@@ -117,7 +117,7 @@ def test_the_gui_warns_once_per_folder_per_session(tmp_path: Path) -> None:
 
     later = _later_results_folder(tmp_path, "later")
     current = _later_results_folder(tmp_path, "current")
-    write_status_atomic(current, _record("4.8.0", 2))
+    write_status_atomic(current, _record("4.8.4", 3))
     first = scenario_lists.later_results_warnings([later, current])
-    assert first == [f"later: {_warning('FlexTool 4.9.0, results format 3')}"]
+    assert first == [f"later: {_warning('FlexTool 4.9.0, results format 4')}"]
     assert scenario_lists.later_results_warnings([later, current]) == []

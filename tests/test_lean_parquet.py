@@ -10,10 +10,12 @@ from pathlib import Path
 import pandas as pd
 import polars as pl
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from flextool import lean_parquet
 from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long, write_lean_parquet
+from flextool.result_table import ResultTable
 
 
 def _result_frame() -> pd.DataFrame:
@@ -168,3 +170,28 @@ def test_solve_labels_round_trip_in_the_footer(tmp_path):
     write_lean_parquet(df, tmp_path / "b.parquet")
     assert read_lean_parquet_solve_labels(tmp_path / "a.parquet") == {"p1": "invest_a", "p2": "invest_b"}
     assert read_lean_parquet_solve_labels(tmp_path / "b.parquet") == {}
+
+
+def test_a_file_of_4_8_3_and_one_of_today_hold_the_same_table(tmp_path: Path) -> None:
+    """Results format 2 (``write_lean_parquet``: pyarrow, FlexTool's notes also in the Arrow schema) and 3 (``write_result_table``:
+    in the file's metadata only) read alike.  FlexTool 4.8.3 looks in the Arrow schema, so it does not find the levels of a
+    format 3 file: the reason for its own number."""
+    frame = _result_frame()
+    frame.iloc[1, 0] = float("nan")
+    notes = {"column_metadata": {"west": {"unit": "MW"}}, "solve_labels": {"p2020": "invest"}, "row_units": {"west": {"a": "m3"}}}
+    old, new = tmp_path / "old" / "t.parquet", tmp_path / "new" / "t.parquet"
+    old.parent.mkdir(), new.parent.mkdir()
+    write_lean_parquet(frame, old, **notes)
+    rows = pl.DataFrame({"period": ["p2020", "p2020", "p2025"], "time": ["t01", "t02", "t01"]})
+    columns = pl.DataFrame({"scenario": ["coal", "coal"], "unit": ["plant_a", "o'neil"], "node": ["west", "east"]})
+    table = ResultTable(rows, columns, pl.DataFrame({"a": [1.0, None, 3.0], "b": [10.0, 20.0, 30.0]}))
+    lean_parquet.write_result_table(table, new, **notes)
+    for path in (old, new):
+        back = lean_parquet.read_result_table(path)
+        assert back.rows.equals(rows) and back.columns.equals(columns) and back.values.equals(table.values), path
+        assert lean_parquet.read_lean_parquet_column_meta(path) == notes["column_metadata"]
+        assert lean_parquet.read_lean_parquet_solve_labels(path) == notes["solve_labels"]
+        assert lean_parquet.read_lean_parquet_row_units(path) == notes["row_units"]
+    pd.testing.assert_frame_equal(lean_parquet.read_lean_parquet(new), lean_parquet.read_lean_parquet(old))
+    assert b"flextool" in pq.read_schema(old).metadata
+    assert b"flextool" not in (pq.read_schema(new).metadata or {})

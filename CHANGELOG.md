@@ -7,6 +7,8 @@
 - **The parquet files in `output_parquet/` take half the space.**  `pandas.read_parquet` gives the same table as before.  FlexTool's own
   notes in the file (units, names of the levels) are now in the metadata of the file only, no longer in its Arrow schema: a script
   that reads them finds them in `pyarrow.parquet.ParquetFile(path).metadata.metadata`.
+- **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
+  4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).
 
 ## Release 4.8.3 (28.12.2026) — rolling runs write their results much faster; wrong results fixed in inflow scaling, `timeset_weights` of rolling and coarse-step solves, maps without an index name and forecasts on timesets with gaps (data version 90)
 

@@ -59,11 +59,10 @@ With `output_horizon = yes` (a debug option), `output_parquet/<scenario>/horizon
 
 ## Results of an earlier FlexTool
 
-FlexTool plots, compares and reads (in the AI assistant) only results written in its own results format. The run
-status file of a result folder (`_run_status.json`) records the format as `outputs.results_format`; FlexTool 4.8.0
-writes format 2, and results of earlier versions (which record none) are format 1. The format changes only when the
-result tables change, so a patch release reads the results of the release before it. Results of an earlier format
-are refused with "FlexTool cannot plot results from an earlier FlexTool version", naming the FlexTool that wrote
+FlexTool plots, compares and reads (in the AI assistant) the results of FlexTool 4.8.0 and later. The run
+status file of a result folder (`_run_status.json`) records the results format as `outputs.results_format`: 3 since
+FlexTool 4.8.4, 2 for 4.8.0-4.8.3, and results of earlier versions (which record none) are format 1. Results of format
+1 are refused with "FlexTool cannot plot results from an earlier FlexTool version", naming the FlexTool that wrote
 them and this one: in the FlexTool window their row cannot be checked for plots or comparison (the tooltip says
 why), `flextool-write-outputs --read-parquet-dir` and `flextool-scenario-results` stop with that error, and the AI
 assistant does not read them. Run the scenario again to get results this FlexTool can use. A result folder without

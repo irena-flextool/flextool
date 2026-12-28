@@ -1,4 +1,4 @@
-"""Results written by an earlier FlexTool (an older results format) are refused everywhere: the run record's rule,
+"""Results of a format that this FlexTool no longer reads (before 4.8.0) are refused everywhere: the run record's rule,
 the stamp every written result carries, and the two readers that read a folder without the GUI's list."""
 from __future__ import annotations
 
@@ -10,9 +10,11 @@ import pytest
 from flextool.update_flextool.install_info import flextool_version_label
 from flextool.run_options import RunOptions
 from flextool.run_record import (
+    OLDEST_READABLE_FORMAT,
     RESULTS_FORMAT,
     EarlierResultsError,
     RunRecorder,
+    later_version_warning,
     read_status_file,
     check_results_format,
     results_usable,
@@ -35,8 +37,10 @@ def _record(version: str | None = "4.7.2", results_format: int | None = None) ->
     return status
 
 
-def test_the_current_results_format_is_2() -> None:
-    assert RESULTS_FORMAT == 2
+def test_the_results_formats() -> None:
+    """4.8.4 writes format 3 and reads format 2 too.  4.8.0-4.8.3 know format 2, so they warn of a folder of 4.8.4
+    (``test_later_results``)."""
+    assert (RESULTS_FORMAT, OLDEST_READABLE_FORMAT) == (3, 2)
 
 
 def test_a_record_without_a_results_format_is_from_an_earlier_flextool() -> None:
@@ -52,9 +56,10 @@ def test_a_record_naming_no_version_gives_the_range_of_its_format() -> None:
                                               f"{flextool_version_label()}; re-run the scenario")
 
 
-def test_the_current_format_is_usable_whatever_patch_wrote_it() -> None:
-    status = _record("4.8.0", results_format=2)
-    assert results_usable(status) is True and unusable_code(status) is None and unusable_reason(status) is None
+def test_the_formats_from_4_8_0_on_are_usable_without_a_word() -> None:
+    for status in (_record("4.8.0", results_format=2), _record("4.8.3", results_format=2), _record("4.8.4", results_format=3)):
+        assert results_usable(status) is True and unusable_code(status) is None and unusable_reason(status) is None
+        assert later_version_warning(status) is None
 
 
 def test_a_failed_run_in_an_old_folder_keeps_its_own_code() -> None:
@@ -84,7 +89,7 @@ def test_a_recorded_run_stamps_the_results_format(tmp_path: Path) -> None:
     finally:
         rec.close()
     status = read_status_file(folder)
-    assert status["outputs"]["results_format"] == 2
+    assert status["outputs"]["results_format"] == 3
     assert results_usable(status) is True
 
 
@@ -96,7 +101,7 @@ def test_rewriting_the_outputs_of_an_old_folder_stamps_the_current_format(tmp_pa
     _note_parquet(str(tmp_path), written=False)
     _note_parquet(str(tmp_path), written=True)
     status = read_status_file(tmp_path)
-    assert status["outputs"]["results_format"] == 2 and status["outputs"]["by"] == "write_outputs"
+    assert status["outputs"]["results_format"] == 3 and status["outputs"]["by"] == "write_outputs"
     assert results_usable(status) is True
 
 

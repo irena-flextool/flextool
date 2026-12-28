@@ -995,12 +995,12 @@ The supervisor is a top-level module that never imports `flextool` (that imports
 
 **Whether a folder's results may be offered** is one pure rule, `run_record.results_usable(status)` (with
 `unusable_reason` / `unusable_code`): no record (a folder from before run records) → usable; otherwise only
-`succeeded` with `parquet_state == "written"` and `outputs.results_format` at least `run_record.RESULTS_FORMAT`
+`succeeded` with `parquet_state == "written"` and `outputs.results_format` at least `run_record.OLDEST_READABLE_FORMAT`
 (stamped whenever `parquet_state` becomes `written`; a record without it is format 1, every release before 4.8.0;
 code `earlier_version`, "FlexTool cannot plot results from an earlier FlexTool version" naming both versions).
-Bump `RESULTS_FORMAT` (and add its first release to `RESULTS_FORMAT_RELEASES`) when result tables change so that
-older results cannot be plotted; never for a change readers take in their stride. Every consumer calls it and none
-restates it:
+Bump `RESULTS_FORMAT` (and add its first release to `RESULTS_FORMAT_RELEASES`) when an earlier FlexTool would read the
+new result files wrongly (it then warns), and `OLDEST_READABLE_FORMAT` when this one can no longer read older results
+rightly; neither for a change readers take in their stride. Every consumer calls it and none restates it:
 
 - the GUI executed list (`ExecutedScenarioManager.scan_executed` → `ExecutedScenarioInfo.status` /
   `run_state` / `checkable`): a row that is not usable shows its state in the check column (✗ / … / –) with a
