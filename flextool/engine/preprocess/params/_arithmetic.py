@@ -428,11 +428,10 @@ def _flow_coef_from_source(source: "InputSource",
 # 2786, 4082); the (p, d, t) producers read only p_slope / p_section, never
 # the coefficient Params (built for indirect units only), so the ratio was a
 # no-op for direct units.  :func:`_direct_flow_coef_ratio` is the single
-# definition shared by the DB-direct producers below and the rolling emit
-# seed (``emit._period_params._derive_conversion_trio``).
+# definition shared by the producers of both.
 
 
-def _direct_flow_coef_ratio(source: "InputSource", *, warn: bool = True) -> pl.DataFrame:
+def _direct_flow_coef_ratio(source: "InputSource") -> pl.DataFrame:
     """Per-direct-unit ``conversion_flow_coeff`` ratio for folding into the
     (p, d, t) slope / section terms.
 
@@ -443,24 +442,27 @@ def _direct_flow_coef_ratio(source: "InputSource", *, warn: bool = True) -> pl.D
     direct unit has exactly one input arc and one output arc, so no
     additional join key is needed.  This is the shared definition the
     classifier's ``klass == "unit" ∧ fork == "fork_no"`` must not be used
-    for instead — that also matches output-only / input-only units (and
-    would disagree with the rolling emit seed's own set, built from the
-    same ``process_unit`` / ``process_source_sink_eff`` CSVs).
+    for instead — that also matches output-only / input-only units.
 
     ``k_src`` / ``k_sink`` are each unit's single ``unit__inputNode`` /
     ``unit__outputNode`` ``conversion_flow_coeff`` (default 1.0).  A zero
     coefficient keeps its "uncapped edge" meaning rather than folding into a
     division by zero or a free input: the ratio for that unit is left at
-    1.0 (unfolded).  ``warn`` gates the one zero-coefficient warning so a
-    build that calls this helper from both ``p_slope_from_source`` and
-    ``p_section_from_source`` logs it once (``p_section_from_source`` passes
-    ``warn=False``); the rolling emit seed never warns (the DB-direct build
-    already did).
+    1.0 (unfolded), with a warning that names the units.
+
+    Memoised on the run's reader (:func:`_derived._process_method.memo_on_process_methods`): every solve and roll reads
+    the same ratio, and the warning comes once in a run.
 
     Returns ``[p, k_src, k_sink]``, zero-safe (both columns 1.0 where
     either coefficient was authored as 0).  Empty when there are no direct
     units.
     """
+    from flextool.engine.preprocess.params._derived._process_method import memo_on_process_methods
+    return memo_on_process_methods(source, ("direct_flow_coef_ratio",), lambda: _build_direct_flow_coef_ratio(source))
+
+
+def _build_direct_flow_coef_ratio(source: "InputSource") -> pl.DataFrame:
+    """The frame of :func:`_direct_flow_coef_ratio`, not memoised."""
     pu = process_unit(source)
     pse = process_source_sink_eff(source)
     if pu.height == 0 or pse.height == 0:
@@ -494,13 +496,12 @@ def _direct_flow_coef_ratio(source: "InputSource", *, warn: bool = True) -> pl.D
              .collect())
     zero = out.filter((pl.col("k_src") == 0.0) | (pl.col("k_sink") == 0.0))
     if zero.height > 0:
-        if warn:
-            logger.warning(
-                "conversion_flow_coeff is 0 on direct unit(s) %s: keeping the uncapped-edge "
-                "meaning there (the k_sink/k_src ratio is not folded into slope/section for "
-                "that unit) rather than dividing by zero or scaling the input to zero.",
-                sorted(zero["p"].cast(pl.Utf8).to_list()),
-            )
+        logger.warning(
+            "conversion_flow_coeff is 0 on direct unit(s) %s: keeping the uncapped-edge "
+            "meaning there (the k_sink/k_src ratio is not folded into slope/section for "
+            "that unit) rather than dividing by zero or scaling the input to zero.",
+            sorted(zero["p"].cast(pl.Utf8).to_list()),
+        )
         both_zero = (pl.col("k_src") == 0.0) | (pl.col("k_sink") == 0.0)
         out = out.with_columns(
             k_src=pl.when(both_zero).then(1.0).otherwise(pl.col("k_src")),

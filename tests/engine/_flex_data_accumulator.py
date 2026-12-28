@@ -95,7 +95,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_source_sourceSinkTimeParam_in_use.csv",
     "process_sink_sourceSinkTimeParam_in_use.csv",
     # — lifted streamed writers
-    "p_process_delay_weight.csv",
     "p_storage_state_reference_price.csv",
     "process__source__sink__profile__profile_method.csv",
     # — 12-CSV nodeGroupDispatch family
@@ -132,8 +131,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     # _period_params — lifted streamed writers
     "pdtNodeInflow.csv",
     "pdtProfile.csv",
-    "pdtProcess_section.csv",
-    "pdtProcess_slope.csv",
     "pdGroup.csv",
     "pdtGroup.csv",
     "pdtCommodity.csv",
@@ -172,7 +169,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_source_sink_eff.csv",
     "process_source_sink_noEff.csv",
     "process_online.csv",
-    "process_minload.csv",
     "process_source_sink.csv",
     "process_source_sink_alwaysProcess.csv",
     "process__source__sink__profile__profile_method_direct.csv",

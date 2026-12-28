@@ -34,7 +34,7 @@ rolling sub-solve (``1week_rolling_roll_N`` is not declared in Spine), so
 passes 3-10 — including ``apply_derived_g`` → ``apply_branch_cluster``, the
 sole producer of ``period_branch_full`` / ``dt_non_anticipativity`` — never
 ran per roll and both frames kept their deliberately-None seeds.  The fix (the
-``NA-1`` re-wire, alongside the existing RESERVE-1/SECTION-1/MINLOAD-1/INFLOW-1
+``NA-1`` re-wire, alongside the existing RESERVE-1/CURVE-1/MINLOAD-1/INFLOW-1
 re-wires) populates ONLY those two frames on the synthetic path by replicating
 ``apply_branch_cluster``'s two frame assignments verbatim — it deliberately
 does NOT call the full helper, which would overwrite the correctly-seeded

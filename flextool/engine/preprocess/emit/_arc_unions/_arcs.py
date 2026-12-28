@@ -1,6 +1,5 @@
 """The process-arc sets and parameters: the delayed partitions, the profile-method connection, the zero-coefficient
-and ramp-limit arcs, the small set derivations, ``p_process_delay_weight`` and
-``p_storage_state_reference_price``.
+and ramp-limit arcs, the small set derivations and ``p_storage_state_reference_price``.
 """
 from __future__ import annotations
 
@@ -330,54 +329,6 @@ def emit_small_set_derivations(solve_data_dir: Path,
           derive_process_source_sink_profile_method(
               solve_data_dir, provider=provider,
           ))
-
-
-# ---- write_p_process_delay_weight (mod L1096-1099) ------------------------
-
-def derive_p_process_delay_weight(
-    input_dir: Path, solve_data_dir: Path,
-    *,
-    provider: "object | None" = None,
-) -> pl.DataFrame:
-    """``p_process_delay_weight`` 3-col frame; see writer docstring."""
-    delayed_duration = _read_pairs(
-        solve_data_dir / "process_delayed__duration.csv", provider=provider,
-    )
-    delay_single = frozenset(
-        _read_pairs(
-            input_dir / "process_delay_single.csv", provider=provider,
-        )
-    )
-    weighted: dict[tuple[str, str], float] = {}
-    pdw_path = input_dir / "p_process_delay_weighted.csv"
-    _df = provider.get(_provider_key(pdw_path))
-    if _df is not None:
-        for r in _df.iter_rows():
-            if len(r) >= 3:
-                c0, c1 = _cell_str(r[0]), _cell_str(r[1])
-                if c0 and c1:
-                    try:
-                        weighted[(c0, c1)] = float(r[2])
-                    except (ValueError, TypeError):
-                        continue
-    rows: list[tuple[str, str, str]] = []
-    for p, td in delayed_duration:
-        v = 1.0 if (p, td) in delay_single else weighted.get((p, td), 0.0)
-        rows.append((p, td, repr(v)))
-    return _rows_to_frame(rows, ("process", "delay_duration", "value"))
-
-
-def emit_p_process_delay_weight(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider,
-) -> None:
-    """Emit ``p_process_delay_weight`` to the Provider."""
-    _emit(provider, "solve_data/p_process_delay_weight.csv",
-          derive_p_process_delay_weight(
-              input_dir, solve_data_dir, provider=provider,
-          ))
-
-
 
 
 # ===========================================================================

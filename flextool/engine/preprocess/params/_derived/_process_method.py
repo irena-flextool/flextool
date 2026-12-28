@@ -263,21 +263,7 @@ def one_variable_efficiency_ignored(source: "InputSource", classified: pl.DataFr
     return ignored
 
 
-def _one_variable_slope_in_provider(provider, ignored: set[str]) -> None:
-    """The provider's ``solve_data/pdtProcess_slope`` (the emit seed, raw efficiency) gets slope 1 on *ignored*
-    too, so the run's CSV dump shows the slope of the solved model."""
-    if provider is None:
-        return
-    key = "solve_data/pdtProcess_slope"
-    seed = provider.get(key)
-    if seed is None or seed.height == 0 or "process" not in seed.columns:
-        return
-    hit = pl.col("process").cast(pl.Utf8).is_in(sorted(ignored))
-    one = pl.lit(repr(1.0)) if seed.schema["value"] == pl.Utf8 else pl.lit(1.0)
-    provider.put(key, seed.with_columns(value=pl.when(hit).then(one).otherwise(pl.col("value"))))
-
-
-def apply_one_variable_efficiency(flex_data: object, source: "InputSource", provider=None) -> None:
+def apply_one_variable_efficiency(flex_data: object, source: "InputSource") -> None:
     """The load-boundary step of K-1: ``p_slope`` is 1 on the one-variable connections whose efficiency is
     ignored (:func:`one_variable_efficiency_ignored`), so the LP and the results are those of efficiency 1 on
     every path (single, rolling, synthetic sub-solves).  The efficiency is a value of the connection's other
@@ -289,7 +275,6 @@ def apply_one_variable_efficiency(flex_data: object, source: "InputSource", prov
     ignored = one_variable_efficiency_ignored(source)
     if not ignored:
         return
-    _one_variable_slope_in_provider(provider, ignored)
     frame = slope.frame
     hit = pl.col("p").cast(pl.Utf8).is_in(sorted(ignored))
     changed = frame.filter(hit & (pl.col("value") != 1.0))

@@ -575,7 +575,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_unitsize                = proc["unitsize"],
             p_all_entity_unitsize     = all_entity_unitsize_param,
             p_flow_upper_existing     = p_flow_upper_existing,
-            p_slope                   = proc["slope"],
             p_commodity_price         = proc["commodity_price"],
             pd_neg_cap                = pd_neg_cap,
 
@@ -734,7 +733,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # their owning structural set is present.  ``_apply_db_overrides``
         # produces these in ``apply_derived_b`` / ``apply_derived_e``, but
         # the synthetic-solve early-return skips passes 3-10 entirely (the
-        # same gap class as RESERVE-1 / SECTION-1 documented in that
+        # same gap class as RESERVE-1 / CURVE-1 documented in that
         # function).  On a synthetic / rolling sub-solve they are then left
         # ``None`` while the ctor-built index sets (``flow_constraint_idx``,
         # ``process_source_sink``, ``nodeState``) are populated — and the
@@ -796,7 +795,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         from flextool.engine.preprocess.params._piecewise import apply_piecewise_curves
         apply_piecewise_curves(flex_data, db_reader, provider)
         # One-variable connections: an efficiency that is not a unit conversion is not used.
-        _drv_k1.apply_one_variable_efficiency(flex_data, db_reader, provider)
+        _drv_k1.apply_one_variable_efficiency(flex_data, db_reader)
 
         # The investment-chain carriers from the provider's handoff keys (:func:`_overlay_handoff`, override first):
         # the divested capacity on every database-read sub-solve (an override can reach the first one too), the

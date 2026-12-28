@@ -54,21 +54,18 @@ Modules:
 
 * ``_common`` — the CSV readers and frame builders the writers share.
 * ``_arcs`` — the process-arc sets and parameters (delayed partitions, profile-method connection, zero-coefficient
-  and ramp-limit arcs, small set derivations, ``p_process_delay_weight``,
-  ``p_storage_state_reference_price``).
+  and ramp-limit arcs, small set derivations, ``p_storage_state_reference_price``).
 * ``_param_in_use`` — the param-in-use sets and their parameter taxonomies.
 * ``_node_group_dispatch`` — the ``nodeGroupDispatch`` sets.
 """
 from __future__ import annotations
 
 from flextool.engine.preprocess.emit._arc_unions._arcs import (
-    derive_p_process_delay_weight,
     derive_p_storage_state_reference_price,
     derive_process_source_delayed_partition,
     derive_process_source_sink_delayed_partition,
     derive_process_source_sink_profile_method,
     derive_process_source_sink_profile_method_connection,
-    emit_p_process_delay_weight,
     emit_p_storage_state_reference_price,
     emit_process_source_delayed_partition,
     emit_process_source_sink_delayed_partition,
@@ -90,7 +87,6 @@ from flextool.engine.preprocess.emit._arc_unions._param_in_use import (
 __all__ = [
     "derive_node_group_dispatch_process_fully_inside",
     "derive_node_time_param_in_use",
-    "derive_p_process_delay_weight",
     "derive_p_storage_state_reference_price",
     "derive_process_source_delayed_partition",
     "derive_process_source_sink_delayed_partition",
@@ -99,7 +95,6 @@ __all__ = [
     "emit_node_group_dispatch_process_fully_inside",
     "emit_node_group_dispatch_sets",
     "emit_node_time_param_in_use",
-    "emit_p_process_delay_weight",
     "emit_p_storage_state_reference_price",
     "emit_param_in_use_sets",
     "emit_process_source_delayed_partition",

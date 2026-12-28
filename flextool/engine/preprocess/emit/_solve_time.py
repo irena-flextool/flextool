@@ -212,15 +212,9 @@ def run(
     # ── L0 batch 55 ───────────────────────────────────────────────────
     _period.emit_pdtProfile(input_dir, solve_data_dir, provider=provider)
     _ck("pdtProfile")
-    # ── L1/L2/L3 batch 57 ─────────────────────────────────────────────
-    _period.emit_pdtConversion_rate_section_slope(input_dir, solve_data_dir, provider=provider)
-    _ck("pdtConversion_rate_section_slope")
     # ── L9/L10 batch 60: capacity max chain ───────────────────────────
     _chain.emit_p_entity_capacity_max_chain(input_dir, solve_data_dir, provider=provider)
     _ck("p_entity_capacity_max_chain")
-    # ── L0/L1 batch 63: delay weight ──────────────────────────────────
-    _arc.emit_p_process_delay_weight(input_dir, solve_data_dir, provider=provider)
-    _ck("p_process_delay_weight")
     # ── L0/L1 batch 65: small set derivations ─────────────────────────
     _arc.emit_small_set_derivations(solve_data_dir, provider=provider)
     _ck("small_set_derivations")

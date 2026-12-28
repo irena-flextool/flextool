@@ -61,12 +61,11 @@ if TYPE_CHECKING:
 #
 # Set ``FLEXTOOL_DUMP_CSVS=1`` to restore the debug-oracle behaviour
 # (write the full ~50 CSVs).  When the env var is unset (default),
-# these eight files are skipped — every other file in ``DIRECT_WRITES``
+# these seven files are skipped — every other file in ``DIRECT_WRITES``
 # and every sliced / metadata file continues to be emitted.
 _HEAVY_CSV_FILES: frozenset[str] = frozenset({
     "p_flow_max.csv",
     "pdtProcess__source__sink__dt_varCost.csv",
-    "pdtProcess_slope.csv",
     "pdtProcess.csv",
     "pdtNode.csv",
     "pdtNodeInflow.csv",
@@ -78,7 +77,7 @@ _HEAVY_CSV_FILES: frozenset[str] = frozenset({
 def _heavy_dumps_enabled() -> bool:
     """Return True iff the heavy CSV writes are gated on (debug oracle).
 
-    The default is OFF: the eight gigabyte-scale CSVs in
+    The default is OFF: the seven gigabyte-scale CSVs in
     :data:`_HEAVY_CSV_FILES` are not written by ``dump_csvs`` unless
     ``FLEXTOOL_DUMP_CSVS=1`` is set in the environment.
     """
@@ -136,8 +135,11 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     # p_flow_upper -> p_flow_max (long form: process, source, sink, period, time, value)
     "p_flow_upper": ("solve_data", "p_flow_max.csv",
                      {"p": "process", "d": "period", "t": "time"}),
+    # The efficiency curve: input = slope · output + section · online.
     "p_slope": ("solve_data", "pdtProcess_slope.csv",
                 {"p": "process", "d": "period", "t": "time"}),
+    "p_section": ("solve_data", "pdtProcess_section.csv",
+                  {"p": "process", "d": "period", "t": "time"}),
     # piecewise_linear units with two or more lines (params/_piecewise.py).
     "process_piecewise": ("solve_data", "process_piecewise.csv", {"p": "process"}),
     "process_piecewise_needs_online": ("solve_data", "process_piecewise_needs_online.csv", {"p": "process"}),
@@ -215,6 +217,8 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "dtt__delay_duration": ("solve_data", "dtt__delay_duration.csv",
                             {"d_source": "period_source", "t_source": "time_source", "d": "period",
                              "t_sink": "time_sink", "td": "delay_duration", "share": "share"}),
+    "p_process_delay_weight": ("solve_data", "p_process_delay_weight.csv",
+                               {"p": "process", "td": "delay_duration", "value": "value"}),
     "p_delay_history_input": ("solve_data", "delay_history_input.csv",
                               {"p": "process", "d": "period", "t": "time", "value": "value"}),
     # Start-up input draws (startup_input_method; flex_data._load_co2._load_startup_inputs).
@@ -361,7 +365,7 @@ def dump_csvs(data: "FlexData", workdir: Path | str,
     workdir : Path | str
         Target directory.  Created if missing.
     include_heavy : bool, optional
-        When ``True``, force-write the eight gigabyte-scale CSVs in
+        When ``True``, force-write the seven gigabyte-scale CSVs in
         :data:`_HEAVY_CSV_FILES` regardless of the
         ``FLEXTOOL_DUMP_CSVS`` env var.  When ``False``, force-skip
         them.  When ``None`` (default), consult the env var — set to

@@ -158,7 +158,7 @@ def _direct_ratio(db_reader: "InputSource") -> pl.DataFrame:
     """``(p, k_src, k_sink)`` (Utf8 ``p``) of the direct units: the ratio ``p_slope_from_source`` folds."""
     from flextool.engine.preprocess.params._arithmetic import _direct_flow_coef_ratio
 
-    return _direct_flow_coef_ratio(db_reader, warn=False).with_columns(pl.col("p").cast(pl.Utf8))
+    return _direct_flow_coef_ratio(db_reader).with_columns(pl.col("p").cast(pl.Utf8))
 
 
 def single_line_values(lines: pl.DataFrame, ratio: pl.DataFrame) -> pl.DataFrame:

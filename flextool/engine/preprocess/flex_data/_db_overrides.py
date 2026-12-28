@@ -117,7 +117,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
     # snapshot CSV is the canonical and the per-solve overrides must be
     # skipped entirely.  Direct + Projection Params (passes 1-2) are
     # solve-agnostic and remain authoritative, and the solve-agnostic
-    # producers re-wired below (RESERVE-1, SECTION-1, MINLOAD-1, PROFILE-1 —
+    # producers re-wired below (RESERVE-1, CURVE-1, MINLOAD-1, PROFILE-1 —
     # profiles are read DB-direct —, PENALTY-1, DELAY-1, CAPCOEF-1, INFLOW-1,
     # NA-1 with the scenario-lineage frames and the branch weights, MINTIME-1) replace their CSV seeds.
     #
@@ -178,32 +178,24 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         _loadflex_prof("apply_db_overrides:pass_synthetic_reserve")
         _timed("c.synth reserve", _wire_reserve_for_synthetic_solve)
 
-        # SECTION-1 — same class of gap as RESERVE-1.  The synthetic-solve
-        # early-return skips passes 3-10, so ``apply_derived_c``'s
-        # ``p_section`` producer never runs.  There is no
-        # ``pdtProcess_section.csv`` loader seed (see ``_load_online``):
-        # ``apply_derived_c`` is the SOLE producer of ``flex_data.p_section``
-        # — so on a rolling sub-solve the CSV-seeded ``process_min_load_eff``
-        # (Projection Params, pass 2) stays populated while ``p_section`` is
-        # left ``None``.  ``build_flextool``'s ``MINLOAD_EFF`` ``_check`` then
-        # raises, and (when it doesn't) the section energy-balance term
-        # (``model/core/`` online cost / flow) and the section cost output are
-        # silently dropped because both gate on ``p_section is not None``.
-        # ``p_section_from_source`` is solve-agnostic (no ``active_solve``
-        # filter), so calling it here mirrors ``apply_derived_c`` exactly.
-        def _wire_section_for_synthetic_solve():
+        # CURVE-1 — same class of gap as RESERVE-1.  The synthetic-solve early-return skips passes 3-10, so
+        # ``apply_derived_b``'s ``p_slope`` and ``apply_derived_c``'s ``p_section`` producers never run, and neither
+        # field has a loader seed.  Without them the model's checks of ``PROCESSES`` and ``MINLOAD_EFF`` raise.  Both
+        # producers are solve-agnostic (no ``active_solve`` filter), so calling them over the CSV-loaded ``dt`` gives a
+        # roll the values of the single solve.
+        def _wire_curves_for_synthetic_solve():
             dt = getattr(flex_data, "dt", None)
             if dt is None or dt.height == 0:
                 return
             classified = _drv._process_method.process_methods()
             if classified is None or classified.height == 0:
                 return
-            flex_data.p_section = _drv.p_section_from_source(
-                db_reader, dt, classified)
-        _loadflex_prof("apply_db_overrides:pass_synthetic_section")
-        _timed("c.synth section", _wire_section_for_synthetic_solve)
+            flex_data.p_slope = _drv.p_slope_from_source(db_reader, dt, classified)
+            flex_data.p_section = _drv.p_section_from_source(db_reader, dt, classified)
+        _loadflex_prof("apply_db_overrides:pass_synthetic_curves")
+        _timed("c.synth curves", _wire_curves_for_synthetic_solve)
 
-        # MINLOAD-1 — same class of gap as SECTION-1 / RESERVE-1.  The
+        # MINLOAD-1 — same class of gap as CURVE-1 / RESERVE-1.  The
         # synthetic-solve early-return skips passes 3-10, so
         # ``apply_derived_b``'s ``p_min_load`` producer never runs.  After
         # this fix moved ``p_min_load`` out of pass 1a (``apply_direct_params_a``)
@@ -224,7 +216,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         _loadflex_prof("apply_db_overrides:pass_synthetic_min_load")
         _timed("c.synth min_load", _wire_min_load_for_synthetic_solve)
 
-        # PROFILE-1 — same class of gap as SECTION-1 / MINLOAD-1.  The
+        # PROFILE-1 — same class of gap as CURVE-1 / MINLOAD-1.  The
         # synthetic-solve early-return skips ``apply_derived_a``, whose
         # ``apply_profile_cascade`` is the DB-direct producer of
         # ``p_profile_value``; the CSV seed (emit ``pdtProfile``) has no period

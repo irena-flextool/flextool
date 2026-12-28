@@ -176,8 +176,8 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
         if (method in s.method_1var_per_way and
                 orig_source == always_source and orig_sink != always_sink):
             # ``slope[p]`` already carries the direct unit's output/input conversion_flow_coeff
-            # ratio (#10 / Q12 — folded at the source by ``p_slope_from_source`` /
-            # ``_derive_conversion_trio``), so no separate coefficient division is applied here.
+            # ratio (#10 / Q12 — folded at the source by ``p_slope_from_source``),
+            # so no separate coefficient division is applied here.
             flow_val = flow_val.mul(slope[p], axis=0)
             floor_val = floor_val.mul(slope[p].abs(), axis=0)
             if (p, 'min_load_efficiency') in s.process__ct_method:

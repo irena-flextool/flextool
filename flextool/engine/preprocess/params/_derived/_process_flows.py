@@ -178,8 +178,7 @@ def _eff_param_to_pdt(source: "InputSource",
 def _mle_eta_min(eta_min: pl.Expr, eta: pl.Expr) -> pl.Expr:
     """Efficiency at minimum load of a min_load_efficiency cell: ``efficiency_at_min_load`` where given, else
     ``efficiency`` (a flat curve), cell by cell.  Shared by ``p_slope_from_source`` and
-    ``p_section_from_source`` (the rolling emit seed ``_period_params._derive_conversion_trio`` applies the same
-    fallback)."""
+    ``p_section_from_source``."""
     return pl.coalesce(eta_min, eta)
 
 
@@ -193,8 +192,7 @@ def _mle_section(eta: pl.Expr, eta_min: pl.Expr, min_load: pl.Expr) -> pl.Expr:
     the efficiency difference so that a flat curve (eta_min = eta) gives exactly 0: the difference form left a
     float residue (−2.2e-16 for eta 0.9, min_load 0.3) on v_online that reached the objective as a ~1e-17 cost,
     a 16-decade cost range that autoscale centred with a 2^25 objective scale and HiGHS' dual simplex then failed
-    on (excessive dual values, no model status).  The rolling emit seed
-    ``_period_params._derive_conversion_trio`` evaluates the same float operations in the same order.
+    on (excessive dual values, no model status).
 
     The division by ``1 − min_load`` is a multiplication by its reciprocal.  Polars divides a column by a
     scalar-valued (broadcast) column as a multiplication by the reciprocal, but a column by a column as a true
@@ -260,8 +258,7 @@ def p_slope_from_source(source: "InputSource",
 
     On a direct (one-input, one-output) unit, the slope above is further scaled by
     ``k_sink/k_src``, the unit's output/input ``conversion_flow_coeff`` (default 1 each; #10 / Q12),
-    folded in by :func:`_arithmetic._direct_flow_coef_ratio` — the same ratio the rolling emit seed
-    (``emit._period_params._derive_conversion_trio``) applies.  A zero coefficient keeps its
+    folded in by :func:`_arithmetic._direct_flow_coef_ratio`.  A zero coefficient keeps its
     uncapped-edge meaning instead (ratio left at 1, with a warning naming the unit).
 
     Time-varying efficiency Maps are broadcast to the (d, t) grid;
@@ -344,8 +341,7 @@ def p_slope_from_source(source: "InputSource",
               .otherwise(1.0 / pl.col("eta"))
     )
     # #10 / Q12: fold a direct unit's output/input conversion_flow_coeff ratio into its slope —
-    # slope = slope⁰·k_sink/k_src (Q-A; _arithmetic._direct_flow_coef_ratio is the shared direct-set
-    # definition with the rolling emit seed, _period_params._derive_conversion_trio).
+    # slope = slope⁰·k_sink/k_src (Q-A).
     from flextool.engine.preprocess.params._arithmetic import _direct_flow_coef_ratio
     ratio = _direct_flow_coef_ratio(source)
     if ratio.height > 0:
@@ -702,7 +698,7 @@ def p_section_from_source(source: "InputSource",
     native output capacity, not weighted by the sink coefficient).  With ``k_src`` ≠ 1 the folded
     slope + section no longer sums to 1/eta — the identity above is for the unfolded slope⁰/section⁰
     only.  Folded by :func:`_arithmetic._direct_flow_coef_ratio`, shared with
-    ``p_slope_from_source`` and the rolling emit seed; a zero ``k_src``/``k_sink`` keeps its
+    ``p_slope_from_source``; a zero ``k_src``/``k_sink`` keeps its
     uncapped-edge meaning instead (ratio left at 1).
     """
     if dt is None or dt.height == 0:
@@ -729,10 +725,9 @@ def p_section_from_source(source: "InputSource",
     base = _mle_curve_inputs(source, dt, base.with_columns(eta=pl.col("eta").fill_null(1.0)))
     base = base.with_columns(section=_mle_section(pl.col("eta"), pl.col("eta_min"), pl.col("min_load")))
     # #10 / Q12: fold a direct unit's output/input conversion_flow_coeff ratio into its section —
-    # section = section⁰/k_src (Q-A default; see p_slope_from_source).  No warning here — the DB-direct
-    # zero-coefficient warning is emitted once, by p_slope_from_source.
+    # section = section⁰/k_src (Q-A default; see p_slope_from_source).
     from flextool.engine.preprocess.params._arithmetic import _direct_flow_coef_ratio
-    ratio = _direct_flow_coef_ratio(source, warn=False)
+    ratio = _direct_flow_coef_ratio(source)
     if ratio.height > 0:
         base = (base.join(ratio.lazy().select("p", "k_src"), on="p", how="left")
                      .with_columns(
