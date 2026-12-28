@@ -160,10 +160,16 @@ def derive_pdtReserve_upDown_group(
     stochastic-time map from this frame (``_param_shapes.STOCHASTIC_TIME_PARAMS``), so it stays emitted
     while that registry names it, even once the seeds are retired.
     """
+    key_cols = ["reserve", "upDown", "group", "param"]
+    out_cols = [*key_cols, "period", "time"]
+    rug = _read_n_col(
+        solve_data_dir / "reserve__upDown__group.csv", 3, provider=provider,
+    )
+    if not rug:  # no reserves: the small queries below would cost each roll a few ms
+        return _to_utf8_frame((*out_cols, "value"), [])
     pbt = _read_pbt_reserve(
         solve_data_dir / "pbt_reserve__upDown__group.csv", provider=provider,
     )
-    key_cols = ["reserve", "upDown", "group", "param"]
     pt = _value_lookup(provider.get(_provider_key(solve_data_dir / "pt_reserve__upDown__group.csv")),
                        (0, 1, 2, 3, 4), 5, [*key_cols, "time"], "v_pt", nonempty_keys=True)
     p = _value_lookup(provider.get(_provider_key(input_dir / "p_reserve__upDown__group.csv")),
@@ -184,9 +190,6 @@ def derive_pdtReserve_upDown_group(
         )
     )
 
-    rug = _read_n_col(
-        solve_data_dir / "reserve__upDown__group.csv", 3, provider=provider,
-    )
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
 
     # A reserve group outside every include_stochastics group reads the realized branch's value
@@ -209,7 +212,6 @@ def derive_pdtReserve_upDown_group(
     _check_forecast_covers_horizon(pbt_in_use, 3, groups_stoch, tb_for_d, ts_for_d, pe_for_d, fan_for_d,
                                           solve_data_dir, provider=provider, member_pos=2, kind="reserve")
 
-    out_cols = [*key_cols, "period", "time"]
     fold = build_fold_frame(
         pbt=pbt_in_use, pbt_key_cols=key_cols, out_key_cols=out_cols, ts_for_d=ts_for_d, tb_for_d=tb_for_d,
         pe_for_d=pe_for_d, stoch_entities=groups_stoch, stoch_filter_cols=["group"], periods=[d for d, _t in dt],
@@ -258,19 +260,22 @@ def _compute_process_reserve_active(
         input_dir / "process__reserve__upDown__node.csv", 4, provider=provider,
     )
     # The reserves whose reservation, summed over their groups and the solve's steps, is not 0.
-    reservation = _value_lookup(
-        provider.get(_provider_key(solve_data_dir / "pdtReserve_upDown_group.csv")), (0, 1, 2, 4, 5), 6,
-        ["reserve", "upDown", "group", "period", "time"], "value", param=(3, _RESERVE_TIME_PARAM), nonempty_keys=True)
-    steps = pl.DataFrame(_read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider),
-                         schema={"period": pl.Utf8, "time": pl.Utf8}, orient="row")
-    groups = pl.DataFrame(_read_n_col(solve_data_dir / "reserve__upDown__group.csv", 3, provider=provider),
-                          schema={"reserve": pl.Utf8, "upDown": pl.Utf8, "group": pl.Utf8}, orient="row")
-    reservation_pairs: set[tuple[str, str]] = set(
-        reservation.join(groups, on=["reserve", "upDown", "group"], how="inner")
-        .join(steps, on=["period", "time"], how="inner")
-        .group_by("reserve", "upDown").agg(pl.col("value").sum())
-        .filter(pl.col("value") != 0.0)
-        .select("reserve", "upDown").iter_rows())
+    reservation_pairs: set[tuple[str, str]] = set()
+    groups = _read_n_col(solve_data_dir / "reserve__upDown__group.csv", 3, provider=provider)
+    if prun and groups:
+        reservation = _value_lookup(
+            provider.get(_provider_key(solve_data_dir / "pdtReserve_upDown_group.csv")), (0, 1, 2, 4, 5), 6,
+            ["reserve", "upDown", "group", "period", "time"], "value", param=(3, _RESERVE_TIME_PARAM),
+            nonempty_keys=True)
+        steps = pl.DataFrame(_read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider),
+                             schema={"period": pl.Utf8, "time": pl.Utf8}, orient="row")
+        reservation_pairs.update(
+            reservation.join(pl.DataFrame(groups, schema={"reserve": pl.Utf8, "upDown": pl.Utf8, "group": pl.Utf8},
+                                          orient="row"), on=["reserve", "upDown", "group"], how="inner")
+            .join(steps, on=["period", "time"], how="inner")
+            .group_by("reserve", "upDown").agg(pl.col("value").sum())
+            .filter(pl.col("value") != 0.0)
+            .select("reserve", "upDown").iter_rows())
 
     # Dynamic / n-1 requirements are reserve demand by themselves
     # (``demanded_reserves``).
