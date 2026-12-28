@@ -247,7 +247,8 @@ objective penalty and in `process_outputs` (`calc_slacks`):
   of the dynamic RHS (sink and source side);
 * n-1: `max_f Σ p_flow_upper·unitsize·large_failure_ratio`, the sum over
   the failing flows of one process f, × 1/n where one of its n units fails
-  (`_failure.failing_share`), maximised over the failing processes
+  (`_failure.failing_share`), with integer units online at most `most` of
+  `_failure.full_unit` (one full unit and the units the solve can build), maximised over the failing processes
   (`_flow_requirement_bound(per_process_max=True)`): the largest single
   n-1 row;
 * source side (a flow out of the group's node, dynamic and n-1 down): the
@@ -300,8 +301,8 @@ How much fails is decided in `_failure.py`: one of the `n = max(1,
 availability · p_process_existing_count)` units of a process in
 `process_reserve_failing_unit` (a `large_failure_ratio` and a
 `virtual_unitsize`), so its flows and its own reserve are × 1/n; n = 1 for
-all others and for integer units online. A process with linear units online
-and a minimum output has a second lower bound, `c · v_online_linear`
+all others. A process with units online that are not whole numbers
+and a minimum output has a second lower bound, `c · v_online`
 (`_failure.online_minimum`). Two requirement rows per process would do, but
 the reserve price sums the duals of the one family `reserveBalance_*_n_1_eq`
 per `p_fail`, so these processes get the variable `v_reserve_failure` (what
@@ -311,6 +312,20 @@ requirement row is `v_reserve_total + vq · scale ≥ v_reserve_failure`. The
 online bound has N, the units that can be online (built, whatever their
 availability: `maxOnline`), not n, and does not add own reserve: a unit at
 full output holds none.
+
+A process with integer units online (`_failure.full_unit`: X, the most one
+unit can lose, and n) has the binary `v_full_unit_fails` z in
+`reserve_failure_share_*` (+ (n − 1)·X·z, with the whole flow and own reserve
+in place of × 1/n) and `reserve_failure_full_*` (≥ X·z), so
+`v_reserve_failure` = min(x + own, X). z is per requirement (r, ud, g), since
+own reserve differs between them, and one per coarse step of a coarse
+process. There is no z where n ≤ 1 (the row of a whole plant) or where a
+profile keeps x ≥ X (`certain`: z is the constant 1). With
+`relax_integrality` z is continuous and has no upper bound: the two rows then
+give exactly (x + own) / n, also for capacity built in the same solve, and the
+online bound applies as for linear units. The rows hold X from reliability as
+well as ratio, which is too high for a unit that can hold the reserve but
+does not, where reliability > ratio.
 
 `v_reserve_total` (POWER column, no cost) exists for every group with an
 n-1 row and at least one provider; `reserve_total_upper` bounds it by the

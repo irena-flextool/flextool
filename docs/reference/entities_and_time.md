@@ -205,7 +205,9 @@ The parts in detail:
     The rows stay the same, so units online, start-ups and shut-downs can be fractional. A connection with
     `transfer_method` *exclusive_mip* behaves as *regular*: both directions keep their own flow and losses, only the binary
     that blocks simultaneous flow in both directions goes. Without other integer variables the solve is an LP: node
-    and reserve prices are LP duals, and `solver_mip_gap` no longer applies.
+    and reserve prices are LP duals, and `solver_mip_gap` no longer applies. A large_failure reserve requirement
+    then divides the flow of such a plant by its units, at every level of this parameter, and is smaller at part load
+    (see [What fails](reserves.md#what-fails-in-a-large_failure-requirement)).
 
 - **Ramps.** Ramp limits (`ramp_method` *ramp_limit* or *both* with `ramp_speed_up` / `ramp_speed_down`) and ramp costs (`ramp_method` *ramp_cost* or *both*).
 

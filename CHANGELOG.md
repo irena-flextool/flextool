@@ -30,7 +30,11 @@
     units online counts too.  Of the plant's own reserve only the share of the failing unit is left out.
   - This is right at full output and too low at part load, when one unit runs full beside others that stand still.  A higher
     `large_failure_ratio` gives a margin.
-  - Plants with *integer* start-ups still fail as a whole, and so does a plant that is built in the same solve.
+  - With *integer* start-ups the requirement is right at part load too: the plant's output, but at most one full unit.  The plant
+    above asks for 100 MW at 240 MW and for 90 MW at 90 MW.  This adds a binary variable per plant and time step.
+  - A solve that leaves out the integers (`reduce_unit_detail_method`) divides by the units for these plants too.  An investment
+    solve of that kind plans with less reserve at part load than the dispatch solve after it asks for.
+  - A plant that is built in the same solve still fails as a whole.
   - The upgrade prints the names of the plants it concerns.
 
 ### Fixes

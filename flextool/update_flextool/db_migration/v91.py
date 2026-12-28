@@ -133,8 +133,7 @@ def _failure_text(what: str, unit: str, detail: str = "", integer: bool = True) 
             f"- **Works only** with a `reserve_method` that has `large_failure`.\n{detail}")
     return (head + "- Its **own reserve** does not count.\n- Constant.",
             head + f"- {unit}: flow / units available.\n"
-            "- That is too low at **part load**. A higher ratio gives a margin.\n"
-            + ("- With `integer` start-ups: the flow, but at most **one full unit**, exact at part load too.\n" if integer else "") +
+            f"- That is too low at **part load**{', but not with `integer` start-ups' if integer else ''}. A higher ratio gives a margin.\n"
             "- The own reserve of the **failing unit** does not count.\n- Constant.")
 
 

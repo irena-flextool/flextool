@@ -1730,7 +1730,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit: flow / units available.\n- That is too low at **part load**. A higher ratio gives a margin.\n- With `integer` start-ups: the flow, but at most **one full unit**, exact at part load too.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
+      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit: flow / units available.\n- That is too low at **part load**, but not with `integer` start-ups. A higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -1852,7 +1852,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails: flow / units available.\n- That is too low at **part load**. A higher ratio gives a margin.\n- With `integer` start-ups: the flow, but at most **one full unit**, exact at part load too.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
+      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails: flow / units available.\n- That is too low at **part load**, but not with `integer` start-ups. A higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
       "reserve"
     ],
     [

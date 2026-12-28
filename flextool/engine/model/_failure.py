@@ -37,12 +37,17 @@ number ≥ 0, and the two rows give z = (x + own) / (n · X), the linear rule.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import keys_utf8
 from flextool.engine.input._param_shapes import promote_param_to_dt
-from flextool.engine.model._common import _availability_factor, _has_rows
+from flextool.engine.model._common import _availability_factor, _has_rows, _var_view
+
+if TYPE_CHECKING:
+    from flextool.engine.model.core._context import _Build
 
 _ARC = ["p", "source", "sink"]
 _PDT = ["p", "d", "t"]
@@ -235,6 +240,23 @@ def _least_output(d, lost: pl.DataFrame) -> "pl.DataFrame | None":
     return (rows.with_columns(__mw=pl.col("__lost") * pl.col("__profile") * available * pl.col("__count") * pl.col("__us"))
             .group_by(*cell, *_ARC[1:]).agg(pl.col("__mw").max())
             .sort(*cell, *_ARC[1:]).group_by(cell, maintain_order=True).agg(__least=pl.col("__mw").sum()))
+
+
+def full_unit_terms(b: "_Build", full: "pl.DataFrame | None") -> "tuple[dict, dict]":
+    """The terms ``{"lhs": …, "rhs": …}`` of the cells *full* (:func:`full_unit`) in the rows reserve_failure_share, (n − 1) · X · z on
+    the left, and reserve_failure_full, −X · z on the left; the constant on the right where z is certain to be 1."""
+    keys = ("r", "ud", "g", "p_fail", "d", "t")
+    out: tuple[dict, dict] = ({}, {})
+    if full is None:
+        return out
+    z = None if b.v_full_unit_fails is None else _var_view(b.v_full_unit_fails, "", {"p": "p_fail"}, to_axis=True)
+    for terms, value in zip(out, ((pl.col("units") - 1.0) * pl.col("full"), -pl.col("full"))):
+        coef = {certain: full.filter(pl.col("certain") == certain).select(*keys, value=value) for certain in (False, True)}
+        if z is not None and coef[False].height > 0:
+            terms["lhs"] = {"full_unit": z * Param(keys, coef[False])}
+        terms["rhs"] = ({"full_unit_certain": Param(keys, coef[True].with_columns(-pl.col("value")))} if coef[True].height > 0
+                        else {"zero": 0.0})
+    return out
 
 
 def share_of(share: "Param | None", failing: pl.DataFrame, dt: pl.DataFrame) -> "Param | None":

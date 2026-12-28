@@ -650,23 +650,6 @@ def _back_in_terms(b: "_Build", back_view: Var, arcs: pl.DataFrame, us, ratio, *
     return terms
 
 
-def _full_unit_terms(b: "_Build", full: "pl.DataFrame | None") -> "tuple[dict, dict]":
-    """The terms ``{"lhs": …, "rhs": …}`` of the cells *full* (``_failure.full_unit``) in the rows reserve_failure_share, (n − 1) · X · z on
-    the left, and reserve_failure_full, −X · z on the left; the constant on the right where z is certain to be 1."""
-    keys = ("r", "ud", "g", "p_fail", "d", "t")
-    out: tuple[dict, dict] = ({}, {})
-    if full is None:
-        return out
-    z = None if b.v_full_unit_fails is None else _var_view(b.v_full_unit_fails, "", {"p": "p_fail"}, to_axis=True)
-    for terms, value in zip(out, ((pl.col("units") - 1.0) * pl.col("full"), -pl.col("full"))):
-        coef = {certain: full.filter(pl.col("certain") == certain).select(*keys, value=value) for certain in (False, True)}
-        if z is not None and coef[False].height > 0:
-            terms["lhs"] = {"full_unit": z * Param(keys, coef[False])}
-        terms["rhs"] = ({"full_unit_certain": Param(keys, coef[True].with_columns(-pl.col("value")))} if coef[True].height > 0
-                        else {"zero": 0.0})
-    return out
-
-
 def _drawn_terms(b: "_Build", flow_view: Var, arcs: pl.DataFrame, us, ratio, *, p_col: str,
                  over: tuple[str, ...]) -> dict:
     """Σ over ``arcs`` of the flow a process draws from the arc's source node n, × ``ratio``, MW.
@@ -1002,7 +985,7 @@ def add_constraints(b: "_Build") -> None:
             failure_terms = _failing_flow(False)
             if fail_unit is not None:
                 failure_terms["one_unit"] = Where(b.v_reserve_failure, fail_unit)
-                beside, one = _full_unit_terms(b, full)
+                beside, one = _failure.full_unit_terms(b, full)
                 rows = _reserve_market.requirement_over(d, fail_unit.join(d.dt, how="cross"))
                 m.add_cstr(f"reserve_failure_share_{ud_filter}", over=rows, sense=">=",
                            lhs_terms={"one_unit": b.v_reserve_failure} | _own_reserve(True) | beside.get("lhs", {}),

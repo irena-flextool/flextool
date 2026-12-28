@@ -120,6 +120,9 @@ realizes the operations (`realized_periods`). Then set on the investment solve:
     *regular*. Use *integers* instead to keep the units online but make them continuous (linear unit
     commitment), which keeps start-up costs and min loads.
 
+    If this solve keeps the reserves, a large_failure requirement asks for less reserve at part load than the dispatch solve
+    with integer units does (see [What fails](../reference/reserves.md#what-fails-in-a-large_failure-requirement)).
+
 - `reduce_system_detail_method`: *reserves* (or *reserves_inertia_non_synchronous* to also leave out the inertia and non-synchronous limits).
 
 Leave both at *none* on the dispatch solve. The dispatch solve then commits the invested units with integer units
