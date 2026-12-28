@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
+from flextool.lean_parquet import damage_is_an_error
 from flextool.safe_names import safe_file_component
 
 logger = logging.getLogger(__name__)
@@ -304,7 +305,8 @@ def load_plot_plan(
         meta['level_orders'] = {level: LevelOrder(**order) for level, order in meta['level_orders'].items()}
         meta['subplot_y_ranges'] = [tuple(r) for r in meta['subplot_y_ranges']]
         # The frame from memory, so that no handle on the file stays open (a rerun replaces it).
-        return PlotPlan(frame=pl.read_parquet(io.BytesIO(parquet_path.read_bytes())), **meta)
+        with damage_is_an_error(parquet_path):
+            return PlotPlan(frame=pl.read_parquet(io.BytesIO(parquet_path.read_bytes())), **meta)
     except Exception as exc:
         logger.warning("Failed to load plot plan %s/%s: %s", result_key, sub_config, exc)
         return None

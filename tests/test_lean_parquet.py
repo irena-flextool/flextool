@@ -5,6 +5,7 @@ Every table is written here by ``write_lean_parquet`` (as the engine writes its 
 """
 from __future__ import annotations
 
+import contextlib
 import re
 from pathlib import Path
 
@@ -260,6 +261,26 @@ def test_an_entity_can_have_the_name_of_a_level(tmp_path: Path) -> None:
     frame = pd.DataFrame({"time": [1.0, 2.0], "n": [3.0, 4.0], "period": [5.0, 6.0]}, index=steps).rename_axis("node", axis=1)
     lean_parquet.write_result_table(table(frame), tmp_path / "t.parquet")
     pd.testing.assert_frame_equal(read_frame(lean_parquet.read_lean_parquet(tmp_path / "t.parquet")), frame)
+
+
+def test_a_damaged_file_never_raises_a_panic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """polars panics on some damage, and ``PanicException`` is no ``Exception``, so no handler of a caller would see it."""
+    path = tmp_path / "t.parquet"
+    lean_parquet.write_result_table(table(_result_frame()), path)
+    whole = path.read_bytes()
+    for at in range(4, len(whole), 7):                                 # one byte wrong at a time
+        path.write_bytes(whole[:at] + bytes([whole[at] ^ 0xFF]) + whole[at + 1:])
+        for read in (lean_parquet.read_lean_parquet, lean_parquet_layout, lean_parquet.read_lean_parquet_write_id, read_lean_parquet_wide):
+            with contextlib.suppress(Exception):
+                read(path)
+    path.write_bytes(whole)
+
+    def panic(*_args, **_kwargs):
+        raise pl.exceptions.PanicException("index out of bounds")
+
+    monkeypatch.setattr(pl, "read_parquet", panic)
+    with pytest.raises(pl.exceptions.PolarsError, match="t.parquet is damaged: index out of bounds"):
+        lean_parquet.read_lean_parquet(path)
 
 
 def test_a_set_written_by_pandas_is_a_set(tmp_path: Path) -> None:

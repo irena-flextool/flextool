@@ -114,3 +114,38 @@ def test_combine_dispatch_mappings_retags_rows_to_folder(tmp_path):
     assert mappings.get_for_scenario("dispatch_groups", "A_1") is not None
     assert mappings.get_for_scenario("dispatch_groups", "A_2") is not None
     assert mappings.get_for_scenario("dispatch_groups", "A") is None
+
+
+def test_damaged_files_of_a_scenario_are_left_out_and_named(tmp_path, capsys):
+    """A damaged file, also one that polars panics on (its ``PanicException`` is no ``Exception``), is named on the console and the
+    comparison goes on with the others."""
+    files = []
+    for folder in ("A", "B"):
+        (tmp_path / folder).mkdir()
+        files.append((folder, tmp_path / folder / "unit_outputNode_dt_ee.parquet"))
+        write_lean_parquet(_ts_frame(folder), files[-1][1])
+        for name in ("nodeGroupDispatch", "group_node"):
+            write_lean_parquet(pd.DataFrame({"scenario": [folder], "group": ["elec"]}), tmp_path / folder / f"{name}.parquet", index=False)
+    for name in ("unit_outputNode_dt_ee", "group_node"):
+        (tmp_path / "B" / f"{name}.parquet").write_bytes(b"PAR1 no table PAR1")
+    combined = combine_parquet_files({"unit_outputNode_dt_ee.parquet": files}, num_scenarios=2)
+    assert set(frame(combined["unit_outputNode_dt_ee"]).columns.get_level_values("scenario")) == {"A"}
+    mappings = combine_dispatch_mappings({"A": str(tmp_path), "B": str(tmp_path)}, "")
+    assert data_scenario_tags(mappings) == ["A", "B"] and mappings.group_node["scenario"].to_list() == ["A"]
+    said = capsys.readouterr().out
+    assert "unit_outputNode_dt_ee.parquet for scenario B" in said and "group_node.parquet" in said
+
+
+def test_a_panic_of_polars_leaves_a_file_out(tmp_path, capsys, monkeypatch):
+    import polars as pl
+
+    (tmp_path / "A").mkdir()
+    path = tmp_path / "A" / "unit_outputNode_dt_ee.parquet"
+    write_lean_parquet(_ts_frame("A"), path)
+
+    def panic(*_args, **_kwargs):
+        raise pl.exceptions.PanicException("index out of bounds")
+
+    monkeypatch.setattr(pl, "read_parquet", panic)
+    assert combine_parquet_files({path.name: [("A", path)]}, num_scenarios=1) == {}
+    assert "is damaged: index out of bounds" in capsys.readouterr().out

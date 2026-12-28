@@ -11,15 +11,18 @@ wanted: :func:`lean_parquet_layout` reads the metadata only, :func:`read_lean_pa
 what is left of them into rows with one column per level.  This module is the one place that knows the names of the columns.
 
 Older files are read too: those of FlexTool 4.8.3 and earlier, written by pyarrow, and those of ``DataFrame.to_parquet``, whose
-levels stand in the metadata of pandas.  A file that is damaged or being written raises ``polars.exceptions.PolarsError``.
+levels stand in the metadata of pandas.  A file that is damaged or being written raises ``polars.exceptions.PolarsError``
+(:func:`damage_is_an_error`).
 """
 
 from __future__ import annotations
 
 import ast
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 
 import polars as pl
@@ -38,6 +41,16 @@ SOLVE_LABELS_KEY = "flextool_solve_labels"
 ROW_UNITS_KEY = "flextool_row_units"
 #: Files up to this size are read into memory in one go and closed before they are parsed.
 IN_MEMORY_MAX_BYTES = 64 * 1024 * 1024
+
+
+@contextmanager
+def damage_is_an_error(path: str | Path) -> Iterator[None]:
+    """Within it a damaged file *path* raises ``PolarsError``.  Some damage makes polars panic, and its ``PanicException`` is no
+    ``Exception``: it would pass every handler that skips a file it cannot read, and stop the program."""
+    try:
+        yield
+    except pl.exceptions.PanicException as panic:
+        raise pl.exceptions.ComputeError(f"{Path(path).name} is damaged: {panic}") from None
 
 
 def write_result_table(
@@ -78,6 +91,16 @@ def write_result_table(
     frame.write_parquet(path, metadata=footer)
 
 
+def _checked(read: Callable) -> Callable:
+    """*read*, a function of a path first, within :func:`damage_is_an_error`."""
+    @wraps(read)
+    def checked(path, *args, **kwargs):
+        with damage_is_an_error(path):
+            return read(path, *args, **kwargs)
+
+    return checked
+
+
 def _row_columns(levels: list[str], taken: set[str]) -> dict[str, str]:
     """The column of the file for each row level of *levels*, beside columns of values with the names *taken*."""
     stored = {}
@@ -89,6 +112,7 @@ def _row_columns(levels: list[str], taken: set[str]) -> dict[str, str]:
     return stored
 
 
+@_checked
 def read_lean_parquet(path: str | Path) -> ResultTable:
     """The table in the parquet file *path*, named as the file.  A level without a name is "", and so is a missing label (an older
     file can have one)."""
@@ -123,11 +147,13 @@ def read_lean_parquet_solve_labels(path: str | Path) -> dict[str, str]:
     return {str(k): str(v) for k, v in (_note(path, SOLVE_LABELS_KEY) or {}).items()}
 
 
+@_checked
 def read_lean_parquet_write_id(path: str | Path) -> str | None:
     """The *write_id* that :func:`write_result_table` stored in the file at *path*, ``None`` without one."""
     return _metadata(_source(Path(path))).get(WRITE_ID_KEY) or None
 
 
+@_checked
 def _note(path: str | Path, key: str) -> dict | None:
     note = _metadata(_source(Path(path))).get(key)
     return json.loads(note) if note else None
@@ -213,6 +239,7 @@ def _key_of(physical: str, n_levels: int, *, tuple_text: bool) -> tuple[str, ...
     return key
 
 
+@_checked
 def lean_parquet_layout(path: str | Path, *, unnamed: "str | None" = None) -> LeanLayout:
     """The layout of the parquet table at *path*, without reading its values.  *unnamed*: the name of a level without one (default:
     by its place, ``level_<i>`` or ``column_level_<i>``)."""
@@ -272,6 +299,7 @@ def _layout(meta: dict[str, str], schema: pl.Schema, num_rows: int, unnamed: "st
                       meta.get(WRITE_ID_KEY), text, renamed or None)
 
 
+@_checked
 def read_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None,
                            layout: LeanLayout | None = None) -> pl.DataFrame:
     """The table at *path* as a wide polars frame: the row levels (named as in the layout) and the physical data
@@ -282,7 +310,7 @@ def read_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None,
 
 
 def scan_lean_parquet_wide(path: str | Path, *, keep: "list[str] | None" = None, layout: LeanLayout) -> pl.LazyFrame:
-    """:func:`read_lean_parquet_wide` as a query, for a large table that is reduced while it is read."""
+    """:func:`read_lean_parquet_wide` as a query, for a large table that is reduced while it is read (within :func:`damage_is_an_error`)."""
     return pl.scan_parquet(Path(path), **_ONE_FILE).select(_named(layout, keep, path))
 
 

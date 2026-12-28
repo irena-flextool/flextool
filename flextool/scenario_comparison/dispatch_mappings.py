@@ -55,7 +55,10 @@ def load_dispatch_mappings(parquet_dir: Path) -> dict[str, pl.DataFrame]:
     for key, (filename, required) in file_mapping.items():
         filepath = parquet_dir / filename
         if filepath.exists():
-            mappings[key] = read_lean_parquet(filepath).rows
+            try:
+                mappings[key] = read_lean_parquet(filepath).rows
+            except Exception as exc:  # a damaged file: as a missing one, the others are still used
+                print(f"Error reading {filepath}: {exc}")
         elif required:
             print(f"Warning: Required file {filepath} not found")
 

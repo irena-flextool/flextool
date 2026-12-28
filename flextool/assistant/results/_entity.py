@@ -33,7 +33,7 @@ from flextool.assistant.errors import ToolError
 from flextool.assistant.inputs import _notes
 from flextool.assistant.results import _query
 from flextool.assistant.unit_wording import scaled, shown_unit
-from flextool.lean_parquet import scan_lean_parquet_wide, to_long
+from flextool.lean_parquet import damage_is_an_error, scan_lean_parquet_wide, to_long
 
 #: The classes with result tables of their own (a storage's are the storage_* tables, under its name).
 CLASSES = ("unit", "connection", "node", "storage")
@@ -345,13 +345,14 @@ def _step_stats(table: _query.Table, columns: list[str]) -> dict[str, list[list]
         return TooLarge(table.stem, cells)
     values = [pl.col(c).cast(pl.Float64, strict=False).fill_nan(None).alias(f"v{i}") for i, c in enumerate(columns)]
     try:
-        reduced = (scan_lean_parquet_wide(table.path, keep=columns, layout=table.layout)
-                   .select(pl.col("period").cast(pl.String), *values)
-                   .group_by("period", maintain_order=True)
-                   .agg(*(agg for i in range(len(columns)) for agg in (
-                       pl.col(f"v{i}").mean().alias(f"mean{i}"), pl.col(f"v{i}").min().alias(f"min{i}"),
-                       pl.col(f"v{i}").max().alias(f"max{i}"))))
-                   .collect())
+        with damage_is_an_error(table.path):
+            reduced = (scan_lean_parquet_wide(table.path, keep=columns, layout=table.layout)
+                       .select(pl.col("period").cast(pl.String), *values)
+                       .group_by("period", maintain_order=True)
+                       .agg(*(agg for i in range(len(columns)) for agg in (
+                           pl.col(f"v{i}").mean().alias(f"mean{i}"), pl.col(f"v{i}").min().alias(f"min{i}"),
+                           pl.col(f"v{i}").max().alias(f"max{i}"))))
+                       .collect())
     except OSError:
         raise _query._damaged() from None
     except pl.exceptions.PolarsError:
