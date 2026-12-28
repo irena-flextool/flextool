@@ -259,7 +259,7 @@ def _report_needs(step) -> dict[tuple, float]:
 
     rows = reserve_requirement_rows(step.flex_data, step.solution)
     assert rows is not None
-    return {(m, r, ud, g, f, d, t): need for r, ud, g, m, f, d, t, need in rows.iter_rows()}
+    return {(m, r, ud, g, f, d, t): need for r, ud, g, m, f, d, t, need, _own in rows.iter_rows()}
 
 
 def _assert_needs_match(step, families: set[str]) -> None:

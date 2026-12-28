@@ -35,6 +35,7 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_reserve[p,r,ud,n,d,t]              reserve held by p for n; × unitsize = MW               [_reserve]
   vq_reserve[r,ud,g,d,t]               reserve shortfall, fraction of the requirement scale   [_reserve]
   v_reserve_total[r,ud,g,d,t]          total reserve of a group with n-1 rows, MW             [_reserve]
+  v_reserve_failure[r,ud,g,p_fail,d,t] what one failing unit takes away (linear units online), MW [_reserve]
   v_flow_back[p,source,sink,d,t]       reverse flow of 2-way 1-var and DC arcs; × unitsize = MW
   v_exact_forward[p,d,t]               exclusive_mip connection forward (a built-in storage's [_exact]
                                        charging), binary
@@ -96,7 +97,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]
   Feature modules     capacityMargin, inertia_constraint, non_sync_constraint + slack penalties [_group_slack];
-                      reserveBalance_*, reserve_total_upper, reserve_process_*,
+                      reserveBalance_*, reserve_failure_{share,online}_*, reserve_total_upper, reserve_process_*,
                       reserve_storage_*
                       + shortfall penalty [_reserve];
                       connection_reserve_* [_reserve_connection];

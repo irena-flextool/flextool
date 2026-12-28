@@ -736,6 +736,7 @@ class FlexData:
     p_process_reserve_upDown_node_max_share: Param | None = None        # (p, r, ud, n)
     p_process_reserve_upDown_node_large_failure_ratio_value: Param | None = None     # (p, r, ud, n)
     p_process_reserve_upDown_node_increase_reserve_ratio_value: Param | None = None  # (p, r, ud, n)
+    process_reserve_failing_unit: pl.DataFrame | None = None  # (p,), Utf8: with a large_failure_ratio one unit of these fails
     # (p, r, ud, n, d, t), MW, Utf8 keys: the reserve awards a roll of a market stage holds, fixed by the earlier
     # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_reserve``), without the
     # released cells; ``reserve_fix_eq`` (``model._reserve_market``).

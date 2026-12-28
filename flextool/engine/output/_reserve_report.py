@@ -217,16 +217,19 @@ def _ratio_flows(flows: pl.DataFrame, rel: pl.DataFrame, ratio, kinds: tuple[str
 
 
 def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
-    """``(r, ud, g, method, f, d, t, need)``: the right-hand side of every reserve requirement row of the solve at
-    the solution, one row per LP row (``method`` timeseries / dynamic / n_1; ``f`` the failing process of an n-1
+    """``(r, ud, g, method, f, d, t, need, own_share)``: the right-hand side of every reserve requirement row of the solve at
+    the solution, one row per LP row, or two for an n-1 row with a least loss of the units online (``method`` timeseries / dynamic / n_1; ``f`` the failing process of an n-1
     row, else null; none at the cells a market realization releases), Utf8 keys, need in MW.  None when the solve
     has no reserve requirement.
 
         timeseries: need = reservation (0 where none is authored)
         dynamic:    need = Σ_{(p,n) ∈ irr_g} flow[p,n] · increase_reserve_ratio[p,r,ud,n] + group_demand
                     (flow: what arrives at n and what leaves it, :func:`_flows_at_nodes`)
-        n-1 of f:   need = Σ_{n : (f,r,ud,n) ∈ lfr_g} flow[f,n] · large_failure_ratio[f,r,ud,n]
-                    (up: what f brings into n; down: what f draws from n)
+        n-1 of f:   need = Σ_{n : (f,r,ud,n) ∈ lfr_g} flow[f,n] · large_failure_ratio[f,r,ud,n] / n[f]
+                    (up: what f brings into n; down: what f draws from n; n: the units of f available, ``model._failure``)
+                    and, for linear units online, need = c[f] · units online[f]
+    ``own_share``: the part of f's own reserve that fails with it and does not count, 1/n (0 in the row of the units online,
+    where a full unit fails, which holds none); null in the other rows.
     """
     if not _has_rows(getattr(d, "reserve_upDown_group", None)):
         return None
@@ -244,12 +247,12 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
     flows = (_flows_at_nodes(d, sol, processes)
              if processes and getattr(sol, "_vars", {}).get("v_flow") is not None else None)
     rows: list[pl.DataFrame] = []
-    row_cols = ["r", "ud", "g", "method", "f", "d", "t", "need"]
+    row_cols = ["r", "ud", "g", "method", "f", "d", "t", "need", "own_share"]
 
     def _over_dt(groups: pl.DataFrame, method: str) -> pl.DataFrame:
         return (_frame_u8(groups.select("r", "ud", "g")).unique()
                 .join(dt_u.select("d", "t"), how="cross")
-                .with_columns(method=pl.lit(method), f=pl.lit(None, dtype=pl.Utf8)))
+                .with_columns(method=pl.lit(method), f=pl.lit(None, dtype=pl.Utf8), own_share=pl.lit(None, dtype=pl.Float64)))
 
     def _plus(base: pl.DataFrame, part: "pl.DataFrame | None", keys: list[str]) -> pl.DataFrame:
         if part is None or part.height == 0:
@@ -282,7 +285,19 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
         failing = _ratio_flows(flows, part["lfr_g"], lfr_param, ("into",) if ud_filter == "up" else ("drawn",))
         if failing is not None:
             fail = _plus(fail, failing.rename({"p": "f"}), [*_GROUP_STEP, "f"])
+        if part["share"] is None:
+            fail = fail.with_columns(own_share=pl.lit(1.0))
+        else:
+            fail = (fail.join(_frame_u8(part["share"].frame).rename({"p_fail": "f", "value": "own_share"}), on=["f", "d", "t"],
+                              how="left")
+                    .with_columns(pl.col("need") * pl.col("own_share")))
         rows.append(fail.select(row_cols))
+        units = _sol_values(sol, d, "v_online_linear") if part["online"] is not None else None
+        if units is not None:
+            least = _frame_u8(part["online"].frame).rename({"p_fail": "f", "value": "need"})
+            rows.append(least.join(units.rename({"p": "f", "value": "__on"}), on=["f", "d", "t"], how="inner")
+                        .with_columns(pl.col("need") * pl.col("__on"), method=pl.lit("n_1"), own_share=pl.lit(0.0))
+                        .select(row_cols))
     # No row where a market realization releases the reserve (_reserve_market).
     return _reserve_market.requirement_over(d, pl.concat(rows)) if rows else None
 
@@ -297,9 +312,11 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     :func:`_drawn_terms`):
 
         need_k     = the right-hand side: the reservation; Σ flow · increase_reserve_ratio + group_demand; the
-                     failing flow of f · large_failure_ratio (flows by :func:`_flows_at_nodes`)
+                     failing flow of f · large_failure_ratio / n, or the least loss of its units online
+                     (:func:`reserve_requirement_rows`; flows by :func:`_flows_at_nodes`)
         counted_k  = reserve_sum (Σ_{providers of g} v_reserve · unitsize · reliability) for the timeseries and
-                     dynamic rows; reserve_sum − own_f for the n-1 row of f (f's own reserve does not count).
+                     dynamic rows; reserve_sum − own_share · own_f for an n-1 row of f (the own reserve of the unit
+                     that fails does not count).
                      From v_reserve, not v_reserve_total, which is only bounded above by reserve_sum.
         binding row = argmax_k (need_k − counted_k), the first of equal ones in the order timeseries, dynamic,
                      n-1 (f by name)
@@ -351,13 +368,14 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
            .agg(pl.col("value").sum().alias("__own")).rename({"p": "f"}))
     req = (req.join(provided, on=_GROUP_STEP, how="left")
            .join(own, on=[*_GROUP_STEP, "f"], how="left")
-           .with_columns(counted=pl.col("provided").fill_null(0.0) - pl.col("__own").fill_null(0.0),
+           .with_columns(counted=(pl.col("provided").fill_null(0.0)
+                                  - pl.col("__own").fill_null(0.0) * pl.col("own_share").fill_null(0.0)),
                          __m=pl.col("method").replace_strict({m: i for i, m in enumerate(REQUIREMENT_METHODS)},
                                                              return_dtype=pl.Int32))
            .with_columns(deficit=pl.col("need") - pl.col("counted")))
 
-    binding = (req.sort(*_GROUP_STEP, "deficit", "__m", "f", descending=[False] * 5 + [True, False, False],
-                        nulls_last=True)
+    binding = (req.sort(*_GROUP_STEP, "deficit", "__m", "f", "need",
+                        descending=[False] * 5 + [True, False, False, True], nulls_last=True)
                .unique(_GROUP_STEP, keep="first", maintain_order=True)
                .select(*_GROUP_STEP, pl.col("need").alias("requirement"), "counted", "deficit",
                        pl.col("method").alias("binding_method"),

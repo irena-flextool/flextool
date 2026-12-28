@@ -197,6 +197,26 @@ def p_process_reserve_upDown_node_large_failure_ratio_value_from_source(
     return _process_reserve_node_param(source, "large_failure_ratio")
 
 
+def process_reserve_failing_unit_from_source(source: "InputSource") -> pl.DataFrame | None:
+    """``(p,)``: the units and connections (a built-in storage's too) with a ``large_failure_ratio`` and a ``virtual_unitsize`` above 0.
+    One of their units fails at a time (``model/_failure.py``); the others fail whole.  None when there are none."""
+    ratio = _process_reserve_node_param(source, "large_failure_ratio")
+    if ratio is None:
+        return None
+    parts: list[pl.LazyFrame] = []
+    for cls in ("unit", "connection"):
+        try:
+            sizes = source.parameter_explicit(cls, "virtual_unitsize")
+        except KeyError:
+            continue
+        if sizes is not None and sizes.height > 0:
+            parts.append(sizes.lazy().filter(pl.col("value").cast(pl.Float64) > 0.0).select(p=pl.col("name").cast(pl.Utf8)))
+    if not parts:
+        return None
+    out = pl.concat(parts).join(ratio.frame.lazy().select(pl.col("p").cast(pl.Utf8)), on="p", how="semi").unique().sort("p").collect()
+    return out if out.height > 0 else None
+
+
 def p_process_reserve_upDown_node_increase_reserve_ratio_value_from_source(
     source: "InputSource") -> Param | None:
     return _process_reserve_node_param(source, "increase_reserve_ratio")

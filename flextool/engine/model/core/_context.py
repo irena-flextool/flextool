@@ -359,6 +359,7 @@ class _Build:
     v_reserve: Var | None = None
     vq_reserve: Var | None = None
     v_reserve_total: Var | None = None
+    v_reserve_failure: Var | None = None
     vq_capacity_margin: Var | None = None
     v_capacity_margin_slack_energy: Var | None = None
     vq_inertia: Var | None = None
