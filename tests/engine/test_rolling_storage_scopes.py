@@ -50,11 +50,13 @@ LOAD = {t: 5.0 for t in ("t05", "t06", "t07", "t08")}
 GEN = {t: 1.0 for t in ("t09", "t10", "t11", "t12")}
 
 
-def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, dict], timesets: dict | None = None) -> str:
+def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, dict], timesets: dict | None = None,
+             rows: list = ()) -> str:
     """The database (url).  *systems* ``{suffix: {tank, load, gen}}``: per system a tank, its load node and its two units,
     their names ending with the suffix; ``tank`` its storage values, ``load`` {step: MW} drawn from the tank, ``gen``
     {step: availability} of the 10 MW charger.  Systems do not touch each other: each case of a set of solves is one.
-    ``timesets`` {name: {first step: hours}} (``full`` and ``coarse`` cover the 16 h by default)."""
+    ``timesets`` {name: {first step: hours}} (``full`` and ``coarse`` cover the 16 h by default).  ``rows``: more values
+    ``(class, entity, parameter, value)``."""
 
     timesets = {"full": {"t01": 16.0}, "coarse": {"t01": 16.0}, **(timesets or {})}
     entities = [("model", "flextool"), ("timeline", "tl")]
@@ -92,6 +94,7 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, 
         values += [("timeset", ts, "timeline", "tl"), ("timeset", ts, "timeset_duration", tmap(blocks))]
     for solve, params in solves.items():
         values += [("solve", solve, par, val) for par, val in params.items()]
+    values += rows
     return new_db(Path(tmp_dir) / "tank.sqlite", alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
                   scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
                   entity_alternatives=[(c, (e,), ALT, True) for c, e in active],
@@ -99,12 +102,12 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, 
 
 
 def run(tmp_path, solves: dict, *, top: list[str] | None = None, tank: dict | None = None, load: dict | None = None,
-        gen: dict | None = None, timesets: dict | None = None, systems: dict[str, dict] | None = None) -> dict:
+        gen: dict | None = None, timesets: dict | None = None, systems: dict[str, dict] | None = None, rows: list = ()) -> dict:
     """The solved steps; one system (*tank*, *load*, *gen*) without a suffix, or the *systems* of :func:`build_db`."""
     from flextool.engine import run_chain_from_db
 
     tmp_path.mkdir(parents=True, exist_ok=True)
-    url = build_db(tmp_path, solves, top=top or list(solves), timesets=timesets,
+    url = build_db(tmp_path, solves, top=top or list(solves), timesets=timesets, rows=rows,
                    systems=systems or {"": {"tank": tank, "load": load, "gen": gen}})
     steps = run_chain_from_db(url, SCENARIO, work_folder=tmp_path / "work", keep_solutions=True)
     for step in steps.values():

@@ -252,9 +252,20 @@ changes in the results, see the first two sections below.
     `storage_state_end` below `storage_state_start`.  With 0.6 and 0.4, each MWh built gave 0.2 MWh: a model with
     expensive energy built far too much storage, and its cost and unserved load came out too low.
   - The storage now follows the documented limit, as with the other binding methods: it builds in the first period at most
-    `storage_state_end` × existing / (`storage_state_start` − `storage_state_end`), so nothing where no storage exists.
+    `storage_state_end` × existing / (`storage_state_start` − `storage_state_end`), so nothing where no storage exists.  To
+    let the solve build more, set `storage_state_end` to at least `storage_state_start`, or leave the start free
+    (*fix_nothing*).
   - An investment solve that does not reach the end of the model cannot ask the energy back.  It now names these storages too
     (warning W-0535).
+  - Run such models again, also the solves that use their investments.
+- **Storage built in a solve with forecasts from its first time step gave energy for nothing** (release 4.8.1 too).
+  - Affected are solves whose `stochastic_branches` start at their first time step and that decide investments once for all
+    forecasts (*operations_only*, the default of `invest_solve_branching_method`).  They invest in a storage with *fix_start*,
+    or with *fix_start_end* and `storage_state_end` below `storage_state_start`, that chains forward; on representative
+    periods too.
+  - Such a solve did not ask back the start energy of what it built.  Where nothing existed, it built 100 MWh for a load of
+    20 MWh and served it without charging.  Now the limit of the entry above holds there too, and the warnings W-0534, W-0535
+    and W-0538 say the same as without forecasts.
   - Run such models again, also the solves that use their investments.
 - **A storage with a `self_discharge_loss` lost energy in every time step after capacity that it built was retired, and
   gained energy from nothing after its life was extended** (wrong since 4.6.0).  The start energy of a storage belongs in

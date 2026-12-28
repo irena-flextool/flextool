@@ -669,7 +669,8 @@ def _eq_storage_end_match(b: _Build) -> None:
     # v_state[n,d_end,t_end] − state_start[n]·invested[n,d] + state_start[n]·retired[n,d]  ≥  0
     #   ∀ n ∈ (bind_forward_only ∪ block_forward) ∩ storage_fix_start \ max holding time storages, n ∉ carried,
     #     (n,d,t) ∈ nodeState_first_dt, the solve can
-    #     invest in n in d (nd_invest_set), not fix_start_end with state_end ≥ state_start; (n,d_end,t_end) as above
+    #     invest in n in d or in the period that d is a forecast branch period of (nd_invest_set), not fix_start_end
+    #     with state_end ≥ state_start; (n,d_end,t_end) as above
     #   block_forward = the bind_intraperiod_blocks nodes with fix_start_end (_self_discharge.block_forward_nodes)
     # The matching end of a fix_start start on capacity the solve can invest in: the start on the capacity the solve
     # adds in the first period (state units) comes back by the end of the model, so storage is not built as a fuel

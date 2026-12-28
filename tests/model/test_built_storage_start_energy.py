@@ -14,6 +14,8 @@ By hand, with E MWh of existing and x MWh of built capacity:
   the end share is a pin:              S_end = 0.4 · (E + x)
   the matching end:                    S_end ≥ 0.6 · x           so  x ≤ 0.4 · E / (0.6 − 0.4) = 2 · E
   the tank delivers                    0.6 · (E + x) − S_end = 0.2 · (E + x)  ≤  0.6 · E, the start energy of what exists.
+Forecasts from the first step change none of it: the capacity is one decision for all of them, and each forecast (its own
+period ``p1_hi``, ``p1_lo``) starts with the start energy of what the solve builds in ``p1`` and has to return it.
 """
 from __future__ import annotations
 
@@ -37,6 +39,13 @@ def _solve(periods: tuple[str, ...], **extra) -> dict:
     return {"solve_mode": "single_solve", "period_timeset": tmap(dict.fromkeys(periods, "full"), "period"),
             "years_represented": tmap(dict.fromkeys(periods, 5.0), "period"), "invest_periods": arr(list(periods)),
             "realized_periods": arr(list(periods)), **extra}
+
+
+def _forecasts(*names: str) -> dict:
+    """The solve parameters of equally likely forecasts from the first step of p1, beside the realized branch."""
+    fan = {"real": tmap({"t01": tmap({"yes": 1.0}, "realized")}, "analysis_time"),
+           **{name: tmap({"t01": tmap({"no": 1.0 / len(names)}, "realized")}, "analysis_time") for name in names}}
+    return {"stochastic_branches": tmap({"p1": tmap(fan, "branch")}, "period"), "dispatch_realization_method": "within_solve"}
 
 
 def _run(tmp_path, solves: dict, method: str, *, existing: float, load: float, **tank) -> dict:
@@ -84,10 +93,51 @@ def test_storage_of_a_later_period_gives_no_energy(tmp_path, method, tank) -> No
     assert step.solution.obj == pytest.approx(100.0 * NOT_SERVED + (0.0 if can_retire else 200.0 * BUILT * 2.0), abs=0.5)
 
 
-@pytest.mark.parametrize("method", METHODS)
-def test_a_solve_short_of_the_model_end_names_the_storage(tmp_path, coded_log, method) -> None:
+@pytest.mark.parametrize("method, forecasts", [(METHODS[0], {}), (METHODS[1], {}), (METHODS[1], _forecasts("hi", "lo"))],
+                         ids=[*METHODS, "forecasts"])
+def test_a_solve_short_of_the_model_end_names_the_storage(tmp_path, coded_log, method, forecasts) -> None:
     """Two investment solves, one per period: the first does not hold the end of the model, so it cannot ask for the start energy
-    back; it says so."""
-    _run(tmp_path, {"a": _solve(("p1",)), "b": _solve(("p2",))}, method, existing=0.0, load=20.0)
+    back; it says so, also with forecasts from its first step."""
+    _run(tmp_path, {"a": _solve(("p1",), **forecasts), "b": _solve(("p2",))}, method, existing=0.0, load=20.0)
     named = [line for line in coded_log().splitlines() if line.endswith("[W-0535]")]
     assert len(named) == 1 and "('tank')" in named[0]
+
+
+def _tank(method: str, existing: float, load: float, **more) -> dict:
+    """A system of ``run``: ``existing`` MWh of storage, ``load`` MWh over t09..t12."""
+    return {"gen": {}, "load": {t: load / 4.0 for t in ("t09", "t10", "t11", "t12")},
+            "tank": {**TANK, "number_of_existing_storages": existing / 100.0, "storage_binding_method": method, **more}}
+
+
+def test_forecasts_from_the_first_step_give_no_energy_either(tmp_path) -> None:
+    """The cases above in a solve with two forecasts from its first step, each case a tank of its own; the forecasts have the
+    same data, so the costs are those without forecasts.  (Every method gave energy here: the empty tanks were built, 100 MWh
+    with an end share and 33.3 MWh without one, and served their load of 20 MWh.)"""
+    systems = {f"_{method}_{existing:g}": _tank(method, existing, load)
+               for method in METHODS for existing, load in ((0.0, 20.0), (100.0, 80.0))}
+    systems["_no_end"] = _tank("bind_forward_only", 0.0, 20.0, storage_start_end_method="fix_start")
+    steps = run(tmp_path, {"sol": _solve(("p1",), **_forecasts("hi", "lo"))}, systems=systems)
+    step = steps["sol"]
+    built = {n: 100.0 * v for n, v in utf8(step.solution.value("v_invest_n")).select("n", "value").iter_rows() if v > 1e-9}
+    assert built == pytest.approx({f"tank_{method}_100": 200.0 for method in METHODS}, abs=1e-4)
+    for forecast in ("p1_hi", "p1_lo"):
+        ends = {x: levels(step, f"tank{x}")[(forecast, "t16")] for x in systems}
+        assert ends == pytest.approx({x: 120.0 if x.endswith("_100") else 0.0 for x in systems}, abs=1e-4)
+    # 20 MWh are missing in each of the five systems: 80 - 60 where 100 MWh exist.
+    assert step.solution.obj == pytest.approx(5 * 20.0 * NOT_SERVED + 2 * 200.0 * BUILT, abs=0.5)
+
+
+def test_forecasts_on_representative_periods_give_no_energy_either(tmp_path) -> None:
+    """The same on two representative blocks of 4 h, t01.. and t09.., that each stand for two of the four blocks of the day: the
+    load of 20 MWh counts twice, nothing exists, so nothing can be built and 40 MWh are missing in each of the two systems.
+    (200 MWh with an end share and 66.7 MWh without one used to be built, and served it.)"""
+    weights = tmap({block: tmap({standing: 1.0}, "representative_period")
+                    for block, standing in (("t01", "t01"), ("t05", "t01"), ("t09", "t09"), ("t13", "t09"))}, "base_period")
+    solve = {**_solve(("p1",), **_forecasts("hi", "lo")), "period_timeset": tmap({"p1": "blocks"}, "period")}
+    method = "bind_forward_only_blended_weights"
+    step = run(tmp_path, {"sol": solve}, timesets={"blocks": {"t01": 4.0, "t09": 4.0}},
+               rows=[("timeset", "blocks", "representative_period_weights", weights)],
+               systems={"_a": _tank(method, 0.0, 20.0),
+                        "_b": _tank(method, 0.0, 20.0, storage_start_end_method="fix_start")})["sol"]
+    assert utf8(step.solution.value("v_invest_n"))["value"].to_list() == pytest.approx([0.0, 0.0], abs=1e-6)
+    assert step.solution.obj == pytest.approx(2 * 40.0 * NOT_SERVED, abs=0.5)
