@@ -725,8 +725,10 @@ def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tupl
 
 
 def write_spinedb(results, s, db_url, scenario_name, solve_name,
-                  *, purge_alternative=True, par=None, unit_ctx=None) -> int:
-    """Write the processed ``results`` into the SpineDB at ``db_url``.
+                  *, par=None, unit_ctx=None) -> int:
+    """Write the processed ``results`` into the SpineDB at ``db_url``, in place of the values that the alternative of the
+    scenario has there: all in one commit, so an error leaves the earlier values.  Entities are shared by the alternatives and
+    stay.
 
     Parameters
     ----------
@@ -742,9 +744,6 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
     scenario_name, solve_name : str
         Run identifiers.  ``scenario_name`` becomes the alternative name;
         ``solve_name`` is the ``solve`` Map key of a table that is written as a whole (``collapse_solve``).
-    purge_alternative : bool, keyword-only, default True
-        Delete existing ``parameter_value`` items in the target alternative
-        before writing (so a re-run replaces rather than duplicates).
     par : object, keyword-only, default None
         The engine ``par`` (parameters) namespace.  Required only for the
         two discount-factor params (#33/#34); when None those are skipped.
@@ -760,21 +759,17 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
     # Millions of small objects on the way to the database, which the collector would walk again and again.
     with no_cycle_collection():
         return _write(results, s, db_url, derive_alternative_name(scenario_name, solve_name), solve_name,
-                      purge_alternative=purge_alternative, par=par, unit_ctx=unit_ctx)
+                      par=par, unit_ctx=unit_ctx)
 
 
-def _write(results, s, db_url: str, alternative_name: str, solve_name: str, *, purge_alternative: bool, par, unit_ctx) -> int:
+def _write(results, s, db_url: str, alternative_name: str, solve_name: str, *, par, unit_ctx) -> int:
     """:func:`write_spinedb`, into the alternative *alternative_name*."""
-    # The whole payload first: a table that cannot be converted stops the write before the database is created,
-    # purged or written.
+    # The whole payload first: a table that cannot be converted stops the write before the database is created or written.
     entities, parameter_values, entity_alternatives = collect_spinedb_payload(
         results, s, alternative_name, solve_name, par=par,
     )
 
     ensure_results_db(db_url)
-    if purge_alternative:
-        _purge_alternative(db_url, alternative_name)
-
     unit_definitions, unit_values = _node_unit_payload(unit_ctx, alternative_name)
     if unit_values:
         parameter_values = parameter_values + unit_values
@@ -785,12 +780,15 @@ def _write(results, s, db_url: str, alternative_name: str, solve_name: str, *, p
 
     extra = {"parameter_definitions": unit_definitions} if unit_definitions else {}
     with open_database_mapping(db_url) as db:
+        for earlier in db.find_parameter_values(alternative_name=alternative_name):
+            db.remove_item("parameter_value", earlier["id"])
         count, errors = import_data(
             db,
             alternatives=[(alternative_name, f"FlexTool results: {alternative_name}")],
             entities=entities,
             parameter_values=parameter_values,
             entity_alternatives=entity_alternatives,
+            on_conflict="replace",      # not "merge", which reads the earlier maps to join them
             **extra,
         )
         if errors:
@@ -1137,20 +1135,3 @@ def _discount_factor_map(par, attr: str, solves: SolveLabels, solve_name: str) -
     if not by_solve:
         return None
     return _Map(list(by_solve), [_Map(list(values), list(values.values())) for values in by_solve.values()])
-
-
-# ---------------------------------------------------------------------------
-# Alternative purge
-# ---------------------------------------------------------------------------
-
-def _purge_alternative(db_url, alternative_name):
-    """Delete existing ``parameter_value`` items in ``alternative_name`` so a
-    re-run replaces rather than duplicates.  Entities are shared across
-    alternatives and are not purged."""
-    with open_database_mapping(db_url) as db:
-        items = db.get_parameter_value_items(alternative_name=alternative_name)
-        if not items:
-            return
-        for item in items:
-            db.remove_item("parameter_value", item["id"])
-        db.commit_session(f"Purge results alternative: {alternative_name}")

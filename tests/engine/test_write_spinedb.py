@@ -373,6 +373,35 @@ def test_rerun_purges_alternative(tmp_path):
         assert val.get_value("s1").get_value("p2020").get_value("t01") == 55.0
 
 
+def test_an_error_while_a_rerun_is_written_leaves_the_earlier_values(tmp_path, monkeypatch):
+    """The second write of the scenario fails after the values were handed over: the database still has 42 of the first."""
+    from flextool.process_outputs import write_spinedb as module
+
+    url, s = "sqlite:///" + str(tmp_path / "results.sqlite"), StubS()
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}), s, url, "scenA", "s1")
+    real = module.import_data
+    monkeypatch.setattr(module, "import_data", lambda db, **data: (real(db, **data)[0], ["no room on the disk"]))
+    with pytest.raises(RuntimeError, match="no room on the disk"):
+        write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(55.0, 7.0)}), s, url, "scenA", "s1")
+    with open_database_mapping(url) as db:
+        value = _read_value(db, "unit__node", ("u1", "n1"), "flow_t", "scenA")
+    assert value is not None and value.get_value("s1").get_value("p2020").get_value("t01") == 42.0
+
+
+def test_a_rerun_leaves_nothing_of_the_earlier_run(tmp_path):
+    """The second run of the scenario has no table of the slack: its values of the first run are gone, those of another scenario stay."""
+    url, s = "sqlite:///" + str(tmp_path / "results.sqlite"), StubS()
+    flow = {"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}
+    entity_costs = {"cost_unit_annualized_d_ec": _cost_by_entity_df("unit")}
+    for scenario in ("scenA", "scenB"):
+        write_spinedb(tables(flow | entity_costs), s, url, scenario, "s1")
+    write_spinedb(tables(flow), s, url, "scenA", "s1")
+    with open_database_mapping(url) as db:
+        left = {alternative: {v["parameter_definition_name"] for v in db.find_parameter_values(alternative_name=alternative)}
+                for alternative in ("scenA", "scenB")}
+    assert left["scenA"] and left["scenB"] - left["scenA"] and left["scenA"] < left["scenB"]
+
+
 def test_unknown_table_ignored(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     s = StubS()
