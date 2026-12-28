@@ -1,4 +1,4 @@
-## Unreleased
+## Release 4.8.2 (28.12.2026) — wrong results fixed in nested rolling solves, storages, cumulative CO2 caps and price ladders, reserves and lossless connections; easier FlexTool window; faster plots; changed parameter defaults stop the run (data version 90)
 
 Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter
 groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,
