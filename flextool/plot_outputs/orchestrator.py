@@ -182,8 +182,8 @@ def compute_all_plot_plans(
     """Compute the plans of all results once: save them for the result viewer in *output_dir*, and return those of the
     configurations named in *active_settings* for the image files (:func:`write_plot_files`).
 
-    *tables* has per result key a function that makes its long table (``None``: nothing to plot), so that only one table at
-    a time is in long form.  Without *output_dir* nothing is saved, and only the active configurations are computed.
+    *tables* has per result key a function that makes its :class:`LongTable` (``None``: nothing to plot), so that only one
+    table at a time is in memory in that form.  Without *output_dir* nothing is saved, and only the active configurations are computed.
 
     A failure costs what failed: a plot that cannot be planned, a plan that cannot be saved (its image is drawn all the
     same), the availability list, the value ranges.  Without the years of the periods, the plots that weight with them are

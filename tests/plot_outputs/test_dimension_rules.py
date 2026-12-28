@@ -102,6 +102,33 @@ def test_a_period_moved_to_the_series_keeps_the_steps() -> None:
     _same(_series(ruled), {("a", "p1"): [1, 2, 3], ("a", "p2"): [4, 5, 6], ("b", "p1"): [10, EMPTY, EMPTY]})
 
 
+def test_a_square_table_turned_around() -> None:
+    """Two periods x two units, u1 = 1, 3 and u2 = 2, 4, with the units as bars and the periods side by side: at u1 the
+    bars 1 and 3, at u2 2 and 4 (a table of the same shape, but not the same)."""
+    df = pd.DataFrame({"u1": [1.0, 3], "u2": [2.0, 4]}, index=pd.Index(["p1", "p2"], name="period")).rename_axis(columns="unit")
+    ruled = _ruled("g_b", df, dims="d_e")
+    assert ruled.rows.rows() == [("u1",), ("u2",)] and ruled.series == (("p1",), ("p2",))
+    assert ruled.values.tolist() == [[1, 3], [2, 4]]
+
+
+def test_a_level_split_between_axis_and_series_keeps_empty_places() -> None:
+    """The period to the series, unit and step on the axis of bars: b has a value at (p1, t1) only, so its other labels
+    have no bar, and a none beside b's."""
+    ruled = _ruled("gb_b")
+    assert ruled.rows.columns == ["time", "unit"] and ruled.series == (("p1",), ("p2",))
+    assert dict(zip(ruled.rows.rows(), ruled.values.tolist())) == {
+        ("t1", "a"): [1, 4], ("t1", "b"): [10, pytest.approx(EMPTY, nan_ok=True)], ("t2", "a"): [2, 5], ("t3", "a"): [3, 6]}
+
+
+def test_a_sum_or_mean_of_empty_cells_is_empty() -> None:
+    """Steps of u1: 1, then three empty; u2: empty, 2, empty, empty.  Chunks of 2: u1 = 1 (the mean of its one value), u2 = 2,
+    then empty.  Summed over the units: 1, 2, then empty, not 0."""
+    index = pd.MultiIndex.from_tuples([("p1", t) for t in ("t1", "t2", "t3", "t4")], names=["period", "time"])
+    df = pd.DataFrame({"u1": [1.0, EMPTY, EMPTY, EMPTY], "u2": [EMPTY, 2, EMPTY, EMPTY]}, index=index).rename_axis(columns="unit")
+    _same(_series(_ruled("ti_l", df, time_average_duration="2")), {"u1": [1, EMPTY], "u2": [2, EMPTY]})
+    assert _ruled("tt_m", df).values[:, 0].tolist() == pytest.approx([1, 2, EMPTY, EMPTY], nan_ok=True)
+
+
 def test_a_average_ignores_empty_cells() -> None:
     """The mean of the units: (1 + 10) / 2 at the first step, a alone after it."""
     ruled = _ruled("tt_a")

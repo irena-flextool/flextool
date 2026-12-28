@@ -7,6 +7,7 @@ config (see ``derive_comparison_config``) and unioned raw parquets (see
 """
 from __future__ import annotations
 
+import math
 import pathlib
 
 import pandas as pd
@@ -194,12 +195,10 @@ def _folders(project: pathlib.Path, scenarios: list[str]) -> dict[str, pathlib.P
 
 
 def _wide(table) -> dict:
-    """``{column key: values in row order}`` of a long table that has a cell for every row and column."""
-    rows = table.labels.rows.rows()
-    out = {key: [None] * len(rows) for key in table.labels.columns.rows()}
-    assert len(table.frame) == len(rows) * len(out)
-    for key, part in table.frame.group_by(table.column_levels):
-        out[key] = part.sort("__row")["__value"].to_list()
+    """``{column key: values in row order}`` of a table for the plots, ``None`` for an empty cell."""
+    out = {key: [None if math.isnan(value) else value for value in line]
+           for key, line in zip(table.columns.rows(), table.values.tolist(), strict=True)}
+    assert len(out) == len(table.columns) and all(len(line) == len(table.rows) for line in out.values())
     return out
 
 
