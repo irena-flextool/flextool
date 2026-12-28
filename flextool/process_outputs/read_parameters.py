@@ -30,6 +30,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pandas as pd
+import polars as pl
 
 from flextool.process_outputs._derived_params import entity_capacity_long as entity_capacity_long
 from flextool.process_outputs._inmemory_helpers import series_with_index, series_with_multi_index
@@ -146,7 +147,7 @@ def _build_p_process_per_arc(
     # Distinct (process, <side>) pairs.  ``process_source_sink`` carries
     # ``(p, source, sink)``; we want unique (process, source) for source
     # and unique (process, sink) for sink.
-    pdf = pss.select("p", side_dim).unique().to_pandas()
+    pdf = pss.select("p", side_dim).unique().sort(pl.col("p", side_dim).cast(pl.Utf8)).to_pandas()
     pairs = list(zip(pdf["p"], pdf[side_dim]))
     cols = pd.MultiIndex.from_tuples(
         pairs, names=["process", side_dim]

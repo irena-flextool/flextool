@@ -74,16 +74,25 @@ def test_a_construction_time_is_realized_with_its_decision() -> None:
     assert _realized(_data(edd_invest_commission=frame))["edd_invest_commission"] == [("u", "p2", "p10")]
 
 
-def test_the_wind_and_solar_units_have_one_order(scenario_run) -> None:
-    """``process_VRE`` in the order of the names, whatever the order of the arcs: results are sums over it."""
-    from dataclasses import replace
+def test_the_sets_of_the_model_have_one_order(scenario_run) -> None:
+    """The sets that name processes, nodes and groups do not depend on the order of the rows they are made from: tables take
+    their columns from them, and results are sums over them."""
+    from dataclasses import fields, replace
+
+    import pandas as pd
 
     from flextool.process_outputs.read_sets import read_sets
     from tests._support.load import load_scenario
 
     data = load_scenario(scenario_run("test_a_lot"))
-    given = data.process_profile_upper
-    arcs = pl.concat([given, given.with_columns(pl.lit("more").alias("p")),
-                      given.with_columns(pl.lit("a_first").alias("p"))], how="vertical_relaxed")
-    made = [read_sets(replace(data, process_profile_upper=frame), None).process_VRE.tolist() for frame in (arcs, arcs.reverse())]
-    assert made[0] == made[1] == sorted(made[0]) and len(made[0]) >= 3
+    arcs = ("process_source_sink", "process_source_canonical", "process_sink_canonical", "process_profile_upper", "process_min_load_eff")
+    assert {"process_source_sink", "process_profile_upper"} <= {f.name for f in fields(data) if getattr(data, f.name) is not None}
+    turned = replace(data, **{name: getattr(data, name).reverse() for name in arcs if getattr(data, name) is not None})
+    for canonical in (True, False):                                # without them the arcs tell the sources and sinks
+        more = {} if canonical else dict.fromkeys(arcs[1:3])
+        one, other = (read_sets(replace(d, **more), None) for d in (data, turned))
+        for name in ("entity", "process", "process_VRE", "process_source", "process_sink", "process_method", "process__ct_method"):
+            members = getattr(one, name).tolist()
+            assert members == getattr(other, name).tolist(), name
+            assert isinstance(getattr(one, name), pd.Index) and (name == "entity" or members == sorted(members)), name
+        assert len(one.process) > 3 and len(one.process_VRE) and len(one.process_source)

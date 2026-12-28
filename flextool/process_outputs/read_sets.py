@@ -41,6 +41,12 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
+def _in_name_order(frame: pl.DataFrame, *columns: str) -> pd.DataFrame:
+    """The distinct rows of *columns* as text, in the order of the names: the same in every run, so that tables have one
+    order of columns and sums over them repeat to the last digit."""
+    return frame.select(pl.col(*columns).cast(pl.Utf8)).unique().sort(*columns).to_pandas()
+
+
 def _index_or_empty(
     frame_pl: "pl.DataFrame | None",
     *,
@@ -407,8 +413,7 @@ def read_sets(
     processes = []
     if (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        processes = (flex_data.process_source_sink.select("p")
-                     .unique().to_pandas()["p"].tolist())
+        processes = _in_name_order(flex_data.process_source_sink, "p")["p"].tolist()
 
     s.entity = pd.Index(nodes + processes, name="entity")
     s.node = pd.Index(nodes, name="node")
@@ -459,11 +464,8 @@ def read_sets(
             ent_dim = "source"
         else:
             ent_dim = cols[1] if len(cols) > 1 else cols[0]
-        # In the order of the names: the sums over the set are the same to the last digit in every run.
-        pdf = (flex_data.process_profile_upper.select(pl.col("p", ent_dim).cast(pl.Utf8))
-               .unique().sort("p", ent_dim).to_pandas())
         s.process_VRE = pd.MultiIndex.from_frame(
-            pdf, names=["process", "node"],
+            _in_name_order(flex_data.process_profile_upper, "p", ent_dim), names=["process", "node"],
         )
     else:
         s.process_VRE = empty_multi_index(["process", "node"])
@@ -539,7 +541,7 @@ def read_sets(
     # legacy seed the rest of the reader has always carried.
     if (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        pdf = flex_data.process_source_sink.select("p").unique().to_pandas()
+        pdf = _in_name_order(flex_data.process_source_sink, "p")
         pdf["method"] = "method_1way_1var_LP"
         # Tag method_2way_1var_off processes correctly (the .mod's
         # single-signed-flow 2-way method).  ``calc_connections`` keys on
@@ -574,7 +576,7 @@ def read_sets(
     # set.
     pmle = getattr(flex_data, "process_min_load_eff", None)
     if pmle is not None and pmle.height > 0 and "p" in pmle.columns:
-        pdf = pmle.select("p").unique().to_pandas()
+        pdf = _in_name_order(pmle, "p")
         pdf["method"] = "min_load_efficiency"
         s.process__ct_method = pd.MultiIndex.from_frame(
             pdf, names=["process", "method"],
@@ -652,9 +654,7 @@ def read_sets(
     if (flex_data.p_state_self_discharge is not None
             and flex_data.p_state_self_discharge.frame.height > 0):
         s.node_self_discharge = pd.Index(
-            (flex_data.p_state_self_discharge.frame
-                .filter(pl.col("value") != 0.0)
-                .select("n").unique().to_pandas()["n"].tolist()),
+            _in_name_order(flex_data.p_state_self_discharge.frame.filter(pl.col("value") != 0.0), "n")["n"].tolist(),
             name="node",
         )
     else:
@@ -723,15 +723,13 @@ def read_sets(
     if (flex_data.process_source_canonical is not None
             and flex_data.process_source_canonical.height > 0):
         s.process_source = pd.MultiIndex.from_frame(
-            flex_data.process_source_canonical.to_pandas(),
+            _in_name_order(flex_data.process_source_canonical, *flex_data.process_source_canonical.columns),
             names=["process", "source"],
         )
     elif (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        from flextool.engine.input._axis_enums import keys_utf8
-        pss_pl = keys_utf8(flex_data.process_source_sink, ["p", "source", "sink"])
-        src_df = (pss_pl.filter(pl.col("source") != pl.col("p"))
-                  .select("p", "source").unique().to_pandas())
+        arcs = flex_data.process_source_sink.select(pl.col("p", "source").cast(pl.Utf8))
+        src_df = _in_name_order(arcs.filter(pl.col("source") != pl.col("p")), "p", "source")
         s.process_source = pd.MultiIndex.from_frame(src_df, names=["process", "source"])
     else:
         s.process_source = empty_multi_index(["process", "source"])
@@ -739,15 +737,13 @@ def read_sets(
     if (flex_data.process_sink_canonical is not None
             and flex_data.process_sink_canonical.height > 0):
         s.process_sink = pd.MultiIndex.from_frame(
-            flex_data.process_sink_canonical.to_pandas(),
+            _in_name_order(flex_data.process_sink_canonical, *flex_data.process_sink_canonical.columns),
             names=["process", "sink"],
         )
     elif (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        from flextool.engine.input._axis_enums import keys_utf8
-        pss_pl = keys_utf8(flex_data.process_source_sink, ["p", "source", "sink"])
-        snk_df = (pss_pl.filter(pl.col("sink") != pl.col("p"))
-                  .select("p", "sink").unique().to_pandas())
+        arcs = flex_data.process_source_sink.select(pl.col("p", "sink").cast(pl.Utf8))
+        snk_df = _in_name_order(arcs.filter(pl.col("sink") != pl.col("p")), "p", "sink")
         s.process_sink = pd.MultiIndex.from_frame(snk_df, names=["process", "sink"])
     else:
         s.process_sink = empty_multi_index(["process", "sink"])
@@ -795,8 +791,7 @@ def read_sets(
     if (flex_data.p_co2_price is not None
             and flex_data.p_co2_price.frame.height > 0):
         s.group_co2_price = pd.Index(
-            flex_data.p_co2_price.frame.select("g").unique()
-                .to_pandas()["g"].tolist(),
+            _in_name_order(flex_data.p_co2_price.frame, "g")["g"].tolist(),
             name="group",
         )
     # Groups limited by either the annual cap (``co2_max_annual``) or the
@@ -807,8 +802,7 @@ def read_sets(
     for _cap in (flex_data.group_co2_max_annual, flex_data.group_co2_max_cumulative):
         if _cap is not None and _cap.height > 0:
             _gcol = _cap.columns[0]
-            _limit_groups += (_cap.select(_gcol).unique()
-                              .to_pandas()[_gcol].tolist())
+            _limit_groups += _in_name_order(_cap, _gcol)[_gcol].tolist()
     if _limit_groups:
         s.group_co2_limit = pd.Index(
             list(dict.fromkeys(_limit_groups)), name="group")
