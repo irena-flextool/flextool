@@ -13,9 +13,9 @@
   notes in the file (units, names of the levels) are now in the metadata of the file only, no longer in its Arrow schema: a script
   that reads them finds them in `pyarrow.parquet.ParquetFile(path).metadata.metadata`.
 - **A scenario comparison takes less memory and time.**  For four scenarios with 8,760 and 14,280 time steps the tables are read and
-  joined in 1.8 s instead of 3.4 s, and the comparison takes at most 0.9 GB instead of 1.2 GB (with a workbook 1.7 GB instead of
-  2.1 GB).  Tables, workbook and plots
-  do not change.  The dispatch view of the result viewer opens faster too: it reads only the tables it draws.
+  joined in 1.9 s instead of 3.4 s, and the comparison takes at most 0.9 GB instead of 1.2 GB (with a workbook 1.7 GB instead of
+  2.1 GB).  Tables, workbook and plots do not change.  The dispatch view of the result viewer opens faster too: it reads only the
+  tables it draws.
 - **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table**
   (`flextool.result_table.ResultTable`) instead of a pandas table.  "Result files in a Python script" in the documentation of the
   results has the lines that make a pandas table of it, and those that do it with pandas alone.
