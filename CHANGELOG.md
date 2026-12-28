@@ -4,6 +4,9 @@
 - **Writing the results of a run takes less time**, most of all as CSV files: a dispatch of one full year with CSV files takes 12.4 s
   instead of 15.9 s, and the results of a model with 110 unit flows over 14,280 time steps are written in 12 s instead of 30 s.  The
   results do not change.  In the CSV files the last of the eight digits can differ by one.
+- **Excel workbooks and the results database are written much faster.**  For a dispatch of one full year the workbook takes 6 s
+  instead of 15 s and the results database 2 s instead of 17 s; for a model with 14,280 time steps 9 s instead of 22 s, and 2 s
+  instead of 20 s.  Their contents do not change, but for the column `solve` of the workbook (see Fixes).
 - **The parquet files in `output_parquet/` take half the space.**  `pandas.read_parquet` gives the same columns, order and values as
   before.  Two types no longer depend on the data: a column of numbers is always `float64` (some columns of `nodeGroup_gdt_p` were
   `int64` when they held only zeros), and a label column of a table without rows is text.  FlexTool's own
@@ -16,6 +19,10 @@
 - **The sheets of an Excel result workbook no longer depend on whether CSV files are written too.**  Until now they had a column
   `solve` when the run wrote CSV files as well, and none without.  Now they never have it: after a run that writes both, look up the
   solve of a period or time step in the CSV files.  The results database names the solve of each value as before.
+- **The results database can be written again from the parquet files of a model with DC power flow.**  `flextool-write-outputs
+  --write-methods spinedb` stopped with an internal error (`'Index' object has no attribute 'index'`) when a connection of the model
+  was in a DC power flow network, and wrote no database.  The run itself wrote it rightly.  Seen in 4.8.3; older releases were
+  not checked.
 - **A result table that is too large for a sheet of Excel is refused with a message that names the sheet**; the last rows of a table
   that only just did not fit were left out without a word.
 

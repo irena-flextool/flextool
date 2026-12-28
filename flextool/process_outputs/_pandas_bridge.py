@@ -1,7 +1,6 @@
-"""Between the pandas tables of the modules that still calculate in pandas and :class:`~flextool.result_table.ResultTable`.
+"""From the pandas tables of the modules that still calculate in pandas to :class:`~flextool.result_table.ResultTable`.
 
-:func:`from_pandas` goes when the last ``out_*`` and ``calc_*`` module returns result tables, :func:`to_pandas` with the Excel
-and the results database writers.  No new user of either.
+It goes when the last ``out_*`` and ``calc_*`` module returns result tables.  No new user.
 """
 from __future__ import annotations
 
@@ -12,9 +11,11 @@ import polars as pl
 from flextool.result_table import ResultTable
 
 
-def index_labels(index: pd.Index, prefix: "str | None" = None) -> pl.DataFrame:
-    """The labels of *index* as text, one column per level; a missing label is "".  A level without a name is "", with *prefix*
+def index_labels(index: "pd.Index | pl.DataFrame", prefix: "str | None" = None) -> pl.DataFrame:
+    """The labels of *index* (a frame of labels as it is) as text, one column per level; a missing label is "".  A level without a name is "", with *prefix*
     ``<prefix>_<i>``.  A level name used twice raises ``ValueError``."""
+    if isinstance(index, pl.DataFrame):
+        return index
     names = [str(n) if n is not None else "" if prefix is None else f"{prefix}_{i}" for i, n in enumerate(index.names)]
     if len(set(names)) != len(names):
         raise ValueError(f"a result table with two levels of the same name: {names}")
@@ -47,22 +48,3 @@ def from_pandas(table: "pd.DataFrame | pd.Series | pd.Index | ResultTable", name
         return ResultTable(index_labels(table.index), index_labels(table.columns), pl.DataFrame(cells), name)
     matrix = np.ascontiguousarray(table.to_numpy(dtype=float).T)
     return ResultTable.of_matrix(index_labels(table.index), index_labels(table.columns), matrix, name)
-
-
-def to_pandas(table: ResultTable) -> "pd.DataFrame | pd.Series | pd.Index":
-    """*table* as :func:`from_pandas` takes it."""
-    rows = _index(table.rows)
-    if table.is_set:
-        return rows
-    if table.is_total:
-        return pd.Series(table.values["c0"].to_numpy(), index=rows)
-    values = table.values.to_numpy() if table.values.width else np.empty((len(rows), 0))
-    return pd.DataFrame(values, index=rows, columns=_index(table.columns))
-
-
-def _index(labels: pl.DataFrame) -> pd.Index:
-    names = [name or None for name in labels.columns]
-    levels = [labels.to_series(i).to_list() for i in range(labels.width)]
-    if labels.width == 1:
-        return pd.Index(levels[0], name=names[0], dtype=None if levels[0] else object)
-    return pd.MultiIndex.from_arrays(levels, names=names)

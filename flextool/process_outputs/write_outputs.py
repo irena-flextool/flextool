@@ -17,7 +17,7 @@ from flextool.lean_parquet import read_lean_parquet_solve_labels, read_result_ta
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
-from flextool.process_outputs._pandas_bridge import from_pandas, index_labels, to_pandas
+from flextool.process_outputs._pandas_bridge import from_pandas, index_labels
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, SolveLabels, period_solve_labels
@@ -1011,7 +1011,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
     # Write to SpineDB results database
     if 'spinedb' in write_methods:
-        results = {name: to_pandas(table) for name, table in results.items()}
         db_url = results_db_url or (
             sqlite_url_string(os.path.join(output_location or '.', project_paths.name(project_paths.RESULTS_DB)))
         )

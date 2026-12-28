@@ -5,24 +5,15 @@ This supports the parquet-replay path of the ``spinedb`` output write-method:
 build the results SpineDB from a previously processed ``output_parquet``
 bundle with NO re-solve (and without ``output_raw`` or the input DB).
 
-``write_spinedb`` consumes exactly six attributes of ``s`` (verified in
-``write_spinedb.py``):
+``write_spinedb`` takes these attributes of ``s`` (``write_spinedb._Sets``):
 
-* ``s.solve_period_time`` — ``pd.MultiIndex(['solve','period','time'])``,
-  read as a bare attribute in ``_ensure_solve_level`` (:737) to attach a
-  ``solve`` level to every ``_dt`` frame lacking one.
-* ``s.solve_period`` — ``pd.MultiIndex(['solve','period'])``, read as a bare
-  attribute in ``_ensure_solve_level`` (:750-751) and ``_discount_factor_map``
-  (:864) to attach a ``solve`` level to ``_d`` frames.
-* ``s.process_unit`` — ``pd.Index(name='process')``, via ``getattr`` in
-  ``_iter_columns`` (:560); the set of unit process names.
-* ``s.process_connection`` — ``pd.Index(name='process')``, via ``getattr`` in
-  ``_iter_columns`` and ``_connection_triple_lookup``; the set of connection
-  process names.
-* ``s.process_source`` / ``s.process_sink`` — ``pd.MultiIndex(['process',
-  'source'])`` / ``(['process','sink'])``, the first and second node of each
-  connection, read by ``_connection_triple_lookup`` to form the
-  ``connection__node__node`` bynames.
+* ``s.solve_period_time`` — the rows ``solve, period, time`` (a polars frame here), the solve
+  that realized each step; ``s.solve_period`` — ``(solve, period)`` pairs, and ``s.solve_invest_period`` those of
+  the realized investments (:class:`~flextool.process_outputs.solve_order.SolveLabels`).
+* ``s.process_unit`` / ``s.process_connection`` — the unit and connection process
+  names.
+* ``s.process_source`` / ``s.process_sink`` — ``(process, node)`` pairs, the first and second node of each
+  connection, which form the ``connection__node__node`` bynames.
 
 All structures are rebuilt purely from the ``results`` dict (pure function,
 no randomness) and sorted canonically for cross-process determinism.
@@ -37,48 +28,28 @@ from __future__ import annotations
 import logging
 from types import SimpleNamespace
 
-import pandas as pd
+import polars as pl
+
+from flextool.result_table import ResultTable
 
 logger = logging.getLogger(__name__)
 
 
-# Frames whose first column level (or, for ``_ed_p`` capacity frames, the
-# entity index level) carries the unit / connection process name.
+# Tables whose first column level (or, for ``_ed_p`` capacity tables, the
+# entity row level) carries the unit / connection process name.
 _UNIT_PREFIX = "unit_"
 _CONNECTION_PREFIX = "connection_"
 
-def _frame_column_labels(df) -> list:
-    """Return the column labels of ``df`` as a flat list, transparently
-    handling the squeezed-``Series`` case.
 
-    ``read_lean_parquet`` (via ``write_outputs``) squeezes any frame whose
-    column axis is a single level / single column down to a ``pandas.Series``;
-    such a Series has NO ``.columns`` attribute but preserves the original
-    single column label in ``.name`` (a scalar for a 1-level frame, or a tuple
-    for a multi-level frame squeezed to one column).  Scanning only
-    ``df.columns`` would therefore silently drop the process carried by such a
-    squeezed frame.  This helper yields the label list for both shapes so the
-    process set / node map can never under-cover."""
-    cols = getattr(df, "columns", None)
-    if cols is not None:
-        return list(cols)
-    # Squeezed Series — the (only) column label survives in ``.name``.
-    name = getattr(df, "name", None)
-    if name is None:
-        return []
-    return [name]
-
-
-def build_replay_s(results: dict, invest_labels: "dict[str, str] | None" = None) -> SimpleNamespace:
+def build_replay_s(results: dict[str, ResultTable], invest_labels: "dict[str, str] | None" = None) -> SimpleNamespace:
     """Build the minimal ``s`` shim for ``write_spinedb`` from ``results``.
 
     Parameters
     ----------
-    results : dict[str, pandas.DataFrame | pandas.Series]
+    results : dict[str, ResultTable]
         Processed results keyed by RAW engine table name, exactly as the
         ``read_parquet_dir`` branch of ``write_outputs`` rebuilds them
-        (``scenario`` column level already stripped / single levels
-        squeezed).
+        (``scenario`` column level already stripped).
 
     invest_labels : dict[str, str], optional
         ``{period: solve}`` of the realized investments, as the native writer stored it in the investment tables'
@@ -89,151 +60,78 @@ def build_replay_s(results: dict, invest_labels: "dict[str, str] | None" = None)
     types.SimpleNamespace
         Object exposing ``solve_period_time``, ``solve_period``, ``solve_invest_period``,
         ``process_unit``, ``process_connection``, ``process_source`` and ``process_sink``
-        with the exact shapes ``write_spinedb`` expects, plus a
+        as ``write_spinedb`` takes them, plus a
         ``replay_solve_name`` convenience attribute (the canonical solve
         label recovered from ``node_prices_dt_e``, or ``None`` when no solve
         axis is recoverable) so the replay caller can pass the real solve
-        name to ``write_spinedb`` for the ``collapse_solve`` frames whose
+        name to ``write_spinedb`` for the ``collapse_solve`` tables whose
         single ``solve`` Map key is taken from ``solve_name``.
     """
-    solve_period_time, solve_period = _build_solve_indexes(results)
-    process_unit = _collect_process_names(results, _UNIT_PREFIX)
-    process_connection = _collect_process_names(results, _CONNECTION_PREFIX)
+    steps = _realized_steps(results)
     process_source, process_sink = _build_connection_ends(results)
-    replay_solve_name = _last_solve_name(solve_period)
-
-    labels = invest_labels or {}
-    solve_invest_period = pd.MultiIndex.from_arrays(
-        [list(labels.values()), list(labels.keys())], names=["solve", "period"])
     return SimpleNamespace(
-        solve_period_time=solve_period_time,
-        solve_period=solve_period,
-        solve_invest_period=solve_invest_period,
-        process_unit=process_unit,
-        process_connection=process_connection,
+        solve_period_time=steps,
+        solve_period=steps.select("solve", "period").unique("period", keep="last", maintain_order=True).rows(),
+        solve_invest_period=[(solve, period) for period, solve in (invest_labels or {}).items()],
+        process_unit=_collect_process_names(results, _UNIT_PREFIX),
+        process_connection=_collect_process_names(results, _CONNECTION_PREFIX),
         process_source=process_source,
         process_sink=process_sink,
-        replay_solve_name=replay_solve_name,
+        # The last solve that created a step: the final cascade ``solve_name`` of the native path, under which the
+        # ``collapse_solve`` tables (``costs_discounted_d_p``) are written as a whole.
+        replay_solve_name=steps["solve"][-1] if steps.height else None,
     )
-
-
-def _last_solve_name(solve_period: pd.MultiIndex):
-    """Return the last solve label in ``solve_period`` (creation order), or
-    ``None`` when the index is empty.
-
-    Frames written under ``collapse_solve`` (``costs_discounted_d_p``) carry
-    no per-row solve axis, so the writer wraps the whole frame under a single
-    ``solve_name`` key.  On the native path that key is the final cascade
-    ``solve_name``; the final solve label in ``node_prices`` (= last creating
-    solve, on-disk row order) reproduces it, so the parquet path emits the
-    same ``solve`` Map key."""
-    if solve_period is None or len(solve_period) == 0:
-        return None
-    return str(solve_period.get_level_values("solve")[-1])
 
 
 # ---------------------------------------------------------------------------
 # Solve reconstruction from node_prices_dt_e
 # ---------------------------------------------------------------------------
 
-def _build_solve_indexes(results: dict):
-    """Return ``(solve_period_time, solve_period)`` MultiIndexes from the
-    ``(solve, period, time)`` index of ``node_prices_dt_e``.
+def _realized_steps(results: dict[str, ResultTable]) -> pl.DataFrame:
+    """The rows ``solve, period, time`` of ``node_prices_dt_e``, in the order the solves created them, as the native
+    ``s.solve_period_time`` before the last solve of a step is chosen (which the reader of these rows does).
 
-    Native ``s.solve_period_time`` / ``s.solve_period`` are the realized
-    ``(solve, period, time)`` / ``(solve, period)`` index deduped on
-    ``(period, time)`` / ``period`` with ``keep='last'`` (the last creating
-    solve wins).  ``node_prices_dt_e`` retains the same pre-dedup
-    ``(solve, period, time)`` index in solve-creation row order, so deduping
-    it ``keep='last'`` reproduces the native winner exactly.
-
-    When ``node_prices_dt_e`` is absent or empty, return empty MultiIndexes;
-    the writer then falls back to wrapping every frame under the single
-    ``solve_name`` key (``_series_to_map`` :669-673).
+    When ``node_prices_dt_e`` is absent or without a solve, no row: every solve key of the database is then empty.
     """
-    empty_spt = pd.MultiIndex.from_arrays(
-        [[], [], []], names=["solve", "period", "time"])
-    empty_sp = pd.MultiIndex.from_arrays(
-        [[], []], names=["solve", "period"])
-
-    obj = results.get("node_prices_dt_e")
-    if obj is None:
-        return empty_spt, empty_sp
-    idx = obj.index
-    if idx is None or len(idx) == 0:
-        return empty_spt, empty_sp
-    names = list(idx.names)
-    if not {"solve", "period", "time"} <= set(names):
-        logger.debug(
-            "spinedb replay: node_prices_dt_e index %s lacks "
-            "(solve, period, time) — solve recon degraded to single wrap",
-            names)
-        return empty_spt, empty_sp
-
-    solve = idx.get_level_values("solve")
-    period = idx.get_level_values("period")
-    time = idx.get_level_values("time")
-
-    # solve_period_time: dedup on (period, time), keep='last'.
-    spt = pd.MultiIndex.from_arrays(
-        [solve, period, time], names=["solve", "period", "time"])
-    pt = pd.MultiIndex.from_arrays([period, time], names=["period", "time"])
-    keep_spt = ~pt.duplicated(keep="last")
-    solve_period_time = spt[keep_spt]
-
-    # solve_period: collapse to (solve, period), dedup on period, keep='last'.
-    sp_full = pd.MultiIndex.from_arrays(
-        [solve, period], names=["solve", "period"])
-    keep_sp = ~period.duplicated(keep="last")
-    solve_period = sp_full[keep_sp]
-
-    return solve_period_time, solve_period
+    levels = ["solve", "period", "time"]
+    prices = results.get("node_prices_dt_e")
+    if prices is None:
+        return pl.DataFrame(schema=dict.fromkeys(levels, pl.String))
+    if not set(levels) <= set(prices.rows.columns):
+        logger.debug("spinedb replay: node_prices_dt_e has the row levels %s, not (solve, period, time)", prices.rows.columns)
+        return pl.DataFrame(schema=dict.fromkeys(levels, pl.String))
+    return prices.rows.select(levels)
 
 
 # ---------------------------------------------------------------------------
 # Unit / connection process-name sets
 # ---------------------------------------------------------------------------
 
-def _collect_process_names(results: dict, prefix: str) -> pd.Index:
-    """Union the process names across all ``results`` frames whose key starts
-    with ``prefix`` (``unit_`` or ``connection_``).
+def _collect_process_names(results: dict[str, ResultTable], prefix: str) -> list[str]:
+    """Union the process names across all ``results`` tables whose key starts
+    with ``prefix`` (``unit_`` or ``connection_``), sorted.
 
-    The process name is the FIRST column level of the (scenario-stripped)
-    frame — named ``unit`` / ``connection`` / ``process`` depending on the
-    frame — or, for ``_ed_p`` capacity frames where the entity sits in the
-    index, the index level named ``unit`` / ``connection``.  Returns a
-    canonically sorted ``pd.Index(name='process')`` (matching native
-    ``s.process_unit`` / ``s.process_connection``).
+    The process name is the FIRST column level of the table — named ``unit`` / ``connection`` / ``process`` depending on the
+    table — or, for ``_ed_p`` capacity tables where the entity sits in the
+    rows, the row level named ``unit`` / ``connection``.
     """
     entity_level = "unit" if prefix == _UNIT_PREFIX else "connection"
     names: set[str] = set()
-
-    for key, df in results.items():
+    for key, table in results.items():
         if not key.startswith(prefix):
             continue
-        if df is None:
-            continue
-        # Capacity / indicator frames carry the entity in the index level.
-        idx_names = list(getattr(df.index, "names", []) or [])
-        if entity_level in idx_names:
-            names.update(df.index.get_level_values(entity_level).tolist())
-            continue
-        # Otherwise the entity is the first column level — read it via
-        # ``_frame_column_labels`` so a squeezed single-column Series (whose
-        # label lives in ``.name``, not ``.columns``) still contributes its
-        # process and the set never silently under-covers.
-        for col in _frame_column_labels(df):
-            first = col[0] if isinstance(col, tuple) else col
-            names.add(first)
-
-    return pd.Index(sorted(names), name="process")
+        if entity_level in table.rows.columns:
+            names.update(table.rows[entity_level].to_list())
+        elif not table.is_set and not table.is_total:
+            names.update(table.columns.to_series(0).to_list())
+    return sorted(names)
 
 
 # ---------------------------------------------------------------------------
 # Connection ends
 # ---------------------------------------------------------------------------
 
-def _build_connection_ends(results: dict) -> "tuple[pd.MultiIndex, pd.MultiIndex]":
+def _build_connection_ends(results: dict[str, ResultTable]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """``(process_source, process_sink)``: the first and second node of each connection, from the
     ``connection_leftward_*`` columns ``(process, first node)`` and the ``connection_rightward_*`` columns
     ``(process, second node)`` (``calc_connections``: to the left = to the first node).  The native writer takes
@@ -244,33 +142,19 @@ def _build_connection_ends(results: dict) -> "tuple[pd.MultiIndex, pd.MultiIndex
     both = sorted(p for p in left_map if p in right_map)
     for process in sorted(set(left_map) ^ set(right_map)):
         logger.debug("spinedb replay: connection '%s' has only one side in the results — no byname", process)
-    return (pd.MultiIndex.from_arrays([both, [left_map[p] for p in both]], names=["process", "source"]),
-            pd.MultiIndex.from_arrays([both, [right_map[p] for p in both]], names=["process", "sink"]))
+    return [(p, left_map[p]) for p in both], [(p, right_map[p]) for p in both]
 
 
-def _process_node_map(results: dict, direction: str) -> dict:
-    """Map ``process -> node`` from every ``connection_<direction>_*`` frame
+def _process_node_map(results: dict[str, ResultTable], direction: str) -> dict[str, str]:
+    """Map ``process -> node`` from every ``connection_<direction>_*`` table
     (``leftward`` / ``rightward``).  Columns are ``(process, node)``.
 
     Each connection has exactly one left node and one right node, so a single
-    mapping per process is correct; the first encountered wins (frames agree).
+    mapping per process is correct; the first encountered wins (tables agree).
     """
-    needle = f"connection_{direction}_"
     out: dict[str, str] = {}
-    for key, df in results.items():
-        if not key.startswith(needle):
-            continue
-        if df is None:
-            continue
-        # ``_frame_column_labels`` covers the squeezed single-column Series
-        # case (label in ``.name``), so a connection whose only directional
-        # frame was squeezed still maps its node.
-        for col in _frame_column_labels(df):
-            if not isinstance(col, tuple) or len(col) < 2:
-                # Expected (process, node); skip malformed.
-                continue
-            process, node = col[0], col[1]
-            out.setdefault(process, node)
+    for key, table in results.items():
+        if key.startswith(f"connection_{direction}_") and table.columns.width >= 2:
+            for process, node, *_ in table.columns.iter_rows():
+                out.setdefault(process, node)
     return out
-
-

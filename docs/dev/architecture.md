@@ -593,7 +593,7 @@ Output formatting:
   write_outputs.py               ALL_OUTPUTS list + orchestrator.  Every result is a ResultTable from here on.
   _run_order.py                  Periods and steps of the tables in the order of the run.
   _csv_tables.py                 The CSV file of a table.
-  _pandas_bridge.py              pandas <-> ResultTable, for the modules that still calculate in pandas.
+  _pandas_bridge.py              pandas -> ResultTable, for the modules that still calculate in pandas.
   _excel_writer.py               The result workbooks of a scenario and of a comparison.
   write_spinedb.py               The results database; spinedb_replay.py: its sets, from the parquet files alone.
 ```

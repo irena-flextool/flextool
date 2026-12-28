@@ -15,6 +15,8 @@
     `on_rows`, `times_column`, `pick`.  An empty cell of a partner that is there makes the result empty; sums skip empty cells.
   - polars leaves out `+ 0.0`: use `without_negative_zero()`.  `group_by` and joins need `maintain_order`.
   - Prove a change that should not change results with `tools/result_snapshot.py`.
+  - **Text tables** go through every writer; a results-database parameter of one is a line in `SPINEDB_OUTPUT_SPEC` as any other.
+  - Code that creates millions of objects (cells, map values) runs under `common_utils.garbage.no_cycle_collection`.
 - **Vectorized, set-based calculations.** Build the column set first (`Index.intersection`, membership in
   `s.process_unit` / `s.process_connection` / `s.node_state`), then one vector op (`.mul`,
   `.groupby(level=...).sum()`).  No Python loops over entities, periods or time steps; the only accepted loop is over
