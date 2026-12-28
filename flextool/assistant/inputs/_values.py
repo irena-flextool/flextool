@@ -285,7 +285,6 @@ def shape_of(entity_class: str, parameter: str, entity: str, value: Any) -> tupl
         _SHAPE_LABELS,
         _infer_silent_default_labels,
         _label_path_problem,
-        PERIOD_TIME_PARAMS,
         allowed_shapes_in_words,
         check_index_name_path,
     )
@@ -306,7 +305,7 @@ def shape_of(entity_class: str, parameter: str, entity: str, value: Any) -> tupl
     depth = len(labels)
     candidates = [s for s in allowed if len(_SHAPE_LABELS[s]) == depth]
     if candidates and all(s in _FACET_SHAPES for s in candidates):               # price-ladder tiers
-        problem = _label_path_problem(tuple(labels), allowed, key in PERIOD_TIME_PARAMS)
+        problem = _label_path_problem(tuple(labels), allowed)
         if problem is None:
             return allowed_shapes_in_words(set(candidates)), None
         return stored_shape(value), f"{problem}. This parameter takes {allowed_shapes_in_words(allowed)}."

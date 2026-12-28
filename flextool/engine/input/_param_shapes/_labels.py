@@ -12,7 +12,6 @@ import polars as pl
 from flextool.engine.input._param_shapes._source import _entity_dim_columns_for_frame, _run_memo, _try_parameter_frame
 from flextool.engine.input._param_shapes._table import (
     PARAM_ALLOWED_SHAPES,
-    PERIOD_TIME_PARAMS,
     _CURVE_SHAPES,
     _FACET_SHAPES,
 )
@@ -275,13 +274,12 @@ def _entity_text(entity: "tuple[str, ...]") -> str:
     return "/".join(str(e) for e in entity)
 
 
-def _label_path_problem(path: "tuple[str | None, ...]", allowed: "set[Shape]",
-                        period_time_param: bool) -> "str | None":
+def _label_path_problem(path: "tuple[str | None, ...]", allowed: "set[Shape]") -> "str | None":
     """Why one value with raw per-level labels *path* cannot be one of the *allowed* shapes, or None.
 
     (1) its depth is not the rank of an allowed shape; (2) an explicit label is one that no allowed shape of
-    that depth has at that level (a period / time parameter places its levels by label, so there the order of
-    ``period`` and ``time`` is free).  Silent labels (``x`` / empty) are accepted: their axis is decided from
+    that depth has at that level (so a map over time and then periods is refused: the per-solve tables do not read
+    it).  Silent labels (``x`` / empty) are accepted: their axis is decided from
     the value's keys later.  Price-ladder levels: level 1 of a 3-level ladder is the period (named ``period``
     or unnamed); the tier and price / quantity levels may have any name except ``period`` / ``time``.  Part-load
     curve levels: level 1 of a 2-level curve is the period (named ``period`` or unnamed); the load level may have
@@ -291,7 +289,7 @@ def _label_path_problem(path: "tuple[str | None, ...]", allowed: "set[Shape]",
     """
     if allowed & _FACET_SHAPES and allowed - _FACET_SHAPES:
         if is_ladder_path(tuple(path)):
-            return _label_path_problem(path, allowed & _FACET_SHAPES, False)
+            return _label_path_problem(path, allowed & _FACET_SHAPES)
         allowed = allowed - _FACET_SHAPES
     norm = ["time" if n == "t" else n for n in (_normalise_label(lbl) for lbl in path)]
     depth = len(norm)
@@ -325,11 +323,7 @@ def _label_path_problem(path: "tuple[str | None, ...]", allowed: "set[Shape]",
         return None
     for shape in candidates:
         labels = _SHAPE_LABELS[shape]
-        if period_time_param:
-            names = [n for _pos, n in explicit]
-            if all(n in labels for n in names) and len(set(names)) == len(names):
-                return None
-        elif all(labels[pos] == n for pos, n in explicit):
+        if all(labels[pos] == n for pos, n in explicit):
             return None
     named = ", ".join(f"level {pos + 1} {path[pos]!r}" for pos, _n in explicit)
     return f"the index levels of the value are named {named}"
@@ -368,10 +362,9 @@ def entity_label_path_error(entity_class: str, parameter_name: str,
     database values (``input_derivation._validators``), so both give the same message."""
     if allowed is None:
         allowed = PARAM_ALLOWED_SHAPES[(entity_class, parameter_name)]
-    pt = (entity_class, parameter_name) in PERIOD_TIME_PARAMS
     problems = []
     for entity, path in sorted(paths.items()):
-        problem = _label_path_problem(tuple(path), allowed, pt)
+        problem = _label_path_problem(tuple(path), allowed)
         if problem is not None:
             problems.append(f"{entity_class} {_entity_text(entity)!r}, parameter {parameter_name!r}: {problem}")
     if not problems:

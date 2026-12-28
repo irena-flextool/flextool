@@ -600,3 +600,22 @@ def test_stochastic_time_map_beside_unnamed_and_named_maps(tmp_path, order):
     rows = res.frame.sort("name", "period", "t").select("name", "period", "t", "value").rows()
     assert rows == [("a", None, "t01", 0.5), ("a", None, "t02", 0.6),
                     ("b", "p2025", None, 0.7), ("b", "p2030", None, 0.8)]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("beside", ["alone", "unnamed", "named"])
+def test_map_over_time_then_periods_is_refused_by_name(tmp_path, order, beside):
+    """No parameter takes a map over time and then periods.  The error names the entity, whatever stands beside it and
+    in both database orders.  Before: "authored by (unknown)", and beside an unnamed map one order read it."""
+    def two_d(outer_keys, outer, inner_keys, inner):
+        return _m(outer_keys, [_m(inner_keys, [1.0, 2.0], inner) for _ in outer_keys], outer)
+    rows = [("a", two_d(TIMESTEPS, "time", PERIODS, "period")), ("c", 5.0)]
+    if beside != "alone":
+        names = ("period", "time") if beside == "named" else (None, None)
+        rows.insert(1, ("b", two_d(PERIODS, names[0], TIMESTEPS, names[1])))
+    url = _build_db(tmp_path / "db.sqlite", "node", "penalty_up", rows, order=order)
+    reader, _ = _reader(url, "no_enums")
+    with pytest.raises(FlexToolConfigError) as err:
+        resolve_param_shape(reader, "node", "penalty_up", period_filter=_dt(None))
+    assert str(err.value).startswith("node 'a', parameter 'penalty_up': the index levels of the value are named "
+                                     "level 1 'time', level 2 'period'. This parameter takes ")
