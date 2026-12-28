@@ -38,8 +38,16 @@ def _named(frame: "pl.DataFrame | None", names: "list[str] | None" = None) -> "p
                         pl.col(number).cast(pl.Float64).alias("value"))
 
 
-def _none(numbers) -> bool:
-    return numbers is None or len(numbers) == 0
+def _has_numbers(sol, numbers: str, names: str) -> bool:
+    """False when the solver returned no ``numbers`` (``row_dual`` / ``col_dual``: None or empty).  An error when the
+    Solution has LP names and they are more or fewer: polar-high reads by position and sees only a family past the end."""
+    values, lp_names = getattr(sol, numbers), getattr(sol, names)
+    if values is None or len(values) == 0:
+        return False
+    if lp_names and len(lp_names) != len(values):
+        raise RuntimeError(f"The solution does not line up with the LP: {len(values)} {numbers} values for "
+                           f"{len(lp_names)} LP names")
+    return True
 
 
 def family_values(sol, name: str) -> "pl.DataFrame | None":
@@ -49,13 +57,13 @@ def family_values(sol, name: str) -> "pl.DataFrame | None":
 
 def family_reduced_costs(sol, name: str) -> "pl.DataFrame | None":
     """The reduced costs of the variable ``name`` (:func:`_frame`); None too when the solver returned none."""
-    return None if _none(sol.col_dual) else _frame(sol, name, sol.reduced_cost)
+    return _frame(sol, name, sol.reduced_cost) if _has_numbers(sol, "col_dual", "col_names") else None
 
 
 def family_duals(sol, name: str) -> "pl.DataFrame | None":
     """``(*index columns, value)`` (index as Utf8, value Float64) of the constraint family ``name``, in LP order; None
     when the solve has no row of it, or the solver returned no duals (the result files of Gurobi, COPT and Xpress)."""
-    if _none(sol.row_dual):
+    if not _has_numbers(sol, "row_dual", "row_names"):
         return None
     try:
         return _named(sol.dual(name))

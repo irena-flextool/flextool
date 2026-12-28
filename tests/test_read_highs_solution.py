@@ -251,6 +251,19 @@ def test_extract_duals_with_another_index_are_left_out(caplog: pytest.LogCapture
     assert caplog.text.count("minInvest_entity_total_path_p") == 1
 
 
+@pytest.mark.parametrize("source", ["row_dual", "col_dual"])
+@pytest.mark.parametrize("n", [1, 3])
+def test_extract_stops_for_more_or_fewer_duals_than_lp_names(source, n) -> None:
+    """An LP of two columns and two rows, with their names, and 1 or 3 numbers: neither may be read by position."""
+    rows = [("nA", "d1", "t1", 1.0), ("nB", "d1", "t1", 2.0)]
+    sol = hand_solution({"v_state": (_STATE, rows)}, duals={"nodeBalance_eq": (_STATE, rows)})
+    sol.row_names, sol.col_names = ["r1", "r2"], ["c1", "c2"]
+    setattr(sol, source, np.ones(n))
+    with pytest.raises(RuntimeError, match=f"{n} {source} values for 2 LP names"):
+        extract_variable(sol, "nodeBalance_eq" if source == "row_dual" else "v_state", ("node",), solve_name="s1",
+                         source=source)
+
+
 def test_duals_without_the_constraint_index_are_an_error() -> None:
     """A Solution built for a solve in another process without ``constraints=``: polar-high's error, not a table without
     prices."""
