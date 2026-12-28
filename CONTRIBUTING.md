@@ -539,7 +539,7 @@ cap in `pyproject.toml`; so does polar-high, which builds every LP. The rest
 | `pandas` | `<4` (next major) | floor `>=2.2.3` is spinedb-api's own requirement |
 | `spinedb-api` | `<0.37` (next minor) | 0.x: minor releases break the API (0.33, 0.34, 0.36); `>=0.36.5` for the `parameter_group` table |
 | `highspy` | `<1.16` (next minor) | patch releases allowed; `>=1.15.1`: from 1.15 the Windows wheel ships its own `msvcp140.dll` (1.14.0 import-crashes on Windows 10 1809 / Server 2019, HiGHS#2964) |
-| `polar-high` | `<3.17` (next minor) | fixes (3.16.x) need no FlexTool release; a new minor comes with one that was tested with it |
+| `polar-high` | `<3.18` (next minor) | fixes (3.17.x) need no FlexTool release; a new minor comes with one that was tested with it |
 
 When an older highspy crashes natively, `flextool/env_check.py` offers
 `pip install "highspy>=1.15.1,<1.16"` (FlexTool's own requirement).
