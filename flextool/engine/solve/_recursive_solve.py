@@ -136,8 +136,10 @@ class RecursiveSolveBuilder:
         #: ``{complete solve: {period: its steps}}`` of the periods that it is run for: what its rolls are to realize
         #: together, of the periods that it realizes (``_realized_overlap.unrealized_steps``).
         self.steps_to_run: dict[str, dict[str, list]] = {}
-        #: The complete solves whose rolls a ``rolling_duration`` ends, their own or that of a solve above them.
-        self.shortened: set[str] = set()
+        #: ``{period: the steps that a rolling_duration cuts off}``, of whichever solve has it.
+        self.cut_off: dict[str, list] = {}
+        # ``{(contained solve, period): [(the solve that contains it, the steps that it hands down), ...]}``.
+        self._handed_down: dict[tuple[str, str], list[tuple[str, list]]] = {}
 
     # ------------------------------------------------------------------
     # Rolling expansion
@@ -477,6 +479,12 @@ class RecursiveSolveBuilder:
             parent_roll_lists[roll_name] = parent_info.roll
 
         active_time_lists.update(roll_active_time_lists)
+        if duration != -1:
+            # The rolls realize the list from its start up to where the duration ends.
+            left = sum(len(steps) for rolled in roll_realized_time_lists.values() for steps in rolled.values())
+            for period, steps in full_active_time_list.items():
+                self.cut_off.setdefault(period, []).extend(steps[left:])
+                left = max(left - len(steps), 0)
 
         # For rolling solves, fix_storage and realized are the same
         # (the "jump" portion).
@@ -686,6 +694,28 @@ class RecursiveSolveBuilder:
         self.logger.error(message)
         raise FlexToolConfigError(message)
 
+    def _check_time_once(self, solve: str, parent: str, time_list: dict) -> None:
+        """Stop the run when *parent* hands time to the rolling solve *solve* that another containing solve did already
+        (*time_list*, the steps of *solve* in it).
+
+        The rolls of the second run would take the place of those of the first; and a solve that does not roll hands down
+        whole periods, so two that each have a part of a period would each start the period again, with a plan for a part.
+        """
+        for period, steps in time_list.items():
+            earlier = self._handed_down.setdefault((solve, period), [])
+            for first, handed in earlier:
+                if first != parent and not {step.index for step in handed}.isdisjoint(step.index for step in steps):
+                    message = (
+                        f"Solve '{solve}' is contained in '{first}' and in '{parent}', and both hand down the same time of "
+                        f"period {period} to it: it would run over that time twice, and the second run would replace the "
+                        f"results of the first. Let each containing solve realize a period of its own, or contain a "
+                        f"different solve in each. Two containing solves can also share a period when both have solve_mode "
+                        f"rolling_window and their timesets do not overlap."
+                    )
+                    self.logger.error(message)
+                    raise FlexToolConfigError(message)
+            earlier.append((parent, steps))
+
     def _kept_name_message(self, name: str, first_parent: str, parent: str) -> str:
         """The error of a contained single solve that shares several periods with each of two solves."""
         def of(solve: str) -> str:
@@ -816,8 +846,6 @@ class RecursiveSolveBuilder:
 
         solve_mode = self.state.solve.solve_modes.get(new_name, "single_solve")
         above = self._renamed_from.get(parent_info.solve, parent_info.solve)
-        if above in self.shortened:
-            self.shortened.add(solve)
         if roll_steps is not None:
             in_roll = self._steps_in_roll(new_name, full_active_time_list, parent_info.solve, roll_steps)
             pair = (solve, above)
@@ -832,8 +860,8 @@ class RecursiveSolveBuilder:
         if solve_mode == "rolling_window":
             # A solve inside a rolling solve covers what the roll realizes; its own rolling_duration is not read.
             duration = -1.0 if roll_steps is not None else float(self.state.solve.rolling_times[new_name][2])
-            if duration != -1:
-                self.shortened.add(solve)
+            if above:
+                self._check_time_once(solve, above, full_active_time_list)
             result = self._process_rolling_solve(new_name, solve, full_active_time_list, parent_info, duration)
         else:
             if parent_info.solve:

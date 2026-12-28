@@ -455,18 +455,19 @@ def test_the_look_ahead_of_a_solve_and_how_far_its_rolls_have_looked():
 
 def test_the_steps_that_no_solve_realizes_are_found_and_named(caplog):
     """The rolls of ``d`` realize t1, t2 and t6 of the 9 h of p, and ``u`` t3 and t4 in one step of 2 h: t5 and t7 to t9 are
-    missing.  ``d`` holds r too but does not realize it.  A ``rolling_duration`` ends ``c`` after t3 of the 6 h of q, so t4 to
-    t6 are no loss; t2 is."""
+    missing.  ``d`` holds r too but does not realize it.  ``c`` realizes t1 and t3 of the 6 h of q, and a ``rolling_duration`` cuts
+    off t5 and t6: these are no loss, t2 and t4 are."""
     realized = {"u": {"p": _coarse(3, 4, 2)}, "d_roll_0": {"p": _window(1, 2)}, "d_roll_1": {"p": _window(6, 6)},
                 "c_roll_0": {"q": _window(1, 1)}, "c_roll_1": {"q": _window(3, 3)}}
     complete = {"u": "u", "d_roll_0": "d", "d_roll_1": "d", "c_roll_0": "c", "c_roll_1": "c"}
-    missing = unrealized_steps({"d": {"p": _window(1, 9), "r": _window(1, 9)}, "c": {"q": _window(1, 6)}}, {"c"}, realized,
+    missing = unrealized_steps({"d": {"p": _window(1, 9), "r": _window(1, 9)}, "c": {"q": _window(1, 6)}},
+                               {"q": _window(5, 6)}, realized,
                                complete, {solve: {"q" if solve.startswith("c") else "p"} for solve in realized}, _hourly_span)
     assert {solve: {p: _steps(periods, p) for p in periods} for solve, periods in missing.items()} == {
-        "d": {"p": [_ts(5), _ts(7), _ts(8), _ts(9)]}, "c": {"q": [_ts(2)]}}
+        "d": {"p": [_ts(5), _ts(7), _ts(8), _ts(9)]}, "c": {"q": [_ts(2), _ts(4)]}}
 
     with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
         assert warn_unrealized_steps(missing) == 2
     assert _warnings(caplog) == ["Warning: the results lack 4 time steps of solve 'd' (1 period) [W-0560]",
-                                 "Warning: the results lack 1 time step of solve 'c' (1 period) [W-0560]"]
+                                 "Warning: the results lack 2 time steps of solve 'c' (1 period) [W-0560]"]
     assert "p: t0005, t0007-t0009" in caplog.text

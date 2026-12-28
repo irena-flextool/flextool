@@ -407,7 +407,7 @@ def native_run_model(state, solver) -> int:
     )
     # Time that a solve is run for and nobody realizes: the results would lack it.
     warn_unrealized_steps(unrealized_steps(
-        solve_builder.steps_to_run, solve_builder.shortened, _sub_solve_realized, complete_solve, _realized_period_names,
+        solve_builder.steps_to_run, solve_builder.cut_off, _sub_solve_realized, complete_solve, _realized_period_names,
         spans_of_time_index(_time_index)))
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).

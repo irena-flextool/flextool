@@ -247,8 +247,15 @@ def expand_market_design(builder: "RecursiveSolveBuilder", design_solve: str,
     stage_times = {stage.name: active_time(builder.state, stage.name) for stage in design.stages}
     duration = float(sc.rolling_times[design_solve][2]) if len(sc.rolling_times.get(design_solve) or []) > 2 else -1.0
     realized = {stage.name: {str(t[1]) for t in sc.realized_periods.get(stage.name, [])} for stage in design.stages}
-    planned = plan_stage_rolls(design, active_time(builder.state, design_solve), stage_times,
-                               realized_periods=realized, duration=duration)
+    design_time = active_time(builder.state, design_solve)
+    planned = plan_stage_rolls(design, design_time, stage_times, realized_periods=realized, duration=duration)
+    # What the run is to realize: the steps of the last stage, less those that the duration cuts off.
+    builder.steps_to_run[design.realization.name] = dict(stage_times[design.realization.name])
+    if duration != -1:
+        clock = DesignClock(design_time)
+        for period, entries in design_time.items():
+            builder.cut_off.setdefault(period, []).extend(
+                e for e in entries if clock.hour[(str(period), str(e.timestep))] >= duration - _EPS)
 
     result = SolveResult()
     names: dict[str, list[str]] = {stage.name: [] for stage in design.stages}
