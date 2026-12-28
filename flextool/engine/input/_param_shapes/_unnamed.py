@@ -36,6 +36,27 @@ def _keys(df: "pl.DataFrame", skip: "tuple[str, ...]" = ("name", "value")) -> "s
     return {str(v) for c in df.columns if c not in skip for v in df.get_column(c).drop_nulls().to_list()}
 
 
+def _listed_periods(source: "InputSource", entity_class: str, parameter_name: str) -> "set[str]":
+    """The periods of a parameter that some entities give as an array and others as a map: the values of the arrays and the
+    keys of the maps, each kind read on its own view (in one frame the positions of an array stand among the keys)."""
+    try:
+        paths = source.parameter_entity_label_paths(entity_class, parameter_name)
+    except (AttributeError, KeyError):
+        return set()
+    # The label path of an array is ("",); a map without a name has None there.
+    arrays = frozenset(e for e, p in paths.items() if p == ("",))
+    maps = frozenset(e for e, p in paths.items() if p and p != ("",))
+    out: "set[str]" = set()
+    if arrays:
+        view = _view_without(source, entity_class, parameter_name, frozenset(paths) - arrays, "period_arrays")
+        out |= {v for v in view.parameter_explicit(entity_class, parameter_name).get_column("value").to_list()
+                if isinstance(v, str)}
+    if maps:
+        view = _view_without(source, entity_class, parameter_name, frozenset(paths) - maps, "period_maps")
+        out |= _keys(view.parameter_explicit(entity_class, parameter_name))
+    return out
+
+
 def _run_vocabulary(source: "InputSource") -> "tuple[frozenset[str], frozenset[str]]":
     """``(periods, time steps)`` of the scenario: the periods its solves and models name, and the steps of its
     timelines.  Both empty for a source without a timeline.  Memoised on the run's reader."""
@@ -43,15 +64,13 @@ def _run_vocabulary(source: "InputSource") -> "tuple[frozenset[str], frozenset[s
         timeline = _try_parameter_frame(source, "timeline", "timestep_duration")
         steps = _keys(timeline) if timeline is not None else set()
         periods: "set[str]" = set()
-        for key in (*_PERIOD_KEYED, *_PERIOD_LISTS) if steps else ():
+        for key in _PERIOD_KEYED if steps else ():
             df = _try_parameter_frame(source, *key)
             if df is None:
                 continue
-            index = {c for c in df.columns if c not in ("name", "value")}
-            if key in _PERIOD_LISTS and "_array_index" in index:
-                periods |= {str(v) for v in df.get_column("value").drop_nulls().to_list()}
-            else:
-                periods |= _keys(df)
+            periods |= _keys(df)
+        for key in _PERIOD_LISTS if steps else ():
+            periods |= _listed_periods(source, *key)
         return frozenset(periods), frozenset(steps)
     return _run_memo(source, ("run_vocabulary",), read)
 

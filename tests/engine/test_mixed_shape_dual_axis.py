@@ -108,20 +108,26 @@ def _build_db_of(path: Path, keys: list[tuple[str, str]], rows: list[tuple[str, 
     return url
 
 
-def _add_timeline(url: str, timesteps=TIMESTEPS, periods=PERIODS) -> None:
-    """Add the timeline of *timesteps* (one hour each) and a solve over *periods* to a database of :func:`_build_db_of`."""
+def _add_values(url: str, entity_class: str, parameter: str, values: dict) -> None:
+    """Add the parameter with *values* ``{entity: value}`` to a database of :func:`_build_db_of`; the class and the entities
+    are added when missing."""
     from spinedb_api.parameter_value import to_database
 
     with open_database_mapping(url) as db:
-        for cls, par, name, value in (("timeline", "timestep_duration", "tl", _m(timesteps, [1.0] * len(timesteps), "time")),
-                                      ("solve", "period_timeset", "s1", _m(periods, ["ts"] * len(periods), "period"))):
+        db.add_or_update_entity_class(name=entity_class)
+        db.add_parameter_definition(entity_class_name=entity_class, name=parameter)
+        for entity, value in values.items():
             packed, kind = to_database(value)
-            db.add_entity_class(name=cls)
-            db.add_parameter_definition(entity_class_name=cls, name=par)
-            db.add_entity(entity_class_name=cls, name=name)
-            db.add_parameter_value(entity_class_name=cls, entity_byname=(name,), value=packed, type=kind,
-                                   parameter_definition_name=par, alternative_name="Base")
-        db.commit_session("timeline")
+            db.add_or_update_entity(entity_class_name=entity_class, name=entity)
+            db.add_parameter_value(entity_class_name=entity_class, entity_byname=(entity,), value=packed, type=kind,
+                                   parameter_definition_name=parameter, alternative_name="Base")
+        db.commit_session(parameter)
+
+
+def _add_timeline(url: str, timesteps=TIMESTEPS, periods=PERIODS) -> None:
+    """Add the timeline of *timesteps* (one hour each) and a solve over *periods* to a database of :func:`_build_db_of`."""
+    _add_values(url, "timeline", "timestep_duration", {"tl": _m(timesteps, [1.0] * len(timesteps), "time")})
+    _add_values(url, "solve", "period_timeset", {"s1": _m(periods, ["ts"] * len(periods), "period")})
 
 
 def _reader(url, mode, *, periods=PERIODS, timesteps=TIMESTEPS):
@@ -738,3 +744,24 @@ def test_an_empty_map_is_no_value_and_changes_no_other_entity(tmp_path, order, n
         reader, _ = _reader(url, "no_enums")
         _res, mat = _broadcast_rows(reader, None, "node", "penalty_up")
         assert _cells(mat) == want
+
+
+def test_the_positions_of_a_period_array_are_no_periods(tmp_path):
+    """Solve s1 lists its invest_periods as an array, s2 as a map (one of two levels, as a sequence of investment solves).
+    The timeline's steps are named 0 and 1, as the array's positions: the unnamed {0: 1, 1: 2} is a time map.  The names in
+    the array and in both levels of the map are periods."""
+    from spinedb_api.parameter_value import Array
+
+    from flextool.engine.input._param_shapes._unnamed import _run_vocabulary
+
+    url = _build_db_of(tmp_path / "db.sqlite", [("node", "penalty_up")], [("a", _m(["0", "1"], [1.0, 2.0]))])
+    _add_timeline(url, timesteps=["0", "1"], periods=["p2025"])
+    _add_values(url, "solve", "invest_periods", {
+        "s1": Array(["p2030", "p2035"], index_name="period"),
+        "s2": _m(["p2040"], [_m(["p2045"], ["yes"])])})
+    reader, _ = _reader(url, "no_enums")
+    assert _run_vocabulary(reader) == ({"p2025", "p2030", "p2035", "p2040", "p2045"}, {"0", "1"})
+    resolved = resolve_param_shape(reader, "node", "penalty_up",
+                                   period_filter=_dt(None, periods=["p2030"], timesteps=["0", "1"]))
+    assert resolved.shape is Shape.MAP_TIME
+    assert resolved.frame.sort("t").select("t", "value").rows() == [("0", 1.0), ("1", 2.0)]
