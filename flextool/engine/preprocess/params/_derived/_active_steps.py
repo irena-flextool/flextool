@@ -147,7 +147,13 @@ def _dt_period_active_steps_from_workdir(
         timeline_per_period[d] = rows_sorted["timeline"][0]
         per_period[d] = list(zip(rows_sorted["t"].to_list(),
                                     rows_sorted["rank"].to_list()))
-    step_space = _to_solve_step_space(per_period, timeline_per_period, workdir, provider)
+    # A period label has no steps of its own, but its row list of ``steps_in_timeline`` is its whole timeline: when
+    # every period of a timeline is a forecast branch period, no other list has the steps between the blocks.
+    timeline_of_rows = dict(timeline_per_period)
+    for label, branch in zip(pb_wd["d"].cast(pl.Utf8).to_list(), pb_wd["b"].cast(pl.Utf8).to_list()):
+        if branch in timeline_per_period:
+            timeline_of_rows.setdefault(label, timeline_per_period[branch])
+    step_space = _to_solve_step_space(per_period, timeline_per_period, workdir, provider, timeline_of_rows)
     for d, steps in per_period.items():
         if not steps:
             continue
@@ -167,9 +173,10 @@ def _dt_period_active_steps_from_workdir(
     )
 
 
-def _solve_step_positions(timeline_for_period: dict[str, str], workdir: "Path | None",
+def _solve_step_positions(timeline_of_rows: dict[str, str], workdir: "Path | None",
                           provider: "object | None") -> "dict[tuple[str, str], int] | None":
     """``{(timeline, t): 1-based position}`` of every step in the solve's own timeline of each original timeline.
+    *timeline_of_rows* is the original timeline of each period of ``steps_in_timeline``, period labels included.
 
     Read from ``solve_data/steps_in_timeline`` (every step of each period's timeline, in timeline order; under a
     solve-level ``new_stepduration`` the aggregated timeline, whose gap chunks keep the gaps between timeset
@@ -188,20 +195,22 @@ def _solve_step_positions(timeline_for_period: dict[str, str], workdir: "Path | 
         steps_of.setdefault(d, []).append(t)
     best: dict[str, list[str]] = {}
     for d, steps in steps_of.items():
-        tl = timeline_for_period.get(d)
+        tl = timeline_of_rows.get(d)
         if tl is not None and len(steps) > len(best.get(tl, ())):
             best[tl] = steps
     return {(tl, t): i + 1 for tl, steps in best.items() for i, t in enumerate(steps)}
 
 
 def _to_solve_step_space(per_period: dict[str, list[tuple[str, int]]], timeline_for_period: dict[str, str],
-                         workdir: "Path | None", provider: "object | None") -> bool:
+                         workdir: "Path | None", provider: "object | None",
+                         timeline_of_rows: "dict[str, str] | None" = None) -> bool:
     """Re-rank ``per_period`` in place by position in the solve's own timeline (:func:`_solve_step_positions`).
 
     The rank difference of two steps is then ``make_step_jump``'s ``jump``: 1 exactly for steps adjacent on the
     timeline, also for aggregated ``new_stepduration`` steps, and > 1 across a gap.  Without the solve's timeline
-    (or when a step is missing from it) the raw timeline ranks stay; returns whether the re-rank was applied."""
-    positions = _solve_step_positions(timeline_for_period, workdir, provider)
+    (or when a step is missing from it) the raw timeline ranks stay; returns whether the re-rank was applied.
+    *timeline_of_rows*: *timeline_for_period* and the period labels (default: without labels)."""
+    positions = _solve_step_positions(timeline_of_rows or timeline_for_period, workdir, provider)
     if not positions:
         return False
     reranked: dict[str, list[tuple[str, int]]] = {}
