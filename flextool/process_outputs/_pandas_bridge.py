@@ -33,13 +33,18 @@ def index_labels(index: pd.Index, prefix: "str | None" = None) -> pl.DataFrame:
 
 
 def from_pandas(table: "pd.DataFrame | pd.Series | pd.Index | ResultTable", name: str = "") -> ResultTable:
-    """The result table *table*, called *name*: a frame, a Series (a total per row) or an Index (a set)."""
+    """The result table *table*, called *name*: a frame (one with a text in a cell is a text table), a Series (a total per row) or
+    an Index (a set)."""
     if isinstance(table, ResultTable):
         return table
     if isinstance(table, pd.Index):
         return ResultTable.set_of(index_labels(table), name)
     if isinstance(table, pd.Series):
         return ResultTable.total(index_labels(table.index), pl.Series(table.to_numpy(dtype=float)), name)
+    if any(isinstance(cell, str) for i in range(table.shape[1]) if not pd.api.types.is_numeric_dtype(table.dtypes.iloc[i])
+           for cell in table.iloc[:, i]):
+        cells = {f"c{i}": pl.Series([None if pd.isna(cell) else cell for cell in table.iloc[:, i]], dtype=pl.String) for i in range(table.shape[1])}
+        return ResultTable(index_labels(table.index), index_labels(table.columns), pl.DataFrame(cells), name)
     matrix = np.ascontiguousarray(table.to_numpy(dtype=float).T)
     return ResultTable.of_matrix(index_labels(table.index), index_labels(table.columns), matrix, name)
 

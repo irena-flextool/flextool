@@ -16,6 +16,7 @@ from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs._output_settings import _parse_rename_entry, check_rename_names
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._pandas_bridge import from_pandas
 
 from flextool.scenario_comparison.config_builder import discover_dispatch_entities
 from flextool.scenario_comparison.data_models import DispatchMappings
@@ -540,7 +541,7 @@ def run(
                 sheets.append((sheet_name, name, df))
         sheets.sort(key=lambda x: x[0].lower())
 
-        write_excel_with_metadata(excel_path, sheets, ctx=unit_ctx)
+        write_excel_with_metadata(excel_path, [(sheet, name, from_pandas(df, name)) for sheet, name, df in sheets], ctx=unit_ctx)
         for note in unit_differences(sheets, unit_ctx):
             print(note)
         print(f'\nWrote comparison of {len(scenario_folders)} scenarios to xlsx file: {excel_path}')

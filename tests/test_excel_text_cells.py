@@ -13,9 +13,10 @@ import pandas as pd
 from flextool.process_outputs._excel_writer import write_excel_with_metadata
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests._support.result_frames import table
 from tests.db_utils import new_db, round_trip
 
-NAMES = ["=1+1", "+A1", "@SUM(A1)", '=HYPERLINK("http://example.invalid","x")', "http://example.invalid"]
+NAMES = ["=1+1", "+A1", "@SUM(A1)", '=HYPERLINK("http://example.invalid","x")', "http://example.invalid", "{=1+1}"]
 
 
 def _cells(path: Path) -> list:
@@ -26,7 +27,7 @@ def _cells(path: Path) -> list:
 def test_result_workbook_writes_names_as_text(tmp_path: Path) -> None:
     df = pd.DataFrame({"value": [1.0] * len(NAMES)}, index=pd.Index(NAMES, name="unit"))
     path = tmp_path / "out.xlsx"
-    write_excel_with_metadata(path, [("unit_flow", "unit_flow_d", df)])
+    write_excel_with_metadata(path, [("unit_flow", "unit_flow_d", table(df))])
     cells = _cells(path)
     assert not [c.coordinate for c in cells if c.data_type == "f"]
     values = {c.value for c in cells}

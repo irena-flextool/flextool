@@ -9,8 +9,9 @@ import polars as pl
 import pytest
 
 from flextool.lean_parquet import read_result_table, write_result_table
-from flextool.process_outputs._csv_tables import with_solves, write_table_csv
+from flextool.process_outputs._csv_tables import write_table_csv
 from flextool.process_outputs._pandas_bridge import from_pandas
+from flextool.process_outputs.solve_order import with_solves
 from flextool.result_table import MissingLabels, ResultTable, TextTable
 
 # Three steps of 2 h: p10 comes before p5 in the run.  u1 and u2 give to the node n, u3 (without any value) to m.

@@ -22,6 +22,8 @@ from flextool.process_outputs._output_meta import (
     result_variant_summary,
 )
 
+from tests._support.result_frames import table
+
 # ── CSV sidecar: datapackage_resource ───────────────────────────────────────
 
 def test_datapackage_resource_tags_measure_and_dimension_fields():
@@ -87,7 +89,7 @@ def test_excel_writer_embeds_metadata_sheet(tmp_path):
     )
     xlsx = tmp_path / "out.xlsx"
     write_excel_with_metadata(
-        str(xlsx), [("annualized costs", "annualized_costs_d_p", df)])
+        str(xlsx), [("annualized costs", "annualized_costs_d_p", table(df))])
 
     wb = openpyxl.load_workbook(xlsx)
     assert "_output_metadata" in wb.sheetnames

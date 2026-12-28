@@ -1,11 +1,14 @@
-"""The solve labels of the per-period output tables (#210)."""
+"""The solve that gave each row of an output table (#210)."""
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 
-if TYPE_CHECKING:
-    import pandas as pd
+import polars as pl
+
+from flextool.process_outputs._pandas_bridge import index_labels
+from flextool.result_table import ResultTable
 
 
 #: A rolling solve's rolls are named ``<solve>_roll_<k>`` (``solve._recursive_solve``).
@@ -38,8 +41,8 @@ def complete_solve_name(name: str) -> str:
 
 
 def period_solve_labels(
-    solve_period: "pd.MultiIndex | None",
-    invest_solve_period: "pd.MultiIndex | None" = None,
+    solve_period: "Collection[tuple[str, str]] | None",
+    invest_solve_period: "Collection[tuple[str, str]] | None" = None,
     *,
     table: str | None = None,
 ) -> dict[str, str]:
@@ -58,11 +61,46 @@ def period_solve_labels(
                    invest_solve_period if table in INVESTMENT_PERIOD_TABLES else None):
         if source is None or len(source) == 0:
             continue
-        for solve, period in zip(source.get_level_values("solve"),
-                                 source.get_level_values("period")):
+        for solve, period in source:
             labels[period] = complete_solve_name(solve)
     if invest_solve_period is not None and len(invest_solve_period) > 0:
-        for solve, period in zip(invest_solve_period.get_level_values("solve"),
-                                 invest_solve_period.get_level_values("period")):
+        for solve, period in invest_solve_period:
             labels.setdefault(period, complete_solve_name(solve))
     return labels
+
+
+def with_solves(table: ResultTable, steps: pl.DataFrame, periods: Mapping[str, str]) -> ResultTable:
+    """*table* with the row level ``solve`` in front of ``period``: for a table per step the solve that *steps* (``period, time,
+    solve``) has, else that of *periods*; "" for a row without one.  Unchanged with a solve level, without a period level, and
+    for a set."""
+    levels = table.rows.columns
+    if table.is_set or "solve" in levels or "period" not in levels:
+        return table
+    if "time" in levels:
+        solves = table.rows.join(steps, on=["period", "time"], how="left", maintain_order="left")["solve"].fill_null("")
+    else:
+        solves = table.rows["period"].replace_strict(dict(periods), default="", return_dtype=pl.String)
+    place = levels.index("period")
+    return ResultTable(table.rows.select(*levels[:place], solves.alias("solve"), *levels[place:]), table.columns, table.values, table.name)
+
+
+@dataclass(frozen=True)
+class SolveLabels:
+    """What the ``solve`` level of a run's output tables is made of: *steps* (``period, time, solve``) names the solve or roll that
+    realized each step; *periods* and *investments* are the ``(solve, period)`` pairs of the realized dispatch and
+    investments (:func:`period_solve_labels`)."""
+
+    steps: pl.DataFrame
+    periods: "Collection[tuple[str, str]] | None"
+    investments: "Collection[tuple[str, str]] | None"
+
+    @classmethod
+    def of(cls, s) -> SolveLabels:
+        """Those of the sets *s*; of a step that several solves realized, the last one."""
+        steps = index_labels(s.solve_period_time).select("period", "time", "solve").unique(subset=["period", "time"], keep="last")
+        periods, investments = (None if pairs is None else list(pairs) for pairs in (s.solve_period, getattr(s, "solve_invest_period", None)))
+        return cls(steps, periods, investments)
+
+    def added_to(self, table: ResultTable, name: str) -> ResultTable:
+        """The table *table* of the output *name* with its ``solve`` level (:func:`with_solves`)."""
+        return with_solves(table, self.steps, period_solve_labels(self.periods, self.investments, table=name))

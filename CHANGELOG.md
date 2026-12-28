@@ -12,6 +12,13 @@
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
   4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).
 
+### Fixes
+- **The sheets of an Excel result workbook no longer depend on whether CSV files are written too.**  Until now they had a column
+  `solve` when the run wrote CSV files as well, and none without.  Now they never have it: after a run that writes both, look up the
+  solve of a period or time step in the CSV files.  The results database names the solve of each value as before.
+- **A result table that is too large for a sheet of Excel is refused with a message that names the sheet**; the last rows of a table
+  that only just did not fit were left out without a word.
+
 ## Release 4.8.3 (28.12.2026) — rolling runs write their results much faster; wrong results fixed in inflow scaling, `timeset_weights` of rolling and coarse-step solves, maps without an index name and forecasts on timesets with gaps (data version 90)
 
 Data version 90, as in 4.8.2: databases of 4.8.2 need no upgrade.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import importlib
 import logging
 import math
@@ -16,6 +15,7 @@ from openpyxl import Workbook
 from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.worksheet.worksheet import Worksheet
 
+from flextool.common_utils.garbage import no_cycle_collection
 from flextool.export_to_tabular.db_reader import DatabaseContents, read_database
 from flextool.export_to_tabular.sheet_config import (
     SheetSpec,
@@ -138,28 +138,11 @@ def _save_workbook(wb: Workbook, path: str | Path) -> None:
         wb.save(path)
 
 
-@contextmanager
-def _no_cycle_collection() -> Iterator[None]:
-    """Pause Python's cyclic garbage collector, as it was on entry afterwards.
-
-    The export creates millions of cells, each a tracked object: the collector, triggered by the allocations,
-    walks the ever larger heap again and again, which took most of the time spent creating the cells.  Memory
-    freed by reference counting is freed as usual; only reference cycles wait for the collector.
-    """
-    was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        yield
-    finally:
-        if was_enabled:
-            gc.enable()
-
-
 def _release_cells(wb: Workbook) -> None:
     """Drop the cells of the saved workbook *wb*, which is discarded next.
 
     A cell and its sheet refer to each other, so without this the cells would wait for the collector, which
-    :func:`_no_cycle_collection` paused: its first run would walk all of them at once.  Dropped here, reference
+    :func:`no_cycle_collection` paused: its first run would walk all of them at once.  Dropped here, reference
     counting frees them.
     """
     for ws in wb.worksheets:
@@ -213,7 +196,7 @@ def export_to_excel(
     Raises :class:`~flextool.export_to_tabular.sheet_config.UnexportableValueError`, and writes no file, when the
     database holds a value that an import of the workbook would not give back (:mod:`.workbook_check`).
     """
-    with _no_cycle_collection():
+    with no_cycle_collection():
         try:
             _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns, verbose)
         except IllegalCharacterError as exc:

@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 import io
 import os
-from collections.abc import Mapping
 
 import polars as pl
 
@@ -26,21 +25,6 @@ def csv_header(table: ResultTable) -> list:
 def value_headers(table: ResultTable) -> list:
     """The labels of the columns of values, that of a total :data:`TOTAL_HEADER`."""
     return [TOTAL_HEADER] if table.is_total else list(table.column_labels)
-
-
-def with_solves(table: ResultTable, steps: pl.DataFrame, periods: Mapping[str, str]) -> ResultTable:
-    """*table* with the row level ``solve`` in front of ``period``: for a table per step the solve that *steps* (``period, time,
-    solve``) has, else that of *periods*; "" for a row without one.  Unchanged with a solve level, without a period level, and
-    for a set."""
-    levels = table.rows.columns
-    if table.is_set or "solve" in levels or "period" not in levels:
-        return table
-    if "time" in levels:
-        solves = table.rows.join(steps, on=["period", "time"], how="left", maintain_order="left")["solve"].fill_null("")
-    else:
-        solves = table.rows["period"].replace_strict(dict(periods), default="", return_dtype=pl.String)
-    place = levels.index("period")
-    return ResultTable(table.rows.select(*levels[:place], solves.alias("solve"), *levels[place:]), table.columns, table.values, table.name)
 
 
 def write_table_csv(table: ResultTable, path: str) -> None:

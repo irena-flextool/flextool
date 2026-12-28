@@ -579,7 +579,7 @@ Post-processing (parquet-backed calculations):
   _solve_sets.py                 The sets that vary by solve, in the same way.
   _solve_tables.py               Places the cells of those parameters (polars frames -> matrices).
   persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
-  solve_order.py                 Solve labels of the per-period tables.
+  solve_order.py                 The solve of each row of a table.
 
 Output formatting:
   out_capacity.py                Unit / connection / node capacity tables.
@@ -594,7 +594,8 @@ Output formatting:
   _run_order.py                  Periods and steps of the tables in the order of the run.
   _csv_tables.py                 The CSV file of a table.
   _pandas_bridge.py              pandas <-> ResultTable, for the modules that still calculate in pandas.
-  to_spine_db.py                 Result DataFrames → Spine output DB.
+  _excel_writer.py               The result workbooks of a scenario and of a comparison.
+  write_spinedb.py               The results database; spinedb_replay.py: its sets, from the parquet files alone.
 ```
 
 The cascade produces `output_parquet/<scenario>/`. CSV / Excel / plot

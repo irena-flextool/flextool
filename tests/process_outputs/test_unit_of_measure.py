@@ -25,6 +25,7 @@ from flextool.lean_parquet import read_lean_parquet_column_meta, read_lean_parqu
 from flextool.process_outputs import _output_meta as meta
 from flextool.process_outputs._output_meta import UNIT_CONTEXT_FILE, UnitContext, resolve_columns, row_units
 
+from tests._support.result_frames import table
 from tests.db_utils import b64, new_db
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -365,7 +366,7 @@ def test_comparison_keeps_each_scenarios_units(tmp_path) -> None:
     notes = unit_differences([("storage_state__dt", "storage_state_dt_e", df)], ctx)
     assert len(notes) == 1 and "storage_state_dt_e" in notes[0] and "water" in notes[0]
     path = tmp_path / "cmp.xlsx"
-    write_excel_with_metadata(path, [("storage_state__dt", "storage_state_dt_e", df)], ctx=ctx)
+    write_excel_with_metadata(path, [("storage_state__dt", "storage_state_dt_e", table(df))], ctx=ctx)
     units_row = next(r for r in openpyxl.load_workbook(path)["Units"].iter_rows(min_row=2, values_only=True))
     assert units_row[2] == "MWh; m3 (by column)"
 

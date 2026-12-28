@@ -15,12 +15,12 @@ from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOL
 
 from flextool.lean_parquet import read_lean_parquet_solve_labels, read_result_table, write_result_table
 from flextool.process_outputs._sheet_names import excel_sheet_name
-from flextool.process_outputs._csv_tables import csv_header, value_headers, with_solves, write_table_csv
-from flextool.process_outputs._excel_writer import as_frame, reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
+from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
 from flextool.process_outputs._pandas_bridge import from_pandas, index_labels, to_pandas
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
-from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, period_solve_labels
+from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, SolveLabels, period_solve_labels
 from flextool.process_outputs._output_meta import (
     datapackage_resource,
     derive_column_meta,
@@ -109,6 +109,11 @@ from flextool.process_outputs._solve_summary import (
 )
 
 
+#: Whether the sheets of a scenario's workbook have the column ``solve`` that a run's CSV files have (#1172).  The results
+#: database names the solve of every value either way.
+SOLVE_COLUMN_IN_WORKBOOK = False
+
+
 def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> str:
     """Return the CSV file name of *table_name* and record it in *used*.
 
@@ -137,11 +142,6 @@ def _replay_table(path: str) -> ResultTable:
     """The result table in the parquet file *path* as the run held it: without the level ``scenario`` that the parquet writer
     below adds."""
     return read_result_table(path).without_first_level()
-
-
-def _steps_with_solves(s) -> pl.DataFrame:
-    """``(period, time, solve)``: the solve that realized each step, the last one that did."""
-    return index_labels(s.solve_period_time).select("period", "time", "solve").unique(subset=["period", "time"], keep="last")
 
 
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
@@ -921,6 +921,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         os.makedirs(csv_dir, exist_ok=True)
         write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
 
+    # The solve of each row: per step the solve (or roll) that realized it, per period the last complete solve that realized the
+    # period; the investment tables name the solve that realized its investments (#210).  A replay of the parquet results
+    # writes its tables without it.
+    solve_labels = None if read_parquet_dir else SolveLabels.of(s)
+
     # Write to csv
     if 'csv' in write_methods:
         os.makedirs(csv_dir, exist_ok=True)
@@ -955,17 +960,12 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         else:
             write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
             unit_rows.append(summary_solve_row())
-            steps_with_solves = _steps_with_solves(s)
 
         rename_raw = settings.get('rename', {})
         used_csv_names = reserved_csv_names(with_summary=True)
         for table_name, table in results.items():
-            if not read_parquet_dir:
-                # The solve of each row: per step the solve (or roll) that realized it, per period the last complete solve that
-                # realized the period; the investment tables name the solve that realized its investments (#210).
-                # The Excel and results database writers below get the tables with this column too.
-                table = results[table_name] = with_solves(table, steps_with_solves, period_solve_labels(
-                    s.solve_period, getattr(s, 'solve_invest_period', None), table=table_name))
+            if solve_labels is not None:
+                table = solve_labels.added_to(table, table_name)
             csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
             _describe_csv(table_name, csv_filename, table)
             write_table_csv(table, os.path.join(csv_dir, csv_filename))
@@ -979,10 +979,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
         start = log_time('Wrote to csv', start, timing_recorder)
 
-    # The Excel and results database writers read pandas tables; a total per category is one column.
-    if 'excel' in write_methods or 'spinedb' in write_methods:
-        results = {name: as_frame(to_pandas(table)) for name, table in results.items()}
-
     # Write to excel
     if 'excel' in write_methods:
         rename_raw = settings.get('rename', {})
@@ -991,22 +987,22 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Named after the result folder (the window's are <scenario>_<source number>), so that each folder has
         # its own workbook; the command line and Spine Toolbox write subdir == scenario_name.
         excel_path = os.path.join(excel_dir, result_workbook_name(subdir or scenario_name))
-        # Build list of (sheet_name, raw_key, df) sorted alphabetically.  The
+        # Build list of (sheet_name, raw_key, table) sorted alphabetically.  The
         # raw key is kept so unit/semantics metadata can be derived per sheet.
-        sheets: list[tuple[str, str, pd.DataFrame]] = []
+        sheets: list[tuple[str, str, ResultTable]] = []
         used_names: set[str] = reserved_sheet_names()
-        for name, df in results.items():
+        for name, table in results.items():
             display_name, export = _parse_rename_entry(
                 rename_raw.get(name, name)
             )
             if not export:
                 continue
-            if isinstance(df, (pd.MultiIndex, pd.Index)):
-                df = df.to_frame(index=False)
-            if (not df.empty) & (len(df) > 0):
+            if not table.is_empty or (table.is_set and table.rows.height):
                 # At most 31 characters, the __d / __dt suffix kept, distinct without regard to case.
                 sheet_name = excel_sheet_name(display_name, used_names)
-                sheets.append((sheet_name, name, df))
+                if SOLVE_COLUMN_IN_WORKBOOK and solve_labels is not None:
+                    table = solve_labels.added_to(table, name)
+                sheets.append((sheet_name, name, table))
         sheets.sort(key=lambda x: x[0].lower())
 
         write_excel_with_metadata(excel_path, sheets, ctx=unit_ctx)
@@ -1015,6 +1011,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
     # Write to SpineDB results database
     if 'spinedb' in write_methods:
+        results = {name: to_pandas(table) for name, table in results.items()}
         db_url = results_db_url or (
             sqlite_url_string(os.path.join(output_location or '.', project_paths.name(project_paths.RESULTS_DB)))
         )
