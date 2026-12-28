@@ -18,6 +18,7 @@ import math
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import RunCache, b64, utf8
 from tests.model.test_storage_holding import COST, TWO_PERIODS, _model, _storage
 
@@ -29,7 +30,7 @@ H = math.log(1.05)
 
 
 def _pmap(p2020: float, p2025: float) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [["p2020", p2020], ["p2025", p2025]]}, "map")
+    return b64_map({"p2020": p2020, "p2025": p2025})
 
 
 #: 0.5 × the capacity in service is the level to be at (max holding time 1 h: no shift lasts).

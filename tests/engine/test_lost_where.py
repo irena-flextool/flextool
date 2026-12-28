@@ -13,6 +13,8 @@ import polars as pl
 import pytest
 from polar_high import Param, Problem, Sum, Var, Where
 
+from tests.engine._lp_rows import lp_by_name
+
 ENGINE = Path(__file__).resolve().parents[2] / "flextool" / "engine"
 GRID = pl.DataFrame([(n, d, t) for n in ("a", "b") for d in ("d1", "d2") for t in ("t1", "t2")],
                     schema=["n", "d", "t"], orient="row")
@@ -29,9 +31,8 @@ def _built(term, over: pl.DataFrame = GRID, dims: tuple = ("n", "d")) -> dict[st
     v = pb.add_var("v", dims, GRID.select(dims).unique(maintain_order=True))
     z = pb.add_var("z", tuple(over.columns), over)
     pb.add_cstr("c", over=over, sense="==", lhs_terms={"z": z, "start": term(v)}, rhs_terms={})
-    m = pb.canonicalise()
-    return {f"{m.row_names[m.row_idx[k]]} x {m.col_names[c]}": float(m.val[k]) for c in range(m.n_cols)
-            if m.col_names[c].startswith("v[") for k in range(m.col_ptr[c], m.col_ptr[c + 1])}
+    return {f"{row} x {column}": value for row, (_lower, _upper, terms) in lp_by_name(pb)[0].items()
+            for column, value in terms.items() if column.startswith("v[")}
 
 
 @pytest.mark.parametrize("term, says", [
@@ -81,9 +82,8 @@ def test_the_fix_usage_cap_sums_every_step(monkeypatch) -> None:
     v = pb.add_var("v", ("n", "d", "t"), GRID)
     pb.add_cstr("node_storage_usage_fix_le", over=BOTH.filter(pl.col("t") == "t2").select("d", "t"), sense="<=",
                 lhs_terms={"used": Sum(v * HALF * hours, over=("n", "t"))}, rhs_terms={})
-    m = pb.canonicalise()
-    assert {m.col_names[c]: m.val[k] for c in range(m.n_cols) for k in range(m.col_ptr[c], m.col_ptr[c + 1])} == {
-        f"v[{n},d1,{t}]": 1.0 for n in ("a", "b") for t in ("t1", "t2")}
+    ((_lower, _upper, terms),) = lp_by_name(pb)[0].values()
+    assert terms == {f"v[{n},d1,{t}]": 1.0 for n in ("a", "b") for t in ("t1", "t2")}
 
 
 @pytest.mark.parametrize("term, coefficient", [

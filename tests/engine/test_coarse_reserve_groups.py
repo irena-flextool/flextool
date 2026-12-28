@@ -19,18 +19,17 @@ import polars as pl
 import pytest
 
 from tests.engine._lp_rows import row_terms
-from tests.engine._unit_db import b64, build, make_db, run, utf8
+from tests.engine._unit_db import b64, build, make_db, run, time_map, utf8
 
 pytestmark = pytest.mark.solver
 
 UNITS = ("g1", "g2", "g3")
-HOURS = [f"t{h:04d}" for h in range(1, 49)]
 METHODS = {"series": ("timeseries_only", 10.0), "failure": ("timeseries_and_large_failure", 30.0)}
 
 
 @pytest.fixture(scope="module")
 def step(tmp_path_factory):
-    demand = b64({"index_type": "str", "index_name": "time", "data": [[t, -45.0 if t <= "t0024" else 0.0] for t in HOURS]}, "map")
+    demand = time_map({f"t{h:04d}": -45.0 for h in range(1, 25)}, 0.0)
     entities = [["node", "hd", None], ["group", "daily", None], ["group__node", ["daily", "hd"], None],
                 ["upDown", "up", None], ["reserve", "r_up", None]]
     values = [["group", "daily", "new_stepduration", b64(24.0)], ["node", "hd", "node_type", b64("balance")],
