@@ -34,6 +34,14 @@ def test_sums_skip_empty_cells_and_keep_the_order_of_the_run():
     # n: 2 + -0; empty + 0; 4 + 1.  m has empty cells only: 0.
     assert cells(by_node) == {"n": [2.0, 0.0, 5.0], "m": [0.0, 0.0, 0.0]}
     assert list(FLOW.sum_columns(["node"], sort=True).column_labels) == ["m", "n"]
+
+    def sorted_tiers(*tiers: str) -> list[str]:
+        table = ResultTable(STEPS[:1], pl.DataFrame({"tier": tiers}), pl.DataFrame([pl.Series(f"c{i}", [1.0]) for i in range(len(tiers))]))
+        return list(table.sum_columns(["tier"], sort=True).column_labels)
+
+    assert sorted_tiers("10", "2", "1", "-3") == ["-3", "1", "2", "10"]      # whole numbers by number
+    assert sorted_tiers("10", "2", "all") == ["10", "2", "all"]               # with another label, and "01": all as text
+    assert sorted_tiers("10", "2", "01") == ["01", "10", "2"]
     energy = FLOW.times(DURATION).sum_rows(["period"])
     # p10 first, as in the run, not p10 < p5 by name alone: the reversed run gives p5 first
     assert energy.rows["period"].to_list() == ["p10", "p5"]

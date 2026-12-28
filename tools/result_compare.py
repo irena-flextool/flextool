@@ -29,6 +29,7 @@ import polars as pl
 RELATIVE = 1e-12
 #: A number of a CSV file has 8 significant digits: it may differ by one in the last.
 CSV_RELATIVE = 1e-7
+_CSV_DIGITS = 8
 #: The file that holds the time of the run in its first line.
 _SUMMARY = "summary_solve.csv"
 #: CSV files that are text as a whole.
@@ -138,6 +139,11 @@ def _number(text: str) -> "float | None":
         return None
 
 
+def _digits(number: str) -> int:
+    """How many significant digits the text *number* has."""
+    return len(number.lower().split("e")[0].lstrip("+-").replace(".", "").lstrip("0"))
+
+
 def _label_columns(path: Path, rows: list[list[str]]) -> tuple[int, set[int]]:
     """How many header rows the CSV file *path* has, and which of its columns hold labels: as the folder's ``datapackage.json``
     says; for another file (the data of a plot) one row, and the first column and those with a text."""
@@ -179,6 +185,8 @@ def compare_csv(a: Path, b: Path) -> Difference:
             m, n = _number(one), _number(other)
             if as_text or i < heads or j in labels or m is None or n is None or not (math.isfinite(m) and math.isfinite(n)):
                 out.faults.append(f"row {i}, column {j}: {one!r} / {other!r}")
+            elif _digits(other) > max(_CSV_DIGITS, _digits(one)):
+                out.faults.append(f"row {i}, column {j}: more than {_CSV_DIGITS} digits, {one} / {other}")
             elif m == n:
                 if m == int(m) and abs(m) < 1e8:
                     out.faults.append(f"row {i}, column {j}: a whole number written as {one!r} / {other!r}")

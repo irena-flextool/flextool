@@ -106,6 +106,7 @@ FAULTS = {
     "a CSV cell": (lambda b: _csv(b, CSV.replace("632.68646", "632.68746")), "632.68646 / 632.68746"),
     "an empty CSV cell": (lambda b: _csv(b, CSV.replace("t2,,", "t2,0,")), "'' / '0'"),
     "a whole number with a point": (lambda b: _csv(b, CSV.replace("1.5,0", "1.5,0.0")), "a whole number written as"),
+    "a CSV number that is not rounded": (lambda b: _csv(b, CSV.replace("632.68646", "632.686463125")), "more than 8 digits, 632.68646 / 632.686463125"),
     "quotes in a CSV file": (lambda b: _csv(b, CSV.replace("p10,t2", 'p10,"t2"')), "rows with other quotes, first row 2"),
     "the last line end of a CSV file": (lambda b: _csv(b, CSV[:-1]), "the last line has an end on one side only"),
     "infinity in other words": (lambda b: _csv(b, CSV.replace("1.5,0", "1.5,inf")), "'0' / 'inf'"),

@@ -325,15 +325,15 @@ class ResultTable:
         return self._combined(other, missing, -1.0)
 
     def sum_columns(self, by: Sequence[str], *, sort: bool = False) -> ResultTable:
-        """The sums of the columns with the same labels of the levels *by*, in the order first seen, or with *sort* by name.  Without a level in *by*: a total,
-        the sum over all columns."""
+        """The sums of the columns with the same labels of the levels *by*, in the order first seen, or with *sort* by name (a level that
+        holds only whole numbers, such as a tier: by number).  Without a level in *by*: a total, the sum over all columns."""
         self._calculates()
         if not by:
             cells = [f"c{i}" for i in range(self.values.width)]
             return ResultTable.total(self.rows, self.values.select(pl.sum_horizontal(cells)).to_series() if cells
                                      else pl.repeat(0.0, self.rows.height, eager=True), self.name)
         groups = (self.columns.with_row_index("__place").group_by(by, maintain_order=True).agg("__place"))
-        groups = groups.sort(by) if sort else groups
+        groups = groups.sort([_sort_key(groups[level]) for level in by]) if sort else groups
         sums = self.values.select(pl.sum_horizontal(f"c{p}" for p in places).alias(f"c{i}")
                                   for i, places in enumerate(groups["__place"].to_list()))
         return ResultTable(self.rows, groups.select(by), sums, self.name)
@@ -490,6 +490,12 @@ def label_texts(labels: pl.Series) -> pl.Series:
         return labels.cast(pl.String)
     distinct = labels.unique().drop_nulls()
     return labels.replace_strict(distinct, [str(v) for v in distinct], default=None, return_dtype=pl.String)
+
+
+def _sort_key(labels: pl.Series) -> pl.Series:
+    """*labels* to sort by: numbers when each is the text of a whole number."""
+    numbers = labels.cast(pl.Int64, strict=False)
+    return numbers if not numbers.null_count() and numbers.cast(pl.String).equals(labels) else labels
 
 
 def _refuse_missing(labels: pl.DataFrame, name: str) -> None:
