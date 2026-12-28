@@ -33,6 +33,10 @@
 - `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
   has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
   columns `dual` and `reduced_cost` are empty.
+- **`--save-memory` frees each solve before the next one is prepared.**  Since 4.0.0 the input data and the solution of every
+  solve or roll stayed in memory until the end of the run, so a long rolling run needed more and more memory.  The same
+  held for a cold run from Python (`warm=False`).  The results do not change.  The development variable
+  `FLEXTOOL_COLD_KEEP_PROVIDER`, which had no effect, is removed.
 
 ## Unreleased
 

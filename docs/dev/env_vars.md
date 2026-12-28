@@ -58,7 +58,6 @@ Read by `engine/solve/_benders/` (`_options.py`; the pin diagnostic's three in `
 | `FLEXTOOL_AUDIT_SOURCES` | unset (off) | `1` | Append every Provider entry with a `source` tag (entries injected between solves) to `<work_folder>/audit_sources.log`, per sub-solve. |
 | `FLEXTOOL_LEVEL_RELEASE_AUDIT` | unset (off) | `1` | Record solves whose HiGHS instance is still alive after its level is finished (memory-release audit). |
 | `FLEXTOOL_DUMP_CSVS` | unset (off) | `1` | With `--csv-dump`, also write the seven largest debug CSVs (`p_flow_max`, `pdtProcess`, `pdtProcess__source__sink__dt_varCost`, `pdtNode*`, `ptNode_inflow`), which are not read by any output step. |
-| `FLEXTOOL_COLD_KEEP_PROVIDER` | unset (off) | `1` | Under `--save-memory`, keep the data provider between cold solves instead of rebuilding it (less database reading, higher steady memory). |
 | `FLEXTOOL_WARM_AB_MARGIN` | `0.10` | float | Warm-start first-transfer test: the basis is kept when the warm solve takes at most `1 + margin` times the cold solve; a negative value forces the "slower" verdict (tests). |
 | `FLEXTOOL_DISABLE_AUTOSCALE_CACHE` | unset | `1` | Recompute the autoscale plan in every roll instead of reusing it (A/B check). |
 

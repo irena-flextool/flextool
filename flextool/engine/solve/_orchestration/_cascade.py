@@ -353,17 +353,6 @@ def _drive_cascade(
             self._prior_data = None
             self._prior_fp: "tuple | None" = None
             self._prior_solver_key: "tuple | None" = None
-            # Per-iter slim of the PRIOR step's parked Solution — see the
-            # block just before ``self._all_steps[step_key] = ...`` in
-            # :meth:`run`.  Tracks the step_key parked on the previous
-            # iter so we can null its heavy ``_vars`` + ``highs`` once the
-            # per-iter writers and ``build_handoff_from_solution`` have
-            # finished consuming it.  Bounds peak RSS during the cascade
-            # — without this, every iter's full ``Var.frame`` dataframe
-            # set stays parked until the post-loop slim at the bottom of
-            # :func:`_run_model`, which on multi-roll runs is too
-            # late (storage→dispatch OOMs).
-            self._prev_step_key: "str | None" = None
             # Per-step level_key sidecar.  Populated when
             # parking each step so the warm-path "keep one
             # ``Solution.highs`` + one ``flex_data_provider`` per level"
@@ -451,6 +440,29 @@ def _drive_cascade(
             self._benders_invest_handoff_names: set[str] = set()
             # The BendersResult of the Benders solve just run (``_run_benders_solve``), read by its final solve.
             self._benders_result = None
+
+        def _park_step(self, step_key: str, step: OrchestrationStep) -> None:
+            """Store the finished *step* of the run and the level it belongs to (``state._current_level_key``, set by
+            ``_run_model`` right before each solve)."""
+            self._all_steps[step_key] = step
+            level = getattr(self.state, "_current_level_key", None)
+            if level is not None:
+                self._step_level_keys[step_key] = level
+
+        def _release_earlier_steps(self) -> None:
+            """Free the solution, the input data and the Provider of every step so far, before the next solve
+            prepares its own.  For a run that builds every LP anew: nothing reads them then.  The writers and the
+            handoff read each step in its own solve; a later solve reads the handoffs, the realized timeline and,
+            when its level goes on (the outer solve of a nested run), the level's Provider in
+            ``state._level_providers``.  The outputs and the caller read the last step, which no solve follows."""
+            released = False
+            for step in self._all_steps.values():
+                if step.solution is None and step.flex_data is None and step.flex_data_provider is None:
+                    continue
+                step.solution = step.flex_data = step.flex_data_provider = None
+                released = True
+            if released:
+                _try_malloc_trim()
 
         def _release_warm_problem(self) -> None:
             """Drop the previous in-process WarmProblem and everything tied
@@ -842,7 +854,7 @@ def _drive_cascade(
                 # fire for a downstream consumer of it.
                 self._benders_invest_handoff_names.add(complete_solve_name)
 
-            self._all_steps[complete_solve_name] = OrchestrationStep(
+            self._park_step(complete_solve_name, OrchestrationStep(
                 solve_name=complete_solve_name,
                 solution=snap,
                 handoff=handoff,
@@ -860,8 +872,7 @@ def _drive_cascade(
                 flex_data_provider=getattr(
                     self.state, "current_provider", None,
                 ),
-            )
-            self._prev_step_key = complete_solve_name
+            ))
             return 0
 
         def _benders_final_not_accepted(self, complete_solve_name: str, *, problem: str, details: str | None,
@@ -874,9 +885,7 @@ def _drive_cascade(
             if not recorded:
                 run_record.active().solve_benders_final(accepted=False, model_status=None, objective=None)
             run_warnings.warn("W-0572", solve=complete_solve_name, problem=problem, details=details)
-            # The Benders step stays the solve's step (the final solve's step would have replaced it): the next
-            # solve's cold-path slim releases its input data.
-            self._prev_step_key = complete_solve_name
+            # The Benders step stays the solve's step (the final solve's step would have replaced it).
             self._write_benders_invest_slice(complete_solve_name, bres, data)
             return 0
 
@@ -975,6 +984,9 @@ def _drive_cascade(
             # each roll of a rolling solve and each contained/chained solve —
             # before building its FlexData/LP.
             _dispatch_realization_raw_guard(state.solve, _guard_base)
+            # Without warm reuse every LP is built anew: nothing reads an earlier step's solution or input data.
+            if not keep_solutions and (not warm or run_options.value("save_memory")):
+                self._release_earlier_steps()
             # Cross-level eviction — release any EXHAUSTED prior solve-level's
             # live HiGHS instance + flex_data_provider BEFORE this solve builds
             # its FlexData/LP, so two level footprints never coexist (the DES
@@ -1282,7 +1294,6 @@ def _drive_cascade(
                 # The Benders master / regions are their own WarmProblems:
                 # release the previous monolithic LP for the whole loop.
                 self._release_warm_problem()
-                _prev_key_before = self._prev_step_key
                 self._benders_result = None
                 _rc = self._run_benders_solve(
                     complete_solve_name, base_solve_name, data,
@@ -1301,8 +1312,6 @@ def _drive_cascade(
                         self._write_benders_invest_slice(complete_solve_name, _bres, data)
                     return _rc
                 _bfinal = _bres
-                # The final solve's step replaces the Benders one: the cold-path slim keeps the step before it.
-                self._prev_step_key = _prev_key_before
                 # The master and region LPs are gone with ``solve_benders``: return their memory before the
                 # whole model is built.
                 import gc
@@ -2697,18 +2706,6 @@ def _drive_cascade(
                 complete_solve_name,
                 provider=getattr(self.state, "current_provider", None),
             )
-            # NOTE: the previous "slim PRIOR iter's _vars + highs at
-            # the start of iter N" block has been retired.  Both paths
-            # now do their slim AFTER ``Outputs written`` below:
-            #
-            # * Warm path: per-level retention slim — keeps
-            #   one ``Solution.highs`` + one ``flex_data_provider`` per
-            #   live level, drops everything else.
-            # * Cold path (``_save_memory``): eager prior-iter slim —
-            #   nulls everything heavy on the prior step.
-            #
-            # Both blocks live at the bottom of this method, just after
-            # the ``outputs_written_end`` memory checkpoint.
             # The final solve of a Benders solve overwrites the Benders step of the same name; it keeps the
             # Benders verdict (``optimal`` = converged, no near-optimal) for the CLI exit-code scan.
             _benders_fields = {} if _bfinal is None else {
@@ -2718,7 +2715,7 @@ def _drive_cascade(
                 "benders_iterations": _bfinal.iterations,
                 "benders_results": "full",
             }
-            self._all_steps[step_key] = OrchestrationStep(
+            self._park_step(step_key, OrchestrationStep(
                 solve_name=step_key,
                 solution=sol,
                 handoff=handoff,
@@ -2740,18 +2737,7 @@ def _drive_cascade(
                 flex_data_provider=getattr(
                     self.state, "current_provider", None,
                 ),
-            )
-            # Track the just-parked step_key so the next iter can slim
-            # THIS iter's Solution (see block above).
-            self._prev_step_key = step_key
-            # Record this step's level_key for the warm-path
-            # per-level slim below.  ``state._current_level_key`` was
-            # set by ``_run_model`` immediately before this call.
-            _this_level_key = getattr(
-                self.state, "_current_level_key", None,
-            )
-            if _this_level_key is not None:
-                self._step_level_keys[step_key] = _this_level_key
+            ))
             if _phase_timing:
                 _tr.record(
                     "per_iter",
@@ -2891,55 +2877,6 @@ def _drive_cascade(
                 # Trim the libc heap after potentially dropping multiple
                 # large Highs instances + polars frames.
                 _try_malloc_trim()
-            # Cold-path (save-memory) eager slim of the PRIOR iter's
-            # parked OrchestrationStep.  We can't slim the JUST-parked
-            # step here — the orchestration cli (``cmd_run_flextool``)
-            # passes the LAST step's ``flex_data`` + ``solution`` to
-            # :func:`write_outputs`, and from inside the per-iter callback
-            # we don't yet know which iter is last.  Slimming the PRIOR
-            # iter instead leaves one step's heavy state live at any
-            # given time (the just-parked one) and guarantees the LAST
-            # step survives the cascade intact.
-            #
-            # By the time we reach here the PRIOR iter's per-iter
-            # consumers all ran on its own iter:
-            #
-            # * ``write_outputs_for_solve`` (the writers that need the
-            #   values, duals and index frames of ``sol``) — done.
-            # * ``build_handoff_from_solution`` — done; carrier stored
-            #   in ``step.handoff`` survives this slim.
-            #
-            # On cold the cascade rebuilds the LP from scratch every
-            # sub-solve (warm reuse is disabled via the
-            # ``_warm_disabled_by_save_memory`` branch at the top of
-            # this method), so the prior iter has no further consumer.
-            # Drop everything heavy on it — that is the root-cause fix
-            # for the cross-solve RSS climb on ``--save-memory`` runs.
-            #
-            # ``flex_data_provider`` is dropped here by default; set
-            # ``FLEXTOOL_COLD_KEEP_PROVIDER=1`` to retain it across the
-            # cold-path cascade (trades higher RSS for skipping the
-            # per-iter Spine DB re-read).  Real-model measurement at
-            # the time of writing did not produce a default-changing
-            # signal — the knob exists for workloads where the DB
-            # re-read dominates wall time.
-            # ``keep_solutions=True`` opts out (see the warm-slim
-            # block above for the same rationale — callers that union
-            # per-step state after the cascade returns crash on nulled
-            # fields).
-            if _save_memory and not keep_solutions and self._prev_step_key is not None:
-                _prev_step = self._all_steps.get(self._prev_step_key)
-                if _prev_step is not None and _prev_step is not self._all_steps.get(step_key):
-                    _prev_step.flex_data = None
-                    if os.environ.get("FLEXTOOL_COLD_KEEP_PROVIDER") != "1":
-                        _prev_step.flex_data_provider = None
-                    _psol = _prev_step.solution
-                    if _psol is not None:
-                        _psol.release_frames()
-                        try:
-                            _psol.highs = None
-                        except Exception:  # noqa: BLE001
-                            pass
             return 0
 
     # Drive the cascade via the native ``native_run_model``.  Native
