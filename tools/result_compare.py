@@ -1,10 +1,12 @@
-"""The strict compare of two folders of result files (``tools/result_snapshot.py``): what a user's file holds, in its order.
+"""The strict compare of two folders of result files (``tools/result_snapshot.py``), old and new: what a user's file holds, in its
+order.
 
 :func:`compare_trees` compares every file: parquet, CSV, JSON, Excel workbooks and results databases.  Names, labels, types and the
 stored order of rows and columns must be equal, empty cells at the same places, and no zero may have a sign.  Numbers may
 differ in the last digits (:data:`RELATIVE`, of the largest number of the column; a CSV cell :data:`CSV_RELATIVE` of itself).  Two
 things inside these limits are told, because they can matter: how many numbers differ (a *note*), and a cell that is 0
-on one side only (a *fault* until it is explained: plots leave zeros out).
+on one side only (a *fault* until it is explained: plots leave zeros out).  NaN and ``-0.0`` in a new parquet file are faults
+also where the old one has them.
 """
 from __future__ import annotations
 
@@ -29,6 +31,8 @@ RELATIVE = 1e-12
 CSV_RELATIVE = 1e-7
 #: The file that holds the time of the run in its first line.
 _SUMMARY = "summary_solve.csv"
+#: CSV files that are text as a whole.
+_TEXT_FILES = {_SUMMARY, "units.csv"}
 #: Parts of a workbook that hold the time it was written.
 _WORKBOOK_TIME = {"docProps/core.xml"}
 #: The footers with the schema of the writer, and with the random id of a comparison's files (also in its ``_metadata.json``).
@@ -71,6 +75,12 @@ def compare_numbers(a: np.ndarray, b: np.ndarray, out: Difference, where: str, r
     return int((~far & ~zero).sum())
 
 
+_NEVER_IN_A_FILE: dict[str, Callable[[pl.Series], pl.Series]] = {
+    "NaN": lambda s: s.is_nan(),
+    "-0.0": lambda s: pl.Series((s.to_numpy() == 0) & np.signbit(s.to_numpy())),
+}
+
+
 def compare_parquet(a: Path, b: Path) -> Difference:
     out = Difference()
     x, y = pl.read_parquet(a.read_bytes()), pl.read_parquet(b.read_bytes())
@@ -88,6 +98,13 @@ def compare_parquet(a: Path, b: Path) -> Difference:
         if p.dtype != q.dtype:
             out.faults.append(f"column {name}: type {p.dtype} / {q.dtype}")
             continue
+        if p.dtype.is_float():
+            for what, cells in _NEVER_IN_A_FILE.items():
+                old, new = int(cells(p).sum()), int(cells(q).sum())
+                if new:
+                    out.faults.append(f"column {name}: {new} cells are {what} in the new file ({old} in the old one)")
+                elif old:
+                    out.notes.append(f"column {name}: {old} cells were {what} in the old file")
         empty = p.is_null() != q.is_null()
         if empty.any():
             at = empty.arg_true()[0]
@@ -121,27 +138,46 @@ def _number(text: str) -> "float | None":
         return None
 
 
+def _label_columns(path: Path, rows: list[list[str]]) -> tuple[int, set[int]]:
+    """How many header rows the CSV file *path* has, and which of its columns hold labels: as the folder's ``datapackage.json``
+    says; for another file (the data of a plot) one row, and the first column and those with a text."""
+    package = path.parent / "datapackage.json"
+    if package.is_file():
+        for resource in json.loads(package.read_text(encoding="utf-8"))["resources"]:
+            if resource["path"] == path.name:
+                fields = resource["schema"]["fields"]
+                dialect = resource.get("dialect", {})
+                heads = len(dialect.get("headerRows", [1])) + len(dialect.get("commentRows", []))
+                return heads, {i for i, f in enumerate(fields) if f.get("flextool:semantics") == "dimension"}
+    width = max(map(len, rows), default=0)
+    texts = {j for j in range(width) if any(j < len(row) and row[j] and _number(row[j]) is None for row in rows[1:])}
+    return 1, {0} | texts
+
+
 def compare_csv(a: Path, b: Path) -> Difference:
+    """Labels, headers and the text of ``summary_solve.csv`` and ``units.csv`` as text, the values as numbers of 8 digits; quotes and
+    line ends too."""
     out = Difference()
-    rows = []
-    for path in (a, b):
-        text = path.read_bytes().decode("utf-8")
-        if path.name == _SUMMARY:
-            text = text.split("\n", 1)[-1]
-        rows.append((list(csv.reader(text.splitlines(keepends=True))), text.count("\r\n")))
-    (x, ends_a), (y, ends_b) = rows
-    if ends_a != ends_b:
+    texts = [path.read_bytes().decode("utf-8") for path in (a, b)]
+    if a.name == _SUMMARY:
+        texts = [text.split("\n", 1)[-1] for text in texts]
+    if texts[0].count("\r\n") != texts[1].count("\r\n"):
         out.faults.append("other line ends")
+    if texts[0].endswith("\n") != texts[1].endswith("\n"):
+        out.faults.append("the last line has an end on one side only")
+    x, y = (list(csv.reader(text.splitlines(keepends=True))) for text in texts)
     if [len(r) for r in x] != [len(r) for r in y]:
         out.faults.append(f"{len(x)} / {len(y)} rows, or rows of other lengths")
         return out
+    as_text = a.name in _TEXT_FILES
+    heads, labels = (0, set()) if as_text else _label_columns(a, x)
     last = form = 0
     for i, (p, q) in enumerate(zip(x, y)):
         for j, (one, other) in enumerate(zip(p, q)):
             if one == other:
                 continue
             m, n = _number(one), _number(other)
-            if m is None or n is None or math.isnan(m) or math.isnan(n):
+            if as_text or i < heads or j in labels or m is None or n is None or not (math.isfinite(m) and math.isfinite(n)):
                 out.faults.append(f"row {i}, column {j}: {one!r} / {other!r}")
             elif m == n:
                 if m == int(m) and abs(m) < 1e8:
@@ -151,6 +187,11 @@ def compare_csv(a: Path, b: Path) -> Difference:
                 out.faults.append(f"row {i}, column {j}: {one} / {other}")
             else:
                 last += 1
+    lines = [text.splitlines() for text in texts]
+    if len(lines[0]) == len(lines[1]) == len(x):
+        quoted = [i for i, (p, q) in enumerate(zip(*lines)) if p.count('"') != q.count('"') and x[i] == y[i]]
+        if quoted:
+            out.faults.append(f"{len(quoted)} rows with other quotes, first row {quoted[0]}: {lines[0][quoted[0]][:60]} / {lines[1][quoted[0]][:60]}")
     out.notes += [f"{n} {what}" for n, what in ((last, "cells differ in the 8th digit"), (form, "numbers in another notation")) if n]
     return out
 
@@ -212,8 +253,8 @@ def compare_json(a: Path, b: Path) -> Difference:
 
 
 def compare_workbook(a: Path, b: Path) -> Difference:
-    """The parts of the file as they are, which holds for the same writer; else the cells, their number formats and fonts, the
-    merged ranges, tables, column widths and frozen panes of each sheet."""
+    """The parts of the file as they are, which holds for the same writer; else the cells with their formats and comments, and
+    the facts of each sheet (:data:`_SHEET_FACTS`)."""
     out = Difference()
     with zipfile.ZipFile(a) as x, zipfile.ZipFile(b) as y:
         names = [{n for n in z.namelist() if n not in _WORKBOOK_TIME} for z in (x, y)]
@@ -225,43 +266,91 @@ def compare_workbook(a: Path, b: Path) -> Difference:
         if x.sheetnames != y.sheetnames:
             out.faults.append(f"sheets {x.sheetnames} / {y.sheetnames}")
             return out
+        if x.active.title != y.active.title:
+            out.faults.append(f"it opens on {x.active.title} / {y.active.title}")
         small = 0
+        formats: dict[tuple[int, int], list[str]] = {}          # what differs between two formats of the two workbooks
         for name in x.sheetnames:
             p, q = x[name], y[name]
             for what, of in _SHEET_FACTS.items():
                 if of(p) != of(q):
-                    out.faults.append(f"sheet {name}: {what} {str(of(p))[:60]} / {str(of(q))[:60]}")
+                    out.faults.append(f"sheet {name}: {what} {_first_difference(of(p), of(q))}")
             if p.dimensions != q.dimensions:
                 continue
-            for m, n in zip(p.iter_cols(), q.iter_cols()):
+            for letter, (m, n) in enumerate(zip(p.iter_cols(), q.iter_cols()), start=1):
                 numbers = []
                 for c, d in zip(m, n):
-                    if (c.data_type, c.number_format, c.font.b, c.border.left.style, c.alignment.horizontal) != (
-                            d.data_type, d.number_format, d.font.b, d.border.left.style, d.alignment.horizontal):
-                        out.faults.append(f"sheet {name}, {c.coordinate}: another type or format")
-                    elif c.data_type == "n" and c.value is not None:
+                    styles = (c.style_id, d.style_id)
+                    if styles not in formats:
+                        formats[styles] = [what for what, of in _CELL_FORMAT.items() if of(c) != of(d)]
+                    if formats[styles]:
+                        out.faults.append(f"sheet {name}, {c.coordinate}: another {', '.join(formats[styles])}")
+                    notes = [getattr(getattr(cell, "comment", None), "text", None) for cell in (c, d)]
+                    if notes[0] != notes[1]:
+                        out.faults.append(f"sheet {name}, {c.coordinate}: comment {notes[0]!r} / {notes[1]!r}")
+                    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (c.value, d.value)):
                         numbers.append((float(c.value), float(d.value)))
-                    elif c.value != d.value:
+                    elif c.value != d.value or type(c.value) is not type(d.value):
                         out.faults.append(f"sheet {name}, {c.coordinate}: {c.value!r} / {d.value!r}")
+                    link = [getattr(getattr(cell, "hyperlink", None), "location", None) for cell in (c, d)]
+                    if link[0] != link[1]:
+                        out.faults.append(f"sheet {name}, {c.coordinate}: link {link[0]!r} / {link[1]!r}")
                 if numbers:
-                    small += compare_numbers(*np.array(numbers).T, out, f"sheet {name}, column {m[0].column_letter}")
+                    small += compare_numbers(*np.array(numbers).T, out, f"sheet {name}, column {letter}")
     if small:
         out.notes.append(f"{small} numbers differ in the last digits")
     return out
 
 
+def _first_difference(x, y) -> str:
+    if isinstance(x, dict) and isinstance(y, dict):
+        key = next(k for k in [*x, *y] if x.get(k) != y.get(k))
+        return f"of {key}: {x.get(key)} / {y.get(key)}"
+    return f"{str(x)[:80]} / {str(y)[:80]}"
+
+
+def _sides(cell) -> list:
+    return [(side.style, side.color.rgb if side.color else None)
+            for side in (cell.border.left, cell.border.right, cell.border.top, cell.border.bottom)]
+
+
+_CELL_FORMAT: dict[str, Callable] = {
+    "number format": lambda c: c.number_format,
+    "font": lambda c: (c.font.name, c.font.sz, c.font.b, c.font.i, c.font.u),
+    "font colour": lambda c: (c.font.color.rgb, c.font.color.theme) if c.font.color else None,
+    "fill": lambda c: (c.fill.fill_type, c.fill.fgColor.rgb) if c.fill.fill_type else None,
+    "border": _sides,
+    "alignment": lambda c: (c.alignment.horizontal, c.alignment.vertical, bool(c.alignment.wrap_text), c.alignment.text_rotation),
+}
 _SHEET_FACTS: dict[str, Callable] = {
     "size": lambda s: s.dimensions,
+    "visibility": lambda s: s.sheet_state,
     "merged cells": lambda s: sorted(str(r) for r in s.merged_cells.ranges),
-    "tables": lambda s: [(t.name, t.ref, [c.name for c in t.tableColumns]) for t in s.tables.values()],
-    "column widths": lambda s: {k: d.width for k, d in s.column_dimensions.items()},
+    "tables": lambda s: [(t.name, t.ref, [c.name for c in t.tableColumns], t.tableStyleInfo.name if t.tableStyleInfo else None)
+                         for t in s.tables.values()],
+    "column widths": lambda s: {k: (d.width, d.hidden) for k, d in s.column_dimensions.items()},
+    "row heights": lambda s: {k: (d.height, d.hidden) for k, d in s.row_dimensions.items() if d.height or d.hidden},
+    "autofilter": lambda s: s.auto_filter.ref,
     "frozen panes": lambda s: s.freeze_panes,
 }
 
+#: What a user reads of a results database.  The ids are left out: they depend on the order of writing.
 _DATABASE = {
-    "entities": "select c.name, e.name from entity e join entity_class c on c.id = e.class_id",
-    "alternatives": "select name from alternative",
-    "definitions": "select c.name, d.name from parameter_definition d join entity_class c on c.id = d.entity_class_id",
+    "classes": "select c.name, c.description, c.display_order, c.active_by_default, (select group_concat(name, ', ') from (select k.name from"
+               " entity_class_dimension m join entity_class k on k.id = m.dimension_id where m.entity_class_id = c.id order by m.position))"
+               " from entity_class c",
+    "entities": "select c.name, e.name, e.description, (select group_concat(name, ', ') from (select k.name from entity_element l"
+                " join entity k on k.id = l.element_id where l.entity_id = e.id order by l.position))"
+                " from entity e join entity_class c on c.id = e.class_id",
+    "alternatives": "select name, description from alternative",
+    "entity alternatives": "select c.name, e.name, a.name, x.active from entity_alternative x join entity e on e.id = x.entity_id"
+                           " join entity_class c on c.id = e.class_id join alternative a on a.id = x.alternative_id",
+    "parameters": "select c.name, d.name, d.description, d.default_type, d.default_value, g.name from parameter_definition d"
+                  " join entity_class c on c.id = d.entity_class_id left join parameter_group g on g.id = d.parameter_group_id",
+    "types of parameters": "select c.name, d.name, t.type, t.rank from parameter_type t join parameter_definition d on d.id = t.parameter_definition_id"
+                           " join entity_class c on c.id = d.entity_class_id",
+    "scenarios": "select s.name, a.name, x.rank from scenario s left join scenario_alternative x on x.scenario_id = s.id"
+                 " left join alternative a on a.id = x.alternative_id",
     "values": "select c.name, d.name, e.name, a.name, v.type, v.value from parameter_value v join entity e on e.id = v.entity_id"
               " join entity_class c on c.id = e.class_id join parameter_definition d on d.id = v.parameter_definition_id"
               " join alternative a on a.id = v.alternative_id",
@@ -272,7 +361,13 @@ def compare_database(a: Path, b: Path) -> Difference:
     out, small = Difference(), 0
     with closing(sqlite3.connect(a)) as x, closing(sqlite3.connect(b)) as y:
         for what, query in _DATABASE.items():
-            p, q = (sorted(tuple(row) for row in c.execute(query)) for c in (x, y))
+            p, q = (sorted((tuple(row) for row in c.execute(query)), key=lambda row: tuple(map(str, row))) for c in (x, y))
+            if what != "values":
+                only = [[row for row in m if row not in set(n)] for m, n in ((p, q), (q, p))]
+                if only[0] or only[1] or len(p) != len(q):
+                    out.faults.append(f"{what}: {len(p)} / {len(q)}, {len(only[0])} / {len(only[1])} on one side only, first "
+                                      f"{str(only[0][:1])[:160]} / {str(only[1][:1])[:160]}")
+                continue
             keys = [[row[:5] for row in rows] for rows in (p, q)]
             if keys[0] != keys[1]:
                 only = [str(sorted(set(m) - set(n))[:2]) for m, n in (keys, keys[::-1])]
@@ -297,9 +392,10 @@ def compare_trees(a: Path, b: Path) -> tuple[int, dict[str, Difference]]:
     out = {f: Difference([f"only in {a if f in files[0] else b}"]) for f in sorted(files[0] ^ files[1])}
     both = sorted(files[0] & files[1])
     for name in both:
-        if (a / name).read_bytes() == (b / name).read_bytes():
-            continue
         compare = _COMPARE.get(Path(name).suffix)
+        # A parquet file is read also when both are the same: neither may have a NaN.
+        if compare is not compare_parquet and (a / name).read_bytes() == (b / name).read_bytes():
+            continue
         found = Difference(["other bytes"]) if compare is None else compare(a / name, b / name)
         if found.faults or found.notes:
             out[name] = found
