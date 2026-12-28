@@ -278,7 +278,8 @@ del _key, _cols, _idx, _note
 
 # -- raw / N-1 security of the DC power flow (engine.output._n_1_report) ------------------------------------
 for _key, _cols, _idx, _note in (
-    ("n_1_line", ("flow_after", "rating_after", "overload", "outage", "outage_kind", "hours", "cost"),
+    ("n_1_line", ("flow_after", "rating_after", "outage", "outage_kind", "overload", "overload_outage", "overload_outage_kind", "priced",
+                  "hours", "cost"),
      ("solve", "period", "time", "connection"),
      "each protected line after its worst outage per realized step of the solve; only with N-1 security."),
     ("n_1_lost", ("lost",), ("solve", "period", "time", "outage"),
@@ -434,8 +435,8 @@ for _key, _producer, _note in (
     ("dc_angle_diff_dt_e",           "out_ancillary.dc_power_flow",      "DC angle difference per branch; only with DC PF active."),
     ("n_1_loading_dt_e",             "out_n_1_security.n_1_security",    "Per-(period,time) loading of each protected line after its worst outage; only with N-1 security."),
     ("n_1_loading_d_e",              "out_n_1_security.n_1_security",    "Per-period largest loading after an outage, overload hours and energy; only with N-1 security."),
-    ("n_1_worst_outage_dt_e",        "out_n_1_security.n_1_security",    "Per-(period,time) name of the worst outage of each protected line; only with N-1 security."),
-    ("n_1_worst_outage_d_e",         "out_n_1_security.n_1_security",    "Per-period worst outage of each protected line, its kind and step; only with N-1 security."),
+    ("n_1_worst_outage_dt_e",        "out_n_1_security.n_1_security",    "Per-(period,time) names of the worst outages of each protected line; only with N-1 security."),
+    ("n_1_worst_outage_d_e",         "out_n_1_security.n_1_security",    "Per-period worst outages of each protected line, their kinds and steps; only with N-1 security."),
     ("n_1_lost_dt_e",                "out_n_1_security.n_1_security",    "Per-(period,time) power lost by the outages that split the network; only with N-1 security."),
     ("n_1_lost_d_e",                 "out_n_1_security.n_1_security",    "Per-period largest power lost by the outages that split the network; only with N-1 security."),
 ):

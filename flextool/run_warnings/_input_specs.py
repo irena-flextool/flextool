@@ -444,8 +444,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "Network is not N-1 secure", _DC,
        "The network of a `dc_power_flow_n_1` group does not survive every outage: in some realized time steps a protected line "
        "would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
-       "was possible or because it was cheaper. The line names the largest overload. The results have each line's loading and "
-       "worst outage (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
+       "was possible or because it was cheaper. The warning names the largest overload, with its line and its outage. The "
+       "results have each line's loading, overload and worst outages (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
        "**How to fix:** give the model more to choose from (units that can run elsewhere, investments in the lines), correct a "
        "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` if the overload was only cheaper."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",

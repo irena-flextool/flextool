@@ -4,13 +4,14 @@ lose.
 At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_for_solve`), while the solution is live,
 :func:`write_n_1_report` writes two reports over the steps that the solve realizes:
 
-* ``n_1_line``: per protected line and step the outage after which it is fullest, the flow and the rating after that outage, and
-  the overload that the model priced;
+* ``n_1_line``: per protected line and step the outage after which it is fullest, with the flow and the rating after it; the largest
+  overload in MW, with the outage that causes it, which can be another one; and what the model priced;
 * ``n_1_lost``: per step and outage that splits the network the power that is lost.
 
-The loading is that of the worst of *all* outages that N-1 security checks, not of the rows of the model: rows that cannot bind are
-not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.  The
-product line × outage × step is folded outage by outage to the worst one, so it is never in memory as a whole.
+Loading and overload are those of the worst of *all* outages that N-1 security checks, not of the rows of the model: rows that cannot
+bind are not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.
+They come from the flows, not from the slack of the model, which is one for the two directions of a line and free within a coarse step.
+The product line × outage × step is folded outage by outage to the worst ones; nothing here holds it as a whole.
 """
 from __future__ import annotations
 
@@ -35,8 +36,9 @@ if TYPE_CHECKING:
 
 LINE_PREFIX = "n_1_line"
 LOST_PREFIX = "n_1_lost"
-#: An outage takes the place of an earlier one by name only when the line is fuller after it by more than this (a share of the
-#: rating; MW on a line without rating): equal outages differ by the rounding of the solver.
+#: An outage takes the place of an earlier one by name only when the line is fuller after it, or further above its rating, by more
+#: than this (a share of the rating; MW on a line without rating), and an overload is more than this: a line that is exactly full, and
+#: equal outages, differ by the rounding of the solver.
 TIE = 1e-6
 _ARC = ("p", "source", "sink")
 
@@ -89,16 +91,20 @@ def _checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
 
 
 def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame | None":
-    """The rows of ``n_1_line`` ``(period, time, connection, flow_after, rating_after, overload, outage, outage_kind, hours, cost)``:
+    """The rows of ``n_1_line`` ``(period, time, connection, flow_after, rating_after, outage, outage_kind, overload,
+    overload_outage, overload_outage_kind, priced, hours, cost)``:
 
         flow_after   = own[l,o] · f_l + factor[l,o] · f_o     MW, first to second node, with the flows f before the outage
         rating_after = share[l,o] · R_l                       MW, R_l as in the rows of the model
-        overload     = vq_n_1_overload_forward + _back        MW, what the model priced
-        cost         = overload · penalty_n_1_overload[g(l)] · hours      CUR, g(l) the group of the line
 
-    of the outage o with the largest |flow_after| / rating_after (|flow_after| where the rating is 0); of equal ones the first by
-    name.  A line has no row in a step without a checked outage, and none at all with an unlimited capacity.  ``hours`` are those
-    the step counts for: its duration times its weight."""
+    of the outage o with the largest |flow_after| / rating_after (|flow_after| where the rating is 0), and
+
+        overload     = max_o (|flow_after| − rating_after)    MW, at least 0; its outage is empty where it is 0
+        priced       = vq_n_1_overload_forward + _back        MW, what the model priced
+        cost         = priced · penalty_n_1_overload[g(l)] · hours      CUR, g(l) the group of the line
+
+    Of equal outages the first by name.  A line has no row in a step without a checked outage, and none at all with an unlimited
+    capacity.  ``hours`` are those the step counts for: its duration times its weight."""
     pairs = _checked_pairs(d)
     if pairs is None or steps.frame.height == 0:
         return None
@@ -129,6 +135,7 @@ def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame 
     worst = np.full(before.shape, -1.0)
     flow_after, share_left = np.zeros(before.shape), np.ones(before.shape)
     after_outage = np.full(before.shape, -1, dtype=np.int64)
+    overload, over_outage = np.zeros(before.shape), np.full(before.shape, -1, dtype=np.int64)
     # In the order of the names, so that the first of equal outages stays.
     pairs = (pairs.join(lines.with_row_index("line"), on="p").join(outages.with_row_index("outage"), on="o")
              .sort("d", "c", "outage", "line"))
@@ -141,11 +148,15 @@ def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame 
         for whole, new in ((worst, loading), (flow_after, after), (share_left, np.broadcast_to(share, after.shape)),
                            (after_outage, np.full(after.shape, outage))):
             whole[at] = np.where(fuller, new, whole[at])
+        above = np.abs(after) - share * rating[at]
+        more = above > overload[at] + TIE * limit[at]
+        overload[at] = np.where(more, above, overload[at])
+        over_outage[at] = np.where(more, outage, over_outage[at])
 
     line, step = np.nonzero((after_outage >= 0) & np.isfinite(rating))
     if len(line) == 0:
         return None
-    overload = sum(steps.grid(var_values(sol, d, f"vq_n_1_overload_{side}"), lines) for side in ("forward", "back"))
+    priced = sum(steps.grid(var_values(sol, d, f"vq_n_1_overload_{side}"), lines) for side in ("forward", "back"))
     hours = steps.frame.select("d", "t").join(step_hours(d), on=["d", "t"], how="left", maintain_order="left")["hours"]
     price = np.zeros(rating.shape)
     if d.n_1_line_group is not None and d.pdGroup_penalty_n_1_overload is not None:
@@ -153,11 +164,14 @@ def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame 
                            lines, per=("d",))
     kinds = outages.join(_named(d.n_1_outage, "o", "kind"), on="o", how="left", maintain_order="left")
     at = (line, step)
+    over = pl.Series(over_outage[at])
+    over = over.set(over < 0, None)
     return pl.DataFrame({
         "period": steps.frame["d"][step], "time": steps.frame["t"][step], "connection": lines["p"][line],
-        "flow_after": flow_after[at], "rating_after": (share_left * rating)[at], "overload": overload[at],
-        "outage": kinds["o"][after_outage[at]], "outage_kind": kinds["kind"][after_outage[at]], "hours": hours[step],
-        "cost": (overload * price)[at] * hours[step].to_numpy()})
+        "flow_after": flow_after[at], "rating_after": (share_left * rating)[at],
+        "outage": kinds["o"][after_outage[at]], "outage_kind": kinds["kind"][after_outage[at]],
+        "overload": overload[at], "overload_outage": kinds["o"].gather(over), "overload_outage_kind": kinds["kind"].gather(over),
+        "priced": priced[at], "hours": hours[step], "cost": (priced * price)[at] * hours[step].to_numpy()})
 
 
 def lost_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame | None":

@@ -85,8 +85,9 @@ SLACKS: tuple[Slack, ...] = (
           ("group.capacity_margin_absolute", "group.capacity_margin_relative", "group.penalty_capacity_margin"),
           detail_tables=("nodeGroup_capacity_margin_d_g", "nodeGroup_capacity_margin_entity_d_g")),
     Slack("vq_n_1_overload", "n_1_loading_d_e",
-          "Flow of a line above its rating after its worst outage (N-1 security), annualized. n_1_worst_outage_d_e names the "
-          "outage and the time step with the largest loading; n_1_loading_dt_e and n_1_worst_outage_dt_e have them per step.",
+          "Flow of a line above its rating after an outage (N-1 security), as priced by the model, annualized. "
+          "n_1_worst_outage_d_e names the outage (overload_outage) and the time step (overload_time) of the largest overload; "
+          "n_1_loading_dt_e and n_1_worst_outage_dt_e have the overload and its outage per step.",
           ("group.penalty_n_1_overload", "connection.post_outage_rating_ratio", "connection.existing"),
           detail_tables=("n_1_worst_outage_d_e", "n_1_loading_dt_e", "n_1_worst_outage_dt_e"), parameter="overload_energy"),
 )

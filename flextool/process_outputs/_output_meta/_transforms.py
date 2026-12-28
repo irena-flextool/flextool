@@ -584,10 +584,13 @@ N_1_LOADING = Transform(
 )
 N_1_AFTER_OUTAGE = Transform(
     "MW", Semantics.LEVEL,
-    "Of the line's worst outage: the flow after it (from the first node to the second), the rating after it, and the overload "
-    "that the model priced.",
-    algebra="own · flow + factor · flow of what fails;  share · post_outage_rating_ratio · availability · capacity;  "
-            "vq_n_1_overload_forward + vq_n_1_overload_back",
+    "Of the outage after which the line is fullest: the flow after it (from the first node to the second) and the rating after it.",
+    algebra="own · flow + factor · flow of what fails;  share · post_outage_rating_ratio · availability · capacity",
+)
+N_1_OVERLOAD = Transform(
+    "MW", Semantics.LEVEL,
+    "Largest flow of the line above its rating after any one outage, which need not be the outage after which it is fullest.",
+    algebra="max(0, max over outages of |flow_after| - rating_after)",
 )
 N_1_LOADING_MAX = Transform(
     "-", Semantics.RATIO,
@@ -601,12 +604,12 @@ N_1_OVERLOAD_HOURS = Transform(
 )
 N_1_OVERLOAD_ENERGY = Transform(
     "MWh/a", Semantics.ANNUALIZED,
-    "Overload after the worst outage summed over the period and scaled to a full year.",
-    algebra="Σₜ overload · step_duration · timestep_weight / period_share",
+    "Overload that the model priced, summed over the period and scaled to a full year.",
+    algebra="Σₜ (vq_n_1_overload_forward + vq_n_1_overload_back) · step_duration · timestep_weight / period_share",
 )
 N_1_WORST_OUTAGE = Transform(
     "-", Semantics.LEVEL,
-    "Name of the outage after which the line is fullest (text).",
+    "The outage after which the line is fullest, and the outage with the largest overload (text).",
 )
 N_1_LOST = Transform(
     "MW", Semantics.LEVEL,
@@ -617,7 +620,7 @@ N_1_LOST_MAX = Transform(
     "Largest power lost by the outage in the period's time steps (not a sum).",
     algebra="maxₜ lost",
 )
-_N_1_LOADING_DT = {'*': N_1_AFTER_OUTAGE, 'loading': N_1_LOADING}
+_N_1_LOADING_DT = {'*': N_1_AFTER_OUTAGE, 'loading': N_1_LOADING, 'overload': N_1_OVERLOAD}
 _N_1_LOADING_D = {'loading_max': N_1_LOADING_MAX, 'overload_hours': N_1_OVERLOAD_HOURS, 'overload_energy': N_1_OVERLOAD_ENERGY}
 _CAPACITY_MARGIN_D_G = {
     '*': CAPACITY_MARGIN_MW,

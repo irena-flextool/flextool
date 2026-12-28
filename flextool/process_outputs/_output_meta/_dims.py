@@ -275,7 +275,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "dc_angle_diff_dt_e": OutputDims(_DT, ("connection",)),
     "n_1_loading_dt_e": OutputDims(_DT, ("connection", "parameter"), "n_1_loading_d_e", _PARAMETER_QUANTITY),
     "n_1_loading_d_e": OutputDims(_D, ("connection", "parameter"), "n_1_loading_dt_e", _PARAMETER_QUANTITY),
-    "n_1_worst_outage_dt_e": OutputDims(_DT, ("connection",), "n_1_worst_outage_d_e"),
+    "n_1_worst_outage_dt_e": OutputDims(_DT, ("connection", "parameter"), "n_1_worst_outage_d_e", _PARAMETER_QUANTITY),
     "n_1_worst_outage_d_e": OutputDims(_D, ("connection", "parameter"), "n_1_worst_outage_dt_e", _PARAMETER_QUANTITY),
     # One outage happens at a time: the losses of two are never added up.
     "n_1_lost_dt_e": OutputDims(_DT, ("outage",), "n_1_lost_d_e", (("outage", "quantity"),)),

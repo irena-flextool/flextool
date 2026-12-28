@@ -69,8 +69,10 @@ def test_triangle(tmp_path_factory, ratio, flow, loading) -> None:
         assert _of(folder, "n_1_loading_dt_e", parameter) == _near({line: [value] * 2 for line in lines}), parameter
     # Every line is named after its nodes in the direction of the power.
     assert _of(folder, "n_1_loading_dt_e", "flow_after") == _near({"ab": [flow] * 2, "ac": [flow] * 2, "cb": [flow] * 2})
-    assert _cells(folder, "n_1_worst_outage_dt_e") == {line: dict.fromkeys(STEPS, outage) for line, outage in
-                                                       (("ab", "ac"), ("ac", "ab"), ("cb", "ab"))}
+    # Every line is exactly full at ratio 1 and 1.2: no overload, so no outage that causes one.
+    assert _of(folder, "n_1_worst_outage_dt_e", "outage") == {"ab": ["ac"] * 2, "ac": ["ab"] * 2, "cb": ["ab"] * 2}
+    assert _of(folder, "n_1_worst_outage_dt_e", "overload_outage") == {line: [None] * 2 for line in lines}
+    assert _of(folder, "n_1_loading_d_e", "overload_hours") == {line: [0.0] for line in lines}
     assert _of(folder, "n_1_loading_d_e", "loading_max") == _near({line: [loading] for line in lines})
     assert _of(folder, "n_1_loading_d_e", "overload_energy") == {line: [0.0] for line in lines}
     if ratio == 2.0:
@@ -121,7 +123,7 @@ def test_a_line_that_no_outage_changes(tmp_path_factory) -> None:
              ["connection__node__node", ["cd", "C", "D"], None]]
     _, folder = _run(tmp_path_factory, "n1r_spur", (ents, vals))
     assert _of(folder, "n_1_loading_dt_e", "loading")["cd"] == pytest.approx([0.3, 0.3], abs=1e-6)
-    assert _cells(folder, "n_1_worst_outage_dt_e")["cd"] == dict.fromkeys(STEPS, "ab")
+    assert _of(folder, "n_1_worst_outage_dt_e", "outage")["cd"] == ["ab"] * 2
     assert _of(folder, "n_1_loading_dt_e", "flow_after")["cd"] == pytest.approx([30.0, 30.0], abs=1e-4)
     assert _cells(folder, "n_1_lost_dt_e") == {"cd": dict.fromkeys(STEPS, pytest.approx(30.0, abs=1e-4))}
 
@@ -140,9 +142,30 @@ def test_overload(tmp_path_factory, coded_log) -> None:
     assert {unit for column, unit in units.items() if "'loading'" in str(column)} == {"-"}
     assert {unit for column, unit in units.items() if "'overload'" in str(column)} == {"MW"}
     [csv] = (folder.parent.parent / "output_csv" / folder.name).glob("n_1_worst_outage_d_e*.csv")
-    assert "ac,line,t0002" in csv.read_text(encoding="utf-8")
+    assert "ac,line,t0002,ac,line,t0002" in csv.read_text(encoding="utf-8")
     [line] = [x for x in coded_log().splitlines() if "is not N-1 secure" in x]
     assert f"solve '{SOLVE}' is not N-1 secure: 3 lines, 2 steps, worst 50 MW on ab after ac" in line
+
+
+def test_the_largest_overload_can_be_of_another_outage_than_the_largest_loading(tmp_path_factory, coded_log) -> None:
+    """D (2 circuits of 100 MW, reactance 0.1) beside E (400 MW, 0.1/0.45), demand 285 at B, gA alone.  One circuit of D out: susceptances
+    5 and 4.5 (per 0.1), so D carries 285 x 5/9.5 = 150 on 100: loading 1.5, 50 MW over.  E out: D carries 285 on 200: loading 1.425,
+    85 MW over.  E carries 285 x 4.5/9.5 = 135 of 400 after the circuit of D."""
+    lines = {"D": ("A", "B", {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1}),
+             "E": ("A", "B", {"existing": 400.0, "reactance": 0.1 / 0.45})}
+    _, folder = _run(tmp_path_factory, "n1r_two_worst", dc_model(lines, 285.0, units={"gA": 20.0},
+                                                                 extra=[["group", "net", "penalty_n_1_overload", b64(1000.0)]]))
+    for parameter, d, e in (("loading", 1.5, 135.0 / 400.0), ("flow_after", 150.0, 135.0), ("rating_after", 100.0, 400.0), ("overload", 85.0, 0.0)):
+        assert _of(folder, "n_1_loading_dt_e", parameter) == _near({"D": [d] * 2, "E": [e] * 2}), parameter
+    assert _of(folder, "n_1_worst_outage_dt_e", "outage") == {"D": ["D"] * 2, "E": ["D"] * 2}
+    assert _of(folder, "n_1_worst_outage_dt_e", "overload_outage") == {"D": ["E"] * 2, "E": [None] * 2}
+    period = {what: value for (line, what), values in _cells(folder, "n_1_worst_outage_d_e").items() if line == "D" for value in values.values()}
+    assert period == {"outage": "D", "outage_kind": "circuit", "time": "t0001",
+                      "overload_outage": "E", "overload_outage_kind": "line", "overload_time": "t0001"}
+    assert _of(folder, "n_1_loading_d_e", "overload_hours") == _near({"D": [2 * HOURS], "E": [0.0]})
+    assert _of(folder, "n_1_loading_d_e", "overload_energy")["D"] == pytest.approx([85.0 * 2 * HOURS], rel=1e-6)
+    [line] = [x for x in coded_log().splitlines() if "is not N-1 secure" in x]
+    assert "1 lines, 2 steps, worst 85 MW on D after E" in line
 
 
 def test_the_costs_with_an_overload_add_up_to_the_objective(tmp_path_factory) -> None:
@@ -184,6 +207,24 @@ def test_a_coarse_line(tmp_path_factory) -> None:
     assert _of(folder, "n_1_loading_dt_e", "overload") == _near({line: [30.0] * 2 for line in lines})
 
 
+def test_the_overload_of_a_coarse_line_in_each_step(tmp_path_factory) -> None:
+    """Demand 100 at B over ab (70 MW) and ac-cb, which balance over both hours, and ad-db, which does not.  Susceptances of the three
+    paths 10, 5 and 1.25: with ac (or cb) out ab carries 100 x 10/11.25 = 88.89, 18.89 over, in both hours.  The model has one row
+    for the mean of the two hours, so it is free to price 37.78 in one of them."""
+    big = {"existing": 100.0, "reactance": 0.1}
+    lines = {"ab": ("A", "B", {"existing": 70.0, "reactance": 0.1}), "ac": ("A", "C", big), "cb": ("C", "B", big),
+             "ad": ("A", "D", {**big, "reactance": 0.4}), "db": ("D", "B", {**big, "reactance": 0.4})}
+    _, folder = _run(tmp_path_factory, "n1r_part_coarse", dc_model(
+        lines, 100.0, units={"gA": 20.0},
+        extra=[["group", "coarse", "new_stepduration", b64(2.0)], ["group", "net", "penalty_n_1_overload", b64(1000.0)]],
+        entities=[["group", "coarse", None]] + [["group__node", ["coarse", n], None] for n in "ABC"]))
+    over = 100.0 * 10.0 / 11.25 - 70.0
+    assert _of(folder, "n_1_loading_dt_e", "overload")["ab"] == pytest.approx([over] * 2, abs=1e-4)
+    assert _of(folder, "n_1_worst_outage_dt_e", "overload_outage")["ab"] == ["ac"] * 2
+    assert _of(folder, "n_1_loading_d_e", "overload_hours")["ab"] == [2 * HOURS]
+    assert _of(folder, "n_1_loading_d_e", "overload_energy")["ab"] == pytest.approx([over * 2 * HOURS], rel=1e-6)
+
+
 @pytest.mark.parametrize("left_out", ["n_1", "dc_power_flow"])
 def test_a_solve_without_n_1_has_empty_cells(tmp_path_factory, left_out) -> None:
     """s1 (p2020) leaves N-1 security out, s2 (p2025) has it: no number in p2020, not 0."""
@@ -200,14 +241,17 @@ def test_a_solve_without_n_1_has_empty_cells(tmp_path_factory, left_out) -> None
 
 
 def test_a_line_without_rating_has_an_overload_but_no_loading() -> None:
-    """Rating 0 in the first step, with 5 MW after outage x; 40 of 50 MW after y in the second, 40 of 100 after x in the third."""
+    """Rating 0 in the first step, with 5 MW after outage x; 40 of 50 MW after y in the second, 40 of 100 after x in the third.  The model
+    priced 5 MW, and 2 MW of the other direction."""
     from flextool.process_outputs.out_n_1_security import _with_loading, by_period
 
     report = pl.DataFrame({"period": ["d"] * 3, "time": ["a", "b", "c"], "connection": ["l"] * 3, "flow_after": [5.0, -40.0, 40.0],
-                           "rating_after": [0.0, 50.0, 100.0], "overload": [5.0, 0.0, 0.0], "outage": ["x", "y", "x"],
-                           "outage_kind": ["line"] * 3, "hours": [2.0, 1.0, 1.0]})
+                           "rating_after": [0.0, 50.0, 100.0], "outage": ["x", "y", "x"], "outage_kind": ["line"] * 3,
+                           "overload": [5.0, 0.0, 0.0], "overload_outage": ["x", None, None], "overload_outage_kind": ["line", None, None],
+                           "priced": [7.0, 0.0, 0.0], "hours": [2.0, 1.0, 1.0]})
     rows = _with_loading(report)
     assert rows["loading"].to_list() == [None, 0.8, 0.4]
     half = ResultTable.total(pl.DataFrame({"period": ["d"]}), pl.Series([0.5]))
-    assert by_period(rows, half).rows() == [("d", "l", 0.8, 4.0, 20.0, "y", "line", "b")]
-    assert by_period(rows.head(1), half).rows() == [("d", "l", None, 4.0, 20.0, "x", "line", "a")]
+    assert by_period(rows, half).rows() == [("d", "l", 0.8, 4.0, 28.0, "y", "line", "b", "x", "line", "a")]
+    assert by_period(rows.head(1), half).rows() == [("d", "l", None, 4.0, 28.0, "x", "line", "a", "x", "line", "a")]
+    assert by_period(rows.tail(1), half).rows() == [("d", "l", 0.4, 0.0, 0.0, "x", "line", "c", None, None, None)]

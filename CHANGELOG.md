@@ -11,8 +11,8 @@
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
   - Investments can raise the capacity of the lines for it.  New lines cannot be planned with it yet.
-  - The results show how full each line is after its worst outage and which outage that is, per time step and period, and the power that
-    is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, and the
+  - The results show how full each line is after its worst outage, its largest overload in MW and which outages these are, per time step
+    and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, and the
     overload has its own line in the costs, *N-1 overload penalty*.
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
