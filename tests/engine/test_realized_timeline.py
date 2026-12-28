@@ -144,6 +144,23 @@ def test_point_and_sibling_scope() -> None:
     assert tl.total("storage_usage", solve="uc_1", scope=tl.scope("uc_1")).rows() == [("s", "p1", 4.0)]
 
 
+def test_an_instance_counts_the_storage_use_of_the_dispatch_below_it() -> None:
+    """The storage rolls st_0 and st_1 (instance S) realize nothing themselves; the dispatch d_0 below st_0 drew 4 MWh and emitted
+    3 t.  So st_1 reads 4 MWh used.  d_1 below st_1 is an instance of its own and reads none.  The tonnes that an instance
+    emitted itself (own_co2) stay those of its own rolls."""
+    parent = {"st_0": "top", "st_1": "top", "d_0": "st_0", "d_1": "st_1"}
+    tl = RealizedTimeline(_place, scope_of={"top": "T", "st_0": "S", "st_1": "S", "d_0": "D0", "d_1": "D1"}, parent_roll=parent)
+    use = {"node": pl.Utf8, "period": pl.Utf8, "value": pl.Float64}
+    tl.start("d_0")
+    tl.write_total("storage_usage", pl.DataFrame([("s", "p1", 4.0)], schema=use, orient="row"))
+    tl.write_total("own_co2", _co2([("g", "p1", 3.0, 30.0)]).drop("value"))
+    for solve, quantity, rows in (("st_1", "storage_usage", [("s", "p1", 4.0)]), ("st_1", "own_co2", None),
+                                  ("d_1", "storage_usage", None)):
+        tl.start(solve)
+        got = tl.total(quantity, solve=solve, scope=tl.scope(solve))
+        assert (None if got is None else got.rows()) == rows, (solve, quantity)
+
+
 def test_resample_power_whole_and_a_cell_alone() -> None:
     """``whole``: a 2 h step that a 1 h cell covers half is no value (a fix only partly inside its window); two 1 h
     cells 10, 30 → 20.  A step one cell covers alone takes its value exactly (0.1 · 3 / 3 would be 0.1 + 2e-17)."""

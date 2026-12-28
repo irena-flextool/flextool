@@ -90,11 +90,13 @@ class Cell:
 @dataclass(frozen=True)
 class TotalSpec:
     """A running total: its key columns (besides ``period``), the columns that add up across writes, the columns
-    whose latest write wins, and whether it is counted per solve instance (``scope``)."""
+    whose latest write wins, whether it is counted per solve instance (``scope``), and whether an instance counts what the
+    solves contained in its sub-solves realized too (``nested``)."""
     keys: tuple[str, ...]
     sums: tuple[str, ...]
     lasts: tuple[str, ...] = ()
     scoped: bool = False
+    nested: bool = False
 
 
 #: The running totals.  The column names are those of the ``handoff/*`` frames the readers take
@@ -113,8 +115,9 @@ TOTALS: dict[str, TotalSpec] = {
     # net flow into a flow group with a cumulative limit (MWh, weighted), its weighted hours, and the
     # years_represented / period_share of the solve that realized the period last
     "flowgroup": TotalSpec(keys=("group",), sums=("flow", "hours"), lasts=("weight",)),
-    # MWh drawn from a storage an upper solve caps by fix_usage, per solve instance
-    "storage_usage": TotalSpec(keys=("node",), sums=("value",), scoped=True),
+    # MWh drawn from a storage an upper solve caps by fix_usage, per solve instance: its earlier sub-solves drew it, or the
+    # dispatch below them (a rolling storage solve between a plan and its dispatch realizes nothing itself)
+    "storage_usage": TotalSpec(keys=("node",), sums=("value",), scoped=True, nested=True),
     # the flow and online terms of a period_total user constraint (Σ step_duration · timestep_weight · terms) and
     # their hours (Σ step_duration · timestep_weight)
     "user_constraint": TotalSpec(keys=("constraint",), sums=("value", "hours")),
@@ -344,6 +347,17 @@ class RealizedTimeline:
         parent = self._siblings.get(solve)
         return self._scope_of.get(parent if parent is not None and parent in self._scope_of else solve)
 
+    def _scopes_of_write(self, spec: TotalSpec, solve: str) -> list[object]:
+        """The scopes that an increment of ``solve`` counts in: None for an unscoped total, else its solve instance and, for
+        a ``nested`` one, the instances of the sub-solves that contain it."""
+        if not spec.scoped:
+            return [None]
+        scopes = [self.scope(solve)]
+        node = self._siblings.get(solve, solve)
+        while spec.nested and (node := self._parent_roll.get(node)) is not None and (scope := self.scope(node)) not in scopes:
+            scopes.append(scope)
+        return scopes
+
     def nesting_level(self, solve: str) -> int:
         """0 for a top-level sub-solve, +1 per contains_solve above it; a sibling takes its parent's level."""
         parent = self._siblings.get(solve)
@@ -375,8 +389,9 @@ class RealizedTimeline:
         solve = self.current if solve is None else solve
         if frame is None or frame.height == 0:
             return
-        scope = self.scope(solve) if spec.scoped else None
-        self._totals[quantity].setdefault(scope, []).append(_Increment(self._seq, solve, scope, _rows(spec, frame)))
+        rows = _rows(spec, frame)
+        for scope in self._scopes_of_write(spec, solve):
+            self._totals[quantity].setdefault(scope, []).append(_Increment(self._seq, solve, scope, rows))
         self._seq += 1
 
     def total(self, quantity: str, *, solve: "str | None" = None, scope: object = None) -> "pl.DataFrame | None":
