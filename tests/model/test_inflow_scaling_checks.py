@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
 from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
 
 NULL = ["bnVsbA==", None]  # explicit null: clears the base alternative's value
@@ -137,3 +140,40 @@ def test_peak_reach_counts_the_time_steps_of_a_year(tmp_path_factory, coded_log,
     out = coded_log()
     assert ("above |peak_inflow| x 4380 time steps a year = 4.818e+06" in out) is warns, out
     assert _west_inflow(step).sum() == pytest.approx(-annual_flow * 96 / 8760, rel=1e-9)
+
+
+@pytest.mark.parametrize("method, frame", [
+    ("scale_to_annual_flow", "period_flow_annual_multiplier.csv"),
+    ("scale_in_proportion", "period_flow_proportional_multiplier.csv"),
+    (PEAK, "new_old_slope.csv")])
+def test_a_period_without_a_scaling_factor_stops_the_run(method, frame) -> None:
+    """Node n has inflow, annual_flow and peak_inflow, but the scaling frames have no factor for p2 (a fault, or a
+    period without a timeline): its inflow would be 0.  A node with an annual_flow of 0 needs none."""
+    provider = FlexDataProvider()
+    for key, columns in {
+            "input/node": {"node": ["n", "z"]}, "input/p_node_type": {"node": ["n", "z"], "type": ["balance"] * 2},
+            "solve_data/node__inflow_method": {"node": ["n", "z"], "method": [method] * 2},
+            "solve_data/period_in_use_set": {"period": ["p1", "p2"]}, "solve_data/time": {"time": ["t1", "t2"]},
+            "input/p_node": {"node": ["n", "n", "z", "z"], "param": ["annual_flow", "peak_inflow"] * 2,
+                             "value": ["100", "-9", "0", "-9"]},
+            "solve_data/pdNode": {"node": ["n", "n"] * 2 + ["z"] * 2, "param": ["annual_flow", "peak_inflow"] * 2
+                                  + ["annual_flow"] * 2, "period": ["p1", "p1", "p2", "p2", "p1", "p2"],
+                                  "value": ["100", "-9", "100", "-9", "0", "0"]},
+            "input/timeline": {"timeline": ["tl"] * 2, "step": ["t1", "t2"]},
+            "solve_data/period__timeline_set": {"period": ["p1", "p2"], "timeline": ["tl", "tl"]},
+            "solve_data/pt_node_inflow": {"node": ["n", "n", "z"], "time": ["t1", "t2", "t1"],
+                                          "value": ["-5", "-1", "-5"]},
+            "solve_data/steps_complete_solve": {"period": ["p1", "p1", "p2", "p2"],
+                                                "step": ["t1", "t2"] * 2}}.items():
+        provider.put(key, pl.DataFrame(columns))
+    one = pl.DataFrame({"node": ["n"], "period": ["p1"], "value": ["1.5"]})
+    frames = {"ptNode_inflow.csv": provider.get("solve_data/pt_node_inflow"), "new_old_slope.csv": one,
+              "new_old_section.csv": one, frame: one}
+    with pytest.raises(FlexToolConfigError) as err:
+        check_inflow_scaling_inputs(Path("input"), Path("solve_data"), provider=provider, frames=frames)
+    problems = [line for line in str(err.value).splitlines() if line.startswith("  - ")]
+    assert len(problems) == 1
+    assert f"node 'n', inflow_method '{method}', period 'p2': no scaling factor" in problems[0]
+    both = pl.concat([one, one.with_columns(period=pl.lit("p2"))])
+    check_inflow_scaling_inputs(Path("input"), Path("solve_data"), provider=provider,
+                                frames={**frames, "new_old_slope.csv": both, "new_old_section.csv": both, frame: both})

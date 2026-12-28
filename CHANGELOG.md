@@ -47,7 +47,7 @@
   mean weight of its time steps everywhere: in the inflow scaling, the costs and the results, of single and rolling solves.
   - The inflow scaling, and the costs and results of rolling solves, took the weight of the first time step (since 4.4.0; until then single
     solves did so everywhere).
-  - *scale_to_annual_flow* did not use the weights at all in such a solve (since 4.2.2 at the latest).  It now scales by the weighted
+  - *scale_to_annual_flow* did not use the weights at all in such a solve (since 4.2.0).  It now scales by the weighted
     inflow of the period, also with representative periods of unequal weight.  Periods whose steps weigh the same are scaled as before.
 - **`inflow_method` *scale_in_proportion* gave a node no demand in rolling solves, market stages and forecasts.**  The inflow of
   the node was 0 in every roll, without a message, so the results had too little demand and too low costs.  This was so in all
@@ -55,6 +55,8 @@
   - Affected: each rolling solve, also one that another solve contains, each stage of a market design (the single solve ones
     too), and the forecast periods of a solve with `stochastic_branches`.  Single solves without forecasts were right.
   - Run the scenarios with such nodes and solves again.
+  - A node with a scaling `inflow_method`, an inflow and an `annual_flow` that gets no scaling factor in a period of the solve now
+    stops the run with a message that names the node and the period.
 - **Forecasts on a timeset with gaps treated its time blocks as one.**  Ramp limits, minimum up and down times and storages that
   are bound within a time block ran across the gap from one block to the next, without a message.  This could give penalties or
   too high costs, for example 14 times the cost in a small test.  This was so at least from 4.4.0 to 4.8.2.

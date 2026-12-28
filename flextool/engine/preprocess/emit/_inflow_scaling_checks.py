@@ -24,7 +24,8 @@ of the solve in one message) for a result that is not what the method promises:
 * ``annual_flow`` not given for the period, or negative;
 * ``peak_inflow`` not given or 0 for the period (``scale_to_annual_and_peak_flow`` with ``annual_flow`` > 0);
 * no ``inflow`` profile, or one that sums to 0 over the period where the method divides by that sum;
-* ``peak_inflow`` with the opposite sign of the inflow profile's peak.
+* ``peak_inflow`` with the opposite sign of the inflow profile's peak;
+* none of these, and still no factor for the period: the node would silently have no inflow.
 
 Warnings (printed once per node and run) where the result is well defined but likely unintended:
 
@@ -201,6 +202,14 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
         h_d = hours.get(d, share.get(d, 0.0) * HOURS_PER_YEAR)
         return HOURS_PER_YEAR * (s_d / h_d if h_d != 0 else 1.0)
 
+    # The (node, period) pairs that the scaling gave a factor (a pair without one gets no inflow).
+    factors = {m: {(r[0], r[1]) for r in _value_lookup(frames.get(name), (0, 1), 2, ["node", "period"], "value")
+                   .filter(pl.col("value") != 0).iter_rows()}
+               for m, name in ((_ANNUAL, "period_flow_annual_multiplier.csv"),
+                               (_PROPORTION, "period_flow_proportional_multiplier.csv"))}
+    slope = _value_lookup(frames.get("new_old_slope.csv"), (0, 1), 2, ["node", "period"], "value")
+    factors[_PEAK] = {(r[0], r[1]) for r in slope.iter_rows()}
+
     no_inflow_fix = ("give the node an inflow profile (negative values for a demand, positive for a supply), or "
                      "set inflow_method to no_inflow")
     errors: list[str] = []
@@ -231,10 +240,12 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
                 if (d in unequal or full_timeline.get(n, 0.0) == 0) and complete_sum.get((n, d), 0.0) == 0:
                     errors.append(f"{where}: the inflow sums to 0 over the period's timesteps (no inflow profile?), "
                                   f"so it cannot be scaled to annual_flow {_fmt(af)}; {no_inflow_fix}")
+                    continue
             elif m == _PROPORTION:
                 if time_sum.get((n, d), 0.0) == 0:
                     errors.append(f"{where}: the inflow sums to 0 over the solve's timesteps (no inflow profile?), "
                                   f"so it cannot be scaled in proportion to annual_flow {_fmt(af)}; {no_inflow_fix}")
+                    continue
             else:
                 sign, old_peak = _old_peak(n, d)
                 if old_peak == 0:
@@ -249,6 +260,10 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
                                   "with the sign of the inflow (negative for a demand)")
                     continue
                 _warn_peak(n, d, af, peak, flips.get((n, d)), _steps_a_year(d))
+            if (n, d) not in factors[m]:
+                errors.append(f"{where}: no scaling factor could be calculated from annual_flow {_fmt(af)} and the inflow, "
+                              "so the node would have no inflow; check that the period has a timeset with time steps on "
+                              "a timeline")
     if errors:
         raise FlexToolConfigError(
             "Inflow scaling cannot be applied:\n  - " + "\n  - ".join(errors)
