@@ -4,7 +4,7 @@
 
 These parameters will define how the node will behave and use the data it is given (available choices are marked in *italics*):
 
-- `name` - unique name identifier (case sensitive)
+- `name` - unique name identifier (case sensitive); a unit or connection of the scenario cannot have the same name, a storage can (see [Names](entities_and_time.md))
 - `node_type` - role of the node in the LP (default *balance*):
     - *commodity* - price-exposed source/sink with no balance constraint (fuel imports, no storage)
     - *balance* - energy balance maintained every timestep; a storage is linked to a balance node with `storage__node` (see [Storages](storages.md))

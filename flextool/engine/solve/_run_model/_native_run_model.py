@@ -41,8 +41,10 @@ from flextool.engine.solve._realized_overlap import (
     spans_of_time_index,
     run_solve_periods,
     split_period_hours,
+    unrealized_steps,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
+    warn_unrealized_steps,
 )
 from flextool.engine.input._solve_state import compute_level_key
 from flextool.engine.input._market_config import designs_in_run, is_planning_stage, market_stage
@@ -179,15 +181,14 @@ def native_run_model(state, solver) -> int:
     solve_builder = RecursiveSolveBuilder(state)
     for solve in solves:
         parent_info = ParentSolveInfo(solve=None, roll=None)
-        result = solve_builder.define_solve_recursive(
-            solve, parent_info, None, None, -1,
-        )
+        result = solve_builder.define_solve_recursive(solve, parent_info)
         all_solves += result.solves
         complete_solve.update(result.complete_solves)
         parent_roll.update(result.parent_roll_lists)
         active_time_lists.update(result.active_time_lists)
         plan_time_lists.update(result.plan_time_lists)
         realized_time_lists.update(copy.deepcopy(result.realized_time_lists))
+    solve_builder.check_shared_time()
 
     # ------------------------------------------------------------------
     # 1b. The rolls of an author-declared rolling realization solve run right after the rolls they realize, with
@@ -203,6 +204,8 @@ def native_run_model(state, solver) -> int:
     # The periods of each sub-solve, before the stochastic pass names the periods of a fan by their branches.
     _sub_solve_windows = {_s: dict(active_time_lists.get(_s) or {}) for _s in all_solves}
     _sub_solve_periods = {_s: list(_window) for _s, _window in _sub_solve_windows.items()}
+    # What each of them is to realize; the stochastic pass then leaves out the time that a fan of forecasts holds.
+    _sub_solve_realized = {_s: dict(realized_time_lists.get(_s) or {}) for _s in all_solves}
 
     # NOTE: the realized-dispatch overlap resolution (last-wins) runs
     # AFTER the stochastic pass below (step 3.5), where
@@ -403,6 +406,10 @@ def native_run_model(state, solver) -> int:
         _dispatch_overlaps,
         silent_pairs={(_par, _sib) for _sib, _par in realization_parent.items()},
     )
+    # Time that a solve is to realize and nobody does: the results would lack it.
+    warn_unrealized_steps(unrealized_steps(
+        solve_builder.steps_to_run, solve_builder.cut_off, _sub_solve_realized, complete_solve, _realized_period_names,
+        spans_of_time_index(_time_index)))
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names)

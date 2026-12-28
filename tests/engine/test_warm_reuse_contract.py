@@ -150,16 +150,18 @@ def _assert_carry_equal(hot: dict, cold: dict, field: str, tol: float) -> list[f
 
 
 def test_rolling_outputs_and_the_carry_of_storage_and_commitment_match_cold(tmp_path_factory) -> None:
-    """Battery and unit commitment, rolling 6 h / 6 h.  Before: rolls 3 and 6 were reused, their outputs were zeros and
-    the next roll started without the stored energy (roll 4 objective off by 8.7e4).
+    """Battery and unit commitment, rolling 12 h / 6 h.  Before: rolls of the same shape were reused, their outputs were
+    zeros and the next roll started without the stored energy.
 
     ``coal_plant`` (``startup_method`` linear, ``min_load`` 0.5) serves a demand that is 0 for 9 h and 400 MW for 9 h, so it
-    starts and stops across roll boundaries: the rolls end at the hours 6 (off), 12 (on), 18 (off), 24, 30 (on), 36, 42.
+    starts and stops across roll boundaries: the jumps end at the hours 6 (off), 12 (on), 18 (off), 24, 30 (on), 36, 42.
+    Each roll looks 6 h past its jump, where the demand is another one: the state at the end of the jump is carried, not
+    the one at the end of the roll.
     The carried commitment (``p_roll_continue_online``, from the previous roll's ``v_online`` read by label) takes both an
     off (0) and a partly-on value."""
     demand = time_map({t: (0.0 if (i // 9) % 2 == 0 else -400.0) for i, t in enumerate(TIMESTEPS)}, -400.0)
     url, scen = make_db(tmp_path_factory, alt="reuse_battery",
-                        values=_rolling(6.0, 6.0) + [["node", "west", "inflow", demand]],
+                        values=_rolling(12.0, 6.0) + [["node", "west", "inflow", demand]],
                         base_chain=["init", "west", "coal", "coal_min_load", "battery"])
     runs = _warm_and_cold(tmp_path_factory, url, scen, "reuse_battery")
     hot, cold = runs[True][0], runs[False][0]

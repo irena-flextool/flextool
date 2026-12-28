@@ -69,7 +69,8 @@ pytestmark = [pytest.mark.solver]
 SCENARIO = "1_week_rolling_wind"
 FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
-# rolling_duration 72 h, rolling_solve_jump = 24 → 3 rolls: from t0001 and t0025, which look ahead to t0072, and from
+# rolling_duration 72 h, rolling_solve_horizon 48 h, rolling_solve_jump = 24 → 3 rolls: from t0001, which looks ahead to
+# t0048, inside the solve, from t0025, which looks ahead to t0072, its end, and from
 # t0049, which is its jump only.
 EXPECTED_ROLLS = 3
 
@@ -128,6 +129,7 @@ def _build_invest_spec(method: str | None = None, realization: str = "within_sol
         ["solve", "1week_rolling", "dispatch_realization_method",
          b64(realization, "str"), "invest"],
         ["solve", "1week_rolling", "rolling_duration", b64(72.0, "float"), "invest"],
+        ["solve", "1week_rolling", "rolling_solve_horizon", b64(48.0, "float"), "invest"],
     ])
     if method is not None:
         src["parameter_values"].append(["solve", "1week_rolling", "invest_solve_branching_method",
@@ -237,8 +239,8 @@ def _invest_warnings(result: dict) -> list[str]:
 
 
 def test_within_solve_with_invest_periods_runs_without_margin(rolling_invest_result, tmp_path_factory, test_solver_config_dir):
-    """``within_solve``: roll 0 is t0001-t0096 with jump 24, so its jump ends at t0024 inside ``period1``
-    (t0001-t0168), and the label ``period1`` dispatches t0001-t0024 while ``period1`` is in ``invest_periods``.  A
+    """``within_solve``: roll 0 is t0001-t0048 with jump 24, so its jump and its horizon end inside ``period1``
+    (t0001-t0072), and the label ``period1`` dispatches t0001-t0024 while ``period1`` is in ``invest_periods``.  A
     roll builds no investment, so it builds no capacity margin: with the group ``cm_g`` (absolute margin 1e5 MW,
     far above any capacity) the run completes, no roll has a ``capacityMargin`` row or a margin slack, every roll
     equals the run without ``cm_g``, and the rolling-invest warning names the solve once."""

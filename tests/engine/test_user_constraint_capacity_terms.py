@@ -258,25 +258,30 @@ def test_zero_cost_entity_has_its_variables_whichever_coefficient_names_it(tmp_p
 
 @pytest.mark.parametrize("chain", [SINGLE, CHAIN], ids=["single_solve", "chain_of_solves"])
 def test_capacity_equals_prebuilt_plus_invested_minus_retired(tmp_path_factory, chain) -> None:
-    """``c_cap`` and ``c_twin`` have the same rows for coal_plant and the battery, in every solve.  Constraints without existing-capacity terms keep their constant as the right-hand side when other
-    constraints have such terms: the per-step ``flow ≤ 7`` and the once-per-period ``invested ≤ 5`` (hand
-    values), in a single solve and in a chain of solves.  Before: the (cn,) constant summed with the (cn, d)
-    existing-capacity constants of the other constraints lost its period, and the rows read ``≤ 0``."""
+    """``c_cap`` and ``c_twin`` have the same rows for coal_plant and the battery, in every solve; in the chain the later
+    solves have capacity that an earlier one built.  Constraints without existing-capacity terms keep their constant as the
+    right-hand side when other constraints have such terms: the per-step ``flow ≤ 7000`` and the once-per-period
+    ``invested ≤ 5000`` (hand values that do not bind), in a single solve and in a chain of solves.  Before: the (cn,)
+    constant summed with the (cn, d) existing-capacity constants of the other constraints lost its period, and the rows read
+    ``≤ 0``."""
     unit_twin = [v for v in _twin_values("unit", PLANT) if v[2] != "constraint_invested_capacity_coeff"]
     values = (RETIRABLE + _constraint("c_cap") + _constraint("c_twin") + unit_twin
               + [["unit", PLANT, "constraint_invested_capacity_coeff", b64_map({"c_twin": 1.0, "c_inv": 1.0}, "constraint")]]
               + _twin_values("storage", "battery")
-              + _constraint("c_flow_cap", "less_than", 7.0) + _constraint("c_inv", "less_than", 5.0)
+              + _constraint("c_flow_cap", "less_than", 7000.0) + _constraint("c_inv", "less_than", 5000.0)
               + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff", b64_map({"c_flow_cap": 1.0}, "constraint")]])
     url, scen = make_db(tmp_path_factory, alt="uc_flow_cap", values=values, base_chain=chain,
                         entities=TWIN_ENTITIES + [["constraint", "c_flow_cap", None], ["constraint", "c_inv", None]])
-    for step in run(tmp_path_factory, url, scen).values():
+    steps = run(tmp_path_factory, url, scen)
+    carried = [step.flex_data.p_entity_previously_invested_capacity for step in steps.values()]
+    assert any(c is not None and c.frame["value"].max() > 1.0 for c in carried) == (len(steps) > 1)
+    for step in steps.values():
         pb = build(step.flex_data)
         bounds = row_bounds(pb, "process_constraint_less_than", "c_flow_cap,")
         assert len(bounds) == step.flex_data.dt.height
-        assert {upper for _, upper in bounds.values()} == {7.0}
+        assert {upper for _, upper in bounds.values()} == {7000.0}
         per_period = _period_rows(pb, "process_constraint_less_than_period", "c_inv")
         assert per_period, "no once-per-period rows"
-        assert {upper for _, (_, upper) in per_period.values()} == {5.0}
+        assert {upper for _, (_, upper) in per_period.values()} == {5000.0}
         assert all(any(c.startswith("v_invest") for c in terms) for terms, _ in per_period.values())
         _assert_twin(pb)

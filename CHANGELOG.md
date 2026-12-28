@@ -8,6 +8,8 @@
   are read faster too.  This does not change the results.
 - **The rolls of a rolling solve are prepared faster** when the model has `timeset_weights`, contained solves or market
   stages: the inflow scaling (`inflow_method`) is calculated again only when its inputs change, not in every roll.
+- FlexTool requires polar-high 3.17 (`polar-high>=3.17,<3.18`).  A new installation gets it, an existing one with
+  `pip install --upgrade "polar-high<3.18"`.
 
 ### Fixes
 - **An empty map is no value for its own entity, and changes nothing for the others.**  When one entity had an empty map
@@ -140,14 +142,40 @@ changes in the results, see the first two sections below.
     every period showed the price of the last roll or solve.
 
 ### Fixes
-- **A rolling dispatch solve inside a rolling storage solve lost hours when the two share one period.**  This concerns nested
-  solves (`contains_solves`) where both have `solve_mode` *rolling_window* and the lower solve runs one period at a time: its
-  solve has one period, or the investment solve above it does.
-  - The dispatch rolls under each roll of the storage solve took the names of those before, so the results had only the hours
-    under the last storage roll.
-  - Each of these dispatch rolls also began anew, with the start levels of the storages and without the ramps and online units
-    of the roll before.
-  - Now the rolls count on, every hour is in the results, and each roll continues from the one before.  Run such models again.
+- **A rolling dispatch solve inside a rolling storage solve lost hours, or the run gave no results.**  This concerns nested
+  solves (`contains_solves`) that both have `solve_mode` *rolling_window*, in these cases:
+  - **The two share one period (releases 3.19.0 to 4.8.1):** the model has one period, or one storage solve for each period
+    above a dispatch solve with several.  Usually the run ended with "The solves finished, but writing the results failed" and
+    gave no results.  When the last storage solve had a single roll, the run ended normally and the results lacked the hours
+    before (24 of 48 h in an example).
+  - **Three rolling levels, or one dispatch solve in several storage solves that share a period (all releases up to 4.8.1):**
+    the same.  With several periods the run ended normally with hours missing; the log said only that rolls of the dispatch
+    solve realize the same time steps.
+  - The first dispatch roll under a storage roll then also began anew: with the start levels of the storages, and without the
+    ramps, the units online and the minimum up and down times of the roll before.
+  - Now every hour is in the results once, and each roll continues from the one before.  Run such models again.
+- **`rolling_duration` of a rolling storage solve also ends the dispatch solve in it.**  Before, the dispatch went on to the
+  end of the last `rolling_solve_jump`, without a storage plan: with 30 h and a jump of 12 h it covered 36 h.
+- **Kinds of nesting that cannot give right results stop with an input error that says what works.**  The how-to on solve
+  sequences says which solve can contain which.
+  - A *single_solve* in a rolling solve with several rolls.  It ran again in each roll, over whole periods, and usually the run
+    ended without results.
+  - A dispatch solve in two solves that have the same period, where one of them has only a part of it, for example two single
+    storage solves that each have half of the period.  It ran twice over that time, and the storage levels of the second run
+    could be wrong.
+  - The same with whole periods where the solves do not follow the time, for example first p2 and p3, then p1 and p2.  The
+    storage levels then jumped from one period to the next.  Storage solves that overlap in the order of time, p1 and p2, then
+    p2 and p3, run as before: the later run of p2 counts (W-0506).
+    The error also stops models in which such an order gave right results before: those without storage, and most of those
+    whose storages close within each period (*bind_within_period*).  Put the solves in the order of time, or let them share
+    no period.
+- **`storage_nested_method` *fix_usage* now holds with a rolling storage solve between an investment solve and the dispatch.**
+  Each roll of the storage solve got its cap on the use of the storage as if the rolls before it had used nothing.  So a later
+  roll could draw energy that the upper plan keeps for later, or the run stopped as infeasible.  Now the cap counts what the
+  dispatch in the earlier rolls used.  Run such models again.  A run that finished can now stop as infeasible, where the steps
+  of the upper solve are longer than the rolls: use steps that the rolls divide, or *follow_quantity*.
+- **A warning says when the results lack hours that a solve should realize** (W-0560), for example when a storage solve does
+  not cover the time, or a whole period, of the dispatch solve in it.
 - **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
   connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
   commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its
@@ -268,13 +296,60 @@ changes in the results, see the first two sections below.
   - The storage now runs as documented: as *bind_forward_only_blended_weights*, or as *bind_within_timeblock* in a solve
     that also has periods without representative periods.
   - Run such scenarios again, also the solves that use the investments or the storage levels of such a solve.  Other
-    storages, and solves without representative periods, do not change.
-- **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The optimisation was
-  right; the results showed too little loss after an investment and too much after a retirement.  Affected is one time
-  step of
-  - a storage with a `self_discharge_loss` that starts from `storage_state_start` (since 4.6.0): the first step of the
-    solve that decides the capacity, and
-  - one with a max holding time too (since 4.8.0): the first step of a period in which its capacity changes.
+    storages do not change; for solves without representative periods see the next entry.
+- **A block storage with a fixed start and end gave energy for being built** (`storage_binding_method`
+  *bind_intraperiod_blocks* with `storage_start_end_method` *fix_start_end*; wrong since 4.2.0).  New capacity starts filled
+  to `storage_state_start`.  Where `storage_state_end` is lower, that energy has to come back, or every MWh built gives the
+  difference for nothing.  Since 4.6.0 this holds for the other binding methods; for blocks it was forgotten.
+  - Affected are solves without representative periods that can invest in such a storage in their first period, with
+    `storage_state_end` below `storage_state_start`.  With 0.6 and 0.4, each MWh built gave 0.2 MWh: a model with
+    expensive energy built far too much storage, and its cost and unserved load came out too low.
+  - The storage now follows the documented limit, as with the other binding methods: it builds in the first period at most
+    `storage_state_end` × existing / (`storage_state_start` − `storage_state_end`), so nothing where no storage exists.  To
+    let the solve build more, set `storage_state_end` to at least `storage_state_start`, or leave the start free
+    (*fix_nothing*).
+  - An investment solve that does not reach the end of the model cannot ask the energy back.  It now names these storages too
+    (warning W-0535).
+  - Run such models again, also the solves that use their investments.
+- **Storage built in a solve with forecasts from its first time step gave energy for nothing** (release 4.8.1 too).
+  - Affected are solves whose `stochastic_branches` start at their first time step and that decide investments once for all
+    forecasts (*operations_only*, the default of `invest_solve_branching_method`).  They invest in a storage with *fix_start*,
+    or with *fix_start_end* and `storage_state_end` below `storage_state_start`, that chains forward; on representative
+    periods too.
+  - Such a solve did not ask back the start energy of what it built.  Where nothing existed, it built 100 MWh for a load of
+    20 MWh and served it without charging.  Now the limit of the entry above holds there too, and the warnings W-0534, W-0535
+    and W-0538 say the same as without forecasts.
+  - Run such models again, also the solves that use their investments.
+- **A storage with a `self_discharge_loss` lost energy in every time step after capacity that it built was retired, and
+  gained energy from nothing after its life was extended** (wrong since 4.6.0).  The start energy of a storage belongs in
+  one time step; the part of the retired or the extended capacity stood in every step of that period.
+  - Affected is a storage with all of these: a `self_discharge_loss`; a level it starts from (`storage_state_start` or a
+    reference value, since 4.8.0 also a max holding time); and an `invest_method` that both builds and retires
+    (*invest_retire_…*, *cumulative_limits*) or a `life_extension_cost`.
+  - Costs, storage use and investments were wrong.  For example, a storage that built 300 MWh and retired 100 of them five
+    years later lost 49 MWh too much in every hour from then on.  Retiring looked too dear and extending the life too cheap.
+    A storage with a max holding time whose capacity falls from one period to the next could have no solution.
+  - Run such models again.  Without a `self_discharge_loss`, or without these options, nothing changes.
+- **A reserve group could count its reserve twice** (wrong since 4.2.0), so too little reserve was held and the shortfall was
+  reported too small.
+  - It happened when all of these held:
+    - the group's `reserve_method` combines *timeseries* or *dynamic* with *large_failure*, and one of its units or
+      connections has a `large_failure_ratio`;
+    - another group has the same reserve and direction, and *large_failure* does not apply to it: its method is without it, or
+      none of its units and connections has a `large_failure_ratio`;
+    - a unit, connection or storage that provides a reserve has a coarser time step (`new_stepduration` of a group).
+  - Only very small solves escaped: those with fewer than 100 reserve decisions, counting one for each provider, reserve,
+    direction and time step.  Two units that provide upward and downward reserve have 192 over 48 hours.
+  - Since 4.6.0 the log of such a run has lines "reserve requirement check: …" with a deficit larger than the shortfall.
+  - Run such models again.  They can hold more reserve now, or pay more `penalty_reserve`.
+- **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The results showed too
+  little loss after an investment and too much after a retirement.  Affected is a storage with a `self_discharge_loss`
+  - that starts from `storage_state_start` (since 4.6.0): the first time step of the solve that decides the capacity, and
+  - with a max holding time (since 4.8.0): the first time step of a period in which its capacity changes.
+
+  With *bind_intraperiod_blocks* it is the whole first block, and with a group's `new_stepduration` the whole first coarse
+  step.  Run such scenarios again to get the right loss.  Storage levels, costs and investments stay as they were, except
+  for storages whose built capacity is retired or whose life is extended (the entry on `self_discharge_loss` above).
 - **A spatial Benders run stops when two regions buy a commodity with a limited tier in its price ladder.**  Before, this
   was refused only when they bought at the same node.  With a node of the commodity in each region, every region planned
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
@@ -626,6 +701,10 @@ changes in the results, see the first two sections below.
 - A compliance fee of `inf` as a constant or for a period (no fee) works next to a fee that varies in time on another
   constraint, group or profile.  In releases 4.8.0 and 4.8.1 the run stopped with a message about a time series with `inf`
   in some time steps.
+- A unit or connection with the name of a node that is active in the same scenario stops the run with an input error that
+  names the two; rename one of them.  In releases 4.0.0 to 4.8.1 such a run stopped with an internal error, mostly
+  "rhs Param has duplicate keys".  Where one of the two could invest and the other retire, it could use up the computer's
+  memory.  A storage may still have the name of a node, unit or connection.
 
 ### Improvements
 - **The FlexTool window says when a run of a database would stop** because its defaults are not FlexTool's: a message in the
@@ -686,10 +765,11 @@ changes in the results, see the first two sections below.
   the plots, and `write_plot_files`, which draws the image files.
 - `--csv-dump` no longer writes `input/p_entity_unitsize.csv` and `solve_data/solve__p_entity_pre_existing.csv`.  The unit
   sizes are in `solve_data/p_entity_unitsize.csv`, one row each; the other file was always empty.
-- FlexTool installs only a polar-high version that it was tested with (`polar-high>=3.16.1,<3.17`); a new minor version
-  comes with a FlexTool release.  A new installation gets the newest fixes (3.16.x), an existing one with
-  `pip install --upgrade "polar-high<3.17"`.  FlexTool still runs with a newer version that you install yourself: the run
-  log then names it and the command that installs a tested one.
+- FlexTool installs only a polar-high version that it was tested with (`polar-high>=3.16.2,<3.17`); a new minor version
+  comes with a FlexTool release.  Version 3.16.2 corrects a fault in which a term of one time step could enter every
+  step; the entries under Fixes name the FlexTool results that it changed.  A new installation gets the newest fixes
+  (3.16.x), an existing one with `pip install --upgrade "polar-high<3.17"`.  FlexTool still runs with a newer version
+  that you install yourself: the run log then names it and the command that installs a tested one.
 - Developers: the unsupported reload of a CSV dump (`flextool.engine._csv_reload`, with its offline output writer) is
   removed.  A model is loaded from its database.
 - Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and

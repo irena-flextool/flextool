@@ -12,12 +12,16 @@ Hand-derived oracles (``tests.json``: ``coal_plant`` one 500 MW unit, ``dispatch
 
 * T-a1u: chain t21..t28 (1 h), one start-up with hours_to_end 2, L = 8: the carry covers elapsed + 2 < 8, so
   t21..t26 (elapsed 0..5); with t25 in B only t21..t24, also where t26 is available again.
-* T-a1 oA: horizon = jump = 4 h, min_uptime 6 h, outage t0021-24.  Roll 4 (t17-20) sees no outage, so it equals the
-  run without one: a start at t0019.  The carry (t19 + 6 h → t0024) meets the outage at t0021: roll 5 has the unit
-  offline over t0021-24.  oB: horizon 8 h, jump 4 h, min_uptime 8 h, outage t0025-30.  Roll 4 (t17-24) equals the
-  run without the outage; the start-ups of t19 / t20 carry to t0026 / t0027, cut at t0025: roll 5 keeps the
-  carried units online at t0021-24 (their sum, roll 4's start-ups) and 0 at t0025-28.  Today both roll 5s are
-  infeasible.
+The rolling cases T-a1, T-a1x, T-a1r and T-a3 are systems side by side (:func:`_system`): a unit with a town of its own
+that asks for power until the outage and for nothing during it, so that whatever the unit does then, it is made to (a
+surplus costs 800 CUR/MWh, a shortage 5 000).  Beside each stands its twin without an outage, whose obligation stays.
+
+* T-a1 oA (integer, 500 MW, horizon = jump = 4 h, min_uptime 6 h, outage t0005-08): 300 MW from t0003 start the unit
+  there; roll 0 sees no outage.  The carry (t0003 + 6 h → t0008) keeps the twin online over roll 1 and meets the
+  outage at its first step: the unit is offline over t0005-08.  oB (horizon 8 h, jump 4 h, min_uptime 8 h, outage
+  t0013-18; integer and linear): 300 MW at t0007 and 500 at t0008 start one unit in all in roll 1 (t0005-12), some of
+  the linear one's part s8 at t0008.  Roll 2 (t0009-16) keeps the unit online at t0009-12; the twin also at t0013-14,
+  and s8 of it at t0015 (t0008 + 8 h); the unit with the outage has 0 from t0013.
 * T-a2: two ``integer`` peakers of 100 MW in the group ``fix_in_uc`` whose units online the stochastic stage of
   ``stoch_t0_commit``'s market design fixes (10 and 20 €/MWh, min_load 0.5), demand 150 MW at t1-t3, balance
   penalties 10 000 €/MWh.  Every forecast sees both available: cheap 100 + dear 50, both online (1, 1, 1): the
@@ -32,18 +36,22 @@ Hand-derived oracles (``tests.json``: ``coal_plant`` one 500 MW unit, ``dispatch
   market stage has no minimum up-time row whose steps are all fixed (the fixes decide them), so the lowered fixes
   are feasible and the units online equal them.
 * T-a3: no online variables, ramp_speed_down 0.002 / min (ρ̄ = 0.12 of capacity per 1 h step), horizon = jump =
-  4 h, outage t0021-24.  Roll 4 ends at 0.332 (as without the outage); the carried down row would ask flow(t0021) ≥
-  0.332 − 0.12 = 0.212 at availability 0.  Capped at min(0.332, 0 + 0.12): flow ≥ 0, so flow(t0021) = 0.
-* T-a3 partial: availability 0.1 at t0021-24: maxFlow's ceiling U = 0.1, cap U + ρ̄ = 0.22 < 0.332, so the row asks
-  flow ≥ 0.22 − 0.12 = 0.1 = U: flow(t0021) = 0.1 exactly (today 0.212 > 0.1: infeasible).  Availability 0.25:
-  U + ρ̄ = 0.37 ≥ 0.332, no cap and no note; the row asks flow(t0021) ≥ 0.212 ≤ 0.25 (feasible today, unchanged).
-* T-a4: one W-0592 line per run, naming coal_plant (the cut also repeats in the next roll).
-* T-a1x (indirect, extraction CHP ``coal_chp``, one unit: max_share_of_capacity heat 1.0, west 0.8, Σ = 1.8): min_load
-  0.5, availability a from t0021.  maxOutputSum caps heat + west at a · existing = a, so 0.5 · online ≤ a: N = 2a
-  units online at t0021-28 (κ = min(1.8, 1) = 1; with κ = 1.8 the limit would be 3.6a).  The carried minimum
-  up-time of 100 h asks between 0.2 and 0.8 units online there (the start-ups of rolls 2-4, capped by the units
-  online carried in).  a = 0.1: N = 0.2 is below it, so it ends at t0021 (else roll 5 is infeasible), one W-0592;
-  a = 0.4: N = 0.8 holds it, nothing yields.  Online ≤ N at t0021-28, every roll optimal.
+  4 h, 166 of 500 MW until t0004, outage t0005-08.  Roll 0 ends at 0.332; the carried down row asks flow(t0005) ≥
+  0.332 − 0.12 = 0.212 (the twin's flow).  Availability 0: the row's flow is capped at min(0.332, 0 + 0.12), so
+  flow(t0005) = 0.  Availability 0.1: maxFlow's ceiling U = 0.1, cap U + ρ̄ = 0.22 < 0.332, so the row asks
+  flow ≥ 0.22 − 0.12 = 0.1 = U.  Availability 0.25: U + ρ̄ = 0.37 ≥ 0.332, no cap and no note: 0.212.
+* T-a4: one W-0592 line per run, naming the units that yield (the cut also repeats in the next roll).
+* T-a1x (indirect, extraction CHP, one unit of 1000 MW: max_share_of_capacity heat 1.0, power 0.8, Σ = 1.8): min_load
+  0.5, min_uptime 100 h, start-up cost 10 (so no more starts than the heat needs), horizon = jump = 4 h.  Heat of 200,
+  350 and 500 MW from t0003, t0005 and t0009 starts 0.2, 0.15 and 0.15 units: 0.5 are carried into roll 3 (t0013-16),
+  which asks for no heat; roll 4 asks for 500 MW again.  maxOutputSum caps heat + power at a · existing = a, so
+  0.5 · online ≤ a: N = 2a units online (κ = min(1.8, 1) = 1).  a = 0.3 from t0013: N = 0.6 holds the carry (with
+  κ = 0.8 it would be 0.48), 0.5 stay online.  a = 0.1, on a unit with 0.6 of that heat and 0.3 units carried: N = 0.2
+  is below 0.3 (with κ = 1.8 it would be 0.36), so the carry ends at t0013 (else roll 3 is infeasible).
+* T-a1r: a = 0 at t0013-16 only.  Roll 3 is offline, so roll 4 carries ĉ = 0 units online in.  It rebuilds the carry from
+  the history: the start-ups before t0013 lie within 100 h, so uncapped it would ask online ≥ 0.5 at t0017 with
+  online(t0016) = 0 and no shut-down below 0 (infeasible).  Capped by ĉ = 0 it is 0: no carried row, and the 0.5 units
+  online at t0017 start there.  The unit without an outage has 0.5 online throughout, and the cap changes nothing of it.
 * T-a1c (coarse, ``lh2_three_region`` ``liquefier_A`` with 24-h coarse steps, rolling 72 / 36 h, min_load 0.5,
   min_uptime 96 h): availability 0 at the single hour t0080 only.  The coarse rows read the step means: the step
   t0073-96 has mean availability 23/24 ≥ 0.5, so no step of the unit is blocked and nothing yields — the run solves as
@@ -63,13 +71,12 @@ import pytest
 from polar_high import Param
 
 from tests._support.coded_warnings import capture_coded
-from tests.db_utils import new_db, scenario_chain
+from tests.db_utils import named_apart, new_db, scenario_chain
 from tests.engine._unit_db import TIMESTEPS, b64, make_db, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[3]
 T0_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_t0_commit.json"
 ROLL = "dispatch_fullYear_roll"
-PLANT = "coal_plant"
 
 
 # ─── T-a1u: the carry cut on a hand-built chain ─────────────────────────────
@@ -211,117 +218,122 @@ def test_t_a1b_coarse_unit_on_step_means() -> None:
 # ─── T-a1 / T-a3 / T-a4: rolling single-stage toys ──────────────────────────
 
 
-def _roll_values(horizon: float, jump: float, duration: float, outage: list[str], level: float = 0.0,
-                 unit: str = PLANT) -> list:
-    vals = [["solve", ROLL, "period_timeset",
-             b64({"index_type": "str", "index_name": "period", "data": [["p2020", "fullYear"]]}, "map")],
-            ["solve", ROLL, "realized_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],
-            ["solve", ROLL, "rolling_solve_horizon", b64(horizon, "float")],
-            ["solve", ROLL, "rolling_solve_jump", b64(jump, "float")],
-            ["solve", ROLL, "rolling_duration", b64(duration, "float")]]
+def _over_time(values: dict[int, float], last: int = 0) -> list:
+    """A time series over the timeline that takes the value of *values* from the hour of its key on."""
+    now, series = last, []
+    for i, t in enumerate(TIMESTEPS, start=1):
+        now = values.get(i, now)
+        series.append([t, float(now)])
+    return b64({"index_type": "str", "index_name": "time", "data": series}, "map")
+
+
+def _system(case: str, demand: dict[int, float], unit: dict, outage: dict[int, float] | None = None, *,
+            chp: bool = False, ramp_down: float | None = None) -> tuple[list, list]:
+    """The unit ``u_<case>`` (coal, 500 MW, efficiency 0.4; *chp*: 1000 MW of heat and power) and its ``town_<case>``, which
+    asks for *demand* (hour: MW from then on); *unit* has further parameters, *outage* the availability from an hour on."""
+    entities = [["unit", "u", None], ["node", "town", None], ["unit__inputNode", ["u", "coal_market"], None],
+                ["unit__outputNode", ["u", "town"], None]]
+    values = [["node", "town", "inflow", _over_time({t: -mw for t, mw in demand.items()})],
+              ["unit", "u", "efficiency", b64(0.9 if chp else 0.4, "float")],
+              ["unit", "u", "existing", b64(1000.0 if chp else 500.0, "float")]]
+    for node in ("town", "power") if chp else ("town",):
+        values += [["node", node, "node_type", b64("balance", "str")], ["node", node, "penalty_up", b64(5000.0, "float")],
+                   ["node", node, "penalty_down", b64(800.0, "float")]]
+    if chp:
+        entities += [["node", "power", None], ["unit__outputNode", ["u", "power"], None]]
+        values += [["unit__outputNode", ["u", node], p, b64(v, "float")] for node, share, coeff in (("town", 1.0, 0.2), ("power", 0.8, 2.0))
+                   for p, v in (("max_share_of_capacity", share), ("conversion_flow_coeff", coeff))]
+    if ramp_down is not None:
+        values += [["unit__outputNode", ["u", "town"], p, v] for p, v in (
+            ("ramp_method", b64("ramp_limit", "str")), ("ramp_speed_up", b64(1.0, "float")), ("ramp_speed_down", b64(ramp_down, "float")))]
+    values += [["unit", "u", p, b64(v, "str" if isinstance(v, str) else "float")] for p, v in unit.items()]
     if outage:
-        vals.append(["unit", unit, "availability", b64(
-            {"index_type": "str", "index_name": "time",
-             "data": [[t, level if t in outage else 1.0] for t in TIMESTEPS]}, "map")])
-    return vals
+        values.append(["unit", "u", "availability", _over_time(outage, 1)])
+    return named_apart(f"_{case}", entities, values)
 
 
-def _rolls(tmp_path_factory, alt: str, values: list, chain: list[str]):
+def _rolls(tmp_path_factory, alt: str, systems: list, *, horizon: float, rolls: int):
+    """The rolls (jump 4 h) of the model of *systems*, each optimal, and its warnings."""
     from flextool.engine import run_chain_from_db
 
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain)
+    values = [["solve", ROLL, "period_timeset", b64({"index_type": "str", "index_name": "period", "data": [["p2020", "fullYear"]]}, "map")],
+              ["solve", ROLL, "realized_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],
+              ["solve", ROLL, "rolling_solve_horizon", b64(horizon, "float")],
+              ["solve", ROLL, "rolling_solve_jump", b64(4.0, "float")],
+              ["solve", ROLL, "rolling_duration", b64(4.0 * rolls, "float")]]
+    url, scen = make_db(tmp_path_factory, alt=alt, values=[*values, *(v for _e, vals in systems for v in vals)],
+                        entities=[e for ents, _v in systems for e in ents], base_chain=["init", "west", "coal", "fullYear", ROLL])
     with capture_coded() as got:
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
-    assert all(s.solution.optimal for s in steps.values())
+    assert len(steps) == rolls and all(s.solution.optimal for s in steps.values())
     return list(steps.values()), got
 
 
-def _series(step, var: str, kind: str = "") -> dict[str, float]:
-    df = utf8(step.solution.value(f"{var}{kind}")).filter(pl.col("p") == PLANT)
+def _series(step, var: str, case: str) -> list[float]:
+    """The values of *var* of the unit of *case* (its flow to the town), hour by hour."""
+    df = utf8(step.solution.value(var)).filter(pl.col("p") == f"u_{case}")
     if "sink" in df.columns:
-        df = df.filter(pl.col("sink") == "west")
-    return {t: round(v, 6) + 0.0 for t, v in zip(df["t"], df["value"])}
+        df = df.filter(pl.col("sink") == f"town_{case}")
+    return [round(v, 6) + 0.0 for v in df.sort("t")["value"]]
 
 
-UC_CHAIN = ["init", "west", "coal", "coal_min_load", "coal_min_updowntime", "wind", "fullYear", ROLL]
-OUT_A = ["t0021", "t0022", "t0023", "t0024"]
-OUT_B = ["t0025", "t0026", "t0027", "t0028", "t0029", "t0030"]
+def _yields(got, units: dict[str, str]) -> None:
+    """The run has one W-0592 line, which names exactly the units of *units*, each with its text."""
+    assert sorted(got.names("W-0592")) == sorted(units)
+    assert sum("[W-0592]" in line for line in got.lines()) == (1 if units else 0)
+    for unit, text in units.items():
+        assert text in got.detail("W-0592", unit), unit
+
+
+UPTIME = dict(min_load=0.5, minimum_time_method="both", min_downtime=1.0, startup_cost=100.0)
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("toy, startup", [("oA", "integer"), ("oB", "integer"), ("oB", "linear")])
-def test_t_a1_carried_min_uptime_ends_at_the_outage(tmp_path_factory, toy, startup) -> None:
-    horizon, uptime, outage = (4.0, 6.0, OUT_A) if toy == "oA" else (8.0, 8.0, OUT_B)
-    kind = "_integer" if startup.startswith("integer") else "_linear"
-    unit = [["unit", PLANT, "min_uptime", b64(uptime, "float")],
-            ["unit", PLANT, "min_downtime", b64(1.0, "float")],
-            ["unit", PLANT, "startup_method", b64(startup, "str")]]
-    rolls, got = _rolls(tmp_path_factory, f"{toy}_{startup}", unit + _roll_values(horizon, 4.0, 32.0, outage),
-                        UC_CHAIN)
-    # Without the outage, cut where roll 4's whole horizon still fits.
-    base, _ = _rolls(tmp_path_factory, f"{toy}_{startup}_no_outage",
-                     unit + _roll_values(horizon, 4.0, 16.0 + horizon, []), UC_CHAIN)
-    assert len(rolls) == 8 and len(base) >= 5
-    # Roll 4 sees no outage: the same window data and carry as the run without one.
-    for var in ("v_online", "v_startup"):
-        assert _series(rolls[4], var, kind) == pytest.approx(_series(base[4], var, kind), abs=1e-6), var
-    online5 = _series(rolls[5], "v_online", kind)
-    if toy == "oA":
-        assert _series(rolls[4], "v_startup", kind)["t0019"] == pytest.approx(1.0)
-        assert [online5[t] for t in OUT_A] == [0.0] * 4
-    else:
-        su4 = _series(rolls[4], "v_startup", kind)
-        started = su4["t0019"] + su4["t0020"]   # realized in roll 4's jump (t17-20), both within 8 h of t0024
-        assert started > 0.0 and sum(su4[t] for t in ("t0017", "t0018")) == 0.0
-        assert [online5[t] for t in OUT_A] == pytest.approx([started] * 4, abs=1e-6)
-        assert [online5[t] for t in ("t0025", "t0026", "t0027", "t0028")] == [0.0] * 4
-    # T-a4: one note for the run, naming the unit (the next roll's carry is cut again, without a new line).
-    assert got.names("W-0592") == [PLANT]
-    assert sum("[W-0592]" in line for line in got.lines()) == 1
-    assert "carried minimum up-time ends at step (p2020, t00" in got.detail("W-0592", PLANT)
+def test_t_a1_carried_min_uptime_ends_at_the_outage_of_a_next_roll(tmp_path_factory) -> None:
+    """oA (module docstring): the outage starts with the roll."""
+    unit = dict(UPTIME, min_uptime=6.0, startup_method="integer")
+    rolls, got = _rolls(tmp_path_factory, "next_roll", [
+        _system("cut", {3: 300.0, 5: 0.0}, unit, {5: 0.0, 9: 1.0}), _system("kept", {3: 300.0, 5: 0.0}, unit)], horizon=4.0, rolls=2)
+    for case in ("cut", "kept"):
+        assert _series(rolls[0], "v_online_integer", case) == [0.0, 0.0, 1.0, 1.0], case
+        assert _series(rolls[0], "v_startup_integer", case) == [0.0, 0.0, 1.0, 0.0], case
+    assert _series(rolls[1], "v_online_integer", "kept") == [1.0] * 4
+    assert _series(rolls[1], "v_online_integer", "cut") == [0.0] * 4
+    _yields(got, {"u_cut": "carried minimum up-time ends at step (p2020, t0005)"})
+
+
+@pytest.fixture(scope="module")
+def look_ahead(tmp_path_factory):
+    systems = [_system(f"{kind}_{case}", {7: 300.0, 8: 500.0, 9: 0.0}, dict(UPTIME, min_uptime=8.0, startup_method=kind), outage)
+               for kind in ("integer", "linear") for case, outage in (("cut", {13: 0.0, 19: 1.0}), ("kept", None))]
+    return _rolls(tmp_path_factory, "look_ahead", systems, horizon=8.0, rolls=4)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("kind", ["integer", "linear"])
+def test_t_a1_carried_min_uptime_ends_at_the_outage(look_ahead, kind) -> None:
+    """oB (module docstring): the outage comes into sight in the look-ahead of the next roll."""
+    rolls, got = look_ahead
+    for case in ("cut", "kept"):
+        starts = _series(rolls[1], f"v_startup_{kind}", f"{kind}_{case}")
+        assert starts[2] > 0.0 and starts[2] + starts[3] == sum(starts) == pytest.approx(1.0, abs=1e-6), case
+        late = starts[3] if case == "kept" else 0.0
+        ahead = [1.0, 1.0, late, 0.0] if case == "kept" else [0.0] * 4
+        assert _series(rolls[2], f"v_online_{kind}", f"{kind}_{case}") == pytest.approx([1.0] * 4 + ahead, abs=1e-6), case
+    # T-a4: one note for the run (the carry of roll 3 is cut again, without a new line).
+    _yields(got, {f"u_{k}_cut": "carried minimum up-time ends at step (p2020, t0013)" for k in ("integer", "linear")})
 
 
 @pytest.mark.solver
 def test_t_a3_carried_ramp_down_yields_to_the_outage(tmp_path_factory) -> None:
-    values = _roll_values(4.0, 4.0, 28.0, OUT_A)
-    rolls, got = _rolls_with_ramp(tmp_path_factory, "ramp_outage", values)
-    assert len(rolls) == 7
-    assert _series(rolls[4], "v_flow")["t0020"] == pytest.approx(0.332, abs=1e-9)
-    assert _series(rolls[5], "v_flow")["t0021"] == 0.0
-    assert got.names("W-0592") == [PLANT]
-    assert "carried ramp-down ends at step (p2020, t0021)" in got.detail("W-0592", PLANT)
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("level", [0.1, 0.25])
-def test_t_a3_cap_is_the_arcs_flow_ceiling(tmp_path_factory, level) -> None:
-    rolls, got = _rolls_with_ramp(tmp_path_factory, f"ramp_partial_{level}", _roll_values(4.0, 4.0, 28.0, OUT_A, level))
-    assert _series(rolls[4], "v_flow")["t0020"] == pytest.approx(0.332, abs=1e-9)
-    flow = _series(rolls[5], "v_flow")["t0021"]
-    if level == 0.1:
-        assert flow == pytest.approx(0.1, abs=1e-9)
-        assert got.names("W-0592") == [PLANT]
-    else:
-        assert 0.212 - 1e-9 <= flow <= 0.25 + 1e-9
-        assert got.names("W-0592") == []
-
-
-def _rolls_with_ramp(tmp_path_factory, alt: str, values: list):
-    """The roll toy with a ramp-down limit on coal_plant → west (no online variables)."""
-    from flextool.engine import run_chain_from_db
-    from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative
-
-    data = json.loads(BASE_FIXTURE_JSON.read_text(encoding="utf-8"))
-    for k, v in (("ramp_method", b64("ramp_limit", "str")), ("ramp_speed_up", b64(1.0, "float")),
-                 ("ramp_speed_down", b64(0.002, "float"))):
-        data["parameter_values"].append(["unit__outputNode", [PLANT, "west"], k, v, alt])
-    scen = add_override_alternative(data, alt, values, ["init", "west", "coal", "wind", "fullYear", ROLL])
-    work = tmp_path_factory.mktemp(f"{alt}_db")
-    url = new_db(work / "t.sqlite", data)
-    with capture_coded() as got:
-        steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
-    assert all(s.solution.optimal for s in steps.values())
-    return list(steps.values()), got
+    levels = {"none": None, "0": 0.0, "10": 0.1, "25": 0.25}
+    rolls, got = _rolls(tmp_path_factory, "ramps", [
+        _system(case, {1: 166.0, 5: 0.0}, {}, None if level is None else {5: level, 9: 1.0}, ramp_down=0.002)
+        for case, level in levels.items()], horizon=4.0, rolls=2)
+    for case, flow in (("none", 0.212), ("0", 0.0), ("10", 0.1), ("25", 0.212)):
+        assert _series(rolls[0], "v_flow", case) == [0.332] * 4, case
+        assert _series(rolls[1], "v_flow", case)[0] == pytest.approx(flow, abs=1e-9), case
+    _yields(got, {f"u_{case}": "carried ramp-down ends at step (p2020, t0005)" for case in ("0", "10")})
 
 
 # ─── T-a2: the market fix yields to a realized-only outage ─────────────────
@@ -445,36 +457,69 @@ def test_t_a2p_fixes_are_lowered_only_at_the_outage(tmp_path) -> None:
     assert got.names("W-0599") == ["dear", "peaker"] and got.names("W-0592") == []
 
 
-# ─── T-a1x: an indirect (extraction CHP) unit ───────────────────────────────
+# ─── T-a1x / T-a1r: indirect (extraction CHP) units ─────────────────────────
 
-CHP = "coal_chp"
+
+@pytest.fixture(scope="module")
+def chps(tmp_path_factory):
+    unit = dict(min_load=0.5, startup_method="linear", startup_cost=10.0, min_uptime=100.0, minimum_time_method="min_uptime")
+    heat = {3: 200.0, 5: 350.0, 9: 500.0, 13: 0.0, 17: 500.0}
+    less = {t: 0.6 * mw for t, mw in heat.items()}
+    return _rolls(tmp_path_factory, "chps", [
+        _system(case, less if case == "low" else heat, unit, outage, chp=True)
+        for case, outage in (("none", None), ("low", {13: 0.1}), ("high", {13: 0.3}), ("gap", {13: 0.0, 17: 1.0}))], horizon=4.0, rolls=5)
+
+
+def _carried(roll, case: str) -> list[float]:
+    """The units online that the carried minimum up-time asks of the unit of *case*, step by step."""
+    frame = roll.flex_data.uptime_carry
+    return [] if frame is None else utf8(frame).filter(pl.col("p") == f"u_{case}").sort("t")["value"].to_list()
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("level", [0.1, 0.4])
-def test_t_a1x_indirect_unit_limited_by_its_output_sum(tmp_path_factory, level) -> None:
-    outage = [t for t in TIMESTEPS if t >= "t0021"]
-    limit = level / 0.5          # N = κ · availability · existing / min_load, κ = 1, existing 1
-    unit = [["unit", CHP, "min_load", b64(0.5, "float")], ["unit", CHP, "startup_method", b64("linear", "str")],
-            ["unit", CHP, "startup_cost", b64(10.0, "float")], ["unit", CHP, "min_uptime", b64(100.0, "float")],
-            ["unit", CHP, "minimum_time_method", b64("min_uptime", "str")]]
-    rolls, got = _rolls(tmp_path_factory, f"chp_outage_{level}",
-                        unit + _roll_values(4.0, 4.0, 28.0, outage, level, CHP),
-                        ["init", "west", "coal_chp", "heat", "coal_chp_extraction", "fullYear", ROLL])
-    assert len(rolls) == 7
-    for roll in rolls[5:]:
-        df = utf8(roll.solution.value("v_online_linear")).filter(pl.col("p") == CHP)
-        assert df["value"].max() <= limit + 1e-6
-    if level == 0.1:
-        assert got.names("W-0592") == [CHP]
-        assert "carried minimum up-time ends at step (p2020, t0021)" in got.detail("W-0592", CHP)
-    else:
-        assert got.names("W-0592") == []
-        # Roll 5 keeps its carried minimum up-time (the start-ups of rolls 2-4 within 100 h, capped by the units
-        # online carried in), which lies between both limits; roll 4 does not see the outage, so it is the same
-        # carry that the level 0.1 cuts.
-        carry = utf8(rolls[5].flex_data.uptime_carry).filter(pl.col("p") == CHP)["value"]
-        assert carry.len() > 0 and carry.min() > 0.2 + 1e-3 and carry.max() < 0.8 - 1e-3
+def test_t_a1x_indirect_unit_limited_by_its_output_sum(chps) -> None:
+    rolls, got = chps
+    for case, online in (("none", [0.2, 0.35, 0.5]), ("low", [0.12, 0.21, 0.3]), ("high", [0.2, 0.35, 0.5]), ("gap", [0.2, 0.35, 0.5])):
+        assert [_series(r, "v_online_linear", case)[-1] for r in rolls[:3]] == pytest.approx(online, abs=1e-6), case
+    assert _series(rolls[3], "v_online_linear", "low") == [0.0] * 4 and _carried(rolls[3], "low") == []
+    assert max(_series(rolls[4], "v_online_linear", "low")) <= 0.2 + 1e-6
+    for case in ("none", "high"):
+        for roll in rolls[3:]:
+            assert _carried(roll, case) == pytest.approx([0.5] * 4, abs=1e-6), case
+            assert _series(roll, "v_online_linear", case) == pytest.approx([0.5] * 4, abs=1e-6), case
+    _yields(got, {f"u_{case}": "carried minimum up-time ends at step (p2020, t0013)" for case in ("low", "gap")})
+
+
+@pytest.mark.solver
+def test_t_a1r_cut_uptime_does_not_resume_after_the_outage(chps) -> None:
+    """A carried up-time that an outage cut does not come back in the next roll (module docstring)."""
+    rolls, _got = chps
+    assert _series(rolls[3], "v_online_linear", "gap") == [0.0] * 4
+    r4 = rolls[4].flex_data
+    rco = utf8(r4.p_roll_continue_online.frame).filter(pl.col("p") == "u_gap")
+    assert rco["value"].to_list() == pytest.approx([0.0], abs=1e-9)
+    assert _carried(rolls[4], "gap") == []
+    # The history still holds the start-ups before the outage (what the uncapped carry was built from).
+    hist = r4.online_startup_history.filter(pl.col("p").cast(pl.Utf8) == "u_gap")
+    assert hist["startup"].cast(pl.Float64).sum() == pytest.approx(0.5, abs=1e-6)
+    for var in ("v_online_linear", "v_startup_linear"):
+        assert _series(rolls[4], var, "gap")[0] == pytest.approx(0.5, abs=1e-6), var
+
+
+@pytest.mark.solver
+def test_t_a1r_cap_does_not_bind_without_an_outage(chps) -> None:
+    """The unit without an outage: every roll's minimum_uptime row at the carried step held ĉ ≥ the start-ups
+    it covered, so the capped carry equals the uncapped one exactly (``mintime_roll_carry`` on the roll's own
+    frames): the LP is unchanged."""
+    from flextool.engine.preprocess.params._mintime import mintime_roll_carry
+
+    rolls, _got = chps
+    for roll in rolls[1:]:
+        fd = roll.flex_data
+        raw = mintime_roll_carry(fd.dt, fd.p_step_duration, fd.dt_ramp_link, fd.dt_ramp_carry,
+                                 fd.online_startup_history, [("u_none", 100.0)], "startup", fd.period_branch_full)
+        of_unit = pl.col("p") == "u_none"
+        assert raw.filter(of_unit).height == 4 and fd.uptime_carry.filter(of_unit).equals(raw.filter(of_unit))
 
 
 # ─── T-a1c: a coarse unit is judged on its coarse-step means ────────────────
@@ -536,59 +581,3 @@ def test_t_a2r_min_limits_level_keeps_the_pins(tmp_path) -> None:
     df = utf8(steps[SIBLING].solution.value("v_online_integer")).filter(pl.col("p") == "peaker").sort("t")
     assert [round(v, 9) + 0.0 for v in df["value"]] == [1.0, 1.0, 1.0]
     assert got.names("W-0592") == []
-
-
-# ─── T-a1r: a carried up-time cut by an outage does not come back in the next roll ──
-
-
-@pytest.mark.solver
-def test_t_a1r_cut_uptime_does_not_resume_after_the_outage(tmp_path_factory) -> None:
-    """coal_chp, availability 0 at t0021-24 only, min_uptime 100 h, horizon = jump = 4 h.  Roll 5 (t21-24): the
-    carry is cut at t0021, the unit is offline there, so roll 6 carries ĉ = 0 units online in.  Roll 6 (t25-28)
-    rebuilds the carry from the history: the start-ups before t0021 lie within 100 h, so uncapped it would ask
-    online ≥ 1 at t0025 with online(t0024) = 0 and no shut-down below 0 (infeasible).  Capped by ĉ = 0 it is 0:
-    no carried row for coal_chp, and the online of t0025 is a start-up of roll 6 (online = start-up from 0)."""
-    unit = [["unit", CHP, "min_load", b64(0.5, "float")], ["unit", CHP, "startup_method", b64("linear", "str")],
-            ["unit", CHP, "startup_cost", b64(10.0, "float")], ["unit", CHP, "min_uptime", b64(100.0, "float")],
-            ["unit", CHP, "minimum_time_method", b64("min_uptime", "str")]]
-    rolls, got = _rolls(tmp_path_factory, "chp_gap", unit + _roll_values(4.0, 4.0, 28.0, OUT_A, 0.0, CHP),
-                        ["init", "west", "coal_chp", "heat", "coal_chp_extraction", "fullYear", ROLL])
-    assert len(rolls) == 7
-    on5 = utf8(rolls[5].solution.value("v_online_linear")).filter(pl.col("p") == CHP)
-    assert on5["value"].abs().max() < 1e-9
-    r6 = rolls[6].flex_data
-    rco = utf8(r6.p_roll_continue_online.frame).filter(pl.col("p") == CHP)
-    assert rco["value"].to_list() == pytest.approx([0.0], abs=1e-9)
-    assert r6.uptime_carry is None or utf8(r6.uptime_carry).filter(pl.col("p") == CHP).height == 0
-    # The history still holds the start-ups before the outage (what the uncapped carry was built from).
-    hist = r6.online_startup_history.filter(pl.col("p").cast(pl.Utf8) == CHP)
-    assert hist["startup"].cast(pl.Float64).sum() > 0.0
-    on6 = utf8(rolls[6].solution.value("v_online_linear")).filter((pl.col("p") == CHP) & (pl.col("t") == "t0025"))
-    su6 = utf8(rolls[6].solution.value("v_startup_linear")).filter((pl.col("p") == CHP) & (pl.col("t") == "t0025"))
-    assert on6["value"].to_list() == pytest.approx(su6["value"].to_list(), abs=1e-9)
-    assert got.names("W-0592") == [CHP]
-
-
-@pytest.mark.solver
-def test_t_a1r_cap_does_not_bind_without_an_outage(tmp_path_factory) -> None:
-    """The same unit without an outage: every roll's minimum_uptime row at the carried step held ĉ ≥ the start-ups
-    it covered, so the capped carry equals the uncapped one exactly (``mintime_roll_carry`` on the roll's own
-    frames): the LP is unchanged."""
-    from flextool.engine.preprocess.params._mintime import mintime_roll_carry
-
-    unit = [["unit", CHP, "min_load", b64(0.5, "float")], ["unit", CHP, "startup_method", b64("linear", "str")],
-            ["unit", CHP, "startup_cost", b64(10.0, "float")], ["unit", CHP, "min_uptime", b64(100.0, "float")],
-            ["unit", CHP, "minimum_time_method", b64("min_uptime", "str")]]
-    rolls, _ = _rolls(tmp_path_factory, "chp_no_gap", unit + _roll_values(4.0, 4.0, 28.0, [], 0.0, CHP),
-                      ["init", "west", "coal_chp", "heat", "coal_chp_extraction", "fullYear", ROLL])
-    carried = 0
-    for roll in rolls[1:]:
-        fd = roll.flex_data
-        raw = mintime_roll_carry(fd.dt, fd.p_step_duration, fd.dt_ramp_link, fd.dt_ramp_carry,
-                                 fd.online_startup_history, [(CHP, 100.0)], "startup", fd.period_branch_full)
-        if raw is None:
-            assert fd.uptime_carry is None or fd.uptime_carry.filter(pl.col("p") == CHP).height == 0
-            continue
-        carried += 1
-        assert fd.uptime_carry.filter(pl.col("p") == CHP).equals(raw.filter(pl.col("p") == CHP))
-    assert carried > 0

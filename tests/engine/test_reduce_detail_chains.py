@@ -429,29 +429,33 @@ def test_a_period_shared_with_a_full_solve_keeps_its_value(full_then_reduced) ->
 
 def test_reduced_cells_rules() -> None:
     """A step belongs to the last solve that realised it; a period is empty only when every solve that realised
-    it left the feature out; tables of other features and unreduced solves are untouched."""
+    it left the feature out; tables of other features and unreduced solves are untouched.  Solve b leaves the feature out: in
+    p1 it follows the full solve a, in p2 it is alone, and in p3 the full solve follows it."""
     import numpy as np
     import pandas as pd
 
     from flextool.process_outputs.reduced_cells import mask_reduced_cells, reduced_cells_of
 
-    dt = pd.MultiIndex.from_tuples([("a", "p1", "t1"), ("a", "p1", "t2"), ("b", "p1", "t2"), ("b", "p2", "t3")],
-                                   names=["solve", "period", "time"])
-    dp = pd.MultiIndex.from_tuples([("a", "p1"), ("b", "p1"), ("b", "p2")], names=["solve", "period"])
+    dt = pd.MultiIndex.from_tuples([("a", "p1", "t1"), ("a", "p1", "t2"), ("b", "p1", "t2"), ("b", "p2", "t3"),
+                                    ("b", "p3", "t4"), ("a", "p3", "t5")], names=["solve", "period", "time"])
+    dp = pd.MultiIndex.from_tuples([("a", "p1"), ("b", "p1"), ("b", "p2"), ("b", "p3"), ("a", "p3")],
+                                   names=["solve", "period"])
     from types import SimpleNamespace
     cells = reduced_cells_of(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp),
                              {"b": frozenset({"online"})})
-    assert {f: set(x) for f, x in cells.steps.items()} == {"online": {("p1", "t2"), ("p2", "t3")}}
+    assert {f: set(x) for f, x in cells.steps.items()} == {
+        "online": {("p1", "t2"), ("p2", "t3"), ("p3", "t4")}}
     assert {f: set(x) for f, x in cells.periods.items()} == {"online": {"p2"}}
-    step_idx = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2"), ("p2", "t3")], names=["period", "time"])
-    period_idx = pd.Index(["p1", "p2"], name="period")
-    results = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0, 1.0, 1.0]}, index=step_idx),
-               "unit_online_average_d_e": pd.DataFrame({"g1": [1.0, 1.0]}, index=period_idx),
-               "process_reserve_upDown_node_dt_eppe": pd.DataFrame({"g1": [5.0, 5.0, 5.0]}, index=step_idx)}
+    step_idx = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2"), ("p2", "t3"), ("p3", "t4"), ("p3", "t5")],
+                                         names=["period", "time"])
+    period_idx = pd.Index(["p1", "p2", "p3"], name="period")
+    results = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0] * 5}, index=step_idx),
+               "unit_online_average_d_e": pd.DataFrame({"g1": [1.0] * 3}, index=period_idx),
+               "process_reserve_upDown_node_dt_eppe": pd.DataFrame({"g1": [5.0] * 5}, index=step_idx)}
     mask_reduced_cells(results, cells)
-    assert np.isnan(results["unit_online_dt_e"]["g1"].to_numpy()).tolist() == [False, True, True]
-    assert np.isnan(results["unit_online_average_d_e"]["g1"].to_numpy()).tolist() == [False, True]
-    assert results["process_reserve_upDown_node_dt_eppe"]["g1"].tolist() == [5.0, 5.0, 5.0]
+    assert np.isnan(results["unit_online_dt_e"]["g1"].to_numpy()).tolist() == [False, True, True, True, False]
+    assert np.isnan(results["unit_online_average_d_e"]["g1"].to_numpy()).tolist() == [False, True, False]
+    assert results["process_reserve_upDown_node_dt_eppe"]["g1"].tolist() == [5.0] * 5
     untouched = {"unit_online_dt_e": pd.DataFrame({"g1": [1.0]}, index=step_idx[:1])}
     mask_reduced_cells(untouched, reduced_cells_of(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp), {}))
     assert untouched["unit_online_dt_e"]["g1"].tolist() == [1.0]

@@ -6,6 +6,8 @@ Before these checks (MPS hashes of three runs each: the good value, the mistake,
   coefficient keyed ``battery_tie_kw_kWh`` gave the LP of no coefficient (the tie lost its term, +4.9 %);
 * ``ramp_speed_up`` 0 or −0.1 with ``ramp_method`` *ramp_limit* gave the LP of a unit without any ramp setting;
 * a unit named as a connection crashed the LP build (``maxFlow`` duplicate keys);
+* a unit or connection named as an active node did the same, or took all memory in the input step (one of the two
+  can invest, the other retire);
 * a second ``connection__node__node`` row made the connection *not_applicable* (W-0228, −36 %);
 * a period x time map whose unnamed outer keys were all mistyped gave the LP of no value;
 * ``storage_state_start`` 1.5 ended in a solver error;
@@ -139,7 +141,53 @@ def test_unit_and_connection_of_one_name_stop_the_run(tmp_path_factory) -> None:
                            ["unit__outputNode", ["west_east", "west"], None]])
     assert msg == (
         "Names the model cannot use: unit and connection 'west_east' have the same name (units and connections are "
-        "both processes of the model, so their names must differ).  Rename them in the input database.")
+        "both processes of the model, so their names must differ).  Rename them in the input database (where two entities "
+        "share a name, one of the two).")
+
+
+@pytest.mark.parametrize(("process", "name", "chain"), [
+    ("unit", "coal_plant", PLANT_CHAIN), ("connection", "west_east", NETWORK_CHAIN)])
+def test_process_and_node_of_one_name_stop_the_run(tmp_path_factory, process: str, name: str, chain: list) -> None:
+    """The model keeps the existing, invested and retired capacities of units, connections and nodes under the name alone.
+    Only the input step runs here, and nothing in the case invests or retires: where one of the two can invest and the
+    other retire, a run without this check takes all the memory of the machine."""
+    msg = _error(tmp_path_factory, "node_name", [], chain, entities=[["node", name, None]])
+    assert msg == (
+        f"Names the model cannot use: {process} '{name}' and node '{name}' have the same name and are both active in the "
+        "scenario (the model keeps the capacities of both under that name, so their names must differ).  Rename them in "
+        "the input database (where two entities share a name, one of the two).")
+
+
+def _storage_on_west(name: str, method: str, **sizes: float) -> dict:
+    return {"entities": [["storage", name, None], ["storage__node", [name, "west"], None]],
+            "values": [["storage", name, "storage_method", b64(method, "str")],
+                       ["storage", name, "number_of_existing_storages", b64(1.0)],
+                       *(["storage", name, parameter, b64(size)] for parameter, size in sizes.items())]}
+
+
+@pytest.mark.parametrize(("case", "other_name"), [
+    ("inactive_unit", "spare_node"), ("inactive_node", "spare_unit"),
+    ("storage_on_another_node", "store"), ("built_in_storage", "store")])
+def test_names_shared_without_a_clash_run_as_under_other_names(tmp_path_factory, case: str, other_name: str) -> None:
+    """The name of a node or process that is not active in the scenario (``battery`` is a node of another alternative)
+    is free, and so is a storage's: the solution is that of the same model where the added entity has a name of its own."""
+    def objective(name: str) -> float:
+        model = {
+            "inactive_unit": lambda: {"entities": [["node", name, None]], "values": [inactive("unit", "coal_plant")]},
+            "inactive_node": lambda: {
+                "entities": [["unit", name, None], ["unit__inputNode", [name, "coal_market"], None],
+                             ["unit__outputNode", [name, "west"], None]],
+                "values": [["unit", name, "existing", b64(50.0)], ["unit", name, "efficiency", b64(0.8)]]},
+            "storage_on_another_node": lambda: _storage_on_west(name, "node_is_the_storage", unit_size_energy=50.0),
+            "built_in_storage": lambda: _storage_on_west(name, "round_trip_combined_limit", unit_size_energy=50.0,
+                                                         unit_size_flow=10.0),
+        }[case]()
+        url, scen = make_db(tmp_path_factory, alt=f"{case}_{name}", base_chain=PLANT_CHAIN, **model)
+        (step,) = run(tmp_path_factory, url, scen).values()
+        return step.solution.obj
+
+    shared = "battery" if case == "inactive_node" else "coal_plant"
+    assert objective(shared) == pytest.approx(objective(other_name), rel=1e-9)
 
 
 def test_connection_with_two_node_pairs_stops_the_run(tmp_path_factory) -> None:

@@ -50,11 +50,13 @@ LOAD = {t: 5.0 for t in ("t05", "t06", "t07", "t08")}
 GEN = {t: 1.0 for t in ("t09", "t10", "t11", "t12")}
 
 
-def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, dict], timesets: dict | None = None) -> str:
+def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, dict], timesets: dict | None = None,
+             rows: list = ()) -> str:
     """The database (url).  *systems* ``{suffix: {tank, load, gen}}``: per system a tank, its load node and its two units,
     their names ending with the suffix; ``tank`` its storage values, ``load`` {step: MW} drawn from the tank, ``gen``
     {step: availability} of the 10 MW charger.  Systems do not touch each other: each case of a set of solves is one.
-    ``timesets`` {name: {first step: hours}} (``full`` and ``coarse`` cover the 16 h by default)."""
+    ``timesets`` {name: {first step: hours}} (``full`` and ``coarse`` cover the 16 h by default).  ``rows``: more values
+    ``(class, entity, parameter, value)``."""
 
     timesets = {"full": {"t01": 16.0}, "coarse": {"t01": 16.0}, **(timesets or {})}
     entities = [("model", "flextool"), ("timeline", "tl")]
@@ -92,6 +94,7 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, 
         values += [("timeset", ts, "timeline", "tl"), ("timeset", ts, "timeset_duration", tmap(blocks))]
     for solve, params in solves.items():
         values += [("solve", solve, par, val) for par, val in params.items()]
+    values += rows
     return new_db(Path(tmp_dir) / "tank.sqlite", alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
                   scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
                   entity_alternatives=[(c, (e,), ALT, True) for c, e in active],
@@ -99,12 +102,12 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], systems: dict[str, 
 
 
 def run(tmp_path, solves: dict, *, top: list[str] | None = None, tank: dict | None = None, load: dict | None = None,
-        gen: dict | None = None, timesets: dict | None = None, systems: dict[str, dict] | None = None) -> dict:
+        gen: dict | None = None, timesets: dict | None = None, systems: dict[str, dict] | None = None, rows: list = ()) -> dict:
     """The solved steps; one system (*tank*, *load*, *gen*) without a suffix, or the *systems* of :func:`build_db`."""
     from flextool.engine import run_chain_from_db
 
     tmp_path.mkdir(parents=True, exist_ok=True)
-    url = build_db(tmp_path, solves, top=top or list(solves), timesets=timesets,
+    url = build_db(tmp_path, solves, top=top or list(solves), timesets=timesets, rows=rows,
                    systems=systems or {"": {"tank": tank, "load": load, "gen": gen}})
     steps = run_chain_from_db(url, SCENARIO, work_folder=tmp_path / "work", keep_solutions=True)
     for step in steps.values():
@@ -461,6 +464,26 @@ def test_fix_quantity_interpolated_inside_an_upper_step(under_two_hour_rolls):
     for r, end in ((rs[0], "t04"), (rs[2], "t08")):
         assert max(t for _d, t in levels(r, "tank_level")) == end
         assert "fix_quantity" not in kinds(r, "tank_level")
+
+
+def test_first_roll_of_a_free_storage_ends_and_starts_at_the_upper_level(tmp_path):
+    """The only storage of the model (fix_quantity, bind_within_period) has a free start, and the first roll (jump 2 h,
+    horizon 6 h) ends at t06, inside the upper step t05-t08.  It starts from the level that the upper solve starts from and
+    ends at the level of the end of t04 less half of the 20 MWh that the load draws in t05-t08."""
+    solves, tank = nested("fix_quantity", {"rolling_solve_jump": 2.0, "rolling_solve_horizon": 6.0})
+    steps = run(tmp_path, solves, top=["up"], tank={**tank, "storage_binding_method": "bind_within_period",
+                                                    "storage_start_end_method": "fix_nothing"})
+    up, rs = steps["up"], rolls(steps)
+    for frame in (up.flex_data.storage_fix_start, up.handoff.fix_storage_usage):
+        assert frame is None or frame.height == 0
+    planned = levels(up)
+    assert planned[("p1", "t01")] - planned[("p1", "t05")] == pytest.approx(20.0, abs=1e-6)       # t01-t04, t05-t08
+    assert kinds(rs[0]) == ["fix_quantity", "scope_anchor", "scope_carry"]
+    assert carry(rs[0]) == pytest.approx(_start_level(up), abs=1e-6)
+    (key, bounds), = row_bounds(build(rs[0].flex_data), "node_balance_fix_quantity_eq_lower", "tank").items()
+    assert key.endswith(",p1,t06]")
+    assert bounds == (pytest.approx(planned[("p1", "t01")] - 10.0),) * 2
+    assert levels(rs[-1])[("p1", "t16")] == pytest.approx(planned[max(planned)], abs=1e-6)
 
 
 def test_upper_level_interpolation_helper():

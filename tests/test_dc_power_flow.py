@@ -981,9 +981,10 @@ class TestPGLibCase14Integration:
     - FlexTool annualizes: v_obj = hourly_cost * 8760
     """
 
-    @pytest.fixture()
-    def case14_run(self, tmp_path: Path) -> dict[str, object]:
+    @pytest.fixture(scope="class")
+    def case14_run(self, tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
         """Parse case14, create DB, run FlexTool, return results dict."""
+        tmp_path = tmp_path_factory.mktemp("case14")
 
         from flextool.process_inputs.read_matpower import (
             create_flextool_db_from_matpower,

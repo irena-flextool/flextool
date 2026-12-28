@@ -271,38 +271,6 @@ def connect_two_timelines(
     return first_timeline_duration_from_start, second_timeline_duration_from_start
 
 
-def find_next_timestep(
-    state: "RunnerState",
-    from_active_time_list: dict[str, list[tuple[str, ...]]],
-    period_timestamp: tuple[str, str],
-    this_solve: str,
-    from_solve: str,
-) -> str:
-    """Find the next timestep in *from_solve* matching *period_timestamp* in *this_solve*.
-
-    The ``period__branch`` arg is implicitly the identity mapping
-    ``[(period, period)]`` here — used when the lookup happens before
-    any branches have been generated.
-    """
-    this_timeline_duration_from_start, from_timeline_duration_from_start = (
-        connect_two_timelines(
-            state,
-            period_timestamp[0],
-            this_solve,
-            from_solve,
-            [(period_timestamp[0], period_timestamp[0])],
-        )
-    )
-
-    from_start = this_timeline_duration_from_start[period_timestamp[1]]
-    next_timestep = from_active_time_list[period_timestamp[0]][-1].timestep
-    for timestep in from_active_time_list[period_timestamp[0]]:
-        if from_timeline_duration_from_start[timestep.timestep] >= from_start:
-            next_timestep = timestep.timestep
-            break
-    return next_timestep
-
-
 def write_timeline_matching_map(
     state: "RunnerState",
     upper_active_time_list: dict[str, list[tuple[str, ...]]],
@@ -384,7 +352,7 @@ class StochasticSolver:
 
     See :meth:`create_stochastic_periods` for the entry point.  The
     standalone helpers above (``connect_two_timelines``,
-    ``find_next_timestep``, ``write_timeline_matching_map``) are kept as module-level functions
+    ``write_timeline_matching_map``) are kept as module-level functions
     so callers don't need a ``StochasticSolver`` instance for read-only
     queries.
     """
@@ -394,21 +362,6 @@ class StochasticSolver:
         self.logger: logging.Logger = state.logger
 
     # Instance wrappers; the logic lives in the module-level helpers above.
-
-    def find_next_timestep(
-        self,
-        from_active_time_list: dict[str, list[tuple[str, ...]]],
-        period_timestamp: tuple[str, str],
-        this_solve: str,
-        from_solve: str,
-    ) -> str:
-        return find_next_timestep(
-            self.state,
-            from_active_time_list,
-            period_timestamp,
-            this_solve,
-            from_solve,
-        )
 
     def write_timeline_matching_map(
         self,
@@ -1257,6 +1210,5 @@ __all__ = [
     "connect_two_timelines",
     "fan_start",
     "realized_branch_rows",
-    "find_next_timestep",
     "write_timeline_matching_map",
 ]

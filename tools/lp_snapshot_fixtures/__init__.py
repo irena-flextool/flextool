@@ -130,6 +130,7 @@ from ._coarse_storage import (
     _patch_st_round_trip_invest,
     _patch_st_round_trip_kg_avail,
     _patch_storage_fix_start_end_blocks,
+    _patch_storage_fix_start_end_blocks_invest,
     _patch_storage_fix_start_end_within_solve,
     _patch_storage_sequence_start_end,
 )
@@ -148,6 +149,7 @@ from ._storage_rows import (
     _patch_storage_profile_reserve,
     _patch_rp_stoch_free_start,
     _patch_storage_holding_windows,
+    _patch_storage_loss_changing_capacity,
     _patch_storage_ties,
 )
 from ._network_misc import (
@@ -300,6 +302,7 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "storage_sequence_start_end": _patch_storage_sequence_start_end,
     "nested_fix_quantity_reference": _patch_nested_fix_quantity_reference,
     "storage_fix_start_end_blocks": _patch_storage_fix_start_end_blocks,
+    "storage_fix_start_end_blocks_invest": _patch_storage_fix_start_end_blocks_invest,
     "storage_fix_start_end_within_solve": _patch_storage_fix_start_end_within_solve,
     "pen_silent": _patch_pen_silent,
     "avail_silent": _patch_avail_silent,
@@ -331,6 +334,7 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "user_constraint_senses": _patch_user_constraint_senses,
     "user_constraint_capacity_fees": _patch_user_constraint_capacity_fees,
     "storage_holding_windows": _patch_storage_holding_windows,
+    "storage_loss_changing_capacity": _patch_storage_loss_changing_capacity,
     "storage_ties": _patch_storage_ties,
     "market_fixes": _patch_market_fixes,
     "uc_midhorizon_input": _patch_uc_midhorizon_input,
@@ -551,6 +555,7 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("storage_sequence_start_end", _T),
     ("nested_fix_quantity_reference", _T),
     ("storage_fix_start_end_blocks", _T),
+    ("storage_fix_start_end_blocks_invest", _T),
     ("storage_fix_start_end_within_solve", _T),
     ("pen_silent", _T),
     ("avail_silent", _T),
@@ -587,6 +592,7 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("user_constraint_senses", _T),
     ("user_constraint_capacity_fees", _T),
     ("storage_holding_windows", _T),
+    ("storage_loss_changing_capacity", _T),
     ("storage_ties", _T),
     ("market_fixes", _T),
     ("uc_midhorizon_input", _F + "stoch_two_period_midhorizon_nreal0.json"),

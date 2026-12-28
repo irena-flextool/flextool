@@ -355,16 +355,17 @@ def start_energy_terms(b: _Build, cells: pl.DataFrame, *, weighted: bool, share:
     if built is not None:
         rows = at_cells(_entity_rows(_retire_built.retired_frame(b, "n"), "n", nodes, "n"))
         if rows.height > 0:
-            term = Where(at_period(built) * start * su, rows)
-            term = Sum(term, over=over_period) if other else term
+            # Sum also where no dim is summed: the rows must be chosen before the loss factor (n, d, t) comes in, or
+            # polar-high before 3.16.2 writes the term in every step of the period (a Where that adds a dim, times a Param
+            # over it).
+            term = Sum(Where(at_period(built) * start * su, rows), over=over_period)
             terms[f"{prefix}_divest_built_neg"] = -(term if loss is None else term * loss.keep_prev)
     ext = _extend.extended(b, "n")
     if ext is not None:
         # The extended storage capacity in service (_extend): a capacity term, as an investment's.
         rows = at_cells(_entity_rows(_extend.extended_frame(b, "n"), "n", nodes, "n"))
         if rows.height > 0:
-            term = Where(at_period(ext) * start * su, rows)
-            term = Sum(term, over=over_period) if other else term
+            term = Sum(Where(at_period(ext) * start * su, rows), over=over_period)   # Sum: as for the retirement above
             terms[f"{prefix}_extended_pos"] = term if loss is None else term * loss.keep_prev
     return terms
 

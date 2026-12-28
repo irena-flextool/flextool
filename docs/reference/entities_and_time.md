@@ -31,9 +31,10 @@ with `_roll_<number>`, the names FlexTool gives the rolls of a rolling solve.  P
 indices too, so the same comma and quote rules hold for them; a period name is also the end of the name of a nested
 solve that runs one period of its parent (`<solve>_<period>`), so it must not hold `/`, `\`, `< > : " | ? *` or a
 control character, nor end with `_roll_<number>`.  A time step name may hold a colon (`2030-01-01T00:00`).  A
-`unit` and a `connection` cannot share a name (both are processes of the model; a node or storage may share a name
-with anything).  A run
-with such a name stops when it reads its input, naming every one.
+`unit` and a `connection` cannot share a name (both are processes of the model), and neither can have the name of a
+`node` (the model keeps the capacities of units, connections and nodes under their names).  Only entities that are active
+in the scenario count.  A `storage` may have the name of a node, unit or connection, such as the node it is on.  A run
+with a name that breaks these rules stops when it reads its input, naming every one.
 
 ![Simple example grid](../img/tutorial/simple_grid.png)
 
@@ -114,7 +115,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
     - *rolling_solve_jump*: Hours, (Required if rolling_window solve). Interval between the start points of the rolls. Also the output interval. This should be smaller than the horizon
     - *rolling_solve_horizon*: Hours, (Required if rolling_window solve). The length of the horizon of the roll. How long into the future the roll sees. For an individual roll, horizon is the solve length and jump is the output length.
-    - *rolling_duration*: Hours, (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve. It must be above 0 (a 0 stops the run with an input error)
+    - *rolling_duration*: Hours, (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve. It must be above 0 (a 0 stops the run with an input error). It also ends the solves that this one contains; a solve contained in a rolling solve does not use its own
 
   - Nested solve sequence parameters:
 

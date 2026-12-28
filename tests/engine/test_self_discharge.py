@@ -307,19 +307,19 @@ def _rolls_and_single(tmp_path_factory):
 
 
 def test_roll_carry_weighting(tmp_path_factory):
-    """bind_forward_only, rolling 8 h / 4 h, loss 0.05: the realized states equal the single solve's (the exact
-    one-step solution is time-consistent: the roll's first step uses the carry as its previous state), and the
-    first-step row of roll 1 has −(1 + α)·su on its state and −(1 − β)·carry in its bound.  The rolls read the loss as a
-    time map of 0.05 in every step, the single solve as the constant."""
+    """bind_forward_only, rolling 8 h / 4 h, loss 0.05: the states of every roll, those of its look-ahead too, equal the
+    single solve's (the exact one-step solution is time-consistent: the roll's first step uses the carry as its previous
+    state, and nothing but the loss changes the level after the inflow), and the first-step row of roll 1 has −(1 + α)·su on
+    its state and −(1 − β)·carry in its bound.  The rolls read the loss as a time map of 0.05 in every step, the single solve as the constant."""
     rolls, single = _rolls_and_single(tmp_path_factory)[0], _states(_rolls_and_single(tmp_path_factory)[2][-1])
-    realized: dict = {}
+    realized: list = []
     for step in rolls:
         rd = utf8(step.flex_data.realized_dispatch)
-        keep = set(zip(rd["period"], rd["step"]))
-        realized.update({k: v for k, v in _states(step).items() if k in keep})
-    assert len(realized) == 24
-    for k, v in realized.items():
-        assert v == pytest.approx(single[k], rel=1e-9, abs=1e-9), k
+        realized += zip(rd["period"], rd["step"])
+        states = _states(step)
+        assert states == pytest.approx({k: single[k] for k in states}, rel=1e-9, abs=1e-9), step.solve_name
+    assert len(realized) == len(set(realized)) == 24
+    assert [len(_states(step)) for step in rolls] == [8, 8, 8, 8, 8, 4]
     fd = rolls[1].flex_data
     a, b = (float(x[0]) for x in _self_discharge.alpha_beta(np.array([math.log1p(0.05)])))
     d0, t0 = utf8(fd.dt).sort("d", "t").row(0)
@@ -660,11 +660,11 @@ def _assert_same_lp(steps_a: list, steps_b: list) -> None:
         assert_same_lp(a, b)
 
 
-def _run_json(tmp_path_factory, fixture: Path, base: str, values: list, tag: str, entities: list = ()) -> list:
+def _run_json(tmp_path_factory, fixture: Path, base: str, values: list, tag: str) -> list:
     from flextool.engine import run_chain_from_db
 
     data = lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name="custom", base=base,
-                                  values=values, entities=entities)
+                                  values=values)
     work = tmp_path_factory.mktemp(tag)
     url = new_db(work / "f.sqlite", data)
     steps = list(run_chain_from_db(url, "custom", work_folder=work / "w", keep_solutions=True).values())
@@ -708,25 +708,29 @@ def test_constant_equals_period_map(tmp_path_factory):
     assert all(part) and part == part_of_lp(_stores(tmp_path_factory, "hourly")[0], "battery")
 
 
-def test_constant_equals_map_stochastic(tmp_path_factory):
-    """Stochastic dispatch and rolling stochastic (stochastics.json): a loss of 0.01 as a constant and as
-    the equivalent time map give the same LP in every sub-solve (branch periods inherit their anchor's values): the
-    hydro_reservoir of the dispatch in two runs, two tanks of one run in the rolls."""
+#: ``1_week_rolling_wind``: the rolls of its first 72 h, the first two with forecasts for the 24 h after their jump of 24 h.
+_THREE_ROLLS = [["solve", "1week_rolling", "rolling_duration", 72.0], ["solve", "1week_rolling", "rolling_solve_horizon", 48.0]]
+
+
+@pytest.mark.parametrize("base, more, solves", [("2_day_stochastic_dispatch", [], 1), ("1_week_rolling_wind", _THREE_ROLLS, 3)])
+def test_constant_equals_map_stochastic(tmp_path_factory, base, more, solves):
+    """Stochastic dispatch and rolling stochastic (stochastics.json): hydro_reservoir loss 0.01 as a constant and as
+    the equivalent time map, each the only shape of the loss in its model, give the same LP in every sub-solve (branch
+    periods inherit their anchor's values).  By hand, the state of each hour has −(1 + α)·su in its own row, α = h/(1 −
+    e^{−h}) − 1 = 0.0049834 with h = ln 1.01, in the forecasts too."""
     m = {"type": "map", "index_type": "str", "index_name": "time", "data": [[t, 0.01] for t in _timeline_steps(STOCH_JSON)]}
-    a, b = (_shared_run_json(tmp_path_factory, STOCH_JSON, "2_day_stochastic_dispatch",
-                             [["storage", "hydro_reservoir", "self_discharge_loss", loss]], "sdcs") for loss in (0.01, m))
+    a, b = (_shared_run_json(tmp_path_factory, STOCH_JSON, base,
+                             [["storage", "hydro_reservoir", "self_discharge_loss", loss], *more], "sdcs") for loss in (0.01, m))
+    assert len(a) == solves
     _assert_same_lp(a, b)
-    entities, values = [], []
-    for name, loss in (("tank_const", 0.01), ("tank_map", m)):
-        tank_entities, tank_values = storage_rows(name, unit_size_energy=E, number_of_existing_storages=1.0,
-                                                  storage_start_end_method="fix_start", storage_state_start=0.5,
-                                                  storage_binding_method="bind_forward_only", self_discharge_loss=loss)
-        entities += [["node", name], *tank_entities]
-        values += tank_values
-    rolls = _run_json(tmp_path_factory, STOCH_JSON, "1_week_rolling_wind", values, "sdcs_roll", entities)
-    assert len(rolls) >= 4
-    for step in rolls:
-        assert_same_part(step, "_const", "_map")
+    alpha = _ab(1.0, 0.01)[0]
+    assert alpha == pytest.approx(0.0049834, abs=5e-8)
+    for step in a:
+        su = float(utf8(step.flex_data.p_state_unitsize.frame).filter(pl.col("n") == "hydro_reservoir")["value"][0])
+        rows = row_terms(build(step.flex_data), "nodeBalance_eq", "hydro_reservoir,")
+        assert len(rows) == step.flex_data.dt.height
+        for row, terms in rows.items():
+            assert terms[row.replace("nodeBalance_eq", "v_state")] == pytest.approx(-(1.0 + alpha) * su, rel=1e-12), row
 
 
 def test_time_varying_hourly(tmp_path_factory):

@@ -1190,7 +1190,7 @@ The running totals are held there (`TOTALS`):
 | `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh, represented]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (`_handoff_commodity.ladder_realized_shares`), in MWh of the solved hours (annual ladder) and × `years_represented` / `period_share` of the realizing solve (cumulative ladder). |
 | `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
-| `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew. |
+| `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew, themselves or through the solves contained in them (`TotalSpec.nested`). |
 | `user_constraint` | `[constraint, period, value, hours]` | `handoff/cumulative_user_constraint` | Realized flow and online terms (Σ step_duration · timestep_weight · terms) and hours of each `period_total` user constraint (`emit/_user_constraint_accumulators`).  Read as `user_constraint_realized` into the carry of the `process_constraint_*_period_total` rows of a solve that holds a period in part: constant × f_d_k − R / period_share, the capacity terms × (H + Hr / period_share), a fee's deviation × f_d_k. |
 
 After each sub-solve the cascade writes its realized part (`flex_data/_realized_totals.write_realized_totals`: one
@@ -1574,7 +1574,9 @@ aggregation, not a cycle scope): `model._self_discharge.block_forward_nodes`
 blocks forward in every period on `block_forward_lag` (the
 `bind_forward_only` lag on the block steps, the construction a rolling
 roll uses in a period it holds in part), with the start in the first
-block's balance and the end pin on the last block.  So the start pin and
+block's balance, the end pin on the last block and the matching end of
+`bind_forward_only` (`storage_state_end_match_share`; both are
+`_self_discharge.forward_nodes`).  So the start pin and
 the end pin never sit on one state: a cyclic node is pinned at its wrap
 target by `fix_start` only, and at its end by `fix_end` only.  In a solve
 on representative periods the mapping is `_FIX_START_END_FORWARD_RP`: every
@@ -1903,6 +1905,12 @@ API of the other packages is in architecture.md
 - **Fail loud on schema surprises.** Prefer `FlexToolConfigError` /
   `ValueError` / `NotImplementedError` over silent fallbacks: the engine
   walks back to the input the moment a shape doesn't match.
+- **Terms that polar-high before 3.16.2 built in the wrong rows**, without an error. The common one: a `Where`
+  that adds a dimension, then a `Param` over it. `Where(var * share, rows) * factor`, with `t` only in `rows`
+  and `factor`, stood in every row that `factor` has. Write `Sum(Where(var * share, rows), over=()) * factor`,
+  or put the factor inside the `Where`. Also: a `Where` that filters on a dimension that an earlier `Where`
+  added, a `Sum` over a dimension that the constraint has too, and `Sum(..., where=)`. Every model that the tests
+  build is still checked for them (`tests/_support/lost_where.py`, which says what to write instead).
 - **LP determinism.** `flextool/engine/__init__.py::_install_polar_high_determinism`
   makes `add_var` / `add_cstr` sort their domains before assigning column /
   row ids; a script that builds an LP with `polar_high` directly must call

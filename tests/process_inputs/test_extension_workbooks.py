@@ -23,7 +23,9 @@ Hand-derived expectations, from ``extensions.EXTENSIONS`` (user constraints: the
 """
 from __future__ import annotations
 
+import shutil
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import openpyxl
@@ -40,6 +42,7 @@ from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.shipped_defaults import default_differences
 
 from tests._support.older_workbook import as_workbook_of
+from tests.db_utils import plain
 from tests.update_flextool._rerun import diff, restamp_file, snapshot
 
 UC = "user_constraints"
@@ -166,11 +169,21 @@ def test_values_of_an_uninstalled_extension_install_it(workbooks, tmp_path, capf
     assert list(value.indexes) == ["c1"] and list(value.values) == [2.0]
 
 
-#: Data, most of it with another name or meaning at data versions 88 and 89: ``(class, entity, parameter, value)``.
+def _fee_ladder(price: float) -> Map:
+    return Map(["1", "2"], [Map(["price", "quantity"], [price, 100.0]), Map(["price", "quantity"], [2.0 * price, float("inf")])], index_name="tier")
+
+
+#: Data, most of it with another name or meaning at data versions 88 and 89 (the CO2 limits, their fee ladders, the shares of
+#: a unit's output): ``(class, entity, parameter, value)``.
 _OLDER = [("group", ("g",), "co2_method", "annual"), ("group", ("g",), "co2_max_annual", 5.0),
           ("unit__outputNode", ("u", "n"), "max_share_of_capacity", 0.8), ("profile", ("p",), "profile", 0.5),
-          ("reserve__upDown__group", ("primary", "up", "g"), "reservation", 10.0)]
-_LINKS = [("node", ("n",)), ("group", ("g",)), ("connection", ("c",)), ("profile", ("p",)),
+          ("reserve__upDown__group", ("primary", "up", "g"), "reservation", 10.0),
+          ("unit__outputNode", ("u", "n"), "min_share_of_min_load", 0.5),
+          ("group", ("h",), "co2_method", "price_annual_cumulative"), ("group", ("h",), "co2_price", 3.0),
+          ("group", ("h",), "co2_max_annual", Map(["p2030", "p2040"], [2e6, 1e6], index_name="period")),
+          ("group", ("h",), "co2_max_cumulative", 5e6), ("group", ("h",), "fee_above_co2_max_annual", _fee_ladder(60.0)),
+          ("group", ("h",), "fee_above_co2_max_cumulative", _fee_ladder(65.0))]
+_LINKS = [("node", ("n",)), ("group", ("g",)), ("group", ("h",)), ("connection", ("c",)), ("profile", ("p",)),
           ("unit__outputNode", ("u", "n")), ("connection__profile", ("c", "p")), ("reserve", ("primary",)),
           ("reserve__upDown__group", ("primary", "up", "g")), ("reserve__upDown__unit__node", ("primary", "up", "u", "n"))]
 
@@ -202,7 +215,7 @@ def older(tmp_path_factory):
 
 def _values(path: Path) -> dict[tuple, object]:
     with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
-        return {(v["entity_class_name"], v["entity_byname"], v["parameter_definition_name"]): v["parsed_value"]
+        return {(v["entity_class_name"], v["entity_byname"], v["parameter_definition_name"]): plain(v["parsed_value"])
                 for v in db.get_items("parameter_value") if v["entity_class_name"] != "unit"}
 
 
@@ -214,27 +227,59 @@ def _schema(path: Path) -> dict:
             "list_values": {name: sorted(value for _index, value in members) for name, members in parts["list_values"].items()}}
 
 
+@pytest.fixture
+def one_upgrade(tmp_path_factory, monkeypatch):
+    """The database that the import of an older workbook starts from is built once: the first import prepares it itself, up to
+    data version 88, and leaves a copy; the later ones start from the copy and go on to their own version."""
+    from flextool.process_inputs import workbook_import
+    from flextool.update_flextool.db_migration import migrate_database
+
+    prepare = workbook_import.prepare_import_database
+
+    def prepare_once(plan, db_path) -> None:
+        if plan.template != workbook_import.V25_TEMPLATE:
+            return prepare(plan, db_path)
+        at_88 = _PREPARED.get(88)
+        if at_88 is None:
+            prepare(replace(plan, pre_migrate_to=88), db_path)
+            _PREPARED[88] = at_88 = tmp_path_factory.mktemp("prepared") / "at_88.sqlite"
+            shutil.copyfile(db_path, at_88)
+        else:
+            shutil.copyfile(at_88, db_path)
+        migrate_database(str(db_path), up_to=plan.pre_migrate_to, keep_copy=False)
+
+    monkeypatch.setattr(workbook_import, "prepare_import_database", prepare_once)
+
+
+#: Data version: the database of :func:`one_upgrade` (per process, as the module runs on one worker).
+_PREPARED: dict[int, Path] = {}
+
+
+@pytest.mark.usefixtures("one_upgrade")
 @pytest.mark.parametrize("name, version, installed", [("reserves", 88, {"reserves"}), ("full", 89, EVERY)])
 def test_a_workbook_of_an_older_version_keeps_its_choice_of_extensions(older, tmp_path, name, version, installed) -> None:
     """The database is built at the workbook's version, takes the values under the names of that version, and is then
     upgraded: it ends as a new database with the extensions that the workbook lists (descriptions and defaults too).  A
-    link that a run of that version read without a value keeps what the run read: the profile *none*, the reserve 0."""
+    link that a run of that version read without a value keeps what the run read: the profile *none*, the reserve 0.  The
+    import keeps no copy of a database from before an upgrade: that database is its own."""
     xlsx = older(name, version)
     info = detect_excel_format(xlsx)
     assert (info.version, info.extensions) == (version, installed)
     target, new = tmp_path / "back.sqlite", tmp_path / "new.sqlite"
     import_workbook(xlsx, target)
+    assert [p.name for p in tmp_path.iterdir()] == ["back.sqlite"]
     assert _installed(target).keys() == installed
     initialize_database(str(SCHEMA), str(new), extensions=installed)
     assert diff(_schema(new), _schema(target)) == []
     with open_database_mapping(f"sqlite:///{target.as_posix()}") as db:
         assert default_differences(db) == []
     assert _values(target) == {
-        **{(cls, byname, parameter): value for cls, byname, parameter, value in _OLDER},
+        **{(cls, byname, parameter): plain(value) for cls, byname, parameter, value in _OLDER},
         ("connection__profile", ("c", "p"), "profile_method"): "none",
         ("reserve__upDown__unit__node", ("primary", "up", "u", "n"), "max_share"): 0.0}
 
 
+@pytest.mark.usefixtures("one_upgrade")
 def test_a_workbook_of_an_older_version_gets_the_extensions_it_has_data_of(older, tmp_path, capfd) -> None:
     """The workbook of every extension without its list: user constraints and reserves stay, since it has data of them, and
     the log says why.  The other extensions are left out, as they all are when a list is empty and the workbook has no data

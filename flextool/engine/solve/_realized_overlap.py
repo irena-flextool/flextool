@@ -17,6 +17,11 @@ Two kinds of overlap can occur between the solves of one model run
   that realizes only a part of an earlier solve's step is an error: the
   step's results cannot be split by hour.
 
+* **Time that nobody realizes.**  A solve of the run realizes a period, but
+  some of its time steps are in no roll (a containing solve that does not
+  have them, or not the period at all).  :func:`unrealized_steps` finds them and
+  :func:`warn_unrealized_steps` reports them (W-0560).
+
 * **Investment overlap.**  Two solves both list the same period in
   ``realized_invest_periods``.  Investments for a period should be
   realized by one solve only, so this is a configuration mistake.
@@ -300,6 +305,66 @@ def warn_realized_dispatch_overlaps(
 def _complete(solve: str) -> str:
     from flextool.run_warnings import complete_solve
     return complete_solve(solve) or ""
+
+
+def unrealized_steps(steps_to_run: Mapping[str, Mapping[str, Sequence[Any]]], cut_off: Mapping[str, Sequence[Any]],
+                     realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]], complete_solve: Mapping[str, str],
+                     realized_periods_by_solve: Mapping[str, Collection[str]],
+                     span: Span) -> dict[str, dict[str, list[Any]]]:
+    """``{complete solve: {period: [its steps that no sub-solve of the run realizes]}}``, without the empty ones.
+
+    *steps_to_run* ``{complete solve: {period: steps}}``: all periods of the solves of the run, whole
+    (``RecursiveSolveBuilder.steps_to_run``); only those that it realizes count.  Call it on the *realized_time_lists* of
+    the solve tree, before the stochastic pass leaves out the time that a fan of forecasts holds.  A step that the solve
+    itself does not realize counts as realized when the steps of the run cover its time (*span*), whichever solves they are
+    of.  *cut_off* ``{period: steps}``: what a ``rolling_duration`` cuts off, on purpose; it is not missing after the last
+    step of the period that is realized."""
+    own: dict[tuple[str, str], set[str]] = {}
+    for solve, time_list in realized_time_lists.items():
+        for period in realized_periods_by_solve.get(solve, ()):
+            own.setdefault((complete_solve[solve], period), set()).update(e.timestep for e in time_list.get(period, ()))
+    left = {(solve, period): [step for step in steps if step.timestep not in own[solve, period]]
+            for solve, periods in steps_to_run.items() for period, steps in periods.items() if (solve, period) in own}
+
+    def cells(period: str, step: Any) -> set:
+        at = span(period, step.timestep, step.duration)
+        return {step.timestep} if at is None else {(at[0], k) for k in range(at[1], at[2])}
+
+    done: dict[str, set] = {period: set() for (_solve, period), steps in left.items() if steps}
+    for solve, time_list in realized_time_lists.items():
+        for period in done.keys() & set(realized_periods_by_solve.get(solve, ())):
+            done[period].update(*(cells(period, step) for step in time_list.get(period, ())))
+    done_or_cut = {period: held.union(*(cells(period, step) for step in cut_off.get(period, ())))
+                   for period, held in done.items()}
+    out: dict[str, dict[str, list[Any]]] = {}
+    for (solve, period), steps in left.items():
+        missing = [step for step in steps if not cells(period, step) <= done[period]]
+        if missing:
+            without = {step.index for step in missing}
+            last = max((step.index for step in steps_to_run[solve][period] if step.index not in without), default=-1)
+            missing = [step for step in missing if step.index < last or not cells(period, step) <= done_or_cut[period]]
+        if missing:
+            out.setdefault(solve, {})[period] = missing
+    return out
+
+
+def warn_unrealized_steps(missing: Mapping[str, Mapping[str, Sequence[Any]]]) -> int:
+    """One coded warning line (W-0560) per complete solve of :func:`unrealized_steps`, with the number of time steps and
+    periods; the steps themselves go to the debug log.  Returns the number of lines."""
+    from flextool import run_warnings
+
+    def blocks(steps: Sequence[Any]) -> str:
+        """The first and the last step of each block of steps that follow each other."""
+        ends = [i for i, step in enumerate(steps[:-1]) if steps[i + 1].index != step.index + 1] + [len(steps) - 1]
+        starts = [0] + [i + 1 for i in ends[:-1]]
+        return ", ".join(f"{steps[a].timestep}-{steps[b].timestep}" if a < b else steps[a].timestep
+                         for a, b in zip(starts, ends))
+
+    for solve, periods in missing.items():
+        run_warnings.warn_grouped(
+            "W-0560", steps=_plural(sum(map(len, periods.values())), "time step"), periods=_plural(len(periods), "period"),
+            solve=solve, details="; ".join(f"{period}: {blocks(steps)}" for period, steps in periods.items()))
+    return len(missing)
 
 
 #: Hours below which a solve's own complete hours of a split period count as the whole period.

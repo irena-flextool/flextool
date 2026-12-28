@@ -667,8 +667,9 @@ def _eq_rp_chain_ends(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state_inter[n,d′,b′] − (v_state_inter[n,d,b] − drift[n,d,b])  ≥  − state_start[n]·existing[n,d] / su[n]
     #   ∀ n ∈ bind_forward_only_blended_weights ∩ nodeState_rp whose start is a decision of the solve: a free start
-    #     (no fix_start, or carried), or fix_start while the solve can invest in n in the start period d (not with
-    #     fix_start_end at state_end ≥ state_start); n without an upper-level fix;
+    #     (no fix_start, or carried), or fix_start while the solve can invest in n in the start period d, or in the
+    #     period that d is a forecast branch period of (not with fix_start_end at state_end ≥ state_start); n without
+    #     an upper-level fix;
     #     (d,b,d′,b′) ∈ chain paths (root (d,b), the leaf (d′,b′) of each path); the right-hand side is 0 for a
     #     free start
     # The matching end: a forward chain whose start the solve chooses ends at least at that start, so the solve

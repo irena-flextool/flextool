@@ -42,7 +42,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from tests._support.coded_warnings import capture_coded
 from tests._support.fields import field_diff, field_frame
 from tests.db_utils import b64, scenario_chain
-from tests.engine._lp_rows import part_of_lp
+from tests.engine._lp_rows import assert_same_part, part_of_lp
 from tests.engine._unit_db import BASE_FIXTURE_JSON, make_db, utf8
 
 STOCH_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "stochastics.json"
@@ -340,8 +340,7 @@ def test_tier_with_quantity_but_no_price_is_an_error(solved) -> None:
 
 def test_tier_without_quantity_is_unlimited(solved) -> None:
     """A last tier with a price and no quantity ≡ the ``inf`` twin."""
-    step = solved("annual_mixed").steps[-1]
-    assert part_of_lp(step, "_open") == part_of_lp(step, "_plain")
+    assert_same_part(solved("annual_mixed").steps[-1], "_open", "_plain")
 
 
 @pytest.mark.parametrize("run,marked", [("annual_padded", True), ("annual_depth2", False)], ids=["relabelled", "plain"])

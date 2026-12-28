@@ -1,0 +1,471 @@
+"""Rolling solves inside rolling solves: which time steps each roll of the contained solve gets, and that the run
+realizes every hour once and carries the state over every edge.
+
+The tree tests expand the solves of one database (periods p1 and p2 of 8 one-hour steps h1..h8) without solving.  A
+contained solve gets the time steps that the roll above it realizes.  Before, the contained solve of the first roll of
+a rolling solve started at its own first step, and it lasted for the jump of the solve above, however long the roll was.
+"""
+from __future__ import annotations
+
+import logging
+
+import polars as pl
+import pytest
+
+from flextool.engine.input._db_loader import FlexToolRunner
+from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.solve._realized_overlap import unrealized_steps
+from flextool.engine.solve._recursive_solve import ParentSolveInfo, RecursiveSolveBuilder
+from tests.db_utils import b64, b64_map, new_db
+from tests.engine._lp_rows import row_bounds
+from tests.engine._unit_db import build, inactive, make_db, utf8
+
+P1, BOTH = ("p1",), ("p1", "p2")
+HOURS = [f"h{i}" for i in range(1, 9)]
+#: ``{timeset: {first step of a block: steps}}``; a solve with ``new_stepduration`` has a timeset of its own.
+TIMESETS = {"day": {"h1": 8.0}, "first": {"h1": 4.0}, "second": {"h5": 4.0}, "late": {"h3": 6.0}, "coarse": {"h1": 8.0},
+            "blocks": {"h5": 2.0, "h1": 2.0}}
+
+
+def rolling(jump: float, horizon: float | None = None, **more) -> dict:
+    return {"solve_mode": "rolling_window", "rolling_solve_jump": float(jump),
+            "rolling_solve_horizon": float(horizon or jump), **more}
+
+
+def _tree(tmp_path, solves: dict[str, dict], top: tuple[str, ...]):
+    """``(builder, {sub-solve: its steps}, {sub-solve: the steps it realizes})`` of *top* and what they contain, in run
+    order.  A solve is its parameters, with ``periods`` (p1) and ``timeset`` (day); the one that ``contains`` none realizes."""
+    entities = [["model", "m"], ["timeline", "tl"]] + [["timeset", ts] for ts in TIMESETS] + [["solve", s] for s in solves]
+    values = [["model", "m", "solves", b64(list(top))],
+              ["timeline", "tl", "timestep_duration", b64_map(dict.fromkeys(HOURS, 1.0), "time")]]
+    for name, blocks in TIMESETS.items():
+        values += [["timeset", name, "timeline", b64("tl")],
+                   ["timeset", name, "timeset_duration", b64_map(blocks, "time")]]
+    for name, given in solves.items():
+        parameters = dict(given)
+        periods, timeset = parameters.pop("periods", P1), parameters.pop("timeset", "day")
+        inner = parameters.pop("contains", None)
+        role = {"realized_periods": list(periods)} if inner is None else {
+            "plans_to_lower_solve_periods": list(periods), "contains_solves": [inner]}
+        values += [["solve", name, "period_timeset", b64_map(dict.fromkeys(periods, timeset))]]
+        values += [["solve", name, p, b64(v)] for p, v in {"solve_mode": "single_solve", **parameters, **role}.items()]
+    url = new_db(tmp_path / "tree.sqlite", alternatives=[["a", ""]], entities=[[*e, None] for e in entities],
+                 parameter_values=[[*v, "a"] for v in values], scenarios=[["s", False, ""]],
+                 scenario_alternatives=[["s", "a", None]])
+    builder = RecursiveSolveBuilder(FlexToolRunner(input_db_url=url, scenario_name="s", work_folder=tmp_path).state)
+    active, realized = {}, {}
+    for solve in top:
+        result = builder.define_solve_recursive(solve, ParentSolveInfo(None, None))
+        assert len({*active, *result.solves}) == len(active) + len(result.solves), "two sub-solves have one name"
+        active |= {name: result.active_time_lists[name] for name in result.solves}
+        realized |= {name: result.realized_time_lists[name] for name in result.solves}
+    builder.check_shared_time()
+    return builder, active, realized
+
+
+def _windows(time_lists: dict, solve: str = "dp") -> list[str]:
+    """The windows of the rolls of *solve* in run order: ``h1-h2``, over two periods ``p1:h7-h8 p2:h1-h4``."""
+    out = []
+    for name, periods in time_lists.items():
+        if name == solve or name.startswith(f"{solve}_"):
+            parts = {p: f"{steps[0].timestep}-{steps[-1].timestep}" for p, steps in periods.items()}
+            assert all([s.timestep for s in steps] == HOURS[steps[0].index:steps[-1].index + 1] for steps in periods.values())
+            out.append(parts["p1"] if list(parts) == ["p1"] else " ".join(f"{p}:{w}" for p, w in parts.items()))
+    return out
+
+
+EVERY_HOUR = [f"{h}-{h}" for h in HOURS]
+
+
+@pytest.mark.parametrize(("solves", "top", "realized"), [
+    pytest.param({"st": rolling(4, contains="dp"), "dp": rolling(2)}, ("st",),
+                 ["h1-h2", "h3-h4", "h5-h6", "h7-h8"], id="two_levels"),
+    # Before: h1-h2 again in place of h5-h6.
+    pytest.param({"a": rolling(4, contains="st"), "st": rolling(2, contains="dp"), "dp": rolling(1)}, ("a",),
+                 EVERY_HOUR, id="three_levels"),
+    pytest.param({"s1": rolling(2, contains="dp", timeset="first"), "s2": rolling(2, contains="dp", timeset="second"),
+                  "dp": rolling(1)}, ("s1", "s2"), EVERY_HOUR, id="a_storage_solve_for_each_half"),
+    # A roll that the end of the roll above cuts is shorter than its jump.  Before: the solve below went on for a jump.
+    pytest.param({"a": rolling(4, contains="st"), "st": rolling(3, contains="dp"), "dp": rolling(2)}, ("a",),
+                 ["h1-h2", "h3-h3", "h4-h4", "h5-h6", "h7-h7", "h8-h8"], id="jumps_that_do_not_divide"),
+    pytest.param({"st": rolling(2, contains="dp", rolling_duration=5.0), "dp": rolling(1)}, ("st",),
+                 EVERY_HOUR[:5], id="rolling_duration_of_the_storage_solve"),
+    # Steps of 2 h and a jump of 3 h: the rolls realize 4, 2 and 2 h.  Before: 3 h below each, without h4.
+    pytest.param({"st": rolling(3, contains="dp", timeset="coarse", new_stepduration=2.0), "dp": rolling(2)}, ("st",),
+                 ["h1-h2", "h3-h4", "h5-h6", "h7-h8"], id="jump_between_two_steps"),
+    # What the storage solve does not have (h1, h2) nobody dispatches; before it was h3, h4.
+    pytest.param({"st": rolling(2, contains="dp", timeset="late"), "dp": rolling(1)}, ("st",),
+                 EVERY_HOUR[2:], id="storage_solve_starts_later"),
+    # Nothing below the first storage roll.  Before: h3 and h4 twice.
+    pytest.param({"st": rolling(2, contains="dp"), "dp": rolling(1, timeset="late")}, ("st",),
+                 EVERY_HOUR[2:], id="dispatch_starts_later"),
+    pytest.param({"st": rolling(6, contains="dp", periods=BOTH), "dp": rolling(4, periods=BOTH)}, ("st",),
+                 ["h1-h4", "h5-h6", "p1:h7-h8 p2:h1-h2", "p2:h3-h4", "p2:h5-h8"], id="a_storage_roll_over_two_periods"),
+    # The storage solve has h1-h4 of each period: its second roll realizes p1 h4 and p2 h1, h2.
+    pytest.param({"st": rolling(3, contains="dp", periods=BOTH, timeset="first"), "dp": rolling(3, periods=BOTH)}, ("st",),
+                 ["h1-h3", "p1:h4-h4 p2:h1-h2", "p2:h3-h4"], id="a_storage_roll_over_two_shorter_periods"),
+    # The hours in the order of the timeset, the later block first; the first storage roll has h5, h6 and h1.
+    pytest.param({"st": rolling(3, contains="dp", timeset="blocks"), "dp": rolling(1, timeset="blocks")}, ("st",),
+                 ["h5-h5", "h6-h6", "h1-h1", "h2-h2"], id="two_blocks"),
+    # Before: "Start point not found".
+    pytest.param({"st": rolling(6, contains="dp", periods=BOTH), "dp": rolling(4, periods=("p2",))}, ("st",),
+                 ["p2:h1-h4", "p2:h5-h8"], id="dispatch_of_the_second_period"),
+    # An investment sample, say, over a dispatch of the whole time: one solve that hands down the whole period.
+    pytest.param({"st": {"contains": "dp", "timeset": "blocks"}, "dp": rolling(4)}, ("st",),
+                 ["h1-h4", "h5-h8"], id="dispatch_of_more_time_than_the_single_solve_has"),
+    pytest.param({"st": {"contains": "dp"}, "dp": rolling(4, rolling_duration=6.0)}, ("st",),
+                 ["h1-h4", "h5-h6"], id="rolling_duration_below_a_single_solve"),
+    pytest.param({"st": rolling(8, contains="dp"), "dp": {}}, ("st",), ["h1-h8"], id="single_solve_in_one_roll"),
+    # One roll for each period, and the single solve has one of them.
+    pytest.param({"st": rolling(8, contains="dp", periods=BOTH), "dp": {"periods": ("p2",)}}, ("st",),
+                 ["p2:h1-h8"], id="single_solve_in_one_roll_of_two"),
+    pytest.param({"a": rolling(8, contains="st"), "st": {"contains": "dp"}, "dp": rolling(4)}, ("a",),
+                 ["h1-h4", "h5-h8"], id="single_solve_between_two_rolling_ones"),
+])
+def test_each_roll_gets_the_steps_that_the_roll_above_it_realizes(tmp_path, solves, top, realized) -> None:
+    _builder, _active, times = _tree(tmp_path, solves, top)
+    assert _windows(times) == realized
+
+
+def test_a_look_ahead_ends_with_the_roll_above(tmp_path) -> None:
+    """Look-aheads of 2, 1 and 1 h over jumps of 4, 2 and 1 h: a roll plans up to its horizon, a contained one at most to the
+    end of what the roll above it realizes."""
+    _builder, active, realized = _tree(tmp_path, {
+        "a": rolling(4, 6, contains="st"), "st": rolling(2, 3, contains="dp"), "dp": rolling(1, 2)}, ("a",))
+    assert _windows(active, "a") == ["h1-h6", "h5-h8"]
+    assert _windows(active, "st") == ["h1-h3", "h3-h4", "h5-h7", "h7-h8"]
+    assert _windows(active) == ["h1-h2", "h2-h2", "h3-h4", "h4-h4", "h5-h6", "h6-h6", "h7-h8", "h8-h8"]
+    assert _windows(realized) == EVERY_HOUR
+
+
+@pytest.mark.parametrize(("solves", "top", "lacks"), [
+    pytest.param({"st": rolling(2, contains="dp", rolling_duration=5.0), "dp": rolling(1)}, ("st",), [], id="cut"),
+    # The storage solve has h1-h4 only: no duration cuts h5-h8 off.
+    pytest.param({"st": rolling(2, contains="dp", timeset="first", rolling_duration=4.0), "dp": rolling(1)}, ("st",),
+                 HOURS[4:], id="as_long_as_the_storage_solve"),
+    pytest.param({"st": rolling(2, contains="dp", timeset="first", rolling_duration=8760.0), "dp": rolling(1)}, ("st",),
+                 HOURS[4:], id="longer_than_the_storage_solve"),
+    pytest.param({"st": rolling(2, contains="dp", timeset="first", rolling_duration=2.0), "dp": rolling(1)}, ("st",),
+                 HOURS[4:], id="cut_before_the_end_of_the_storage_solve"),
+    pytest.param({"s1": rolling(2, contains="dp", rolling_duration=2.0), "s2": rolling(2, contains="dp", timeset="second"),
+                  "dp": rolling(1)}, ("s1", "s2"), HOURS[2:4], id="a_later_solve_goes_on"),
+])
+def test_a_duration_explains_only_the_time_that_it_cuts_off(tmp_path, solves, top, lacks) -> None:
+    """What the results lack in the eyes of W-0560.  Before, any ``rolling_duration`` silenced it."""
+    assert _missing(tmp_path, solves, top, P1) == ({"p1": lacks} if lacks else {})
+
+
+def _missing(tmp_path, solves: dict, top: tuple[str, ...], realized_periods: tuple[str, ...]) -> dict[str, list[str]]:
+    """``{period: the steps}`` that the results lack of dp, which realizes *realized_periods*."""
+    builder, _active, realized = _tree(tmp_path, solves, top)
+    complete = {name: name.split("_")[0] for name in realized}
+    missing = unrealized_steps(builder.steps_to_run, builder.cut_off, realized, complete,
+                               {name: set(realized_periods) if solve == "dp" else set() for name, solve in complete.items()},
+                               lambda _period, _step, _duration: None)
+    assert missing.keys() <= {"dp"}
+    return {period: [step.timestep for step in steps] for period, steps in missing.get("dp", {}).items()}
+
+
+@pytest.mark.parametrize(("solves", "top", "realized_periods", "lacks"), [
+    # Before, a period that no containing solve hands down was not reported.
+    pytest.param({"st": rolling(4, contains="dp"), "dp": rolling(2, periods=BOTH)}, ("st",), BOTH, ("p2",), id="rolling"),
+    pytest.param({"st": {"contains": "dp"}, "dp": rolling(2, periods=BOTH)}, ("st",), BOTH, ("p2",), id="single"),
+    pytest.param({"st": {"contains": "dp"}, "dp": rolling(2, periods=BOTH)}, ("st",), P1, (), id="not_a_realized_period"),
+    pytest.param({"s1": {"contains": "dp"}, "s2": {"contains": "dp", "periods": ("p2",)}, "dp": rolling(2, periods=BOTH)},
+                 ("s1", "s2"), BOTH, (), id="a_later_solve_has_it"),
+    pytest.param({"st": rolling(4, contains="dp", periods=BOTH, rolling_duration=8.0), "dp": rolling(2, periods=BOTH)},
+                 ("st",), BOTH, (), id="cut_off_by_a_duration"),
+])
+def test_a_realized_period_that_nobody_hands_down_is_missing(tmp_path, solves, top, realized_periods, lacks) -> None:
+    assert _missing(tmp_path, solves, top, realized_periods) == {period: HOURS for period in lacks}
+
+
+_IN_ROLLS = ("Solve '{0}' is contained in the rolling solve '{1}' and is no rolling solve itself: it would run in more than "
+             "one roll of '{1}', each time over whole periods, and each run would replace the results of the one before. "
+             "Give '{0}' solve_mode rolling_window (its rolls then follow the rolls of '{1}'), or give '{1}' solve_mode "
+             "single_solve.")
+
+
+_SAME_TIME = "Solve 'dp' is contained in '{0}' and in '{1}', and both hand down the same time of period {2} to it, but "
+_IN_PART = _SAME_TIME + (
+    "{3} only a part of the period: the second run would replace the results of the first without continuing from them. Give "
+    "both the whole period, leave the period out of one of them, or contain a different solve in each. Two containing solves "
+    "can each have a part of a period when both have solve_mode rolling_window and their timesets do not overlap.")
+_NOT_IN_ORDER = _SAME_TIME + (
+    "they do not follow the time: period {4} would not continue from the last results of period {3}. Put the containing "
+    "solves in the order of their periods, and let a solve that has a period again also have the later periods of the solves "
+    "before it; or leave the period out of one of them.")
+
+
+def _above(*periods: tuple[str, ...], **more) -> dict[str, dict]:
+    """Storage solves s1, s2, … with these periods over one rolling dispatch of p1 to p3."""
+    return {**{f"s{k}": {"contains": "dp", "periods": own, **more} for k, own in enumerate(periods, 1)},
+            "dp": rolling(8, periods=("p1", "p2", "p3"))}
+
+
+@pytest.mark.parametrize("kind", [pytest.param({}, id="single"), pytest.param(rolling(8), id="rolling")])
+@pytest.mark.parametrize(("periods", "runs"), [
+    pytest.param([("p1", "p2"), ("p2", "p3")], "p1 p2 p2 p3", id="overlap"),
+    pytest.param([("p1", "p2"), ("p2",), ("p2", "p3")], "p1 p2 p2 p2 p3", id="three"),
+    pytest.param([("p1", "p2", "p3"), ("p2", "p3")], "p1 p2 p3 p2 p3", id="the_later_periods_again"),
+    # p3 follows the first p2 until the third solve dispatches it again.
+    pytest.param([("p1", "p2", "p3"), ("p2",), ("p3",)], "p1 p2 p3 p2 p3", id="one_after_the_other"),
+])
+def test_storage_solves_may_share_whole_periods(tmp_path, kind, periods, runs) -> None:
+    """The dispatch of a shared period runs again, from its start, below the second solve."""
+    solves = _above(*periods, **kind)
+    _builder, _active, realized = _tree(tmp_path, solves, tuple(s for s in solves if s != "dp"))
+    assert [p for name, held in realized.items() if name.startswith("dp") for p in held] == runs.split()
+    assert all([step.timestep for step in steps] == HOURS for name, held in realized.items() if name.startswith("dp")
+               for steps in held.values())
+
+
+@pytest.mark.parametrize(("solves", "top", "message"), [
+    pytest.param({"st": rolling(4, contains="dp"), "dp": {}}, ("st",), _IN_ROLLS.format("dp", "st"), id="dispatch"),
+    pytest.param({"a": rolling(4, contains="st"), "st": {"contains": "dp"}, "dp": rolling(2)}, ("a",),
+                 _IN_ROLLS.format("st", "a"), id="between_two_rolling_ones"),
+    # The second and the third storage roll have p2.
+    pytest.param({"st": rolling(6, contains="dp", periods=BOTH), "dp": {"periods": ("p2",)}}, ("st",),
+                 _IN_ROLLS.format("dp", "st"), id="one_of_two_periods"),
+    pytest.param({"st": rolling(8, contains="dp", periods=BOTH), "dp": {"periods": BOTH}}, ("st",),
+                 _IN_ROLLS.format("dp", "st"), id="two_periods"),
+    pytest.param({"s1": {"contains": "dp", "timeset": "first"}, "s2": {"contains": "dp", "timeset": "second"}, "dp": {}},
+                 ("s1", "s2"),
+                 "Solve 'dp' is contained in 's1' and in 's2', and both have period p1. 'dp' is no rolling solve, so it would "
+                 "run in each of them as 'dp_p1', and the second run would replace the results of the first. Let each "
+                 "containing solve realize a period of its own, or contain a different solve in each.",
+                 id="two_containing_solves"),
+    # A single solve hands down whole periods, also the half that it does not have; two rolling ones each their own time.
+    pytest.param({"s1": {"contains": "dp", "timeset": "first"}, "s2": {"contains": "dp", "timeset": "second"},
+                  "dp": rolling(1)}, ("s1", "s2"), _IN_PART.format("s1", "s2", "p1", "'s1' and 's2' have"),
+                 id="rolling_dispatch_in_two_single_solves"),
+    pytest.param({"s1": rolling(2, contains="dp"), "s2": rolling(2, contains="dp", timeset="late"), "dp": rolling(1)},
+                 ("s1", "s2"), _IN_PART.format("s1", "s2", "p1", "'s2' has"),
+                 id="rolling_dispatch_in_two_rolling_solves_that_overlap"),
+    # The first has p1 whole, but its duration ends in p2.
+    pytest.param({"s1": rolling(4, contains="dp", periods=BOTH, rolling_duration=12.0), "s2": {"contains": "dp", "periods": ("p2",)},
+                  "dp": rolling(4, periods=BOTH)}, ("s1", "s2"), _IN_PART.format("s1", "s2", "p2", "'s1' has"),
+                 id="a_duration_ends_in_the_shared_period"),
+    # Whole periods, but the levels of the dispatch would jump: p2 ran before p1 and starts anew also the second time ...
+    pytest.param(_above(("p2", "p3"), BOTH), ("s1", "s2"), _NOT_IN_ORDER.format("s1", "s2", "p2", "p1", "p2"),
+                 id="shared_period_in_reverse_order"),
+    pytest.param(_above(("p2", "p3"), ("p1", "p2", "p3")), ("s1", "s2"), _NOT_IN_ORDER.format("s1", "s2", "p2", "p1", "p2"),
+                 id="a_period_before_the_shared_ones"),
+    # ... or p3 keeps the results that followed the first p2.
+    pytest.param(_above(("p1", "p2", "p3"), ("p2",)), ("s1", "s2"), _NOT_IN_ORDER.format("s1", "s2", "p2", "p2", "p3"),
+                 id="the_period_after_the_shared_one_is_not_run_again"),
+    # Each containing solve has two of its periods, so it keeps its name in both.
+    pytest.param({"s1": {"contains": "dp", "periods": BOTH}, "s2": {"contains": "dp", "periods": ("p3", "p4")},
+                  "dp": {"periods": (*BOTH, "p3", "p4")}}, ("s1", "s2"),
+                 "Solve 'dp' is contained in 's1' (realizing p1, p2) and in 's2' (realizing p3, p4). 'dp' shares more than "
+                 "one of these periods with each of them, so it keeps its name in both and the runs would replace each "
+                 "other's results. Let each containing solve realize one period that 'dp' has (it then runs as "
+                 "'dp_<period>'), or contain a different solve in each.", id="two_containing_solves_of_two_periods"),
+    # mid runs as mid_p1 and mid_p2, which keep all periods of mid; so dp has more than one of them in each.
+    pytest.param({"s1": {"contains": "mid"}, "s2": {"contains": "mid", "periods": ("p2",)},
+                  "mid": {"contains": "dp", "periods": (*BOTH, "p3")}, "dp": {"periods": (*BOTH, "p3")}}, ("s1", "s2"),
+                 "Solve 'dp' is contained in 'mid_p1' (standing for p1, p2, p3) and in 'mid_p2' (standing for p1, p2, p3). "
+                 "'dp' shares more than one of these periods with each of them, so it keeps its name in both and the runs "
+                 "would replace each other's results. 'mid_p1' is the copy of 'mid' for one period, but it keeps all periods "
+                 "of 'mid'. 'mid_p2' is the copy of 'mid' for one period, but it keeps all periods of 'mid'. A single solve "
+                 "contained in such a copy is not renamed per period: make 'dp' a rolling_window solve (its rolls get their "
+                 "own names), or contain it directly in the solves that realize one period each.",
+                 id="below_copies_for_one_period"),
+    pytest.param({"st": rolling(4, contains="dp"), "dp": rolling(2, periods=("p2",))}, ("st",),
+                 "Solve 'dp' is contained in 'st', but has none of the time steps that 'st' realizes: check the periods "
+                 "(period_timeset) and the timesets of both.", id="nothing_in_common"),
+])
+def test_a_nesting_that_cannot_give_results_is_an_input_error(tmp_path, solves, top, message) -> None:
+    """Before, a single solve ran once per storage roll under one name, and the command ended with "The solves finished, but
+    writing the results failed"."""
+    with pytest.raises(FlexToolConfigError) as err:
+        _tree(tmp_path, solves, top)
+    assert str(err.value) == message
+
+
+# ---------------------------------------------------------------------------
+# The whole run, with values by hand
+#
+# west needs 0, 10, 60, 10, 10, 10, 10, 10 MWh in t0001..t0008.  coal_plant is one unit of 100 MW, on or off, at least 50 MW
+# and 4 h; its coal costs 20 / 0.4 = 50 CUR/MWh.  The battery (60 MWh, half full, no losses) gives or takes 10 MW, and a MWh in it
+# is worth 200 CUR at the end of a horizon.  Spilling costs 800, not serving 900 CUR/MWh.  A dispatch roll is one hour:
+#
+#   t0001:               nothing to serve; charging would need the unit, 50 MW of which 40 are spilled
+#   t0002, t0007, t0008: the battery gives 10 MWh (worth 2 000 CUR; the unit would spill at least 30 MWh)
+#   t0003:               the unit starts, 60 to west and 10 to the battery
+#   t0004..t0006:        the unit stays on for its 4 h at 50 MW: 10 to west, 10 to the battery, 30 spilled
+
+HOUR = [f"t{i:04d}" for i in range(1, 73)]
+DEMAND = (0.0, 10.0, 60.0, 10.0, 10.0, 10.0, 10.0, 10.0)
+LEVEL = (30.0, 20.0, 30.0, 40.0, 50.0, 60.0, 50.0, 40.0)
+ONLINE = (0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0)
+COAL = (0.0, 0.0, 70.0, 50.0, 50.0, 50.0, 0.0, 0.0)
+BATTERY = {"unit_size_energy": 60.0, "storage_state_start": 0.5, "storage_nested_method": "fix_nothing",
+           "storage_solve_horizon_method": "use_reference_price", "storage_state_reference_price": 200.0}
+ONE_UNIT = {"existing": 100.0, "virtual_unitsize": 100.0, "startup_method": "integer",
+            "conversion_method": "min_load_efficiency", "min_load": 0.5, "efficiency_at_min_load": 0.4,
+            "minimum_time_method": "min_uptime", "min_uptime": 4.0}
+
+
+def _hours(values, rest: float = 0.0) -> list:
+    """The packed time series *values* from t0001 on, then *rest*."""
+    return b64_map(dict(zip(HOUR, [*values, *[rest] * (len(HOUR) - len(values))])), "time")
+
+
+def _run(tmp_path_factory, solves: dict[str, dict], top: list[str], timesets: dict[str, tuple[str, float]], *,
+         demand=DEMAND, battery: dict = BATTERY, coal: dict = ONE_UNIT):
+    """``(steps, work folder)`` of the model above with *solves*: ``{solve: its parameters}``, ``timeset`` (all) and
+    ``periods`` (p2020) among them."""
+    from flextool.engine import run_chain_from_db
+
+    vals = [["model", "flexTool", "solves", b64(top)], inactive("unit", "coal_chp"),
+            ["node", "west", "inflow", _hours([-mwh for mwh in demand])], ["connection", "battery_inverter", "efficiency", b64(1.0)],
+            ["storage", "battery", "self_discharge_loss", b64(0.0)]]
+    vals += [["storage", "battery", p, b64(v)] for p, v in battery.items()]
+    vals += [["unit", "coal_plant", p, _hours(v) if isinstance(v, tuple) else b64(v)] for p, v in coal.items()]
+    entities = [["timeset", ts, None] for ts in timesets] + [["solve", s, None] for s in solves]
+    for ts, (first, hours) in timesets.items():
+        vals += [["timeset", ts, "timeline", b64("y2020")],
+                 ["timeset", ts, "timeset_duration", b64_map({first: hours}, "time")]]
+    for name, given in solves.items():
+        parameters = {"solve_mode": "single_solve", **given}
+        periods = parameters.pop("periods", ["p2020"])
+        vals += [["solve", name, "period_timeset", b64_map(dict.fromkeys(periods, parameters.pop("timeset", "all")))],
+                 ["solve", name, "years_represented", b64_map(dict.fromkeys(periods, 5.0))]]
+        inner = parameters.pop("contains", None)
+        parameters |= {"realized_periods": periods} if inner is None else {
+            "plans_to_lower_solve_periods": periods, "contains_solves": [inner]}
+        vals += [["solve", name, p, b64(v)] for p, v in parameters.items()]
+    url, scenario = make_db(tmp_path_factory, alt="rolls", values=vals, entities=entities,
+                            base_chain=["init", "west", "coal", "battery", "bind_battery_forward"])
+    work = tmp_path_factory.mktemp("rolls_w")
+    return run_chain_from_db(url, scenario, work_folder=work, keep_solutions=True), work
+
+
+def _by_hour(steps: dict, variable: str, unit_size: float = 1.0, **keys) -> list[float]:
+    """The values of *variable* (times *unit_size*) in the hours that the dispatch rolls hold, by hour."""
+    found: dict[str, float] = {}
+    for name, step in steps.items():
+        if name.startswith("dp"):
+            frame = utf8(step.solution.value(variable)).filter(*(pl.col(k) == v for k, v in keys.items()))
+            found.update({t: unit_size * value for t, value in frame.select("t", "value").iter_rows()})
+    return [found[t] for t in sorted(found)]
+
+
+def _realized_hours(work) -> list[str]:
+    """The hours of the dispatch in the result files, one entry for each time that a file has them."""
+    return sorted(pl.concat([pl.read_parquet(f).select(pl.col("time").cast(pl.Utf8))
+                             for f in (work / "output_raw").glob("v_flow__*.parquet")])["time"].to_list())
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize(("solves", "top"), [
+    pytest.param({"st": rolling(4, contains="dp"), "dp": rolling(1)}, ["st"], id="two_levels"),
+    pytest.param({"a": rolling(4, contains="st"), "st": rolling(2, contains="dp"), "dp": rolling(1)}, ["a"],
+                 id="three_levels"),
+    pytest.param({"s1": rolling(2, contains="dp", timeset="first"), "s2": rolling(2, contains="dp", timeset="second"),
+                  "dp": rolling(1)}, ["s1", "s2"], id="a_storage_solve_for_each_half"),
+])
+def test_the_dispatch_goes_on_over_every_edge(tmp_path_factory, solves, top) -> None:
+    """Every hour is realized once and starts from the hour before it, whatever rolls end there: the level of the battery,
+    the unit online and the 4 h that it has to stay on, and the coal, as with two levels.
+
+    In 4.8.1 the dispatch rolls of the second storage roll had the names of the first one's.  With names of their own, the
+    dispatch under the first roll of the second half still began at t0001: t0005 and t0006 were missing with three levels and
+    with two storage solves."""
+    steps, work = _run(tmp_path_factory, solves, top,
+                       {"all": ("t0001", 8.0), "first": ("t0001", 4.0), "second": ("t0005", 4.0)})
+    dispatch = {name: step for name, step in steps.items() if name.startswith("dp")}
+    assert list(dispatch) == [f"dp_p2020_roll_{k}" for k in range(8)]
+    assert _realized_hours(work) == HOUR[:8]
+    assert _by_hour(steps, "v_state", 60.0, n="battery") == pytest.approx(LEVEL, abs=1e-6)
+    assert _by_hour(steps, "v_online_integer", p="coal_plant") == pytest.approx(ONLINE, abs=1e-6)
+    assert _by_hour(steps, "v_flow", 100.0, p="coal_plant") == pytest.approx(COAL, abs=1e-6)
+
+
+@pytest.mark.solver
+def test_a_shared_period_runs_again_from_the_period_before_it(tmp_path_factory) -> None:
+    """Three periods of 8 h with a demand of 60 MWh in the 7th hour and 10 in the others, a battery of 140 MWh, half full.
+
+    The battery serves the first hours, 10 MWh each.  Once it is empty the demand of 10 MWh is not served (9 000 CUR; the unit
+    would spill 30 MWh, 24 000).  In the 7th hour the unit starts, 60 to west and 10 to the battery, and it has to stay on in
+    the 8th, 10 to each.  So a period adds 20 MWh at its end, and what it starts with shows in its first hours:
+    70 MWh in p2020, the 30 left by it in p2025, the 20 left by that in p2030.
+    Below the second storage solve p2025 starts from the 30 MWh again, not from the 20 of its own first run."""
+    steps, _work = _run(tmp_path_factory, {
+        "s1": {"contains": "dp", "periods": ["p2020", "p2025"]}, "s2": {"contains": "dp", "periods": ["p2025", "p2030"]},
+        "dp": rolling(1, periods=["p2020", "p2025", "p2030"])}, ["s1", "s2"], {"all": ("t0001", 8.0)},
+        demand=(10.0,) * 6 + (60.0, 10.0), battery={**BATTERY, "unit_size_energy": 140.0})
+    levels = [60.0, 50.0, 40.0, 30.0, 20.0, 10.0, 20.0, 30.0,
+              20.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 20.0,
+              10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 20.0]
+    online = ([0.0] * 6 + [1.0] * 2) * 3
+    dispatch = [step for name, step in steps.items() if name.startswith("dp")]
+    assert len(dispatch) == 32
+
+    def last(variable: str, size: float, **keys) -> list[float]:
+        found = {}
+        for step in dispatch:
+            frame = utf8(step.solution.value(variable)).filter(*(pl.col(k) == v for k, v in keys.items()))
+            found.update({(d, t): size * value for d, t, value in frame.select("d", "t", "value").iter_rows()})
+        return [found[at] for at in sorted(found)]
+
+    assert last("v_state", 140.0, n="battery") == pytest.approx(levels, abs=1e-6)
+    assert last("v_online_integer", 1.0, p="coal_plant") == pytest.approx(online, abs=1e-6)
+
+
+_NESTINGS = [pytest.param(False, id="two_levels"), pytest.param(True, id="three_levels")]
+
+
+def _usage_caps(steps: dict, solve: str) -> list[float]:
+    """The cap on the net use of the battery at the horizon end of each roll of *solve*."""
+    return [hi for name, step in steps.items() if name.startswith(f"{solve}_")
+            for _lo, hi in row_bounds(build(step.flex_data), "node_storage_usage_fix_le", "battery,").values()]
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("between", _NESTINGS)
+def test_a_plan_that_fills_the_battery_reaches_the_dispatch_over_a_rolling_storage_solve(tmp_path_factory, between) -> None:
+    """*fix_usage*, a single solve over a rolling dispatch, with and without a rolling storage solve between them.
+
+    A MWh costs 50 CUR and is worth 200 at the end, so the plan fills the battery (100 MWh, 10 at the start) with 10 MWh each
+    hour: −40 MWh used by t0004 and −80 by t0008.  The first storage roll has realized −40 through its dispatch, so the second one
+    may use −80 + 40 = −40.  Before, it did not count them: −80 in 4 h at 10 MW had no solution."""
+    storage = {"st": rolling(4, contains="dp")} if between else {}
+    steps, _work = _run(tmp_path_factory, {"a": {"contains": "st" if between else "dp"}, **storage, "dp": rolling(2)}, ["a"],
+                        {"all": ("t0001", 8.0)}, demand=(10.0,) * 8, coal={"existing": 100.0},
+                        battery={**BATTERY, "unit_size_energy": 100.0, "storage_state_start": 0.1,
+                                 "storage_nested_method": "fix_usage"})
+    assert _by_hour(steps, "v_state", 100.0, n="battery") == pytest.approx([20, 30, 40, 50, 60, 70, 80, 90])
+    assert _usage_caps(steps, "st") == pytest.approx([-40.0, -40.0] if between else [])
+    assert _usage_caps(steps, "dp") == pytest.approx([-20.0] * 4)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("between", _NESTINGS)
+def test_a_plan_that_keeps_energy_for_later_binds_the_rolling_storage_solve_below_it(tmp_path_factory, between) -> None:
+    """*fix_usage* under a rolling solve (12 h, realizes 8), with and without a rolling storage solve of 4 h below it.
+
+    west needs 10 MWh each hour.  Coal has 10 MW, but not in t0002, t0003 and from t0009 on, where only the battery (60 MWh, full)
+    can serve: it gives 20 MWh by t0003 and keeps 40 for t0009 to t0012.  So the plan has 20 MWh used by t0004 and by t0008; the
+    dispatch below the first storage roll used them, and the second storage roll may use 20 − 20 = 0.  Before, it got 20 again: the
+    battery gave them in t0005 to t0008 in place of coal, and 20 MWh were missing at the end (900 CUR/MWh)."""
+    storage = {"st": rolling(4, contains="dp")} if between else {}
+    coal = tuple(float(i not in (2, 3)) for i in range(1, 9))
+    steps, _work = _run(tmp_path_factory, {"a": rolling(8, 12, contains="st" if between else "dp"), **storage, "dp": rolling(2)},
+                        ["a"], {"all": ("t0001", 12.0)}, demand=(10.0,) * 12, coal={"existing": 10.0, "availability": coal},
+                        battery={"unit_size_energy": 60.0, "storage_state_start": 1.0, "storage_nested_method": "fix_usage"})
+    assert _by_hour(steps, "v_state", 60.0, n="battery") == pytest.approx([60, 50, 40, 40, 40, 40, 40, 40, 30, 20, 10, 0], abs=1e-6)
+    assert _usage_caps(steps, "st") == pytest.approx([20.0, 0.0, 40.0] if between else [], abs=1e-6)
+    assert _usage_caps(steps, "dp") == pytest.approx([10.0, 10.0, 0.0, 0.0, 20.0, 20.0], abs=1e-6)
+
+
+@pytest.mark.solver
+def test_hours_that_no_solve_realizes_are_in_the_log(tmp_path_factory, caplog) -> None:
+    """The storage solve starts at t0003, so nobody dispatches t0001 and t0002: the run says so."""
+    solves = {"st": rolling(2, contains="dp", timeset="late"), "dp": rolling(1)}
+    with caplog.at_level(logging.WARNING, logger="flextool.warnings"):
+        _steps, work = _run(tmp_path_factory, solves, ["st"], {"all": ("t0001", 4.0), "late": ("t0003", 2.0)})
+    assert _realized_hours(work) == ["t0003", "t0004"]
+    assert [r.getMessage() for r in caplog.records if "W-0560" in r.getMessage()] == [
+        "Warning: the results lack 2 time steps of solve 'dp' (1 period) [W-0560]"]

@@ -287,7 +287,7 @@ def test_shape_from_indices_legacy_shapes_unchanged() -> None:
 def examples_db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Materialise ``templates_examples.json`` into a temp sqlite.
 
-    Mirrors the session fixture in ``tests/test_xlsx_workflow.py`` —
+    As ``tests/test_xlsx_workflow.py`` does:
     user-facing ``templates/examples.sqlite`` is left untouched.  Scoped
     to this module so the canonical examples DB is built once for the
     three DB-driven tests below.

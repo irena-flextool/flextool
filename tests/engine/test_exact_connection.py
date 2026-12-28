@@ -16,7 +16,7 @@ import pytest
 
 from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
-from tests.engine._unit_db import b64, build, last_stochastic, make_db, run, utf8
+from tests.engine._unit_db import RunCache, b64, build, last_stochastic, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -25,9 +25,12 @@ NET = ["init", "west", "coal", "wind", "network"]
 TOL = 1e-6
 
 
+_RUNS = RunCache()
+
+
 def _solve(tpf, alt, values, chain=LL):
-    url, scen = make_db(tpf, alt=alt, values=values, base_chain=list(chain))
-    return list(run(tpf, url, scen).values())[-1]
+    """The last step of the model, solved once for the tests that ask for the same one."""
+    return list(_RUNS.get(tpf, alt=alt, values=values, base_chain=list(chain))[0].values())[-1]
 
 
 def _flows(step, conn: str) -> dict[tuple[str, str], dict[str, float]]:
@@ -134,12 +137,7 @@ def test_exact_with_online(tmp_path_factory) -> None:
 
 def test_process_exact_dump_writes_csv(tmp_path_factory) -> None:
     """The solved FlexData has process_exact = {ll}, and dump_csvs writes it to solve_data/process_exact.csv."""
-    from flextool.engine import run_chain_from_db
-
-    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exclusive_mip"), base_chain=LL)
-    wf = tmp_path_factory.mktemp("ex_dump_wf")
-    steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True)
-    original = list(steps.values())[-1].flex_data
+    original = _solve(tmp_path_factory, "ex_exact", _dissipate("exclusive_mip")).flex_data
     assert set(utf8(original.process_exact)["p"].to_list()) == {"ll"}
     out = tmp_path_factory.mktemp("ex_dump_out")
     original.dump_csvs(out, include_heavy=True)

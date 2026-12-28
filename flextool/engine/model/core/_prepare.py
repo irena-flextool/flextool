@@ -417,7 +417,7 @@ def _check_storage_accounting(b: _Build) -> None:
     _warn_reference_start_mismatch(b, share)
 
     forward = set()
-    for frame in (d.storage_bind_forward_only, d.storage_bind_forward_only_blended_weights):
+    for frame in (_self_discharge.forward_nodes(d), d.storage_bind_forward_only_blended_weights):
         if _has_rows(frame):
             forward |= set(str(n) for n in frame["n"].to_list())
     forward -= carried

@@ -209,37 +209,40 @@ def test_alternatives_keep_a_relative_output_info_url(tmp_path, monkeypatch):
 _WRITER = """
 import sys, time
 from pathlib import Path
-go = Path(sys.argv[2])
-while not go.exists():
-    time.sleep(0.01)
 from flextool.scenario_key import record_run
-record_run(sys.argv[1], folder=sys.argv[3], scenario_name=sys.argv[3], output_location="/loc/" + sys.argv[3])
+folder, name = Path(sys.argv[1]), sys.argv[2]
+for db in sys.argv[3:]:
+    while not (folder / f"{db}.go").exists():
+        time.sleep(0.002)
+    record_run(f"sqlite:///{(folder / db).as_posix()}", folder=name, scenario_name=name, output_location="/loc/" + name)
+    (folder / f"{db}.{name}").touch()
 """
 
 
-@pytest.mark.parametrize("existing", [True, False], ids=["empty_database", "missing_file"])
-def test_two_runs_recording_into_a_new_output_info_both_keep_their_record(tmp_path, existing):
-    """Released together on an Output-info database without the ``scenario`` class (an empty Spine database, or no
-    file): before, one of the two failed in 5 of 5 rounds (``UNIQUE constraint failed: entity_class.name``,
-    ``table ... already exists``)."""
-    for round_ in range(3):
-        db = tmp_path / f"info_{round_}.sqlite"
-        url = "sqlite:///" + db.as_posix()
-        if existing:
-            with open_database_mapping(url, create=True):
+def test_two_runs_recording_into_a_new_output_info_both_keep_their_record(tmp_path):
+    """Two processes released together, one round after the other, on Output-info databases without the ``scenario`` class
+    (four empty Spine databases, four with no file yet): before, one of the two failed (``UNIQUE constraint failed:
+    entity_class.name``, ``table ... already exists``)."""
+    rounds = [f"{kind}_{k}.sqlite" for k in range(4) for kind in ("empty", "missing")]
+    urls = {db: f"sqlite:///{(tmp_path / db).as_posix()}" for db in rounds}
+    for db in rounds:
+        if db.startswith("empty"):
+            with open_database_mapping(urls[db], create=True):
                 pass
-        go = tmp_path / f"go_{round_}"
-        procs = [subprocess.Popen([sys.executable, "-c", _WRITER, url, str(go), name], cwd=str(REPO),
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
-                 for name in ("a", "b")]
-        time.sleep(3)  # both have imported FlexTool and wait for the start
-        go.touch()
-        outputs = [p.communicate(timeout=300)[0] for p in procs]
-        assert [p.returncode for p in procs] == [0, 0], outputs
-        with open_database_mapping(url) as db_map:
-            assert recorded_runs(db_map, "a") == {"a": "/loc/a"}
-            assert recorded_runs(db_map, "b") == {"b": "/loc/b"}
-        assert not (tmp_path / f"info_{round_}.sqlite.record.lock").exists()
+    procs = [subprocess.Popen([sys.executable, "-c", _WRITER, str(tmp_path), name, *rounds], cwd=str(REPO),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8") for name in ("a", "b")]
+    time.sleep(3)  # both have imported FlexTool and wait for the start
+    for db in rounds:       # a writer that failed has ended: then the other is only let through
+        (tmp_path / f"{db}.go").touch()
+        while all(p.poll() is None for p in procs) and not all((tmp_path / f"{db}.{name}").exists() for name in ("a", "b")):
+            time.sleep(0.01)
+    outputs = [p.communicate(timeout=300)[0] for p in procs]
+    assert [p.returncode for p in procs] == [0, 0], outputs
+    for db in rounds:
+        with open_database_mapping(urls[db]) as db_map:
+            assert recorded_runs(db_map, "a") == {"a": "/loc/a"}, db
+            assert recorded_runs(db_map, "b") == {"b": "/loc/b"}, db
+        assert not (tmp_path / f"{db}.record.lock").exists(), db
 
 
 # ---------------------------------------------------------------------------
