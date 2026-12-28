@@ -434,14 +434,47 @@ def _separate_map_groups(source: "InputSource", entity_class: str, parameter_nam
     return _run_memo(source, ("separate_map_groups", entity_class, parameter_name), group)
 
 
+def _timeline_steps(source: "InputSource") -> "frozenset[str]":
+    """Every time step of the scenario's timelines (empty for a source without them), memoised on the run's reader."""
+    def steps() -> "frozenset[str]":
+        df = _try_parameter_frame(source, "timeline", "timestep_duration")
+        if df is None:
+            return frozenset()
+        return frozenset(str(v) for c in df.columns if c not in ("name", "value")
+                         for v in df.get_column(c).drop_nulls().to_list())
+    return _run_memo(source, ("timeline_steps",), steps)
+
+
+def _keyed_axes(source: "InputSource", view: "InputSource", entity_class: str, parameter_name: str) -> "set[str]":
+    """The axes of the one-level maps of *view* (all unnamed), told from the steps of the whole timeline and not from the
+    solve's: ``time`` for a map with a key that is a time step, else ``period``.  Empty when *source* has no timeline.
+    Memoised on the view."""
+    def axes() -> "set[str]":
+        steps = _timeline_steps(source)
+        df = _try_parameter_frame(view, entity_class, parameter_name) if steps else None
+        if df is None:
+            return set()
+        ent_cols = _entity_dim_columns_for_frame(df, view, entity_class)
+        key_cols = [c for c in df.columns if c not in ent_cols and c != "value"]
+        if not key_cols:
+            return set()
+        timed = (df.select(*ent_cols, pl.coalesce([pl.col(c).cast(pl.Utf8) for c in key_cols]).alias("__key"))
+                   .filter(pl.col("__key").is_not_null())
+                   .group_by(ent_cols).agg(pl.col("__key").is_in(list(steps)).any().alias("__timed")))
+        return {"time" if t else "period" for t in timed.get_column("__timed").unique().to_list()}
+    return _run_memo(view, ("keyed_axes", entity_class, parameter_name), axes)
+
+
 def _group_axes_differ(source: "InputSource", entity_class: str, parameter_name: str,
                        groups: "dict[tuple[str, int], list[tuple[str, ...]]]",
                        period_filter: "pl.DataFrame | None") -> bool:
-    """Whether the *groups* must be read apart in this solve: maps of several depths, or one-level maps over both
-    axes.  When the unnamed one-level maps have no key of another axis than the named ones, one frame places them
-    rightly, and a map without a value for the solve stays in it for the coverage checks."""
+    """Whether the *groups* must be read apart in this solve: maps with more than one level, or one-level maps over
+    both axes.  When the unnamed one-level maps are over the axis of the named ones, one frame places them rightly, and
+    a map without a value for the solve stays in it for the coverage checks.  A map without a key in the solve is told
+    by the whole timeline (:func:`_keyed_axes`): a time map of another roll is not a period map without a value.
+    Raises :class:`FlexToolConfigError` for an unnamed map whose keys are on both axes (:func:`_silent_entity_axes`)."""
     paths = source.parameter_entity_label_paths(entity_class, parameter_name)
-    if len({len(p) for p in paths.values() if p}) > 1:
+    if any(len(p) > 1 for p in paths.values()):
         return True
     named = {"period" if _normalise_label(p[0]) == "period" else "time"
              for p in paths.values() if p and _normalise_label(p[0]) is not None}
@@ -449,9 +482,10 @@ def _group_axes_differ(source: "InputSource", entity_class: str, parameter_name:
         return True
     view = _view_without(source, entity_class, parameter_name, frozenset(groups["named", 0]), "map_group")
     resolved = _resolve_param_shape(view, entity_class, parameter_name, period_filter, own_values_only=True)
-    if resolved is None:
-        return False
-    axes = {a for a, c in (("period", resolved.period_index_column), ("time", resolved.time_index_column)) if c}
+    axes = _keyed_axes(source, view, entity_class, parameter_name)
+    if resolved is not None:
+        axes = axes | {a for a, c in (("period", resolved.period_index_column),
+                                      ("time", resolved.time_index_column)) if c}
     return not axes <= named
 
 
@@ -694,6 +728,7 @@ def _resolve_param_shape(
         return dataclasses.replace(resolved, stochastic_entities=stochastic, stochastic_key=key)
 
     _check_entity_label_paths(source, entity_class, parameter_name, allowed)
+    groups = None
     if not allowed & _FACET_SHAPES:
         groups = _separate_map_groups(source, entity_class, parameter_name, allowed)
         if groups and _group_axes_differ(source, entity_class, parameter_name, groups, period_filter):
@@ -706,6 +741,11 @@ def _resolve_param_shape(
     ent_cols = _entity_dim_columns_for_frame(df, source, entity_class)
     raw_labels = _read_index_names_from_source(
         source, entity_class, parameter_name)
+    if groups:
+        # Unnamed maps over the axis of the named ones: the reader placed all under the named label, whichever value
+        # comes first in the database.
+        paths = source.parameter_entity_label_paths(entity_class, parameter_name)
+        raw_labels = [next(p[0] for p in paths.values() if p and _normalise_label(p[0]) is not None)]
 
     # Registry-driven facet recognition.  The legacy
     # label-based ``_shape_from_indices`` can't see the new facet
@@ -767,9 +807,12 @@ def _resolve_param_shape(
         # ``separate_period_and_timeseries_data`` discriminator (a Map's
         # index values reveal whether it indexes by period or timestep,
         # regardless of the silent ``"x"`` index_name).
-        shape = _disambiguate_shape_by_value_domain(
-            df, ent_cols, resolved_labels, allowed, period_filter,
-        )
+        # Not for unnamed maps over both axes, told by the whole timeline: a time map of another roll would be taken for
+        # a period map without a value; the per-entity fallback leaves it out of this solve.
+        if len(resolved_labels) != 1 or len(_keyed_axes(source, source, entity_class, parameter_name)) < 2:
+            shape = _disambiguate_shape_by_value_domain(
+                df, ent_cols, resolved_labels, allowed, period_filter,
+            )
         if shape is None:
             # Still ambiguous after the whole-frame probe.  Per-entity fallback (#167, #168): an entity
             # whose silent-label map has no key that is a period or a timestep of this solve has no value

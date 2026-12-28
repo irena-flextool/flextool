@@ -450,7 +450,8 @@ parameter: constants and maps with every level named, and per depth the maps wit
 have maps of several depths, or one-level maps over both axes in this solve (`_group_axes_differ`), `_resolve_by_group`
 resolves each on a `_view_without` the others (as `resolve_facet_groups` does for ladders) and unions them into one
 `[entities, period, t, value]` frame (`_axis_frame_resolved`); a group without a key in the solve adds nothing, not the
-parameter's default. Maps over one axis stay in one frame, where a limit's map without the solve's period still meets
+parameter's default. An unnamed map without a key in the solve is told by the steps of the whole timeline
+(`_keyed_axes`), so a time map of another roll is not taken for a period map without a value. Maps over one axis stay in one frame, where a limit's map without the solve's period still meets
 the coverage check. The union raises only where those rules cannot place a group: keys on both axes,
 or an ambiguous group without a `period_filter`. With every level named, the reader places rows by label. When an
 unnamed map's shape was read from its depth or keys, `resolve_param_shape` prints one coded note per (class,

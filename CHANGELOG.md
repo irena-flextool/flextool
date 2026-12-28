@@ -20,6 +20,8 @@
   - Now each entity's map is read by its own index names and keys.  A map without a name whose keys are both periods and time
     steps (a period with the name of a time step) stops the run with a message that names the entity.  Before, it could run
     or stop beside a named map, depending on the order in the database.
+  - A limit such as `max_instant_flow` with a time map without a name, beside a period map of another flow group, no longer
+    stops a rolling solve with "the period map has no value for period(s)" in a roll that has none of its time steps.
 - `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
   has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
   columns `dual` and `reduced_cost` are empty.

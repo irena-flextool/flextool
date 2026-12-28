@@ -108,6 +108,20 @@ def _build_db_of(path: Path, keys: list[tuple[str, str]], rows: list[tuple[str, 
     return url
 
 
+def _add_timeline(url: str, timesteps=TIMESTEPS) -> None:
+    """Add the timeline of *timesteps* (one hour each) to a database of :func:`_build_db_of`."""
+    from spinedb_api.parameter_value import to_database
+
+    value, kind = to_database(_m(timesteps, [1.0] * len(timesteps), "time"))
+    with open_database_mapping(url) as db:
+        db.add_entity_class(name="timeline")
+        db.add_parameter_definition(entity_class_name="timeline", name="timestep_duration")
+        db.add_entity(entity_class_name="timeline", name="tl")
+        db.add_parameter_value(entity_class_name="timeline", entity_byname=("tl",), value=value, type=kind,
+                               parameter_definition_name="timestep_duration", alternative_name="Base")
+        db.commit_session("timeline")
+
+
 def _reader(url, mode, *, periods=PERIODS, timesteps=TIMESTEPS):
     """Return (reader, enums) for the requested mode."""
     if mode == "with_enums":
@@ -634,3 +648,44 @@ def test_a_key_that_is_a_period_and_a_step_stops_whatever_stands_beside_it(tmp_p
     with pytest.raises(FlexToolConfigError, match="unit 'b', parameter 'efficiency': the map keys match both periods and "
                                                   "time steps of the solve"):
         resolve_param_shape(reader, "unit", "efficiency", period_filter=_dt(None, periods=["t01"]))
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("period_name", ["period", None], ids=["named", "unnamed"])
+def test_unnamed_time_map_of_another_roll_beside_a_period_map(tmp_path, order, period_name):
+    """A roll of t01 only: b's unnamed limit has the step t02 of the timeline alone, so b has no limit in this roll, as a
+    map named ``time`` would have none, and a keeps 50.  Before: "the period map has no value for period(s)" for b."""
+    limit = ("flowGroup", "max_instant_flow")
+    url = _build_db_of(tmp_path / "db.sqlite", [limit], [
+        ("a", _m(PERIODS, [50.0, 60.0], period_name)), ("b", _m(TIMESTEPS[1:], [30.0]))], order=order)
+    _add_timeline(url)
+    reader, _ = _reader(url, "no_enums")
+    dt = _dt(None, periods=PERIODS[:1], timesteps=TIMESTEPS[:1])
+    resolved = resolve_param_shape(reader, *limit, period_filter=dt)
+    param = require_period_coverage_time(resolved, "g", dt, entity_class=limit[0], parameter_name=limit[1],
+                                         need_periods=PeriodNeed(frozenset(PERIODS[:1])))
+    assert _cells(param.frame, periods=PERIODS[:1], timesteps=TIMESTEPS[:1], entity="g") == {"a": [50.0]}
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_unnamed_period_map_of_another_solve_beside_a_time_map(tmp_path, order):
+    """GUARD: with a timeline in the database, an unnamed period map without a value for the solve's period still stops
+    beside a map named ``period`` (it is a period map), and has no value beside one named ``time``."""
+    limit = ("flowGroup", "max_instant_flow")
+    dt = _dt(None, periods=PERIODS[1:])
+    for name, other, stops in (("p", _m(PERIODS, [50.0, 60.0], "period"), True),
+                               ("t", _m(TIMESTEPS, [1.0, 2.0], "time"), False)):
+        url = _build_db_of(tmp_path / f"{name}.sqlite", [limit], [("a", _m(PERIODS[:1], [50.0])), ("b", other)],
+                           order=order)
+        _add_timeline(url)
+        reader, _ = _reader(url, "no_enums")
+        resolved = resolve_param_shape(reader, *limit, period_filter=dt)
+
+        def covered(resolved=resolved):
+            return require_period_coverage_time(resolved, "g", dt, entity_class=limit[0], parameter_name=limit[1],
+                                                need_periods=PeriodNeed(frozenset(PERIODS[1:])))
+        if stops:
+            with pytest.raises(FlexToolConfigError, match="flowGroup 'a'.*no value for period.*p2030"):
+                covered()
+        else:
+            assert _cells(covered().frame, periods=PERIODS[1:], entity="g") == {"b": [1.0, 2.0]}
