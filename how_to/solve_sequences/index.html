@@ -1191,6 +1191,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#solves-that-share-a-period" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Solves that share a period
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2833,6 +2844,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#solves-that-share-a-period" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Solves that share a period
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3043,6 +3065,23 @@ cumulative price ladder it can happen at equal prices too, because the repeated 
 limit.</p>
 <p><strong>The way out: let each solve start at the first hour that it realizes.</strong> A storage that is bound over the periods then
 starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.</p>
+<h3 id="solves-that-share-a-period">Solves that share a period</h3>
+<p>Several solves of a sequence can realize parts of the same period. The later solve keeps the time that both realize (warning
+W-0500), and the period is as long as the time that they realize together. With unequal <code>timeset_weights</code> the solves use
+one set of weights for the period:</p>
+<ul>
+<li>A time step has the weight that it has in the first of these solves that holds it, whichever solve realizes it. The <code>timeset_weights</code> of
+  a later solve have no effect on such a time step. Example: solve A holds and realizes t1-t8 with weight 1 for t1-t4 and 3 for t5-t8, so
+  that they count 0.5 and 1.5. Solve B realizes t5-t8 again: they count 1.5 in B too, and A's t1-t4 (2 h) and B's
+  t5-t8 (6 h) add up to the 8 h of the period.</li>
+<li>If all the time steps that a later solve takes over weigh 0 in the earlier one, the earlier solve does not stand for them: they
+  count as time steps that the later solve adds.</li>
+<li>Time steps that a later solve adds to the period stand for their own hours, divided between them by the weights of that solve.</li>
+<li>Steps of different length (<code>new_stepduration</code>) are compared by time: a longer step has the mean weight of the time it covers.</li>
+<li>A solve that only plans the period and realizes nothing of it (an investment solve before a dispatch solve) keeps its own weights.</li>
+<li>If one of the solves has <code>representative_period_weights</code> and another has unequal <code>timeset_weights</code> for the same time steps,
+  the run stops with an error, because these time steps have no common weight.</li>
+</ul>
 <h2 id="how-to-make-an-lp-investment-and-a-detailed-dispatch-check">How to make an LP investment and a detailed dispatch check</h2>
 <p>Representative periods (<code>representative_period_weights</code>, the <code>*_blended_weights</code> storage binding methods,
 <code>representative_period_storage_window</code>, <code>use_for_representative_periods</code>), the detail reduction of a solve

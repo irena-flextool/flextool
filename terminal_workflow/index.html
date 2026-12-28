@@ -4291,7 +4291,7 @@ solver's native output and any crash dump.</p>
 </tr>
 <tr>
 <td><code>--csv-dump</code></td>
-<td>Preserve cascade debug artefacts on disk: <code>input/</code>, <code>solve_data/</code>, <code>cross_solve/</code>, and <code>output_raw/</code> mirrors. Off by default (these directories are normally cleaned up after the run)</td>
+<td>Preserve cascade debug artefacts on disk: <code>input/</code>, <code>solve_data/</code>, <code>cross_solve/</code>, and <code>output_raw/</code> with the results of every solve or roll, one parquet file per table and solve (<code>&lt;table&gt;__&lt;solve&gt;.parquet</code>). Off by default (these directories are normally cleaned up after the run). A run that fails without it leaves the results of its finished solves in one file, <code>output_raw/rolls.arrows</code>, which only FlexTool reads; repeat the run with <code>--csv-dump</code> to look at them</td>
 </tr>
 </tbody>
 </table>

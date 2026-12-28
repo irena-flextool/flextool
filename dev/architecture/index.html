@@ -1860,8 +1860,7 @@ provide the two user-facing GUIs.</p>
   before the engine sees it.</li>
 <li><strong>Lazy polars, in-memory.</strong> Frames stay as <code>LazyFrame</code> until they reach
   <code>polar_high</code>, which assembles the HiGHS matrix. Solver variables / duals
-  are read back from the live <code>highspy.Highs</code> instance — no intermediate
-  solver files.</li>
+  are read back from the <code>polar_high.Solution</code> of the solve, in memory.</li>
 <li><strong>Parquet is the canonical output.</strong> CSV / Excel / PNG / GUI plots all
   read from the parquets the cascade just wrote. Scenario comparison loads
   multi-scenario parquet sets and emits combined renderings.</li>
@@ -2201,7 +2200,7 @@ packages rely on.</p>
 <h4 id="output-writers-read-only-memory-one-run-per-work-folder">Output writers read only memory; one run per work folder</h4>
 <p>The output cascade has the same contract as the loader: every writer —
 <code>flextool/process_outputs/read_highs_solution/</code>,
-<code>flextool/process_outputs/{handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py</code>
+<code>flextool/process_outputs/{handoff_writers,read_variables,roll_store,persist_realized_slice,write_outputs}.py</code>
 and <code>engine/output/_writer.py</code> — sources its values from the sub-solve's
 <code>FlexData</code>, <code>FlexDataProvider</code> or <code>OutputWriterState</code> (cross-solve writer
 scratch: <code>divested</code>, <code>existing</code> / <code>invested</code>, <code>mirrors_written</code>), never from <code>input/</code> or <code>solve_data/</code> on the
@@ -2219,16 +2218,28 @@ handoff-mirror CSVs under <code>solve_data/</code> (<code>p_entity_divested</cod
 <code>fix_storage_quantity</code>, <code>fix_storage_usage</code>, <code>p_roll_continue_state</code>) are
 write-only <code>--csv-dump</code> debug output.</p>
 <p>Because nothing reads the work folder back, <strong>FlexTool supports exactly one run per work folder at a time</strong>: a
-second concurrent cascade into the same folder is not supported (its parquets would interleave with the first's,
-and whichever run finishes first deletes the other's stash). <code>run_orchestration</code>'s <code>_bootstrap_dirs</code> clears the
-<em>previous</em> run's own leftovers at the start of every cascade — <code>output_raw/</code> (<code>rmtree</code> + recreate: the per-roll
-parquet stash, <code>_solve_order.txt</code>, <code>manifest.json</code>) and the <code>solve_data/</code> handoff-mirror basenames
+second concurrent cascade into the same folder is not supported (the first one stops at its next write to
+<code>rolls.arrows</code>, or in its output stage, because the file is no longer its own). <code>run_orchestration</code>'s <code>_bootstrap_dirs</code> clears the
+<em>previous</em> run's own leftovers at the start of every cascade — <code>output_raw/</code> (<code>rmtree</code> + recreate: <code>rolls.arrows</code> and the
+files of a <code>--csv-dump</code> run) and the <code>solve_data/</code> handoff-mirror basenames
 (<code>handoff_writers.MIRROR_FILES</code>) — so a reused folder (the CLI-in-cwd rerun case, e.g. after a failed run or a
 <code>--csv-dump</code> run) cannot leak a prior run's output into this one
-(<code>union_realized_slice.has_persisted_slices</code> would otherwise union stale per-roll parquets into the fresh run).
+(the new results would be added after the old ones).
 <code>input/</code> and every other <code>solve_data/*</code> file (dump / debug output) are left alone. A symlinked <code>output_raw/</code> is
 refused rather than followed. The GUI and Spine Toolbox give each job / execution a fresh work folder, so
 this clearing is a no-op there. <code>ExecutionManager</code> starts at most one job per output folder ("Run record").</p>
+<h4 id="results-of-the-solves-rollsarrows">Results of the solves (<code>rolls.arrows</code>)</h4>
+<p>Every solve or roll adds its results as one block to <code>output_raw/rolls.arrows</code>
+(<code>process_outputs/roll_store.py</code>: variables, duals, the realized parameter and set slices, the reports), and
+<code>write_outputs</code> reads the file once at the end, so the results of the rolls are never all in memory. The order of
+the blocks is the order of the solves. A block is a row of parts of limited size, each with a checksum, so a large
+solve is not in memory twice and a file that was cut off, damaged or lost a solve is an error, never a wrong table;
+<code>write_outputs(roll_store=...)</code> checks that the file holds every block of this run. The file is closed after each
+write, so Windows has no open handle between the solves. A new result of a solve
+goes through <code>RollBlock</code> (<code>.variable_cells</code>, <code>.parameter</code>, <code>.set</code>, <code>.report</code>), never into a file of its own. A run of one
+solve writes no parameters and sets: the output stage has them in memory. The file is deleted after a
+successful run. With <code>--csv-dump</code> every block is also unpacked into <code>output_raw/&lt;table&gt;__&lt;roll&gt;.parquet</code>, for
+looking at single solves; no program reads these files.</p>
 <h4 id="csv-dump">CSV dump</h4>
 <p><code>--csv-dump</code> / the GUI "Full" debug level, <code>FlexData.dump_csvs</code> and
 <code>FlexDataProvider.snapshot_processed_inputs</code> write a CSV dump for inspection. Both writers stamp the folder with
@@ -2244,7 +2255,7 @@ author's <code>index_name</code>, defaulting to the silent <code>"x"</code> when
 misclassifies a time series as a scalar and broadcasts it with a <code>how="cross"</code> Cartesian product against the full
 <code>(d,t)</code> grid. On long timelines that overflows polars' 2³² row index; on short ones it silently flattens the time
 variation via a downstream <code>unique([...])</code>. Route every param→<code>(d,t)</code> broadcast through <code>resolve_param_shape</code>
-(DB-metadata shape + value-domain probing) → <code>broadcast_to_period_time</code> (keeps the Param at its authored shape, no
+(DB-metadata shape, unnamed levels named by their keys) → <code>broadcast_to_period_time</code> (keeps the Param at its authored shape, no
 cross-product) → <code>promote_param_to_dt</code> (narrowing inner-join on the carried axis). A new parameter that needs this
 must be added to <code>PARAM_ALLOWED_SHAPES</code> (scalar, <code>1d_map[period]</code>, <code>1d_map[time]</code>, <code>2d_map[period,time]</code>, …); a
 mismatch raises <code>FlexToolConfigError</code>.</p>
@@ -2278,31 +2289,30 @@ step value). <code>_warn_mixed_no_limit_steps</code> warns once per (parameter, 
 shown, then "and N more"), and refuses a step that combines <code>inf</code> and <code>-inf</code> (its mean would be NaN). Gated by
 <code>tests/engine/test_limit_inf_no_limit.py</code> (LP with <code>inf</code> = LP with a non-binding value minus that period's rows,
 single / rolling / stochastic).</p>
-<h5 id="silent-label-maps-are-resolved-per-entity-not-per-parameter">Silent-label Maps are resolved per entity, not per parameter</h5>
-<p>When a Map has no explicit <code>index_name</code> (<code>"x"</code> or empty) and the registry admits both a period and a time shape at
-that depth, <code>resolve_param_shape</code> first probes the union of every entity's keys against the solve's <code>(d, t)</code>. When
-that stays ambiguous (no entity's keys overlap the solve, or different entities overlap different axes) each silent
-entity is classified on its own (<code>_silent_entity_axes</code>): an entity never decides another entity's shape. An entity
-with no key in the active solve has no value in that solve — it is removed from the frame as if it had authored
-nothing (the parameter's default applies); when every entity is removed the frame falls through to the source's
-default-broadcast path. An entity whose keys match both axes raises, naming it. Tests:
-<code>tests/engine/test_param_shapes_silent_per_entity.py</code>, <code>tests/engine/test_silent_label_params.py</code>.</p>
-<h5 id="every-entitys-index-path-is-checked-unnamed-maps-of-different-depths-are-read-per-depth">Every entity's index path is checked; unnamed maps of different depths are read per depth</h5>
+<h5 id="unnamed-map-levels-are-named-first-each-value-by-itself">Unnamed map levels are named first, each value by itself</h5>
+<p>Spine stores a Map level without an <code>index_name</code> as <code>"x"</code> (or empty). The reader places a named level by its name and an
+unnamed one by position, so <code>resolve_param_shape</code> reads the parameter from a view in which every level has a name
+(<code>_param_shapes/_unnamed.py</code>, <code>named_view</code>; <code>with_index_names</code> of the readers). A level takes the only name that the
+allow-list has for it at its value's depth; the one level of a map that may be over periods or over time is named by its
+own keys (<code>_axis_by_keys</code>): <code>time</code> when a key is a step of a timeline, else <code>period</code>; keys that are both a period (of any
+solve of the scenario) and a step raise <code>FlexToolConfigError</code>, naming the entity. An entity never decides another
+entity's shape, and neither does the order in the database, the roll or the solve: an unnamed map gives what the same map with
+the name gives, coverage errors of limits and coarse steps (<code>new_stepduration</code>) included. A source without a timeline
+(<code>InMemoryReader</code> in tests) has the active solve's periods and steps only: there a map without a key in the solve has no
+value. Parameters with one shape per depth and maps of one depth are read by position as they are. Tests:
+<code>tests/engine/test_mixed_shape_dual_axis.py</code>, <code>tests/engine/test_param_shapes_silent_per_entity.py</code>,
+<code>tests/engine/test_silent_label_params.py</code>.</p>
+<h5 id="every-entitys-index-path-is-checked">Every entity's index path is checked</h5>
 <p>Before any shape is resolved, <code>_check_entity_label_paths</code> checks each entity's own raw label path
 (<code>parameter_entity_label_paths</code>): a depth that is not the <code>shape_rank</code> of an allowed shape, or an explicit name that
 no allowed shape of that depth has on that level (<code>period</code> / <code>time</code>; for the price ladders, level 1 of a 3-level
 ladder is the period and the tier and price / quantity levels may not be named <code>period</code> / <code>time</code>), raises
 <code>FlexToolConfigError</code> in plain words (<code>allowed_shapes_in_words</code>): <em>"commodity 'coal', parameter 'price': the value
 has 2 index levels; this parameter takes a constant, or a map over periods or over time (1 level)"</em>. A depth that
-stays ambiguous between allowed shapes is accepted; value-domain probing decides it. <code>shape_rank(shape)</code> =
+stays ambiguous between allowed shapes is accepted; the keys decide it (<code>_axis_by_keys</code>). <code>shape_rank(shape)</code> =
 <code>len(_SHAPE_LABELS[shape])</code> is the one source of a shape's depth (also the schema's map rank,
 <code>tests/engine/test_schema_shape_consistency.py</code>).</p>
-<p>When a non-ladder parameter's entities have maps of more than one depth and some level is unnamed, the reader's
-single positional unroll cannot place them, so <code>_resolve_by_depth</code> resolves each depth group on a <code>_view_without</code>
-the others (as <code>resolve_facet_groups</code> does for ladders) and unions the groups into one <code>[entities, period, t,
-value]</code> frame (<code>_axis_frame_resolved</code>). It raises only where those rules cannot place a group: keys on both axes,
-or an ambiguous group without a <code>period_filter</code>. With every level named, the reader places rows by label. When an
-unnamed map's shape was read from its depth or keys, <code>resolve_param_shape</code> prints one coded note per (class,
+<p>When an unnamed map's shape was read from its depth or keys, <code>resolve_param_shape</code> prints one coded note per (class,
 parameter) and run (<code>run_warnings</code>); ladders are left out.</p>
 <h5 id="solve-step-aggregation-new_stepduration-of-a-solve">Solve-step aggregation (<code>new_stepduration</code> of a solve)</h5>
 <p>A solve with <code>new_stepduration</code> combines the time steps of its timeline into longer steps, each labelled by its
@@ -2420,10 +2430,9 @@ Spine DB the engine consumes.</p>
 </table>
 <h3 id="flextoolprocess_outputs-solution-parquet-downstream"><code>flextool/process_outputs/</code> — solution → parquet → downstream</h3>
 <p>Three-layer architecture:</p>
-<div class="highlight"><pre><span></span><code>Solution extraction (in-memory, from highspy.Highs):
+<div class="highlight"><pre><span></span><code>Solution extraction (in-memory, from polar_high.Solution):
   read_highs_solution/           VARIABLE_SPECS (_specs.py) — variables, row duals,
-                                 column duals harvested directly from
-                                 the live solver instance.
+                                 column duals of the solve.
 
 Post-processing (parquet-backed calculations):
   drop_levels.py                 Strip 'solve' level from time-indexed objects.
@@ -2435,7 +2444,12 @@ Post-processing (parquet-backed calculations):
   calc_group_flows.py            Group-level flow aggregations.
   process_results.py             Coordinator: calls calc_* in order.
   handoff_writers.py             SolveHandoff CSV mirrors (csv_dump only).
-  solve_order.py                 Solve-sequence reconstruction.
+  roll_store.py                  The results of all solves in one file (rolls.arrows): writer, reader.
+  _solve_parameters.py           The parameters that vary by solve, one list for the whole solve and its realized part.
+  _solve_sets.py                 The sets that vary by solve, in the same way.
+  _solve_tables.py               Places the cells of those parameters (polars frames -&gt; matrices).
+  persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
+  solve_order.py                 Solve labels of the per-period tables.
 
 Output formatting:
   out_capacity.py                Unit / connection / node capacity tables.
@@ -3075,12 +3089,15 @@ unit-commitment continuity rule and the recipe for a new handoff carrier are in
 <a href="../engine/#solve-to-solve-handoff">engine.md Solve-to-solve handoff</a>.</p>
 <h2 id="solution-extraction">Solution extraction</h2>
 <p><code>process_outputs.read_highs_solution._specs.VARIABLE_SPECS</code> declares every
-variable and dual to harvest from the live <code>highspy.Highs</code> instance:
+variable and dual to harvest from the solve's <code>polar_high.Solution</code>:
 <code>v_flow</code>, <code>v_state</code>, <code>v_invest</code>, <code>v_divest</code>, <code>vq_*</code>, period / total /
 cumulative invest-cap duals, <code>co2_max_*</code> duals, the discount-factor-adjusted
 <code>v_dual_node_balance</code>, and so on. Each <code>VariableSpec</code> carries a
 <code>value_scale</code> multiplier (for duals the solve's <code>1 / scale_the_objective</code>, read at write time) so the
 objective scaling is undone before the parquet is written.</p>
+<p>Values, reduced costs and constraint duals are read as polars frames with
+the index columns of the variable or constraint (<code>engine/output/_solution_frames.py</code>),
+not by LP names.</p>
 <p>To add a new variable or dual: append a <code>VariableSpec</code> to <code>VARIABLE_SPECS</code>.
 No other changes required.</p>
 <h2 id="numerical-scaling">Numerical scaling</h2>

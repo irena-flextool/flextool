@@ -2024,7 +2024,7 @@ must be added there.</p>
 <p><strong>Outputs.</strong> The static sets of the last sub-solve come from its pre-transform data (<code>output_static_view</code>), so a reduced last solve keeps the tables of earlier full solves.</p>
 <p>The cells of a left-out feature in a reduced solve's steps are emptied after the tables are built
 (<code>process_outputs.reduced_cells</code>): the cascade sets <code>reduced_output_features</code> on the reduced data, the per-roll
-writer writes it as <code>output_raw/reduced_detail__&lt;roll&gt;.parquet</code>, and <code>write_outputs</code> maps the markers onto
+writer writes it as the report <code>reduced_detail</code>, and <code>write_outputs</code> maps the markers onto
 the realised steps and periods (from the solve-keyed sets before <code>drop_levels</code>) and empties the rows of the
 feature tables (<code>FEATURE_TABLES</code>). Unreduced solves write no marker, so their tables are unchanged.</p>
 <p>A whole feature is one whose <code>OUTPUT_FEATURES</code> fields the transform cleared; <code>online</code> is keyed on the online
@@ -2897,7 +2897,7 @@ functions writing into the Provider, with a common shape:</p>
 </tr>
 <tr>
 <td><code>_vectorize.py</code></td>
-<td>Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying <code>__eo</code> / <code>__to</code> / <code>__po</code> order keys), the dict→lookup lift, the stochastic / parent-period fold, the <code>repr()</code>-based value rendering and the all-Utf8 output frames (<code>_to_utf8_frame</code>, <code>_rows_to_frame</code>, <code>_empty_value_frame</code>, <code>_ordered_value_frame</code>).</td>
+<td>Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying <code>__eo</code> / <code>__to</code> / <code>__po</code> order keys), the dict→lookup lift, <code>_value_lookup</code> (a lookup straight from a long frame: last value per key), the stochastic / parent-period fold, the <code>repr()</code>-based value rendering and the all-Utf8 output frames (<code>_to_utf8_frame</code>, <code>_rows_to_frame</code>, <code>_empty_value_frame</code>, <code>_ordered_value_frame</code>).</td>
 </tr>
 </tbody>
 </table>
@@ -3164,7 +3164,7 @@ Spine shape — <code>SCALAR</code> → <code>(entity,)</code>, <code>MAP_PERIOD
 <code>MAP_PERIOD_TIME</code> → <code>(entity, d, t)</code>. <code>polar_high</code> broadcasts lower-dim
 Params lazily in the LP, but a parquet writer that pivots a Param must not
 assume <code>(entity, d, t)</code>: every pivot of
-<code>read_parameters</code> (<code>flextool/process_outputs/_param_pivots.py</code>) checks <code>param.dims</code> for <code>"d"</code>
+<code>solve_parameters</code> (<code>flextool/process_outputs/_solve_parameters.py</code>) checks <code>param.dims</code> for <code>"d"</code>
 and <code>"t"</code> and, when either is missing, promotes the Param against
 <code>flex_data.dt</code> with <code>_param_shapes.promote_param_to_dt</code> before the pivot.
 Empty Params take the empty-frame fallback.</p>
@@ -3313,7 +3313,8 @@ realization solve: the solve it realizes, which runs right before it).</p>
 </tr>
 </tbody>
 </table>
-<p><strong>A period split across the solves of a chain</strong> (each solve's <code>period_timeset</code> holds a part of it) has one length:
+<p><strong>A period split across the solves of a chain</strong> (each solve's <code>period_timeset</code> holds a part of it) has one set of
+<code>timeset_weights</code> (a step has the weight of the first of the solves that holds it, <code>_step_weights.StepWeights.share</code>) and one length:
 the hours the run realizes of it (<code>_realized_overlap.split_period_hours</code>, after the last-wins overlap resolution;
 <code>solve_data/split_period_hours</code>).  In every sub-solve whose complete solve realizes a part of such a period,
 <code>complete_period_share_of_year</code> and <code>p_period_share</code> are those hours / 8760 and <code>p_window_fraction</code> the sub-solve's
@@ -3385,7 +3386,7 @@ read to given writes, e.g. the ends a sub-solve continues from).  The fixes of t
 <td><code>sim_hours</code></td>
 <td><code>[period, p_ladder_cum_sim_hours]</code></td>
 <td><code>handoff/cum_sim_hours</code></td>
-<td>Realized (simulated) hours per period (ladder and CO2 cap).</td>
+<td>Realized (simulated) hours per period (ladder and CO2 cap), weighted by unequal <code>timeset_weights</code> so that they add up to the period's hours (<code>_period_reach.counted_hours</code>, <code>solve._run_model._step_weights</code>).</td>
 </tr>
 <tr>
 <td><code>flowgroup</code></td>
@@ -4212,12 +4213,6 @@ API of the other packages is in architecture.md
 <li><strong>Fail loud on schema surprises.</strong> Prefer <code>FlexToolConfigError</code> /
   <code>ValueError</code> / <code>NotImplementedError</code> over silent fallbacks: the engine
   walks back to the input the moment a shape doesn't match.</li>
-<li><strong>Terms that polar-high before 3.16.2 built in the wrong rows</strong>, without an error. The common one: a <code>Where</code>
-  that adds a dimension, then a <code>Param</code> over it. <code>Where(var * share, rows) * factor</code>, with <code>t</code> only in <code>rows</code>
-  and <code>factor</code>, stood in every row that <code>factor</code> has. Write <code>Sum(Where(var * share, rows), over=()) * factor</code>,
-  or put the factor inside the <code>Where</code>. Also: a <code>Where</code> that filters on a dimension that an earlier <code>Where</code>
-  added, a <code>Sum</code> over a dimension that the constraint has too, and <code>Sum(..., where=)</code>. Every model that the tests
-  build is still checked for them (<code>tests/_support/lost_where.py</code>, which says what to write instead).</li>
 <li><strong>LP determinism.</strong> <code>flextool/engine/__init__.py::_install_polar_high_determinism</code>
   makes <code>add_var</code> / <code>add_cstr</code> sort their domains before assigning column /
   row ids; a script that builds an LP with <code>polar_high</code> directly must call

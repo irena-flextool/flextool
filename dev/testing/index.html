@@ -3887,8 +3887,10 @@ about 0.4 s per database.  None of the three modules loads the engine when it is
 imported, so tests of workbooks, upgrades and the window can use them.  The strict
 autoscale mode is on for every test (<code>tests/conftest.py</code>); a test never sets it.</p>
 <h2 id="result-files">Result files</h2>
-<p>A run writes about 115 files into <code>output_raw/</code>, up to a fifth of its time, and
-most tests read the solution in memory. So <code>run</code>, <code>RunCache.get</code>,
+<p>A run writes its results to <code>output_raw/rolls.arrows</code>. In the tests it also writes
+the files of <code>--csv-dump</code>, about 115 per solve (<code>&lt;table&gt;__&lt;solve&gt;.parquet</code>,
+<code>roll_store.FILES_IN_EVERY_RUN</code>), which many tests read; that takes up to a fifth
+of its time, and most tests read the solution in memory. So <code>run</code>, <code>RunCache.get</code>,
 <code>scenario_run</code> and <code>scenario_workdir</code> leave them out. A test that reads them
 says so:</p>
 <div class="highlight"><pre><span></span><code><span class="n">steps</span><span class="p">,</span> <span class="n">folder</span><span class="p">,</span> <span class="n">scenario</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">tmp_path_factory</span><span class="p">,</span> <span class="n">alt</span><span class="o">=...</span><span class="p">,</span> <span class="n">values</span><span class="o">=...</span><span class="p">,</span> <span class="n">base_chain</span><span class="o">=...</span><span class="p">,</span> <span class="n">results</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>

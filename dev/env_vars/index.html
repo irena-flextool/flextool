@@ -3035,13 +3035,7 @@ environment) is in <a href="../architecture/#runtime-options">architecture.md, "
 <td><code>FLEXTOOL_DUMP_CSVS</code></td>
 <td>unset (off)</td>
 <td><code>1</code></td>
-<td>With <code>--csv-dump</code>, also write the eight largest debug CSVs (<code>p_flow_max</code>, <code>pdtProcess*</code>, <code>pdtNode*</code>, <code>ptNode_inflow</code>), which are not read by any output step.</td>
-</tr>
-<tr>
-<td><code>FLEXTOOL_COLD_KEEP_PROVIDER</code></td>
-<td>unset (off)</td>
-<td><code>1</code></td>
-<td>Under <code>--save-memory</code>, keep the data provider between cold solves instead of rebuilding it (less database reading, higher steady memory).</td>
+<td>With <code>--csv-dump</code>, also write the seven largest debug CSVs (<code>p_flow_max</code>, <code>pdtProcess</code>, <code>pdtProcess__source__sink__dt_varCost</code>, <code>pdtNode*</code>, <code>ptNode_inflow</code>), which are not read by any output step.</td>
 </tr>
 <tr>
 <td><code>FLEXTOOL_WARM_AB_MARGIN</code></td>

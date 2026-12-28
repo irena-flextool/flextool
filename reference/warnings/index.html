@@ -8259,7 +8259,7 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 <div class="highlight"><pre><span></span><code>Note: maps without index names; read from their depth and keys (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0515]
 </code></pre></div>
 <p>Some values of the parameter are maps whose index levels have no names, so FlexTool reads them (over periods, time or both) from their depth and keys. The debug log says how each entity's maps were read.</p>
-<p><strong>How to fix:</strong> name the index levels of the maps (for example <code>period</code> and <code>time</code>) to make the reading explicit.</p>
+<p><strong>How to fix:</strong> name the index levels of the maps (for example <code>period</code> and <code>time</code>) to make the reading explicit. You can do this for some entities only: each entity's map is read by its own index names and keys.</p>
 <h3 id="w-0516">W-0516</h3>
 <p><strong>Timeset block of a fractional length</strong> (warning). Console line:</p>
 <div class="highlight"><pre><span></span><code>Warning: timeset block length is not a whole number of time steps (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0516]
@@ -8579,7 +8579,7 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 <p><strong>Two solves realize the same dispatch</strong> (warning). Console line:</p>
 <div class="highlight"><pre><span></span><code>Warning: solves realize the same &lt;steps&gt; time steps (&lt;periods&gt;); the later is kept (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0500]
 </code></pre></div>
-<p>Both named solves realize dispatch in the same time steps of the named periods. The solve that runs later keeps those time steps; the earlier solve's results for them are not reported. The line counts the time steps and periods over all levels of the two solves (the rolls of a rolling solve count as that solve). This is expected when, for example, a dispatch solve is nested inside an investment solve.</p>
+<p>Both named solves realize dispatch in the same time steps of the named periods. The solve that runs later keeps those time steps; the earlier solve's results for them are not reported. The line counts the time steps and periods over all levels of the two solves (the rolls of a rolling solve count as that solve). This is expected when, for example, a dispatch solve is nested inside an investment solve. If each keeps a part of a period, a time step that both hold has the <code>timeset_weights</code> of the earlier solve in both.</p>
 <p><strong>How to fix:</strong> if the overlap is not meant, check the <code>realized_periods</code> of the two solves (and, for rolling solves, <code>rolling_jump</code> / <code>rolling_horizon</code>) so that each time step is realized by one solve.</p>
 <h3 id="w-0501">W-0501</h3>
 <p><strong>Two solves realize the same investment periods</strong> (warning). Console line:</p>
