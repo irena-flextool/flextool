@@ -19,6 +19,13 @@ Reserve costs nothing, a shortfall 5000 CUR/MW.  ``plant`` holds none unless a c
   With load 80 in step 2 and one unit of three in maintenance u is 1.5 still: three units can be online, whatever their availability.
 * **built in the same solve**, load 240, g2 of 300 MW: an investment solve and a dispatch solve after it.  2 units exist and 40 MW are
   built: 240/2 = 120 in the first solve, 240/2.4 = 100 in the second.  Nothing exists: the new plant fails whole, 240, then 100.
+* **two outputs without floors of their own**, both in the group: the online case m = 0.4 with half of each load as heat.  The two outputs together
+  are at least 0.4 per unit online: the same units online and the same requirement.
+* **a unit with several flows**, 3 units of 100 MW, efficiency 0.5 and minimum output 0.4: the outputs sea (conversion_flow_coeff 1) and heat
+  (0.5), the input town (2).  Least input at full output, heat only: 0.5 · 100 / 0.5 / 2 = 50 MW, and three can be online: 50/3 per unit.  With
+  a second input outside the group the unit can take its fuel there: no least input.
+* **a coarse step**: 3 units of 5 MW run as one flow per day, all available in the first twelve hours and one in the others: 2 on average, so
+  half of the day's flow can fail in every hour.
 * **integer start-ups**: the whole plant fails, 240.
 * **a consumer**, downward reserve: 3 units of 100 MW, efficiency 0.5, 0.4 at the minimum output 0.4.  A unit draws 200 MW at full output and
   0.4 · 100 / 0.4 = 100 at its minimum.  Three can be online, so u of them lose at least min(100, 200/3) · u.
@@ -206,8 +213,8 @@ def test_a_constant_and_its_maps_give_one_lp(tmp_path_factory, rolling) -> None:
 # ─── linear units online ───────────────────────────────────────────────────
 
 
-def _online(middle: float, min_load, **plant) -> tuple[list, list]:
-    return _town([300.0, middle, 300.0], g2={"availability": [1.0, 0.5, 1.0]},
+def _online(load, min_load, **plant) -> tuple[list, list]:
+    return _town(load if isinstance(load, list) else [300.0, load, 300.0], g2={"availability": [1.0, 0.5, 1.0]},
                  plant={"startup_method": "linear", "startup_cost": 100.0, "min_load": min_load, **plant})
 
 
@@ -282,6 +289,53 @@ def test_the_least_loss_of_a_unit_online(tmp_path_factory) -> None:
         assert _report(step, case, "requirement_n_1")
 
 
+def _heat_and_power() -> tuple[list, list]:
+    """The plant of the online cases with half of its output as heat at a second node of the group, without floors of its own."""
+    entities, values = _online([150.0, 60.0, 150.0], 0.4)
+    entities += [["node", "fuel", None], ["unit__inputNode", ["plant", "fuel"], None], ["node", "heat", None],
+                 ["group__node", ["g", "heat"], None], ["unit__outputNode", ["plant", "heat"], None],
+                 [PROVIDER, ["rs", "up", "plant", "heat"], None]]
+    values += [["node", "fuel", "node_type", b64("balance")], ["node", "fuel", "inflow", b64(500.0)], ["node", "fuel", "penalty_down", b64(0.0)],
+               ["node", "heat", "node_type", b64("balance")], ["node", "heat", "inflow", _times([-150.0, -60.0, -150.0])],
+               ["node", "heat", "penalty_up", b64(100000.0)],
+               [PROVIDER, ["rs", "up", "plant", "heat"], "large_failure_ratio", b64(1.0)],
+               [PROVIDER, ["rs", "up", "plant", "heat"], "max_share", b64(0.0)]]
+    return entities, values
+
+
+def test_outputs_without_floors_of_their_own_share_the_minimum(tmp_path_factory) -> None:
+    solved, _folder = _run(tmp_path_factory, "ouf_chp", {"chp": _heat_and_power()}, 3)
+    (step,) = solved.values()
+    online = utf8(step.solution.value("v_online_linear")).filter(pl.col("p") == "plant_chp").sort("d", "t")
+    assert online["value"].to_list() == _near(3.0, 1.5, 3.0)
+    assert _report(step, "chp", "requirement_n_1") == _near(100.0, 50.0, 100.0)
+
+
+def _converter(*, water: bool) -> tuple[list, list]:
+    """A consumer with the outputs sea and heat: one MWh of heat needs half the input, and the input counts twice.  *water*: a second input,
+    outside the group."""
+    entities, values = _consumer()
+    entities += [["node", "heat", None], ["unit__outputNode", ["plant", "heat"], None]]
+    values = [v for v in values if v[2] not in ("conversion_method", "efficiency_at_min_load")] + [
+        ["node", "heat", "node_type", b64("balance")], ["node", "heat", "inflow", b64(-20.0)],
+        ["unit__outputNode", ["plant", "heat"], "conversion_flow_coeff", b64(0.5)],
+        ["unit__inputNode", ["plant", "town"], "conversion_flow_coeff", b64(2.0)]]
+    if water:
+        entities += [["node", "water", None], ["unit__inputNode", ["plant", "water"], None]]
+        values += [["node", "water", "node_type", b64("balance")], ["node", "water", "inflow", b64(100.0)],
+                   ["node", "water", "penalty_down", b64(0.0)]]
+    return entities, values
+
+
+def test_the_least_input_of_a_unit_with_several_flows(tmp_path_factory) -> None:
+    solved, _folder = _run(tmp_path_factory, "ouf_converter", {"one": _converter(water=False), "two": _converter(water=True)}, 1)
+    (step,) = solved.values()
+    (terms,) = row_terms(build(step.flex_data), "reserve_failure_online_down").values()      # none for the unit with water
+    assert {name: v for name, v in terms.items() if name.startswith("v_online_linear[plant_one")} == {
+        "v_online_linear[plant_one,p2020,t0001]": pytest.approx(-50.0 / 3.0)}
+    assert _report(step, "two", "requirement_n_1")
+
+
 def test_integer_units_fail_as_a_whole_plant(tmp_path_factory) -> None:
     solved, _folder = _run(tmp_path_factory, "ouf_integer", {"i": _town(240.0, plant={"startup_method": "integer"})}, 1)
     (step,) = solved.values()
@@ -314,30 +368,47 @@ def test_capacity_of_the_same_solve_is_no_further_unit(tmp_path_factory, existin
 # ─── coarse steps and forecasts ────────────────────────────────────────────
 
 
-def test_a_plant_with_coarse_steps(tmp_path_factory) -> None:
-    """``liquefier_A`` (4 units of 50 MW, linear) between daily nodes of an hourly solve: one flow and one number of units online per day.
-    ``min_load`` is 0.2 in the first twelve hours of each day and 0.4 in the others: the day's output is only bound by the mean, 0.3, so
-    each hour counts the least, 0.2 (< 1/4): 10 MW per unit online."""
-    from tests.engine.test_coarse_flows import LH2, _tmap_lh2
+def _liquefier(tmp_path_factory, alt: str, **unit):
+    """The solve of an hourly model with ``liquefier_A`` between daily nodes, with a large-failure reserve at its output; *unit*: its parameters."""
+    from tests.engine.test_coarse_flows import LH2
     from tests.db_utils import scenario_chain
 
     group, provider = ["rs", "up", "g"], ["rs", "up", "liquefier_A", "lh2_A"]
     entities = [["upDown", "up", None], ["reserve", "rs", None], ["group", "g", None], ["group__node", ["g", "lh2_A"], None],
                 ["reserve__upDown__group", group, None], [PROVIDER, provider, None]]
-    values = [["unit", "liquefier_A", "startup_method", b64("linear")], ["unit", "liquefier_A", "existing", b64(4.0)],
-              ["unit", "liquefier_A", "min_load", _tmap_lh2(lambda h: 0.2 if h % 24 < 12 else 0.4)],
-              ["unit", "liquefier_A", "virtual_unitsize", b64(50.0)],
+    values = [*(["unit", "liquefier_A", name, value if isinstance(value, list) else b64(value)] for name, value in unit.items()),
               ["reserve__upDown__group", group, "reserve_method", b64("large_failure_only")],
               [PROVIDER, provider, "large_failure_ratio", b64(1.0)], [PROVIDER, provider, "max_share", b64(0.0)]]
-    solved, _folder, _scenario = _RUNS.get(tmp_path_factory, alt="ouf_coarse", base_chain=scenario_chain(LH2, "lh2_three_region"),
+    solved, _folder, _scenario = _RUNS.get(tmp_path_factory, alt=alt, base_chain=scenario_chain(LH2, "lh2_three_region"),
                                            entities=entities, values=values, fixture_json=LH2)
     (step,) = solved.values()
     assert "liquefier_A" in utf8(step.flex_data.process_coarse_step)["p"].to_list()
+    _summary, _provider, violations = reserve_requirement_report(step.flex_data, step.solution)
+    assert violations.height == 0
+    return step
+
+
+def test_a_plant_with_coarse_steps(tmp_path_factory) -> None:
+    """``liquefier_A`` (4 units of 50 MW, linear) between daily nodes of an hourly solve: one flow and one number of units online per day.
+    ``min_load`` is 0.2 in the first twelve hours of each day and 0.4 in the others: the day's output is only bound by the mean, 0.3, so
+    each hour counts the least, 0.2 (< 1/4): 10 MW per unit online."""
+    from tests.engine.test_coarse_flows import _tmap_lh2
+
+    step = _liquefier(tmp_path_factory, "ouf_coarse", startup_method="linear", existing=4.0, virtual_unitsize=50.0,
+                      min_load=_tmap_lh2(lambda h: 0.2 if h % 24 < 12 else 0.4))
     rows = row_terms(build(step.flex_data), "reserve_failure_online_up")
     assert len(rows) == 168
     assert all(-v == pytest.approx(10.0) for terms in rows.values() for c, v in terms.items() if c.startswith("v_online"))
-    _summary, _provider, violations = reserve_requirement_report(step.flex_data, step.solution)
-    assert violations.height == 0
+
+
+def test_the_units_of_a_coarse_step_are_those_of_its_mean_availability(tmp_path_factory) -> None:
+    from tests.engine.test_coarse_flows import _tmap_lh2
+
+    step = _liquefier(tmp_path_factory, "ouf_coarse_av", existing=3.0, virtual_unitsize=5.0,
+                      availability=_tmap_lh2(lambda h: 1.0 if h % 24 < 12 else 1.0 / 3.0))
+    rows = row_terms(build(step.flex_data), "reserveBalance_up_n_1_eq")
+    assert len(rows) == 168
+    assert all(-v == pytest.approx(2.5) for terms in rows.values() for c, v in terms.items() if c.startswith("v_flow["))
 
 
 def test_forecasts_have_the_units_of_their_period(tmp_path_factory) -> None:
