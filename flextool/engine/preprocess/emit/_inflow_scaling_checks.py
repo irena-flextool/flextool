@@ -53,6 +53,7 @@ from flextool.engine.preprocess.emit._base_steps import (
     complete_step_weights,
     complete_steps_by_period,
     read_new_step_base_steps,
+    timeline_steps_by_period,
     unequal_weight_periods,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import PdLookup
@@ -104,7 +105,6 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
         return
 
     periods = _col_strings(_frame(provider, solve_data_dir / "period_in_use_set.csv"), 0)
-    times = _col_strings(_frame(provider, solve_data_dir / "time.csv"), 0)
     pn = PdLookup(pd_csv=input_dir / "pd_node.csv", p_csv=input_dir / "p_node.csv",
                   period_branch_csv=solve_data_dir / "period__branch.csv", provider=provider)
     pd_node = {(r[0], r[1], r[2]): r[3] for r in _value_lookup(
@@ -139,10 +139,9 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
                 .group_by(["node", "period"])
                 .agg((pl.col("value") * pl.col("w").fill_null(1.0)).sum().alias("s")))
 
-    period_frame = pl.DataFrame({"period": periods}, schema={"period": pl.Utf8})
-    times_frame = pl.DataFrame({"time": times}, schema={"time": pl.Utf8})
     complete_sum = {(r[0], r[1]): r[2] for r in _weighted(dt_complete).iter_rows()}
-    time_sum = {(r[0], r[1]): r[2] for r in _weighted(period_frame.join(times_frame, how="cross")).iter_rows()}
+    time_sum = {(r[0], r[1]): r[2] for r in _weighted(
+        timeline_steps_by_period(input_dir, solve_data_dir, provider=provider)).iter_rows()}
     # Original time steps per solve step (new_stepduration); empty → 1.  The peak is per original step and per
     # period: the extreme over the original steps behind the period's complete steps; a coarsened solve reads it from
     # the original series (input/pt_node_inflow, else the p_node constant).
@@ -243,7 +242,7 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
                     continue
             elif m == _PROPORTION:
                 if time_sum.get((n, d), 0.0) == 0:
-                    errors.append(f"{where}: the inflow sums to 0 over the solve's timesteps (no inflow profile?), "
+                    errors.append(f"{where}: the inflow sums to 0 over the period's timeline (no inflow profile?), "
                                   f"so it cannot be scaled in proportion to annual_flow {_fmt(af)}; {no_inflow_fix}")
                     continue
             else:

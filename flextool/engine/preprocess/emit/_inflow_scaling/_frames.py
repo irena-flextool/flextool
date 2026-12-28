@@ -22,6 +22,7 @@ from flextool.engine.preprocess.emit._base_steps import (
     complete_step_weights,
     complete_steps_by_period,
     read_new_step_base_steps,
+    timeline_steps_by_period,
     unequal_weight_periods,
 )
 from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
@@ -348,15 +349,16 @@ def _compute_inflow_scaling_frames(
     # ── Stage 6: period_flow_proportional_multiplier (Tier B) ──────────
     # Domain: scale_in_proportion AND af != 0; DROP if tdy_sum==0 OR
     # time_sum==0.  value = af / (abs(time_sum) / tdy_sum).
-    # Per-(node, period) WEIGHTED time-axis sum over the WHOLE time_set (A2):
-    # each term is pti[(n,t)] · w[d,t] (fill 1.0).  The iteration domain
-    # stays the full time_set (period-independent), so with w ≡ 1.0 the sum
-    # is byte-identical to the former per-node ``sum(pti) over time_set``.
+    # Per-(node, period) WEIGHTED time-axis sum over the period's WHOLE
+    # timeline (A2), the one tdy_sum is the length of: each term is
+    # pti[(n,t)] · w[d,t] (fill 1.0).  Steps of the other timelines of the
+    # database are not part of it.
     time_sum_df = (
         proportion_eo.select("node")
         .join(pti_series, on="node", how="inner")
-        .join(period_po.select("period"), how="cross")
-        .join(w_lk, on=["period", "time"], how="left")
+        .join(timeline_steps_by_period(input_dir, solve_data_dir, provider=provider), on="time", how="inner",
+              maintain_order="left")
+        .join(w_lk, on=["period", "time"], how="left", maintain_order="left")
         .with_columns(
             (pl.col("v_pti") * pl.col("v_w").fill_null(1.0)).alias("v_term"),
         )

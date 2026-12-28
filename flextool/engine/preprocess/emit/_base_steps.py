@@ -84,6 +84,16 @@ def unequal_weight_periods(steps: list[tuple[str, str]], weights: dict[tuple[str
             if abs((w := weights.get((d, t), 1.0)) - first.setdefault(d, w)) > 1e-9 * max(abs(w), abs(first[d]))}
 
 
+def timeline_steps_by_period(input_dir: Path, solve_data_dir: Path, *, provider) -> pl.DataFrame:
+    """``(period, time)``: every step of the original timeline of each period of the solve, in timeline order
+    (``solve_data/period__timeline_set`` with ``input/timeline``)."""
+    timelines = pl.DataFrame(_pairs(solve_data_dir / "period__timeline_set.csv", provider=provider), orient="row",
+                             schema={"period": pl.Utf8, "timeline": pl.Utf8})
+    steps = pl.DataFrame(_pairs(input_dir / "timeline.csv", provider=provider), orient="row",
+                         schema={"timeline": pl.Utf8, "time": pl.Utf8})
+    return timelines.join(steps, on="timeline", how="inner", maintain_order="left_right").select("period", "time")
+
+
 def _pairs(path: Path, *, provider) -> list[tuple[str, str]]:
     df = provider.get(_provider_key(path)) if provider is not None else None
     if df is None or df.height == 0 or df.width < 2:

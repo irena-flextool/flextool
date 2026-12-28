@@ -57,6 +57,9 @@
   - Run the scenarios with such nodes and solves again.
   - A node with a scaling `inflow_method`, an inflow and an `annual_flow` that gets no scaling factor in a period of the solve now
     stops the run with a message that names the node and the period.
+- **`inflow_method` *scale_in_proportion* with more than one timeline in the scenario** divided `annual_flow` by the inflow of all
+  timelines, not only by that of the period's own.  The demand was too low, for example 6.7 instead of 20 MW with a second timeline of
+  twice the inflow, also in single solves, without a message.  This was so in all 4.x releases up to 4.8.2.
 - **Forecasts on a timeset with gaps treated its time blocks as one.**  Ramp limits, minimum up and down times and storages that
   are bound within a time block ran across the gap from one block to the next, without a message.  This could give penalties or
   too high costs, for example 14 times the cost in a small test.  This was so at least from 4.4.0 to 4.8.2.

@@ -115,3 +115,40 @@ def test_a_forecast_has_the_scaled_demand_of_its_period(tmp_path_factory):
     demand = _demand(steps["disp"])
     assert any("_" in d for d, _t in demand), demand
     assert demand == pytest.approx({(d, t): DEMAND[d[:2], t] for d, t in demand}, rel=1e-9)
+
+
+@pytest.mark.parametrize("rolling", [False, True], ids=["single_solve", "rolls"])
+def test_each_period_is_scaled_over_its_own_timeline(tmp_path_factory, rolling):
+    """p1 is on timeline A (8 h, -10 MW), p2 on B (4 h, -40 MW); no solve uses C (2 h, -500 MW).  Per year of its timeline
+    p1 has 80 * 8760 / 8 = 87,600 MWh and p2 160 * 8760 / 4 = 350,400 MWh; ``annual_flow`` 175,200 and 350,400 give
+    the factors 2 and 1: 20 and 40 MW.  Node k has a constant inflow of -5: 43,800 MWh a year on both, so 87,600 and
+    131,400 give 10 and 15 MW.  Before, the sums ran over the steps of all timelines."""
+    steps = {"A": [f"a{i}" for i in range(1, 9)], "B": [f"b{i}" for i in range(1, 5)], "C": ["c1", "c2"]}
+    entities = [("model", "flextool"), ("node", "e"), ("node", "k"), ("solve", "s1"),
+                *(("timeline", tl) for tl in steps), *(("timeset", tl) for tl in steps)]
+    solve = _realizing(**(ROLLING if rolling else {}))
+    solve["period_timeset"] = _map({"p1": "A", "p2": "B"}, "period")
+    values = [("model", "flextool", "solves", api.Array(["s1"])),
+              *(("timeline", tl, "timestep_duration", _map(dict.fromkeys(ts, 1.0), "time")) for tl, ts in steps.items()),
+              *(("timeset", tl, "timeline", tl) for tl in steps),
+              *(("timeset", tl, "timeset_duration", _map({ts[0]: float(len(ts))}, "time")) for tl, ts in steps.items()),
+              ("node", "e", "inflow", _map({t: mw for tl, mw in (("A", -10.0), ("B", -40.0), ("C", -500.0))
+                                            for t in steps[tl]}, "time")),
+              ("node", "k", "inflow", -5.0),
+              *((("node", n, name, value)) for n in ("e", "k") for name, value in (
+                  ("node_type", "balance"), ("inflow_method", "scale_in_proportion"), ("penalty_up", 100.0),
+                  ("penalty_down", 100.0))),
+              ("node", "e", "annual_flow", _map({"p1": 175_200.0, "p2": 350_400.0}, "period")),
+              ("node", "k", "annual_flow", _map({"p1": 87_600.0, "p2": 131_400.0}, "period")),
+              *(("solve", "s1", name, value) for name, value in solve.items())]
+    url = new_db(tmp_path_factory.mktemp("timelines") / "db.sqlite", alternatives=["a"], scenarios=[("s", True)],
+                 scenario_alternatives=[("s", "a")], entities=entities,
+                 entity_alternatives=[(c, (e,), "a", True) for c, e in entities],
+                 parameter_values=[(*v, "a") for v in values])
+    solved = run(tmp_path_factory, url, "s")
+    assert len(solved) == (3 if rolling else 1)
+    demand = {(n, d, t): v for step in solved.values() for n, d, t, v in
+              utf8(step.flex_data.p_inflow.frame).select("n", "d", "t", "value").iter_rows()}
+    assert demand == pytest.approx({(n, d, t): mw for n, d, tl, mw in (
+        ("e", "p1", "A", -20.0), ("e", "p2", "B", -40.0), ("k", "p1", "A", -10.0), ("k", "p2", "B", -15.0))
+        for t in steps[tl]}, rel=1e-9)
