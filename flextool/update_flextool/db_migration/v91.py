@@ -90,16 +90,26 @@ V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
 }
 
 
+def _v91_definition(db, cls: str, name: str, default, **fields) -> None:
+    """The new definition *cls*.*name* with *fields*, and with *default* when the database does not have it yet: a second
+    run keeps the default that is there (:func:`_v91_network_detail` may have set it from the user's own)."""
+    if _pdef_or_none(db, cls, name) is None:
+        fields["default_value"], fields["default_type"] = to_database(default)
+    _upsert_definition(db, 91, cls, name, **fields)
+
+
 def _v91_network_definition(db) -> None:
     """``solve.reduce_network_detail_method`` with its value list.  Idempotent."""
     if not db.get_item("parameter_value_list", name=_NETWORK_LIST):
         db.add_parameter_value_list(name=_NETWORK_LIST)
     _append_list_members(db, _NETWORK_LIST, V91_NETWORK_METHODS)
     _ensure_parameter_group(db, "solve_advanced", "b56f6f", 87)
-    default, kind = to_database("none")
-    _upsert_definition(db, 91, *_NETWORK, default_value=default, default_type=kind,
-                       parameter_value_list_name=_NETWORK_LIST, parameter_group_name="solve_advanced",
-                       description=_NETWORK_TEXT, parameter_type_list=("str",))
+    _v91_definition(db, *_NETWORK, "none", parameter_value_list_name=_NETWORK_LIST,
+                    parameter_group_name="solve_advanced", description=_NETWORK_TEXT, parameter_type_list=("str",))
+
+
+def _has_dc_part(value) -> bool:
+    return isinstance(value, str) and value in V91_SYSTEM_CHOICES
 
 
 def _v91_network_detail(db, has_network: bool) -> None:
@@ -114,13 +124,13 @@ def _v91_network_detail(db, has_network: bool) -> None:
     pdef = _pdef_or_none(db, *_SYSTEM)
     if pdef is None:
         return
-    split_default = pdef["parsed_value"] in V91_SYSTEM_CHOICES
+    split_default = _has_dc_part(pdef["parsed_value"])
     by_solve: dict[str, list] = {}
     for pv in db.find_parameter_values(entity_class_name=_SYSTEM[0], parameter_definition_name=_SYSTEM[1]):
         by_solve.setdefault(pv["entity_byname"][0], []).append(pv)
     network, moved = [], []
     for solve, values in sorted(by_solve.items()):
-        parts = [pv for pv in values if pv["parsed_value"] in V91_SYSTEM_CHOICES]
+        parts = [pv for pv in values if _has_dc_part(pv["parsed_value"])]
         moved += [f"  solve {solve} [{pv['alternative_name']}]: {pv['parsed_value']}"
                   for pv in sorted(parts, key=lambda pv: pv["alternative_name"])]
         if not parts and not split_default:
@@ -129,7 +139,7 @@ def _v91_network_detail(db, has_network: bool) -> None:
             if pv["parsed_value"] is None:
                 value, kind = pv["value"], pv["type"]
             else:
-                value, kind = to_database("dc_power_flow" if pv["parsed_value"] in V91_SYSTEM_CHOICES else "none")
+                value, kind = to_database("dc_power_flow" if _has_dc_part(pv["parsed_value"]) else "none")
             network.append((solve, pv["alternative_name"], value, kind))
     if split_default:
         moved.append(f"  the default: {pdef['parsed_value']}")

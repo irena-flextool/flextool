@@ -65,8 +65,9 @@ The steps, with their modules, are listed in `flextool/engine/README.md`
 
 ### Solve-level detail reduction
 
-`solve.reduce_unit_detail_method` / `reduce_system_detail_method` (user docs: entities_and_time.md "Leaving out
-detail in a solve") are applied in one place: `preprocess._reduce_detail.apply_reduce_detail(d, unit, system)`,
+`solve.reduce_unit_detail_method` / `reduce_system_detail_method` / `reduce_network_detail_method` (user docs:
+entities_and_time.md "Leaving out detail in a solve") are applied in one place:
+`preprocess._reduce_detail.apply_reduce_detail(d, unit, system, network)`,
 called by the cascade right after `load_flextool` for every sub-solve (`_orchestration._cascade._drive_cascade`). Every
 consumer after it reads the reduced data: the online / ramp carry check (`check_online_ramp_carry`, outside
 `load_flextool` so that it sees the reduced online set), the realization checks, the Benders split, the cold and
@@ -96,14 +97,14 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
     authored as `no_startup`.
 
     `test_reduce_detail.py` and `test_reduce_system_detail.py` check that every FlexData field of a feature is in
-    its list by name, and for the system features also by the columns the frames hold. A new field of a feature
+    its list by name, and for the system and network features also by the columns the frames hold. A new field of a feature
     must be added there.
 
 - **Warm start.** `relax_integrality` is a FlexData field in `_warm._STRUCTURAL_FIELDS`, so a warm LP built under one integrality is never reused under the other.
 
     The level strings are not fields: two sub-solves whose reduced data are identical may share a warm LP.
 
-- **Run log and run status.** The cascade prints one info line per solve at its first roll (`_reduce_detail.summary_line`: what each level left out and the interaction notes, `ReduceReport.notes`), logs the dropped user constraints as warnings, and records `reduced = {unit, system, summary}` on the run-status entry of every roll (`RunRecorder.solve_reduced`); `summary` is the line on the solve's first roll and None on the later ones.
+- **Run log and run status.** The cascade prints one info line per solve at its first roll (`_reduce_detail.summary_line`: what each level left out and the interaction notes, `ReduceReport.notes`), logs the dropped user constraints as warnings, and records `reduced = {unit, system, network, summary}` on the run-status entry of every roll (`RunRecorder.solve_reduced`); `summary` is the line on the solve's first roll and None on the later ones.
 - **Outputs.** The static sets of the last sub-solve come from its pre-transform data (`output_static_view`), so a reduced last solve keeps the tables of earlier full solves.
 
     The cells of a left-out feature in a reduced solve's steps are emptied after the tables are built

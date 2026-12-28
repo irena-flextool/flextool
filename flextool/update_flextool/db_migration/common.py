@@ -377,7 +377,7 @@ def _rename_choices(db, version: int, cls: str, name: str, list_name: str, renam
         members = {lv["parsed_value"] for lv in db.find_list_values(parameter_value_list_name=own)}
         _append_list_members(db, own, [new for old, new in renames.items() if old in members])
     _rename_values(db, cls, name, renames)
-    if pdef["parsed_value"] in renames:
+    if isinstance(pdef["parsed_value"], str) and pdef["parsed_value"] in renames:
         value, kind = to_database(renames[pdef["parsed_value"]])
         db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=kind)
 

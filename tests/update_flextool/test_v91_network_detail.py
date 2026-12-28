@@ -28,7 +28,7 @@ import io
 from pathlib import Path
 
 import pytest
-from spinedb_api import to_database
+from spinedb_api import Map, to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
@@ -133,8 +133,22 @@ def test_the_upgrade_keeps_what_each_scenario_leaves_out(v90, tmp_path) -> None:
     assert f"  solve s1 [A]: {FULL}_dc_power_flow" in printed.splitlines()
 
 
-def test_a_second_run_changes_nothing(v90, tmp_path) -> None:
+def _own_default(path: Path) -> None:
+    """A default of the user's own on ``reduce_system_detail_method``: *dc_power_flow*."""
+    with open_database_mapping(url_of(path)) as db:
+        pdef = db.get_item("parameter_definition", entity_class_name="solve", name=SYSTEM)
+        value, kind = to_database("dc_power_flow")
+        db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=kind)
+        db.commit_session("own default")
+
+
+@pytest.mark.parametrize("own_default", [False, True])
+def test_a_second_run_changes_nothing(v90, tmp_path, own_default) -> None:
+    """Also with a default of the user's own: the second run finds no DC part in the system default any more, so it must keep the
+    network default that the first run made of it."""
     path = copy_db(v90, tmp_path / "db.sqlite")
+    if own_default:
+        _own_default(path)
     _upgrade(path)
     once = snapshot(path)
     restamp_file(path, 90)
@@ -146,11 +160,7 @@ def test_a_default_with_the_dc_part_is_split_too(v90, tmp_path) -> None:
     """A default of the user's own: a solve without a value left DC power flow out, and s3, whose own values kept it,
     did not."""
     path = copy_db(v90, tmp_path / "db.sqlite")
-    with open_database_mapping(url_of(path)) as db:
-        pdef = db.get_item("parameter_definition", entity_class_name="solve", name=SYSTEM)
-        value, kind = to_database("dc_power_flow")
-        db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=kind)
-        db.commit_session("own default")
+    _own_default(path)
     _upgrade(path)
     with open_database_mapping(url_of(path)) as db:
         defaults = {name: db.get_item("parameter_definition", entity_class_name="solve", name=name)["parsed_value"]
@@ -159,10 +169,32 @@ def test_a_default_with_the_dc_part_is_split_too(v90, tmp_path) -> None:
         assert _values(db, "solve", NETWORK) == {**_NETWORK_AFTER, ("s3", "A"): "none", ("s3", "B"): "none"}
 
 
+def test_a_value_that_is_no_choice_stays(v90, tmp_path) -> None:
+    """A map on ``reduce_system_detail_method`` (its value list detached, no choice at all) is left as it is."""
+    path = copy_db(v90, tmp_path / "db.sqlite")
+    value = Map(["p2020"], ["dc_power_flow"], index_name="period")
+    with open_database_mapping(url_of(path)) as db:
+        for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=SYSTEM):
+            db.remove_parameter_value(id=pv["id"])
+        pdef = db.get_item("parameter_definition", entity_class_name="solve", name=SYSTEM)
+        db.update_parameter_definition(id=pdef["id"], default_value=None, default_type=None)
+        db.commit_session("no values")
+        db.update_parameter_definition(id=pdef["id"], parameter_value_list_name=None, parameter_type_list=("str", "1d_map"))
+        _add(db, "solve", "s1", SYSTEM, "A", value)
+        _add(db, "solve", "s1", SYSTEM, "B", "dc_power_flow")
+        db.commit_session("a map")
+    _upgrade(path)
+    with open_database_mapping(url_of(path)) as db:
+        assert _values(db, "solve", SYSTEM) == {("s1", "A"): value, ("s1", "B"): "none"}
+        assert _values(db, "solve", NETWORK) == {("s1", "A"): "none", ("s1", "B"): "dc_power_flow"}
+
+
 def test_without_transfer_physics_the_dc_part_goes(tmp_path_factory, tmp_path) -> None:
     path = copy_db(at_version(tmp_path_factory, 90), tmp_path / "db.sqlite")
     with open_database_mapping(url_of(path)) as db:
         remove_from_new(db, ["transfer_physics"])
+        # remove_from_new knows the choices of now; a release of version 90 left out the whole list.
+        db.remove_item("parameter_value_list", db.get_item("parameter_value_list", name="transfer_methods_group")["id"])
         db.commit_session("no transfer physics")
     with open_database_mapping(url_of(path)) as db:
         _solve_rows(db)
@@ -171,7 +203,8 @@ def test_without_transfer_physics_the_dc_part_goes(tmp_path_factory, tmp_path) -
     with open_database_mapping(url_of(path)) as db:
         assert _values(db, "solve", SYSTEM) == _SYSTEM_AFTER
         assert not db.get_item("parameter_definition", entity_class_name="solve", name=NETWORK)
-        assert not db.get_item("parameter_value_list", name="reduce_network_detail_methods")
+        for name in ("reduce_network_detail_methods", "transfer_methods_group"):
+            assert not db.get_item("parameter_value_list", name=name), name
     lines = printed.splitlines()
     assert ("v91: the dc_power_flow part of reduce_system_detail_method is gone (this database has no transfer physics, "
             "so it left nothing out):") in lines
