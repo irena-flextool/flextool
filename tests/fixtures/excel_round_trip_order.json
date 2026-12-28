@@ -3112,7 +3112,7 @@
         "str"
       ],
       "transfer_methods_group",
-      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_n_0`: the members use **DC power flow**, each with a `reactance` above 0.\n- `is_DC` connections keep their own method.\n- Groups that set different overrides for one connection are an input error.",
+      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_n_0`: the members use **DC power flow**, each with a `reactance` above 0.\n- `dc_power_flow_n_1`: as `dc_power_flow_n_0`, and the flows stay within the ratings **after each outage** too.\n- `is_DC` connections keep their own method.\n- Groups that set different overrides for one connection are an input error.",
       "network"
     ],
     [
