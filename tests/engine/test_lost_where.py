@@ -1,8 +1,7 @@
-"""The forms of a term that polar-high (up to 3.16.1) builds in the wrong rows, and what to write in their place.
+"""The forms of a term that polar-high before 3.16.2 built in the wrong rows, and what to write in their place.
 
 Every test runs under the guard of ``tests/_support/lost_where.py`` (``tests/conftest.py`` installs it).  Here: it stops
-each form, and the right ones give the coefficients derived by hand.  When FlexTool asks for a polar-high that builds
-these forms right, the guard and this module can go.
+each form, and the right ones give the coefficients derived by hand.
 """
 from __future__ import annotations
 

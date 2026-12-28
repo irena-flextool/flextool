@@ -356,7 +356,8 @@ def start_energy_terms(b: _Build, cells: pl.DataFrame, *, weighted: bool, share:
         rows = at_cells(_entity_rows(_retire_built.retired_frame(b, "n"), "n", nodes, "n"))
         if rows.height > 0:
             # Sum also where no dim is summed: the rows must be chosen before the loss factor (n, d, t) comes in, or
-            # polar-high writes the term in every step of the period (a Where that adds a dim, times a Param over it).
+            # polar-high before 3.16.2 writes the term in every step of the period (a Where that adds a dim, times a Param
+            # over it).
             term = Sum(Where(at_period(built) * start * su, rows), over=over_period)
             terms[f"{prefix}_divest_built_neg"] = -(term if loss is None else term * loss.keep_prev)
     ext = _extend.extended(b, "n")

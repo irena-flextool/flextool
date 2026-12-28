@@ -1,7 +1,10 @@
-"""Fails a test whose model holds a term that polar-high builds in other rows than it was written for.
+"""Fails a test whose model holds a term that polar-high before 3.16.2 built in other rows than it was written for.
 
-polar-high (up to 3.16.1) keeps a term as joined rows and as a recipe (the variable, its Params, the frames of ``Where``)
-and builds a constraint from the recipe where it can.  In these forms the recipe loses a step, without an error:
+polar-high 3.16.2, the oldest version that FlexTool accepts, builds these forms right.  The engine keeps to the forms that
+were right before it too, so that its LP does not rest on that correction.
+
+polar-high keeps a term as joined rows and as a recipe (the variable, its Params, the frames of ``Where``) and builds a
+constraint from the recipe where it can.  In these forms the recipe lost a step before 3.16.2, without an error:
 
 * **A Param over a dimension that a ``Where`` added.**  ``Where(var * share, rows) * factor``, with ``t`` in ``rows`` and
   ``factor`` only: with two or more Params in the term, it stands in every row that ``factor`` has.  That way a retired
@@ -97,8 +100,8 @@ def install() -> None:
         for key, expr in [*lhs_terms.items(), *(rhs_terms or {}).items()]:
             for term in getattr(expr, "terms", ()):
                 if fault := _fault(term, name, over, tuple(self._dense_axes or ())):
-                    raise AssertionError(f"polar-high builds term '{key}' of constraint '{name}' in the wrong rows: {fault} "
-                                         "(tests/_support/lost_where.py).")
+                    raise AssertionError(f"polar-high before 3.16.2 built term '{key}' of constraint '{name}' in the wrong "
+                                         f"rows: {fault} (tests/_support/lost_where.py).")
         return add_cstr(self, name, over=over, sense=sense, lhs_terms=lhs_terms, rhs_terms=rhs_terms)
 
     engine.Problem.add_cstr = checked

@@ -111,7 +111,8 @@ if str(TEST_DIR) not in sys.path:
 from tests._support import lost_where  # noqa: E402
 from tests.db_utils import b64, new_db, round_for_comparison  # noqa: E402
 
-# Every model that a test builds in this process is checked for a term that polar-high would build without its Where.
+# Every model that a test builds in this process is checked for a term that polar-high before 3.16.2 built without its
+# Where.
 lost_where.install()
 
 __all__ = ["round_for_comparison"]  # re-export for test modules

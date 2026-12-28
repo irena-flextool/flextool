@@ -95,9 +95,11 @@ dependencies = [
     # factor X of a user-scaled solve, which the W-0540 note gives.
     # 3.16.1: write_mps writes an explicit PL bound for an integer column [0, +inf] (MPS reads a column
     # without one as binary, so an --save-memory / commercial solve capped it at 1).
+    # 3.16.2: a Where that adds a dimension keeps its rows when a Param over that dimension is multiplied in
+    # (before, a term of one step could stand in every step, without an error).
     # Capped below the next minor until a FlexTool release has been tested with it (the weekly canary tries the
     # newest); fixes (3.16.x) need no FlexTool release.
-    "polar-high>=3.16.1,<3.17",
+    "polar-high>=3.16.2,<3.17",
     # Autoscale Layer 3 drives HiGHS' power-of-two objective conditioning
     # through the ``user_objective_scale`` option.  HiGHS renamed the older
     # ``user_cost_scale`` to ``user_objective_scale`` after 1.10.0, so older

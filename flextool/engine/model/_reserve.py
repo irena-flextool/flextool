@@ -648,8 +648,8 @@ def add_constraints(b: "_Build") -> None:
     has_providers = d.p_process_reserve_upDown_node_reliability is not None and pruna_g.height > 0
 
     def _reserve_sum(rug: pl.DataFrame):
-        """reserve_sum of the groups *rug* (r, ud, g).  They are chosen before the sum: polar-high loses a ``Where`` on g
-        after it where several steps share a column (the reserve of a coarse process)."""
+        """reserve_sum of the groups *rug* (r, ud, g).  They are chosen before the sum: polar-high before 3.16.2
+        loses a ``Where`` on g after it where several steps share a column (the reserve of a coarse process)."""
         providers = pruna_g.join(rug, on=["r", "ud", "g"], how="semi")
         return Sum(Where(v_reserve * p_unitsize * d.p_process_reserve_upDown_node_reliability, providers), over=("p", "n"))
 
