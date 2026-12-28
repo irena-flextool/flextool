@@ -41,6 +41,24 @@ _UNIT_PREFIX = "unit_"
 _CONNECTION_PREFIX = "connection_"
 
 
+#: The table that the results database has as a whole under the last solve of the run (``collapse_solve``).
+LAST_SOLVE_TABLE = "costs_discounted_d_p"
+
+
+def last_solve_with_steps(results: dict[str, ResultTable]) -> str | None:
+    """The last solve that realized a time step: that of the last row of ``node_prices_dt_e``, ``None`` without one."""
+    steps = _realized_steps(results)
+    return steps["solve"][-1] if steps.height else None
+
+
+def last_solve_note(results: dict[str, ResultTable], solve_name: str) -> dict[str, str]:
+    """``{period: solve_name}`` for the file of :data:`LAST_SOLVE_TABLE` of a run whose last solve *solve_name* realized no step (a
+    Benders solve without its final solve): its results alone do not name that solve.  ``{}`` when they do."""
+    if LAST_SOLVE_TABLE not in results or last_solve_with_steps(results) == solve_name:
+        return {}
+    return dict.fromkeys(results[LAST_SOLVE_TABLE].rows["period"], solve_name)
+
+
 def build_replay_s(results: dict[str, ResultTable], invest_labels: "dict[str, str] | None" = None) -> SimpleNamespace:
     """Build the minimal ``s`` shim for ``write_spinedb`` from ``results``.
 
@@ -60,12 +78,7 @@ def build_replay_s(results: dict[str, ResultTable], invest_labels: "dict[str, st
     types.SimpleNamespace
         Object exposing ``solve_period_time``, ``solve_period``, ``solve_invest_period``,
         ``process_unit``, ``process_connection``, ``process_source`` and ``process_sink``
-        as ``write_spinedb`` takes them, plus a
-        ``replay_solve_name`` convenience attribute (the canonical solve
-        label recovered from ``node_prices_dt_e``, or ``None`` when no solve
-        axis is recoverable) so the replay caller can pass the real solve
-        name to ``write_spinedb`` for the ``collapse_solve`` tables whose
-        single ``solve`` Map key is taken from ``solve_name``.
+        as ``write_spinedb`` takes them.
     """
     steps = _realized_steps(results)
     process_source, process_sink = _build_connection_ends(results)
@@ -77,9 +90,6 @@ def build_replay_s(results: dict[str, ResultTable], invest_labels: "dict[str, st
         process_connection=_collect_process_names(results, _CONNECTION_PREFIX),
         process_source=process_source,
         process_sink=process_sink,
-        # The last solve that created a step: the final cascade ``solve_name`` of the native path, under which the
-        # ``collapse_solve`` tables (``costs_discounted_d_p``) are written as a whole.
-        replay_solve_name=steps["solve"][-1] if steps.height else None,
     )
 
 

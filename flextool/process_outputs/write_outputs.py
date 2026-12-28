@@ -20,6 +20,7 @@ from flextool.process_outputs._excel_writer import reserved_sheet_names, write_e
 from flextool.process_outputs._pandas_bridge import from_pandas, index_labels
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
+from flextool.process_outputs.spinedb_replay import LAST_SOLVE_TABLE, build_replay_s, last_solve_note, last_solve_with_steps
 from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, SolveLabels, period_solve_labels
 from flextool.process_outputs._output_meta import (
     datapackage_resource,
@@ -715,6 +716,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         results = {}
         # {period: solve} of the realized investments, from the investment tables' footers (#210).
         replay_invest_labels: dict[str, str] = {}
+        replay_last_solve: str | None = None        # when no time step names it (last_solve_note)
         for filename in os.listdir(parquet_dir):
             if filename.endswith('.parquet') and filename != TIMELINE_BREAKS_FILE:
                 key = filename[:-8]  # Remove '.parquet' extension
@@ -722,6 +724,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 results[key] = _replay_table(filepath)
                 if key in INVESTMENT_PERIOD_TABLES:
                     replay_invest_labels.update(read_lean_parquet_solve_labels(filepath))
+                elif key == LAST_SOLVE_TABLE:
+                    replay_last_solve = next(iter(read_lean_parquet_solve_labels(filepath).values()), None)
         # The units the run that wrote the parquets resolved: each table's footer first, then the node units of
         # its _unit_context.json (none: every node is MWh) for what the footers do not hold.
         unit_ctx = replay_unit_context(parquet_dir)
@@ -849,10 +853,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                     col_meta = {k: v.as_dict() for k, v in derived.items()}
                 table_row_units = row_units(name, table.row_labels, table.column_labels, unit_ctx)
             # An investment table's solve label is not in its frame: keep it in the footer for a replay (#210).
-            invest_labels = (period_solve_labels(None, getattr(s, 'solve_invest_period', None), table=name)
-                             if name in INVESTMENT_PERIOD_TABLES else None)
+            solves_of_periods = (period_solve_labels(None, getattr(s, 'solve_invest_period', None), table=name)
+                                 if name in INVESTMENT_PERIOD_TABLES
+                                 else last_solve_note(results, solve_name or scenario_name) if name == LAST_SOLVE_TABLE else None)
             write_result_table(table.under('scenario', scenario_name), f'{parquet_dir}/{name}.parquet',
-                               column_metadata=col_meta, solve_labels=invest_labels, row_units=table_row_units)
+                               column_metadata=col_meta, solve_labels=solves_of_periods, row_units=table_row_units)
 
         # The plot break steps, written also when empty so a parquet replay knows there are none.
         from flextool.plot_outputs.format_helpers import write_timeline_breaks
@@ -1021,16 +1026,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             # ``results`` (no output_raw, no input DB).  ``par`` is None, so
             # the two discount-factor params (#33/#34) are intentionally
             # dropped — the writer degrades gracefully and logs that.
-            from flextool.process_outputs.spinedb_replay import build_replay_s
             s_shim = build_replay_s(results, invest_labels=replay_invest_labels)
-            # Prefer the real solve label recovered from node_prices_dt_e so
-            # the ``collapse_solve`` frame (cost_discounted_solve) gets the
-            # same single ``solve`` Map key the native path used; fall back
-            # to the caller's ``solve_name`` / scenario name when no solve
-            # axis is recoverable.
-            replay_solve_name = (
-                s_shim.replay_solve_name or solve_name or scenario_name
-            )
+            # The solve under which the run wrote LAST_SOLVE_TABLE: noted in its file, else the last that realized a step.
+            replay_solve_name = replay_last_solve or last_solve_with_steps(results) or solve_name or scenario_name
             write_spinedb(
                 results, s_shim, db_url, scenario_name,
                 replay_solve_name, par=None, unit_ctx=unit_ctx,
