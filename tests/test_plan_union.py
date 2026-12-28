@@ -13,7 +13,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import frame, write_lean_parquet
 from flextool.plot_outputs.config import PlotConfig
 from flextool.scenario_comparison.plan_union import (
     derive_comparison_config,
@@ -287,7 +287,7 @@ def _both_unions(tmp_path: pathlib.Path, tables: dict[str, list[str]]) -> list[t
 
     plotted = union_raw_data(_write_steps(tmp_path, tables), "rk")
     files = collect_parquet_files({name: str(tmp_path) for name in tables})
-    table = combine_parquet_files(files)["rk"]
+    table = frame(combine_parquet_files(files)["rk"])
     return [(plotted.labels.rows.rows(), {s: v for (s, _), v in _wide(plotted).items()}),
             (list(table.index), {s: [None if v != v else v for v in table[s, "u"]] for s in tables})]
 
@@ -352,7 +352,7 @@ def test_tables_with_the_same_steps_are_merged_once(tmp_path: pathlib.Path, monk
 
     files = collect_parquet_files({name: str(tmp_path) for name in steps})
     tables = combine_parquet_files(files, merges=merges)
-    assert {key: len(table) for key, table in tables.items()} == {"flow": 3, "price": 3, "other": 3}
+    assert {key: table.rows.height for key, table in tables.items()} == {"flow": 3, "price": 3, "other": 3}
     assert len(merged) == 2
     assert [r.getMessage().split(":")[0] for r in caplog.records] == ["flow", "price"]
 
@@ -384,10 +384,10 @@ def test_levels_with_another_name_are_the_same_level(tmp_path: pathlib.Path, ord
     a, b = order
     expected = {("coal", "p1"): (1.0, 1.0), (f"only_{a}", "p1"): (2.0, None), (f"only_{b}", "p1"): (None, 2.0)}
     rows: dict = {}
-    table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}), row_order=rows)["cap"]
+    table = frame(combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}), row_order=rows)["cap"])
     assert table.index.names == [row, "period"] and table.columns.names == ["scenario", column]
     assert {k: tuple(None if x != x else x for x in v) for k, v in zip(table.index, table.to_numpy())} == expected
-    assert rows["cap"][b].names == [row, "period"]
+    assert rows["cap"][b].columns == [row, "period"]
     plotted = union_raw_data(_folders(tmp_path, list(order)), "cap")
     assert plotted.row_levels == (row, "period") and plotted.column_levels == ("scenario", column)
     assert dict(zip(plotted.labels.rows.rows(), zip(*_wide(plotted).values()))) == expected
@@ -399,7 +399,7 @@ def test_a_table_with_another_number_of_levels_is_left_out(tmp_path: pathlib.Pat
 
     folders = _write_steps(tmp_path, {"A": ["t1", "t2"]}, "cap")
     _write_per_scenario_raw(tmp_path, "B", "cap", _one_row("B", total=1.0))
-    table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in "AB"}))["cap"]
+    table = frame(combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in "AB"}))["cap"])
     assert list(table.columns) == [("A", "u")] and list(table.index) == [("p1", "t1"), ("p1", "t2")]
     assert "cap: left out B, whose table" in capsys.readouterr().out
     assert _wide(union_raw_data({**folders, **_folders(tmp_path, ["B"])}, "cap")) == {("A", "u"): [0, 1]}
@@ -421,7 +421,7 @@ def test_the_same_levels_in_another_order_are_matched_by_name(tmp_path: pathlib.
     plotted = union_raw_data(_folders(tmp_path, list(order)), "cap")
     assert plotted.labels.rows.rows() == [row] and not plotted.left_out
     assert _wide(plotted) == {("A", *column): [5.0], ("B", *column): [7.0]}
-    table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}))["cap"]
+    table = frame(combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}))["cap"])
     assert table.index.tolist() == [row] and table.loc[row].to_dict() == {("A", *column): 5.0, ("B", *column): 7.0}
 
 
@@ -432,7 +432,7 @@ def test_most_scenarios_say_which_levels_a_table_has(tmp_path: pathlib.Path, cap
     from flextool.plot_outputs.plan import compute_live_plan
 
     folders = _write_steps(tmp_path, dict.fromkeys("ACD", ["t1", "t2"]), "cap")
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
     swapped = read_lean_parquet(folders["D"] / "cap.parquet")
     _write_per_scenario_raw(tmp_path, "D", "cap", swapped.reorder_levels(swapped.index.names[::-1]))
     _write_per_scenario_raw(tmp_path, "B", "cap", _one_row("B", total=1.0))

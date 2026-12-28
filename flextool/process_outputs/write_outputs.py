@@ -13,7 +13,7 @@ from flextool import run_record
 from flextool._yaml_file import load_yaml_file
 from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOLVE_SUMMARY_START as SOLVE_SUMMARY_START
 
-from flextool.lean_parquet import read_lean_parquet_solve_labels, read_result_table, write_result_table
+from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_result_table
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
@@ -141,7 +141,7 @@ def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> st
 def _replay_table(path: str) -> ResultTable:
     """The result table in the parquet file *path* as the run held it: without the level ``scenario`` that the parquet writer
     below adds."""
-    return read_result_table(path).without_first_level()
+    return read_lean_parquet(path).without_first_level()
 
 
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):

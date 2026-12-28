@@ -114,7 +114,7 @@ def _old_results_folder(base: Path, name: str) -> Path:
     folder.mkdir(parents=True)
     capacity = pd.DataFrame([[100.0]], index=pd.Index(["p2020"], name="period"),
                             columns=pd.Index(["coal"], name="unit"))
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
 
     write_lean_parquet(pd.concat({name: capacity}, axis=1, names=["scenario"]), folder / "unit_capacity_ed_p.parquet")
     write_status_atomic(folder, _record("4.7.2"))
@@ -138,7 +138,7 @@ def test_replotting_an_old_folder_is_refused(tmp_path: Path, monkeypatch) -> Non
 
     _old_results_folder(tmp_path, "base")
     read: list[str] = []
-    monkeypatch.setattr(wo, "read_result_table", lambda path: read.append(path))
+    monkeypatch.setattr(wo, "read_lean_parquet", lambda path: read.append(path))
     with pytest.raises(EarlierResultsError, match="written by FlexTool 4.7.2"):
         wo.write_outputs("base", output_location=str(tmp_path), subdir="base", read_parquet_dir=True,
                          write_methods=["plot"],

@@ -77,7 +77,7 @@ def _envelope(tmp_path_factory, alt: str, entities: list, values: list, n_steps:
               **kwargs) -> dict[str, pd.DataFrame]:
     """Solve the case and write the two envelope tables as parquet; ``{table: frame}`` with (period, time) rows and
     (entity, band) columns."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
     from flextool.process_outputs.out_group import nodeGroup_ramp_envelope
     from flextool.process_outputs.out_node import node_ramp_envelope
     from flextool.process_outputs.write_outputs import write_outputs

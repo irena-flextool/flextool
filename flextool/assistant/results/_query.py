@@ -38,6 +38,8 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from polars.exceptions import PolarsError
+
 from flextool.assistant.errors import ToolError, name_list, similar_text
 from flextool.assistant.results import _catalog
 from flextool.assistant.results._catalog import Measure
@@ -197,12 +199,8 @@ def open_table(folder: Path, stem: str, *, where: str) -> Table:
         raise ToolError("unknown_table", table=stem, run=where, similar=similar_text(stem, table_stems(folder)))
     try:
         layout = lean_parquet_layout(path)
-    except OSError:
+    except (OSError, PolarsError):              # not a parquet file (yet): a run is writing it
         raise _damaged() from None
-    except Exception as exc:  # noqa: BLE001 — pyarrow.ArrowInvalid and friends: a file being written
-        if type(exc).__module__.startswith("pyarrow"):
-            raise _damaged() from None
-        raise
     clash = [level for level in layout.col if level in layout.idx]
     if clash:
         raise ToolError("level_name_clash", table=stem, level=clash[0])
@@ -251,12 +249,8 @@ def read_wide(table: Table, keep: list[str]):
         return table.wide.select([*table.row_levels, *keep])
     try:
         wide = read_lean_parquet_wide(table.path, keep=keep, layout=table.layout)
-    except OSError:
+    except (OSError, PolarsError):
         raise _damaged() from None
-    except Exception as exc:  # noqa: BLE001
-        if type(exc).__module__.startswith("pyarrow"):
-            raise _damaged() from None
-        raise
     casts = [pl.col(level).cast(pl.String) for level in table.row_levels]
     if keep and not table.layout.text:
         casts.append(pl.col(keep).cast(pl.Float64, strict=False).fill_nan(None))

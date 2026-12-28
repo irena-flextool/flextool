@@ -19,7 +19,8 @@ import pytest
 
 from flextool.assistant.context import make_context
 from flextool.assistant.registry import call_tool
-from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long, write_lean_parquet
+from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long
+from tests._support.result_frames import write_lean_parquet
 
 from tests.assistant.conftest import make_project, record_run
 from tests.assistant.results_tables import (

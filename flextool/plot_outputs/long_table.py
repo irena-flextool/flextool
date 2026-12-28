@@ -16,7 +16,7 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.lean_parquet import LeanLayout, read_result_table, to_long
+from flextool.lean_parquet import LeanLayout, read_lean_parquet, to_long
 from flextool.result_table import ResultTable
 
 logger = logging.getLogger(__name__)
@@ -116,7 +116,7 @@ def _long_or_none(table: ResultTable) -> LongTable | None:
 def read_wide_table(path: Path) -> ResultTable:
     """The result table in the parquet file *path*, each level with a name and each row label once.  Raises ``ValueError`` for a
     table that has no values to plot (a set, or text)."""
-    table = read_result_table(path)
+    table = read_lean_parquet(path)
     if table.is_set or table.is_text:
         raise ValueError(f"{path.name} has no columns of numbers")
     return _for_plots(table)

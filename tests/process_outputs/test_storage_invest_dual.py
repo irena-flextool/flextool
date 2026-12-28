@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import pytest
 
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import read_lean_parquet
 from tests.engine._unit_db import RunCache, write_run_outputs
 from tests.model.test_round_trip_storage import R3_BASE, _base, _round_trip, _twin
 from tests.process_outputs.test_round_trip_tables import _table

@@ -236,7 +236,7 @@ flextool/                          The installed Python package
 │                                    polars frames beside the values) and its
 │                                    calculations.
 └── lean_parquet.py                Writer and reader of every result table's
-                                     parquet (compact index metadata).
+                                     parquet (polars only; reads older files too).
 
 Top-level modules that run before `import flextool` (py-modules):
   flextool_run_supervisor.py (flextool-run), flextool_assistant_entry.py
@@ -656,13 +656,14 @@ renders comparison plots.
 
 | File | Purpose |
 |---|---|
-| `data_models.py` | `TimeSeriesResults`, `DispatchMappings`. |
+| `data_models.py` | `TimeSeriesResults`: a `ResultTable` per result, the scenario as the first column level. `DispatchMappings`: the sets that say what a dispatch plot stacks. `DISPATCH_TABLES`: the tables that the dispatch and ramp plots read, and the only ones read for them. |
 | `db_reader.py` | Load scenario parquet files into `TimeSeriesResults`. |
-| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`union_raw_data`) on the merged rows (`RowMerges`) for the plots. |
-| `step_frames.py` | Timeline gaps and drawn data of the pandas frames of the dispatch and ramp plots. |
+| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`side_by_side`) on the merged rows (`RowMerges`), for the comparison's files and (`union_raw_data`) for the plots. |
+| `step_frames.py` | Time window, timeline gaps and drawn data of the tables of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
-| `dispatch_data.py` / `dispatch_plots.py` | Per-scenario dispatch DataFrame prep and stacked-area rendering. |
+| `dispatch_data.py` / `dispatch_plots.py` | What the dispatch plot of a nodeGroup or node stacks (a `ResultTable`) with its demand line, and the stacked-area rendering. |
+| `ramp_plots.py` | Ramp envelope and ramp frequency plots. |
 | `constants.py` | Colors and special column-name lists. |
 | `orchestrator.py` | Top-level `run()` function. |
 

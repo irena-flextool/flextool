@@ -363,7 +363,7 @@ def test_comparison_keeps_each_scenarios_units(tmp_path) -> None:
     df = pd.DataFrame([[1.0, 2.0]], columns=cols, index=pd.MultiIndex.from_tuples([("p1", "t1")],
                                                                                   names=["period", "time"]))
     assert [m.unit for m in resolve_columns("storage_state_dt_e", df.columns, ctx=ctx)] == ["m3", "MWh"]
-    notes = unit_differences([("storage_state__dt", "storage_state_dt_e", df)], ctx)
+    notes = unit_differences([("storage_state__dt", "storage_state_dt_e", table(df))], ctx)
     assert len(notes) == 1 and "storage_state_dt_e" in notes[0] and "water" in notes[0]
     path = tmp_path / "cmp.xlsx"
     write_excel_with_metadata(path, [("storage_state__dt", "storage_state_dt_e", table(df))], ctx=ctx)
@@ -399,7 +399,7 @@ def test_replay_reads_the_footers(case, tmp_path) -> None:
 
 def test_comparison_parquets_carry_units(tmp_path) -> None:
     """WP2 review 4: a combined comparison table's footer holds each scenario's column units."""
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.scenario_comparison.orchestrator import comparison_column_units, comparison_unit_context
 
     a, b = tmp_path / "A_1", tmp_path / "B"
@@ -408,7 +408,7 @@ def test_comparison_parquets_carry_units(tmp_path) -> None:
     cols = pd.MultiIndex.from_tuples([("A_1", "water"), ("B", "water")], names=["scenario", "storage"])
     df = pd.DataFrame([[1.0, 2.0]], columns=cols, index=pd.MultiIndex.from_tuples([("p1", "t1")],
                                                                                   names=["period", "time"]))
-    col_meta, rows = comparison_column_units("storage_state_dt_e", df, comparison_unit_context(
+    col_meta, rows = comparison_column_units("storage_state_dt_e", table(df), comparison_unit_context(
         {"A_1": a, "B": b}))
     assert rows is None
     path = tmp_path / "storage_state_dt_e.parquet"

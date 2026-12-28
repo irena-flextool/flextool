@@ -17,7 +17,7 @@ import pytest
 from flextool.assistant.context import make_context
 from flextool.assistant.inputs._units import NodeTopology, parameter_unit_info
 from flextool.assistant.registry import call_tool
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from flextool.process_outputs._output_meta import UnitContext, derive_column_meta, row_units
 
 from tests.assistant.conftest import FIXTURES, make_project, record_run

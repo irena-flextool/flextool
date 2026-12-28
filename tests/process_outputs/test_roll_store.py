@@ -10,7 +10,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import read_lean_parquet
 from flextool.process_outputs import roll_store
 from flextool.process_outputs.persist_realized_slice import over_all_solves
 from flextool.process_outputs.roll_store import STORE_FILE, RollStore, RollStoreError, StoredRolls

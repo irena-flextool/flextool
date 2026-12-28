@@ -44,7 +44,8 @@ import polars as pl
 import pyarrow as pa
 
 from flextool._atomic_write import retry_sharing
-from flextool.lean_parquet import write_lean_parquet
+from flextool.lean_parquet import write_result_table
+from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.process_outputs._solve_tables import Cells, SolveTable
 
 STORE_FILE = "rolls.arrows"
@@ -337,7 +338,7 @@ class RollStore:
                 continue
             if isinstance(table, pd.Index):
                 table = pd.DataFrame({_SET_MARKER: range(len(table))}, index=table)
-            write_lean_parquet(table.to_frame() if isinstance(table, pd.Series) else table, path)
+            write_result_table(from_pandas(table.to_frame() if isinstance(table, pd.Series) else table), path)
         if not block.position:
             return
         order = self.folder / ORDER_FILE

@@ -12,7 +12,7 @@ import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
 
-from flextool.lean_parquet import write_lean_parquet  # noqa: E402
+from tests._support.result_frames import write_lean_parquet  # noqa: E402
 from flextool.plot_outputs.config import PlotConfig  # noqa: E402
 from flextool.plot_outputs.long_table import long_table, read_wide_table  # noqa: E402
 from flextool.plot_outputs.plan import build_figure_from_plan  # noqa: E402

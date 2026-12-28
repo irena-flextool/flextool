@@ -7,19 +7,16 @@ import os
 from functools import partial
 from pathlib import Path
 
-import pandas as pd
-
 from flextool import project_paths
 from flextool._yaml_file import load_yaml_file
 from flextool.common_utils.viewer_failures import ViewerFailures
-from flextool.lean_parquet import write_lean_parquet
+from flextool.lean_parquet import write_result_table
 from flextool.process_outputs._output_settings import _parse_rename_entry, check_rename_names
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
-from flextool.process_outputs._pandas_bridge import from_pandas
-
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.config_builder import discover_dispatch_entities
-from flextool.scenario_comparison.data_models import DispatchMappings
+from flextool.scenario_comparison.data_models import DISPATCH_TABLES, DispatchMappings
 from flextool.scenario_comparison.db_reader import (
     comparison_members,
     get_scenario_results,
@@ -233,21 +230,19 @@ def comparison_unit_context(member_dirs: dict[str, Path]) -> dict:
     return {name: replay_unit_context(d) for name, d in member_dirs.items()}
 
 
-def comparison_column_units(name: str, df, unit_ctx) -> "tuple[dict | None, dict | None]":
-    """``(column metadata, row units)`` of the combined comparison table *name* for its parquet footer, as a
+def comparison_column_units(name: str, table: ResultTable, unit_ctx) -> "tuple[dict | None, dict | None]":
+    """``(column metadata, row units)`` of the compared *table* of the result *name* for its parquet footer, as a
     scenario's own parquet carries them: the units of each scenario's columns (keyed by the full column label,
     the ``scenario`` level included) and, for a table whose unit varies by row, the units per row entity.
     ``(None, None)`` for an undeclared table."""
     from flextool.process_outputs._output_meta import derive_column_meta, row_units
 
-    if not isinstance(df, pd.DataFrame):
-        return None, None
-    derived = derive_column_meta(name, df.columns, ctx=unit_ctx, rows=df.index)
+    derived = derive_column_meta(name, table.column_labels, ctx=unit_ctx, rows=table.row_labels)
     meta = {k: v.as_dict() for k, v in derived.items()} if derived else None
-    return meta, row_units(name, df.index, df.columns, unit_ctx)
+    return meta, row_units(name, table.row_labels, table.column_labels, unit_ctx)
 
 
-def unit_differences(sheets, unit_ctx) -> list[str]:
+def unit_differences(sheets: "list[tuple[str, str, ResultTable]]", unit_ctx) -> list[str]:
     """One note per comparison table whose same column has different units in different scenarios (the units are
     shown per scenario, never summed): ``[]`` without node units."""
     if not unit_ctx:
@@ -255,17 +250,15 @@ def unit_differences(sheets, unit_ctx) -> list[str]:
     from flextool.process_outputs._output_meta import SCENARIO_LEVEL, resolve_columns, row_units
 
     notes = []
-    for _sheet, raw_key, df in sheets:
-        if not isinstance(df, pd.DataFrame) or SCENARIO_LEVEL not in (df.columns.names or []):
+    for _sheet, raw_key, table in sheets:
+        if SCENARIO_LEVEL not in table.columns.columns:
             continue
-        resolved = resolve_columns(raw_key, df.columns, ctx=unit_ctx) or []
-        by_row = row_units(raw_key, df.index, df.columns, unit_ctx) or {}
-        pos = list(df.columns.names).index(SCENARIO_LEVEL)
+        resolved = resolve_columns(raw_key, table.column_labels, ctx=unit_ctx) or []
+        by_row = row_units(raw_key, table.row_labels, table.column_labels, unit_ctx) or {}
         seen: dict[tuple, set[str]] = {}
-        for col, meta in zip(df.columns, resolved):
+        for rest, meta in zip(table.columns.drop(SCENARIO_LEVEL).rows(), resolved):
             if not meta.unit:
                 continue
-            rest = tuple(col[:pos]) + tuple(col[pos + 1:])
             if by_row:
                 for entity, units in by_row.items():
                     seen.setdefault(rest + (entity,), set()).add(units.get(meta.name, ""))
@@ -280,12 +273,12 @@ def unit_differences(sheets, unit_ctx) -> list[str]:
     return notes
 
 
-def _plot_tables(combined: dict[str, pd.DataFrame], member_dirs: dict[str, Path], merges: RowMerges) -> dict:
+def _plot_tables(combined: dict[str, ResultTable], member_dirs: dict[str, Path], merges: RowMerges) -> dict:
     """The compared tables as ``compute_all_plot_plans`` takes them: per result of *combined* a function that puts the scenarios
     side by side (``None`` for a table without rows in every folder, which is a result all the same).  The years of the periods are always among them and have to be readable in every folder that has them: a
     weighted plot without the years of a scenario would be wrong."""
-    tables = {name: (lambda: None) if df.empty else partial(union_raw_data, member_dirs, name, merges)
-              for name, df in combined.items()}
+    tables = {name: (lambda: None) if table.is_empty else partial(union_raw_data, member_dirs, name, merges)
+              for name, table in combined.items()}
     return tables | {YEARS_TABLE: partial(union_raw_data, member_dirs, YEARS_TABLE, required=True)}
 
 
@@ -364,7 +357,7 @@ def run(
         db_url=db_url, parquet_subdir=parquet_subdir,
         scenario_folders=scenario_folders, merges=merges, left_out=left_out,
     )
-    combined_dfs = results.to_dict()
+    combined = results.to_dict()
 
     # Derive the project root from the participating scenarios' output
     # locations.  When sensible (see ``derive_project_root``) it roots both the
@@ -394,12 +387,8 @@ def run(
     # Load and combine dispatch mappings across all scenarios
     if scenario_folders:
         mappings = combine_dispatch_mappings(scenario_folders, parquet_subdir)
-        combined_mapping_dfs = {
-            k: v for k, v in vars(mappings).items() if v is not None
-        }
     else:
         mappings = DispatchMappings()
-        combined_mapping_dfs = {}
 
     # The dispatch data and mappings are tagged with the folder names (``combine_dispatch_mappings`` /
     # ``combine_parquet_files`` re-tag them), in the order the data holds them.
@@ -462,15 +451,18 @@ def run(
         from flextool.run_record import now_iso
         written_at = now_iso()
         write_id = new_write_id()
-        for name, df in combined_dfs.items():
-            if not df.empty:
-                col_meta, table_row_units = comparison_column_units(name, df, unit_ctx)
-                write_lean_parquet(df, os.path.join(comparison_parquet_dir, f"{name}.parquet"), write_id=write_id,
+        for name, table in combined.items():
+            if not table.is_empty:
+                col_meta, table_row_units = comparison_column_units(name, table, unit_ctx)
+                write_result_table(table, os.path.join(comparison_parquet_dir, f"{name}.parquet"), write_id=write_id,
                                    column_metadata=col_meta, row_units=table_row_units)
         # The union of the scenarios' break steps: a break of one scenario also cuts the others' lines,
         # since the scenarios share one time axis.
         write_timeline_breaks(comparison_parquet_dir, break_times)
         print(f"Wrote comparison parquets to: {comparison_parquet_dir}")
+    plot_tables = _plot_tables(combined, member_dirs, merges)
+    if not write_to_xlsx:       # only the dispatch plots read these tables from here on; the plots need the memory
+        combined, results = {}, results.only(DISPATCH_TABLES if dispatch_plots else ())
 
     # The result viewer's files: a failure in one is collected, every other output of the comparison is still
     # written, and the collected failures fail the comparison at the end (ViewerFilesFailed).
@@ -480,7 +472,7 @@ def run(
     # The failures of single plots are collected one by one inside; this item collects any other.
     with viewer_failures.item("the plot plans and the image files"):
         plots = compute_all_plot_plans(
-            _plot_tables(combined_dfs, member_dirs, merges),
+            plot_tables,
             settings['plots'], comparison_parquet_dir,
             active_settings=active_configs,
             break_times=break_times,
@@ -504,7 +496,7 @@ def run(
 
     # Generate dispatch plots
     if dispatch_plots:
-        if combined_mapping_dfs:
+        if any(members is not None for members in vars(mappings).values()):
             print("\nGenerating dispatch plots...")
             # The failures of single plots are collected one by one inside; this item collects any other.
             with viewer_failures.item("the dispatch plots"):
@@ -528,20 +520,20 @@ def run(
         filename = project_paths.comparison_workbook(len(scenario_folders))
         target_dir = excel_dir if excel_dir is not None else plot_dir
         excel_path = os.path.join(target_dir, filename)
-        # Build list of (sheet_name, raw_key, df) sorted alphabetically; the raw key gives the units.
-        sheets: list[tuple[str, str, pd.DataFrame]] = []
+        # Build list of (sheet_name, raw_key, table) sorted alphabetically; the raw key gives the units.
+        sheets: list[tuple[str, str, ResultTable]] = []
         used_names: set[str] = reserved_sheet_names()
-        for name, df in combined_dfs.items():
+        for name, table in combined.items():
             display_name, export = _parse_rename_entry(rename_raw.get(name, name))
             if not export:
                 continue
-            if (not df.empty) & (len(df) > 0):
+            if not table.is_empty:
                 # At most 31 characters, the __d / __dt suffix kept, distinct without regard to case.
                 sheet_name = excel_sheet_name(display_name, used_names)
-                sheets.append((sheet_name, name, df))
+                sheets.append((sheet_name, name, table))
         sheets.sort(key=lambda x: x[0].lower())
 
-        write_excel_with_metadata(excel_path, [(sheet, name, from_pandas(df, name)) for sheet, name, df in sheets], ctx=unit_ctx)
+        write_excel_with_metadata(excel_path, sheets, ctx=unit_ctx)
         for note in unit_differences(sheets, unit_ctx):
             print(note)
         print(f'\nWrote comparison of {len(scenario_folders)} scenarios to xlsx file: {excel_path}')

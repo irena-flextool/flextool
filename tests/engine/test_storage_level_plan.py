@@ -411,7 +411,7 @@ def test_plan_table_and_run_log(tmp_path_factory, caplog):
     import logging
 
     from flextool.engine import run_chain_from_db
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
     from tests.engine._unit_db import write_run_outputs
 
     caplog.set_level(logging.INFO)

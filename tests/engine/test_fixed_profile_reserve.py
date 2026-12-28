@@ -17,7 +17,7 @@ from spinedb_api import Array, Map
 
 from flextool.engine import run_chain_from_db
 from flextool.engine.model.core._profile_fees import _Plan
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import read_lean_parquet
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import new_db
 from tests.engine._unit_db import utf8, write_run_outputs

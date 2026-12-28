@@ -18,7 +18,7 @@ import pytest  # noqa: E402
 
 from flextool._resources import package_data_path  # noqa: E402
 from flextool.gui.result_viewer import ResultViewer  # noqa: E402
-from flextool.lean_parquet import write_lean_parquet  # noqa: E402
+from tests._support.result_frames import write_lean_parquet  # noqa: E402
 
 pytestmark = pytest.mark.gui
 

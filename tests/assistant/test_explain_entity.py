@@ -504,7 +504,7 @@ def test_max_rows_caps_each_block(ectx) -> None:
 
 @pytest.fixture(scope="module")
 def uom_explain_ctx(tmp_path_factory):
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.process_outputs._output_meta import UnitContext, derive_column_meta
     from tests.assistant.test_unit_of_measure_tools import SCENARIO
 

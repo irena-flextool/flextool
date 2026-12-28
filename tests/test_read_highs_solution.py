@@ -19,7 +19,7 @@ from polar_high import Param, Solution
 
 from flextool.engine.output._prices import solution_node_prices
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import read_lean_parquet
 from flextool.process_outputs.read_highs_solution import (
     VARIABLE_SPECS,
     VariableSpec,

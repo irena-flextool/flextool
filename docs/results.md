@@ -35,6 +35,7 @@ With `output_horizon = yes` (a debug option), `output_parquet/<scenario>/horizon
 
 - [Results of an earlier FlexTool](#results-of-an-earlier-flextool)
 - [Units in the files](#units-in-the-files)
+- [Result files in a Python script](#result-files-in-a-python-script)
 - [Costs](#costs)
 - [Cost by entity](#cost-by-entity)
 - [Prices](#prices)
@@ -118,6 +119,30 @@ in another unit each subplot gets the unit of its nodes; a plot that sums, stack
 units says `Mixed units of measure!`, and lines of several units list them (`MWh/h; m3/h`). The dispatch plots'
 y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens in your own `plot_settings.yaml`
 (or in a copy of the old default settings) is shown as written and does not follow the nodes.
+
+## Result files in a Python script
+
+A parquet file has a column per column of the result table, named by its labels, for example `('my_scenario', 'coal_plant', 'west')`, and after them the row labels (`period`, `time`) as columns of their own. With pandas alone, a script rebuilds the row and column headings like this:
+
+```python
+import ast
+import pandas as pd
+
+df = pd.read_parquet("output_parquet/my_scenario/unit_outputNode_dt_ee.parquet").set_index(["period", "time"])
+df.columns = pd.MultiIndex.from_tuples([ast.literal_eval(column) for column in df.columns])
+```
+
+`read_lean_parquet` of FlexTool also knows the names of the headings. It returns FlexTool's own table (`flextool.result_table.ResultTable`), which has the row labels, the column labels and the values as three polars tables: `rows`, `columns` and `values`. As a pandas table:
+
+```python
+import pandas as pd
+from flextool.lean_parquet import read_lean_parquet
+
+table = read_lean_parquet("output_parquet/my_scenario/unit_outputNode_dt_ee.parquet")
+df = pd.DataFrame(table.values.to_numpy(),
+                  index=pd.MultiIndex.from_tuples(table.rows.rows(), names=table.rows.columns),
+                  columns=pd.MultiIndex.from_tuples(table.columns.rows(), names=table.columns.columns))
+```
 
 ## Costs
 

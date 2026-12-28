@@ -180,7 +180,7 @@ def test_a_total_per_category_is_one_column_called_value(tmp_path: Path, write_m
     parquet files (where the column stands under the scenario ``S``)."""
     import openpyxl
 
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.process_outputs.write_outputs import write_outputs
 
     folder = tmp_path / "output_parquet" / "S"

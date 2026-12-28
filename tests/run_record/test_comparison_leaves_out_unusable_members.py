@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
+from tests._support.result_frames import read_lean_parquet, write_lean_parquet
 from flextool.run_record import RESULTS_FORMAT, write_status_atomic
 
 

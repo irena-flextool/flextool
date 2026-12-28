@@ -68,7 +68,7 @@ VALUES = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "dat
 def _table(tmp_path_factory, name: str):
     """The output table ``name`` (pandas, the scenario column level dropped), written once with the default output
     settings into a folder of its own."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt="group_co2", values=VALUES, base_chain=["init"],
                                 entities=ENTITIES, results=True)

@@ -214,50 +214,67 @@ def union_raw_data(
         if not path.is_file():
             continue
         try:
-            piece = read_wide_table(path)
+            read[scenario] = read_wide_table(path)
         except Exception as exc:  # noqa: BLE001
             if required:
                 raise
             logger.warning("union_raw_data: failed to read %s: %s", path, exc)
             unreadable.append(scenario)
-            continue
-        levels = tuple(level for level in piece.columns.columns if level != SCENARIO_LEVEL)
-        read[scenario] = replace(piece, columns=piece.columns.with_columns(pl.lit(scenario).alias(SCENARIO_LEVEL)).select(
-            SCENARIO_LEVEL, *levels))
     if not read:
         return None
-    (row_levels, column_levels), others = common_levels(
-        {scenario: (piece.rows.columns, piece.columns.columns) for scenario, piece in read.items()})
-    if others:
-        message = f"{result_key}: {LEFT_OUT.format(', '.join(others))}"
+    compared = side_by_side(read, result_key, merges, shown)
+    if compared.left_out:
+        message = f"{result_key}: {LEFT_OUT.format(', '.join(compared.left_out))}"
         if required:
             raise ValueError(message)
         logger.warning(message)
+    if shown is not None and not set(shown) & set(compared.own_rows):
+        return None
+    return replace(long_table(compared.table), left_out=tuple(
+        (why, tuple(names)) for why, names in (("other dimensions", compared.left_out), ("cannot be read", unreadable)) if names))
+
+
+class Compared(NamedTuple):
+    """The tables of one result of several scenarios side by side (:func:`side_by_side`)."""
+
+    table: ResultTable
+    #: The rows that each scenario has itself, in its own order.
+    own_rows: dict[str, pl.DataFrame]
+    #: The scenarios whose table cannot stand beside the others' (:func:`common_levels`).
+    left_out: list[str]
+
+
+def side_by_side(tables: Mapping[str, ResultTable], name: str, merges: RowMerges | None = None,
+                 shown: Collection[str] | None = None) -> Compared:
+    """The *tables* of the result *name*, by scenario, as one table with the scenario as the first column level; it replaces a level
+    ``scenario`` that a table has.
+
+    The rows are those of all scenarios in one order that keeps the order of every scenario (:class:`RowMerges`), and every
+    scenario has a cell at every row: an empty one where it does not have the row.  *shown*: only the columns of these
+    scenarios, on the rows of all.  *merges*: the row orders merged for other tables of the comparison, to reuse."""
+    tagged = {}
+    for scenario, table in tables.items():
+        levels = [level for level in table.columns.columns if level != SCENARIO_LEVEL]
+        tagged[scenario] = replace(table, columns=table.columns.with_columns(pl.lit(scenario).alias(SCENARIO_LEVEL)).select(
+            SCENARIO_LEVEL, *levels))
+    (row_levels, column_levels), left_out = common_levels(
+        {scenario: (table.rows.columns, table.columns.columns) for scenario, table in tagged.items()})
     # A scenario of another FlexTool version may name a level differently, or have the levels in another order.
     pieces: dict[str, ResultTable] = {}
-    for scenario, piece in read.items():
-        if scenario not in others:
+    for scenario, table in tagged.items():
+        if scenario not in left_out:
             rows, columns = (labels.rename(matched_levels(labels.columns, levels)).select(levels) for labels, levels in
-                             ((piece.rows, row_levels), (piece.columns, column_levels)))
-            pieces[scenario] = ResultTable(rows, columns, piece.values, result_key)
+                             ((table.rows, row_levels), (table.columns, column_levels)))
+            pieces[scenario] = ResultTable(rows, columns, table.values, name)
 
-    labels = [piece.rows for piece in pieces.values()]
-    rows, aligned = labels[0], all(other.equals(labels[0]) for other in labels[1:])
-    if not aligned:
-        rows = (RowMerges() if merges is None else merges).merged(labels, result_key)
-    drawn = [piece for scenario, piece in pieces.items() if shown is None or scenario in shown]
-    if not drawn:
-        return None
-    values = []
-    for i, piece in enumerate(drawn):
-        part = piece.values if aligned else rows.join(
-            pl.concat([piece.rows, piece.values], how="horizontal"), on=rows.columns, how="left",
-            maintain_order="left").select(piece.values.columns)
-        values.append(part.rename({name: f"{i}_{j}" for j, name in enumerate(part.columns)}))
-    columns = pl.concat([piece.columns for piece in drawn])
-    table = long_table(ResultTable(rows, columns, pl.concat(values, how="horizontal"), result_key))
-    return replace(table, left_out=tuple(
-        (why, tuple(names)) for why, names in (("other dimensions", others), ("cannot be read", unreadable)) if names))
+    own_rows = {scenario: piece.rows for scenario, piece in pieces.items()}
+    labels = list(own_rows.values())
+    rows = labels[0]
+    if not all(other.equals(rows) for other in labels[1:]):
+        rows = (RowMerges() if merges is None else merges).merged(labels, name)
+    first, *others = [piece.on_rows(rows, missing="empty") for scenario, piece in pieces.items()
+                      if shown is None or scenario in shown] or [pieces[next(iter(pieces))].at_columns([])]
+    return Compared(first.beside(*others), own_rows, left_out)
 
 
 #: What is said of the scenarios (``{}``) whose table cannot stand beside the others'.

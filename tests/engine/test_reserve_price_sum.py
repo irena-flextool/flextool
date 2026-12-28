@@ -57,7 +57,7 @@ def _summed_duals(step, r: str, ud: str, g: str) -> dict[tuple[str, str], float]
 
 
 def _price_column(wf: Path, step, r: str, ud: str, g: str) -> dict[tuple[str, str], float]:
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     files = list(Path(wf).rglob(f"v_dual_reserve__upDown__group__period__t__{step.solve_name}.parquet"))
     assert len(files) == 1, files

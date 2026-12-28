@@ -767,7 +767,7 @@ def test_compare_runs_reads_the_comparison_file_once(tmp_path: Path, tests_db: P
 
 
 def test_a_comparison_rewritten_during_the_read_is_not_used(tmp_path: Path, tests_db: Path, monkeypatch) -> None:
-    from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
+    from tests._support.result_frames import read_lean_parquet, write_lean_parquet
 
     project, _ = _comparison_project(tmp_path, tests_db)
     _build_comparison(project)

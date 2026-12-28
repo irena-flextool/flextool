@@ -5,16 +5,17 @@ Every table is written here by ``write_lean_parquet`` (as the engine writes its 
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
 import polars as pl
-import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
 from flextool import lean_parquet
-from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long, write_lean_parquet
+from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long
+from tests._support.result_frames import read_lean_parquet, write_lean_parquet
 from flextool.result_table import ResultTable
 
 
@@ -108,20 +109,24 @@ def test_a_file_written_by_pandas(tmp_path: Path) -> None:
 
 
 def test_large_files_are_read_from_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = tmp_path / "t.parquet"
+    """Also in a folder whose name polars could take for a pattern or for a partition."""
+    path = tmp_path / "S[12]_x=1" / "t.parquet"
+    path.parent.mkdir()
     write_lean_parquet(_result_frame(), path)
     monkeypatch.setattr(lean_parquet, "IN_MEMORY_MAX_BYTES", 0)
-    assert isinstance(lean_parquet._open_source(path), str)
+    assert lean_parquet._source(path) == path
     layout = lean_parquet_layout(path)
-    assert read_lean_parquet_wide(path, layout=layout).height == 3
+    assert read_lean_parquet_wide(path, layout=layout).columns == ["period", "time", *layout.physical]
+    assert layout.num_rows == lean_parquet.read_lean_parquet(path).rows.height == 3
 
 
-def test_a_partly_written_file_raises_arrow_invalid(tmp_path: Path) -> None:
+def test_a_partly_written_file_raises_an_error_of_polars(tmp_path: Path) -> None:
     path = tmp_path / "t.parquet"
     write_lean_parquet(_result_frame(), path)
     path.write_bytes(path.read_bytes()[:100])
-    with pytest.raises(pa.ArrowInvalid):
-        lean_parquet_layout(path)
+    for read in (lean_parquet_layout, lean_parquet.read_lean_parquet, lean_parquet.read_lean_parquet_write_id):
+        with pytest.raises(pl.exceptions.PolarsError):
+            read(path)
 
 
 def test_a_one_level_multiindex_column_axis_keys_by_value(tmp_path: Path) -> None:
@@ -163,7 +168,7 @@ def test_to_long_refuses_a_level_that_is_a_row_and_a_column_level() -> None:
 
 def test_solve_labels_round_trip_in_the_footer(tmp_path):
     """#210: the investment tables keep their {period: solve} labels in the footer for a parquet replay."""
-    from flextool.lean_parquet import read_lean_parquet_solve_labels, write_lean_parquet
+    from flextool.lean_parquet import read_lean_parquet_solve_labels
 
     df = pd.DataFrame({"x": [1.0, 2.0]}, index=pd.Index(["p1", "p2"], name="period"))
     write_lean_parquet(df, tmp_path / "a.parquet", solve_labels={"p1": "invest_a", "p2": "invest_b"})
@@ -187,11 +192,33 @@ def test_a_file_of_4_8_3_and_one_of_today_hold_the_same_table(tmp_path: Path) ->
     table = ResultTable(rows, columns, pl.DataFrame({"a": [1.0, None, 3.0], "b": [10.0, 20.0, 30.0]}))
     lean_parquet.write_result_table(table, new, **notes)
     for path in (old, new):
-        back = lean_parquet.read_result_table(path)
+        back = lean_parquet.read_lean_parquet(path)
         assert back.rows.equals(rows) and back.columns.equals(columns) and back.values.equals(table.values), path
         assert lean_parquet.read_lean_parquet_column_meta(path) == notes["column_metadata"]
         assert lean_parquet.read_lean_parquet_solve_labels(path) == notes["solve_labels"]
         assert lean_parquet.read_lean_parquet_row_units(path) == notes["row_units"]
-    pd.testing.assert_frame_equal(lean_parquet.read_lean_parquet(new), lean_parquet.read_lean_parquet(old))
+    pd.testing.assert_frame_equal(read_lean_parquet(new), read_lean_parquet(old))
     assert b"flextool" in pq.read_schema(old).metadata
     assert b"flextool" not in (pq.read_schema(new).metadata or {})
+
+
+def test_the_recipe_of_the_documentation_gives_the_dataframe(tmp_path: Path) -> None:
+    """The code of ``docs/results.md`` that makes a pandas table of a result file, for a script of a user."""
+    frame = _result_frame()
+    write_lean_parquet(frame, tmp_path / "unit_outputNode_dt_ee.parquet")
+    text = (Path(__file__).parents[1] / "docs" / "results.md").read_text(encoding="utf-8")
+    recipes = re.findall(r"```python\n(.*?)```", text, flags=re.S)
+    assert len(recipes) == 2
+    for recipe in recipes:
+        found: dict = {}
+        exec(recipe.replace("output_parquet/my_scenario", tmp_path.as_posix()), found)
+        pd.testing.assert_frame_equal(found["df"], frame, check_names="flextool" in recipe)
+        assert found["df"].index.names == ["period", "time"]
+
+
+def test_a_set_written_by_pandas_is_a_set(tmp_path: Path) -> None:
+    """A frame of labels without an index has no values."""
+    path = tmp_path / "group_node.parquet"
+    pd.DataFrame({"group": ["g1", "g2"], "node": ["west", "east"]}).to_parquet(path)
+    table = lean_parquet.read_lean_parquet(path)
+    assert table.is_set and table.rows.rows() == [("g1", "west"), ("g2", "east")] and table.rows.columns == ["group", "node"]

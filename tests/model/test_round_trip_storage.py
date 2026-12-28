@@ -391,7 +391,7 @@ def test_r6_cost_direction(tmp_path_factory, method) -> None:
 def test_r6_cost_table_equals_the_objective_term(tmp_path_factory, method) -> None:
     """The result table books the same other operational cost as the objective: R1's 6225 (the units' costs) plus
     R6's cost of the paying directions only (1-h steps of weight 1)."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
     from tests.engine._unit_db import write_run_outputs
 
     entities = _base(**R1_BASE)[0] + _round_trip()[0]

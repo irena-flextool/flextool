@@ -12,7 +12,7 @@ specs/dispatch_scenario_identity_retag.md.
 
 import pandas as pd
 
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import frame, members, write_lean_parquet
 from flextool.scenario_comparison.data_models import DispatchMappings
 from flextool.scenario_comparison.db_reader import combine_parquet_files
 from flextool.scenario_comparison.dispatch_mappings import (
@@ -24,8 +24,8 @@ from flextool.scenario_comparison.dispatch_mappings import (
 def _multi_mappings(tags: list[str]) -> DispatchMappings:
     df = pd.DataFrame(
         {"scenario": tags, "group": ["elec"] * len(tags)}
-    ).set_index("scenario")
-    return DispatchMappings(dispatch_groups=df)
+    )
+    return DispatchMappings(dispatch_groups=members(df))
 
 
 def test_data_scenario_tags_preserves_folder_order_and_dedups():
@@ -72,7 +72,7 @@ def test_combine_parquet_files_retags_columns_to_folder(tmp_path):
     combined = combine_parquet_files(
         {"unit_outputNode_dt_ee.parquet": files}, num_scenarios=2,
     )
-    df = combined["unit_outputNode_dt_ee"]
+    df = frame(combined["unit_outputNode_dt_ee"])
     # The two folders survive as DISTINCT scenario identities (not merged
     # under the shared model tag 'A'), keyed by folder name.
     assert set(df.columns.get_level_values("scenario")) == {"A_1", "A_2"}
@@ -93,7 +93,7 @@ def test_combine_parquet_files_noop_when_tag_equals_folder(tmp_path):
         {"unit_outputNode_dt_ee.parquet": files}, num_scenarios=2,
     )
     assert set(
-        combined["unit_outputNode_dt_ee"].columns.get_level_values("scenario")
+        frame(combined["unit_outputNode_dt_ee"]).columns.get_level_values("scenario")
     ) == {"A", "B"}
 
 

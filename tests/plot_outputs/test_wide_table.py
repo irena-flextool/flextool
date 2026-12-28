@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from flextool.plot_outputs import long_table as plots
 from flextool.plot_outputs.long_table import read_wide_table
 from tests._support.result_frames import long_table

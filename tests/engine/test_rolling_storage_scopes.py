@@ -546,7 +546,7 @@ def test_storage_usage_output(under_two_hour_rolls, tmp_path):
     import contextlib
     import io
 
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
     from flextool.process_outputs.out_storage import storage_usage
     from flextool.process_outputs.write_outputs import write_outputs
 

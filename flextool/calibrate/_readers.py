@@ -6,15 +6,6 @@ dicts.  Nothing here solves, mutates the DB, or touches the network — they
 are pure readers, so the loop can call them once per iteration and the
 tests can point them straight at real parquets.
 
-Why :func:`flextool.lean_parquet.read_lean_parquet` and not
-``pd.read_parquet``
--------------------------------------------------------------------
-FlexTool writes these tables with a compact custom footer that records the
-MultiIndex level names; a raw ``pd.read_parquet`` returns flat
-string-tuple column names and loses the level structure the group-bys here
-rely on.  :func:`read_lean_parquet` reconstructs the real row/column
-MultiIndex, so ``groupby(level=...)`` works.
-
 Signals
 -------
 * ``node_slack_up_d_e`` — per-node unserved-energy up-slack (annual MWh,
@@ -35,7 +26,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import polars as pl
+
 from flextool.lean_parquet import read_lean_parquet
+from flextool.result_table import ResultTable
 
 # Registry keys of the parquet tables read here.  Resolved to on-disk
 # basenames through P2's registry helper so a schema rename breaks loudly
@@ -59,6 +53,12 @@ def _resolve_filename(key: str) -> str:
     return _registry_filename(key)
 
 
+def _sums_by(table: ResultTable, level: str) -> dict[str, float]:
+    """The sum of all cells of *table* per label of the column level *level*, the labels sorted."""
+    sums = table.sum_columns([level], sort=True)
+    return dict(zip(sums.columns[level], sums.values.sum().row(0))) if sums.columns.height else {}
+
+
 def read_residual_unserved(assess_dir: Path) -> dict[str, float]:
     """Return ``{node: total_unserved_MWh}`` from ``node_slack_up_d_e``.
 
@@ -67,41 +67,20 @@ def read_residual_unserved(assess_dir: Path) -> dict[str, float]:
     always-present adequacy signal the loop converges on.
     """
     path = Path(assess_dir) / _resolve_filename(_SLACK_KEY)
-    df = read_lean_parquet(path)
-    # columns: (scenario, node); index: period.  Sum over periods, then
-    # collapse any scenario level so the key is the node name.
-    totals = df.sum(axis=0).groupby(level="node").sum()
-    return {str(node): float(val) for node, val in totals.items()}
+    return _sums_by(read_lean_parquet(path), "node")
 
 
-def read_residual_unserved_dt(assess_dir: Path) -> dict[str, "object"]:
-    """Return ``{node: DataFrame[period, time, value]}`` from ``node_slack_up_dt_e``.
+def read_residual_unserved_dt(assess_dir: Path) -> dict[str, dict[tuple[str, str], float]]:
+    """Return ``{node: {(period, time): unserved}}`` from ``node_slack_up_dt_e``, without the steps that have none.
 
-    The per-``(period, time)`` companion to :func:`read_residual_unserved`:
-    where that reader collapses the up-slack to one annual MWh per node, this
-    one keeps the FULL per-timestep profile UNFOLDED onto the base timeline —
-    the stress SHAPE the ``timed`` sizer redistributes the additive margin
-    over.  ``node_slack_up_dt_e`` has row index ``(period, time)`` and column
-    levels ``(scenario, node)``; per node the scenario level is collapsed
-    (summed) and the result returned as a tidy pandas frame with columns
-    ``period``, ``time``, ``value`` (one row per non-null base cell).
-
-    Read with :func:`read_lean_parquet` (never ``pd.read_parquet``) so the
-    ``(period, time)`` / ``(scenario, node)`` MultiIndex is reconstructed.
-    A node absent from the table (no slack rows) simply has no key.
+    The companion of :func:`read_residual_unserved` per step of the base timeline: the SHAPE of the stress, over which the
+    ``timed`` sizer spreads the additive margin.  The scenario level is summed; a node that is served at every step has no key.
     """
-    path = Path(assess_dir) / _resolve_filename(_SLACK_KEY_DT)
-    df = read_lean_parquet(path)
-    out: dict[str, object] = {}
-    node_level = df.columns.get_level_values("node")
-    for node in dict.fromkeys(node_level):  # ordered-unique node names
-        sub = df.loc[:, node_level == node]
-        # Collapse any scenario level → one value per (period, time) row.
-        series = sub.sum(axis=1)
-        frame = series.reset_index()
-        frame.columns = ["period", "time", "value"]
-        out[str(node)] = frame
-    return out
+    slack = read_lean_parquet(Path(assess_dir) / _resolve_filename(_SLACK_KEY_DT)).sum_columns(["node"])
+    steps = slack.rows.select("period", "time").rows()
+    cells = {node: {step: value for step, value in zip(steps, values) if value != 0.0}
+             for node, values in zip(slack.columns["node"], slack.values.iter_columns())}
+    return {node: unserved for node, unserved in cells.items() if unserved}
 
 
 def read_curtailment_by_sink(assess_dir: Path) -> dict[str, float]:
@@ -118,9 +97,7 @@ def read_curtailment_by_sink(assess_dir: Path) -> dict[str, float]:
     path = Path(assess_dir) / _resolve_filename(_CURTAILMENT_KEY)
     if not path.is_file():
         return {}
-    df = read_lean_parquet(path)
-    totals = df.sum(axis=0).groupby(level="sink").sum()
-    return {str(sink): float(val) for sink, val in totals.items()}
+    return _sums_by(read_lean_parquet(path), "sink")
 
 
 def read_slack_penalty(assess_dir: Path) -> tuple[float, dict[str, float]]:
@@ -136,18 +113,12 @@ def read_slack_penalty(assess_dir: Path) -> tuple[float, dict[str, float]]:
     path = Path(assess_dir) / _resolve_filename(_COST_KEY)
     if not path.is_file():
         return 0.0, {}
-    df = read_lean_parquet(path)
-    is_penalty = df.columns.get_level_values("category") == _SLACK_PENALTY_CATEGORY
-    penalty = df.loc[:, is_penalty]
-    if penalty.shape[1] == 0:
+    penalty = read_lean_parquet(path).where(columns=pl.col("category") == _SLACK_PENALTY_CATEGORY)
+    if not penalty.values.width:
         return 0.0, {}
-    # One value per (period, node) row across the selected penalty
-    # column(s); collapse periods (and any scenario level) per node.
-    per_row = penalty.sum(axis=1)
-    per_node = per_row.groupby(level="node").sum()
-    by_node = {str(node): float(val) for node, val in per_node.items()}
-    total = float(per_row.sum())
-    return total, by_node
+    per_node = penalty.sum_columns([]).sum_rows(["node"])
+    by_node = dict(sorted(zip(per_node.rows["node"], per_node.values["c0"])))
+    return sum(by_node.values()), by_node
 
 
 def read_unit_capacity_total(assess_dir: Path) -> dict[str, float]:
@@ -177,12 +148,9 @@ def read_unit_capacity_total(assess_dir: Path) -> dict[str, float]:
     representative-period selection.
     """
     path = Path(assess_dir) / _resolve_filename(_UNIT_CAPACITY_KEY)
-    df = read_lean_parquet(path)
-    # Select the ``total`` parameter column, collapsing any scenario level so
-    # the result is a Series indexed by (unit, period).
-    total = df.xs("total", level="parameter", axis=1).sum(axis=1)
-    per_unit = total.groupby(level="unit").max().dropna()
-    return {str(unit): float(val) for unit, val in sorted(per_unit.items())}
+    total = read_lean_parquet(path).pick(pl.DataFrame({"parameter": ["total"]})).sum_columns([])
+    per_unit = total.rows.select("unit").with_columns(total.values["c0"]).group_by("unit").max()
+    return dict(per_unit.sort("unit").rows())
 
 
 def read_total_system_cost(assess_dir: Path) -> float:
@@ -204,8 +172,7 @@ def read_total_system_cost(assess_dir: Path) -> float:
     summed to the scalar total.
     """
     path = Path(assess_dir) / _resolve_filename(_TOTAL_COST_KEY)
-    df = read_lean_parquet(path)
-    return float(df.to_numpy().sum())
+    return read_lean_parquet(path).values.sum().sum_horizontal().item()
 
 
 __all__ = [

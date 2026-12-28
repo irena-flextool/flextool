@@ -53,7 +53,7 @@ def _later_results_folder(base: Path, name: str) -> Path:
     folder.mkdir(parents=True)
     capacity = pd.DataFrame([[100.0]], index=pd.Index(["p2020"], name="period"),
                             columns=pd.Index(["coal"], name="unit"))
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
 
     write_lean_parquet(pd.concat({name: capacity}, axis=1, names=["scenario"]), folder / "unit_capacity_ed_p.parquet")
     write_status_atomic(folder, _record())
@@ -80,7 +80,7 @@ def test_replotting_a_later_folder_warns_and_reads_on(tmp_path: Path, monkeypatc
         read.append(path)
         raise RuntimeError("read")
 
-    monkeypatch.setattr(wo, "read_result_table", stop_reading)
+    monkeypatch.setattr(wo, "read_lean_parquet", stop_reading)
     with caplog.at_level(logging.WARNING):
         try:
             wo.write_outputs("base", output_location=str(tmp_path), subdir="base", read_parquet_dir=True,

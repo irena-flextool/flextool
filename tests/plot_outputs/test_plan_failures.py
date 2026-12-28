@@ -11,7 +11,7 @@ import pytest
 
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.plot_outputs.orchestrator import YEARS_TABLE, compute_all_plot_plans, write_plot_files
-from tests._support.result_frames import plot_tables
+from tests._support.result_frames import plot_tables, table
 
 PERIODS = pd.Index(["p1", "p2"], name="period")
 BARS = {"map_dimensions_for_plots": ["d_e", "b_g"]}
@@ -149,8 +149,8 @@ def test_an_empty_table_is_a_result_of_the_run(tmp_path, caplog):
     from flextool.scenario_comparison.orchestrator import _plot_tables
     from flextool.scenario_comparison.plan_union import RowMerges
 
-    empty = pd.DataFrame({("S", "x"): [1.0]}, index=PERIODS[:1]).iloc[:0]
-    tables = _plot_tables({"b_d_e": empty}, {"S": tmp_path / "S"}, RowMerges())
+    empty = pd.DataFrame({("S", "x"): [1.0]}, index=PERIODS[:1]).iloc[:0].rename_axis(columns=["scenario", "unit"])
+    tables = _plot_tables({"b_d_e": table(empty)}, {"S": tmp_path / "S"}, RowMerges())
     with caplog.at_level(logging.DEBUG, logger="flextool.plot_outputs.orchestrator"):
         assert compute_all_plot_plans(tables, {**_settings(default=BARS), "a_d_e": {}, "c_d_e": BARS},
                                       active_settings=["default"]) == []

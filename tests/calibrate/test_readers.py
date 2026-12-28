@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from flextool.calibrate._readers import read_curtailment_by_sink, read_residual_unserved, read_slack_penalty
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 
 PERIODS = pd.Index(["p1", "p2"], name="period")
 

@@ -1043,7 +1043,7 @@ class TestPGLibCase14Integration:
         #     produced by the ``dc_power_flow`` output func
         #     (out_ancillary.py:370) and aggregated by ``write_outputs``
         #     with a top-level ``scenario`` column axis.
-        from flextool.lean_parquet import read_lean_parquet
+        from tests._support.result_frames import read_lean_parquet
 
         from tests._support.solve_summary import summary_objectives
 

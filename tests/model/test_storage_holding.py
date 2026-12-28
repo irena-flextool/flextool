@@ -520,7 +520,7 @@ def test_h15_window_and_start_level_see_the_seam(tmp_path_factory) -> None:
     (3.0, dict(invest_method="retire_total", retire_min_total=200.0, retire_max_total=200.0), 50.0, 2.439508)],
     ids=["built", "retired"])
 def test_h16_the_reported_loss_counts_the_decided_capacity(tmp_path_factory, existing, decision, baseline, loss) -> None:
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     entities, values = _storage(
         unit_size_energy=100.0, unit_size_flow=30.0, storage_state_reference_value=0.5, storage_max_advance_time=1.0,

@@ -328,7 +328,7 @@ def _preloaded(table: _query.Table, q: _query.Query, write_id: str) -> _query.Ta
     loaded = _query.preload(table, q)
     try:
         same = read_lean_parquet_write_id(table.path) == write_id
-    except Exception:  # noqa: BLE001 — OSError, or pyarrow's error for a file being written
+    except Exception:  # noqa: BLE001 — OSError, or polars' error for a file being written
         same = False
     return loaded if same else None
 

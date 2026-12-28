@@ -3,7 +3,7 @@
 Functions:
 - read_scenario_folders  : read result folder→output location mapping from the Output-info DB
 - collect_parquet_files  : gather parquet paths grouped by filename
-- combine_parquet_files  : concat per-scenario parquets into combined DataFrames
+- combine_parquet_files  : the scenarios' tables of each result side by side
 - get_scenario_results   : top-level convenience (returns TimeSeriesResults)
 - comparison_members / write_comparison_metadata : the ``_metadata.json`` of the comparison files
 """
@@ -16,14 +16,15 @@ import os
 import tempfile
 from pathlib import Path
 
-import pandas as pd
+import polars as pl
+
 from flextool import project_paths
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet
-from flextool.scenario_comparison.data_models import TimeSeriesResults
-from flextool.process_outputs._pandas_bridge import index_labels
-from flextool.scenario_comparison.plan_union import LEFT_OUT, RowMerges, common_levels, matched_levels
+from flextool.result_table import ResultTable
+from flextool.scenario_comparison.data_models import _DISPATCH_MAPPING_FILENAMES, TimeSeriesResults
+from flextool.scenario_comparison.plan_union import LEFT_OUT, RowMerges, side_by_side
 from flextool.scenario_key import recorded_runs
 
 logger = logging.getLogger(__name__)
@@ -187,133 +188,69 @@ def collect_parquet_files(
 def combine_parquet_files(
     files_by_name: dict[str, list[tuple[str, Path]]],
     num_scenarios: int = 0,
-    row_order: dict[str, dict[str, pd.Index]] | None = None,
+    row_order: dict[str, dict[str, pl.DataFrame]] | None = None,
     merges: RowMerges | None = None,
     left_out: dict[str, list[str]] | None = None,
-) -> dict[str, pd.DataFrame]:
-    """Combine parquet files across scenarios into dataframes.
+) -> dict[str, ResultTable]:
+    """The tables of each result of the scenarios side by side, the scenario as the first column level
+    (:func:`~flextool.scenario_comparison.plan_union.side_by_side`).
 
-    The parquet files are expected to have scenario information in a multi-index
-    column level (highest level), so they are appended along the column axis.
+    The scenario of a column is the name of its folder, not the model scenario in the file, so two folders with the same model
+    scenario stay apart.  The dispatch mappings, which have no values, are left out: :mod:`dispatch_mappings` reads them.
 
     Parameters
     ----------
     files_by_name : dict
         Dictionary mapping filename to list of (scenario_name, file_path) tuples
     num_scenarios : int
-        Total number of scenarios being combined (for warning about missing files)
+        Total number of scenarios being combined (for the log about missing files)
     row_order : dict, optional
-        Filled with ``{variable: {scenario: row index}}``: each scenario's own rows in
-        the order of its file.  The combined row index is the union of the scenarios'
-        rows in one merged order (:func:`_in_merged_order`); pass this to ``TimeSeriesResults.from_dict`` so a
-        per-scenario slice keeps its own rows and order.
+        Filled with ``{variable: {scenario: rows}}``: each scenario's own rows in the order of its file.  Pass this to
+        ``TimeSeriesResults.from_dict``, so that the table of one scenario has its own rows and order.
     merges : RowMerges, optional
         Takes the merged row orders, for the comparison's plots to reuse.
     left_out : dict, optional
         Filled with ``{variable: scenarios}``: those whose table cannot stand beside the others'
         (:func:`~flextool.scenario_comparison.plan_union.common_levels`).
-
-    Returns
-    -------
-    dict
-        Dictionary mapping filename (without extension) to combined dataframe
     """
-    combined_dfs: dict[str, pd.DataFrame] = {}
+    combined: dict[str, ResultTable] = {}
     merges = RowMerges() if merges is None else merges
-
     for filename, scenario_files in files_by_name.items():
-        variable_name = filename.replace('.parquet', '')
-
-        read: dict[str, pd.DataFrame] = {}
-
-        for scenario_name, file_path in scenario_files:
+        name = filename.replace('.parquet', '')
+        if name in _DISPATCH_MAPPING_FILENAMES:
+            continue
+        read: dict[str, ResultTable] = {}
+        for scenario, path in scenario_files:
             try:
-                df = read_lean_parquet(file_path)
-                # Deduplicate index (can occur with overlapping solve windows)
-                if df.index.duplicated().any():
-                    df = df[~df.index.duplicated(keep='last')]
-                # Re-tag the scenario column level to the folder identity
-                # (the loop key) so two folders holding the same model
-                # scenario stay distinct and all downstream slicing keys off
-                # the folder name.  No-op (and byte-identical) when the
-                # baked-in tag already equals the folder, e.g. the DB/CLI
-                # path.  See specs/dispatch_scenario_identity_retag.md.
-                if (
-                    isinstance(df.columns, pd.MultiIndex)
-                    and 'scenario' in df.columns.names
-                ):
-                    src = list(df.columns.get_level_values('scenario').unique())
-                    if src != [scenario_name]:
-                        df = df.rename(
-                            columns={s: scenario_name for s in src},
-                            level='scenario',
-                        )
-                elif (
-                    not isinstance(df.columns, pd.MultiIndex)
-                    and df.columns.name == 'scenario'
-                ):
-                    # Entity-less variables (e.g. period-indexed costs ``_p_``)
-                    # carry a single-level column index named 'scenario'.  The
-                    # MultiIndex branch above skips these, so two folders that
-                    # share a baked model tag (``trade_only_shipping_4`` and
-                    # ``_2`` both baked as ``trade_only_shipping``) would emit
-                    # duplicate columns after the cross-scenario concat and
-                    # crash the downstream ``stack``.  Re-tag here too.
-                    src = list(df.columns.unique())
-                    if src != [scenario_name]:
-                        df = df.rename(columns={s: scenario_name for s in src})
-                read[scenario_name] = df
-
+                read[scenario] = _last_of_each_row(read_lean_parquet(path))
             except Exception as e:
-                print(f"Error reading {file_path} for scenario {scenario_name}: {e}")
-                continue
-
-        if read:
-            levels, others = common_levels({s: (df.index.names, df.columns.names) for s, df in read.items()})
-            if others:
-                print(f"{variable_name}: {LEFT_OUT.format(', '.join(others))}")
-                if left_out is not None:
-                    left_out[variable_name] = others
-            dfs_to_append = [_with_levels(df, *levels) for s, df in read.items() if s not in others]
-            own_rows = {s: df.index for s, df in zip((s for s in read if s not in others), dfs_to_append)}
-            combined_df = _in_merged_order(pd.concat(dfs_to_append, axis=1), dfs_to_append, variable_name, merges)
-            combined_dfs[variable_name] = combined_df
-            if row_order is not None:
-                row_order[variable_name] = own_rows
-            if num_scenarios > 0 and len(dfs_to_append) < num_scenarios:
-                # A result that only some scenarios write (a feature the others do not use): normal, not a problem.
-                logger.debug("Found and combined only %d out of %d possible files for variable '%s' (shape: %s)",
-                             len(dfs_to_append), num_scenarios, variable_name, combined_df.shape)
-        else:
+                print(f"Error reading {path} for scenario {scenario}: {e}")
+        if not read:
             print(f"Warning: No valid data found for {filename}")
-
-    return combined_dfs
-
-
-def _with_levels(df: pd.DataFrame, row_levels: tuple, column_levels: tuple) -> pd.DataFrame:
-    """*df* with the levels *row_levels* and *column_levels* (as many as its own), by :func:`matched_levels`: side by side, pandas
-    drops the name of a level that the scenarios name differently, and pairs the levels by position."""
-    axes = []
-    for own, levels in ((df.index, row_levels), (df.columns, column_levels)):
-        if tuple(own.names) != levels:
-            if all(None not in names and len(set(names)) == len(names) for names in (own.names, levels)):
-                match = matched_levels(own.names, levels)
-                own = own.set_names([match[name] for name in own.names])
-                own = own.reorder_levels(list(levels)) if own.nlevels > 1 else own
-            else:           # a level without a name of its own: there is only the position
-                own = own.set_names(list(levels))
-        axes.append(own)
-    return df.set_axis(axes[0], axis=0).set_axis(axes[1], axis=1)
+            continue
+        compared = side_by_side(read, name, merges)
+        combined[name] = compared.table
+        if compared.left_out:
+            print(f"{name}: {LEFT_OUT.format(', '.join(compared.left_out))}")
+            if left_out is not None:
+                left_out[name] = compared.left_out
+        if row_order is not None:
+            row_order[name] = compared.own_rows
+        if len(compared.own_rows) < num_scenarios:
+            # A result that only some scenarios write (a feature the others do not use): normal, not a problem.
+            logger.debug("Found and combined only %d out of %d possible files for variable '%s' (%d x %d)", len(compared.own_rows),
+                         num_scenarios, name, compared.table.rows.height, compared.table.values.width)
+    return combined
 
 
-def _in_merged_order(union: pd.DataFrame, pieces: list[pd.DataFrame], name: str, merges: RowMerges) -> pd.DataFrame:
-    """*union* (the scenarios' tables *pieces* of the result *name* side by side) with its rows in the merged order of the
-    scenarios (:meth:`~flextool.scenario_comparison.plan_union.RowMerges.merged`)."""
-    if all(piece.index.equals(union.index) for piece in pieces):
-        return union
-    rows = merges.merged([index_labels(piece.index, "level") for piece in pieces], name)
-    places = index_labels(union.index, "level").with_row_index("__place")
-    return union.iloc[rows.join(places, on=rows.columns, how="left", maintain_order="left")["__place"].to_numpy()]
+def _last_of_each_row(table: ResultTable) -> ResultTable:
+    """*table* with the last row of each label (overlapping solve windows can write a row again)."""
+    if table.is_set:
+        raise ValueError("it has no values")
+    if not table.rows.is_duplicated().any():
+        return table
+    places = table.rows.with_row_index("__place").group_by(table.rows.columns).agg(pl.col("__place").last())["__place"]
+    return table.at_rows(places.sort())
 
 
 def build_scenario_folders_from_dir(
@@ -392,7 +329,7 @@ def get_scenario_results(
     print(f"Found {len(files_by_name)} unique result variables from parquet subdirectories")
 
     num_scenarios = len(scenario_folders)
-    row_order: dict[str, dict[str, pd.Index]] = {}
+    row_order: dict[str, dict[str, pl.DataFrame]] = {}
     combined_dfs = combine_parquet_files(files_by_name, num_scenarios=num_scenarios, row_order=row_order,
                                          merges=merges, left_out=left_out)
 

@@ -21,7 +21,7 @@ from flextool.calibrate import (
     assess_solve,
     default_required_outputs,
 )
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from flextool.run_record import RESULTS_FORMAT, RUN_STATUS_FILE
 
 

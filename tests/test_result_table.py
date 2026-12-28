@@ -8,7 +8,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from flextool.lean_parquet import read_result_table, write_result_table
+from flextool.lean_parquet import read_lean_parquet, write_result_table
 from flextool.process_outputs._csv_tables import write_table_csv
 from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.process_outputs.solve_order import with_solves
@@ -257,7 +257,7 @@ COSTS = ResultTable.total(pl.DataFrame({"category": ["starts", "co2"]}), pl.Seri
 def test_a_table_comes_back_from_parquet_as_it_was(tmp_path: Path, table: ResultTable):
     path = tmp_path / f"{table.name}.parquet"
     write_result_table(table.under("scenario", "S1"), path)
-    back = read_result_table(path).without_first_level()
+    back = read_lean_parquet(path).without_first_level()
     assert back.name == table.name
     assert back.rows.equals(table.rows) and back.rows.schema == table.rows.schema
     assert back.columns.equals(table.columns) and back.values.equals(table.values)

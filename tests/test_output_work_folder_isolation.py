@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from flextool.engine import run_chain_from_db
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import read_lean_parquet
 from flextool.process_outputs.write_outputs import _group_entity_invest, write_outputs
 from tests._support.output_compare import diff_output_trees
 from tests.engine._unit_db import FULLYEAR_ROLL_CHAIN, fullyear_roll_first_hours, make_db

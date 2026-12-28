@@ -383,7 +383,7 @@ def _run_wf(tmp_path_factory, alt: str, values: list, *, entities=None, chain=CH
 
 def _reported(wf: Path, solve: str) -> dict[tuple[str, str], float]:
     """output_raw/v_self_discharge__<solve>.parquet, battery column, by (d, t) — the file must exist and hold rows."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     path = wf / "output_raw" / f"v_self_discharge__{solve}.parquet"
     assert path.exists(), f"no v_self_discharge output for {solve}"
@@ -589,7 +589,7 @@ def _self_discharge_all_rows(step, out_dir: Path):
     writer's handling of the forecast-branch rows is checked by giving it the whole LP row set as realized."""
     import dataclasses
 
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
     from flextool.process_outputs.read_highs_solution import write_v_self_discharge
 
     st = utf8(step.solution.value("v_state")).select(pl.col("d").alias("period"), pl.col("t").alias("step"))
@@ -608,7 +608,7 @@ def test_output_stochastic(tmp_path_factory):
     exactly those rows and non-zero values; the model's previous-state columns are the writer's links.  The
     reservoir is bind_forward_only + fix_start: each forecast's first-step row starts from the start state (no
     self-wrap); the values are compared with the LP in test_output_stochastic_values."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     steps = _shared_run_json(tmp_path_factory, STOCH_JSON, "2_day_stochastic_dispatch",
                       [["storage", "hydro_reservoir", "self_discharge_loss", 0.01]], "sd_stoch")

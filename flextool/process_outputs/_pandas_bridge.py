@@ -11,12 +11,12 @@ import polars as pl
 from flextool.result_table import ResultTable
 
 
-def index_labels(index: "pd.Index | pl.DataFrame", prefix: "str | None" = None) -> pl.DataFrame:
-    """The labels of *index* (a frame of labels as it is) as text, one column per level; a missing label is "".  A level without a name is "", with *prefix*
-    ``<prefix>_<i>``.  A level name used twice raises ``ValueError``."""
+def index_labels(index: "pd.Index | pl.DataFrame") -> pl.DataFrame:
+    """The labels of *index* (a frame of labels as it is) as text, one column per level; a missing label is "", and so is the
+    name of a level without one.  A level name used twice raises ``ValueError``."""
     if isinstance(index, pl.DataFrame):
         return index
-    names = [str(n) if n is not None else "" if prefix is None else f"{prefix}_{i}" for i, n in enumerate(index.names)]
+    names = [str(n) if n is not None else "" for n in index.names]
     if len(set(names)) != len(names):
         raise ValueError(f"a result table with two levels of the same name: {names}")
     if isinstance(index, pd.MultiIndex):

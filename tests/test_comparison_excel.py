@@ -13,6 +13,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
+from tests._support.result_frames import table
+
 
 class TestComparisonExcelDirectory(unittest.TestCase):
     """Test that comparison Excel is written to the plot_dir."""
@@ -36,7 +38,7 @@ class TestComparisonExcelDirectory(unittest.TestCase):
         from flextool.scenario_comparison.data_models import TimeSeriesResults
 
         # Create minimal fake results
-        fake_df = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+        fake_df = table(pd.DataFrame({"a": [1, 2], "b": [3, 4]}))
         fake_results = TimeSeriesResults()
         fake_results.unit_flow__dt = fake_df
 
@@ -88,7 +90,7 @@ class TestComparisonExcelDirectory(unittest.TestCase):
         """Ensure no 'output_excel_comparison' directory is created."""
         from flextool.scenario_comparison.data_models import TimeSeriesResults
 
-        fake_df = pd.DataFrame({"a": [1]})
+        fake_df = table(pd.DataFrame({"a": [1]}))
         fake_results = TimeSeriesResults()
         fake_results.unit_flow__dt = fake_df
 

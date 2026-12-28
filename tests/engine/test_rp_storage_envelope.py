@@ -238,7 +238,7 @@ def test_blend_of_blocks_of_different_lengths_takes_whole_blocks(tmp_path_factor
 # ── The stored level rebuilt on the base period's time steps (storage_state_rp_dt_e) ────────────────────────────
 
 def _level(folder):
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     df = read_lean_parquet(folder / "storage_state_rp_dt_e.parquet")
     df = df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df

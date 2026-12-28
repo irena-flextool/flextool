@@ -48,70 +48,27 @@ def discover_dispatch_entities(
     the settings in this order they stay where the plots showed them.  Empty
     lists when a class has no members.
     """
-    node_groups: set[str] = set()
-    flow_groups: set[str] = set()
-    units: set[str] = set()
-    connections: set[str] = set()
+    def names_in(attrs: tuple[str, ...], *levels: str) -> set[str]:
+        """The labels of the first of *levels* that each of the mappings *attrs* has."""
+        found: set[str] = set()
+        for members in (getattr(mappings, attr) for attr in attrs):
+            level = next((level for level in levels if members is not None and level in members.columns), None)
+            if level is not None:
+                found.update(members[level])
+        return found
 
-    # --- nodeGroups: the dispatch group(s) being plotted (group__node). ---
-    dispatch_groups_df = mappings.dispatch_groups
-    if dispatch_groups_df is not None and not dispatch_groups_df.empty:
-        if 'group' in dispatch_groups_df.columns:
-            node_groups.update(str(g) for g in dispatch_groups_df['group'].unique())
-
-    # --- flowGroups: the processGroup aggregate names (unit/connection
-    #     aggregates that stack as items in the dispatch plot). ---
-    for pg_attr in (
-        'processGroup_Unit_to_group',
-        'processGroup_Group_to_unit',
-        'processGroup_Connection',
-    ):
-        pg_df = getattr(mappings, pg_attr, None)
-        if pg_df is not None and not pg_df.empty and 'group_aggregate' in pg_df.columns:
-            flow_groups.update(str(g) for g in pg_df['group_aggregate'].unique())
-
-    # --- Individual unit names (bare entity, not the composite) ---
-    # processGroup_*_members carry the units/connections that DO aggregate but
-    # are still useful per-entity colors when shown individually; the
-    # not_in_aggregate_* fields carry the units/connections shown un-aggregated.
-    for unit_attr in (
-        'processGroup_unit_to_node_members',
-        'processGroup_node_to_unit_members',
-        'not_in_aggregate_unit_to_node',
-        'not_in_aggregate_node_to_unit',
-    ):
-        u_df = getattr(mappings, unit_attr, None)
-        if u_df is None or u_df.empty:
-            continue
-        col = 'unit' if 'unit' in u_df.columns else (
-            'process' if 'process' in u_df.columns else None
-        )
-        if col is not None:
-            units.update(str(u) for u in u_df[col].unique())
-
-    # --- Individual connection names (bare entity) ---
-    for conn_attr in (
-        'processGroup_connection_to_node_members',
-        'processGroup_node_to_connection_members',
-        'not_in_aggregate_connection_to_node',
-        'not_in_aggregate_node_to_connection',
-    ):
-        c_df = getattr(mappings, conn_attr, None)
-        if c_df is None or c_df.empty:
-            continue
-        col = 'connection' if 'connection' in c_df.columns else (
-            'process' if 'process' in c_df.columns else None
-        )
-        if col is not None:
-            connections.update(str(c) for c in c_df[col].unique())
-
-    na_conn_df = mappings.not_in_aggregate_connection
-    if na_conn_df is not None and not na_conn_df.empty:
-        col = 'connection' if 'connection' in na_conn_df.columns else (
-            'process' if 'process' in na_conn_df.columns else None
-        )
-        if col is not None:
-            connections.update(str(c) for c in na_conn_df[col].unique())
+    # The dispatch group(s) being plotted (group__node).
+    node_groups = names_in(('dispatch_groups',), 'group')
+    # The processGroup aggregates (of units and connections) that stack as items in the dispatch plot.
+    flow_groups = names_in(('processGroup_Unit_to_group', 'processGroup_Group_to_unit', 'processGroup_Connection'), 'group_aggregate')
+    # Single units and connections, by their own name, not the composite.  processGroup_*_members carry those that DO
+    # aggregate but are still useful per-entity colors when shown individually; the not_in_aggregate_* fields those
+    # shown un-aggregated.
+    units = names_in(('processGroup_unit_to_node_members', 'processGroup_node_to_unit_members', 'not_in_aggregate_unit_to_node',
+                      'not_in_aggregate_node_to_unit'), 'unit', 'process')
+    connections = names_in(('processGroup_connection_to_node_members', 'processGroup_node_to_connection_members',
+                            'not_in_aggregate_connection_to_node', 'not_in_aggregate_node_to_connection',
+                            'not_in_aggregate_connection'), 'connection', 'process')
 
     # A name discovered as both a group aggregate and an individual entity is
     # a group (the aggregate is the durable, project-portable color).

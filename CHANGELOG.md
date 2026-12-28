@@ -12,6 +12,9 @@
   `int64` when they held only zeros), and a label column of a table without rows is text.  FlexTool's own
   notes in the file (units, names of the levels) are now in the metadata of the file only, no longer in its Arrow schema: a script
   that reads them finds them in `pyarrow.parquet.ParquetFile(path).metadata.metadata`.
+- **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table**
+  (`flextool.result_table.ResultTable`) instead of a pandas table.  "Result files in a Python script" in the documentation of the
+  results has the lines that make a pandas table of it, and those that do it with pandas alone.
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
   4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).
 

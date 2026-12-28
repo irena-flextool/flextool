@@ -466,18 +466,10 @@ def _shares(folder: Path) -> tuple[tuple[str, float], ...]:
     try:
         from flextool.lean_parquet import read_lean_parquet
 
-        frame = read_lean_parquet(path)
-        if "period" in frame.columns:
-            frame = frame.set_index("period")
-        columns = [c for c in frame.columns
-                   if (c[-1] if isinstance(c, tuple) else str(c).split(",")[-1].strip(" ()'\"")) == SHARE_COLUMN]
-        column = columns[0] if columns else frame.columns[0]
-        out = []
-        for period, value in frame[column].items():
-            number = _number(value)
-            if number is not None and number > 0:
-                out.append((str(period[-1] if isinstance(period, tuple) else period), number))
-        return tuple(out)
+        table = read_lean_parquet(path)
+        places = [i for i, label in enumerate(table.columns.rows()) if label[-1] == SHARE_COLUMN] or [0]
+        return tuple((period, share) for period, share in zip(table.rows["period"], table.values[f"c{places[0]}"])
+                     if share is not None and 0 < share < math.inf)
     except Exception:  # noqa: BLE001 — a file being written, or of another layout: no scaling line
         return ()
 

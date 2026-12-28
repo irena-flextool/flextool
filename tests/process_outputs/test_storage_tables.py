@@ -59,7 +59,7 @@ def outputs(tmp_path_factory):
 
 
 def _table(folder, name: str) -> pd.DataFrame:
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     df = read_lean_parquet(folder / f"{name}.parquet")
     return df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df

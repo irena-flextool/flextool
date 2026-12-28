@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 
 from flextool.engine.output._parquet_bundle import REGISTRY
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from flextool.process_outputs.write_outputs import ALL_OUTPUTS
 from flextool.scenario_comparison.data_models import _DISPATCH_MAPPING_FILENAMES, TABLES_LEFT_OUT, TimeSeriesResults
 
@@ -88,7 +88,7 @@ def test_comparison_keeps_and_plots_the_horizon_tables(tmp_path: Path, capsys) -
     _folders, results = get_scenario_results(parquet_subdir="", scenario_folders=folders)
     assert "not registered" not in capsys.readouterr().out
     assert results.nodeGroup_g_p is not None and results.nodeGroup_VRE_share_g is not None
-    assert set(results.nodeGroup_VRE_share_g.columns.get_level_values("scenario")) == {"A", "B"}
+    assert set(results.nodeGroup_VRE_share_g.columns["scenario"]) == {"A", "B"}
 
     plot_dir = tmp_path / "plots"
     run(db_url=None, parquet_subdir="", plot_dir=str(plot_dir),
