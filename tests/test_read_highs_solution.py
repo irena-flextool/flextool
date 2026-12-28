@@ -15,8 +15,9 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
-from polar_high import Param
+from polar_high import Param, Solution
 
+from flextool.engine.output._prices import solution_node_prices
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.lean_parquet import read_lean_parquet
 from flextool.process_outputs.read_highs_solution import (
@@ -198,12 +199,12 @@ def test_extract_without_duals_has_the_rows_and_no_columns(no_duals) -> None:
 
 
 @pytest.mark.parametrize("source", ["row_dual", "col_dual"])
-def test_extract_stops_when_names_and_values_differ_in_number(source) -> None:
-    """Two rows and one number: an error, never a table with a cell missing."""
+def test_extract_stops_when_the_lp_and_the_values_differ_in_number(source) -> None:
+    """Two rows (columns) and one number: an error, never a table with a cell missing."""
     rows = [("nA", "d1", "t1", 1.0), ("nB", "d1", "t1", 2.0)]
     sol = hand_solution({"v_state": (_STATE, rows)}, duals={"nodeBalance_eq": (_STATE, rows)})
     setattr(sol, source, np.array([1.0]))
-    with pytest.raises(RuntimeError, match="2 names, 1 values"):
+    with pytest.raises(ValueError, match="has 1 values"):
         extract_variable(sol, "nodeBalance_eq" if source == "row_dual" else "v_state", ("node",), solve_name="s1",
                          source=source)
 
@@ -248,6 +249,35 @@ def test_extract_duals_with_another_index_are_left_out(caplog: pytest.LogCapture
                               has_period=False, source="row_dual")
     assert df.shape == (1, 0)
     assert caplog.text.count("minInvest_entity_total_path_p") == 1
+
+
+def test_duals_without_the_constraint_index_are_an_error() -> None:
+    """A Solution built for a solve in another process without ``constraints=``: polar-high's error, not a table without
+    prices."""
+    sol = Solution(optimal=True, obj=0.0, col_value=np.zeros(0), row_dual=np.array([1.0]), col_names=[],
+                   row_names=["nodeBalance_eq[nA,d1,t1]"], vars={})
+    with pytest.raises(RuntimeError, match="constraints="):
+        extract_variable(sol, "nodeBalance_eq", ("node",), solve_name="s1", source="row_dual")
+
+
+@pytest.mark.parametrize("node", ["N", "'N'", "N, old"])
+def test_the_node_price_and_the_co2_price_of_hand_written_duals(tmp_path, node) -> None:
+    """Objective scale 1e-6, all weights 1.  Node price 4e-5 / 1e-6 = 40 at t1 and 0 at t2, also in the reader of the
+    engine's handoff; CO2 dual -2e-6 / 1e-6 = -2.  The node's name is an index value: a comma or quotes change nothing."""
+    fd = SimpleNamespace(realized_dispatch=pl.DataFrame({"period": ["d1", "d1"], "step": ["t1", "t2"]}),
+                         dt=pl.DataFrame({"d": ["d1", "d1"], "t": ["t1", "t2"]}))
+    sol = hand_solution(duals={"nodeBalance_eq": (_STATE, [(node, "d1", "t1", 4e-5), (node, "d1", "t2", 0.0)]),
+                               "co2_max_annual": (("g", "d"), [("G", "d1", -2e-6)])})
+    write_v_dual_node_balance(sol, solve_name="s1", output_dir=tmp_path, flex_data=fd, scale_the_objective=1e-6)
+    price = read_lean_parquet(tmp_path / "v_dual_node_balance__s1.parquet")
+    assert list(price.columns) == [node]
+    assert price[node].to_list() == pytest.approx([40.0, 0.0])
+    handoff = solution_node_prices(sol, fd, inv_scale=1e6).sort("t")
+    assert handoff.select("n", "d", "t").rows() == [(node, "d1", "t1"), (node, "d1", "t2")]
+    assert handoff["price"].to_list() == pytest.approx([40.0, 0.0])
+    (spec,) = [s for s in VARIABLE_SPECS if s.name == "co2_max_annual"]
+    path = write_variable_parquet(sol, spec, solve_name="s1", output_dir=tmp_path, flex_data=fd, scale_the_objective=1e-6)
+    assert read_lean_parquet(path).loc[("s1", "d1"), "G"] == pytest.approx(-2.0)
 
 
 # ---------------------------------------------------------------------------

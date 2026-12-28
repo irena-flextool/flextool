@@ -7,11 +7,10 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import polars as pl
 
-from flextool.engine.output._prices import node_period_prices
+from flextool.engine.output._prices import node_duals, node_period_prices
 from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs.read_highs_solution import (
     _load_canonical_d_order,
-    _named_frame,
     _resolve_inv_scale_the_objective,
 )
 
@@ -44,10 +43,10 @@ def write_v_dual_node_balance_period(
     if flex_data is None or nbp is None or nbp.height == 0:
         return None
     periods = _load_canonical_d_order(solve_name, flex_data=flex_data) or []
-    raw = _named_frame(sol.row_names, sol.row_dual, "nodeBalancePeriod_eq")
+    raw = node_duals(sol, "nodeBalancePeriod_eq", ("n", "d"))
     if raw is None:
         return None
-    raw = raw.rename({"c0": "n", "c1": "d", "value": "dual"}).filter(pl.col("d").is_in(periods))
+    raw = raw.filter(pl.col("d").is_in(periods))
     if raw.height == 0:
         return None
     inv_scale = _resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective)

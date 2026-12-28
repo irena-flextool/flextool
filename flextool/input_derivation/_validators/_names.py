@@ -1,5 +1,5 @@
 """Names of entities, solves, periods and time steps the model cannot carry (:mod:`flextool.safe_names`): an entity,
-period or time step name is an index of the model's variables and constraints, read back from the solver's names; a
+period or time step name is an index of the model's variables and constraints, part of the LP names; a
 solve name is also part of the names of the files of its sub-solves and must not look like a roll of a rolling
 solve, and so is a period name (a nested solve that runs one period of its parent is named ``<solve>_<period>``).
 A unit and a connection share the model's process index, so they cannot share a name either.

@@ -23,8 +23,8 @@ Entities with two or more dimensions:
 
 See the other pages of this section for more detailed explanations.
 
-Names: a one-dimensional entity's name must not hold a comma or start or end with a single quote (`'`): the model's
-results are read back from the solver by these names, and such an entity would lose its results.  A `solve` name is
+Names: a one-dimensional entity's name must not hold a comma or start or end with a single quote (`'`): the
+variables and constraints of the model are named after them, and such a name would make those names ambiguous.  A `solve` name is
 also part of the names of the files of its runs, so it must not hold `/`, `\`, `< > : " | ? *` or a control
 character, end with a dot or a space, or be a device name of Windows (`CON`, `NUL`, `COM1`, ...), and it must not end
 with `_roll_<number>`, the names FlexTool gives the rolls of a rolling solve.  Period and time step names are

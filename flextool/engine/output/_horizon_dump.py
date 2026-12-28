@@ -24,8 +24,7 @@ in ``solve_data/realized_invest_periods_of_current_solve``; other ``d`` rows whe
 family without a ``d`` dim.  A fan solve's cells are ``False`` while the same cells are ``True`` in its realization
 solve's dump, and period rows repeated across rolls are ``True`` in every roll (normal output keeps the last).
 
-Constraint row keys come from a build-time snapshot of ``Problem._cstrs`` (:func:`snapshot_cstr_keys`), taken
-before the solve releases it: HiGHS row names are not a reliable key source (commas in entity names, synthesized
+Constraint row keys come from ``Problem.cstr_index()``, taken before the solve releases the constraints: HiGHS row names are not a reliable key source (commas in entity names, synthesized
 ``r*`` names on the subprocess path).  Rows are numbered in declaration order, ``over.height`` rows per family
 (one for a family without ``over``), as polar-high builds them.
 """
@@ -43,7 +42,7 @@ import polars as pl
 from flextool.safe_names import require_strictly_inside
 
 if TYPE_CHECKING:
-    from polar_high import Problem, Solution
+    from polar_high import Solution
 
 _logger = logging.getLogger(__name__)
 
@@ -70,14 +69,6 @@ def output_horizon_enabled(work_folder: "Path | str | None", *, provider: "objec
     frame = provider.get(name)
     # One column of flag names (its header is not part of the contract).
     return "output_horizon" in {str(v) for v in frame.to_series(0).to_list() if v is not None}
-
-
-def snapshot_cstr_keys(pb: "Problem") -> CstrKeys:
-    """``[(name, over)]`` of every constraint family of a built ``Problem``, in declaration order.
-
-    Holds references only (no copies).  Taken before the solve, which clears ``Problem._cstrs``.
-    """
-    return [(name, over) for name, _proto, over in pb._cstrs]
 
 
 def _provider_frame(provider: "object | None", name: str) -> "pl.DataFrame | None":

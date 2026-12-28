@@ -23,7 +23,7 @@ def test_write_outputs_for_solve_refuses_a_released_solution(tmp_path, released)
     if released == "handle":
         sol.highs = None
     else:
-        sol._vars = {}
+        sol.release_frames()
     (tmp_path / "solve_data").mkdir()
     with pytest.raises(RuntimeError, match="solve 'probe' has been released"):
         write_outputs_for_solve(sol, work_folder=tmp_path, solve_name="probe")

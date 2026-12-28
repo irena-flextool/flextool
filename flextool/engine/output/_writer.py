@@ -93,11 +93,9 @@ def write_outputs_for_solve(
     process or through
     :func:`flextool.engine.solve._subprocess_solve.solve_via_subprocess`,
     returns a Solution with both.  One without has been released after its
-    solve (the cascade drops them to free memory), and its tables would be
-    written empty.
+    solve (``Solution.release_frames()``, or the cascade dropped the handle).
 
-    ``horizon_cstr_keys`` is the build-time constraint-key snapshot
-    (:func:`flextool.engine.output._horizon_dump.snapshot_cstr_keys`) the
+    ``horizon_cstr_keys`` is ``Problem.cstr_index()`` of the solve's LP, which the
     raw horizon dump needs; the dump runs only under
     ``model.output_horizon``.
     """

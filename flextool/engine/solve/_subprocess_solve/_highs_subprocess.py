@@ -618,6 +618,7 @@ def _solve_highs_subprocess(
 
         canonical = problem.canonicalise()
         n_lp_cols = int(canonical.n_cols)
+        constraints = problem.cstr_index()   # for ``Solution.dual``; the release drops it too
         real_row_names = pl.Series("row_names", canonical.row_names, dtype=pl.String)
         del canonical
         # Generic, whitespace-safe names in the file (see the docstring);
@@ -916,6 +917,7 @@ def _solve_highs_subprocess(
             vars=dict(problem._vars),
             highs=h,
             obj_offset=obj_offset,
+            constraints=constraints,
         )
         # The child exits 0 for kOptimal, 1 otherwise; a non-optimal solve
         # is told apart by the status and primal lines of its solution file

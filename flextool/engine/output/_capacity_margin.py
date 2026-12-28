@@ -31,6 +31,7 @@ from flextool.engine.model._group_slack import (
     has_capacity_margin, resolve_capacity_margin,
 )
 from flextool.engine.input._axis_enums import non_value_utf8
+from flextool.engine.output._solution_frames import family_duals
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -111,22 +112,6 @@ def with_units_in_service(d, sol, frame: pl.DataFrame) -> pl.DataFrame:
         part = part if part is not None else pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
         out = out.join(part.rename({"value": alias}), on=["p", "d"], how="left")
     return out
-
-
-def _row_duals(sol, family: str, step: str) -> "pl.DataFrame | None":
-    """``(g, d, <step>, dual)`` (Utf8 keys) of the rows ``family[g,d,step]``; None without the family.  The key
-    is split from the right, so a group name may hold a comma; quotes (a timestamp step) are stripped."""
-    try:
-        raw = sol.constraint_dual(family)
-    except KeyError:
-        return None
-    if raw is None or raw.height == 0 or "key" not in raw.columns:
-        return None
-    parts = raw.select(pl.col("key").cast(pl.Utf8).str.extract_groups(r"^(.*),([^,]*),([^,]*)$").alias("k"),
-                       pl.col("dual").cast(pl.Float64)).unnest("k")
-    names = parts.columns[:3]
-    return (parts.drop_nulls(names)
-            .select(*(pl.col(c).str.strip_chars("'").alias(a) for c, a in zip(names, ("g", "d", step))), "dual"))
 
 
 def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None,
@@ -326,7 +311,8 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
                            * pl.col("infl_run").fill_null(1.0) / 1e6)
     price = None
     if duals_valid:
-        duals = [f for f in (_row_duals(sol, "capacityMargin", "t"), _row_duals(sol, "capacityMargin_coarse", "t"))
+        duals = [f.rename(dict(zip(f.columns, ("g", "d", "t", "dual"))))
+                 for f in (family_duals(sol, "capacityMargin"), family_duals(sol, "capacityMargin_coarse"))
                  if f is not None]
         if duals:
             bw = _capacity_margin_branch_weight(d)

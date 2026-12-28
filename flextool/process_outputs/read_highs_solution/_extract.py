@@ -86,42 +86,17 @@ def empty_variable_frame(
     return pd.DataFrame(index=rows, columns=empty_cols, dtype=float)
 
 
-def _named_frame(names: Sequence[str], values, name: str) -> "pl.DataFrame | None":
-    """``(c0, c1, ..., value)`` (Utf8 keys) of the rows ``name[k0,k1,...]`` among the LP names ``names``, in LP order;
-    None without one, and without values (``None`` or empty: a solver that returns no duals)."""
-    if values is None or len(values) == 0:
-        return None
-    if len(names) != len(values):
-        raise RuntimeError(f"The solution does not line up with the LP for '{name}': {len(names)} names, "
-                           f"{len(values)} values")
-    prefix = f"{name}["
-    rows = [(*item[len(prefix):-1].split(","), float(v)) for item, v in zip(names, values)
-            if item and item.startswith(prefix)]
-    if not rows:
-        return None
-    keys = [f"c{i}" for i in range(len(rows[0]) - 1)]
-    return pl.DataFrame(rows, schema={**dict.fromkeys(keys, pl.Utf8), "value": pl.Float64}, orient="row")
-
-
 def _long_frame(sol: "Solution", name: str, source: str) -> "pl.DataFrame | None":
     """``(*index columns, value)`` (Utf8 keys) of the quantity ``source`` of the LP family ``name``, in LP order; None when
-    the solve has none.  polar-high gives the index columns of the variables' values only: the reduced costs and the
-    constraint duals are found by their LP names."""
+    the solve has none."""
     # Imported here: flextool.engine pulls in polar_high and its solver backends, which `import flextool` must not load.
-    from flextool.engine.output._solution_frames import SPLIT_FAMILIES, family_values
+    from flextool.engine.output import _solution_frames as frames
 
-    if source == "col_value":
-        return family_values(sol, name)
-    if source == "col_dual":
-        parts = [_named_frame(sol.col_names, sol.col_dual, part) for part in SPLIT_FAMILIES.get(name, (name,))]
-        parts = [p for p in parts if p is not None]
-        return pl.concat(parts, how="vertical") if parts else None
-    if source == "row_dual":
-        return _named_frame(sol.row_names, sol.row_dual, name)
-    raise ValueError(
-        f"Unknown source '{source}' — expected one of "
-        "'col_value', 'col_dual', 'row_dual'"
-    )
+    readers = {"col_value": frames.family_values, "col_dual": frames.family_reduced_costs,
+               "row_dual": frames.family_duals}
+    if source not in readers:
+        raise ValueError(f"Unknown source '{source}' — expected one of 'col_value', 'col_dual', 'row_dual'")
+    return readers[source](sol, name)
 
 
 def extract_variable(

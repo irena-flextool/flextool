@@ -38,7 +38,6 @@ from flextool.engine.solve._subprocess_solve._common import (
     _generic_col_id,
     _generic_row_id,
     _remove_old_results,
-    _row_names_from_cstrs,
     _SolHighsShim,
 )
 
@@ -422,8 +421,8 @@ def _solve_commercial_subprocess(
     4. Parse the .sol with the per-solver parser; map its generic-named
        primal (and duals, for :data:`_DUAL_CAPABLE_SOLVERS`) back by
        *index* onto the real ``col_id`` / ``row_id`` names rebuilt from
-       ``problem._vars`` (:func:`_col_names_from_vars`) and the pre-release
-       ``_cstrs`` snapshot (:func:`_row_names_from_cstrs`).
+       ``problem._vars`` (:func:`_col_names_from_vars`) and the constraints
+       taken before the release.
     5. Wrap as a :class:`polar_high.Solution` backed by a
        :class:`_SolHighsShim` so the existing output writer paths Just
        Work — no parent-side ``highspy.Highs.readModel`` (which used to
@@ -496,13 +495,14 @@ def _solve_commercial_subprocess(
                 "subprocess[%s]: building LP for %r, writing MPS to %s",
                 solver_name, solve_name, mps_path,
             )
-        # Capture the real constraint names BEFORE releasing.  Only the
-        # dual-returning parsers need them (Gurobi/COPT/Xpress ResultFiles
-        # carry primal values only), and ``write_mps(release=True)`` drops
-        # ``_cstrs``.  Real *column* names survive release via ``_vars`` and
-        # are rebuilt after the solve.
+        # ``write_mps(release=True)`` drops the constraints: their index (for
+        # ``Solution.dual``) and names are taken now.  Only the parsers that
+        # return duals need the names (Gurobi/COPT/Xpress result files carry
+        # primal values only).  Real *column* names survive the release in
+        # ``_vars``; ``canonicalise`` is cached, write_mps reuses the matrix.
+        constraints = problem.cstr_index()
         real_row_names: list[str] = (
-            _row_names_from_cstrs(problem)
+            list(problem.canonicalise().row_names)
             if solver_name in _DUAL_CAPABLE_SOLVERS else []
         )
         # Emit GENERIC, whitespace-safe names (``C0000001`` / ``R0000002`` …)
@@ -667,9 +667,8 @@ def _solve_commercial_subprocess(
 
         # Duals: only the dual-capable parsers return a dict (Gurobi/COPT/
         # Xpress carry none).  Their ``.sol`` keys duals by the generic row
-        # name (``R0000002`` → ``row_id`` 0); map onto the real constraint
-        # names captured before release so downstream name-based dual
-        # lookups keep working.
+        # name (``R0000002`` → ``row_id`` 0); placed by that number.  Without
+        # duals ``row_dual`` is empty, which the readers take as "none".
         row_names = real_row_names
         row_dual = np.zeros(len(row_names), dtype=np.float64)
         if dual and row_names:
@@ -698,6 +697,7 @@ def _solve_commercial_subprocess(
             vars=dict(problem._vars),
             highs=h,
             obj_offset=obj_offset,
+            constraints=constraints,
         )
         # The status parsed from the solution file (OPTIMAL / INFEASIBLE /
         # UNBOUNDED / a limit / OTHER); the acceptance check records it

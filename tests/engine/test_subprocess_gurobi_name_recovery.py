@@ -43,7 +43,6 @@ from flextool.engine.solve._subprocess_solve import (
     _col_names_from_vars,
     _generic_col_id,
     _generic_row_id,
-    _row_names_from_cstrs,
     _SolHighsShim,
     _solve_commercial_subprocess,
 )
@@ -119,33 +118,6 @@ def test_col_names_recoverable_after_release(tmp_path: Path) -> None:
     pb.write_mps(str(tmp_path / "m.mps"), release=True, emit_names=False)
     assert getattr(pb, "_released", False) is True
     assert _col_names_from_vars(pb) == _expected_names(["A", "B", "C"])
-
-
-def test_row_names_from_cstrs_before_release() -> None:
-    """Row names mirror the ``family[dims]`` format, in declaration /
-    row-id order — and must be read BEFORE release drops ``_cstrs``."""
-    pb = _cost_lp(["A", "B"], costs=[1.0, 2.0])
-    # The single scalar-``over`` constraint 'bal' has no dims → bare name.
-    assert _row_names_from_cstrs(pb) == ["bal"]
-
-    # A dimensioned constraint yields one row name per row.
-    idx = pl.DataFrame({"node": ["A", "B"], "period": ["p0", "p0"]})
-    pb2 = Problem()
-    y = pb2.add_var("y", ("node", "period"), idx, lower=0.0)
-    pb2.add_cstr(
-        "cap", over=idx, sense="<=",
-        lhs_terms={"y": y}, rhs_terms={"c": 5.0},
-    )
-    pb2.set_objective(Sum(y, over=("node", "period")))
-    assert _row_names_from_cstrs(pb2) == ["cap[A,p0]", "cap[B,p0]"]
-
-
-def test_row_names_dropped_by_release(tmp_path: Path) -> None:
-    pb = _cost_lp(["A", "B"], costs=[1.0, 2.0])
-    pb.write_mps(str(tmp_path / "m.mps"), release=True, emit_names=False)
-    # _cstrs is cleared on release → empty; this is WHY the path snapshots
-    # row names before writing the MPS.
-    assert _row_names_from_cstrs(pb) == []
 
 
 def test_col_names_scalar_var_uses_bare_family_name() -> None:

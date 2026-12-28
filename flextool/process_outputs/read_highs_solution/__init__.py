@@ -8,8 +8,8 @@ Design
 ------
 A variable's values come from the Solution as a long polars frame
 ``(*index columns, value)`` (``engine.output._solution_frames``), the
-index columns taken from the variable's own frame.  The reduced costs and
-the constraint duals are found by their LP names ``<family>[<idx1>,...]``.
+index columns taken from the variable's own frame; the reduced costs and
+the constraint duals in the same way.
 
 The LP has every step of the solve's horizon, a rolling solve realizes
 only the first part: the join on the realized rows (``dt_realize_dispatch``)
@@ -75,7 +75,6 @@ from flextool.process_outputs.read_highs_solution._index import (
 from flextool.process_outputs.read_highs_solution._extract import (
     empty_variable_frame as empty_variable_frame,
     extract_variable as extract_variable,
-    _named_frame as _named_frame,
     write_variable_parquet as write_variable_parquet,
 )
 from flextool.process_outputs.read_highs_solution._writers import (

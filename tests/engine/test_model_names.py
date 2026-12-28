@@ -1,8 +1,8 @@
 """Names the model cannot carry stop the run when it reads its input (``input_derivation._validators._names``,
 ``flextool.safe_names``), all of them in one message:
 
-* an entity name with a comma, or starting or ending with ``'``: the results are read back from the solver's names
-  ``v[k1,k2,...]`` by splitting at commas and stripping quotes, so the entity would lose (or rename) its results;
+* an entity name with a comma, or starting or ending with ``'``: such a name makes the LP names ``v[k1,k2,...]``
+  ambiguous;
 * a solve name that cannot be part of a file name (``/``, ``< > : " | ? *``, ...; on any system) or that ends with
   ``_roll_<n>``, the names FlexTool gives the rolls of a rolling solve;
 * a period name with a comma or an edge ``'`` (a period is an index too), a character a file name cannot hold or an

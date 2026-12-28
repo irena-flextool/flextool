@@ -49,6 +49,10 @@ class SnapshotSolution:
     def value(self, name: str) -> "pl.DataFrame":
         return self._vars[name]
 
+    def release_frames(self) -> None:
+        """Drop the frames, as ``polar_high.Solution.release_frames``."""
+        self._vars = {}
+
 
 @dataclass
 class OrchestrationStep:

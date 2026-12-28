@@ -105,46 +105,6 @@ def _col_names_from_vars(problem: "Problem") -> list[str]:
     return col_names
 
 
-def _row_names_from_cstrs(problem: "Problem") -> list[str]:
-    """Rebuild the ``row_id``-ordered constraint-name list from a Problem's
-    ``_cstrs`` families — the row analogue of :func:`_col_names_from_vars`.
-
-    Same ``"<family>[<d0>,<d1>,…]"`` format polar-high emits for
-    ``Solution.row_names`` (bare family name for a scalar constraint),
-    walking ``_cstrs`` in declaration order — which is the exact order the
-    canonical matrix assigns row ids (mirrors
-    ``polar_high.engine.Problem._canonicalise``'s row-name pass).
-
-    Unlike ``_vars``, ``_cstrs`` is **dropped** by
-    ``write_mps(release=True)``, so callers that need the real constraint
-    names (to map a solver's ``.sol`` duals back by name) must call this
-    *before* releasing.  Only the dual-returning commercial parsers
-    (:data:`_DUAL_CAPABLE_SOLVERS`) need it; Gurobi / COPT / Xpress ``.sol``
-    files carry no duals, so their path skips this entirely.
-    """
-    import polars as pl
-
-    names: list[str] = []
-    for cname, _proto, over in getattr(problem, "_cstrs", []) or []:
-        if over is None:
-            names.append(cname)
-            continue
-        axis_cols = list(over.columns)
-        names.extend(
-            over.select(
-                pl.format(
-                    "{}[{}]",
-                    pl.lit(cname),
-                    pl.concat_str(
-                        [pl.col(d).cast(pl.String) for d in axis_cols],
-                        separator=",",
-                    ),
-                ).alias("__rn")
-            )["__rn"].to_list()
-        )
-    return names
-
-
 # polar-high's ``write_mps(emit_names=False)`` emits generic, whitespace-safe
 # column / row names in strict id order: column ``col_id=j`` → ``f"C{j+1:07d}"``
 # and constraint ``row_id=i`` → ``f"R{i+2:07d}"`` (the objective row is the

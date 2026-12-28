@@ -144,7 +144,6 @@ def _drive_cascade(
     from flextool.engine.model.core import build_flextool
     from flextool.engine.output._horizon_dump import (
         output_horizon_enabled,
-        snapshot_cstr_keys,
         warn_benders_no_dump,
     )
     from flextool.engine.output._writer import (
@@ -808,7 +807,7 @@ def _drive_cascade(
                 # ``flex_data`` the builder also runs the co2 /
                 # cumulative-commodity / fix_storage branches, the last of
                 # which is gated on storage nodes (not on ``v_flow in
-                # _vars``) and calls ``sol.constraint_dual(...)`` —
+                # _vars``) and calls ``sol.dual(...)`` —
                 # absent on SnapshotSolution → AttributeError.  TIER 1
                 # needs none of those derivations from the invest solve;
                 # ``flex_data=None`` collapses them to prior-handoff
@@ -1794,7 +1793,7 @@ def _drive_cascade(
                     sol = self._warm_problem.solve()
                 if _horizon_on:
                     # A WarmProblem keeps its constraint families alive.
-                    _horizon_keys = snapshot_cstr_keys(self._warm_problem.problem)
+                    _horizon_keys = self._warm_problem.problem.cstr_index()
                 _t_solve_end = (
                     time.perf_counter() if _phase_timing else 0.0
                 )
@@ -2257,7 +2256,7 @@ def _drive_cascade(
                 _phase_prof("solve_start")
                 if _horizon_on:
                     # Before the solve: it releases ``pb._cstrs``.
-                    _horizon_keys = snapshot_cstr_keys(pb)
+                    _horizon_keys = pb.cstr_index()
                 try:
                     sol = run_one_solve(
                         pb, _active_solver_cfg, logger=state.logger,
@@ -2820,14 +2819,11 @@ def _drive_cascade(
                 for _k, _step in self._all_steps.items():
                     _step_lvl = self._step_level_keys.get(_k)
                     _is_just_parked = (_k == step_key)
-                    # ``solution._vars`` and ``flex_data`` are dropped on
+                    # The frames of ``solution`` and ``flex_data`` are dropped on
                     # every PRIOR step regardless of level (the per-iter
                     # writers + handoff carrier already consumed them).
                     if not _is_just_parked and _step.solution is not None:
-                        try:
-                            _step.solution._vars = {}
-                        except Exception:  # noqa: BLE001
-                            pass
+                        _step.solution.release_frames()
                     if not _is_just_parked:
                         _step.flex_data = None
                     # ``solution.highs`` + ``flex_data_provider`` are
@@ -2939,10 +2935,7 @@ def _drive_cascade(
                         _prev_step.flex_data_provider = None
                     _psol = _prev_step.solution
                     if _psol is not None:
-                        try:
-                            _psol._vars = {}
-                        except Exception:  # noqa: BLE001
-                            pass
+                        _psol.release_frames()
                         try:
                             _psol.highs = None
                         except Exception:  # noqa: BLE001
