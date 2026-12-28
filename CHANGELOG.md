@@ -12,6 +12,10 @@
   `int64` when they held only zeros), and a label column of a table without rows is text.  FlexTool's own
   notes in the file (units, names of the levels) are now in the metadata of the file only, no longer in its Arrow schema: a script
   that reads them finds them in `pyarrow.parquet.ParquetFile(path).metadata.metadata`.
+- **A scenario comparison takes less memory and time.**  For four scenarios with 8,760 and 14,280 time steps the tables are read and
+  joined in 1.8 s instead of 3.4 s, and the comparison takes at most 0.9 GB instead of 1.2 GB (with a workbook 1.7 GB instead of
+  2.1 GB).  Tables, workbook and plots
+  do not change.  The dispatch view of the result viewer opens faster too: it reads only the tables it draws.
 - **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table**
   (`flextool.result_table.ResultTable`) instead of a pandas table.  "Result files in a Python script" in the documentation of the
   results has the lines that make a pandas table of it, and those that do it with pandas alone.
@@ -20,14 +24,25 @@
 
 ### Fixes
 - **The sheets of an Excel result workbook no longer depend on whether CSV files are written too.**  Until now they had a column
-  `solve` when the run wrote CSV files as well, and none without.  Now they never have it: after a run that writes both, look up the
-  solve of a period or time step in the CSV files.  The results database names the solve of each value as before.
+  `solve` when the run wrote CSV files as well, and none without.  Now this column is never added in Excel; only the tables that have
+  the solve in themselves keep it (prices of nodes and reserves per time step, capacity margins, market stages, storage plans).
+  After a run that writes both, look up the solve of a period or time step in the CSV files.  The results database names the
+  solve of each value as before.
 - **The results database can be written again from the parquet files of a model with DC power flow.**  `flextool-write-outputs
   --write-methods spinedb` stopped with an internal error (`'Index' object has no attribute 'index'`) when a connection of the model
-  was in a DC power flow network, and wrote no database.  The run itself wrote it rightly.  Seen in 4.8.3; older releases were
-  not checked.
-- **A result table that is too large for a sheet of Excel is refused with a message that names the sheet**; the last rows of a table
-  that only just did not fit were left out without a word.
+  was in a DC power flow network, and wrote no database.  The run itself wrote it rightly.  This was so in
+  4.8.1 to 4.8.3.
+- **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
+  too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
+  of one that only just did not fit were left out without a word.
+- **A name with a control character no longer makes a workbook that Excel has to repair** (a node, unit or other name in the header of
+  a table with one header row).
+- **An error while the results database is written leaves the earlier results of the scenario in it.**  They were deleted first, so a
+  full disk or a locked file in the middle lost them.
+- **The discounted costs of a solve (`cost_discounted_solve`) stand under the right solve when the results database is written again
+  from the parquet files** of a run that ends with a Benders solve without its final solve (`--benders-final-solve off`) after a
+  dispatch: the solve of the dispatch was named instead.  The run has to be repeated with this version once.
+
 
 ## Release 4.8.3 (28.12.2026) — rolling runs write their results much faster; wrong results fixed in inflow scaling, `timeset_weights` of rolling and coarse-step solves, maps without an index name and forecasts on timesets with gaps (data version 90)
 
