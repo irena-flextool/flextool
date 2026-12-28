@@ -414,6 +414,25 @@ def test_unnamed_map_beside_named_maps_keeps_every_value(tmp_path_factory, order
     assert [s.solution.obj for s in steps.values()] == pytest.approx([s.solution.obj for s in twin.values()], rel=1e-9)
 
 
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+def test_fuel_per_output_of_an_unnamed_time_map_beside_a_period_and_a_time_map(tmp_path_factory, rolling):
+    """Fuel per output is 1 / efficiency, in a single solve and in the rolls, which read it from the database too: a (unnamed)
+    and c (named ``time``) 1 / 0.40, 1 / 0.41, ... 1 / 0.46 and again from the eighth step, b 1 / 0.60.  The second roll
+    starts at t0025, the fourth value of the row.  Before: c had 1 / 0.40 in every step."""
+    seven = [2.5, 2.4390244, 2.3809524, 2.3255814, 2.2727273, 2.2222222, 2.1739130]
+    steps = list(_mixed_run(tmp_path_factory, order="as_listed", rolling=rolling, name=None).values())
+    starts = [0, 24] if rolling else [0]
+    assert len(steps) == len(starts)
+    for step, start in zip(steps, starts):
+        fd = step.flex_data
+        slope = {u: _by_step(fd.p_slope, f"unit_{u}", fd.dt) for u in "abc"}
+        ts = T48[start:start + 24] if rolling else T48
+        want = {t: seven[(start + i) % 7] for i, t in enumerate(ts)}
+        assert slope["a"] == pytest.approx(want, abs=1e-6)
+        assert slope["c"] == pytest.approx(want, abs=1e-6)
+        assert slope["b"] == pytest.approx(dict.fromkeys(ts, 1.6666667), abs=1e-6)
+
+
 def test_empty_maps_leave_the_values_of_the_other_entities(tmp_path_factory):
     """Commodity c's price is an empty map without a name, unit c's efficiency one named ``period`` and its availability
     one named ``time``: no values.  The prices of a and b stay 20, their efficiencies 0.5, and the run equals the one
