@@ -426,7 +426,9 @@ that stays ambiguous (no entity's keys overlap the solve, or different entities 
 entity is classified on its own (`_silent_entity_axes`): an entity never decides another entity's shape. An entity
 with no key in the active solve has no value in that solve — it is removed from the frame as if it had authored
 nothing (the parameter's default applies); when every entity is removed the frame falls through to the source's
-default-broadcast path. An entity whose keys match both axes raises `FlexToolConfigError`, naming it. Tests:
+default-broadcast path. An entity whose keys match both axes (a period named like a time step) raises
+`FlexToolConfigError`, naming it, also when every named map of the parameter is over one axis: what stands beside it does
+not decide, and neither does the order in the database. Tests:
 `tests/engine/test_param_shapes_silent_per_entity.py`, `tests/engine/test_silent_label_params.py`,
 `tests/engine/test_mixed_shape_dual_axis.py`.
 

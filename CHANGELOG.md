@@ -18,7 +18,8 @@
     up to 4.8.2), or the map with a name gave one value for all steps (4.2.0 to 4.8.2).  Often there was no message; for some
     parameters the run stopped with an internal error or said that a value was missing.
   - Now each entity's map is read by its own index names and keys.  A map without a name whose keys are both periods and time
-    steps stops the run with a message that names the entity.
+    steps (a period with the name of a time step) stops the run with a message that names the entity.  Before, it could run
+    or stop beside a named map, depending on the order in the database.
 - `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
   has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
   columns `dual` and `reduced_cost` are empty.

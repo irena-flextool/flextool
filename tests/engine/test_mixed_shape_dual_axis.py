@@ -619,3 +619,18 @@ def test_map_over_time_then_periods_is_refused_by_name(tmp_path, order, beside):
         resolve_param_shape(reader, "node", "penalty_up", period_filter=_dt(None))
     assert str(err.value).startswith("node 'a', parameter 'penalty_up': the index levels of the value are named "
                                      "level 1 'time', level 2 'period'. This parameter takes ")
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("named", ["none", "period", "time"])
+def test_a_key_that_is_a_period_and_a_step_stops_whatever_stands_beside_it(tmp_path, order, named):
+    """The period ``t01`` has the name of a time step.  The unnamed {t01: 0.5} stops alone, and so it does beside a named
+    map in both database orders: another entity's name does not decide what it means.  Before: the order decided."""
+    rows = [("b", _m(["t01"], [0.5]))]
+    if named != "none":
+        rows.insert(0, ("a", _m(["t01"], [0.6], named)))
+    url = _build_db(tmp_path / "db.sqlite", "unit", "efficiency", rows, order=order)
+    reader, _ = _reader(url, "no_enums")
+    with pytest.raises(FlexToolConfigError, match="unit 'b', parameter 'efficiency': the map keys match both periods and "
+                                                  "time steps of the solve"):
+        resolve_param_shape(reader, "unit", "efficiency", period_filter=_dt(None, periods=["t01"]))
