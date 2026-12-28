@@ -576,7 +576,7 @@ def _note_parquet_written(parquet_dir: str) -> None:
     _note_parquet(parquet_dir, written=True)
 
 
-def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
+def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False, roll_store=None):
     """
     Write FlexTool outputs to various formats.
 
@@ -594,8 +594,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                        for processing a single result. Overrides config file.
         settings_db_url: URL of the settings database (optional, fills in unset params)
         fallback_output_location: Used as output_location if not set by caller or settings DB
-        raw_output_dir: Path to the directory containing solver raw output CSV files
+        raw_output_dir: Path to the directory with the raw results of the solves (``rolls.arrows``)
             (default: 'output_raw' relative to CWD)
+        roll_store: The ``RollStore`` that wrote them (``OrchestrationStep.roll_store``): a file that does not hold
+            all results of that run is an error.  ``None``: not checked.
         flex_data: FlexData (polars input bundle) — required for the
             in-memory parameter / set reading.  Pass-through from the
             orchestration step's last solve.
@@ -731,7 +733,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
     # Read original raw outputs from FlexTool
     else:
-        rolls = StoredRolls(raw_output_dir or 'output_raw')
+        rolls = StoredRolls(raw_output_dir or 'output_raw', written_by=roll_store)
         par, s, v = _read_outputs(
             rolls,
             flex_data=flex_data,

@@ -351,8 +351,8 @@ handoff-mirror CSVs under `solve_data/` (`p_entity_divested`,
 write-only `--csv-dump` debug output.
 
 Because nothing reads the work folder back, **FlexTool supports exactly one run per work folder at a time**: a
-second concurrent cascade into the same folder is not supported (both would add to one `rolls.arrows`, which the output stage
-refuses to read, and whichever run finishes first deletes the other's results). `run_orchestration`'s `_bootstrap_dirs` clears the
+second concurrent cascade into the same folder is not supported (the first one stops at its next write to
+`rolls.arrows`, or in its output stage, because the file is no longer its own). `run_orchestration`'s `_bootstrap_dirs` clears the
 *previous* run's own leftovers at the start of every cascade — `output_raw/` (`rmtree` + recreate: `rolls.arrows` and the
 files of a `--csv-dump` run) and the `solve_data/` handoff-mirror basenames
 (`handoff_writers.MIRROR_FILES`) — so a reused folder (the CLI-in-cwd rerun case, e.g. after a failed run or a
@@ -367,8 +367,10 @@ this clearing is a no-op there. `ExecutionManager` starts at most one job per ou
 Every solve or roll adds its results as one block to `output_raw/rolls.arrows`
 (`process_outputs/roll_store.py`: variables, duals, the realized parameter and set slices, the reports), and
 `write_outputs` reads the file once at the end, so the results of the rolls are never all in memory. The order of
-the blocks is the order of the solves. A block is a complete Arrow stream and the file is closed after it: after a
-crash all complete blocks can be read, and Windows has no open handle between the solves. A new result of a solve
+the blocks is the order of the solves. A block is a row of parts of limited size, each with a checksum, so a large
+solve is not in memory twice and a file that was cut off, damaged or lost a solve is an error, never a wrong table;
+`write_outputs(roll_store=...)` checks that the file holds every block of this run. The file is closed after each
+write, so Windows has no open handle between the solves. A new result of a solve
 goes through `RollBlock.variable`, `.slice` or `.report`, never into a file of its own. The file is deleted after a
 successful run. With `--csv-dump` every block is also unpacked into `output_raw/<table>__<roll>.parquet`, for
 looking at single solves; no program reads these files.

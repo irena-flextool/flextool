@@ -110,7 +110,7 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
                             provider=provider)
     write_cohort_capacity(snap, flex_data, block=block, solve_name=roll_name, provider=provider)
     if flex_data is None:
-        store.append(block)
+        store.finish(block)
         return
     # No dispatch: the slices realize the solve's investment periods only.
     flex_data = without_dispatch(flex_data)
@@ -123,7 +123,7 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
                                     realized_invest_periods=invest_periods)
     write_all_sets_realized_slice(flex_data, snap, solve_name=roll_name, block=block,
                                   realized_invest_periods=invest_periods)
-    store.append(block)
+    store.finish(block)
 
 
 __all__ = ["without_dispatch", "write_benders_invest_slice"]

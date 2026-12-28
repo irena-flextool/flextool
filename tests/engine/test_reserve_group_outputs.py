@@ -438,7 +438,7 @@ def test_union_of_overlapping_solves_takes_each_step_from_the_last_solve(tmp_pat
             block.report("reserve_group", pl.DataFrame({
                 "solve": solve, "reserve": "rsv", "updown": "up", "node_group": "g", "period": "p", "time": times,
                 "requirement": value}))
-            store.append(block)
+            store.finish(block)
         return read_reserve_report_parts(StoredRolls(tmp_path / name), "reserve_group").sort("time")
 
     assert union("a", "s1", "s2").select("time", "solve", "requirement").rows() == [

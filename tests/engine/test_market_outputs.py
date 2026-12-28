@@ -276,7 +276,7 @@ def test_overlapping_windows_take_the_latest_roll(tmp_path):
         report.planning_roll(block, k, roll, written)
         prices = pl.DataFrame({"node": "n", "period": "p1", "step": STEPS[2 * k:2 * k + 4], "value": value})
         report.prices(block, k, roll, prices, steps)
-        store.append(block)
+        store.finish(block)
     parts = read_market_parts(StoredRolls(tmp_path))
     expected = dict(zip(STEPS[:6], [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]))
     assert _series(parts["schedule"], stage="id") == expected
@@ -285,7 +285,7 @@ def test_overlapping_windows_take_the_latest_roll(tmp_path):
                    realization=True, jump_end=4.0)
     block = store.begin("rt_roll_3")
     report.realization_roll(block, 9, rt, _flow({"t04": 15.0}), _ledger_time([("t04", 1.0)]))
-    store.append(block)
+    store.finish(block)
     assert _series(read_market_parts(StoredRolls(tmp_path))["imbalance"], stage="rt") == {"t04": -5.0}
 
 
@@ -306,7 +306,7 @@ def test_a_roll_without_prices_leaves_its_steps_without_a_price(tmp_path):
                          delivery_end=2.0 * k + 4.0, realization=False, jump_end=2.0 * k + 2.0)
         block = store.begin(f"id_roll_{k}")
         report.prices(block, k, roll, prices, _ledger_time(hourly[2 * k:2 * k + 4]))
-        store.append(block)
+        store.finish(block)
     assert _series(read_market_parts(StoredRolls(tmp_path))["prices"], stage="id") == {"t01": 10.0, "t02": 10.0}
 
 

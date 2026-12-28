@@ -55,7 +55,7 @@ def raw_files(folder: Path, solve: str) -> Iterator[object]:
     store = RollStore(folder)
     block = store.begin(solve)
     yield block
-    store.append(block)
+    store.finish(block)
 
 
 class ResultFilesNotAskedFor(AssertionError):

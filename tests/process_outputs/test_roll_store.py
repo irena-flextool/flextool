@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import polars as pl
+import pyarrow as pa
 import pytest
 
 from flextool.lean_parquet import read_lean_parquet
@@ -41,7 +42,7 @@ def _two_rolls(folder, *, files: bool = False) -> RollStore:
                                            "kept": [True]},
                                           schema={"solve": pl.String, "entity": pl.String, "tier": pl.Int32,
                                                   "cost": pl.Float64, "kept": pl.Boolean}))
-        store.append(block)
+        store.finish(block)
     return store
 
 
@@ -78,7 +79,7 @@ def test_a_roll_without_a_row_adds_no_column_of_a_parameter(tmp_path) -> None:
         block = store.begin(solve)
         block.slice("cost", _frame(_rows(solve, *times), columns))
         block.variable("v_x", _frame(_rows(solve, *times), columns))
-        store.append(block)
+        store.finish(block)
     rolls = StoredRolls(tmp_path)
     assert list(rolls.table("cost").columns) == [A]
     assert list(rolls.table("v_x").columns) == [B, A]
@@ -90,7 +91,7 @@ def test_several_column_levels_and_whole_numbers_as_names(tmp_path) -> None:
     store = RollStore(tmp_path)
     block = store.begin("s")
     block.slice("ladder_price", pd.DataFrame([[20.0, 30.0]], index=_rows("s", "t1"), columns=columns))
-    store.append(block)
+    store.finish(block)
     table = StoredRolls(tmp_path).table("ladder_price")
     assert list(table.columns) == [("gas", 1), ("gas", 2)] and list(table.columns.names) == ["commodity", "tier"]
     assert table.iloc[0].to_list() == [20.0, 30.0]
@@ -109,7 +110,7 @@ def test_a_table_written_again_for_a_solve_takes_the_place_of_the_first(tmp_path
     store = _two_rolls(tmp_path)
     block = store.begin("r1")
     block.variable("v_x", _frame(_rows("r1", "t1"), {A: [9.0]}))
-    store.append(block)
+    store.finish(block)
     rolls = StoredRolls(tmp_path)
     assert rolls.solves == ["r1", "r2"]
     assert rolls.table("v_x")[A].to_dict() == {("r1", "p", "t1"): 9.0, ("r2", "p", "t3"): 5.0}
@@ -132,38 +133,163 @@ def test_a_file_that_is_cut_off_names_the_block_and_the_way_to_look_inside(tmp_p
     """The run was killed while it wrote roll 2: roll 1 is whole."""
     _two_rolls(tmp_path)
     path = tmp_path / STORE_FILE
+    path.write_bytes(path.read_bytes()[:-20])
+    with pytest.raises(RollStoreError, match=r"block 2 is not complete .*Complete blocks before it: 1\..*--csv-dump"):
+        StoredRolls(tmp_path)
+
+
+def test_a_changed_bit_anywhere_is_noticed_before_the_data_are_decoded(tmp_path) -> None:
+    _two_rolls(tmp_path)
+    path = tmp_path / STORE_FILE
     data = path.read_bytes()
-    path.write_bytes(data[:-20])
-    with pytest.raises(RollStoreError, match=r"block 2 is not complete .* the 1 before it are.*--csv-dump"):
-        StoredRolls(tmp_path)
-    blocks = roll_store._blocks(path)
-    assert next(blocks)[0]["solve"] == "r1"
+    for place in range(0, len(data), 97):
+        path.write_bytes(data[:place] + bytes([data[place] ^ 4]) + data[place + 1:])
+        with pytest.raises(RollStoreError, match="damaged|not complete"):
+            StoredRolls(tmp_path)
 
 
-def test_two_runs_in_one_folder_are_refused(tmp_path) -> None:
-    _two_rolls(tmp_path)
-    _two_rolls(tmp_path)
-    with pytest.raises(RollStoreError, match="the results of two runs"):
-        StoredRolls(tmp_path)
+def _ends(folder) -> list[int]:
+    """Where the blocks of the file end."""
+    path = folder / STORE_FILE
+    with path.open("rb") as file:
+        return [place + length for kind, _, _, (place, length) in roll_store._parts(file, path, path.stat().st_size)
+                if kind == roll_store.END]
 
 
-def test_a_write_that_another_program_blocks_is_tried_again_from_the_same_place(tmp_path, monkeypatch) -> None:
-    """Windows: a virus scanner holds the file.  The first try writes a part and fails; the second gives a whole file."""
+def test_a_missing_roll_is_an_error(tmp_path) -> None:
+    """Roll 1 cut out of the file is seen by the numbers.  A last roll that is not there is seen by the store that wrote
+    the file."""
     store = _two_rolls(tmp_path)
-    real, tries = roll_store.retry_sharing, []
+    path = tmp_path / STORE_FILE
+    data, (end, _) = path.read_bytes(), _ends(tmp_path)
+    assert StoredRolls(tmp_path, written_by=store).solves == ["r1", "r2"]
+    path.write_bytes(data[end:])
+    with pytest.raises(RollStoreError, match="block 1 is missing .*'r2'"):
+        StoredRolls(tmp_path)
+    path.write_bytes(data[:end])
+    assert StoredRolls(tmp_path).solves == ["r1"]
+    with pytest.raises(RollStoreError, match=r"1 blocks, 2 were written"):
+        StoredRolls(tmp_path, written_by=store)
 
-    def blocked_once(write):
-        with (tmp_path / STORE_FILE).open("ab") as file:
-            file.write(b"half a block")
-        tries.append(1)
-        return real(write)
 
-    monkeypatch.setattr(roll_store, "retry_sharing", blocked_once)
+def test_a_second_run_in_the_folder_stops_the_first_and_is_never_read_as_it(tmp_path) -> None:
+    """Run B clears the folder of run A, which is at its third roll.  A stops at its next write; if A had written its last
+    roll, its output stage finds the results of B and stops."""
+    first = _two_rolls(tmp_path)
+    (tmp_path / STORE_FILE).unlink()
+    block = first.begin("r3")
+    block.slice("dt", _rows("r3", "t4"))
+    with pytest.raises(RollStoreError, match="changed or deleted while this run writes"):
+        first.finish(block)
+    second = _two_rolls(tmp_path)
+    assert StoredRolls(tmp_path, written_by=second).solves == ["r1", "r2"]
+    with pytest.raises(RollStoreError, match="does not hold the results of this run"):
+        StoredRolls(tmp_path, written_by=first)
+
+
+def test_the_results_of_two_runs_in_one_file_are_refused(tmp_path) -> None:
+    _two_rolls(tmp_path / "a")
+    _two_rolls(tmp_path / "b")
+    both = (tmp_path / "a" / STORE_FILE).read_bytes() + (tmp_path / "b" / STORE_FILE).read_bytes()
+    (tmp_path / "a" / STORE_FILE).write_bytes(both)
+    with pytest.raises(RollStoreError, match="the results of two runs"):
+        StoredRolls(tmp_path / "a")
+
+
+def test_a_write_that_is_tried_again_replaces_what_the_first_try_left(tmp_path, monkeypatch) -> None:
+    """Windows: a virus scanner holds the file.  The first try may have written all or a part of the block."""
+    real = roll_store.retry_sharing
+    monkeypatch.setattr(roll_store, "retry_sharing", lambda op: (op(), real(op))[1])
+    _two_rolls(tmp_path)
+    assert StoredRolls(tmp_path).table("v_x")[A].to_list() == [2.0, 0.0, 5.0]
+
+
+def test_a_large_table_goes_to_the_file_in_small_batches(tmp_path, monkeypatch) -> None:
+    """5 columns x 4 rows with at most 8 values a batch: 2 + 2 + 1 columns.  The cells of column c are 10 c + row.  A small
+    table before it shares its batch; a column of 12 rows is a batch of its own."""
+    monkeypatch.setattr(roll_store, "BATCH_VALUES", 8)
+    sizes, real = [], roll_store._SCHEMA
+    monkeypatch.setattr(roll_store.pa, "record_batch", lambda arrays, schema: (
+        sizes.append(len(arrays[5].values)), pa.RecordBatch.from_arrays(arrays, schema=real))[1])
+    store = RollStore(tmp_path)
+    for solve, times in (("r1", ("t1", "t2", "t3", "t4")), ("r2", ("t5", "t6", "t7", "t8"))):
+        block, rows = store.begin(solve), _rows(solve, *times)
+        block.variable("small", _frame(rows, {A: [1.0] * 4}))
+        block.variable("v_x", _frame(rows, {f"c{c}": [10.0 * c + r for r in range(4)] for c in range(5)}))
+        store.finish(block)
     block = store.begin("r3")
-    block.variable("v_x", _frame(_rows("r3", "t4"), {A: [8.0]}))
-    store.append(block)
-    assert tries == [1]
-    assert StoredRolls(tmp_path).table("v_x")[A].to_list() == [2.0, 0.0, 5.0, 8.0]
+    block.variable("v_long", _frame(_rows("r3", *(f"u{i}" for i in range(12))), {A: range(12), B: range(12)}))
+    store.finish(block)
+    assert max(sizes) == 12 and sorted(set(sizes[:-2])) == [8] and sizes[-2:] == [12, 12]
+    rolls = StoredRolls(tmp_path)
+    table = rolls.table("v_x")
+    assert list(table.columns) == ["c0", "c1", "c2", "c3", "c4"]
+    assert table["c3"].to_list() == [30.0, 31.0, 32.0, 33.0] * 2
+    assert rolls.table("small")[A].to_list() == [1.0] * 8
+    assert rolls.table("v_long")[B].to_list() == list(range(12))
+
+
+def test_the_names_of_the_columns_are_kept_once_for_all_solves(tmp_path) -> None:
+    store = RollStore(tmp_path)
+    for solve in ("r1", "r2", "r3"):
+        block = store.begin(solve)
+        block.variable("v_x", _frame(_rows(solve, "t1"), {A: [1.0], B: [2.0]}))
+        store.finish(block)
+    parts = StoredRolls(tmp_path)._tables["v_x"].values()
+    assert len({id(part.pieces[0][2]) for part in parts}) == 1
+
+
+_MULTI = pd.MultiIndex.from_tuples([("u", "n")], names=["process", "node"])
+
+
+@pytest.mark.parametrize("first, second, what", [
+    (pd.DataFrame([[1.0]], _rows("r1", "t1").droplevel("time"), ["a"]), pd.DataFrame([[1.0]], _rows("r2", "t1"), ["a"]),
+     "row levels"),
+    (pd.DataFrame([[1.0]], _rows("r1", "t1").reorder_levels(["solve", "time", "period"]), ["a"]),
+     pd.DataFrame([[1.0]], _rows("r2", "t1"), ["a"]), "row levels"),
+    (pd.DataFrame([[1.0]], _rows("r1", "t1"), ["a"]), pd.DataFrame([[1.0]], _rows("r2", "t1"), _MULTI), "columns"),
+    (pd.DataFrame([[1.0]], _rows("r1", "t1"), _MULTI), pd.DataFrame([[1.0]], _rows("r2", "t1"),
+                                                                     _MULTI.reorder_levels(["node", "process"])),
+     "column levels"),
+    (pd.DataFrame([[1.0]], _rows("r1", "t1"), ["1"]), pd.DataFrame([[1.0]], _rows("r2", "t1"), [1]), "types of names"),
+    (pd.Series([1.0], _rows("r1", "t1")), pd.DataFrame([[1.0]], _rows("r2", "t1"), ["a"]), "kinds"),
+])
+def test_a_table_that_differs_between_the_solves_is_an_error(tmp_path, first, second, what) -> None:
+    store = RollStore(tmp_path)
+    for solve, table in (("r1", first), ("r2", second)):
+        block = store.begin(solve)
+        block.slice("cost", table)
+        store.finish(block)
+    with pytest.raises(RollStoreError, match=f"the table 'cost' with different {what}"):
+        StoredRolls(tmp_path).table("cost")
+
+
+@pytest.mark.parametrize("empty", [pd.DataFrame(index=_rows("r1", "t1")), pd.DataFrame(index=_rows("r1"))])
+def test_an_empty_table_does_not_set_the_form(tmp_path, empty) -> None:
+    store = RollStore(tmp_path)
+    for solve, table in (("r1", empty), ("r2", pd.DataFrame([[4.0]], _rows("r2", "t1"), _MULTI))):
+        block = store.begin(solve)
+        block.slice("cost", table)
+        store.finish(block)
+    table = StoredRolls(tmp_path).table("cost")
+    assert table.columns.equals(_MULTI) and list(table.columns.names) == ["process", "node"]
+    assert table.iloc[-1].to_list() == [4.0] and len(table) == 1 + len(empty)
+
+
+def test_a_column_that_is_there_twice_is_an_error(tmp_path) -> None:
+    block = RollStore(tmp_path).begin("r1")
+    with pytest.raises(ValueError, match="the table 'cost' has the columns .'a'. more than once"):
+        block.slice("cost", pd.DataFrame([[1.0, 2.0]], _rows("r1", "t1"), ["a", "a"]))
+
+
+def test_a_report_keeps_large_whole_numbers_and_small_types(tmp_path) -> None:
+    schema = {"id": pl.Int64, "f": pl.Float32, "u": pl.UInt64, "i": pl.Int8}
+    store = RollStore(tmp_path)
+    block = store.begin("r1")
+    block.report("rep", pl.DataFrame({"id": [2**53 + 1], "f": [0.5], "u": [2**64 - 1], "i": [-3]}, schema=schema))
+    store.finish(block)
+    (back,) = StoredRolls(tmp_path).reports("rep")
+    assert back.rows() == [(2**53 + 1, 0.5, 2**64 - 1, -3)] and back.schema == schema
 
 
 def test_the_per_roll_files_show_what_the_store_holds(tmp_path) -> None:
@@ -179,7 +305,7 @@ def test_the_per_roll_files_show_what_the_store_holds(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("name", [1.5, ("a",)])
-def test_a_name_that_is_neither_text_nor_a_whole_number_is_an_error(name) -> None:
-    block = RollStore("unused").begin("s")
+def test_a_name_that_is_neither_text_nor_a_whole_number_is_an_error(tmp_path, name) -> None:
+    block = RollStore(tmp_path).begin("s")
     with pytest.raises(TypeError, match="cost, columns"):
         block.slice("cost", pd.DataFrame([[1.0]], index=_rows("s", "t1"), columns=pd.Index([name], tupleize_cols=False)))

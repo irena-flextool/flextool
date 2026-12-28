@@ -159,7 +159,7 @@ def write_outputs_for_solve(
             work_folder=work_folder,
             solve_name=solve_name,
             roll_name=roll_name,
-            number=block.number,
+            number=block.position,
             scale_the_objective=scale_the_objective,
             provider=provider,
         )
@@ -286,7 +286,7 @@ def write_outputs_for_solve(
             block=block,
             realized_invest_periods=invest_periods,
         )
-    store.append(block)
+    store.finish(block)
 
 
 __all__ = [

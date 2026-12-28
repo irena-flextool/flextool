@@ -159,6 +159,9 @@ class OrchestrationStep:
     or a Benders solve without an incumbent).  ``optimal`` of a Benders step stays the Benders
     convergence (``near_optimal`` ``False``), whatever the final solve gave, so the CLI exit-code scan still
     reports a non-converged Benders solve."""
+    roll_store: object | None = None
+    """What wrote the raw results of the run (``process_outputs.roll_store.RollStore``), the same on every step: the
+    output stage checks with it that the file holds all of them."""
 
 
 # ---------------------------------------------------------------------------

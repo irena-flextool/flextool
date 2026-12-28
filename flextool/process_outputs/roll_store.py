@@ -1,35 +1,41 @@
-"""The raw results of a run in one file, ``output_raw/rolls.arrows``: the solves append to it, the output stage reads it.
+"""The raw results of a run in one file, ``output_raw/rolls.arrows``: the solves add to it, the output stage reads it.
 
-Every solve (roll) puts its tables into a :class:`RollBlock`, and :meth:`RollStore.append` adds the block to the file:
-the variables, the realized parameter and set slices, the reports.  The results of the rolls are never all in memory.
+Every solve (roll) puts its tables into a :class:`RollBlock` (:meth:`RollStore.begin`): the variables, the realized
+parameter and set slices, the reports.  :meth:`RollStore.finish` ends the block.  The results of the rolls are never all
+in memory, nor are those of one large solve: a table goes to the file in batches of at most :data:`BATCH_VALUES` values.
 
-**The file** is a sequence of blocks, each a complete Arrow stream of one record batch (zstd) with the metadata
-``format``, ``run`` (the id of the run), ``solve`` and ``number``.  The file is opened for each block and closed after
-it.  So after a crash all complete blocks can be read, and no handle is open between the solves (Windows).  The order
-of the blocks is the order of the solves.
+**The file** is a sequence of parts.  Each has a header (:data:`_HEAD`) with its lengths and a checksum, a few facts in
+JSON (the id of the run, the solve, the number of the block) and its data, one Arrow stream (zstd).  The parts of a block
+follow each other, and the last one, without data, says how many they are.  So the reader knows a file that was cut off,
+damaged, or lost a solve.  After a crash all complete blocks can be read.  The file is closed after each write, so no
+handle is open between the solves (Windows).  The order of the blocks is the order of the solves.
 
-**A block** has the columns ``kind, name, axis, keys, labels, values``, the same for every table:
+**The data of the tables** have the columns ``kind, name, axis, keys, labels, values``, the same for every table:
 
-* ``LEVEL``: a level of a row axis: *name*, the text of its rows in *labels*, their type in *keys*.  Tables with the
-  same rows share the axis.
+* ``LEVEL``: a level of a row axis: *name*, the text of its rows in *labels*, their type in *keys*.  Tables of a block
+  with the same rows share the axis.
 * ``TABLE``: a table over the rows of *axis*, the names of its column levels in *keys*, its form (and the types of its
-  column levels) in *labels*.  Its ``COLUMN`` rows follow it.
+  column levels) in *labels*.  Its ``COLUMN`` rows follow it.  A large table has several, each with some of the columns.
 * ``COLUMN``: a column: its key, one text per column level, in *keys*, its cells in *values*.
-* ``REPORT``: a long table without an axis.  Its ``FIELD`` rows follow it: *name*, the data type in *keys*, the cells in
-  *labels* (text) or *values* (numbers).
 
-A set is a table without columns: its rows are the set.  No name is ever parsed from text.
+A set is a table without columns: its rows are the set.  No name is ever parsed from text.  A **report** is a long polars
+table with its own columns: it is a part of its own, with its own Arrow schema.
 
-**Per-roll files to look at** (``--csv-dump``): :meth:`RollStore.append` also writes each table of the block to
-``output_raw/<table>__<roll>.parquet`` and the solve to ``_solve_order.txt``.  They are made from the encoded block, so
-they show what the results are made of.
+**Per-roll files to look at** (``--csv-dump``): :meth:`RollStore.finish` also writes each table of the block to
+``output_raw/<table>__<roll>.parquet`` and the solve to ``_solve_order.txt``.  They are made from the block as it is in
+the file, so they show what the results are made of.
 """
 from __future__ import annotations
 
+import io
+import json
+import struct
 import uuid
+import zlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 import pandas as pd
@@ -41,28 +47,38 @@ from flextool.lean_parquet import write_lean_parquet
 
 STORE_FILE = "rolls.arrows"
 ORDER_FILE = "_solve_order.txt"
-FORMAT = "1"
 #: What to do to see the raw results of a run: the end of the messages about the file.
 HOW_TO_LOOK_INSIDE = "To look at the results of single solves, repeat the run with --csv-dump (GUI: Debug: Full)."
 
 #: Write the per-roll files in every run, not only with ``--csv-dump``.  For the tests that read them.
 FILES_IN_EVERY_RUN = False
 
-LEVEL, TABLE, COLUMN, REPORT, FIELD = range(5)
+#: The most values (of 8 bytes) of one part of the file, unless a single column has more.
+BATCH_VALUES = 4_000_000
+
+#: The header of a part: the mark of the file with its version, the kind of the part, the lengths of its facts and of
+#: its data, and the checksum (crc32) of all of these and of the facts and the data.
+_HEAD = struct.Struct("<4sBIQI")
+_MARK = b"FTR1"
+TABLES, REPORT, END = range(3)
+
+LEVEL, TABLE, COLUMN = range(3)
 #: The forms of a table.  A variable's column that a solve lacks is 0 there, a parameter's is empty.
 VARIABLE, FRAME, SERIES, SET = "variable", "frame", "series", "set"
 #: Suffix of a form: the columns are a MultiIndex, also with one level.
 _MULTI = "+"
+#: The type of names of which there are none.
+_NO_TYPE = "none"
 _SET_MARKER = "__set_marker__"
 
 _TEXTS = pa.list_(pa.string())
 _SCHEMA = pa.schema([("kind", pa.int8()), ("name", pa.string()), ("axis", pa.int32()), ("keys", _TEXTS),
                      ("labels", _TEXTS), ("values", pa.list_(pa.float64()))])
-_REPORT_TYPES = {str(t): t for t in (pl.String, pl.Float64, pl.Int64, pl.Int32, pl.UInt32, pl.Boolean)}
+_NAMES, _VALUES = [0, 1, 2, 3, 4], [5]
 
 
 class RollStoreError(RuntimeError):
-    """The file of a run's raw results cannot be read as the results of one run."""
+    """The file of a run's raw results cannot be written or read as the results of one run."""
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -71,9 +87,8 @@ class RollStoreError(RuntimeError):
 
 
 def _as_text(values: Sequence, where: str) -> tuple[list, str]:
-    """*values* as text (None for an empty one) and their type, ``str`` or ``int``."""
-    types = {type(v) for v in values}
-    if types <= {str}:
+    """*values* as text (None for an empty one) and their type: ``str``, ``int`` or, without any, ``none``."""
+    if values and {type(v) for v in values} == {str}:
         return list(values), "str"
     out, kinds = [], set()
     for v in values:
@@ -89,7 +104,7 @@ def _as_text(values: Sequence, where: str) -> tuple[list, str]:
             raise TypeError(f"{where}: a name of type {type(v).__name__} ({v!r})")
     if len(kinds) > 1:
         raise TypeError(f"{where}: names of the types {sorted(kinds)}")
-    return out, kinds.pop() if kinds else "str"
+    return out, kinds.pop() if kinds else _NO_TYPE
 
 
 def _from_text(values: Sequence, kind: str) -> list:
@@ -97,19 +112,27 @@ def _from_text(values: Sequence, kind: str) -> list:
 
 
 class RollBlock:
-    """The tables of the solve *solve*, the *number*-th of its run with results (0: reports beside the results);
-    :meth:`RollStore.append` writes it."""
+    """The results of the solve *solve*, the *position*-th of its run that has results (0: reports beside the results).
+    Made by :meth:`RollStore.begin`; the tables go to the file as they come, :meth:`RollStore.finish` ends it."""
 
-    def __init__(self, solve: str, number: int = 1) -> None:
+    def __init__(self, store: "RollStore", solve: str, position: int) -> None:
         self.solve = solve
-        self.number = number
+        self.position = position
         self.names: list[str] = []
-        self._rows: list[tuple] = []        # (kind, name, axis, keys, labels), and their number of values
-        self._counts: list[int] = []
-        self._values: list[pa.Array] = []
+        self.number = 0                     # among the blocks of the file, from 1; 0 before the first part
+        self.start = 0                      # where the block begins in the file
+        self.parts = 0
+        self._store = store
         self._axes: dict[tuple, int] = {}
+        self._clear()
 
-    def _row(self, kind: int, name: "str | None", axis: "int | None", keys: "list | None" = None,
+    def _clear(self) -> None:
+        self._rows: list[tuple] = []        # (kind, name, axis, keys, labels) ...
+        self._counts: list[int] = []        # ... and their number of values
+        self._values: list[np.ndarray] = []
+        self._held = 0
+
+    def _row(self, kind: int, name: "str | None", axis: int, keys: "list | None" = None,
              labels: "list | None" = None, count: int = 0) -> None:
         self._rows.append((kind, name, axis, keys, labels))
         self._counts.append(count)
@@ -148,92 +171,142 @@ class RollBlock:
 
     def _table(self, name: str, frame: pd.DataFrame, form: str) -> None:
         self._new(name)
-        axis = self._axis(frame.index, name)
         columns = frame.columns
+        if not columns.is_unique:
+            twice = list(columns[columns.duplicated()].unique()[:3])
+            raise ValueError(f"solve {self.solve}: the table {name!r} has the columns {twice} more than once")
+        axis = self._axis(frame.index, name)
         by_level = [_as_text(columns.get_level_values(i).tolist(), f"{name}, columns") for i in range(columns.nlevels)]
-        form += _MULTI if isinstance(columns, pd.MultiIndex) else ""
-        self._row(TABLE, name, axis, list(columns.names), [form, *(kind for _, kind in by_level)])
-        for key in zip(*(texts for texts, _ in by_level)):
-            self._row(COLUMN, None, axis, list(key), None, len(frame))
-        if len(frame) and len(columns):
-            self._values.append(pa.array(frame.to_numpy(dtype=float).T.ravel()))
+        keys = list(zip(*(texts for texts, _ in by_level)))
+        labels = [form + (_MULTI if isinstance(columns, pd.MultiIndex) else ""), *(kind for _, kind in by_level)]
+        cells = frame.to_numpy(dtype=float)
+        height, first = len(frame), 0
+        while True:
+            # As many columns as the part has room for, at least one.
+            last = min(len(keys), first + max(1, (BATCH_VALUES - self._held) // max(1, height)))
+            self._row(TABLE, name, axis, list(columns.names), labels)
+            for key in keys[first:last]:
+                self._row(COLUMN, None, axis, list(key), None, height)
+            if height and last > first:
+                # A copy of the cells, unless they are next to each other in the frame.
+                self._values.append(cells[:, first:last].T.ravel())
+                self._held += height * (last - first)
+            if self._held >= BATCH_VALUES:
+                self._flush()
+            first = last
+            if first >= len(keys):
+                return
 
     def report(self, name: str, frame: pl.DataFrame) -> None:
         """A long table with its own columns, read back solve by solve."""
         self._new(name)
-        self._row(REPORT, name, None)
-        for column in frame.iter_columns():
-            if column.dtype in (pl.Enum, pl.Categorical, pl.Null):
-                column = column.cast(pl.String)
-            kind = str(column.dtype)
-            if kind not in _REPORT_TYPES:
-                raise TypeError(f"{name}: the column {column.name!r} has the type {kind}")
-            if kind == "String":
-                self._row(FIELD, column.name, None, [kind], column.to_list())
-            else:
-                self._row(FIELD, column.name, None, [kind], None, len(column))
-                self._values.append(column.cast(pl.Float64).to_arrow().cast(pa.float64()))
+        self._flush()
+        data = io.BytesIO()
+        frame.with_columns(pl.col(pl.Enum, pl.Categorical, pl.Null).cast(pl.String)).write_ipc_stream(
+            data, compression="zstd")
+        self._store._add(self, REPORT, data.getvalue(), name=name)
 
-    def batch(self) -> pa.RecordBatch:
-        columns = list(zip(*self._rows)) if self._rows else [[] for _ in range(5)]
-        offsets = np.concatenate([[0], np.cumsum(self._counts, dtype=np.int64)]) if self._counts else np.zeros(1)
-        if offsets[-1] > np.iinfo(np.int32).max:
-            raise RollStoreError(f"solve {self.solve}: {int(offsets[-1])} result values, too many for one block")
-        values = pa.concat_arrays(self._values) if self._values else pa.array([], pa.float64())
-        return pa.record_batch(
-            [*(pa.array(c, f.type) for c, f in zip(columns, _SCHEMA)),
-             pa.ListArray.from_arrays(pa.array(offsets.astype(np.int32)), values)], schema=_SCHEMA)
+    def _flush(self) -> None:
+        """The tables held so far as one part of the file."""
+        if not self._rows:
+            return
+        offsets = pa.array(np.concatenate([[0], np.cumsum(self._counts)]).astype(np.int32))
+        cells = self._values[0] if len(self._values) == 1 else np.concatenate(self._values or [np.zeros(0)])
+        batch = pa.record_batch(
+            [*(pa.array(c, f.type) for c, f in zip(zip(*self._rows), _SCHEMA)),
+             pa.ListArray.from_arrays(offsets, pa.array(cells))], schema=_SCHEMA)
+        self._clear()
+        sink = pa.BufferOutputStream()
+        with pa.ipc.new_stream(sink, _SCHEMA, options=pa.ipc.IpcWriteOptions(compression="zstd")) as writer:
+            writer.write_batch(batch)
+        self._store._add(self, TABLES, sink.getvalue())
 
 
 class RollStore:
     """Writes the raw results of a run to *folder* (``output_raw/``), one block per solve; with *files* also the
-    per-roll files (module docstring)."""
+    per-roll files (module docstring).  ``run`` and ``blocks``, the id of the run and the number of its blocks so far,
+    tell the reader what the file must hold (``StoredRolls(folder, written_by=store)``)."""
 
     def __init__(self, folder: "Path | str", *, files: bool = False) -> None:
         self.folder = Path(folder)
+        self.path = self.folder / STORE_FILE
         self.run = uuid.uuid4().hex
         self.files = files or FILES_IN_EVERY_RUN
-        self._begun = 0
+        self.blocks = 0
+        self._positions = 0
+        self._size = 0
+        self._open: "RollBlock | None" = None
+        self._waiting = b""
 
-    def begin(self, solve: str) -> RollBlock:
-        """The block for the results of *solve*, the next solve of the run that writes results."""
-        self._begun += 1
-        return RollBlock(solve, self._begun)
+    def begin(self, solve: str, *, results: bool = True) -> RollBlock:
+        """The block for *solve*, the next solve of the run that writes results; without *results* for reports beside
+        them."""
+        self._positions += results
+        return RollBlock(self, solve, self._positions if results else 0)
 
-    def append(self, block: RollBlock) -> None:
-        """Add *block* to the file.  A write that fails raises; the blocks before it stay readable."""
-        batch = block.batch()
-        metadata = {"format": FORMAT, "run": self.run, "solve": block.solve, "number": str(block.number)}
-        sink = pa.BufferOutputStream()
-        with pa.ipc.new_stream(sink, _SCHEMA.with_metadata(metadata),
-                               options=pa.ipc.IpcWriteOptions(compression="zstd")) as writer:
-            writer.write_batch(batch.replace_schema_metadata(metadata))
-        data = sink.getvalue()
+    def finish(self, block: RollBlock) -> None:
+        """End *block*: from here on the reader finds it.  A block of reports without a report leaves nothing."""
+        if not block.names and not block.position:
+            return
+        block._flush()
+        self._add(block, END, b"", parts=block.parts)
+        self._write(b"")
+        self._open = None
+        if self.files:
+            self._write_files(block)
+
+    def _add(self, block: RollBlock, kind: int, data: "bytes | pa.Buffer", **facts) -> None:
+        if self._open is None:
+            self._open = block
+            self.blocks += 1
+            block.number, block.start = self.blocks, self._size + len(self._waiting)
+        elif self._open is not block:
+            raise RollStoreError(f"the results of solve {block.solve!r} would go between those of {self._open.solve!r}")
+        block.parts += 1
+        facts = json.dumps({"run": self.run, "solve": block.solve, "number": block.number, **facts}).encode()
+        crc = zlib.crc32(data, zlib.crc32(facts, zlib.crc32(_HEAD.pack(_MARK, kind, len(facts), len(data), 0))))
+        self._waiting += _HEAD.pack(_MARK, kind, len(facts), len(data), crc) + facts
+        # Small parts wait for each other, so that a small roll is one write.
+        if len(self._waiting) + len(data) < 1_000_000:
+            self._waiting += bytes(data)
+        else:
+            self._write(data)
+
+    def _write(self, data: "bytes | pa.Buffer") -> None:
+        """Write what waits, and *data*.  A write that fails raises; the blocks before it stay readable."""
         self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / STORE_FILE
-        end = path.stat().st_size if path.exists() else 0
+        tried = False
 
         def write() -> None:
-            with path.open("ab") as file:
-                file.truncate(end)          # what a try before this one left
+            nonlocal tried
+            size = self.path.stat().st_size if self.path.exists() else 0
+            if size != self._size and not (tried and size > self._size):
+                raise RollStoreError(
+                    f"{self.path} was changed or deleted while this run writes its results to it: only one run at a time "
+                    "can use a work folder.  Run again in a folder of its own.")
+            tried = True
+            with self.path.open("ab") as file:
+                file.truncate(self._size)           # what a try before this one left
+                file.write(self._waiting)
                 file.write(data)
 
         retry_sharing(write)
-        if self.files:
-            self._write_files(batch, block)
+        self._size += len(self._waiting) + len(data)
+        self._waiting = b""
 
-    def _write_files(self, batch: pa.RecordBatch, block: RollBlock) -> None:
-        rolls = StoredRolls.of_batch(batch, block.solve)
+    def _write_files(self, block: RollBlock) -> None:
+        rolls = StoredRolls._of_block(self.path, block.number, block.start, self._size)
         for name in block.names:
             path = self.folder / f"{name}__{block.solve}.parquet"
-            if name in rolls.report_names:
-                rolls.reports(name)[0].write_parquet(path)
-                continue
+            for report in rolls.reports(name):
+                report.write_parquet(path)
             table = rolls.table(name, empty_cells=True)
+            if table is None:
+                continue
             if isinstance(table, pd.Index):
                 table = pd.DataFrame({_SET_MARKER: range(len(table))}, index=table)
             write_lean_parquet(table.to_frame() if isinstance(table, pd.Series) else table, path)
-        if not block.number:
+        if not block.position:
             return
         order = self.folder / ORDER_FILE
         solves = order.read_text(encoding="utf-8").splitlines() if order.exists() else []
@@ -247,222 +320,261 @@ class RollStore:
 # ---------------------------------------------------------------------------------------------------------
 
 
-def _blocks(path: Path, fields: "list[int] | None" = None) -> Iterator[tuple[dict, pa.RecordBatch]]:
-    """``(metadata, batch)`` of each block of the file at *path*, only the columns *fields* when given."""
-    options = pa.ipc.IpcReadOptions(included_fields=fields) if fields else pa.ipc.IpcReadOptions()
-    size, number = path.stat().st_size, 0
-    with pa.OSFile(str(path)) as file:
-        while file.tell() < size:
-            number += 1
-            try:
-                with pa.ipc.open_stream(file, options=options) as reader:
-                    metadata = {k.decode(): v.decode() for k, v in (reader.schema.metadata or {}).items()}
-                    batch = reader.read_next_batch()
-                    if any(True for _ in reader):
-                        raise RollStoreError(f"{path}: block {number} has more than one part")
-            except (pa.ArrowInvalid, OSError, StopIteration) as exc:
-                raise RollStoreError(
-                    f"{path}: block {number} is not complete (the run was stopped while it wrote it), the "
-                    f"{number - 1} before it are.  {HOW_TO_LOOK_INSIDE}") from exc
-            if metadata.get("format") != FORMAT:
-                raise RollStoreError(f"{path}: written by another FlexTool version (format {metadata.get('format')}, "
-                                     f"this one reads {FORMAT})")
-            yield metadata, batch
+def _open(path: Path) -> BinaryIO:
+    return retry_sharing(lambda: path.open("rb"))
 
 
-@dataclass
-class _Table:
-    """A table over the solves that have it, in solve order."""
+def _parts(file: BinaryIO, path: Path, end: int) -> Iterator[tuple[int, dict, bytes, tuple[int, int]]]:
+    """``(kind, facts, data, (place, length) of the data)`` of each part of the open *file* up to *end*, checked."""
+    whole = 0                       # the number of complete blocks
 
-    form: str
-    levels: list                                    # the names of the column levels
-    types: list[str]
-    axis: list                                      # [(level name, type)]
-    parts: dict = field(default_factory=dict)       # {solve: _Part}
+    def damaged(what: str) -> RollStoreError:
+        return RollStoreError(f"{path}: {what}.  Complete blocks before it: {whole}.  {HOW_TO_LOOK_INSIDE}")
+
+    while (place := file.tell()) < end:
+        head = file.read(_HEAD.size)
+        if len(head) == _HEAD.size:
+            mark, kind, n_facts, n_data, crc = _HEAD.unpack(head)
+            if mark != _MARK:
+                raise damaged(f"block {whole + 1} is damaged, or the file is of another FlexTool version")
+        if len(head) < _HEAD.size or place + _HEAD.size + n_facts + n_data > end:
+            raise damaged(f"block {whole + 1} is not complete (the run was stopped while it wrote it)")
+        facts, data = file.read(n_facts), file.read(n_data)
+        if zlib.crc32(data, zlib.crc32(facts, zlib.crc32(_HEAD.pack(mark, kind, n_facts, n_data, 0)))) != crc:
+            raise damaged(f"block {whole + 1} is damaged (its checksum does not fit)")
+        yield kind, json.loads(facts), data, (file.tell() - n_data, n_data)
+        whole += kind == END
+
+
+def _batch(data: bytes, fields: list[int]) -> pa.RecordBatch:
+    with pa.ipc.open_stream(pa.BufferReader(data), options=pa.ipc.IpcReadOptions(included_fields=fields)) as reader:
+        return reader.read_next_batch()
 
 
 @dataclass
 class _Part:
+    """The part of a table that one solve wrote."""
+
     block: int
-    labels: list                                    # the text of the rows, one list per level
-    columns: "pa.Array"                             # the column keys
-    first: int                                      # the first COLUMN row in the block
+    axis: list                                      # [(level name, type, the text of the rows)]
+    form: str
+    levels: list                                    # the names of the column levels
+    types: list                                     # their types
+    pieces: list = field(default_factory=list)      # [(place of the data in the file, its first COLUMN row, keys)]
 
     @property
     def height(self) -> int:
-        return len(self.labels[0]) if self.labels else 0
+        return len(self.axis[0][2]) if self.axis else 0
+
+    @property
+    def width(self) -> int:
+        return sum(len(keys) for _, _, keys in self.pieces)
 
 
 class StoredRolls:
-    """The raw results of the run in *folder* (``output_raw/``): empty without a file.
+    """The raw results of the run in *folder* (``output_raw/``): empty without a file.  With *written_by*, the
+    :class:`RollStore` of the run, a file that does not hold all blocks of this run is an error.
 
     ``solves``: the solves with results, in run order.  A table of a solve that was written twice is the later one.
-    :meth:`table` gives a table over all solves, :meth:`reports` the report of each solve.  The names and rows are read
-    at once, the values (into frames of the final size, one block at a time) when the first table is asked for; a table
-    is handed out once, so that its memory is free when its reader drops it."""
+    :meth:`table` gives a table over all solves, :meth:`reports` the report of each solve.  The names, rows and reports
+    are read at once, the values (into frames of the final size, one part of the file at a time) when the first table is
+    asked for; a table is handed out once, so that its memory is free when its reader drops it."""
 
-    def __init__(self, folder: "Path | str") -> None:
+    def __init__(self, folder: "Path | str", *, written_by: "RollStore | None" = None) -> None:
         self.path = Path(folder) / STORE_FILE
-        self._batch: "pa.RecordBatch | None" = None
-        self._read_names([] if not self.path.exists() else _blocks(self.path, [0, 1, 2, 3, 4]))
+        self._read_names(1, 0, self.path.stat().st_size if self.path.exists() else 0)
+        if written_by is not None and (self._run, self._blocks) != (written_by.run if written_by.blocks else None,
+                                                                    written_by.blocks):
+            raise RollStoreError(
+                f"{self.path} does not hold the results of this run ({self._blocks} blocks, {written_by.blocks} were "
+                "written): only one run at a time can use a work folder.  Run again in a folder of its own.")
 
     @classmethod
-    def of_batch(cls, batch: pa.RecordBatch, solve: str) -> "StoredRolls":
-        """The results of one block that is not read from a file."""
+    def _of_block(cls, path: Path, number: int, start: int, end: int) -> "StoredRolls":
+        """The results of the block *number*, between *start* and *end*."""
         rolls = cls.__new__(cls)
-        rolls.path = Path(STORE_FILE)
-        rolls._batch = batch
-        rolls._read_names([({"solve": solve, "run": ""}, batch)])
+        rolls.path = path
+        rolls._read_names(number, start, end)
         return rolls
 
     # -- names and rows --------------------------------------------------------------------------------
 
-    def _read_names(self, blocks) -> None:
+    def _read_names(self, first: int, start: int, end: int) -> None:
         self.solves: list[str] = []
-        self._tables: dict[str, _Table] = {}
-        self._reports: dict[str, dict[str, int]] = {}       # {name: {solve: block}}
+        self._tables: dict[str, dict[str, _Part]] = {}              # {table: {solve: its part}}
+        self._reports: dict[str, dict[str, pl.DataFrame]] = {}
         self._matrices: "dict[str, np.ndarray] | None" = None
-        self._frames: dict[tuple[str, str], pl.DataFrame] = {}
-        run = None
-        for number, (metadata, batch) in enumerate(blocks):
-            if run not in (None, metadata["run"]):
-                raise RollStoreError(f"{self.path} holds the results of two runs: only one run at a time can use a "
-                                     "work folder.  Run them again, each in a folder of its own.")
-            run, solve = metadata["run"], metadata["solve"]
-            if solve not in self.solves:
-                self.solves.append(solve)
-            self._read_block_names(number, solve, batch)
+        self._known: dict[tuple[str, int], tuple[pa.Array, list]] = {}
+        self._run: "str | None" = None
+        self._blocks = 0
+        if end == start:
+            return
+        current = None                                              # the number of the open block
+        with _open(self.path) as file:
+            file.seek(start)
+            for kind, facts, data, place in _parts(file, self.path, end):
+                number, solve = facts["number"], facts["solve"]
+                if current is None:
+                    if self._run not in (None, facts["run"]):
+                        raise RollStoreError(f"{self.path} holds the results of two runs: only one run at a time can use "
+                                             "a work folder.  Run again, each in a folder of its own.")
+                    if number != first + self._blocks:
+                        raise RollStoreError(f"{self.path}: block {first + self._blocks} is missing (after it comes "
+                                             f"{number}, solve {solve!r})")
+                    self._run, current, parts, axes = facts["run"], number, 0, {}
+                    if solve not in self.solves:
+                        self.solves.append(solve)
+                if (facts["run"], number) != (self._run, current):
+                    raise RollStoreError(f"{self.path}: block {current} has no end")
+                parts += 1
+                if kind == TABLES:
+                    self._read_tables(number, solve, _batch(data, _NAMES), place, axes)
+                elif kind == REPORT:
+                    self._reports.setdefault(facts["name"], {})[solve] = pl.read_ipc_stream(data)
+                else:
+                    if parts != facts["parts"] + 1:
+                        raise RollStoreError(f"{self.path}: block {current} lacks a part of its results")
+                    self._blocks, current = self._blocks + 1, None
+        if current is not None:
+            raise RollStoreError(f"{self.path}: block {current} is not complete (the run was stopped while it wrote it).  "
+                                 f"Complete blocks before it: {self._blocks}.  {HOW_TO_LOOK_INSIDE}")
 
-    def _read_block_names(self, number: int, solve: str, batch: pa.RecordBatch) -> None:
-        kinds, names, axes = (batch.column(i).to_numpy(zero_copy_only=False) for i in (0, 1, 2))
+    def _read_tables(self, number: int, solve: str, batch: pa.RecordBatch, place: tuple[int, int], axes: dict) -> None:
+        kinds, names, axis_of = (batch.column(i).to_numpy(zero_copy_only=False) for i in (0, 1, 2))
         keys, labels = batch.column(3), batch.column(4)
-        rows_of: dict[int, list] = {}
-        ends = np.append(np.flatnonzero((kinds != COLUMN) & (kinds != FIELD)), len(kinds))
+        ends = np.append(np.flatnonzero(kinds != COLUMN), len(kinds))
         for start, end in zip(ends[:-1].tolist(), ends[1:].tolist()):
-            kind, name = kinds[start], names[start]
-            if kind == LEVEL:
-                rows_of.setdefault(int(axes[start]), []).append((name, keys[start].as_py()[0], labels[start].as_py()))
-            elif kind == REPORT:
-                self._reports.setdefault(name, {})[solve] = number
-            else:
-                axis = rows_of[int(axes[start])]
+            name, axis = names[start], int(axis_of[start])
+            if kinds[start] == LEVEL:
+                axes.setdefault(axis, []).append((name, keys[start].as_py()[0], labels[start].as_py()))
+                continue
+            parts = self._tables.setdefault(name, {})
+            if solve not in parts or parts[solve].block != number:
                 form, *types = labels[start].as_py()
-                table = self._tables.get(name)
-                if table is None or not table.parts:
-                    table = self._tables[name] = _Table(form, keys[start].as_py(), types, [a[:2] for a in axis])
-                elif len(axis) == len(table.axis):          # an empty level has no type of its own
-                    table.axis = [(n, t if t != "str" else new[1]) for (n, t), new in zip(table.axis, axis)]
-                    table.types = [t if t != "str" else new for t, new in zip(table.types, types)]
-                table.parts[solve] = _Part(number, [a[2] for a in axis], keys.slice(start + 1, end - start - 1), start + 1)
+                parts[solve] = _Part(number, axes[axis], form, keys[start].as_py(), types)
+            pieces = parts[solve].pieces
+            if end > start + 1:
+                pieces.append((place, start + 1, self._keys(name, len(pieces), keys.slice(start + 1, end - start - 1))))
+
+    def _keys(self, name: str, piece: int, keys: pa.Array) -> list:
+        """*keys* as tuples; the same list as in the solve before when they are the same."""
+        known = self._known.get((name, piece))
+        if known is None or not known[0].equals(keys):
+            texts = keys.to_pylist()
+            known = self._known[name, piece] = (pa.array(texts, _TEXTS), [tuple(k) for k in texts])
+        return known[1]
 
     def solves_with(self, name: str) -> list[str]:
         """The solves that have the table or report *name*."""
-        parts = self._tables[name].parts if name in self._tables else self._reports.get(name, {})
+        parts = self._tables.get(name) or self._reports.get(name) or {}
         return [s for s in self.solves if s in parts]
-
-    @property
-    def report_names(self) -> set[str]:
-        return set(self._reports)
 
     # -- values ----------------------------------------------------------------------------------------
 
-    def _kept_parts(self, name: str) -> "list[tuple[str, _Part]]":
+    def _kept_parts(self, name: str) -> list[_Part]:
         """The parts of a table in solve order.  Those of a parameter or set without a row do not count: their columns
         are no columns of the whole."""
-        table = self._tables[name]
-        parts = [(s, table.parts[s]) for s in self.solves if s in table.parts]
-        if table.form.startswith(VARIABLE):
+        parts = [self._tables[name][s] for s in self.solves_with(name)]
+        if parts[0].form.startswith(VARIABLE):
             return parts
-        return [p for p in parts if p[1].height] or parts[:1]
+        return [p for p in parts if p.height] or parts[:1]
+
+    def _shape(self, name: str, parts: list[_Part]) -> _Part:
+        """The rows' levels, form and column levels that all of *parts* have.  A part without a row does not tell the rows'
+        levels, one without a column not the column levels: they fit any."""
+        def common(what: str, values: list):
+            different = list(dict.fromkeys(values))
+            if len(different) > 1:
+                raise RollStoreError(f"{self.path}: the solves have the table {name!r} with different {what}: "
+                                     f"{', '.join(str(d) for d in different[:3])}")
+            return different[0]
+
+        def types(columns: list) -> list:
+            return [common("types of names", [t for t in column if t != _NO_TYPE] or [_NO_TYPE])
+                    for column in zip(*columns)]
+
+        rows = [p for p in parts if p.height] or parts[:1]
+        columns = [p for p in parts if p.width] or parts[:1]
+        names = common("row levels", [tuple(n for n, _, _ in p.axis) for p in rows])
+        kinds = types([[t for _, t, _ in p.axis] for p in rows])
+        common("kinds", [p.form.removesuffix(_MULTI) for p in parts])
+        return _Part(0, list(zip(names, kinds, [None] * len(names))), common("columns", [p.form for p in columns]),
+                     list(common("column levels", [tuple(p.levels) for p in columns])),
+                     types([p.types for p in columns]))
 
     def _read_values(self) -> None:
-        self._matrices, places = {}, {}
-        self._keys: dict[str, list] = {}
-        for name, table in self._tables.items():
-            at, position, last = 0, {}, None
-            for solve, part in self._kept_parts(name):
-                if last is None or not part.columns.equals(last[0]):
-                    last = (part.columns, np.array([position.setdefault(tuple(k), len(position))
-                                                    for k in part.columns.to_pylist()], dtype=np.int64))
-                places.setdefault(part.block, []).append((name, part, at, last[1]))
+        self._matrices = {}
+        self._columns: dict[str, list] = {}
+        self._shapes: dict[str, _Part] = {}
+        cells: dict[tuple[int, int], list] = {}             # {place: [(table, first COLUMN row, height, at, columns)]}
+        for name in self._tables:
+            parts = self._kept_parts(name)
+            shape = self._shapes[name] = self._shape(name, parts)
+            series = shape.form.startswith(SERIES)
+            position, at, seen = {}, 0, {}
+            for part in parts:
+                for place, first, keys in part.pieces:
+                    if id(keys) not in seen:
+                        # A series is one column, also when the solves name it differently.
+                        seen[id(keys)] = np.array([0 if series and position else position.setdefault(k, len(position))
+                                                   for k in keys])
+                    if part.height:
+                        cells.setdefault(place, []).append((name, first, part.height, at, seen[id(keys)]))
                 at += part.height
-            self._keys[name] = list(position)
-            if not table.form.startswith(SET):
+            self._columns[name] = list(position)
+            if not shape.form.startswith(SET):
                 self._matrices[name] = np.full((len(position), at), np.nan)
-        reports: dict[int, dict[str, str]] = {}
-        for name, parts in self._reports.items():
-            for solve, number in parts.items():
-                reports.setdefault(number, {})[name] = solve
-        blocks = ([({}, self._batch)] if self._batch is not None
-                  else _blocks(self.path) if self.path.exists() else [])
-        for number, (_, batch) in enumerate(blocks):
-            values = batch.column(5)
-            offsets, flat = values.offsets.to_numpy(), values.values
-            numbers = flat.to_numpy(zero_copy_only=False)
-            for name, part, at, columns in places.get(number, ()):
-                if part.height and len(columns):
-                    first = offsets[part.first]
-                    cells = numbers[first:first + len(columns) * part.height].reshape(len(columns), part.height)
-                    self._matrices[name][columns, at:at + part.height] = cells
-            if number in reports:
-                self._read_reports(batch, offsets, flat, reports[number])
-
-    def _read_reports(self, batch: pa.RecordBatch, offsets: np.ndarray, flat: pa.Array, solves: dict[str, str]) -> None:
-        kinds, names = (batch.column(i).to_pylist() for i in (0, 1))
-        for start, kind in enumerate(kinds):
-            if kind != REPORT or names[start] not in solves:
-                continue
-            columns, i = [], start + 1
-            while i < len(kinds) and kinds[i] == FIELD:
-                dtype = _REPORT_TYPES[batch.column(3)[i].as_py()[0]]
-                cells = (batch.column(4)[i].values if dtype == pl.String
-                         else flat.slice(offsets[i], offsets[i + 1] - offsets[i]))
-                columns.append(pl.Series(names[i], pl.from_arrow(cells), dtype=pl.String) if dtype == pl.String
-                               else pl.Series(names[i], pl.from_arrow(cells)).cast(dtype))
-                i += 1
-            self._frames[names[start], solves[names[start]]] = pl.DataFrame(columns)
-
-    def _values_of(self, name: str) -> np.ndarray:
-        if self._matrices is None:
-            self._read_values()
-        try:
-            return self._matrices.pop(name)
-        except KeyError:
-            raise RollStoreError(f"the table {name!r} has been handed out already") from None
+        if not cells:
+            return
+        with _open(self.path) as file:
+            for (place, length), tables in sorted(cells.items()):
+                file.seek(place)
+                values = _batch(file.read(length), _VALUES).column(0)
+                offsets, numbers = values.offsets, values.values.to_numpy(zero_copy_only=False)
+                for name, first, height, at, columns in tables:
+                    start = offsets[first].as_py()
+                    block = numbers[start:start + len(columns) * height].reshape(len(columns), height)
+                    low = int(columns[0])
+                    if (columns == np.arange(low, low + len(columns))).all():
+                        self._matrices[name][low:low + len(columns), at:at + height] = block
+                    else:
+                        self._matrices[name][columns, at:at + height] = block
+                del values, numbers
 
     def table(self, name: str, *, empty_cells: bool = False) -> "pd.DataFrame | pd.Series | pd.MultiIndex | None":
         """The table *name* over all its solves, None when no solve has it.  Its rows are in solve order, its columns in
         the order they first appear.  A cell that a solve lacks is 0 in a variable (empty with *empty_cells*) and empty
         in a parameter."""
-        table = self._tables.get(name)
-        if table is None:
+        if name not in self._tables:
             return None
-        rows = [[] for _ in table.axis]
-        for _, part in self._kept_parts(name):
-            for texts, more in zip(rows, part.labels):
-                texts.extend(more)
-        levels = [_from_text(texts, kind) for texts, (_, kind) in zip(rows, table.axis)]
-        names = [n for n, _ in table.axis]
+        if self._matrices is None:
+            self._read_values()
+        shape = self._shapes[name]
+        levels = [_from_text([text for part in self._kept_parts(name) if part.height for text in part.axis[i][2]], kind)
+                  for i, (_, kind, _) in enumerate(shape.axis)]
+        names = [n for n, _, _ in shape.axis]
         index = pd.MultiIndex.from_arrays(levels, names=names) if len(names) > 1 else pd.Index(levels[0], name=names[0])
-        form = table.form.removesuffix(_MULTI)
+        form = shape.form.removesuffix(_MULTI)
         if form == SET:
             return index
-        matrix = self._values_of(name)
+        matrix = self._matrices.pop(name, None)
+        if matrix is None:
+            raise RollStoreError(f"the table {name!r} has been handed out already")
         if form == VARIABLE and not empty_cells:
-            matrix[np.isnan(matrix)] = 0.0
+            for column in matrix:
+                np.nan_to_num(column, copy=False, nan=0.0, posinf=np.inf, neginf=-np.inf)
         if form == SERIES:
-            return pd.Series(matrix[0], index=index, name=self._keys[name][0][0])
-        keys = [_from_text(texts, kind) for texts, kind in zip(zip(*self._keys[name]), table.types)]
-        keys = keys or [[] for _ in table.levels]
-        columns = (pd.MultiIndex.from_arrays(keys, names=table.levels) if table.form.endswith(_MULTI)
-                   else pd.Index(keys[0], name=table.levels[0]))
+            return pd.Series(matrix[0], index=index, name=self._columns[name][0][0])
+        keys = [_from_text(texts, kind) for texts, kind in zip(zip(*self._columns[name]), shape.types)]
+        keys = keys or [[] for _ in shape.levels]
+        columns = (pd.MultiIndex.from_arrays(keys, names=shape.levels) if shape.form.endswith(_MULTI)
+                   else pd.Index(keys[0], name=shape.levels[0]))
         return pd.DataFrame(matrix.T, index=index, columns=columns, copy=False)
 
     def reports(self, name: str) -> list[pl.DataFrame]:
         """The report *name* of each solve that has it, in solve order."""
-        if self._matrices is None:
-            self._read_values()
-        return [self._frames[name, solve] for solve in self.solves_with(name)]
+        reports = self._reports.get(name, {})
+        return [reports[solve] for solve in self.solves if solve in reports]
 
 
 __all__ = ["HOW_TO_LOOK_INSIDE", "RollBlock", "RollStore", "RollStoreError", "STORE_FILE", "StoredRolls"]

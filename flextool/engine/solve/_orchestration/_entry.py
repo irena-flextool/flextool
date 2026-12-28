@@ -245,9 +245,12 @@ def run_orchestration(
     # encodes the recursive/rolling/stochastic expansion + per-solve
     # preprocessing chain we still consume.  Our cascade solver is the
     # `solver.run(...)` callback inside that loop.
-    return _drive_cascade(state, work_folder, solves, runner_factory,
-                          db_url=db_url, scenario_name=scenario_name,
-                          warm=warm, keep_solutions=keep_solutions)
+    steps = _drive_cascade(state, work_folder, solves, runner_factory,
+                           db_url=db_url, scenario_name=scenario_name,
+                           warm=warm, keep_solutions=keep_solutions)
+    for step in steps.values():
+        step.roll_store = state.roll_store
+    return steps
 
 
 AXIS_ENUMS_ENV = "FLEXTOOL_AXIS_ENUMS"

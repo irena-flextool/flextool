@@ -35,10 +35,9 @@ from typing import TYPE_CHECKING
 import polars as pl
 
 from flextool.engine.input._axis_enums import keys_utf8
-from flextool.process_outputs.roll_store import RollBlock
 
 if TYPE_CHECKING:
-    from flextool.process_outputs.roll_store import RollStore, StoredRolls
+    from flextool.process_outputs.roll_store import RollBlock, RollStore, StoredRolls
     from flextool.engine.solve._run_model._market_clock import StageRoll
 
 SCHEDULE_PREFIX = "market_schedule"
@@ -134,16 +133,16 @@ class MarketReport:
         roll's prices (:func:`prices_on_timeline`), a realization roll's imbalance (its *decisions* at its realized
         steps *realized*, an active time list)."""
         order = self._run_order[name]
-        block = RollBlock(name, 0)          # beside the block of the roll's results, which a planning roll does not have
+        # Beside the block of the roll's results, which a planning roll does not have.
+        block = self._store.begin(name, results=False)
         if written is not None:
             self.planning_roll(block, order, roll, written)
         self.prices(block, order, roll, prices)
         if roll.realization:
             self.realization_roll(block, order, roll, decisions, realized or {})
-        if block.names:
-            self._store.append(block)
+        self._store.finish(block)
 
-    def planning_roll(self, block: RollBlock, order: int, roll: "StageRoll", written: "dict[str, pl.DataFrame]") -> None:
+    def planning_roll(self, block: "RollBlock", order: int, roll: "StageRoll", written: "dict[str, pl.DataFrame]") -> None:
         """The schedule of the planning roll *block.solve*: what it wrote to the fixes (``{kind: [keys…, cell, value]}`` on
         the cells of its delivery window), as decided."""
         slots = self._slots(roll)
@@ -153,7 +152,7 @@ class MarketReport:
         if parts:
             block.report(SCHEDULE_PREFIX, pl.concat(parts))
 
-    def prices(self, block: RollBlock, order: int, roll: "StageRoll", prices: "pl.DataFrame | None",
+    def prices(self, block: "RollBlock", order: int, roll: "StageRoll", prices: "pl.DataFrame | None",
                steps: "dict | None" = None) -> None:
         """The node prices of the roll *block.solve* (:func:`prices_on_timeline`, at *steps*; None: the steps the roll read
         its fixes at) over its delivery window; without prices (no duals) one row per clock step without a node and a
@@ -170,7 +169,7 @@ class MarketReport:
         if frame.height > 0:
             block.report(PRICES_PREFIX, self._on_clock(frame, roll, block.solve, order, slots))
 
-    def realization_roll(self, block: RollBlock, order: int, roll: "StageRoll",
+    def realization_roll(self, block: "RollBlock", order: int, roll: "StageRoll",
                          decisions: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
         """The imbalance of the realization roll *block.solve*: its *decisions* (``stage_schedule`` of the decision types
         the design fixes) minus the last fixed schedule (the fixes as decided) at its realized steps *steps*."""
@@ -275,7 +274,7 @@ def fix_slack_rows(sol, flex_data) -> "pl.DataFrame | None":
     return pl.concat(parts, how="diagonal").select("kind", *ENTITY_COLUMNS, "period", "time", "mw", "cost")
 
 
-def write_fix_slack_report(sol, flex_data, *, block: RollBlock, solve_name: str, provider=None
+def write_fix_slack_report(sol, flex_data, *, block: "RollBlock", solve_name: str, provider=None
                            ) -> "pl.DataFrame | None":
     """Write ``market_fix_slack`` (module docstring) with the rows of :func:`fix_slack_rows` at the
     steps the solve realizes; None (no file) without a slack."""

@@ -16,6 +16,10 @@
   `pip install --upgrade "polar-high<3.18"`.
 
 ### Fixes
+- **Two runs at a time in the same work folder no longer give wrong results without a message.**  When a second run started
+  in the work folder of a running rolling or nested run and was stopped, the first one finished successfully, but with the
+  results of its later solves only.  Since 4.0.0.  Now the first run stops and says that a work folder is for one run at a
+  time.  The GUI and Spine Toolbox give each run a folder of its own and were not affected.
 - **An empty map is no value for its own entity, and changes nothing for the others.**  When one entity had an empty map
   without an index name and the others had constants, none of them kept its value: two commodities with a price of 20 beside
   one with an empty `price` map were all without a price, without a message.  An empty map named `period` or `time` stopped

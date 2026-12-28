@@ -282,17 +282,16 @@ def test_the_node_price_and_the_co2_price_of_hand_written_duals(tmp_path, node) 
                          dt=pl.DataFrame({"d": ["d1", "d1"], "t": ["t1", "t2"]}))
     sol = hand_solution(duals={"nodeBalance_eq": (_STATE, [(node, "d1", "t1", 4e-5), (node, "d1", "t2", 0.0)]),
                                "co2_max_annual": (("g", "d"), [("G", "d1", -2e-6)])})
+    (spec,) = [s for s in VARIABLE_SPECS if s.name == "co2_max_annual"]
     with raw_files(tmp_path, "s1") as block:
         write_v_dual_node_balance(sol, solve_name="s1", block=block, flex_data=fd, scale_the_objective=1e-6)
+        write_variable(sol, spec, solve_name="s1", block=block, flex_data=fd, scale_the_objective=1e-6)
     price = read_lean_parquet(tmp_path / "v_dual_node_balance__s1.parquet")
     assert list(price.columns) == [node]
     assert price[node].to_list() == pytest.approx([40.0, 0.0])
     handoff = solution_node_prices(sol, fd, inv_scale=1e6).sort("t")
     assert handoff.select("n", "d", "t").rows() == [(node, "d1", "t1"), (node, "d1", "t2")]
     assert handoff["price"].to_list() == pytest.approx([40.0, 0.0])
-    (spec,) = [s for s in VARIABLE_SPECS if s.name == "co2_max_annual"]
-    with raw_files(tmp_path, "s1") as block:
-        write_variable(sol, spec, solve_name="s1", block=block, flex_data=fd, scale_the_objective=1e-6)
     assert read_lean_parquet(tmp_path / "v_dual_co2_max_annual__s1.parquet").loc[("s1", "d1"), "G"] == pytest.approx(-2.0)
 
 

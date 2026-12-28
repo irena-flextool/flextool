@@ -117,6 +117,7 @@ def _run_cli_like(db_url: str, scenario: str, work: Path, solver_cfg: Path, *,
         solution=last.solution,
         solve_name=last.solve_name,
         flex_data_provider=last.flex_data_provider,
+        roll_store=last.roll_store,
         **{"write_methods": ["parquet"], **(output_options or {})},
     )
     return last
