@@ -8,6 +8,17 @@
   are read faster too.  This does not change the results.
 
 ### Fixes
+- **A map without an index name no longer changes the values of other entities.**  This concerns parameters that take a map
+  over periods or over time, such as `efficiency`, `availability`, `price`, `other_operational_cost`, `co2_price`, penalties,
+  limits and fees.
+  - Affected were models where one entity has a map without an index name (Spine Toolbox shows it as `x`) and another entity
+    has a map of the other kind with one: time steps beside `period`, or periods beside `time`.  Models where all maps of the
+    parameter have names, or none has, were read right.
+  - Either the map without a name was not used and the entity got the default, for example an efficiency of 1 (all 4.x releases
+    up to 4.8.2), or the map with a name gave one value for all steps (4.2.0 to 4.8.2).  Often there was no message; for some
+    parameters the run stopped with an internal error or said that a value was missing.
+  - Now each entity's map is read by its own index names and keys.  A map without a name whose keys are both periods and time
+    steps stops the run with a message that names the entity.
 - `output_horizon` with Gurobi, COPT or Xpress stopped the run after the solve ("... snapshot constraint rows but the solution
   has 0 rows"), since 4.2.0.  These solvers return no duals to FlexTool: the dump now has the values and every row, and the
   columns `dual` and `reduced_cost` are empty.
