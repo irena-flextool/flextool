@@ -18,6 +18,8 @@ loses, its own reserve included, is min(x + own, 100), x = the output of the pla
   A full unit draws 200 MW.  Output 120 with two units: 200 + 200/3 = 266.7, so 200.  Output 50 with one: 250/3 + 100/3 = 116.7.
 * **two outputs** with ``large_failure_ratio`` 1 and 0.5: a full unit has all of its 100 MW at the first, so 100.  150 + 100 MW: 200, so 100.  50 + 60 MW:
   80.
+* **circuits**: a link of 2 x 100 MW from cheap power (20 CUR/MWh) to a town of 150 MW, where g2 runs 150 − f and can hold min(50, 100 − (150 − f)).  The
+  loss min(f, 100) is at least 50 more than that at every flow f, so the link carries all 150: 100 against 50.
 * **random plants** against a mixed-integer model of the test's own: per plant and step a choice between "all of the output and of the reserve" and
   "one full unit", written without the number of units.
 """
@@ -34,7 +36,7 @@ from tests.db_utils import named_apart
 from tests.engine._lp_rows import assert_same_lp, lp_by_name
 from tests.engine._unit_db import RunCache, b64, build, utf8
 from tests.engine.test_reserve_one_unit_fails import (
-    AVAILABLE, PROVIDER, ROLLING, SOLVE, _consumer, _mw, _near, _report, _steps, _times, _town,
+    AVAILABLE, PROVIDER, ROLLING, SOLVE, _consumer, _link, _mw, _near, _report, _steps, _times, _town,
 )
 
 pytestmark = pytest.mark.solver
@@ -107,6 +109,21 @@ def test_the_draw_and_the_outputs_of_a_full_unit(tmp_path_factory) -> None:
     (step,) = _run(tmp_path_factory, "oif_flows", _consumer_and_heat(), 2).values()
     assert _report(step, "draw", "requirement_n_1") == _near(200.0, 350.0 / 3.0)
     assert _report(step, "heat", "requirement_n_1") == _near(100.0, 80.0)
+
+
+def _circuits(method: str) -> tuple[list, list]:
+    entities, values = _link()
+    return entities, values + [["connection", "link", "transfer_method", b64(method)],
+                               *(["connection", "link", name, b64(v)] for name, v in INTEGER.items())]
+
+
+def test_one_circuit_with_integer_start_ups(tmp_path_factory) -> None:
+    cases = {"two": _circuits("regular"), "one": _circuits("no_losses_no_variable_cost")}
+    (step,) = _run(tmp_path_factory, "oif_circuits", cases, 1).values()
+    for case in cases:
+        assert _report(step, case, "requirement_n_1") == _near(100.0)
+        assert _report(step, case, "shortfall") == _near(50.0)
+        assert _mw(step, f"g2_{case}") == _near(0.0)
 
 
 TWO_STEPS = {
