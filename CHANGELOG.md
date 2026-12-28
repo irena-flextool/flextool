@@ -301,7 +301,7 @@ changes in the results, see the first two sections below.
 
   With *bind_intraperiod_blocks* it is the whole first block, and with a group's `new_stepduration` the whole first coarse
   step.  Run such scenarios again to get the right loss.  Storage levels, costs and investments stay as they were, except
-  for the storages of the entry above.
+  for storages whose built capacity is retired or whose life is extended (the entry on `self_discharge_loss` above).
 - **A spatial Benders run stops when two regions buy a commodity with a limited tier in its price ladder.**  Before, this
   was refused only when they bought at the same node.  With a node of the commodity in each region, every region planned
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
