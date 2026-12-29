@@ -71,8 +71,8 @@ On the membership entity between a `connection` and one of its endpoint `node`s:
 A solve that decides the capacity of a connection chooses any size: 1.4 circuits of 100 MW are 140 MW. With `capacity_integrality_method` *integer* the connection grows and shrinks in whole units of `virtual_unitsize`, which must then be above 0. This holds for DC links (`is_DC`), for plain connections and for AC lines (modelled with the DC power flow).
 
 - **What is whole:** each investment, retirement and life extension of the connection. A connection can be given as many units as its limits allow.
-- **Limits stay in MW.** With units of 100 MW, an `invest_max_total` of 250 MW allows two units. It is an input error when no whole number of units lies between a minimum and a maximum of the connection, and warning W-0232 names a connection whose maximum is below one unit.
-- **A partial unit in `existing`** (2.6 units) stays until its lifetime ends: whole units can be retired or added, the 0.6 cannot. A life extension keeps two of the 2.6 units.
+- **Limits stay in MW.** With units of 100 MW, an `invest_max_total` of 250 MW allows two units. It is an input error when no whole number of units lies between a minimum and a maximum of the connection in a period in which a solve invests, and warning W-0232 names a connection whose maximum is below one unit.
+- **A partial unit in `existing`** (2.6 units) stays until its lifetime ends: whole units can be retired or added, the 0.6 cannot. So a `cumulative_max_capacity` below the 0.6 units, or a `retire_min_total` above the two whole units, is an input error. A life extension keeps two of the 2.6 units.
 - **The next solve** of a sequence is handed whole units, and sees them as ordinary capacity.
 - **AC lines:** the reactance does not change with the number of units. A line that is not built still holds the voltage angles of its two nodes equal in the solve that can build it, see [what a line without capacity does](groups.md#transfer-method-override-for-connections-in-a-group).
 

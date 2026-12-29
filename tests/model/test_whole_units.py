@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import polars as pl
 import pytest
+import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._lp_rows import assert_same_lp
@@ -211,8 +212,16 @@ def _mw(value: float, shape: str):
     ({"invest_method": "cumulative_limits", "cumulative_min_capacity": 60.0, "cumulative_max_capacity": 90.0},
      "between cumulative_min_capacity 60 MW and cumulative_max_capacity 90 MW"),
     ({"invest_method": "retire_period", "retire_min_period": 110.0, "retire_max_period": 200.0, "existing": 2.6},
-     "between retire_min_period 110 MW and the whole units of existing, 2.6 units"),
-], ids=["no_size", "invest", "cumulative", "retire"])
+     "between retire_min_period 110 MW and the 100 MW that whole units of existing allow to retire"),
+    # 0.6 units are 30 MW, which stay; 0.8 are 40 MW, so 40 or 90 MW are in service
+    ({"invest_method": "cumulative_limits", "cumulative_max_capacity": 25.0, "existing": 0.6},
+     "beside the 30 MW of existing that are a part of a unit and cannot be retired, is within cumulative_max_capacity 25 MW"),
+    ({"invest_method": "cumulative_limits", "cumulative_min_capacity": 45.0, "cumulative_max_capacity": 85.0, "existing": 0.8},
+     "beside the 40 MW .* between cumulative_min_capacity 45 MW and cumulative_max_capacity 85 MW"),
+    # 2 of the 2.6 units can go, and 1 of 60 MW that can be built
+    ({"invest_method": "invest_retire_total", "invest_max_total": 60.0, "retire_min_total": 160.0, "retire_max_total": 200.0,
+      "existing": 2.6}, "between retire_min_total 160 MW and the 150 MW that whole units of existing and of what can be built"),
+], ids=["no_size", "invest", "cumulative", "retire", "part_above_maximum", "part_between", "retire_what_is_built"])
 def test_input_errors(tmp_path_factory, link, message, shape) -> None:
     link = {k: _mw(v, shape) if k.endswith(("_period", "_capacity", "existing")) else v for k, v in link.items()}
     with pytest.raises(FlexToolConfigError, match="connection 'link' has capacity_integrality_method integer.*" + message):
@@ -223,6 +232,48 @@ def test_limits_with_a_partial_unit_in_service(tmp_path_factory) -> None:
     """0.4 units exist: 20 MW, and 70 MW with one unit more, which 60 to 90 MW allows."""
     link = {"invest_method": "cumulative_limits", "cumulative_min_capacity": 60.0, "cumulative_max_capacity": 90.0, "existing": 0.4}
     assert _decided(_step(tmp_path_factory, "wu_cum", _model(link, 130.0))) == {"p2020": 1.0}
+
+
+def test_the_part_of_a_unit_ends_with_its_lifetime(tmp_path_factory) -> None:
+    """40 MW of 0.8 units exist in the first period only; then 45 to 85 MW are one unit."""
+    link = {**ENDS, "invest_method": "cumulative_limits", "existing": 0.8, "cumulative_min_capacity": _by_period(0.0, 45.0),
+            "cumulative_max_capacity": _by_period(45.0, 85.0)}
+    assert _decided(_step(tmp_path_factory, "wu_part_ends", _model(link, 0.0, loads=GROWING))) == {"p2020": 0.0, "p2025": 1.0}
+
+
+def test_a_minimum_retirement_can_take_what_is_built(tmp_path_factory) -> None:
+    """130 MW must go: the 2 whole units of the 2.6, and one that is built for it."""
+    link = {"invest_method": "invest_retire_total", "invest_cost": 1.0, "existing": 2.6, "invest_max_total": 60.0,
+            "retire_min_total": 130.0, "retire_max_total": 200.0}
+    step = _step(tmp_path_factory, "wu_min_retired", _model(link, 130.0))
+    assert _decided(step, "v_divest_p")["p2020"] + _decided(step, "v_divest_built_p")["p2020"] == 3.0
+
+
+def _by_period(first: float, second: float) -> list:
+    return by_index("period", {"p2020": first, "p2025": second})
+
+
+def test_limits_of_periods_without_a_decision_are_not_checked(tmp_path_factory) -> None:
+    """60 to 90 MW allows no unit, but nothing is decided in p2025: a dispatch solve has it, or no solve at all (p2035)."""
+    link = {"invest_method": "cumulative_limits", "cumulative_min_capacity": by_index("period", dict(p2020=50.0, p2025=60.0, p2035=60.0)),
+            "cumulative_max_capacity": by_index("period", dict(p2020=100.0, p2025=90.0, p2035=90.0))}
+    ents, vals = _model(link, 0.0, loads=FALLING, solves=("s1", "s2"))
+    vals = [v for v in vals if not (v[1] == "s2" and v[2] in ("invest_periods", "realized_invest_periods"))]
+    assert _decided(_steps(tmp_path_factory, "wu_dispatch", (ents, vals))["s1"]) == {"p2020": 2.0}
+
+
+def test_limits_of_a_solve_that_relaxes_the_integers_are_not_checked(tmp_path_factory) -> None:
+    link = {"invest_method": "invest_total", "invest_min_total": 60.0, "invest_max_total": 90.0}
+    relax = [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]
+    step = _step(tmp_path_factory, "wu_relaxed_limits", _model(link, 130.0, extra=relax))
+    assert _decided(step) == {"p2020": pytest.approx(1.8, abs=1e-6)}
+
+
+def test_the_periods_of_a_two_dimensional_map() -> None:
+    """The outer names of a 2-D period map are those of the solves that it makes."""
+    from flextool.input_derivation._validators._time_facts import _leaves
+
+    assert _leaves(api.Map(["first", "second"], [api.Array(["p2020"]), api.Array(["p2025", "p2030"])])) == ["p2020", "p2025", "p2030"]
 
 
 @pytest.mark.parametrize("shape", ["constant", "map"])

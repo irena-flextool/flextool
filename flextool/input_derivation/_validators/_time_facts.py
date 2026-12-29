@@ -53,10 +53,15 @@ def _used_solve_periods(src) -> set[str]:
 class SolveFacts:
     """What the solves of the scenario that are solved do (:func:`solve_facts`)."""
 
-    #: Whether one of them decides investments and retirements.
-    invests: bool
+    #: ``{solve: its periods}`` of those that decide investments and retirements.
+    invest_periods: dict[str, frozenset[str]]
     #: The ``reduce_system_detail_method`` parts that every one of them leaves out.
     left_out: frozenset[str]
+
+    @property
+    def invests(self) -> bool:
+        """Whether one of them decides investments and retirements."""
+        return bool(self.invest_periods)
 
 
 def solve_facts(src) -> SolveFacts:
@@ -70,7 +75,7 @@ def solve_facts(src) -> SolveFacts:
     from flextool.engine.preprocess._reduce_detail import system_parts
 
     def listed(parameter: str) -> dict[str, list[str]]:
-        """``{solve: names or periods}`` of a parameter given as one text, an array or a map (its outer keys)."""
+        """``{solve: names}`` of a parameter given as one text, an array or a map (its outer keys)."""
         out: dict[str, list[str]] = {}
         for pv in _pv_rows(src, "solve", parameter):
             if pv["type"] is not None:
@@ -81,7 +86,7 @@ def solve_facts(src) -> SolveFacts:
 
     structure = time_structure_from_backend(_RowsView(src))
     modes = {solve: mode for solve, (mode, _default) in _effective_values(src, "solve", "solve_mode").items()}
-    contained, stages, invest_periods = listed("contains_solves"), listed("market_stages"), listed("invest_periods")
+    contained, stages = listed("contains_solves"), listed("market_stages")
     todo = ([s for _model, solves in structure.model_solves for s in solves]
             or rule5_model_solves(structure)[1] or list(structure.solves))
     seen: list[str] = []
@@ -95,8 +100,19 @@ def solve_facts(src) -> SolveFacts:
     solved = [s for s in seen if modes.get(s) != MARKET_DESIGN]
     reduced = _effective_values(src, "solve", "reduce_system_detail_method")
     parts = [system_parts(reduced[s][0]) if s in reduced else frozenset() for s in solved]
-    return SolveFacts(any(invest_periods.get(s) and modes.get(s) != "rolling_window" for s in solved),
+    investing = {s for s in solved if modes.get(s) != "rolling_window"}
+    invest_periods = {pv["entity_byname"][0]: frozenset(_leaves(_parsed_then_evict(pv)))
+                      for pv in _pv_rows(src, "solve", "invest_periods")
+                      if pv["type"] is not None and pv["entity_byname"][0] in investing}
+    return SolveFacts({solve: periods for solve, periods in invest_periods.items() if periods},
                       frozenset.intersection(*parts) if parts else frozenset())
+
+
+def _leaves(value) -> list[str]:
+    """The values of a text, an array or a map of any depth (a 2-D period map: its periods, not the solves it makes)."""
+    if hasattr(value, "values"):
+        return [leaf for item in value.values for leaf in _leaves(item)]
+    return [str(value)]
 
 
 def _map_keys_all_levels(value, out: set[str]) -> None:
