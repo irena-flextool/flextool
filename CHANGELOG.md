@@ -34,7 +34,9 @@
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
   - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
     of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  A solve chooses this
-    itself above 100 000 rows; `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
+    itself above 100 000 rows (10 000 with integers); `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
+    With integers (start-ups, lines in whole units) most of the repeats are cheap solves that only look for the outages that matter: a day of the same network
+    with integer start-ups takes under three minutes at a gap of 0.2 %.
     Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
     N-1 secure, by the same rule as the result tables, for all the time steps that it plans, also those of its look-ahead.
 - **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
