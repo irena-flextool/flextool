@@ -35,7 +35,8 @@ from tests.model.test_n_1_random_networks import _flows, _joined
 pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
-SEEDS = (*range(12), 1032)
+#: In 648 the best set has an overload.
+SEEDS = (*range(12), 648, 1032)
 PROTECTED = {1032: 0.5}         # the share of the lines that is, 0.8 in the others
 PENALTY = 60.0
 LAST_RESORT = 300.0
@@ -128,7 +129,7 @@ def _solved(tmp_path_factory, method: str = "all_constraints", extra=(), seeds=S
 def _shares(line: dict, available: float) -> dict[str, float]:
     """``{the end of the name of the outage: the share of the line that it takes away}``: one of the circuits that are there before the solve decides, and all of them where the solve can
     leave one or none, or where they fail ``together`` (*whole_flow*); all of a new line.  Of a link one pole or, together, all."""
-    one = 1.0 if line["kind"] == "new" and not line.get("was_there") else 1.0 / max(1.0, line["units"] * available)
+    one = 1.0 if line["kind"] == "new" and not line.get("was_there") else 1.0 / max(1.0, line["units"] * min(available, 1.0))
     if line["link"]:
         return {"__all_circuits": 1.0} if line["together"] else {"": one}
     return {"": one} | ({"__all_circuits": 1.0} if one < 1.0 and (line["kind"] in WHOLE or line["together"]) else {})

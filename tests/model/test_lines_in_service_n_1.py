@@ -317,7 +317,7 @@ def test_circuits_that_can_be_retired_and_are_in_service_in_part(tmp_path_factor
     # Two of which a half is in service are one circuit: of three it is 1.5, also where four can be kept.
     (3.0, 0.0, 0.5, 1.5, True), (4.0, 0.0, 0.5, 1.5, True), (3.0, 2.0, 0.5, 1.5, True), (4.0, 3.0, 0.5, 1.5, False),
     # A part of a circuit stays.  At an availability above 1 the fewest are two all the same, and the outage of one that is left is the whole line.
-    (2.5, 0.0, 1.0, 1.5, True), (2.0, 0.0, 1.02, 2.04, True), (2.0, 2.0, 1.02, 2.04, False),
+    (2.5, 0.0, 1.0, 1.5, True), (2.0, 0.0, 1.02, 2.0, True), (2.0, 2.0, 1.02, 2.0, False),
     # Never more than one in service: only the outage of the whole line.
     (2.0, 0.0, 0.5, 1.0, True)])
 def test_the_fewest_circuits_that_count(built, left, available, in_service, whole) -> None:

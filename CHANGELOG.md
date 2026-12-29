@@ -9,7 +9,7 @@
     list of the group; note W-0417 names the others.  Of a connection with several circuits (`virtual_unitsize`) all fail at once, and
     the circuits that are left when one fails are checked too.  With `large_failure_method` *equal_circuit_share* one circuit fails.  The large_failure
     reserve counts the same loss.
-  - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability`.  The outage of
+  - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability` (at most 1).  The outage of
     the last one is the outage of the line.
   - `n_1_outage_method` *lines* of the group leaves the units, the storages and the `is_DC` connections that leave the network out of the outages.
     Every line stays, and so do the `is_DC` connections inside the network with a `large_failure_ratio`.

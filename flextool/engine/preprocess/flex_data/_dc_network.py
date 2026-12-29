@@ -29,7 +29,7 @@ from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._line_capacity import (
-    NO_CAPACITY, TOO_MANY_UNITS, fewest_units, in_network, line_capacity, most_capacity)
+    NO_CAPACITY, TOO_MANY_UNITS, fewest_units, in_network, line_capacity, most_capacity, positive_values)
 from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
 
 #: A number of units this close to a whole number is that number (the rounding of a capacity divided by the size of a unit).
@@ -156,7 +156,7 @@ def apply_switched_lines(flex_data: FlexData, source, provider=None) -> None:
         return
     left = fewest_units(d, set(whole))
     left = pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "left": pl.Float64}) if left is None else left
-    least = _positive(d.ed_cumulative_min_capacity, d.ed_invest_cumulative)
+    least = positive_values(d.ed_cumulative_min_capacity, d.ed_invest_cumulative)
     new = without_existing(source, set(whole))
     size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
     units = pl.col("mw") / pl.col("size")
@@ -183,15 +183,6 @@ def without_existing(source, lines: set[str]) -> set[str]:
     """Those of the *lines* to which the user gives no ``existing`` in any period: new lines, also when an earlier solve built them."""
     given = _per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0).select(pl.col("e").cast(pl.Utf8)).collect()["e"]
     return lines - set(given.to_list())
-
-
-def _positive(param: "Param | None", rows: "pl.DataFrame | None") -> pl.DataFrame:
-    """``(p, d, least)`` (Utf8 keys): the values above 0 of *param* ``(e, d)`` on the *rows* ``(e, d)``."""
-    if param is None or rows is None:
-        return pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "least": pl.Float64})
-    keys = ["e", "d"]
-    return (keys_utf8(param.frame, keys).filter(pl.col("value") > 0.0).join(keys_utf8(rows.select(keys).unique(), keys), on=keys, how="semi")
-            .select(p="e", d="d", least="value"))
 
 
 def _most_units(flex_data: FlexData, lines: pl.DataFrame, provider) -> pl.DataFrame:

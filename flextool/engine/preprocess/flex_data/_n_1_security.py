@@ -146,17 +146,17 @@ def _fewest_in_service(built: float, left: float, available: float, link: bool) 
     """Of the *built* units of which the solve can leave *left*: the fewest in service that count for the outage of one of them (:func:`_units`; one or less: that
     is the outage of the whole), and whether the outage of a line as a whole counts beside it.  What the solve can keep is *built* less whole units, or whole units."""
     if link:
-        return min(max(left, 1.0), built) * available, False
+        return min(max(left, 1.0), built) * min(available, 1.0), False
     if available <= 0.0:
         return 0.0, False
+    available = min(available, 1.0)         # each circuit can carry more, there are no more of them
 
     def fewest(least: float) -> float:
         """The fewest units, *least* or more, that the solve can keep; all of them where that is more."""
         return min(built, *(part + math.ceil(least - part - 1e-9) for part in (0.0, built % 1.0)))
 
     one = left if left >= 1e-9 else fewest(1e-6)
-    # Never the one circuit that is more than one in service at an availability above 1: next to nothing would be left of it.
-    return fewest(max(left, 1.0 / min(available, 1.0) + 1e-6)) * available, one * min(available, 1.0) <= ONE_UNIT
+    return fewest(max(left, 1.0 / available + 1e-6)) * available, one * available <= ONE_UNIT
 
 
 def _cases(flex_data: FlexData, links: set[str], units: dict[tuple[str, str], dict[str, float]], whole: dict[tuple[str, str], set[str]]
@@ -491,7 +491,10 @@ def apply_built_network(flex_data: FlexData, unbuilt: pl.DataFrame, in_part: pl.
     net = _Network(flex_data, listed)
     broken = set(in_part.select("p", "d").iter_rows())
     cases, unchecked, unknown = [], [], {}
-    for (d, c), rows in there.group_by("d", "c", maintain_order=True):
+    # Every case, also one of which no line and no link is left: each node is then a part of its own.
+    of_case = there.partition_by("d", "c", as_dict=True)
+    for d, c in keys_utf8(flex_data.n_1_case.select("d", "c"), ["d"]).unique(maintain_order=True).iter_rows():
+        rows = of_case.get((d, c), there.clear())
         in_service = set(rows["p"].to_list())
         network = network_of(net.nodes, [(s, k) for _p, s, k, _b in net.in_order(in_service)])
         without_flows = {network[net.lines[p][1]] for p in in_service if (p, d) in broken}
