@@ -1,0 +1,80 @@
+# Why no case of tools/message_snapshot.py reaches these raise statements and warning codes of the input stage
+# (message_snapshot.py tally).  sites: <file>::<function> or a code; "*" stands for any text.  A pattern that matches
+# nothing that is still not reached fails the tally: delete it.
+
+[[group]]
+reason = "guards against a wrong call by FlexTool's own code: no database reaches them"
+sites = [
+  "flextool/input_derivation/__init__.py::run",
+  "flextool/engine/input/_axis_enums.py::*",
+  "flextool/engine/input/_derived_solves.py::*",
+  "flextool/engine/input/_limit_coverage.py::PeriodNeed.__post_init__",
+  "flextool/engine/input/_limit_coverage.py::no_limit_value",
+  "flextool/engine/input/_limit_coverage.py::_limit_tail",
+  "flextool/engine/input/_param_shapes/_broadcast.py::*",
+  "flextool/engine/input/_param_shapes/_facets.py::*",
+  "flextool/engine/input/_param_shapes/_source.py::_view_without",
+  "flextool/engine/input/_param_shapes/_stochastic_time.py::_StochasticTimeSource.fold",
+  "flextool/engine/input/_param_shapes/_stochastic_time.py::stochastic_time_values",
+  "flextool/engine/input/_param_shapes/_table.py::_build_period_axis_params",
+  "flextool/engine/input/_param_shapes/_types.py::facet_keys",
+  "flextool/engine/input/_piecewise_curve.py::hull_efficiency",
+  "flextool/engine/input/_solve_config.py::SolveConfig.solver_config_for",
+  "flextool/engine/input/_solve_step_aggregation.py::kind_of",
+  "flextool/engine/input/_solve_step_aggregation.py::aggregate_if_active",
+  "flextool/engine/input/_spinedb_reader/__init__.py::*",
+  "flextool/engine/input/_storage_projection.py::*",
+  "flextool/engine/input/_timeline.py::TimelineConfig.create_timeline_from_timestep_duration",
+  "flextool/engine/input/_timeline.py::csv_series_kind",
+  "flextool/engine/input/_timeline.py::_aggregate_csv_series",
+  "flextool/engine/input/_timeline.py::_base_steps_of_new_steps",
+  "flextool/spinedb_backend/_axis_enums.py::AxisContract.by_name",
+  "flextool/spinedb_backend/_backend.py::SpineDBBackend.*",
+  "flextool/spinedb_backend/_storage_view_mapping.py::StorageViewMapping._new_value",
+]
+
+[[group]]
+reason = "not called in a run: the reader of the tests and tools (InMemoryReader); the scalar form of the step means (combine); the call without the facts of the whole database (W-0311, W-0312)"
+sites = [
+  "flextool/engine/input/_inmemory_reader.py::*",
+  "flextool/engine/input/_solve_step_aggregation.py::combine",
+  "W-0311",
+  "W-0312",
+]
+
+[[group]]
+reason = "only in the optional axis-enum mode (FLEXTOOL_AXIS_ENUMS=1)"
+sites = [
+  "flextool/spinedb_backend/_axis_enums.py::cast_against_contract",
+  "flextool/engine/input/_spinedb_reader/_unroll.py::_ValueUnroll.*",
+]
+
+[[group]]
+reason = "an earlier check of the input derivation stops the run first (value types, index labels, time and period keys, value ranges, pairs of nodes, online units)"
+sites = [
+  "flextool/input_derivation/_commodity_ladder.py::_ladder_tiers",
+  "flextool/engine/input/_solve_config.py::SolveConfig.get_period_timesets",
+  "flextool/engine/input/_solve_config.py::SolveConfig.periods_to_tuples",
+  "flextool/engine/input/_market_config.py::read_market_parameters",
+  "flextool/engine/input/_timeline.py::_read_timeset_weights",
+  "flextool/engine/input/_param_shapes/_labels.py::*",
+  "flextool/engine/input/_param_shapes/_resolve.py::*",
+  "flextool/engine/input/_param_shapes/_unnamed.py::_axis_by_keys.judge",
+  "flextool/engine/input/_solve_step_aggregation.py::aggregate_to_solve_steps",
+  "W-0228",
+]
+
+[[group]]
+reason = "the database refuses the value: the parameter has a value list (choices), and the table of process methods has every combination (W-0227)"
+sites = [
+  "flextool/engine/input/_solve_accessors.py::_SolveAccessors._choice_for",
+  "W-0227",
+]
+
+[[group]]
+reason = "without model.solves the period_timeset of no solve is read, so another check of the same function stops the run"
+sites = ["flextool/engine/input/_timeline.py::TimelineConfig.create_assumptive_parts"]
+
+[[group]]
+reason = "the input derivation opens the database first and stops with another message (the cases err.old_spine_schema and err.empty_scenario), or a run always has a scenario"
+sites = ["flextool/engine/input/_db_loader.py::FlexToolRunner.__init__"]
