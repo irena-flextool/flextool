@@ -828,6 +828,10 @@ class FlexData:
     n_1_case: pl.DataFrame | None = None                         # (d, t, c)
     n_1_outage_arc: pl.DataFrame | None = None                   # (o, p, source, sink, sign)
     n_1_line_group: pl.DataFrame | None = None                   # (p, g)
+    # The rows to write instead of all that can bind, in the dtypes of n_1_pair and dt; whole coarse steps.  None after the
+    # load: a solve that is repeated with more rows sets it (model._n_1_security.rows_to_write), on a ``copy.copy`` of the data,
+    # which keeps the attributes for the outputs that are no fields.
+    n_1_rows: pl.DataFrame | None = None                         # (p, o, d, t)
     # For the results only: an outage without effect per line, the outages that split the network, what each outage is.
     n_1_unaffected: pl.DataFrame | None = None                   # (p, d, c, o)
     n_1_split: pl.DataFrame | None = None                        # (o, p, source, sink, sign, share, d, c)

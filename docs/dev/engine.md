@@ -315,7 +315,8 @@ reserve headroom), `_reserve`, `_group_slack` (capacity margin, inertia,
 non-synchronous share), `_cumulative_invest` (investment floors and
 group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_n_1_security` (the flows after each outage; its
-`rows_to_write` alone decides which rows are written), `_exact` (direction switch of `exclusive_mip` connections),
+`rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
+`candidates`; `_n_1_flows` gives the flows after each outage from a solution), `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
 Small helpers shared by these live in `_common`. A term that asks what a process takes from or gives to a

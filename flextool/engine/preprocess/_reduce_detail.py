@@ -205,7 +205,7 @@ SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,
 }
 N_1_FIELDS: tuple[str, ...] = (
-    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_unaffected", "n_1_split", "n_1_outage",
+    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_unaffected", "n_1_split", "n_1_outage",
     "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
 )
 #: FlexData fields cleared (set to None) by each ``reduce_network_detail_method`` value.

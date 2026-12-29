@@ -183,6 +183,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_entity_carried_commission", "p_entity_carried_in_construction", "p_entity_retired_carried"),
     "set by reduce_unit_detail_method on the loaded FlexData": ("relax_integrality",),
     "not set by the load: model/core/ computes it on the build": ("nodeState_dt",),
+    "not set by the load: the N-1 rows chosen for one of several solves of the same data": ("n_1_rows",),
     "the periods of the run in the order of time (_co2_carry.co2_totals_over_run), not model contents of the solve": (
         "co2_period_order",),
     "from the DB overlay; the dump has the run's own table of the same name (snapshot_processed_inputs)": (

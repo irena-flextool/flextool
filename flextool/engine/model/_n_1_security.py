@@ -4,8 +4,9 @@ Preventive: the dispatch is not changed after an outage, so the flows after it f
 (``FlexData.n_1_pair``, ``preprocess/flex_data/_n_1_security.py``).  Owns the variables vq_n_1_overload_{forward,back} and the
 rows n_1_rating_{forward,back}.
 
-:func:`rows_to_write` is the one place that says which rows (line, outage, step) are written; :func:`add_constraints` writes the
-rows of the list it gets and makes no choice of its own.
+:func:`rows_to_write` is the one place that says which rows (line, outage, step) are written: those of ``FlexData.n_1_rows`` when it
+is set, else all that can bind (:func:`candidates`).  :func:`add_constraints` writes the rows of the list it gets and makes no choice
+of its own.
 """
 from __future__ import annotations
 
@@ -71,8 +72,8 @@ def line_rates(d, procs: pl.DataFrame) -> pl.DataFrame:
         for c in ("available", "rate")).select(out.columns)
 
 
-def _pairs_to_write(d: "FlexData") -> pl.DataFrame:
-    """``(p, o, d, c)`` (Utf8 keys): the pairs of ``n_1_pair`` whose rows are written, without
+def candidates(d: "FlexData") -> pl.DataFrame:
+    """``(p, o, d, c)`` (Utf8 keys): the pairs (line, outage) of ``n_1_pair`` whose rows can bind, without
 
     * the lines with unlimited capacity (existing inf), and
     * the rows that cannot bind while the flows before the outage are within the capacities C (they are, by maxFlow):
@@ -103,12 +104,14 @@ def _pairs_to_write(d: "FlexData") -> pl.DataFrame:
 
 
 def rows_to_write(d: "FlexData") -> pl.DataFrame:
-    """``(p, o, d, t)``: the lines p, outages o and steps whose two rows are written: the pairs of :func:`_pairs_to_write` ×
-    the steps of their case (``n_1_case``)."""
+    """``(p, o, d, t)``: the lines p, outages o and steps whose two rows are written: ``n_1_rows`` when it is set, else the
+    :func:`candidates` × the steps of their case (``n_1_case``)."""
+    if d.n_1_rows is not None:
+        return d.n_1_rows.select("p", "o", "d", "t").sort("p", "o", "d", "t")
     keyed = d.dt.select("d", "t").with_columns(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8)).join(
         d.n_1_case.select(pl.col("d").cast(pl.Utf8).alias("_d"), pl.col("t").cast(pl.Utf8).alias("_t"), "c"),
         on=["_d", "_t"])
-    return (_pairs_to_write(d).rename({"d": "_d"}).join(keyed, on=["_d", "c"])
+    return (candidates(d).rename({"d": "_d"}).join(keyed, on=["_d", "c"])
             .select(pl.col("p").cast(d.n_1_pair.schema["p"]), "o", "d", "t").sort("p", "o", "d", "t"))
 
 
@@ -184,8 +187,12 @@ def _partition(d: "FlexData", rows: pl.DataFrame) -> "pl.DataFrame | None":
 
 def overload_cells(d: "FlexData") -> pl.DataFrame:
     """``(p, d, t)`` (Utf8) of every line and step with a row, per line in the order of the steps: those that an overload
-    holds for.  Made without the list of the rows (line × outage × step)."""
-    lines = _pairs_to_write(d).select("p", "d", "c").unique()
+    holds for.  Made without the list of the rows (line × outage × step), unless ``n_1_rows`` gives it."""
+    if d.n_1_rows is not None:
+        order = d.dt.select(pl.col("d", "t").cast(pl.Utf8)).with_row_index("step")
+        return (d.n_1_rows.select(pl.col("p", "d", "t").cast(pl.Utf8)).unique().join(order, on=["d", "t"])
+                .sort("p", "step").select("p", "d", "t"))
+    lines = candidates(d).select("p", "d", "c").unique()
     steps = (d.dt.select(pl.col("d", "t").cast(pl.Utf8)).with_row_index("step")
              .join(d.n_1_case.select(pl.col("d", "t").cast(pl.Utf8), "c"), on=["d", "t"]))
     return steps.join(lines, on=["d", "c"]).sort("p", "step").select("p", "d", "t")
