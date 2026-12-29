@@ -29,7 +29,7 @@ from flextool.engine.input._axis_enums import keys_utf8, non_value_utf8
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model import _dc_power_flow, _reserve_market
-from flextool.engine.model._common import _has_rows
+from flextool.engine.model._common import _connection_procs, _has_rows
 from flextool.engine.model._reserve import (
     _back_arcs, _group_nodes, _n_1_failing, _providers_by_group, group_demand_requirement, reserve_penalty,
     reserve_shortfall_scale,
@@ -203,6 +203,21 @@ def _flows_at_nodes(d, sol, processes: list[str]) -> pl.DataFrame:
             .group_by("p", "n", "kind", "d", "t", maintain_order=True).agg(pl.col("value").sum()))
 
 
+def _net_of_connections(flows: pl.DataFrame, d) -> pl.DataFrame:
+    """*flows* (:func:`_flows_at_nodes`) with what a connection brings to a node less what it takes there at the same time (``into``), or the
+    other way round (``drawn``), at least 0.  The two directions of a connection can both be above 0 where that costs nothing."""
+    keys = ["p", "n", "d", "t"]
+    procs = _connection_procs(d)
+    if procs is None:
+        return flows
+    both = flows.join(procs, on="p", how="semi")
+    against = both.select(*keys, pl.when(pl.col("kind") == "into").then(pl.lit("drawn")).otherwise(pl.lit("into")).alias("kind"),
+                          pl.col("value").alias("__other"))
+    net = both.join(against, on=[*keys, "kind"], how="left", maintain_order="left").with_columns(
+        value=(pl.col("value") - pl.col("__other").fill_null(0.0)).clip(lower_bound=0.0)).drop("__other")
+    return pl.concat([flows.join(procs, on="p", how="anti", maintain_order="left"), net])
+
+
 def _ratio_flows(flows: pl.DataFrame, rel: pl.DataFrame, ratio, kinds: tuple[str, ...]) -> "pl.DataFrame | None":
     """``(r, ud, g, p, d, t, value)``: Σ_n flow[p,n] (of ``kinds``) · ratio[p,r,ud,n] over the relationships ``rel``
     (p, r, ud, n, g); None without a ratio."""
@@ -216,7 +231,7 @@ def _ratio_flows(flows: pl.DataFrame, rel: pl.DataFrame, ratio, kinds: tuple[str
             .agg((pl.col("value") * pl.col("__ratio")).sum()))
 
 
-def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
+def reserve_requirement_rows(d, sol, *, net: bool = False) -> "pl.DataFrame | None":
     """``(r, ud, g, method, f, d, t, need, own_share, full, beside, full_fails)``: the right-hand side of every reserve
     requirement row of the solve at the solution, one row per LP row, or two for an n-1 row with a least loss of the units
     online (``method`` timeseries / dynamic / n_1; ``f`` the failing process of an n-1 row, else null; none at the cells a
@@ -233,6 +248,8 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
     ``full`` = X, ``beside`` = T − X and ``full_fails``, the value of v_full_unit_fails: only for the exact rule of integer
     units online (``model._failure``), whose need includes f's own reserve (:func:`_one_full_unit`); there need is that of the
     whole plant and own_share 1 before that.  0 at the steps where such a process has one unit.  Null in the other rows.
+    *net*: with the net flow of each connection (:func:`_net_of_connections`), which is what its failure takes away; the LP rows have each
+    direction on its own.
     """
     if not _has_rows(getattr(d, "reserve_upDown_group", None)):
         return None
@@ -249,6 +266,8 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
     processes = (pl.concat([p.cast(pl.Utf8) for p in ratio_p]).unique().to_list() if ratio_p else [])
     flows = (_flows_at_nodes(d, sol, processes)
              if processes and getattr(sol, "_vars", {}).get("v_flow") is not None else None)
+    if net and flows is not None:
+        flows = _net_of_connections(flows, d)
     rows: list[pl.DataFrame] = []
     row_cols = ["r", "ud", "g", "method", "f", "d", "t", "need", "own_share", "full", "beside", "full_fails"]
     no_exact_rule = [pl.lit(None, dtype=pl.Float64).alias(c) for c in ("full", "beside", "full_fails")]
@@ -332,7 +351,8 @@ def _own_reserve(held: pl.DataFrame) -> pl.DataFrame:
 
 def one_unit_fails(d, sol, held: pl.DataFrame) -> "pl.DataFrame | None":
     """``(r, ud, g, f, n, d, t, lost, need, own_left)``: what one failing unit of f takes away, as the n-1 requirement of (r, ud, g) counts it
-    (:func:`reserve_requirement_rows`; of two rows of f the one that asks for more), in the steps where f brings something:
+    (:func:`reserve_requirement_rows`; of two rows of f the one that asks for more), but with the net flow of a connection, in the steps
+    where f brings something:
 
         need      = loss + own reserve of the failing unit, at all nodes together                              MW
         lost      = its loss at node n, × large_failure_ratio: the loss, by the part of the flow of f at n      MW
@@ -342,7 +362,7 @@ def one_unit_fails(d, sol, held: pl.DataFrame) -> "pl.DataFrame | None":
         exact rule       loss = min(x, max(X, x − (T − X))),  the rest of need (:func:`_one_full_unit`) is own reserve
 
     None without such a requirement."""
-    rows = reserve_requirement_rows(d, sol)
+    rows = reserve_requirement_rows(d, sol, net=True)
     rows = rows.filter(pl.col("method") == "n_1") if rows is not None else None
     if not _has_rows(rows):
         return None
@@ -355,7 +375,7 @@ def one_unit_fails(d, sol, held: pl.DataFrame) -> "pl.DataFrame | None":
             .sort(*keys, "all", descending=[False] * len(keys) + [True]).unique(keys, keep="first", maintain_order=True)
             .with_columns(own_left=pl.when(pl.col("__own") > 0.0).then(1.0 - ((pl.col("all") - pl.col("loss")) / pl.col("__own")).clip(0.0, 1.0)).otherwise(1.0))
             .select(*keys, "loss", "own_left", need="all"))
-    flows = _flows_at_nodes(d, sol, rows["f"].unique().to_list())
+    flows = _net_of_connections(_flows_at_nodes(d, sol, rows["f"].unique().to_list()), d)
     ratio = _frame_u8(d.p_process_reserve_upDown_node_large_failure_ratio_value.frame).select("p", "r", "ud", "n", pl.col("value").alias("__ratio"))
     at_node = []
     for ud, part in _n_1_failing(d, _group_nodes(d)).items():

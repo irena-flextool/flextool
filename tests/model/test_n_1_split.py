@@ -30,7 +30,7 @@ from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import largest_overload, largest_uncovered, line_report, lost_report
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.db_utils import named_apart
-from tests.engine._unit_db import RunCache, b64, build, cstr_over
+from tests.engine._unit_db import RunCache, b64, build, cstr_over, unitsize
 from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, names
 from tests.model.test_n_1_injection import LINK, Model, _benders, _mw, _outages, _with_providers
 
@@ -233,6 +233,33 @@ def test_the_ratio_of_a_line_that_is_not_listed_asks_for_reserve_anywhere(tmp_pa
     assert _mw(step, "gA") == _by_step(80.0) and _outages(step) == []
 
 
+# ─── a flow in both directions at once ─────────────────────────────────────
+
+
+class _Circulating:
+    """The *solution* with *mw* more on the connection *line* in both directions: as good a solution, because it costs nothing."""
+
+    def __init__(self, solution, line: str, share: float) -> None:
+        self._solution, self._line, self._share = solution, line, share
+
+    def __getattr__(self, name: str):
+        return getattr(self._solution, name)
+
+    def value(self, name: str):
+        frame = self._solution.value(name)
+        if name not in ("v_flow", "v_flow_back"):
+            return frame
+        return frame.with_columns(value=pl.col("value") + pl.when(pl.col("p").cast(pl.Utf8) == self._line).then(self._share).otherwise(0.0))
+
+
+def test_a_circulating_flow_is_no_loss(tmp_path_factory) -> None:
+    """The bridge of ``test_a_loss_that_the_side_cannot_replace_is_not_secure``: f = 80, of which 10 MW are replaced.  With 15 MW more in each direction
+    ab still brings 80 MW: 70 are lost and not covered."""
+    model = _plant(_ratio(_bridge()), "gB", 10.0, 60.0, 1.0).reserve("gA", "A", 1.0)
+    step = _solve(tmp_path_factory, "split_short", model)
+    d, sol = step.flex_data, _Circulating(step.solution, "ab", 15.0 / unitsize(step, "ab"))
+    assert largest_uncovered(d, sol) == (pytest.approx(70.0, abs=1e-4), "ab (fast up)")
+    assert lost_report(d, sol, Steps(d, None)).filter(pl.col("outage") == "ab")["lost"].to_list() == [pytest.approx(70.0, abs=1e-4)] * 2
 
 
 def test_in_one_region_of_a_benders_solve(tmp_path_factory) -> None:
