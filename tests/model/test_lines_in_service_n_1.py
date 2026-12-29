@@ -29,9 +29,10 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._n_1_flows import Steps
+from flextool.engine.preprocess.flex_data._n_1_security import _fewest_in_service
 from flextool.engine.output._n_1_report import largest_overload, line_report, lost_report
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, utf8
-from tests.model._n_1_db import ONE_CIRCUIT, SOLVE
+from tests.model._n_1_db import ONE_CIRCUIT, SOLVE, dc_model, names
 from tests.model.test_lines_in_service import (AB, AC, CB, LINE, NEW, RELAXED, RETIRABLE, _ac, _chain, _cost, _flows, _in_service, _new_line,
                                                _said)
 from tests.model.test_whole_units import ENDS, _decided, _from_a, _per_hour
@@ -292,6 +293,35 @@ def test_two_circuits_that_can_be_retired(tmp_path_factory) -> None:
     link = {**RETIRABLE, "existing": 2.0, "invest_method": "not_allowed"}
     step = _step(tmp_path_factory, _ac(link, 180.0, {"ac": AC, "cb": CB}, x=100.0, method=N_1))
     assert _flows(step)["gA"] == pytest.approx(100.0, abs=1e-4)
+
+
+@METHODS
+@pytest.mark.parametrize("limit", [None, 100.0], ids=["all", "one"])
+@pytest.mark.parametrize("fails", [{}, ONE_CIRCUIT], ids=["whole_flow", "equal_circuit_share"])
+def test_circuits_that_can_be_retired_and_are_in_service_in_part(tmp_path_factory, fails, limit, rounds) -> None:
+    """K of 3 x 100 MW (1000 MW/rad) with ``availability`` 0.5 beside E of 400 MW (500), load 300; keeping K costs nothing.  All of it is kept, 1.5 circuits in service: K carries 2/3 P.  When one
+    fails, a third of K is left: 333 beside 500 MW/rad, 0.4 P on 50 MW: P = 125, 2500 + 8750 = 11250.  The solve can leave none (or two, *one*): then no more than one is in service, and
+    its outage is that of the whole line, which E covers."""
+    k = {"existing": 3.0, "virtual_unitsize": 100.0, "reactance": 0.1, "availability": 0.5, "capacity_integrality_method": "integer", "invest_method": "retire_no_limit",
+         "fixed_cost": 0.0, "lifetime_technical": 40.0, "discount_rate": 0.0, **fails}
+    k |= {} if limit is None else {"invest_method": "retire_total", "retire_max_total": limit}
+    invest = [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
+    entities, values = dc_model({"K": ("A", "B", k), "E": ("A", "B", {"existing": 400.0, "reactance": 0.2})}, 300.0)
+    step = _step(tmp_path_factory, (entities, [*values, *invest, ["solve", SOLVE, "solver_mip_gap", b64(0.0)], *_solve_method(rounds)]))
+    assert _flows(step)["gA"] == pytest.approx(125.0, abs=1e-4)
+    assert step.obj / 8760.0 == pytest.approx(11250.0, rel=1e-7)
+
+
+@pytest.mark.parametrize("built, left, available, in_service, whole", [
+    (3.0, 0.0, 1.0, 2.0, True), (3.0, 2.0, 1.0, 2.0, False), (3.0, 1.0, 1.0, 2.0, True),
+    # Two of which a half is in service are one circuit: of three it is 1.5, also where four can be kept.
+    (3.0, 0.0, 0.5, 1.5, True), (4.0, 0.0, 0.5, 1.5, True), (3.0, 2.0, 0.5, 1.5, True), (4.0, 3.0, 0.5, 1.5, False),
+    # A part of a circuit stays.  At an availability above 1 the fewest are two all the same, and the outage of one that is left is the whole line.
+    (2.5, 0.0, 1.0, 1.5, True), (2.0, 0.0, 1.02, 2.04, True), (2.0, 2.0, 1.02, 2.04, False),
+    # Never more than one in service: only the outage of the whole line.
+    (2.0, 0.0, 0.5, 1.0, True)])
+def test_the_fewest_circuits_that_count(built, left, available, in_service, whole) -> None:
+    assert _fewest_in_service(built, left, available, False) == (pytest.approx(in_service), whole)
 
 
 # ─── links, coarse steps, relaxed integers ─────────────────────────────────

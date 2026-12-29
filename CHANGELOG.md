@@ -20,6 +20,8 @@
     Reserve on the other side of the cut does not count.
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
+  - Where a solve can retire circuits of a line in whole units, the outage of one circuit is checked for the fewest of which more than one is in service, also with
+    an `availability` below 1.
   - Investments can raise the capacity of the lines for it.  New lines, retirements and life extensions can be planned with it when they come in whole units
     (`connection.capacity_integrality_method` *integer*, below), but not yet beside outages that reserve has to replace.  The results are those of the
     network that is built.

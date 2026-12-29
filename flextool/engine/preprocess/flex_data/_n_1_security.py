@@ -51,6 +51,7 @@ The name of an outage o is the name of what fails, with ``__all_circuits`` when 
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -73,6 +74,7 @@ from flextool.engine.preprocess.params._direct._process import p_post_outage_rat
 from flextool.input_derivation._n_1_security import ALL_CIRCUITS, CIRCUIT, LINE, LINK, LINK_ALL_UNITS, LINK_UNIT
 
 ALL_CIRCUITS_SUFFIX = "__all_circuits"
+_PDT = ["p", "d", "t"]
 _UNAFFECTED = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "o": pl.Utf8}
 _SPLIT = {"o": pl.Utf8, "p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8, "sign": pl.Float64, "share": pl.Float64, "d": pl.Utf8, "c": pl.Int64}
 _SIDE = {"o": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64}
@@ -107,53 +109,80 @@ def _with_former_count(flex_data: FlexData, provider, source) -> None:
         flex_data.p_connection_former_count = former_count(flex_data, provider, source, set(members))
 
 
-def _units(flex_data: FlexData, by_unit: pl.DataFrame, links: set[str]) -> tuple[dict[tuple[str, str], dict[str, float]], frozenset[tuple[str, str]]]:
-    """``{(period, time): {line or link: number of units in service}}`` of *by_unit* ``(process)``, those that fail by one unit, where more than one
-    is (``_line_capacity.units_in_service``), and the lines ``(p, period)`` whose outage as a whole counts beside that of one circuit.
+def _units(flex_data: FlexData, by_unit: pl.DataFrame, links: set[str]) -> tuple[dict[tuple[str, str], dict[str, float]], dict[tuple[str, str], set[str]]]:
+    """Of *by_unit* ``(process)``, those that fail by one unit: ``{(period, time): {line or link: number of units in service}}`` where more than one is
+    (``_line_capacity.units_in_service``), and ``{(period, time): the lines whose outage as a whole counts beside that of one circuit}``.
 
-    What this solve decides on in whole units has the fewest that it can leave in service (``fewest_units``), the safe side: the flow after an outage would not
-    be linear in a number that the solve decides.  Of one of the *links* that is 1 at least (without any there is no outage).  Of a line it is 2 at least, for the
-    circuits that are left of it when the solve keeps several; where it can leave one, the outage of that is the one of the whole line."""
+    What this solve decides on in whole units has the fewest units that it can leave (``fewest_units``), because the flow after an outage would not be linear in a number
+    that the solve decides.  Of one of the *links* that is 1 at least (without any there is no outage).  Of a line it is the fewest, more than one, of which more than one is in
+    service (:func:`_fewest_in_service`), for the circuits that are left of it when the solve keeps so many; for every smaller number the outage is that of the whole line.
+
+    The fewest covers every larger number k: with the share s = 1 / (k · availability) lost, the circuits left carry (1 − s) / (1 − s · φ) of the flow f before, on the
+    part 1 − s of the rating, so the row is f / (1 − s · φ) ≤ the rating of the whole line, and with 0 ≤ φ < 1 the left side grows with s."""
     units = units_in_service(flex_data, by_unit.select(p="process").unique())
+    if units is None:
+        return {}, {}
+    cells = units.select(*_PDT, "built", "available", "value").collect().sort("d", "t", "p")
+    whole: dict[tuple[str, str], set[str]] = {}
+    fewest = fewest_units(flex_data, set(by_unit["process"].to_list()))
+    if fewest is not None:
+        cells = cells.join(fewest, on=["p", "d"], how="left", maintain_order="left").with_columns(link=pl.col("p").is_in(sorted(links)))
+        decided = cells.filter(pl.col("left").is_not_null()).select("built", "left", "available", "link").unique()
+        counted = pl.DataFrame([(*row, *_fewest_in_service(*row)) for row in decided.iter_rows()], orient="row",
+                               schema={**decided.schema, "__value": pl.Float64, "__whole": pl.Boolean})
+        cells = (cells.join(counted, on=["built", "left", "available", "link"], how="left", maintain_order="left")
+                 .with_columns(value=pl.coalesce("__value", "value")))
+        for p, d, t in cells.filter("__whole").select(_PDT).iter_rows():
+            whole.setdefault((d, t), set()).add(p)
     out: dict[tuple[str, str], dict[str, float]] = {}
-    whole: set[tuple[str, str]] = set()
-    if units is not None:
-        fewest = fewest_units(flex_data, set(by_unit["process"].to_list()))
-        if fewest is not None:
-            least = pl.when(pl.col("p").is_in(sorted(links))).then(1.0).otherwise(2.0)
-            whole = {(p, d) for p, d, left in fewest.select("p", "d", "left").iter_rows() if left <= ONE_UNIT and p not in links}
-            units = (units.join(fewest.lazy(), on=["p", "d"], how="left")
-                     .with_columns(value=pl.when(pl.col("left").is_null()).then(pl.col("value")).otherwise(
-                         pl.min_horizontal(pl.max_horizontal("left", least), "built") * pl.col("available"))))
-        for p, d, t, n in units.filter(pl.col("value") > ONE_UNIT).select(*"pdt", "value").collect().sort("d", "t", "p").iter_rows():
-            out.setdefault((d, t), {})[p] = n
-    return out, frozenset(whole)
+    for p, d, t, n in cells.filter(pl.col("value") > ONE_UNIT).select(*_PDT, "value").iter_rows():
+        out.setdefault((d, t), {})[p] = n
+    return out, whole
 
 
-def _cases(flex_data: FlexData, links: set[str], units: dict[tuple[str, str], dict[str, float]]
-           ) -> tuple[pl.DataFrame, list[tuple[str, int, frozenset[str], tuple[tuple[str, float], ...]]]]:
-    """``n_1_case`` and ``(period, case, lines and links in service, those of more than one unit with their number)`` of every case; *units*:
-    :func:`_units`."""
+def _fewest_in_service(built: float, left: float, available: float, link: bool) -> tuple[float, bool]:
+    """Of the *built* units of which the solve can leave *left*: the fewest in service that count for the outage of one of them (:func:`_units`; one or less: that
+    is the outage of the whole), and whether the outage of a line as a whole counts beside it.  What the solve can keep is *built* less whole units, or whole units."""
+    if link:
+        return min(max(left, 1.0), built) * available, False
+    if available <= 0.0:
+        return 0.0, False
+
+    def fewest(least: float) -> float:
+        """The fewest units, *least* or more, that the solve can keep; all of them where that is more."""
+        return min(built, *(part + math.ceil(least - part - 1e-9) for part in (0.0, built % 1.0)))
+
+    one = left if left >= 1e-9 else fewest(1e-6)
+    # Never the one circuit that is more than one in service at an availability above 1: next to nothing would be left of it.
+    return fewest(max(left, 1.0 / min(available, 1.0) + 1e-6)) * available, one * min(available, 1.0) <= ONE_UNIT
+
+
+def _cases(flex_data: FlexData, links: set[str], units: dict[tuple[str, str], dict[str, float]], whole: dict[tuple[str, str], set[str]]
+           ) -> tuple[pl.DataFrame, list[tuple[str, int, frozenset[str], tuple[tuple[str, float], ...]]], frozenset[tuple[str, str, int]]]:
+    """``n_1_case``, ``(period, case, lines and links in service, those of more than one unit with their number)`` of every case, and the lines ``(p, period, case)``
+    whose outage as a whole counts beside that of one circuit; *units* and *whole*: :func:`_units`."""
     link_period = line_capacity(flex_data, pl.DataFrame({"p": sorted(links)}, schema={"p": pl.Utf8})).filter(in_network())
     there = pl.concat([frame.select(pl.col("p", "d").cast(pl.Utf8)) for frame in (flex_data.dc_line_period, link_period)])
-    number: dict[tuple[str, frozenset[str], tuple[tuple[str, float], ...]], int] = {}
+    number: dict[tuple[str, frozenset[str], tuple[tuple[str, float], ...], frozenset[str]], int] = {}
     count: dict[str, int] = {}
     rows = []
     for (d, t), in_service in lines_in_service(flex_data, there, [flex_data.dc_line_out, steps_out(flex_data, link_period)]).items():
-        key = (d, in_service, tuple((p, n) for p, n in units.get((d, t), {}).items() if p in in_service))
+        key = (d, in_service, tuple((p, n) for p, n in units.get((d, t), {}).items() if p in in_service),
+               in_service & whole.get((d, t), set()))
         if key not in number:
             number[key] = count.setdefault(d, 0)
             count[d] += 1
         rows.append((d, t, number[key]))
     return (pl.DataFrame(rows, schema={"d": pl.Utf8, "t": pl.Utf8, "c": pl.Int64}, orient="row"),
-            [(d, c, in_service, several) for (d, in_service, several), c in sorted(number.items(), key=lambda x: (x[0][0], x[1]))])
+            [(d, c, in_service, several) for (d, in_service, several, _whole), c in sorted(number.items(), key=lambda x: (x[0][0], x[1]))],
+            frozenset((p, d, c) for (d, _in_service, _several, of_case), c in number.items() for p in of_case))
 
 
 def _note_unlisted(flex_data: FlexData, unlisted: pl.DataFrame, splits: dict[str, set[tuple[str, int]]], steps: pl.DataFrame) -> None:
     """Name the lines *unlisted* (``input/n_1_unlisted``) whose outage splits the network in some step: *splits*, the cases ``(d, c)`` in which
     no other line joins their ends.  A line that fails by one circuit splits it only with one in service."""
-    units, _whole = _units(flex_data, unlisted.filter("by_circuit"), set())
-    names = [p for p, cases in sorted(splits.items()) if any((d, c) in cases and p not in units.get((d, t), {}) for d, t, c in steps.iter_rows())]
+    units, whole = _units(flex_data, unlisted.filter("by_circuit"), set())
+    names = [p for p, cases in sorted(splits.items()) if any((d, c) in cases and (p not in units.get((d, t), {}) or p in whole.get((d, t), ())) for d, t, c in steps.iter_rows())]
     if names:
         run_warnings.note("W-0412", names, per_run=True)
 
@@ -235,18 +264,18 @@ def _mixed_steps(flex_data: FlexData, cases: list, steps: pl.DataFrame, links: s
     return set(mixed.select("p", "d", "c").unique().iter_rows())
 
 
-def _listed(listed: pl.DataFrame, d: str, whole: frozenset[tuple[str, str]]) -> list[tuple[str, str]]:
-    """``(process, kind)`` of the outages *listed*, and that of all circuits of the lines *whole* ``(p, period)`` (:func:`_units`) in the period *d*."""
+def _listed(listed: pl.DataFrame, d: str, c: int, whole: frozenset[tuple[str, str, int]]) -> list[tuple[str, str]]:
+    """``(process, kind)`` of the outages *listed*, and that of all circuits of the lines *whole* (:func:`_cases`) in the case *c* of period *d*."""
     rows = listed.select("process", "kind").rows()
     there = set(rows)
     return [row for p, kind in rows for row in ((p, kind), (p, ALL_CIRCUITS))
-            if row == (p, kind) or (kind == CIRCUIT and (p, d) in whole and row not in there)]
+            if row == (p, kind) or (kind == CIRCUIT and (p, d, c) in whole and row not in there)]
 
 
-def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, cases: list, whole: frozenset[tuple[str, str]],
+def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, cases: list, whole: frozenset[tuple[str, str, int]],
                 switched: "SwitchedLines | None" = None, steps: "dict[tuple[str, int], str] | None" = None, *,
                 mixed: "set[tuple[str, str, int]]" = frozenset(), covered: "set[tuple[str, str, int]] | None" = None, every: bool = False) -> _Outages:
-    """The outages *outages* ``(group, process, kind)``, and those of the lines *whole* (:func:`_units`), in the *cases* of :func:`_cases`, for the lines
+    """The outages *outages* ``(group, process, kind)``, and those of the lines *whole*, in the *cases* of :func:`_cases`, for the lines
     *monitored* ``(group, process)``.  *switched* gets what depends on the lines that the solve decides in whole units (*steps*: a step of each case).  *mixed*:
     :func:`_mixed_steps`; *covered*: ``_Outages.covered`` of the model, for the network that a solution built, so that it has the same outages.  *every*: the
     pairs without an effect are in ``pairs`` too, so that one that is missing there is one that nothing was found out about."""
@@ -287,7 +316,7 @@ def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, c
                 columns.append(column)
                 depends.append(None if block is None else block.outage(outage, share, **what))
 
-            of_outages = _listed(listed, d, whole)
+            of_outages = _listed(listed, d, c, whole)
             fail_whole = {p for p, kind in of_outages if kind == ALL_CIRCUITS}
             alone: dict[str, str] = {}      # the outages of one circuit that are covered for every line but the one that fails: {outage: line}
             for p, kind in of_outages:
@@ -377,7 +406,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     injections = _injections(flex_data, provider)
     unlisted = _provider_get(provider, "input/n_1_unlisted")
     units, whole = _units(flex_data, outages.filter(pl.col("kind").is_in([CIRCUIT, LINK_UNIT])), net.links)
-    steps, cases = _cases(flex_data, net.links, units)
+    steps, cases, whole = _cases(flex_data, net.links, units, whole)
     switched = None
     if flex_data.dc_line_switched is not None:
         switched = SwitchedLines(flex_data, net.nodes, frozenset(monitored["process"].to_list()), net.link_ends)
@@ -419,7 +448,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     _set_factors(flex_data, net, found, set() if switched is None else switched.outages)
     if switched is not None:
         switched.set_fields()
-        flex_data.n_1_in_service = pl.DataFrame([(p, d, c, dict(several).get(p, 1.0), (p, d) in whole, (p, d, c) in found.covered) for d, c, there, several in cases for p in sorted(there)],
+        flex_data.n_1_in_service = pl.DataFrame([(p, d, c, dict(several).get(p, 1.0), (p, d, c) in whole, (p, d, c) in found.covered) for d, c, there, several in cases for p in sorted(there)],
                                                 schema=_IN_SERVICE, orient="row")
         flex_data.n_1_listed_line = monitored.select(g="group", p="process")
         flex_data.n_1_listed_outage = outages.select("kind", g="group", p="process").select("g", "p", "kind")
@@ -463,7 +492,7 @@ def apply_built_network(flex_data: FlexData, unbuilt: pl.DataFrame, in_part: pl.
         left_out = {p for p, at in ends.items() if at is not None and network[at[0]] == network[at[1]] and network[at[0]] in without_flows}
         unchecked += [(p, d, c) for p in sorted(left_out)]
         cases.append((d, c, frozenset(in_service - left_out), tuple((p, n) for p, n in rows.select("p", "units").iter_rows() if n > ONE_UNIT)))
-    whole = frozenset(there.filter("whole").select("p", "d").iter_rows())
+    whole = frozenset(there.filter("whole").select("p", "d", "c").iter_rows())
     found = _outages_of(net, lines, listed, cases, whole, covered=set(there.filter("covered").select("p", "d", "c").iter_rows()), every=True)
     _set_factors(flex_data, net, found)
     kinds = dict(flex_data.n_1_outage.select("o", "kind").iter_rows()) | found.kinds
