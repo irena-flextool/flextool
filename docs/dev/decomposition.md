@@ -366,7 +366,7 @@ through to the monolithic path** under the same solve name and the same
   region `WarmProblem`s are gone) and two console lines,
   `[benders <s>] final solve: the whole model with these investments fixed`
   and the `--benders-final-solve off` hint.
-- Cold build only (`warm_active = False`), solved on the solve's own path:
+- Cold build only (`SolveSettings.reuse` is off), solved on the solve's own path:
   in process, or with `--save-memory` (HiGHS) in the MPS subprocess, where a
   killed or out-of-memory child is a failed final solve, not a lost run;
   commercial solvers take their normal cold path with the solve's own
@@ -393,7 +393,7 @@ through to the monolithic path** under the same solve name and the same
   the solver path (`_subprocess_solve.SolveOutcomeError` /
   `_solver_dispatch.FlexToolSolveOutcomeError`: a status without a
   solution, the watchdog's stop, a HiGHS child that crashed or was killed)
-  or a `MemoryError` while the whole model is built or its MPS written →
+  or a `MemoryError` in the solve step (`_lp_solver.LpSolver.solve`: build, scaling, MPS file, solver, solution) →
   W-0572, return 0 (the Benders step and its TIER-1 handoff stay). Any
   other exception (an option the solver refuses, a missing binary or
   licence, an internal error) propagates: the run fails as without
