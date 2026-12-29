@@ -156,6 +156,13 @@ The time a full storage lasts at full power is `unit_size_energy` × √`efficie
   negative `inflow` left unserved. Default 10000. A storage without `inflow` has neither slack: its node keeps the
   model feasible. A storage with only positive inflow can only spill, one with only negative inflow can only leave
   it unserved.
+- `large_failure_method` - how much of the storage fails at once, for the reserve that covers its
+  `large_failure_ratio` (needs the *reserves* extension); see
+  [What fails](reserves.md#what-fails-in-a-large_failure-requirement):
+    - *whole_flow* (default): all of its flow;
+    - *full_subunit_always*: the full flow of one of the `number_of_existing_storages`, in every time step in which one
+      is available, also when the storage stands still;
+    - *equal_subunit_share*: the flow divided by the storages in service, which is too low when one of them runs alone.
 - `is_non_synchronous` - [yes/no] whether the discharge counts as non-synchronous in the non-synchronous limits of
   the groups of the storage's node. Default no. Needs the *reserves* extension.
 

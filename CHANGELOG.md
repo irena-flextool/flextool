@@ -1,7 +1,6 @@
 ## Unreleased (4.9.0) (data version 91)
 
-**Data version 91.**  The upgrade renames two choices; the results do not change, but for a smaller reserve requirement in some models (see
-*One unit fails* below).
+**Data version 91.**  The upgrade renames two choices; the results do not change.
 
 ### Improvements
 - **N-1 security of a DC power-flow network**: with the new `transfer_method` *dc_power_flow_n_1* of a group, the flows after the
@@ -9,14 +8,14 @@
   - An outage is one line, one circuit of a line with `virtual_unitsize`, or an `is_DC` connection inside the network.  With
     `circuits_fail_together` on a connection all its circuits can fail at once.
   - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability`.  The outage of
-    the last one is the outage of the line.  The large_failure reserve counts the same circuits.
+    the last one is the outage of the line.  The large_failure reserve counts the same circuits with `large_failure_method` *equal_circuit_share*.
   - Units, storages (while they discharge) and `is_DC` connections that leave the network are outages too, when a large_failure reserve
     covers them: the reserve that replaces their power must fit through the lines.  Who deploys the reserve after an outage is chosen
     freely, which is optimistic against droop.  A day of the IEEE 118-node network with ten units
     as outages takes 4 seconds in the solver.
   - The outage of a line that cuts the network in two loses the power of the line; the results show how much.  Where the line has a
     `large_failure_ratio`, the side of that end must replace it with reserve of its own, which must fit through the lines there.
-    Reserve on the other side of the cut does not count, and with `circuits_fail_together` the reserve covers all circuits.
+    Reserve on the other side of the cut does not count.
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
   - Investments can raise the capacity of the lines for it.  New lines, retirements and life extensions can be planned with it when they come in whole units
@@ -54,20 +53,15 @@
   without the DC power flow.
   - The upgrade moves the values, and each scenario leaves out what it left out before.  The upgrade prints the solves.
   - In a database without *transfer physics* the *dc_power_flow* part had no effect; the upgrade drops it and says so.
-- **One unit fails in the large_failure reserve requirement**, not the whole plant, where a unit or connection has both
-  `large_failure_ratio` and `virtual_unitsize`, and where a storage has several units.  The requirement of these plants becomes smaller: a
-  plant of 3 × 100 MW that produces 240 MW asks for 80 MW of reserve, before 240 MW.
-  - It is the flow divided by the units available in the time step (`availability`).  With *linear* start-ups the minimum output of the
-    units online counts too.  Of the plant's own reserve only the share of the failing unit is left out.
-  - This is right at full output and too low at part load, when one unit runs full beside others that stand still.  A higher
-    `large_failure_ratio` gives a margin.
-  - With *integer* start-ups the requirement is right at part load too: the plant's output, but at most one full unit.  The plant
-    above asks for 100 MW at 240 MW and for 90 MW at 90 MW.  This adds a binary variable per plant and time step.
-  - A solve that leaves out the integers (`reduce_unit_detail_method`) divides by the units for these plants too.  An investment
-    solve of that kind plans with less reserve at part load than the dispatch solve after it asks for.
-  - A plant that is built in the same solve still fails as a whole, and so does capacity that a life extension keeps in the solve that
-    decides on it.  A connection that is kept or built again has the number of units that it had.
-  - The upgrade prints the names of the plants it concerns.
+- **How much of a plant a large failure takes away is a choice**: `large_failure_method` of a unit, a storage or a connection says what
+  the reserve for its `large_failure_ratio` covers.  The default *whole_flow* is what earlier versions did, so existing models do not change.  For a plant of 3 × 100 MW (`virtual_unitsize`):
+  - *full_subunit_always* (units, storages) covers one full subunit, 100 MW, whenever one is available.
+  - *full_subunit_when_online* (units with *integer* start-ups) covers it while any subunit is online.
+  - *equal_subunit_share* (units, storages) and *equal_circuit_share* (connections) divide the flow by the subunits or circuits in service: 80 MW at an output of 240 MW.  That is
+    too low when one subunit runs full beside others that stand still.
+  - *exact_subunit* (units) covers the output, but at most one full subunit.  It is meant for a few time steps or very small systems, because it
+    makes the solve an integer problem without prices.
+  - The reserves page of the documentation says which method fits which plant.
 - **Rolling and nested runs with large solves need less memory.**  The solved model and the solution of a roll are freed before the
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
   solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls

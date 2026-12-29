@@ -246,9 +246,9 @@ objective penalty and in `process_outputs` (`calc_slacks`):
 * dynamic: `Σ p_flow_upper·unitsize·increase_reserve_ratio` over the flows
   of the dynamic RHS (sink and source side);
 * n-1: `max_f Σ p_flow_upper·unitsize·large_failure_ratio`, the sum over
-  the failing flows of one process f, × 1/n where one of its n units fails
-  (`_failure.failing_share`), with integer units online at most `most` of
-  `_failure.full_unit` (one full unit and the units the solve can build), maximised over the failing processes
+  the failing flows of one process f, × 1/n with an equal share
+  (`_failure.failing_share`), the X of `_failure.full_subunit` in their place, or at most `most` of
+  `_failure.exact_subunit` (one full subunit and those the solve can build), maximised over the failing processes
   (`_flow_requirement_bound(per_process_max=True)`): the largest single
   n-1 row;
 * source side (a flow out of the group's node, dynamic and n-1 down): the
@@ -313,42 +313,41 @@ than possible. So the reports compute what can come
 `_n_1_deployment.most_deployed`), and the failure that is not covered is found
 from that (`uncovered_losses`).
 
-How much fails is decided in `_failure.py`: one of the `n = max(1,
-availability · p_process_existing_count)` units of a process in
-`process_reserve_failing_unit` (a `large_failure_ratio` and a
-`virtual_unitsize`), so its flows and its own reserve are × 1/n; n = 1 for
-all others. A process with units online that are not whole numbers
-and a minimum output has a second lower bound, `c · v_online`
-(`_failure.online_minimum`). Two requirement rows per process would do, but
-the reserve price sums the duals of the one family `reserveBalance_*_n_1_eq`
-per `p_fail`, so these processes get the variable `v_reserve_failure` (what
-one failing unit takes away: its flow and its own reserve) with the rows
-`reserve_failure_share_*` and `reserve_failure_online_*`, and their
-requirement row is `v_reserve_total + vq · scale ≥ v_reserve_failure`. The
-online bound has N, the units that can be online (built, whatever their
-availability: `maxOnline`), not n, and does not add own reserve: a unit at
-full output holds none.
+How much fails is decided in `_failure.py` by the `large_failure_method` of
+the process (`FlexData.process_reserve_failure_method`; no row:
+*whole_flow*, the row above). `methods_in_use` says which rule a solve
+counts with: *full_subunit_when_online* without integer units online, and it
+and *exact_subunit* with `relax_integrality`, are *full_subunit_always*.
 
-A process with integer units online (`_failure.full_unit`: X, the most one
-unit can lose, and T, the most that the units built before the solve can lose)
-has the binary `v_full_unit_fails` z in
-`reserve_failure_share_*` (+ (T − X)·z, with the whole flow and own reserve
-in place of × 1/n) and `reserve_failure_full_*` (≥ X·z), so
-`v_reserve_failure` = min(x + own, X). z is per requirement (r, ud, g), since
-own reserve differs between them, and one per coarse step of a coarse
-process. T is n·X, but larger for the
-inputs of a *min_load_efficiency* unit, whose units online draw their section
-also when they are not available (N·a, a = `_online._fuel_share` or its direct
-form, `_failure._input_units`), and for a link, whose rows let both directions
-run at once while X has the larger one. A T below the real x + own makes the
-model infeasible or cuts the flow, since the shortfall can cover X only.
-There is no z where T ≤ X (the row of a whole plant) or where a
-profile keeps x ≥ X (`certain`: z is the constant 1). With
-`relax_integrality` z is continuous and has no upper bound: the two rows then
-give exactly (x + own) / n, also for capacity built in the same solve, and the
-online bound applies as for linear units. The rows hold X from reliability as
-well as ratio, which is too high for a unit that can hold the reserve but
-does not, where reliability > ratio.
+- Equal shares: the flows and the own reserve × 1/n, `n = max(1,
+  availability · p_process_existing_count)`.
+- *full_subunit_always*: the flow and own reserve leave the row, and X, the
+  most flow + own reserve of one subunit, is its right-hand side, × min(1,
+  availability · existing). Where the solve decides whether there is a
+  subunit (`line_capacity`: a retirement, or less than one that exists) the
+  row is that of *whole_flow*: X · min(1, subunits) is concave in the
+  capacity, and the lowest linear row above it that is 0 for a plant that is
+  not built, X · subunits, asks for more than the flow.
+- *full_subunit_when_online*: X · `v_any_subunit_online[p, d, t]`, a binary
+  with N · v_any_subunit_online ≥ v_online_integer
+  (`reserve_failure_any_online`); N = the most units that can be online. For
+  N ≤ 1 the online variable itself.
+- *exact_subunit*: `v_reserve_failure` = min(x + own, X), with the binary
+  `v_full_unit_fails` z in `reserve_failure_share_*` (+ (T − X)·z) and
+  `reserve_failure_full_*` (≥ X·z). Two requirement rows per process would
+  do, but the reserve price sums the duals of the one family
+  `reserveBalance_*_n_1_eq` per `p_fail`. z is per requirement (r, ud, g),
+  since own reserve differs between them. T, the most that the subunits built
+  before the solve can lose, is n·X, but larger for the inputs of a
+  *min_load_efficiency* unit, whose units online draw their section also when
+  they are not available (`_failure._with_draw`). A T below the real x + own
+  makes the model infeasible or cuts the flow, since the shortfall can cover
+  X only. There is no z where T ≤ X (the row of a whole plant) or where a
+  profile keeps x ≥ X (`certain`: z is the constant 1).
+
+X has the larger of ratio and reliability, which is too high for a unit that
+can hold the reserve but does not, where reliability > ratio. Both binaries
+are one per coarse step of a coarse process.
 
 `v_reserve_total` (POWER column, no cost) exists for every group with an
 n-1 row and at least one provider; `reserve_total_upper` bounds it by the
