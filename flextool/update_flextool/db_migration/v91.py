@@ -11,8 +11,8 @@ The ``dc_power_flow`` part of ``solve.reduce_system_detail_method`` (extension *
 leaves out what it left out before.  A database without *transfer physics* has no DC power flow to leave out: there the part
 is dropped, and a printed line names the solve.
 
-A ``large_failure_ratio`` now covers the failure of one unit of ``virtual_unitsize``, not of the whole plant.  No value changes, but
-the reserve requirement of these plants does: printed lines name them (:func:`_v91_failing_units`).
+New are ``unit.``, ``storage.`` and ``connection.large_failure_method`` (:data:`V91_FAILURE_METHODS`, extension *reserves*): how much of a plant
+with a ``large_failure_ratio`` fails at once.  The default *whole_flow* is the requirement of the versions before.
 
 New is ``connection.capacity_integrality_method`` (:data:`V91_INTEGRALITY_METHODS`, core): whether the capacity that a solve
 decides comes in whole units.  ``group.candidate_precapacity_to_avoid_big_m``, which the model never used, goes with its values
@@ -37,7 +37,6 @@ from flextool.update_flextool.db_migration.common import (
     _rename_choices,
     _upsert_definition,
     extension_installed,
-    numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v87_layout_connections import LAYOUT as _V87_CONNECTION
 from flextool.update_flextool.db_migration.v88_separate_dispatch import CONNECTION_STARTUP_TEXT
@@ -167,62 +166,62 @@ V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
 }
 
 
-def _failure_text(what: str, unit: str, detail: str = "", integer: bool = True) -> tuple[str, str]:
-    """The description of ``large_failure_ratio`` for *what* before and after version 91; *unit* is what fails, *integer*: it can have
-    *integer* start-ups."""
+#: ``{class: the values of large_failure_method, the default first}``; the value list of a class is ``large_failure_methods_<class>``.
+V91_FAILURE_METHODS: dict[str, tuple[str, ...]] = {
+    "unit": ("whole_flow", "full_subunit_always", "full_subunit_when_online", "equal_subunit_share", "exact_subunit"),
+    "storage": ("whole_flow", "full_subunit_always", "equal_subunit_share"),
+    "connection": ("whole_flow", "equal_circuit_share"),
+}
+_FAILURE = "large_failure_method"
+_FAILURE_TEXTS: dict[str, str] = {
+    "unit": (
+        "[choice] How much of the unit fails at once, for the reserve of its `large_failure_ratio`.\n"
+        "- `whole_flow` (default): **all of its flow**, which also covers a common cause such as the fuel supply.\n"
+        "- `full_subunit_always`: one **full subunit**, whenever one is available, also when the unit stands still.\n"
+        "- `full_subunit_when_online`: one full subunit while **any subunit is online**.\n"
+        "- `full_subunit_when_online` needs `integer` start-ups, else it works as `full_subunit_always`.\n"
+        "- `equal_subunit_share`: the flow divided by the subunits available, which is **too low at part load**.\n"
+        "- `exact_subunit`: the flow, but at most one full subunit.\n"
+        "- `exact_subunit` is **only for a few time steps or very small systems**.\n"
+        "- `exact_subunit` makes the solve an integer problem, which is slow and has no prices.\n"
+        "- In place of `exact_subunit` use `full_subunit_when_online` or `full_subunit_always`.\n"
+        "- A subunit is one unit of `virtual_unitsize`, which all methods but `whole_flow` need."),
+    "storage": (
+        "[choice] How much of the storage fails at once, for the reserve of its `large_failure_ratio`.\n"
+        "- `whole_flow` (default): **all of its flow**, which also covers a common cause such as the grid connection.\n"
+        "- `full_subunit_always`: the full flow of **one subunit**, whenever one is available.\n"
+        "- `equal_subunit_share`: the flow divided by the subunits available, **too low** when one runs alone.\n"
+        "- The subunits are the `number_of_existing_storages`, each of `unit_size_flow`."),
+    "connection": (
+        "[choice] How much of the connection fails at once, for the reserve of its `large_failure_ratio`.\n"
+        "- `whole_flow` (default): **all of its flow**, which also covers a common cause such as shared towers.\n"
+        "- `equal_circuit_share`: **one circuit**, the flow divided by the circuits available.\n"
+        "- A circuit is one of several parallel units of `virtual_unitsize`, also of a pipeline."),
+}
+
+
+def _failure_text(what: str, detail: str = "") -> tuple[str, str]:
+    """The description of ``large_failure_ratio`` for *what* before and after version 91."""
     head = (f"[-] Share of the {what}'s flow whose loss the reserve must cover, e.g. 1.\n"
             f"- **Works only** with a `reserve_method` that has `large_failure`.\n{detail}")
     return (head + "- Its **own reserve** does not count.\n- Constant.",
-            head + f"- {unit}: flow / units available.\n"
-            f"- That is too low at **part load**{', but not with `integer` start-ups' if integer else ''}. A higher ratio gives a margin.\n"
-            "- The own reserve of the **failing unit** does not count.\n- Constant.")
+            head + f"- `large_failure_method` of the {what} says **how much** of it fails at once.\n"
+            "- The **own reserve** of what fails does not count.\n- Constant.")
 
 
 V91_TEXTS.update({
-    ("reserve__upDown__unit__node", "large_failure_ratio"): _failure_text(
-        "unit", "With `virtual_unitsize`, **one unit** of that size fails"),
-    ("reserve__upDown__connection__node", "large_failure_ratio"): _failure_text(
-        "connection", "With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit"),
+    ("reserve__upDown__unit__node", "large_failure_ratio"): _failure_text("unit"),
+    ("reserve__upDown__connection__node", "large_failure_ratio"): _failure_text("connection"),
     ("reserve__upDown__storage", "large_failure_ratio"): _failure_text(
-        "storage", "**One** of several storages fails",
-        "- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n", integer=False),
+        "storage", "- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n"),
 })
 
 
-def _v91_failing_units(db) -> None:
-    """Print the plants whose large-failure reserve requirement can be smaller from this version on: units and connections with a
-    ``large_failure_ratio``, a ``virtual_unitsize`` and more than one unit, and storages with more than one, in some alternative; a plant that
-    can invest counts as more than one.  Only ratios of a reserve and direction with a large-failure method in some group."""
-    def values(cls: str, name: str) -> list:
-        return db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name) if _pdef_or_none(db, cls, name) else []
-
-    def above(cls: str, name: str, limit: float) -> set[str]:
-        """The entities of *cls* with a number above *limit* in some alternative."""
-        return {pv["entity_byname"][0] for pv in values(cls, name) if any(v > limit for v in numeric_leaves(pv["parsed_value"]))}
-
-    def can_invest(cls: str) -> set[str]:
-        return {pv["entity_byname"][0] for pv in values(cls, "invest_method") if isinstance(pv["parsed_value"], str)
-                and pv["parsed_value"].startswith(("invest", "cumulative"))}
-
-    required = {pv["entity_byname"][:2] for pv in values("reserve__upDown__group", "reserve_method")
-                if isinstance(pv["parsed_value"], str) and (pv["parsed_value"] == "all" or "large_failure" in pv["parsed_value"])}
-    lines = []
-    for cls, link, count in (("unit", "reserve__upDown__unit__node", "existing"), ("connection", "reserve__upDown__connection__node", "existing"),
-                             ("storage", "reserve__upDown__storage", "number_of_existing_storages")):
-        failing = {pv["entity_byname"][2] for pv in values(link, "large_failure_ratio")
-                   if pv["entity_byname"][:2] in required and any(v > 0.0 for v in numeric_leaves(pv["parsed_value"]))}
-        failing &= above(cls, count, 1.0) | can_invest(cls)
-        if cls != "storage":
-            failing &= above(cls, "virtual_unitsize", 0.0)
-        lines += [f"  {cls} {name}" for name in sorted(failing)]
-    if lines:
-        print("v91: a large_failure_ratio now covers the failure of one unit (virtual_unitsize, one of several storages), before of the "
-              "whole plant.  The reserve requirement of these is smaller than before:")
-        print("\n".join(lines))
-        print("  It is the flow divided by the units available in the time step.  That is right at full output and too low at part load, "
-              "when one unit can run at full output beside others that stand still.  A higher large_failure_ratio gives a margin: "
-              "1.2 asks for 20 % more.  With integer start-ups it is the flow, but at most one full unit, which is right at part load too; "
-              "a solve that leaves out the integers (reduce_unit_detail_method) divides by the units and asks for less.")
+def _v91_failure_methods(db) -> None:
+    """``large_failure_method`` of units, storages and connections with their value lists.  Idempotent."""
+    for cls, members in V91_FAILURE_METHODS.items():
+        _v91_definition(db, cls, _FAILURE, members[0], ("reserve", "7aaeb0", 40), (f"large_failure_methods_{cls}", members),
+                        description=_FAILURE_TEXTS[cls], parameter_type_list=("str",))
 
 
 def _v91_n_1_definitions(db) -> None:
@@ -352,9 +351,10 @@ def _migrate_v91_schema_batch(db) -> None:
         _v91_solve_definitions(db)
     _v91_network_detail(db, has_network)
     _v91_integrality(db)
+    if extension_installed(db, "reserves"):
+        _v91_failure_methods(db)
     _v91_remove_unused(db)
     _v91_texts(db)
-    _v91_failing_units(db)
     _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
                      "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method and solve.n_1_solve_method; "
-                     "connection.capacity_integrality_method; group.candidate_precapacity_to_avoid_big_m is removed")
+                     "connection.capacity_integrality_method; large_failure_method of unit, storage and connection; group.candidate_precapacity_to_avoid_big_m is removed")

@@ -28,6 +28,13 @@ ADDED = {
     ("connection", "circuits_fail_together"): ("no", "yes_no", YES_NO, "network", "transfer_physics"),
     ("connection", "capacity_integrality_method"): (
         "linear", "capacity_integrality_methods", ["linear", "integer"], "investment", None),
+    ("unit", "large_failure_method"): (
+        "whole_flow", "large_failure_methods_unit",
+        ["whole_flow", "full_subunit_always", "full_subunit_when_online", "equal_subunit_share", "exact_subunit"], "reserve", "reserves"),
+    ("storage", "large_failure_method"): (
+        "whole_flow", "large_failure_methods_storage", ["whole_flow", "full_subunit_always", "equal_subunit_share"], "reserve", "reserves"),
+    ("connection", "large_failure_method"): (
+        "whole_flow", "large_failure_methods_connection", ["whole_flow", "equal_circuit_share"], "reserve", "reserves"),
     ("solve", "reduce_network_detail_method"): (
         "none", "reduce_network_detail_methods", ["none", "dc_power_flow", "n_1"], "solve_advanced", "transfer_physics"),
     ("solve", "n_1_solve_method"): (
@@ -133,7 +140,7 @@ def test_a_database_without_an_extension_does_not_get_its_parts(tmp_path_factory
         if "transfer_physics" not in removed:
             _without_definition(*TRANSFER)(db)
     got = _upgraded(tmp_path_factory, tmp_path, version, change)
-    _check_added(got, {"transfer_physics"} - removed)
+    _check_added(got, {"transfer_physics", "reserves"} - removed)
     assert TRANSFER not in got["definitions"]
     if "transfer_physics" in removed:
         assert not {"reduce_network_detail_methods", "n_1_solve_methods"} & set(got["lists"])

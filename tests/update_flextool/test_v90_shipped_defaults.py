@@ -50,6 +50,7 @@ FORMER = {PROFILE: "none", ("storage__profile", "profile_method"): "none", SHARE
           ("reserve__upDown__connection__node", "max_share"): None, ("reserve__upDown__storage", "max_share"): None}
 #: The method parameters that version 91 adds with their default: a database of FlexTool 4.8.1 has none that could be empty.
 ADDED_BY_91 = {("group", "n_1_monitored_lines"), ("connection", "circuits_fail_together"), ("connection", "capacity_integrality_method"),
+               ("unit", "large_failure_method"), ("storage", "large_failure_method"), ("connection", "large_failure_method"),
                ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")}
 SCENARIOS = {"S1": ["x"], "S2": ["x", "hi"], "S3": ["lo", "x"]}
 FLOOR = "former_defaults_from_v90_migration"

@@ -318,6 +318,10 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Whether the connection is DC. Its flow into a group with a non-synchronous limit counts as non-synchronous, in both directions. Default no.
     ('is_non_synchronous', 'unit__outputNode'): QuantityType.DIMENSIONLESS,
     # Chooses whether the unit is synchronously connected to this node.
+    ('large_failure_method', 'connection'): QuantityType.DIMENSIONLESS,
+    # Choice of what fails at once: whole_flow, equal_circuit_share.
+    ('large_failure_method', 'unit'): QuantityType.DIMENSIONLESS,
+    # Choice of what fails at once: whole_flow, full_subunit_always, full_subunit_when_online, equal_subunit_share, exact_subunit.
     ('large_failure_ratio', 'reserve__upDown__connection__node'): QuantityType.FRACTION,
     # [factor] With a large_failure method, the reserve must cover the loss of this connection's flow times this ratio. Its own reserve does not c...
     ('large_failure_ratio', 'reserve__upDown__unit__node'): QuantityType.FRACTION,

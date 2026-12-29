@@ -762,6 +762,17 @@
     ],
     [
       "connection",
+      "large_failure_method",
+      [
+        "\"whole_flow\"",
+        "str"
+      ],
+      "large_failure_methods_connection",
+      "[choice] How much of the connection fails at once, for the reserve of its `large_failure_ratio`.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as shared towers.\n- `equal_circuit_share`: **one circuit**, the flow divided by the circuits available.\n- A circuit is one of several parallel units of `virtual_unitsize`, also of a pipeline.",
+      "reserve"
+    ],
+    [
+      "connection",
       "life_extension_cost",
       null,
       null,
@@ -1733,7 +1744,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails, e.g. one circuit: flow / units available.\n- That is too low at **part load**, but not with `integer` start-ups. A higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
+      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- `large_failure_method` of the connection says **how much** of it fails at once.\n- The **own reserve** of what fails does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -1817,7 +1828,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n- **One** of several storages fails: flow / units available.\n- That is too low at **part load**. A higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
+      "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n- `large_failure_method` of the storage says **how much** of it fails at once.\n- The **own reserve** of what fails does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -1855,7 +1866,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- With `virtual_unitsize`, **one unit** of that size fails: flow / units available.\n- That is too low at **part load**, but not with `integer` start-ups. A higher ratio gives a margin.\n- The own reserve of the **failing unit** does not count.\n- Constant.",
+      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- `large_failure_method` of the unit says **how much** of it fails at once.\n- The **own reserve** of what fails does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -2464,6 +2475,17 @@
       "yes_no",
       "[yes/no] Whether the discharge counts as non-synchronous generation.\n- It counts in the **non-synchronous limit** of the groups of the storage's node.",
       "network"
+    ],
+    [
+      "storage",
+      "large_failure_method",
+      [
+        "\"whole_flow\"",
+        "str"
+      ],
+      "large_failure_methods_storage",
+      "[choice] How much of the storage fails at once, for the reserve of its `large_failure_ratio`.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as the grid connection.\n- `full_subunit_always`: the full flow of **one subunit**, whenever one is available.\n- `equal_subunit_share`: the flow divided by the subunits available, **too low** when one runs alone.\n- The subunits are the `number_of_existing_storages`, each of `unit_size_flow`.",
+      "reserve"
     ],
     [
       "storage",
@@ -3078,6 +3100,17 @@
       null,
       "[MW] Smallest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- Constant.",
       "investment"
+    ],
+    [
+      "unit",
+      "large_failure_method",
+      [
+        "\"whole_flow\"",
+        "str"
+      ],
+      "large_failure_methods_unit",
+      "[choice] How much of the unit fails at once, for the reserve of its `large_failure_ratio`.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as the fuel supply.\n- `full_subunit_always`: one **full subunit**, whenever one is available, also when the unit stands still.\n- `full_subunit_when_online`: one full subunit while **any subunit is online**.\n- `full_subunit_when_online` needs `integer` start-ups, else it works as `full_subunit_always`.\n- `equal_subunit_share`: the flow divided by the subunits available, which is **too low at part load**.\n- `exact_subunit`: the flow, but at most one full subunit.\n- `exact_subunit` is **only for a few time steps or very small systems**.\n- `exact_subunit` makes the solve an integer problem, which is slow and has no prices.\n- In place of `exact_subunit` use `full_subunit_when_online` or `full_subunit_always`.\n- A subunit is one unit of `virtual_unitsize`, which all methods but `whole_flow` need.",
+      "reserve"
     ],
     [
       "unit",
@@ -3858,6 +3891,12 @@
     [
       "connection",
       "is_DC",
+      "str",
+      0
+    ],
+    [
+      "connection",
+      "large_failure_method",
       "str",
       0
     ],
@@ -5693,6 +5732,12 @@
     ],
     [
       "storage",
+      "large_failure_method",
+      "str",
+      0
+    ],
+    [
+      "storage",
       "life_extension_cost",
       "float",
       0
@@ -6403,6 +6448,12 @@
       "unit",
       "invest_min_total",
       "float",
+      0
+    ],
+    [
+      "unit",
+      "large_failure_method",
+      "str",
       0
     ],
     [
@@ -7364,6 +7415,76 @@
       "invest_solve_branching_methods",
       [
         "\"investments_at_reveal_period\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_connection",
+      [
+        "\"whole_flow\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_connection",
+      [
+        "\"equal_circuit_share\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_storage",
+      [
+        "\"whole_flow\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_storage",
+      [
+        "\"full_subunit_always\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_storage",
+      [
+        "\"equal_subunit_share\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_unit",
+      [
+        "\"whole_flow\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_unit",
+      [
+        "\"full_subunit_always\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_unit",
+      [
+        "\"full_subunit_when_online\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_unit",
+      [
+        "\"equal_subunit_share\"",
+        "str"
+      ]
+    ],
+    [
+      "large_failure_methods_unit",
+      [
+        "\"exact_subunit\"",
         "str"
       ]
     ],

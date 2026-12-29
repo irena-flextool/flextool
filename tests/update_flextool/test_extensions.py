@@ -87,7 +87,12 @@ def test_reserve_items_are_tagged() -> None:
         ("reserve_methods", m) for m in ("no_reserve", "timeseries_only", "dynamic_only", "large_failure_only",
                                          "timeseries_and_dynamic", "timeseries_and_large_failure",
                                          "dynamic_and_large_failure", "all")} | {
-        ("realization_release_methods", m) for m in ("keep", "release")}
+        ("realization_release_methods", m) for m in ("keep", "release")} | {
+        ("large_failure_methods_unit", m) for m in (
+            "whole_flow", "full_subunit_always", "full_subunit_when_online", "equal_subunit_share", "exact_subunit")} | {
+        ("large_failure_methods_storage", m) for m in ("whole_flow", "full_subunit_always", "equal_subunit_share")} | {
+        ("large_failure_methods_connection", m) for m in ("whole_flow", "equal_circuit_share")}
+    assert all(tags.definitions[(cls, "large_failure_method")] == RES for cls in ("unit", "storage", "connection"))
     assert tags.definitions[("reserve", "realization_release_method")] == RES
     assert tags.parameter_groups["reserve"] == RES
     # inertia is not reserves; the solve-detail reduction entries are complex solves (one tag per item)
