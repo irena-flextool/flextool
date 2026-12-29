@@ -21,6 +21,7 @@ from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.export_to_tabular.formatting import (
     DescriptionRun,
     description_cell_value,
+    description_rows,
     description_runs,
     description_unit_field,
     plain_description,
@@ -373,15 +374,91 @@ def test_the_parameter_reference_looks_like_a_text_box(tmp_path: Path) -> None:
 
 
 def test_the_description_column_is_as_wide_as_its_longest_line() -> None:
-    from flextool.export_to_tabular.formatting import description_width
+    from flextool.export_to_tabular.formatting import runs_width
+
+    def width(line: str) -> float:
+        return runs_width(description_runs(line))
+
     # A name in code font (monospace, 10 pt): every character 1.08 widths of the "0" of Calibri 11 pt (0.6 em x 10 pt /
     # (1038/2048 em x 11 pt)); text_width gives "ill" .453 x 3 = 1.359.
-    assert description_width("`ill`") == pytest.approx(3 * 1.08)
+    assert width("`ill`") == pytest.approx(3 * 1.08)
     # Plain text as text_width: "existing" 6.142.  Bold is up to 5 % wider.
-    assert description_width("existing") == pytest.approx(6.142)
-    assert description_width("**existing**") == pytest.approx(6.142 * 1.05)
+    assert width("existing") == pytest.approx(6.142)
+    assert width("**existing**") == pytest.approx(6.142 * 1.05)
     # A bullet line: "•" 1.0, a space .446, the name, a space, the word.
-    assert description_width("- `ill` existing") == pytest.approx(1.0 + 0.446 + 3 * 1.08 + 0.446 + 6.142)
+    assert width("- `ill` existing") == pytest.approx(1.0 + 0.446 + 3 * 1.08 + 0.446 + 6.142)
+
+
+def _texts(description: str) -> list[str]:
+    return ["".join(run.text for run in row) for row in description_rows(description)]
+
+
+def test_a_long_line_of_a_description_goes_on_in_the_next_rows() -> None:
+    """At most 120 characters on a row, broken at a space.  Words of 9 letters: twelve and their spaces are 12 x 9 + 11 =
+    119 characters; a thirteenth would make 129."""
+    word = "abcdefghi"
+    assert _texts(" ".join([word] * 30)) == [" ".join([word] * 12), " ".join([word] * 12), " ".join([word] * 6)]
+    # Exactly 120 characters (119 and an "s") stay on one row; with 121 the last word goes to the next.
+    assert _texts(" ".join([word] * 12) + "s") == [" ".join([word] * 12) + "s"]
+    assert _texts(" ".join([word] * 12) + "ss") == [" ".join([word] * 11), word + "ss"]
+    # The markers do not count: 119 characters and a point as shown.
+    assert len(_texts("**" + " ".join([word] * 12) + "**.")) == 1
+    # The other lines, an empty one too, keep their rows.
+    assert _texts("One.\n\n- " + " ".join([word] * 13) + "\nLast.") == [
+        "One.", "", "• " + " ".join([word] * 11), f"{word} {word}", "Last."]
+
+
+def test_a_word_longer_than_a_row_is_cut() -> None:
+    assert _texts("x" * 250) == ["x" * 120, "x" * 120, "x" * 10]
+    assert _texts("See " + "x" * 130 + " there") == ["See", "x" * 120, "x" * 10 + " there"]
+    # The bullet stays with the beginning of the word.
+    assert _texts("- " + "x" * 130) == ["• " + "x" * 118, "x" * 12]
+
+
+def test_bold_and_code_go_on_over_a_break() -> None:
+    """100 characters, a space and 14 bold ones make 115; the name of 30 characters after them does not fit the row and
+    starts the next.  A break inside bold words or a name: both rows are bold, or code."""
+    assert description_rows("y" * 100 + " **bold words and** `" + "n" * 30 + "` end") == [
+        [DescriptionRun("y" * 100 + " ", False, False), DescriptionRun("bold words and", True, False)],
+        [DescriptionRun("n" * 30, False, True), DescriptionRun(" end", False, False)]]
+    assert description_rows("y" * 100 + " **bold words that go on over it** end") == [
+        # "bold words that go" ends at character 119, " on" would end at 122.
+        [DescriptionRun("y" * 100 + " ", False, False), DescriptionRun("bold words that go", True, False)],
+        [DescriptionRun("on over it", True, False), DescriptionRun(" end", False, False)]]
+    assert description_rows("`" + "n" * 130 + "`") == [
+        [DescriptionRun("n" * 120, False, True)], [DescriptionRun("n" * 10, False, True)]]
+
+
+def test_the_long_paragraphs_of_an_older_database_fit_a_column(tmp_path: Path) -> None:
+    """Descriptions of FlexTool 4.7 and earlier are paragraphs of up to 1,800 characters, and an export does not upgrade the
+    database.  The rows joined with a space are the paragraph, and the column is no wider than 120 characters need (here
+    all "W", the widest letter, 1.755: 120 x 1.755 + 1 = 211.6 -> 212; Excel allows 255)."""
+    words = [f"word{i:03d}" for i in range(225)]   # 225 words of 7 letters and 224 spaces: 1,799 characters
+    texts = {"inflow": " ".join(words), "penalty_up": "W" * 300, "penalty_down": "Short."}
+    db = tmp_path / "old.sqlite"
+    new_db(db)
+    with open_database_mapping(f"sqlite:///{db}") as mapping:
+        for pdef in mapping.get_parameter_definition_items(entity_class_name="node"):
+            if pdef["name"] in texts:
+                mapping.update_parameter_definition(id=pdef["id"], description=texts[pdef["name"]])
+        mapping.commit_session("descriptions")
+    out = tmp_path / "old.xlsx"
+    export_to_excel(f"sqlite:///{db}", str(out), verbose=False)
+    book = openpyxl.load_workbook(out)
+    try:
+        ws = book["node_t"]  # inflow, penalty_down, penalty_up
+        row, col = _reference_header(ws)
+        shown: dict[str, list[str]] = {}
+        for r in range(row + 1, ws.max_row + 1):
+            name, line = ws.cell(row=r, column=col).value, ws.cell(row=r, column=col + 2).value
+            shown.setdefault(name or list(shown)[-1], []).append(line)
+        # 15 words and 14 spaces are 119 characters: 225 words take 15 rows.
+        assert len(shown["inflow"]) == 15 and " ".join(shown["inflow"]) == texts["inflow"]
+        assert shown["penalty_up"] == ["W" * 120, "W" * 120, "W" * 60]
+        assert shown["penalty_down"] == ["Short."]
+        assert _width(ws, col + 2) == 212
+    finally:
+        book.close()
 
 
 @pytest.mark.parametrize(("description", "expected"), [

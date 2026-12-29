@@ -19,12 +19,13 @@ from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, IN
 
 from flextool.export_to_tabular.formatting import (
     box_border,
-    description_cell_value,
+    description_rows,
     description_unit_field,
-    description_width,
     WIDTH_PADDING,
     group_header_fill,
     outline_column_groups,
+    runs_cell_value,
+    runs_width,
     text_width,
     FILL_PARAM_HEADER,
     FILL_REFERENCE,
@@ -404,8 +405,9 @@ def _write_param_reference(
     shown_params: list[str] | None = None,
 ) -> None:
     """Write the parameter reference to the right of the data area: the name, data type and description of each shown
-    parameter.  Every line of a description has a worksheet row of its own, so that the rows, which the data on the left
-    shares, keep the normal height; the name and data type are on the first of them."""
+    parameter.  Every line of a description has a worksheet row of its own (a long one several, ``description_rows``), so
+    that the rows, which the data on the left shares, keep the normal height; the name and data type are on the first of
+    them."""
     from openpyxl.utils import get_column_letter
 
     all_pdefs_map: dict[str, dict] = {}
@@ -427,11 +429,11 @@ def _write_param_reference(
     for pdef in pdefs:
         name = pdef["name"]
         dtype = _get_param_data_type(name, spec.entity_classes, db_contents, layout=layout)
-        lines = (pdef.get("description") or "").split("\n")
+        lines = description_rows(pdef.get("description") or "")
         for i, line in enumerate(lines):
-            rows.append((name if i == 0 else None, dtype if i == 0 else None, description_cell_value(line) or None, i == 0))
+            rows.append((name if i == 0 else None, dtype if i == 0 else None, runs_cell_value(line) or None, i == 0))
         widths = [max(widths[0], text_width(name)), max(widths[1], text_width(dtype)),
-                  max(widths[2], *map(description_width, lines))]
+                  max(widths[2], *map(runs_width, lines))]
 
     borders: dict[tuple[int, bool, bool], Border] = {
         (c, top, bottom): box_border(left=c == 0, right=c == 2, top=top, bottom=bottom)
