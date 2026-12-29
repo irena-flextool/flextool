@@ -522,8 +522,8 @@ For a unit, connection or storage node `e` in period `d`:
     extends at most what it has in service at its end of life (`maxExtend_cohort`), once;
   - with `capacity_integrality_method` *integer* (`process_whole_units`) each decision column of the process (`v_invest`,
     `v_divest`, `v_divest_built`, `v_extend`) equals an integer column of its own (`model/_whole_units.py`, `wholeInvest_p`
-    and the like).  So `cap` less the fractional part of `existing` is a whole number, but not the other way round: the
-    decisions of a period could add up to whole units without being whole;
+    and the like).  The decisions are whole, `cap` need not be: `existing` can hold a part of a unit, which an `existing` per
+    period can change from period to period, and an earlier solve that relaxes its integers hands on any size;
   - `cap[e,d] = existing[e,d] + invested[e,d] − retired[e,d]`.
 - `existing_mw[e,d]` (`p_entity_all_existing`, MW or MWh; the `existing` of
   `cap` is `existing_mw / unitsize`) — the capacity a solve starts from, from
