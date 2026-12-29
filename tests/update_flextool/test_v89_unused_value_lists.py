@@ -5,7 +5,7 @@ The bundled v25 template migrated to 88 has the lists ``has_DC`` (yes), ``has_in
 definition on any of them.  One copy gets a definition of the user's on ``optional_output`` (``model.my_flag``).
 After step 89:
 
-* the plain copy has none of the four lists;
+* the plain copy has none of the four lists, and every other list as it was; no later step brings one of the four back;
 * the other copy keeps ``optional_output`` with its members (``my_flag`` is on it) and loses the other three;
 * a second run of the step changes nothing.
 """
@@ -21,7 +21,6 @@ import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v89 import V89_UNUSED_LISTS, _migrate_v89_schema_batch
-from flextool.update_flextool.db_migration.v90_names import V90_CO2_CHOICES
 
 _FOUR = {"has_DC": ["yes"], "has_invest": ["yes"], "optional_output": ["yes", "no"],
          "results": ["summary_only", "limited_period", "limited_period_time", "full_period", "full_period_time"]}
@@ -65,11 +64,11 @@ def test_unused_lists_are_removed(v88_path: Path, tmp_path: Path) -> None:
     url = _copy(v88_path, tmp_path)
     before = _lists(url)
     with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(url, up_to=89)
+    assert _lists(url) == {name: members for name, members in before.items() if name not in _FOUR}
+    with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    after = _lists(url)
-    assert not set(_FOUR) & set(after)
-    renamed = {"co2_methods": [V90_CO2_CHOICES.get(member, member) for member in before["co2_methods"]]}  # by step 90
-    assert after == {name: members for name, members in {**before, **renamed}.items() if name not in _FOUR}
+    assert not set(_FOUR) & set(_lists(url))    # no later step brings one back
 
 
 def test_a_list_with_a_definition_of_the_user_stays(v88_path: Path, tmp_path: Path) -> None:

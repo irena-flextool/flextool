@@ -18,6 +18,10 @@ New is ``connection.capacity_integrality_method`` (:data:`V91_INTEGRALITY_METHOD
 decides comes in whole units.  ``group.candidate_precapacity_to_avoid_big_m``, which the model never used, goes with its values
 (:func:`_v91_remove_unused`).
 
+A database can lack a class, a definition or a value list: its user deleted it, or put the database together from the parts of the
+schema that the model uses.  (Version 88 marks every extension installed all the same.)  The step then changes what is there, and adds a new
+definition where its class is: :func:`_v91_definition`.
+
 One step, :func:`_migrate_v91_schema_batch`, run by ``db_migration``; a further change of the same release is a row in a
 table or a part of its own."""
 from __future__ import annotations
@@ -48,6 +52,7 @@ V91_TRANSFER_CHOICES: dict[str, str] = {"dc_power_flow_with_angles": "dc_power_f
 V91_TRANSFER_NEW: tuple[str, ...] = ("dc_power_flow_n_1",)
 _TO_PERIOD = ("float", "1d_map")
 _TO_PERIOD_TIME = ("float", "1d_map", "2d_map")
+_NETWORK_GROUP = ("network", "d9a8a0", 50)
 #: ``(class, name, default, value list, value types, description)``: the N-1 parameters, in the group ``network``.
 V91_DEFINITIONS: tuple[tuple[str, str, object, str | None, tuple[str, ...], str], ...] = (
     ("group", "n_1_monitored_lines", "no", "yes_no", ("str",),
@@ -221,28 +226,36 @@ def _v91_failing_units(db) -> None:
 
 def _v91_n_1_definitions(db) -> None:
     """The choice *dc_power_flow_n_1* and :data:`V91_DEFINITIONS`.  Idempotent."""
-    _append_list_members(db, V91_TRANSFER_LIST, V91_TRANSFER_NEW)
+    if db.get_item("parameter_value_list", name=V91_TRANSFER_LIST):
+        _append_list_members(db, V91_TRANSFER_LIST, V91_TRANSFER_NEW)
     for cls, name, default, value_list, types, text in V91_DEFINITIONS:
-        _v91_definition(db, cls, name, default, parameter_value_list_name=value_list, parameter_group_name="network",
+        _v91_definition(db, cls, name, default, _NETWORK_GROUP, (value_list, ("yes", "no")) if value_list else None,
                         description=text, parameter_type_list=types)
 
 
-def _v91_definition(db, cls: str, name: str, default, **fields) -> None:
-    """The new definition *cls*.*name* with *fields*, and with *default* when the database does not have it yet: a second
-    run keeps the default that is there (:func:`_v91_network_detail` may have set it from the user's own)."""
+def _v91_definition(db, cls: str, name: str, default, group: tuple[str, str, int], value_list: tuple[str, tuple[str, ...]] | None,
+                    **fields) -> None:
+    """The new definition *cls*.*name* with *fields* in the parameter group *group* ``(name, colour, priority)`` and on *value_list*
+    ``(name, members)``, both added where the database lacks them; nothing without the class.  It gets *default* when the database does not have
+    it yet: a second run keeps the default that is there (:func:`_v91_network_detail` may have set it from the user's own)."""
+    if not db.get_item("entity_class", name=cls):
+        return
+    _ensure_parameter_group(db, *group)
+    if value_list is not None:
+        list_name, members = value_list
+        if not db.get_item("parameter_value_list", name=list_name):
+            db.add_parameter_value_list(name=list_name)
+        _append_list_members(db, list_name, members)
+        fields["parameter_value_list_name"] = list_name
     if _pdef_or_none(db, cls, name) is None:
         fields["default_value"], fields["default_type"] = to_database(default)
-    _upsert_definition(db, 91, cls, name, **fields)
+    _upsert_definition(db, 91, cls, name, parameter_group_name=group[0], **fields)
 
 
 def _v91_integrality(db) -> None:
     """``connection.capacity_integrality_method`` with its value list.  Idempotent."""
-    _ensure_parameter_group(db, "investment", "7fb095", 20)
-    if not db.get_item("parameter_value_list", name=_INTEGRALITY_LIST):
-        db.add_parameter_value_list(name=_INTEGRALITY_LIST)
-    _append_list_members(db, _INTEGRALITY_LIST, V91_INTEGRALITY_METHODS)
-    _v91_definition(db, *_INTEGRALITY, V91_INTEGRALITY_METHODS[0], parameter_value_list_name=_INTEGRALITY_LIST,
-                    parameter_group_name="investment", description=_INTEGRALITY_TEXT, parameter_type_list=("str",))
+    _v91_definition(db, *_INTEGRALITY, V91_INTEGRALITY_METHODS[0], ("investment", "7fb095", 20),
+                    (_INTEGRALITY_LIST, V91_INTEGRALITY_METHODS), description=_INTEGRALITY_TEXT, parameter_type_list=("str",))
 
 
 def _v91_remove_unused(db) -> None:
@@ -260,14 +273,10 @@ def _v91_remove_unused(db) -> None:
 
 def _v91_solve_definitions(db) -> None:
     """``solve.reduce_network_detail_method`` and ``solve.n_1_solve_method`` with their value lists.  Idempotent."""
-    _ensure_parameter_group(db, "solve_advanced", "b56f6f", 87)
     for key, value_list, members, text in ((_NETWORK, _NETWORK_LIST, V91_NETWORK_METHODS, _NETWORK_TEXT),
                                            (_N_1_SOLVE, _N_1_SOLVE_LIST, V91_N_1_SOLVE_METHODS, _N_1_SOLVE_TEXT)):
-        if not db.get_item("parameter_value_list", name=value_list):
-            db.add_parameter_value_list(name=value_list)
-        _append_list_members(db, value_list, members)
-        _v91_definition(db, *key, members[0], parameter_value_list_name=value_list,
-                        parameter_group_name="solve_advanced", description=text, parameter_type_list=("str",))
+        _v91_definition(db, *key, members[0], ("solve_advanced", "b56f6f", 87), (value_list, members), description=text,
+                        parameter_type_list=("str",))
 
 
 def _has_dc_part(value) -> bool:
@@ -335,7 +344,7 @@ def _v91_texts(db) -> None:
 
 def _migrate_v91_schema_batch(db) -> None:
     """All schema changes of database version 90 -> 91, committed at the end.  Idempotent."""
-    has_network = extension_installed(db, "transfer_physics", requires=(_TRANSFER_METHOD,))
+    has_network = extension_installed(db, "transfer_physics")
     if has_network:
         _rename_choices(db, 91, *_TRANSFER_METHOD, V91_TRANSFER_LIST, V91_TRANSFER_CHOICES)
         _v91_n_1_definitions(db)
