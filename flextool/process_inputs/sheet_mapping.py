@@ -182,10 +182,9 @@ def _entities(sheet: _MappedSheet, out: Extracted) -> None:
         # An entity that the mapping names itself is there without a column of values too.
         entities = sheet.entities_of_columns(sheet.columns) if sheet.names else [(sheet.hidden("Entity"),)]
     out.entities += [(entity_class, entity) for entity in entities]
-    activities = sheet.of_rows("EntityAlternativeActivity")
-    if activities is not None:
-        out.activities = [(entity_class, entity, alternative, activity) for entity, alternative, activity
-                          in zip(entities, sheet.of_rows("Alternative"), activities) if activity is not None]
+    for column in sheet.places.get("EntityAlternativeActivity", ()):
+        out.activities = [(entity_class, entity, alternative, row[column]) for entity, alternative, row
+                          in zip(entities, sheet.of_rows("Alternative"), sheet.rows) if row[column] is not None]
 
 
 def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -> None:

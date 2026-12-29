@@ -451,6 +451,20 @@ def test_periods_and_names_given_as_numbers_are_text(tmp_path):
     assert (reader.error_count, reader.warning_count) == (0, 0)
 
 
+def test_activity_as_text_number_or_yes_no_cell(tmp_path):
+    """0 and no are inactive; yes, 1 and any other number are active."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    cells = {"n1": "yes", "n2": "no", "n3": True, "n4": False, "n5": 1, "n6": 0, "n7": 5}
+    _write_column_sheet(wb, "node_c", _current_columns("node_c"), [
+        {"alternative": "Base", "node": node, "Entity Alternative": cell} for node, cell in cells.items()])
+    wb.save(tmp_path / "activity.xlsx")
+    reader = _import(tmp_path / "activity.xlsx", tmp_path / "activity.sqlite")
+    v = _values(tmp_path / "activity.sqlite")
+    assert [v[("node", node, "<active>", "Base")] for node in cells] == [True, False, True, False, True, False, True]
+    assert (reader.error_count, reader.warning_count) == (0, 0)
+
+
 def test_time_steps_and_periods_keep_the_order_of_the_sheet(tmp_path):
     """The order of a timeline is that of its map.  Until 4.8.3 it was sorted as text: t1, t10, t2."""
     wb = openpyxl.Workbook()
