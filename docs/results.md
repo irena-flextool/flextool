@@ -363,7 +363,7 @@ To get prices of a model with integers, run the solve without them (for example 
 
 ## Capacity factors
 
-- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: the energy of a full year (`flow_annualized`, so with the timestep weights) divided by the unit's capacity [MW] and 8760 h. The capacity is on the unit's output side; so the input cf of a unit at full load is 1/`efficiency`. The input cf includes the start-up input of a *startup_and_input* arc, as `flow_annualized` does; a node that the unit takes from only at start-ups (*startup_only*) has no cf. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
+- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: the energy of a full year (`flow_annualized`, so with the timestep weights) divided by the unit's capacity [MW] and 8760 h. The capacity is on the unit's output side; so the input cf of a unit at full load is 1/`efficiency`. The input cf includes the start-up input of a *startup_and_input* arc, as `flow_annualized` does; a node that the unit takes from only at start-ups (*startup_only*) has no cf. For a unit with its input and its output at the same node, `cf` in the results database is that of the output, while `flow_t` and `flow_annualized` are the output less the input. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
 - `connection__node__node` entity `cf` parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization): its energy of a full year, with the timestep weights, divided by the connection capacity and 8760 h
 
 ## Energy balance in nodes
@@ -566,7 +566,8 @@ data (a cohort table); they cover the periods of the capacity tables.
 
 A built-in storage is listed among the units and connections by its name. Where a unit or connection of the scenario has the same name, the storage
 is `<name> (storage)` (with one more " (storage)" when that name is taken too) in the tables `process_reserve_upDown_node_dt_eppe`, `process_reserve_average_d_eppe` and `nodeGroup_reserve_provider_dt_eegee`,
-and in the lists of the flow group members; the results database keeps them apart by their classes.
+and in the lists of the flow group members; the results database keeps them apart by their classes. The names are chosen for each run on its own: when
+only one of two compared scenarios has both a storage and a unit of one name, the comparison can show the storage of the other scenario and that unit in one column.
 
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` (a built-in storage, at its node) `reservation_t` parameter — [MW] reserve provision at each timestep
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` `reservation_average` parameter — [MW] the time-step-weighted average MW over the period's realized steps: Σ_t w·Δt·MW / Σ_t w·Δt with `w` the time-step weight (representative periods weigh by the base periods they stand for). The steps of a solve that left reserves out (`reduce_system_detail_method`) are left out of both sums, not counted as 0 MW. This table does not multiply by `reliability`; the group tables below do.
