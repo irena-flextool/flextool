@@ -60,7 +60,7 @@ from flextool.engine.input._axis_enums import keys_utf8, utf8_select
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._common import _availability_factor, _connection_procs, _has_rows, _var_view
 from flextool.engine.preprocess._reserve_methods import EQUAL_SHARE_METHODS, EXACT_SUBUNIT, FULL_SUBUNIT_ALWAYS, FULL_SUBUNIT_WHEN_ONLINE
-from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, line_capacity, units_in_service
+from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, TOO_MANY_UNITS, line_capacity, units_in_service
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -275,7 +275,8 @@ def _with_draw(d, units: pl.DataFrame) -> pl.DataFrame:
 
         draws = (slope · availability + section) / (slope + section)     a direct unit with a positive section
                 x(availability) of ``_online._fuel_share``               an indirect unit: the limit of its inputs (maxFlow)
-                availability                                             the others"""
+                availability                                             the others, and at availability 0 where no unit can be online
+                                                                         (:func:`_none_online`)"""
     from flextool.engine.model import _online
     from flextool.engine.model._reserve import _with_section
 
@@ -297,7 +298,27 @@ def _with_draw(d, units: pl.DataFrame) -> pl.DataFrame:
                 .with_columns(__a=pl.coalesce("__x", "__a")))
     # Rounding of a = availability must not show in the rows.
     above = (pl.col("__a") > pl.col("available") * (1.0 + 1e-9)).fill_null(False)
-    return rows.with_columns(draws=pl.when(above).then(pl.col("__a")).otherwise(pl.col("available"))).select(*units.columns, "draws").sort(_PDT).collect()
+    out = rows.with_columns(draws=pl.when(above).then(pl.col("__a")).otherwise(pl.col("available"))).select(*units.columns, "draws").sort(_PDT).collect()
+    none = _none_online(d) if out.filter((pl.col("available") <= 0.0) & (pl.col("draws") > 0.0)).height > 0 else None
+    if none is None:
+        return out
+    return (out.join(none.with_columns(__none=pl.lit(True)), on=_PDT, how="left", maintain_order="left")
+            .with_columns(draws=pl.when(pl.col("__none") & (pl.col("available") <= 0.0)).then(0.0).otherwise(pl.col("draws"))).drop("__none"))
+
+
+def _none_online(d) -> "pl.DataFrame | None":
+    """``(p, d, t)`` (Utf8 keys): the steps whose ``min_load`` leaves no unit online where ``availability`` is 0, because a unit online must produce at least
+    that (``_mintime.online_limit_cells``; of a coarse process all fine steps of the coarse step)."""
+    from flextool.engine.preprocess.params._mintime import online_limit_cells
+
+    limit = online_limit_cells(d)
+    if limit is None:
+        return None
+    none = limit.filter(pl.col("cap") <= 0.0).select(_PDT)
+    if _has_rows(coarse := getattr(d, "process_coarse_step", None)):
+        steps = keys_utf8(coarse.select(*_PDT, "b_first"), [*_PDT, "b_first"])
+        none = pl.concat([none, steps.join(none.rename({"t": "b_first"}), on=["p", "d", "b_first"], how="semi").select(_PDT)]).unique()
+    return none
 
 
 def _full_flows(d, units: pl.DataFrame, side: str) -> pl.DataFrame:
@@ -459,15 +480,40 @@ def share_of(share: "Param | None", failing: pl.DataFrame, dt: pl.DataFrame, ful
     return Param(tuple(keys), out.with_columns(pl.col("value").fill_null(1.0)))
 
 
-def note_methods(b: "_Build", failing: set[str], binaries: int) -> None:
-    """Note W-0114: the units of *failing*, those with a requirement row, whose method works as *full_subunit_always* in this solve; W-0115: the *binaries* of *exact_subunit* in a solve of more than
-    :data:`MANY_HOURS` of steps."""
+def note_methods(b: "_Build", failing: dict) -> None:
+    """The notes and the warning on the methods of the units with a requirement row (*failing*: ``_reserve._n_1_failing``), once the variables are there.
+
+    W-0114: those whose method works as *full_subunit_always* in this solve.  W-0115: those with yes/no variables of *exact_subunit*, in a solve of more than
+    :data:`MANY_HOURS` (:func:`_hours`).  W-0116: those with *full_subunit_when_online* of which more than ``TOO_MANY_UNITS`` subunits can be online: one of
+    them is then less of that most than the solver tells from 0, so the yes/no variable can stay 0 while it is online."""
     d = b.d
     chosen = dict(d.process_reserve_failure_method.select(pl.col("p", "method").cast(pl.Utf8)).iter_rows()) if _has_rows(
         getattr(d, "process_reserve_failure_method", None)) else {}
-    always = {p: chosen[p] for p in methods_in_use(d).get(FULL_SUBUNIT_ALWAYS, ()) if p in failing and chosen[p] != FULL_SUBUNIT_ALWAYS}
+    always = {p: chosen[p] for p in methods_in_use(d).get(FULL_SUBUNIT_ALWAYS, ()) if p in there and chosen[p] != FULL_SUBUNIT_ALWAYS}
     if always:
         run_warnings.note("W-0114", sorted(always), per_run=True, details=always)
-    hours = float(d.p_step_duration.frame.lazy().select(pl.col("value").sum()).collect().item()) if d.p_step_duration is not None else float(d.dt.height)
-    if binaries > 0 and hours > MANY_HOURS:
-        run_warnings.note("W-0115", [p for p in methods_in_use(d)[EXACT_SUBUNIT] if p in failing], per_run=True, count=binaries)
+    if b.v_full_unit_fails is not None and _hours(d) > MANY_HOURS:
+        binaries = b.v_full_unit_fails.frame["p"].cast(pl.Utf8)
+        run_warnings.note("W-0115", sorted(binaries.unique()), per_run=True, count=binaries.len())
+    many: dict[str, float] = {}
+    for part in failing.values():
+        if part["full"] is not None:
+            for p, most in part["full"].filter(pl.col("units") > TOO_MANY_UNITS).group_by(pl.col("p_fail").cast(pl.Utf8)).agg(pl.col("units").max()).iter_rows():
+                many[p] = max(most, many.get(p, 0.0))
+    if many:
+        run_warnings.warn("W-0116", sorted(many), per_run=True, details={p: f"up to {most:.3g} subunits" for p, most in many.items()})
+
+
+def _hours(d) -> float:
+    """The hours of the solve: of the steps that several branches of a period have, one."""
+    steps = keys_utf8(d.dt.select("d", "t"), ["d", "t"])
+    if (branches := utf8_select(getattr(d, "period_branch_full", None), ("d", "b"))) is not None:
+        anchor = branches.filter(pl.col("b") != pl.col("d")).unique("b").rename({"d": "__anchor", "b": "d"})
+        steps = steps.join(anchor, on="d", how="left").with_columns(__anchor=pl.coalesce("__anchor", "d"))
+    else:
+        steps = steps.with_columns(__anchor=pl.col("d"))
+    if d.p_step_duration is None:
+        return float(steps.unique(["__anchor", "t"]).height)
+    length = keys_utf8(d.p_step_duration.frame.lazy().select("d", "t", "value").collect(), ["d", "t"])
+    return float(steps.join(length, on=["d", "t"]).group_by("__anchor", "t").agg(pl.col("value").max())["value"].sum())
+    there = {p for part in failing.values() for p in part["fail_g"]["p_fail"].cast(pl.Utf8).to_list()}

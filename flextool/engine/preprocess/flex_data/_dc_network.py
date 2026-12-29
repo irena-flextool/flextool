@@ -28,15 +28,14 @@ from flextool.engine.preprocess._line_graph import network_of, shortest_from
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
-from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY, fewest_units, in_network, line_capacity, most_capacity
+from flextool.engine.preprocess.flex_data._line_capacity import (
+    NO_CAPACITY, TOO_MANY_UNITS, fewest_units, in_network, line_capacity, most_capacity)
 from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
 
 #: A number of units this close to a whole number is that number (the rounding of a capacity divided by the size of a unit).
 _WHOLE = 1e-6
 #: Less than this share of a unit is a leftover of an earlier solve that a user should know of.
 _LEFTOVER = 0.01
-#: With more units than this a tenth of a unit could pass as none: a MIP solver takes a binary of 1e-6 for 0.
-_TOO_MANY = 1e5
 _PDT = {"p": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8}
 
 
@@ -198,7 +197,7 @@ def _most_units(flex_data: FlexData, lines: pl.DataFrame, provider) -> pl.DataFr
     No flow is larger than the second one: before an outage the angles allow susceptance · 2 · ANGLE_BOUND, and an outage changes it by no
     more than it moves (*moved*, 0 without N-1 security).  So more capacity has no use, and with it a line without a limit of its own would
     pass as out of service: the solver takes a 1e-6 for 0, which leaves ``most`` · 1e-6 units of capacity.  A line whose capacity counts
-    beyond its flow (:func:`_counted_capacity`) keeps its limits.  W-0414 where the most is still above :data:`_TOO_MANY`."""
+    beyond its flow (:func:`_counted_capacity`) keeps its limits.  W-0414 where the most is still above :data:`TOO_MANY_UNITS`."""
     d = flex_data
     most = most_capacity(d, lines.select("p").unique())
     use = pl.DataFrame({"p": list(of := susceptances(d)), "use": [2.0 * ANGLE_BOUND * b for b in of.values()]}, schema={"p": pl.Utf8, "use": pl.Float64})
@@ -219,7 +218,7 @@ def _most_units(flex_data: FlexData, lines: pl.DataFrame, provider) -> pl.DataFr
              .join(least, on=["p", "d"], how="left")
              .select("p", "d", "size", most=pl.when(pl.col("p").is_in(sorted(_counted_capacity(d)))).then(of_limits).otherwise(
                  pl.max_horizontal(pl.col("mw") / pl.col("size"), pl.min_horizontal(of_limits, (useful / pl.col("size")).ceil())))))
-    many = found.filter(pl.col("most") > _TOO_MANY).unique("p", keep="first", maintain_order=True)
+    many = found.filter(pl.col("most") > TOO_MANY_UNITS).unique("p", keep="first", maintain_order=True)
     if many.height:
         run_warnings.warn("W-0414", sorted(many["p"].to_list()), per_run=True, details={
             p: f"up to {most:.3g} units of {size:g} MW" for p, size, most in many.select("p", "size", "most").iter_rows()})

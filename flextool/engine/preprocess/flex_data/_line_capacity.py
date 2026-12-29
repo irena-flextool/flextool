@@ -29,6 +29,8 @@ from flextool.engine.preprocess.params._run_calendar import read_run_calendar
 NO_CAPACITY = 1e-6
 #: No more units than this above 1 are one unit: the rounding of a capacity divided by the size of a unit.
 ONE_UNIT = 1.0 + 1e-9
+#: With more units than this a tenth of a unit could pass as none: a MIP solver takes a binary of 1e-6 for 0.
+TOO_MANY_UNITS = 1e5
 _PDT = ["p", "d", "t"]
 
 

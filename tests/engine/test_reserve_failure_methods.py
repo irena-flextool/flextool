@@ -27,11 +27,13 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.model._failure import _hours
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.preprocess._reserve_methods import LARGE_FAILURE_METHODS
 from flextool.update_flextool.db_migration.v91 import V91_FAILURE_METHODS
+from tests.db_utils import named_apart, scenario_chain
 from tests.engine._unit_db import b64, utf8
-from tests.engine.test_reserve_equal_share import AVAILABLE, SOLVE, _link, _mw, _near, _report, _run, _times, _town
+from tests.engine.test_reserve_equal_share import _RUNS, AVAILABLE, PROVIDER, SOLVE, _link, _mw, _near, _report, _run, _times, _town
 
 pytestmark = pytest.mark.solver
 
@@ -144,7 +146,8 @@ def test_the_notes(tmp_path_factory, monkeypatch) -> None:
     assert _failure.MANY_HOURS == 72.0
     monkeypatch.setattr(_failure, "MANY_HOURS", 71.0)
     found = _notes(monkeypatch)
-    cases = {"lin": _plant(90.0, ONLINE, "linear"), "int": _plant(90.0, ONLINE, "integer"), "ex": _plant(90.0, EXACT, "no_startup"),
+    # "one" has one subunit: nothing to decide, no yes/no variable.
+    cases = {"one": _plant(90.0, EXACT, "no_startup", existing=1.0), "lin": _plant(90.0, ONLINE, "linear"), "int": _plant(90.0, ONLINE, "integer"), "ex": _plant(90.0, EXACT, "no_startup"),
              "share": _plant(90.0, SHARE, "no_startup")}
     _run(tmp_path_factory, "lfm_notes", cases, 72)
     assert found["W-0114"][0] == ["plant_lin"]
@@ -154,6 +157,33 @@ def test_the_notes(tmp_path_factory, monkeypatch) -> None:
     found = _notes(monkeypatch)
     _run(tmp_path_factory, "lfm_no_notes", {c: cases[c] for c in ("int", "ex", "share")}, 72)
     assert not found.keys() & {"W-0114", "W-0115"}
+
+
+def test_the_hours_of_a_solve_with_forecasts_are_those_of_one(tmp_path_factory, monkeypatch) -> None:
+    """The dispatch of ``stochastics.json``: 48 hours, of which only the first are common to its forecasts."""
+    from tests.engine.test_coarse_flows import STOCH
+
+    provider, group = ["rs", "up", "coal_plant", "demand_node"], ["rs", "up", "g"]
+    unit = {"existing": 4.0, "virtual_unitsize": 100.0, "large_failure_method": EXACT}
+    found = _notes(monkeypatch)
+    (step,) = _RUNS.get(
+        tmp_path_factory, alt="lfm_forecasts", base_chain=scenario_chain(STOCH, "2_day_stochastic_dispatch"), fixture_json=STOCH,
+        entities=[["upDown", "up", None], ["reserve", "rs", None], ["group", "g", None], ["group__node", ["g", "demand_node"], None],
+                  ["reserve__upDown__group", group, None], [PROVIDER, provider, None]],
+        values=[*(["unit", "coal_plant", name, b64(v)] for name, v in unit.items()), ["reserve__upDown__group", group, "reserve_method", b64("large_failure_only")],
+                [PROVIDER, provider, "large_failure_ratio", b64(1.0)]])[0].values()
+    assert step.solution._vars["v_full_unit_fails"].frame.height == step.flex_data.dt.height > 72
+    assert _hours(step.flex_data) == 48.0
+    assert "W-0115" not in found
+
+
+@pytest.mark.parametrize("limit, named", [({"invest_method": "invest_no_limit"}, True), ({"invest_method": "invest_total", "invest_max_total": 300.0}, False)])
+def test_a_warning_where_one_subunit_is_too_small_a_part_of_all(tmp_path_factory, coded_log, limit, named) -> None:
+    """Subunits of 1 MW without a limit: a million (``max_flow_for_unconstrained_variables``) can be online, and one of them is 1e-6 of that."""
+    _build_then_dispatch(tmp_path_factory, f"lfm_many_{named}", 2.0, 0.0, ONLINE, virtual_unitsize=1.0, invest_max_total=limit.get("invest_max_total"),
+                         invest_method=limit["invest_method"])
+    warned = [line for line in coded_log().splitlines() if line.startswith("Warning") and "W-0116" in line]
+    assert len(warned) == named and all("plant_b" in line for line in warned), warned
 
 
 @pytest.mark.parametrize("cls", ["unit", "connection"])
@@ -230,8 +260,7 @@ def _build_then_dispatch(tmp_path_factory, alt: str, load: float, existing: floa
              ["solve", "build", "solve_mode", b64("single_solve")], ["solve", "build", "invest_periods", periods],
              ["solve", "build", "realized_invest_periods", periods],
              ["solve", "build", "period_timeset", b64({"index_type": "str", "data": [["p2020", "2day"]]}, "map")]]
-    from tests.db_utils import named_apart
-    from tests.engine.test_reserve_equal_share import _RUNS, _steps
+    from tests.engine.test_reserve_equal_share import _steps
 
     entities, values = named_apart("_b", *rows)
     solved, _folder, _scenario = _RUNS.get(tmp_path_factory, alt=alt, base_chain=["init"], entities=[["solve", "build", None], *entities],

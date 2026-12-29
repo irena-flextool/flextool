@@ -135,6 +135,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        severity=NOTE),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
+    _w("W-0116", "full_subunit_when_online of a unit that can have very many subunits",
+       "full_subunit_when_online without a limit on the subunits", _GROUPS,
+       "The limits of this unit allow more than 100 000 subunits of `virtual_unitsize` to be online, for example because its investment has no limit. The solver "
+       "then cannot tell well between one subunit online and none, and the reserve for the failure of a full subunit can be missing while a few subunits are "
+       "online. The debug log has the number of subunits.\n\n"
+       "**How to fix:** limit the capacity of the unit (`cumulative_max_capacity`, `invest_max_total`) or give it a larger `virtual_unitsize`, the size of a "
+       "real subunit. Or use *full_subunit_always*."),
     _w("W-0203", "min_load is below the first point of the piecewise_linear curve",
        "min_load below the first point of a rising piecewise curve", _UNITS,
        "The unit's curve rises from its first point to the second (it burns fuel at zero output, so it gets "
