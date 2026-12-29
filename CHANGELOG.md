@@ -77,6 +77,8 @@
   of one that only just did not fit were left out without a word.
 - **A name with a control character no longer makes a workbook that Excel has to repair** (a node, unit or other name in the header of
   a table with one header row).
+- **A disk that is full while results are written is named as such, with the file.**  Until now the run ended with "File out of specification".
+- **FlexTool 4.8.3 says of the raw results of a 4.8.4 run (`output_raw/rolls.arrows`) that they are of another FlexTool version**, instead of failing while it reads them.  4.8.4 reads those of 4.8.3.
 - **An error while the results database is written leaves the earlier results of the scenario in it.**  They were deleted first, so a
   full disk or a locked file in the middle lost them.
 - **The discounted costs of a solve (`cost_discounted_solve`) stand under the right solve when the results database is written again

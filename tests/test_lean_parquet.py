@@ -6,6 +6,8 @@ Every table is written here by ``write_lean_parquet`` (as the engine writes its 
 from __future__ import annotations
 
 import contextlib
+import errno
+import os
 import re
 from pathlib import Path
 
@@ -289,3 +291,25 @@ def test_a_set_written_by_pandas_is_a_set(tmp_path: Path) -> None:
     pd.DataFrame({"group": ["g1", "g2"], "node": ["west", "east"]}).to_parquet(path)
     table = lean_parquet.read_lean_parquet(path)
     assert table.is_set and table.rows.rows() == [("g1", "west"), ("g2", "east")] and table.rows.columns == ["group", "node"]
+
+
+@pytest.mark.parametrize("message, full", [
+    (f"parquet: File out of specification: underlying IO error: no room (os error {112 if os.name == 'nt' else 28})", True),
+    ("parquet: File out of specification: a page is damaged", False)])
+def test_a_full_disk_is_said_with_the_name_of_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str, full: bool) -> None:
+    """polars says of a full disk that the file is "out of specification"; another error stays as it is."""
+    def fails(*_, **__):
+        raise pl.exceptions.ComputeError(message)
+
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", fails)
+    result = table(pd.DataFrame({"a": [1.0]}, index=pd.Index(["p1"], name="period")))
+    with pytest.raises(OSError if full else pl.exceptions.ComputeError, match="The disk is full.*costs.parquet" if full else "damaged") as raised:
+        lean_parquet.write_result_table(result, tmp_path / "costs.parquet")
+    assert not full or raised.value.errno == errno.ENOSPC
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="only Linux has a file that is always full")
+def test_what_polars_says_of_a_full_disk_is_known() -> None:
+    result = table(pd.DataFrame({"a": [1.0]}, index=pd.Index(["p1"], name="period")))
+    with pytest.raises(OSError, match="The disk is full.*/dev/full"):
+        lean_parquet.write_result_table(result, "/dev/full")

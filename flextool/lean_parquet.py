@@ -18,7 +18,10 @@ levels stand in the metadata of pandas.  A file that is damaged or being written
 from __future__ import annotations
 
 import ast
+import errno
 import json
+import os
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -41,6 +44,9 @@ SOLVE_LABELS_KEY = "flextool_solve_labels"
 ROW_UNITS_KEY = "flextool_row_units"
 #: Files up to this size are read into memory in one go and closed before they are parsed.
 IN_MEMORY_MAX_BYTES = 64 * 1024 * 1024
+#: What says that a disk or quota is full: the numbers of Python, and those of the system in the messages of polars (on Windows its own).
+_FULL_DISK = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+_FULL_DISK_OF_SYSTEM = {39, 112} if os.name == "nt" else _FULL_DISK
 
 
 @contextmanager
@@ -51,6 +57,26 @@ def damage_is_an_error(path: str | Path) -> Iterator[None]:
         yield
     except pl.exceptions.PanicException as panic:
         raise pl.exceptions.ComputeError(f"{Path(path).name} is damaged: {panic}") from None
+
+
+@contextmanager
+def full_disk_names(path: str | Path) -> Iterator[None]:
+    """Within it, the writing of the file *path*: a full disk (or quota) raises an ``OSError`` (``ENOSPC``) that says so and names the file.
+    polars says "File out of specification", Python does not name the file."""
+    try:
+        yield
+    except (OSError, pl.exceptions.PolarsError) as error:
+        found = re.search(r"\(os error (\d+)\)", str(error))
+        if getattr(error, "errno", None) not in _FULL_DISK and (found is None or int(found[1]) not in _FULL_DISK_OF_SYSTEM):
+            raise
+        raise OSError(errno.ENOSPC, "The disk is full, the file is not complete", str(path)) from error
+
+
+def write_set_file(members: pl.DataFrame, numbers: str, path: str | Path) -> None:
+    """Write the *members* of a set to the parquet file *path*, a missing label as null, with their numbers in a first column *numbers*."""
+    footer = {_LAYOUT_KEY: json.dumps({"idx": members.columns})}
+    with full_disk_names(path):
+        members.with_row_index(numbers).with_columns(pl.col(numbers).cast(pl.Int64)).write_parquet(path, metadata=footer)
 
 
 def write_result_table(
@@ -88,7 +114,8 @@ def write_result_table(
             footer[key] = json.dumps(content)
     if write_id is not None:
         footer[WRITE_ID_KEY] = write_id
-    frame.write_parquet(path, metadata=footer)
+    with full_disk_names(path):
+        frame.write_parquet(path, metadata=footer)
 
 
 def _checked(read: Callable) -> Callable:

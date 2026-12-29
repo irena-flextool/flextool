@@ -43,7 +43,7 @@ import numpy as np
 import polars as pl
 
 from flextool._atomic_write import retry_sharing
-from flextool.lean_parquet import write_result_table
+from flextool.lean_parquet import full_disk_names, write_result_table, write_set_file
 from flextool.process_outputs._solve_tables import Cells, SolveTable
 from flextool.result_table import TOTAL, ResultTable
 
@@ -64,7 +64,9 @@ BATCH_VALUES = 4_000_000
 #: The header of a part: the mark of the file with its version, the kind of the part, the lengths of its facts and of
 #: its data, and the checksum (crc32) of all of these and of the facts and the data.
 _HEAD = struct.Struct("<4sBIQI")
-_MARK = b"FTR1"
+_MARK = b"FTR2"
+#: The marks of the files that can be read: FTR1 is that of 4.8.3 (zstd).  4.8.3 reads no other, so a change of what is in the file needs a new one.
+_READABLE = {b"FTR1", _MARK}
 TABLES, REPORT, END = range(3)
 
 LEVEL, TABLE, COLUMN = range(3)
@@ -299,7 +301,8 @@ class RollStore:
                 file.write(self._waiting)
                 file.write(data)
 
-        retry_sharing(write)
+        with full_disk_names(self.path):
+            retry_sharing(write)
         self._size += len(self._waiting) + len(data)
         self._waiting = b""
 
@@ -308,14 +311,15 @@ class RollStore:
         for name in block.names:
             path = self.folder / f"{name}__{block.solve}.parquet"
             for report in rolls.reports(name):
-                report.write_parquet(path)
+                with full_disk_names(path):
+                    report.write_parquet(path)
             table = rolls.table(name, empty_cells=True)
             if table is None:
                 continue
             if table.is_set:
-                numbers = pl.Series(range(table.rows.height), dtype=pl.Float64)
-                table = replace(ResultTable.total(table.rows, numbers), columns=pl.DataFrame({TOTAL: [_SET_MARKER]}))
-            elif table.is_total:
+                write_set_file(rolls._labels_of_rows(name, table.rows.columns), _SET_MARKER, path)
+                continue
+            if table.is_total:
                 table = replace(table, columns=pl.DataFrame({TOTAL: ["value"]}))
             write_result_table(table, path)
         if not block.position:
@@ -347,7 +351,7 @@ def _parts(file: BinaryIO, path: Path, end: int) -> Iterator[tuple[int, dict, by
         head = file.read(_HEAD.size)
         if len(head) == _HEAD.size:
             mark, kind, n_facts, n_data, crc = _HEAD.unpack(head)
-            if mark != _MARK:
+            if mark not in _READABLE:
                 raise damaged(f"block {whole + 1} is damaged, or the file is of another FlexTool version")
         if len(head) < _HEAD.size or place + _HEAD.size + n_facts + n_data > end:
             raise damaged(f"block {whole + 1} is not complete (the run was stopped while it wrote it)")
@@ -598,9 +602,13 @@ class StoredRolls:
         axes = [part.axis for part in self._kept_parts(name) if part.height]
         key = (*levels, *map(id, axes))
         if key not in self._rows:
-            self._rows[key] = pl.DataFrame({level: pl.Series([text for axis in axes for text in axis[i][2]], dtype=pl.String).fill_null("")
-                                            for i, level in enumerate(levels)})
+            self._rows[key] = self._labels_of_rows(name, levels).fill_null("")
         return self._rows[key]
+
+    def _labels_of_rows(self, name: str, levels: list[str]) -> pl.DataFrame:
+        """The labels of the rows of the table *name* as the solves wrote them, a missing one null."""
+        axes = [part.axis for part in self._kept_parts(name) if part.height]
+        return pl.DataFrame({level: pl.Series([text for axis in axes for text in axis[i][2]], dtype=pl.String) for i, level in enumerate(levels)})
 
     def reports(self, name: str) -> list[pl.DataFrame]:
         """The report *name* of each solve that has it, in solve order."""

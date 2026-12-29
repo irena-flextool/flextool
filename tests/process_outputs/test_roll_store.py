@@ -2,6 +2,7 @@
 that is cut off, two runs in one folder, and the per-roll files.  The expected values are written by hand."""
 from __future__ import annotations
 
+import errno
 import math
 from types import SimpleNamespace
 
@@ -99,6 +100,42 @@ def test_a_missing_label_of_a_set_is_an_empty_text(tmp_path) -> None:
     block.set("dtt", pl.DataFrame({"period": ["p", "p"], "time": ["t1", "t2"], "t_previous": [None, "t1"]}))
     store.finish(block)
     assert StoredRolls(tmp_path).table("dtt").rows.rows() == [("r1", "p", "t1", ""), ("r1", "p", "t2", "t1")]
+
+
+def test_the_per_roll_file_of_a_set_numbers_its_rows_and_has_no_text_for_a_missing_label(tmp_path) -> None:
+    """As FlexTool 4.8.3 wrote it: the number of the row, a whole number, and null for the step before the first."""
+    store = RollStore(tmp_path, files=True)
+    block = store.begin("r1")
+    block.set("dtt", pl.DataFrame({"period": ["p", "p"], "time": ["t1", "t2"], "t_previous": [None, "t1"]}))
+    store.finish(block)
+    written = pl.read_parquet(tmp_path / "dtt__r1.parquet")
+    assert written.schema == {"__set_marker__": pl.Int64, **dict.fromkeys(["solve", "period", "time", "t_previous"], pl.String)}
+    assert written.rows() == [(0, "r1", "p", "t1", None), (1, "r1", "p", "t2", "t1")]
+    assert read_lean_parquet(tmp_path / "dtt__r1.parquet").index.names == ["solve", "period", "time", "t_previous"]
+
+
+def test_the_file_has_the_version_of_its_writer_and_that_of_4_8_3_is_read(tmp_path, monkeypatch) -> None:
+    """4.8.3 reads only files that begin with FTR1, so it says of a new one that it is of another version; this one reads both, and no third."""
+    _two_rolls(tmp_path / "new")
+    assert (tmp_path / "new" / STORE_FILE).read_bytes()[:4] == b"FTR2"
+    for mark in (b"FTR1", b"FTR9"):
+        monkeypatch.setattr(roll_store, "_MARK", mark)
+        _two_rolls(tmp_path / mark.decode())
+    monkeypatch.undo()
+    assert (tmp_path / "FTR1" / STORE_FILE).read_bytes()[:4] == b"FTR1" and Rolls(tmp_path / "FTR1").table("hours").to_list() == [1.0] * 3
+    with pytest.raises(RollStoreError, match="of another FlexTool version"):
+        StoredRolls(tmp_path / "FTR9")
+
+
+def test_a_full_disk_is_named_with_the_file(tmp_path, monkeypatch) -> None:
+    def full(*_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    store = RollStore(tmp_path)
+    monkeypatch.setattr(roll_store, "retry_sharing", full)
+    with pytest.raises(OSError, match="The disk is full.*rolls.arrows") as raised:
+        store.finish(store.begin("r1"))
+    assert raised.value.errno == errno.ENOSPC
 
 
 def test_a_roll_without_a_row_adds_no_column_of_a_parameter(tmp_path) -> None:

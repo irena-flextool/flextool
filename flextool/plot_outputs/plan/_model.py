@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from flextool.lean_parquet import damage_is_an_error
+from flextool.lean_parquet import damage_is_an_error, full_disk_names
 from flextool.safe_names import safe_file_component
 
 logger = logging.getLogger(__name__)
@@ -225,7 +225,9 @@ def save_plot_plan(
 
     prefix = _plan_prefix(result_key, sub_config)
 
-    plan.frame.write_parquet(output_dir / f"{prefix}_plan.parquet")
+    path = output_dir / f"{prefix}_plan.parquet"
+    with full_disk_names(path):
+        plan.frame.write_parquet(path)
 
     # Build JSON-serializable metadata
     meta: dict[str, Any] = {
