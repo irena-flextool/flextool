@@ -67,7 +67,8 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 Any other value is an error, also where nothing is missing.  A table without columns misses no partner.
 
 An *empty cell* of a partner that is there is not a missing partner: it makes the product, ratio, sum or difference empty.
-Sums over rows or columns skip empty cells, and a sum of empty cells only is 0, or empty with ``nothing="empty"``.
+Sums over rows or columns skip empty cells, and a sum of empty cells only is 0, or empty with ``nothing="empty"``.  Where values of
+both signs cancel, a rest that is only the rounding of the sum (:func:`_limit` of the sizes of its terms: 1e-14 of them for 48) is 0.
 """
 from __future__ import annotations
 
@@ -84,7 +85,6 @@ Missing = Literal["error", "empty", 0]
 #: The name of the one column level of a total.
 TOTAL = ""
 _LEFT, _RIGHT = "__left", "__right"
-
 
 class MissingLabels(ValueError):
     """A row or column has no partner in the other table, and the caller did not say what that means."""
@@ -418,10 +418,23 @@ class ResultTable:
         holds only whole numbers, such as a tier: by number).  Without a level in *by*: a total, the sum over all columns.
         *nothing*: what the sum of empty cells only is.  With *spread* an empty cell is not skipped but makes its sum empty."""
         _check("nothing", nothing, ("empty", 0))
-        if spread:
-            return self._over_columns(by, lambda cells: pl.sum_horizontal(cells, ignore_nulls=False), 0.0, sort)
-        return self._over_columns(by, lambda cells: pl.sum_horizontal(cells) if nothing == 0 else
-                                  pl.when(pl.any_horizontal(c.is_not_null() for c in cells)).then(pl.sum_horizontal(cells)), 0.0 if nothing == 0 else None, sort)
+
+        def total(cells: list[pl.Expr]) -> pl.Expr:
+            if spread:
+                return pl.sum_horizontal(cells, ignore_nulls=False)
+            return pl.sum_horizontal(cells) if nothing == 0 else pl.when(pl.any_horizontal(c.is_not_null() for c in cells)).then(pl.sum_horizontal(cells))
+
+        sums = self._over_columns(by, total, 0.0 if nothing == 0 or spread else None, sort)
+        if self.columns.height <= sums.columns.height:       # each its own sum
+            return sums
+        members = self._groups(by, sort)["__place"].to_list() if by else [range(self.columns.height)]
+
+        def rounding(chosen: list[int]) -> pl.DataFrame:
+            terms = {i: [pl.col(f"c{p}") for p in members[i]] for i in chosen}
+            return self.values.select(_rounding(pl.sum_horizontal(c.is_not_null() for c in cells), pl.sum_horizontal(c.abs() for c in cells)).alias(f"c{i}")
+                                      for i, cells in terms.items())
+
+        return sums._without_rounding([sum(self._sizes[p] for p in places) for places in members], max(map(len, members)), rounding)
 
     def min_columns(self, by: Sequence[str]) -> ResultTable:
         """The smallest of the columns with the same labels of the levels *by*, as :meth:`max_columns`."""
@@ -437,10 +450,14 @@ class ResultTable:
             cells = [pl.col(c) for c in self.values.columns]
             return ResultTable.total(self.rows, self.values.select(over(cells)).to_series() if cells
                                      else pl.repeat(of_no_column, self.rows.height, dtype=pl.Float64, eager=True), self.name)
-        groups = (self.columns.with_row_index("__place").group_by(by, maintain_order=True).agg("__place"))
-        groups = groups.sort([_sort_key(groups[level]) for level in by]) if sort else groups
+        groups = self._groups(by, sort)
         cells = self.values.select(over([pl.col(f"c{p}") for p in places]).alias(f"c{i}") for i, places in enumerate(groups["__place"].to_list()))
         return ResultTable(self.rows, groups.select(by), cells, self.name)
+
+    def _groups(self, by: Sequence[str], sort: bool) -> pl.DataFrame:
+        """The distinct labels *by* of the columns, and ``__place``: the places of the columns that have them."""
+        groups = self.columns.with_row_index("__place").group_by(by, maintain_order=True).agg("__place")
+        return groups.sort([_sort_key(groups[level]) for level in by]) if sort else groups
 
     def sum_rows(self, by: Sequence[str], *, nothing: 'Literal["empty", 0]' = 0, spread: bool = False) -> ResultTable:
         """The sums of the rows with the same labels of the levels *by* (at least one), in the order first seen.  *nothing*: what the sum of
@@ -448,8 +465,37 @@ class ResultTable:
         _check("nothing", nothing, ("empty", 0))
         cells = pl.col(self.values.columns)
         if spread:
-            return self._over_rows(by, pl.when(cells.is_not_null().all()).then(cells.sum()))
-        return self._over_rows(by, cells.sum() if nothing == 0 else pl.when(cells.is_not_null().any()).then(cells.sum()))
+            sums = self._over_rows(by, pl.when(cells.is_not_null().all()).then(cells.sum()))
+        else:
+            sums = self._over_rows(by, cells.sum() if nothing == 0 else pl.when(cells.is_not_null().any()).then(cells.sum()))
+        return sums._without_rounding(self._sizes, self.rows.height, lambda chosen: self.at_columns(chosen)._over_rows(
+            by, _rounding(pl.col(f"c{i}" for i in range(len(chosen))).count(), pl.col(f"c{i}" for i in range(len(chosen))).abs().sum())).values)
+
+    @cached_property
+    def _sizes(self) -> tuple[float, ...]:
+        """The sum of the sizes of the values of each column."""
+        return self.values.select(pl.all().abs().sum()).row(0) if self.values.width else ()
+
+    def _without_rounding(self, sizes: Sequence[float], n: int, rounding) -> ResultTable:
+        """This table of sums with 0 for each that is only the rounding of its terms (:func:`_rounding`), where values of both signs cancel.  (pandas
+        corrects the rounding within a sum, polars does not.)  *sizes*: per column at least the size of the terms of each of its sums, *n* at least
+        their number; only the columns with a sum that these allow to be rounding are looked at.  *rounding* gives the limit of each sum in the
+        columns at some places.
+
+        This is arithmetic only: it depends on the terms of the same sum, not on units nor on the scaling of a solve, and it does not replace the
+        noise of the solver (``process_outputs._solver_noise``: thresholds of each solve in model units, which are far larger)."""
+        if not self.values.width or not self.rows.height:
+            return self
+        most = _limit(n)
+        cells = np.abs(self.values.to_numpy())
+        smallest = np.min(cells, axis=0, initial=np.inf, where=cells > 0.0)      # in numpy: many columns of a few periods
+        chosen = [i for i, (least, size) in enumerate(zip(smallest.tolist(), sizes, strict=True)) if least <= most * size]
+        if not chosen:
+            return self
+        limits = rounding(chosen)
+        beside = pl.concat([self.values, limits.rename({c: f"__{i}" for c, i in zip(limits.columns, chosen, strict=True)})], how="horizontal")
+        rest = (pl.when(pl.col(f"c{i}").is_finite() & (pl.col(f"c{i}").abs() <= pl.col(f"__{i}"))).then(0.0).otherwise(pl.col(f"c{i}")).alias(f"c{i}") for i in chosen)
+        return replace(self, values=beside.with_columns(rest).select(self.values.columns))
 
     def max_rows(self, by: Sequence[str]) -> ResultTable:
         """The largest of the rows with the same labels of the levels *by*, in the order first seen; of empty cells only: empty."""
@@ -470,7 +516,11 @@ class ResultTable:
     def column_sums(self) -> ResultTable:
         """The sum of each column over all rows, as a total whose rows are the labels of the columns."""
         self._calculates()
-        sums = self.values.sum().row(0) if self.values.width else ()
+        if not self.values.width:
+            return ResultTable.total(self.columns, pl.Series([], dtype=pl.Float64), self.name)
+        one_row = ResultTable(pl.DataFrame({"": [""]}), self.columns, self.values.sum(), self.name)
+        sums = one_row._without_rounding(self._sizes, self.rows.height, lambda chosen: self.values.select(
+            _rounding(pl.col(f"c{i}").count(), pl.col(f"c{i}").abs().sum()) for i in chosen)).values.row(0)
         return ResultTable.total(self.columns, pl.Series(sums, dtype=pl.Float64), self.name)
 
     def average_rows(self, by: Sequence[str], weight: ResultTable) -> ResultTable:
@@ -482,9 +532,15 @@ class ResultTable:
         w = pl.col("__weight")
         labelled = pl.concat([self.rows.select(pl.col(level).alias(f"__{level}") for level in by), self._as_high(self.values),
                               weight.values.rename({"c0": "__weight"})], how="horizontal")
-        means = labelled.group_by([f"__{level}" for level in by], maintain_order=True).agg(
-            (pl.col(c) * w).sum() / w.filter(pl.col(c).is_not_null()).sum() for c in self.values.columns)
-        return ResultTable(means.select(pl.col(f"__{level}").alias(level) for level in by), self.columns, means.select(self.values.columns), self.name)
+        groups = labelled.group_by([f"__{level}" for level in by], maintain_order=True)
+
+        def of_values(cells: pl.Expr, c: str) -> pl.Expr:
+            return (cells * w).sum() / w.filter(pl.col(c).is_not_null()).sum()
+
+        means = groups.agg(of_values(pl.col(c), c) for c in self.values.columns)
+        means = ResultTable(means.select(pl.col(f"__{level}").alias(level) for level in by), self.columns, means.select(self.values.columns), self.name)
+        return means._without_rounding(self._sizes, self.rows.height, lambda chosen: groups.agg(
+            _rounding(pl.col(f"c{i}").count(), of_values(pl.col(f"c{i}").abs(), f"c{i}")).alias(f"c{i}") for i in chosen).select(f"c{i}" for i in chosen))
 
     def stacked(self, level: str, *, first: bool = False) -> ResultTable:
         """The column level *level* as a level of the rows: the last one (each row becomes one row per label) or, with *first*, the
@@ -626,6 +682,18 @@ class ResultTable:
         cells += [cell(nothing, pl.col(f"pc{p}")) for p in only_other]
         return ResultTable(self.rows, pl.concat([self.columns, columns[only_other]]),
                            both.select(c.alias(f"c{i}") for i, c in enumerate(cells)), self.name)
+
+
+def _limit(n):
+    """The part of the size of its *n* terms that the rounding of a sum can reach: the bound of floating-point summation, with 8 more operations for
+    the products (a weight, a duration, a unit size) that the terms were made with, and never more than 1e-12.  A number or an expression."""
+    part = (n + 8) * 2.0 ** -52
+    return part.clip(upper_bound=1e-12) if isinstance(part, pl.Expr) else min(part, 1e-12)
+
+
+def _rounding(n: pl.Expr, size: pl.Expr) -> pl.Expr:
+    """The most that the rounding of a sum of *n* terms can be, *size* the sum of their sizes."""
+    return _limit(n) * size
 
 
 def places_of(wanted: pl.DataFrame, labels: pl.DataFrame) -> pl.Series:
