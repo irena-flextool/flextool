@@ -14,7 +14,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
 
 from tests._support.result_frames import write_lean_parquet  # noqa: E402
 from flextool.plot_outputs.config import PlotConfig  # noqa: E402
-from flextool.plot_outputs.long_table import long_table, read_wide_table  # noqa: E402
+from flextool.plot_outputs.long_table import plot_table, read_wide_table  # noqa: E402
 from flextool.plot_outputs.plan import build_figure_from_plan  # noqa: E402
 from tests._support.plot_figures import live_plan  # noqa: E402
 
@@ -227,7 +227,7 @@ def test_zero_and_empty_cells_keep_apart_from_the_result_file_to_the_picture(tmp
     table = read_wide_table(path)
     assert table.values.rows() == [(7.0, None), (0.0, 1.0)]
     cfg = PlotConfig(map_dimensions_for_plots=["d_e", "b_e"])
-    (_, plan), = member_plans(long_table(table), cfg, "test")
+    (_, plan), = member_plans(plot_table(table), cfg, "test")
     save_plot_plan(plan, tmp_path, "unit_x__d", "default")
     loaded = load_plot_plan(tmp_path, "unit_x__d", "default")
     assert loaded.frame.rows() == [("p1", 7.0, None), ("p2", 0.0, 1.0)]

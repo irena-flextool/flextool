@@ -13,7 +13,7 @@ from flextool.plot_outputs.orchestrator import (
 )
 from flextool.plot_outputs.plan import PlotPlan, compute_live_plan
 from flextool.plot_outputs.plan._members import member_plans
-from tests._support.result_frames import long_table, plot_tables
+from tests._support.result_frames import plot_table, plot_tables
 
 
 def year_weights(weights: pd.Series | pd.DataFrame | None) -> pl.DataFrame | None:
@@ -30,7 +30,7 @@ def year_weights(weights: pd.Series | pd.DataFrame | None) -> pl.DataFrame | Non
 def live_plan(df: pd.DataFrame, cfg: PlotConfig, plot_name: str, break_times=None, period_weights=None, color_path=None,
               result_key: str | None = None, unit_ctx=None) -> PlotPlan | None:
     """``compute_live_plan`` of the result table *df*."""
-    return compute_live_plan(long_table(df), cfg, plot_name, break_times, year_weights(period_weights), color_path,
+    return compute_live_plan(plot_table(df), cfg, plot_name, break_times, year_weights(period_weights), color_path,
                              result_key, unit_ctx)
 
 
@@ -38,7 +38,7 @@ def file_member_plans(df: pd.DataFrame, cfg: PlotConfig, plot_name: str = "plot"
                       color_path=None, result_key: str | None = None, unit_ctx=None) -> list[PlotPlan]:
     """The plans of the result table *df* plotted with *cfg*, one per file member."""
     return [plan for _, plan in member_plans(
-        long_table(df), cfg, plot_name, breaks=break_pairs(break_times), weights=year_weights(period_weights),
+        plot_table(df), cfg, plot_name, breaks=break_pairs(break_times), weights=year_weights(period_weights),
         color_path=color_path, result_key=result_key, unit_ctx=unit_ctx) or []]
 
 

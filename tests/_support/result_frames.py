@@ -24,7 +24,7 @@ from flextool.process_outputs._pandas_bridge import from_pandas as table
 from flextool.process_outputs._pandas_bridge import index_labels as labels
 from flextool.result_table import ResultTable
 
-__all__ = ["frame", "frames", "given", "labels", "long_table", "members", "on_frames", "output_frames", "plot_tables", "read_lean_parquet", "table",
+__all__ = ["frame", "frames", "given", "labels", "members", "on_frames", "output_frames", "plot_table", "plot_tables", "read_lean_parquet", "table",
            "tables", "write_lean_parquet"]
 
 
@@ -61,9 +61,9 @@ def members(df: pd.DataFrame) -> pl.DataFrame:
     return pl.DataFrame({level: [str(label) for label in df[level]] for level in df.columns}, schema=dict.fromkeys(df.columns, pl.String))
 
 
-def long_table(df: pd.DataFrame, name: str = "a result") -> "_plots.LongTable":
-    """The long form of *df* for the plots."""
-    return _plots.long_table(table(df, name))
+def plot_table(df: pd.DataFrame, name: str = "a result") -> "_plots.PlotTable":
+    """*df* as the plots read a result."""
+    return _plots.plot_table(table(df, name))
 
 
 def plot_tables(results: dict) -> dict:

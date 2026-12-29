@@ -91,7 +91,7 @@ class ComparisonMixin:
                         f"in viewer scenarios."
                     )
                     return
-                if table.frame.is_empty():
+                if table.is_empty:
                     self._plot_canvas.show_message(f"Empty data for {variant.result_key}")
                     return
                 plan = compute_live_plan(

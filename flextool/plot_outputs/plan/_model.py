@@ -163,7 +163,7 @@ class PlotPlan:
     expand_axis_level_names: list[str] = field(default_factory=list)
     grouped_bar_level_names: list[str] = field(default_factory=list)
 
-    # The compared scenarios that are not in the plot, [why, scenarios] each (LongTable.left_out): said under the title.
+    # The compared scenarios that are not in the plot, [why, scenarios] each (PlotTable.left_out): said under the title.
     left_out: list[list] = field(default_factory=list)
 
     # A plan paged to a plot area (page_to_area, on screen only; never saved): per file, the position of its first

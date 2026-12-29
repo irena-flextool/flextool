@@ -12,7 +12,7 @@ import polars as pl
 from flextool.plot_outputs.color_template import load_color_template
 from flextool.plot_outputs.config import PlotConfig, plot_config
 from flextool.plot_outputs.format_helpers import break_pairs
-from flextool.plot_outputs.long_table import LongTable
+from flextool.plot_outputs.long_table import PlotTable
 from flextool.plot_outputs.ordering import ordered_labels, settings_labels
 from flextool.plot_outputs.legend_helpers import bar_legend_color_map
 from flextool.plot_outputs.plan._bar_plan import simple_bar_colors
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 
 def config_plans(
-    table: LongTable, result_key: str, config_name: str, setting: dict, *, break_times: Iterable[tuple] | None = None,
+    table: PlotTable, result_key: str, config_name: str, setting: dict, *, break_times: Iterable[tuple] | None = None,
     period_weights: pl.DataFrame | None = None, color_path: Path | None = None, unit_ctx=None,
 ) -> list[tuple[str | None, PlotPlan]] | None:
     """``(file member, plan)`` of the plot that the *setting* called *config_name* makes of the result *result_key* with the
@@ -69,7 +69,7 @@ def save_config_plans(plans: list[tuple[str | None, PlotPlan]], output_dir: Path
 
 
 def compute_live_plan(
-    table: LongTable,
+    table: PlotTable,
     cfg: PlotConfig,
     plot_name: str,
     break_times: Iterable[tuple] | None = None,

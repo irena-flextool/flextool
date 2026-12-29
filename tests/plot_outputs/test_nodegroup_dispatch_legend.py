@@ -166,3 +166,19 @@ def test_dispatch_view_colors_each_flow_apart() -> None:
     assert got["c1 import"] == got["c1 export"] == pytest.approx(to_rgb("#1f77b4"))
     assert got["LossOfLoad"] == pytest.approx(to_rgb("crimson"))
     assert got["desal"] == pytest.approx(to_rgb("#ff7f0e"))
+
+
+def test_many_flows_take_the_first_color_far_from_those_before_or_the_farthest() -> None:
+    """200 flows, two with colors of their own, against the rule written out with ``color_difference``: the first palette color
+    at least 12 from every color given so far, and when there is none, the one whose nearest given color is farthest."""
+    from flextool.plot_outputs.legend_helpers import assign_distinct_colors, color_difference, distinct_palette
+
+    given = [to_rgb("#7dd87a"), to_rgb("#1f77b4")]
+    expected = list(given)
+    for _ in range(198):
+        nearest = [min(color_difference(color, other) for other in expected) for color in distinct_palette()]
+        free = [color for color, distance in zip(distinct_palette(), nearest) if distance >= 12]
+        expected.append(free[0] if free else distinct_palette()[nearest.index(max(nearest))])
+    keyed = [("own 1", "#7dd87a", True), ("own 2", "#1f77b4", False), *((i, None, False) for i in range(198))]
+    assert list(assign_distinct_colors(keyed).values()) == expected
+    assert expected[2] == to_rgb("#ff7f0e")     # orange: tab10's blue is taken

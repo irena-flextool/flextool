@@ -33,7 +33,7 @@ from typing import Any, NamedTuple
 
 import polars as pl
 
-from flextool.plot_outputs.long_table import LongTable, long_table, read_wide_table
+from flextool.plot_outputs.long_table import PlotTable, plot_table, read_wide_table
 from flextool.plot_outputs.ordering import SCENARIO_LEVEL, TIME_LEVELS, merged_rows
 from flextool.result_table import ResultTable
 
@@ -194,7 +194,7 @@ def union_raw_data(
     merges: RowMerges | None = None,
     shown: Collection[str] | None = None,
     required: bool = False,
-) -> LongTable | None:
+) -> PlotTable | None:
     """The result *result_key* of the compared scenarios side by side, the scenario as the outermost column level.
 
     *member_dirs*: the result folder of each scenario.  The name of the folder is the scenario's label (``scenario_key``), not
@@ -230,7 +230,7 @@ def union_raw_data(
         logger.warning(message)
     if shown is not None and not set(shown) & set(compared.own_rows):
         return None
-    return replace(long_table(compared.table), left_out=tuple(
+    return replace(plot_table(compared.table), left_out=tuple(
         (why, tuple(names)) for why, names in (("other dimensions", compared.left_out), ("cannot be read", unreadable)) if names))
 
 

@@ -14,7 +14,7 @@ import pytest
 
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
-from tests._support.result_frames import long_table, table
+from tests._support.result_frames import plot_table, table
 from tests._support.plot_figures import live_plan, result_figures, save_plans, write_plots, year_weights
 
 
@@ -71,7 +71,7 @@ def _one_series(name: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def _ruled(df: pd.DataFrame, cfg: PlotConfig, weights=None):
-    out = apply_dimension_rules(long_table(df), cfg, year_weights(weights))
+    out = apply_dimension_rules(plot_table(df), cfg, year_weights(weights))
     assert out is not None
     return out
 

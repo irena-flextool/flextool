@@ -12,7 +12,7 @@ import yaml
 from flextool import project_paths
 from flextool._yaml_file import load_yaml_file
 from flextool.plot_outputs.config import PlotConfig, _is_single_config, flatten_new_format, plot_config, unknown_settings
-from flextool.plot_outputs.long_table import LongTable, long_table, read_wide_table
+from flextool.plot_outputs.long_table import PlotTable, plot_table, read_wide_table
 from flextool.plot_outputs.ordering import SCENARIO_LEVEL
 from flextool.gui.result_viewer._helpers import logger
 
@@ -257,13 +257,13 @@ class PlotLoadMixin:
         """The parquet file of the result *result_key* of the scenario folder *scenario*."""
         return project_paths.parquet_dir(self._project_path) / scenario / f"{result_key}.parquet"
 
-    def _load_table(self, scenario: str, result_key: str) -> LongTable:
+    def _load_table(self, scenario: str, result_key: str) -> PlotTable:
         """The result table *result_key* of the scenario folder *scenario*, as the plot configurations of one scenario
         describe it: without the ``scenario`` level that the file has above its own column levels."""
         table = read_wide_table(self._result_path(scenario, result_key))
         if table.columns.width > 1 and SCENARIO_LEVEL in table.columns.columns:
             table = replace(table, columns=table.columns.drop(SCENARIO_LEVEL))
-        return long_table(table)
+        return plot_table(table)
 
     def _load_break_times(self, scenario: str) -> list[tuple[str, str]] | None:
         """The scenario's timeline break steps ``(period, time)``, cached per scenario; ``None`` when none."""
