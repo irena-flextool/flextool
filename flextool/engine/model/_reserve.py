@@ -330,7 +330,7 @@ def reserve_shortfall_scale(d) -> "Param | None":
       efficiency arc), plus the group's demand term (:func:`group_demand_requirement`, exact);
     * n-1 groups: the max over failing processes of Σ over that process's large-failure flows of
       p_flow_upper · unitsize · large_failure_ratio, × 1/n where one of its n units fails, and with integer units
-      online at most one full unit and the units that the solve can build (``_failure``) — the largest single n-1 row
+      online at most one full unit and the capacity that the solve can build (``_failure``) — the largest single n-1 row
       (one row per failing process);
     * a group combining methods sums the applicable components.
 
@@ -596,7 +596,7 @@ def add_variables(b: "_Build") -> None:
         # ─────────────────────────────────────────────────────────────────────
         # v_reserve_failure[r,ud,g,f,d,t] ≥ 0   ∀ (r,ud,g,f) ∈ fail_unit, (d,t) ∈ dt with a requirement row
         #   fail_unit = the failing processes f with a least loss of their units online (_failure.online_minimum) or with
-        #               integer units online of which more than one is available in some step (_failure.full_unit)
+        #               integer units online that can lose more than one full unit in some step (_failure.full_unit)
         # What one failing unit of f takes away from group g, MW: the flow it loses and the reserve it held.  At least
         # its lower bounds, reserve_failure_share, reserve_failure_online and reserve_failure_full; the requirement row covers
         # it.  No cost.
@@ -609,7 +609,7 @@ def add_variables(b: "_Build") -> None:
         # ─── VAR. ─── v_full_unit_fails ──────────────────────────────────────
         # ─────────────────────────────────────────────────────────────────────
         # v_full_unit_fails[f,r,ud,g,d,t] ∈ {0, 1}   ∀ (r,ud,g,f,d,t) ∈ full, not certain
-        #   full    = the steps where a failing process f with integer units online has n > 1 units (_failure.full_unit)
+        #   full    = the steps where a failing process f with integer units online can lose more than one full unit (_failure.full_unit)
         #   certain = a profile keeps the output of f at one full unit or more: 1, no variable
         # 1: the failing unit of f runs at full output (and holds no reserve); 0: it is the only one that runs, and holds all
         # of f's reserve.  No cost, no inter-temporal link.  Any number ≥ 0 when the solve's reduce_unit_detail_method relaxes
@@ -896,19 +896,21 @@ def add_constraints(b: "_Build") -> None:
     # providers + failing processes per group.
     # ─── EQ. ─── reserve_failure_share_up / reserve_failure_share_down ───────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_reserve_failure[r,ud,g,f,d,t] − σ[f,d,t] · own[f,r,ud,g,d,t] + (n[f,d,t] − 1) · X[r,ud,g,f,d,t] · v_full_unit_fails[f,r,ud,g,d,t]
+    # v_reserve_failure[r,ud,g,f,d,t] − σ[f,d,t] · own[f,r,ud,g,d,t] + (T − X)[r,ud,g,f,d,t] · v_full_unit_fails[f,r,ud,g,d,t]
     #   ≥  σ[f,d,t] · x[f,r,ud,g,d,t]
     #   ∀ (r,ud,g,f) ∈ fail_unit with ud = up / down, (d,t) ∈ dt;   n, own, x as above
     #   σ = 1/n without v_full_unit_fails, 1 with integer units online
     #   X = the most that one full unit of f loses, its own reserve included (_failure.full_unit)
-    #   the binary's term only for integer units online where n > 1; the constant (n − 1) · X where the data say 1 (certain)
+    #   T = the most that all units built before the solve lose: n · X, and more for a consumer whose units online draw a
+    #       section although they are not available, and for a link, whose rows let both directions run at once
+    #   the binary's term only for integer units online where T > X; the constant T − X where the data say 1 (certain)
     # Linear units: the units available share the flow and the reserve of f.  Integer units: with the binary 0 one unit has
-    # all of the flow and of the reserve; with 1 the units beside the full one can have the rest.  x + own ≤ n · X, so the
-    # row then asks for X at most.  With reduce_unit_detail_method relaxing integers the two rows together give (x + own) / n.
+    # all of the flow and of the reserve; with 1 the units beside the full one can have the rest.  x + own ≤ T, so the
+    # row then asks for X at most.  With reduce_unit_detail_method relaxing integers T = n · X, and the two rows together give (x + own) / n.
     # ─── EQ. ─── reserve_failure_full_up / reserve_failure_full_down ─────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_reserve_failure[r,ud,g,f,d,t]  ≥  X[r,ud,g,f,d,t] · v_full_unit_fails[f,r,ud,g,d,t]
-    #   ∀ (r,ud,g,f,d,t) with integer units online and n > 1, ud = up / down;   the constant X on the right where certain
+    #   ∀ (r,ud,g,f,d,t) with integer units online and T > X, ud = up / down;   the constant X on the right where certain
     # A full unit loses X and holds no reserve.  The lower of the two choices is min(x + own, X), the loss of one unit
     # when each unit runs as full as it can.
     # ─── EQ. ─── reserve_failure_online_up / reserve_failure_online_down ─────

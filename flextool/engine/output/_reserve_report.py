@@ -230,9 +230,9 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
                     and, for units online that are not whole numbers, need = c[f] · units online[f]
     ``own_share``: the part of f's own reserve that fails with it and does not count, 1/n (0 in the row of the units online,
     where a full unit fails, which holds none); null in the other rows.
-    ``full`` = X, ``beside`` = (n − 1) · X and ``full_fails``, the value of v_full_unit_fails: only for the exact rule of integer
-    units online (``model._failure``), whose need depends on f's own reserve (:func:`_one_full_unit`); there need is that of the
-    whole plant and own_share 1.  Null in the other rows.
+    ``full`` = X, ``beside`` = T − X and ``full_fails``, the value of v_full_unit_fails: only for the exact rule of integer
+    units online (``model._failure``), whose need includes f's own reserve (:func:`_one_full_unit`); there need is that of the
+    whole plant and own_share 1 before that.  0 at the steps where such a process has one unit.  Null in the other rows.
     """
     if not _has_rows(getattr(d, "reserve_upDown_group", None)):
         return None
@@ -318,17 +318,22 @@ def _exact_rule(d, sol, fail: pl.DataFrame, full: "pl.DataFrame | None") -> pl.D
     binary = _sol_values(sol, d, "v_full_unit_fails")
     cells = (cells.join(binary.rename({"p": "f", "value": "__z"}), on=keys, how="left") if binary is not None
              else cells.with_columns(__z=pl.lit(None, dtype=pl.Float64)))
-    cells = cells.select(*keys, "full", beside=(pl.col("units") - 1.0) * pl.col("full"),
-                         full_fails=pl.when(pl.col("certain")).then(1.0).otherwise(pl.col("__z")))
-    return fail.join(cells, on=keys, how="left")
+    cells = cells.select(*keys, "full", "beside", full_fails=pl.when(pl.col("certain")).then(1.0).otherwise(pl.col("__z")))
+    # The steps of the same processes with one unit: v_reserve_failure holds the whole of it there, its own reserve included.
+    processes = cells.select("r", "ud", "g", "f").unique().with_columns(__exact=pl.lit(True))
+    alone = pl.col("__exact") & pl.col("full").is_null()
+    return (fail.join(cells, on=keys, how="left").join(processes, on=["r", "ud", "g", "f"], how="left")
+            .with_columns(pl.when(alone).then(0.0).otherwise(pl.col(c)).alias(c) for c in ("full", "beside", "full_fails"))
+            .drop("__exact"))
 
 
 def _one_full_unit(req: pl.DataFrame) -> pl.DataFrame:
     """*req* (:func:`reserve_requirement_rows` with ``provided`` and ``__own``) with ``need`` and ``own_share`` of the exact rule filled in, and
     ``counted``, ``deficit`` and ``deficit_lp`` [MW]:
 
-        need + own = min(x + own, max(X, x + own − (n − 1) · X))       the whole plant, or one full unit, which holds no reserve
-        deficit    = need − (provided − own_share · own)
+        need = min(x + own, max(X, x + own − (T − X)))       v_reserve_failure: the whole plant with its reserve, or one full unit
+        own_share = 0                                       need holds the reserve of what fails
+        deficit   = need − (provided − own_share · own)
 
     ``deficit_lp`` is the same with the solver's choice (``full_fails``) in place of the smaller one: they differ only where a
     mixed-integer solve stopped within its gap, and only a larger shortfall can follow from it."""
@@ -339,9 +344,9 @@ def _one_full_unit(req: pl.DataFrame) -> pl.DataFrame:
     z = pl.col("full_fails")
     by_solver = pl.max_horizontal(with_own - pl.col("beside") * z, pl.col("full") * z) - provided
     counted = provided - own * pl.col("own_share").fill_null(0.0)
-    return (req.with_columns(__lp=pl.when(exact & z.is_not_null()).then(by_solver), __full=exact & (one < with_own))
-            .with_columns(need=pl.when(pl.col("__full")).then(one).otherwise(pl.col("need")),
-                          own_share=pl.when(pl.col("__full")).then(0.0).otherwise(pl.col("own_share")))
+    return (req.with_columns(__lp=pl.when(exact & z.is_not_null()).then(by_solver), __exact=exact)
+            .with_columns(need=pl.when(pl.col("__exact")).then(pl.min_horizontal(one, with_own)).otherwise(pl.col("need")),
+                          own_share=pl.when(pl.col("__exact")).then(0.0).otherwise(pl.col("own_share")))
             .with_columns(counted=counted)
             .with_columns(deficit=pl.col("need") - pl.col("counted"))
             .with_columns(deficit_lp=pl.coalesce("__lp", "deficit")))
@@ -358,11 +363,11 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
 
         need_k     = the right-hand side: the reservation; Σ flow · increase_reserve_ratio + group_demand; the
                      failing flow of f · large_failure_ratio / n, or the least loss of its units online; with integer
-                     units online the flow of f, or one full unit where that is less (:func:`_one_full_unit`)
+                     units online the flow of f and the reserve it holds, or one full unit where that is less (:func:`_one_full_unit`)
                      (:func:`reserve_requirement_rows`; flows by :func:`_flows_at_nodes`)
         counted_k  = reserve_sum (Σ_{providers of g} v_reserve · unitsize · reliability) for the timeseries and
                      dynamic rows; reserve_sum − own_share · own_f for an n-1 row of f (the own reserve of the unit
-                     that fails does not count).
+                     that fails does not count; own_share 0 where need_k holds it).
                      From v_reserve, not v_reserve_total, which is only bounded above by reserve_sum.
         binding row = argmax_k (need_k − counted_k), the first of equal ones in the order timeseries, dynamic,
                      n-1 (f by name)

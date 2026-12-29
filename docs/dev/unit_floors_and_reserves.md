@@ -314,12 +314,19 @@ availability: `maxOnline`), not n, and does not add own reserve: a unit at
 full output holds none.
 
 A process with integer units online (`_failure.full_unit`: X, the most one
-unit can lose, and n) has the binary `v_full_unit_fails` z in
-`reserve_failure_share_*` (+ (n − 1)·X·z, with the whole flow and own reserve
+unit can lose, and T, the most that the units built before the solve can lose)
+has the binary `v_full_unit_fails` z in
+`reserve_failure_share_*` (+ (T − X)·z, with the whole flow and own reserve
 in place of × 1/n) and `reserve_failure_full_*` (≥ X·z), so
 `v_reserve_failure` = min(x + own, X). z is per requirement (r, ud, g), since
 own reserve differs between them, and one per coarse step of a coarse
-process. There is no z where n ≤ 1 (the row of a whole plant) or where a
+process. T is n·X, but larger for the
+inputs of a *min_load_efficiency* unit, whose units online draw their section
+also when they are not available (N·a, a = `_online._fuel_share` or its direct
+form, `_failure._input_units`), and for a link, whose rows let both directions
+run at once while X has the larger one. A T below the real x + own makes the
+model infeasible or cuts the flow, since the shortfall can cover X only.
+There is no z where T ≤ X (the row of a whole plant) or where a
 profile keeps x ≥ X (`certain`: z is the constant 1). With
 `relax_integrality` z is continuous and has no upper bound: the two rows then
 give exactly (x + own) / n, also for capacity built in the same solve, and the
