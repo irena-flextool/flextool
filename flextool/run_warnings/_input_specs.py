@@ -122,6 +122,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The unit has `large_failure_method` *full_subunit_when_online* or *exact_subunit*. The first needs `integer` start-ups; both need a solve that keeps "
        "its integers (`reduce_unit_detail_method`). Where that is missing the reserve covers one full subunit in every time step in which it is available, "
        "as with *full_subunit_always*: never too little, but more when the unit stands still. A unit whose capacity the solve decides fails as a whole there. "
+       "The first also works so for a unit with a `delay` that fails with its input and holds no downward reserve there (`reliability` 0): it can draw power before a subunit "
+       "is online. "
        "The debug log has the method of each unit.\n\n"
        "**How to fix:** nothing, when that is good enough. Set `startup_method` to `integer` for *full_subunit_when_online*, or choose *full_subunit_always* "
        "yourself.",

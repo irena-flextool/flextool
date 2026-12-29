@@ -18,7 +18,8 @@ A subunit is one unit of ``virtual_unitsize``; of a connection it is a circuit, 
 On the coarse step of a coarse process, whose flow is one mean, ``availability`` is its mean too, as in its capacity rows.
 
 **Which method a solve counts with** (:func:`methods_in_use`).  *full_subunit_when_online* needs integer units online: with linear start-ups, without
-start-ups, and where the solve relaxes or leaves out integers it works as *full_subunit_always*.  So does *exact_subunit* where the solve
+start-ups, and where the solve relaxes or leaves out integers it works as *full_subunit_always*, and for a delayed unit whose input can fail while none is
+online (:func:`_draws_before_online`).  So does *exact_subunit* where the solve
 relaxes integers.
 
 **Equal shares** (:func:`failing_share`).  N holds the investments and retirements of earlier solves, not those of this one: the plant then fails as
@@ -81,7 +82,7 @@ def methods_in_use(d) -> "dict[str, list[str]]":
         return {}
     relaxed = bool(getattr(d, "relax_integrality", False))
     integer = getattr(d, "process_online_integer", None)
-    whole = set(integer["p"].cast(pl.Utf8).to_list()) if _has_rows(integer) and not relaxed else set()
+    whole = set(integer["p"].cast(pl.Utf8).to_list()) - _draws_before_online(d) if _has_rows(integer) and not relaxed else set()
     out: dict[str, list[str]] = {}
     for p, method in frame.select(pl.col("p", "method").cast(pl.Utf8)).sort("p").iter_rows():
         if method in EQUAL_SHARE_METHODS:
@@ -90,6 +91,19 @@ def methods_in_use(d) -> "dict[str, list[str]]":
             method = FULL_SUBUNIT_ALWAYS
         out.setdefault(method, []).append(p)
     return out
+
+
+def _draws_before_online(d) -> set[str]:
+    """The units with a delay that can draw power without a unit online at an input with a downward ratio.  The units online go with the output, which
+    comes later; only at an input where the unit holds downward reserve they limit the draw too (maxInputFlow_online)."""
+    delayed = utf8_select(getattr(d, "process_delayed", None), ("p",))
+    ratios = utf8_select(getattr(d, "process_reserve_upDown_node_large_failure_ratio", None), ("p", "ud", "n"))
+    if delayed is None or ratios is None:
+        return set()
+    found = ratios.filter(pl.col("ud") == "down").join(delayed, on="p", how="semi")
+    if (held := utf8_select(getattr(d, "process_reserve_upDown_node_active", None), ("p", "ud", "n"))) is not None:
+        found = found.join(held, on=["p", "ud", "n"], how="anti")
+    return set(found["p"])
 
 
 def has_caps(d) -> bool:
