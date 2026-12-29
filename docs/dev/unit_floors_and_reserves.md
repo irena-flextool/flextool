@@ -274,6 +274,8 @@ objective penalty and in `process_outputs` (`calc_slacks`):
 by that period in a solve that invests, the capacity in service (existing,
 the investments earlier solves realized, less the carried retirements) in
 one that cannot (a roll or a nested sub-solve of a dispatch solve);
+with `cumulative_limits` at least what can stand when existing capacity is
+retired and built again (`_arc_capacity._cumulative_count_lf`);
 unlimited invest and `conversion_flow_coeff = 0` arcs carry
 `max_flow_for_unconstrained_variables`, so the multiplier stays finite. Rows with a zero multiplier are dropped (no coefficient).
 

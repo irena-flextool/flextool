@@ -39,7 +39,7 @@
   - A partial unit in `existing` stays until its lifetime ends.
   - An AC line that the solve does not build, retires completely or does not extend is not part of the network: the power flows as if it did
     not exist.  Until now, and with *linear*, it holds the voltage angles of its two nodes equal, which makes the line look better than it is.
-    A new AC line is one unit at most.  Warning W-0405 now names *linear* lines only.
+    A new AC line is one unit at most (note W-0415 where its limits allow more).  Warning W-0405 now names *linear* lines only.
   - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
     whole units out of a solve.  Not available with Benders decomposition.
   - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`
@@ -81,6 +81,12 @@
     needed them.
   - Affected: *cumulative_limits* where `cumulative_max_capacity` is less than the `existing` capacity in service.  If the scenario had
     a solution, run it again: more may now be retired and the cost may be lower.
+- **Capacity that a solve retires and builds again can be used in full.**  With `invest_method` *cumulative_limits* a solve can retire
+  `existing` capacity and build as much again.  In periods after the last investment period of the solve, the built capacity was then
+  counted too low until now, by up to the `existing` capacity that ends before them.
+  - Affected: solves with such a unit or connection that see periods in which they cannot invest, where it is a connection with
+    `transfer_method` *exclusive_mip* (it carried too little, in the worst case nothing), or has an `increase_reserve_ratio` or a
+    `large_failure_ratio` (it could not run above what the reserve covered, whatever `penalty_reserve` was).  Run these scenarios again.
 - **A storage no longer gets a price of 0 from an integer problem.**  With `storage_nested_method` *fix_price* a dispatch solve takes the
   price of stored energy from the solve that contains it.  A solve with integer variables (integer start-ups, *exclusive_mip*) has no
   prices, and since 4.0.0 or before the dispatch got 0 instead, without a message: it emptied the storage at the end of each roll.
