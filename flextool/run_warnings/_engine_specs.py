@@ -1342,6 +1342,21 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0669",
+        message="solve '{solve}' has no prices to hand on for a fix_price storage",
+        title="Nested solve: no price of stored energy from an integer problem",
+        topic=_STORAGE,
+        body=(
+            "These storages have `storage_nested_method` *fix_price*: the solves below take the price of the stored energy "
+            "from this solve. It has integer variables (start-ups, *exclusive_mip*, a reserve for one failing unit), and an "
+            "integer problem has no prices. A commercial solver that returns no prices gives the same warning. The solves "
+            "below get no price from it. They value the energy at the end of a horizon as `storage_solve_horizon_method` says, or not at all, "
+            "and may empty the storage there; where a solve further up hands prices too, they use those.\n\n"
+            "**How to fix:** leave the integers out of this solve (`reduce_unit_detail_method` *integers*), or use "
+            "`storage_nested_method` *fix_quantity* or *fix_usage*."
+        ),
+    ),
+    WarningSpec(
         code="W-0649",
         message="long-duration storage without a plan below '{solve}'",
         title="Long-duration storage without a level plan",

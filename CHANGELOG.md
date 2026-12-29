@@ -37,6 +37,8 @@
   - A partial unit in `existing` stays until its lifetime ends.
   - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
     whole units out of a solve.  Not available with Benders decomposition.
+  - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`
+    *fix_price*): an input error that says what to use.
 - The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had
   a value.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
@@ -74,6 +76,13 @@
     needed them.
   - Affected: *cumulative_limits* where `cumulative_max_capacity` is less than the `existing` capacity in service.  If the scenario had
     a solution, run it again: more may now be retired and the cost may be lower.
+- **A storage no longer gets a price of 0 from an integer problem.**  With `storage_nested_method` *fix_price* a dispatch solve takes the
+  price of stored energy from the solve that contains it.  A solve with integer variables (integer start-ups, *exclusive_mip*) has no
+  prices, and since 4.0.0 or before the dispatch got 0 instead, without a message: it emptied the storage at the end of each roll.
+  - Now no price is handed on and warning W-0669 names the storages.  The dispatch follows the `storage_solve_horizon_method` of the
+    storage, and uses `storage_state_reference_price` with *use_reference_price*.
+  - Affected: scenarios with *fix_price* below a solve with integers.  Use `reduce_unit_detail_method` *integers* in the upper solve, or
+    *fix_quantity* or *fix_usage*, and run them again.
 - **A plant whose life is extended runs at its capacity beside a reserve that covers its failure.**  Since 4.6.0 the capacity that
   `life_extension_cost` keeps in service was missing from the largest reserve shortfall.  A plant with a `large_failure_ratio`, or a flow
   with an `increase_reserve_ratio`, could then not run above what the other reserve covered, whatever `penalty_reserve` was: in one model

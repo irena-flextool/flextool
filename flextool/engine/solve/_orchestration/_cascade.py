@@ -63,6 +63,7 @@ from flextool.engine.solve._orchestration._guards import (
     _dispatch_realization_raw_guard,
     _invest_branching_raw_guard,
     _spawn_realized_dispatch_siblings,
+    refuse_prices_of_whole_units,
 )
 from flextool.engine.solve._orchestration._lp_solver import LpSolver, SolveSettings
 from flextool.engine.solve._orchestration._n_1_rounds import n_1_rounds, refuse_with_benders, solve_until_done
@@ -1172,6 +1173,7 @@ def _drive_cascade(
             )
             if _guard_msg is not None:
                 raise FlexToolConfigError(_guard_msg)
+            refuse_prices_of_whole_units(data, state.solve, base_solve_name)
             # When this solve resolves to decomposition=benders, run it
             # through the Benders region coordinator instead of building
             # and solving a monolithic LP.

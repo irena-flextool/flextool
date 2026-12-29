@@ -407,6 +407,14 @@ def _storage_level_plan(sol, flex_data, nsm_df, periods: set) -> "pl.DataFrame |
             .sort("node", "period", "_i", pl.col("start").not_()).drop("_i"))
 
 
+def priced_storages(nsm_df: "pl.DataFrame | None") -> list[str]:
+    """The nodes that a solve hands the price of stored energy of (``storage_nested_method`` *fix_price*); *nsm_df* is
+    ``node__storage_nested_method``."""
+    if nsm_df is None or nsm_df.height == 0 or "method" not in nsm_df.columns:
+        return []
+    return sorted(set(nsm_df.filter(pl.col("method") == "fix_price")["node"].cast(pl.Utf8).to_list()))
+
+
 #: The energy-to-power ratio (hours) from which a storage counts as long-duration (note W-0649).
 LONG_DURATION_HOURS = 168.0
 

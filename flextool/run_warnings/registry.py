@@ -210,6 +210,7 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0650": "the CO2 limits are split evenly over time",
     "W-0660": "the part of the storage window before the solve is not balanced",
     "W-0663": "the part of the window before the solve is not counted",
+    "W-0669": "the storage gets no price from the solve above",
 }
 
 #: ``{code: spec}`` of every code in use, in code order.
