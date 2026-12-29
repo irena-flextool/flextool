@@ -443,14 +443,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** set `capacity_integrality_method` to *integer* in the solve that decides the capacity, or take the line out of "
        "the later solves with an `availability` of 0.",
        severity=NOTE),
-    _w("W-0414", "AC line in whole units can have very many units",
+    _w("W-0414", "an AC line in whole units can have very many units",
        "AC line in very small units", _DC,
        "The limits of this line, and what its `reactance` lets it carry, allow more than 100 000 units of `virtual_unitsize`. The solve then cannot tell "
        "well between a line with one unit and a line without any: it can keep a unit and treat the line as out of the network. The debug log "
        "has the number of units.\n\n"
        "**How to fix:** give the line a larger `virtual_unitsize`, the size of a whole circuit, or a limit on its capacity "
        "(`cumulative_max_capacity`, `invest_max_total`). If N-1 security has a DC link (`is_DC`) without a limit as an outage, limit the link."),
-    _w("W-0415", "new AC line in whole units is built as one unit, although its limits allow more",
+    _w("W-0415", "new AC line in whole units is built as one unit; its limits allow more",
        "New AC line is one unit", _DC,
        "An AC line with `capacity_integrality_method` *integer* and without `existing` capacity can have one unit of `virtual_unitsize` in service at a time, "
        "because its `reactance` is that of one unit. The limits of this line allow more, or it has no limit. A minimum of the total "
