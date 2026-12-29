@@ -16,7 +16,8 @@ is drawn.  A ``--db`` database is copied into the temporary folder first and the
 * **start-up**: the run's wall time minus the engine's ``total`` row (Python start and the imports);
 * **read input**: ``read_input`` (reading the database, preparing the input data, setting up the run);
 * **preprocess**: ``preprocessing_global`` + ``roll_setup`` + the per-solve ``preprocessing`` and ``lp_build``;
-* **solve**: the per-solve ``solve`` rows;
+* **solve**: the per-solve ``solve`` rows; of a solve that is repeated with more rows of N-1 security the time in the solver of all its
+  solves (the builds between them are in ``lp_build``);
 * **outputs**: the per-solve ``handoff`` rows (writing each solve's results) + ``write_outputs/total`` minus the
   viewer and plot rows;
 * **viewer**: ``Computed plot plans`` (what the result viewer needs; it runs also with plots off);

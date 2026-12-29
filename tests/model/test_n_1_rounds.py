@@ -290,6 +290,27 @@ def test_a_coarse_step_with_one_row_counts_once(tmp_path_factory, monkeypatch, s
         assert written == 44 and any("4 lines x 4 outages x 4 steps, 44 rows" in line for line in log)
 
 
+def test_the_times_of_all_solves_are_counted(tmp_path_factory, monkeypatch) -> None:
+    """timings.csv has one build and one solve row of a sub-solve: the solver's time of all its solves, and the rest until the last of them ends."""
+    monkeypatch.setenv("FLEXTOOL_PHASE_TIMING", "1")
+    spans, real = [], LpSolver.solve
+
+    def solve(self, data, settings):
+        outcome = real(self, data, settings)
+        spans.append((outcome.started, outcome.ended))
+        return outcome
+
+    monkeypatch.setattr(LpSolver, "solve", solve)
+    url, scenario = make_db(tmp_path_factory, alt="rounds_times", entities=_case_v2()[0], values=_case_v2(VIOLATED)[1], base_chain=["init"])
+    folder = tmp_path_factory.mktemp("rounds_times")
+    run_chain_from_db(url, scenario, work_folder=folder)
+    rows = pl.read_csv(folder / "solve_data" / "timings.csv").filter(pl.col("phase") == "per_iter")
+    seconds = {name: rows.filter(pl.col("subphase") == name)["seconds"].to_list() for name in ("lp_build", "solve")}
+    assert len(spans) == 3 and seconds["solve"] == [pytest.approx(sum(end - start for start, end in spans), abs=1e-5)]
+    # Between the solves: the check and the next build.
+    assert len(seconds["lp_build"]) == 1 and seconds["lp_build"][0] > spans[1][0] - spans[0][1] + spans[2][0] - spans[1][1]
+
+
 def test_the_messages_are_those_of_the_last_solve(tmp_path_factory, monkeypatch, capsys, coded_log) -> None:
     """Every solve warns with the number of its N-1 rows: the console, the log and the count have the last one, the run log the others too."""
     from flextool import run_warnings

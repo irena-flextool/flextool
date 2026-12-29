@@ -48,25 +48,25 @@ class Rounds(Protocol):
         """The data of the solve after the accepted *outcome*; None: that was the last.  Keeps nothing of the outcome."""
 
 
-def solve_until_done(solver: "LpSolver", rounds: Rounds, settings: "SolveSettings") -> "tuple[SolveOutcome, int]":
-    """Solve until *rounds* has no more data or a solution is rejected: the last outcome and the number of solves.
+def solve_until_done(solver: "LpSolver", rounds: Rounds, settings: "SolveSettings") -> "tuple[SolveOutcome, list[tuple[float, float]]]":
+    """Solve until *rounds* has no more data or a solution is rejected: the last outcome, and when the solver started and ended in each solve.
 
     The messages of a solve that is not the last (its coded warnings and the scaling line) go to the run log only.  A solve that
     raises is the last: its messages are shown and the error goes on."""
     run_warnings.flush()        # what was gathered before the first solve
     settings = replace(settings, hold_scaling_line=True)
-    data, solves = rounds.first(), 0
+    data, spans = rounds.first(), []
     while True:
-        solves += 1
         once = _behaviour_changes.once_keys()
         with run_warnings.holding() as held:
             outcome = solver.solve(data, settings)
+            spans.append((outcome.started, outcome.ended))
             data = rounds.next(outcome) if outcome.acceptance.accepted else None
         if data is None:
             outcome.print_scaling_line()
             held.show()
-            return outcome, solves
-        held.to_run_log(f"solve {solves} of {settings.roll_label}, solved again: ")
+            return outcome, spans
+        held.to_run_log(f"solve {len(spans)} of {settings.roll_label}, solved again: ")
         _behaviour_changes.restore_once_keys(once)      # the next solve says it again if it is still so
         # The solution holds a HiGHS model: it goes before the next one is built.
         del outcome

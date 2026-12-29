@@ -1320,9 +1320,10 @@ def _drive_cascade(
             try:
                 if _n_1 is None:
                     _outcome = self._lp_solver.solve(data, _settings)
+                    _spans = [(_outcome.started, _outcome.ended)]
                 else:
-                    _outcome, _n_solves = solve_until_done(self._lp_solver, _n_1, _settings)
-                    run_record.active().solve_repeated(_n_solves)
+                    _outcome, _spans = solve_until_done(self._lp_solver, _n_1, _settings)
+                    run_record.active().solve_repeated(len(_spans))
                     if _n_1.at_limit is not None:
                         self._n_1_pairs = _n_1.at_limit
             except (MemoryError, SolveOutcomeError, FlexToolSolveOutcomeError) as _solve_exc:
@@ -1344,17 +1345,19 @@ def _drive_cascade(
                 )
             data = _outcome.data
             sol, _acc, warm_used = _outcome.solution, _outcome.acceptance, _outcome.reused
-            _t_solve_start, _t_solve_end = _outcome.started, _outcome.ended
             # Emit per-iter lp_build / solve / warm_used rows now that
             # the solve is done and we have valid timestamps from
             # whichever branch ran.  handoff is recorded at end-of-run.
+            # Of a sub-solve in rounds one row each: all the time in the solver, and the rest until the end of the last solve (the builds
+            # and the search for the rows of the next one).
             if _phase_timing:
+                _solver_seconds = sum(end - start for start, end in _spans)
                 _tr.record(
                     "per_iter",
                     subphase="lp_build",
                     solve=complete_solve_name,
                     roll_index=_roll_idx,
-                    seconds=_t_solve_start - _t_build_start,
+                    seconds=_spans[-1][1] - _t_build_start - _solver_seconds,
                     t_start=_t_build_start,
                 )
                 _tr.record(
@@ -1362,8 +1365,8 @@ def _drive_cascade(
                     subphase="solve",
                     solve=complete_solve_name,
                     roll_index=_roll_idx,
-                    seconds=_t_solve_end - _t_solve_start,
-                    t_start=_t_solve_start,
+                    seconds=_solver_seconds,
+                    t_start=_spans[0][0],
                 )
                 _tr.record(
                     "per_iter",
