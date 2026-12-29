@@ -80,5 +80,9 @@ reason = "without model.solves the period_timeset of no solve is read, so anothe
 sites = ["flextool/engine/input/_timeline.py::TimelineConfig.create_assumptive_parts"]
 
 [[group]]
-reason = "the input derivation opens the database first and stops with another message (the cases err.old_spine_schema and err.empty_scenario), or a run always has a scenario"
+reason = "the input object is loaded first and names the Spine schema (err.old_spine_schema), the input derivation stops an empty scenario first (err.empty_scenario), and a run always has a scenario"
 sites = ["flextool/engine/input/_db_loader.py::FlexToolRunner.__init__"]
+
+[[group]]
+reason = "the check of the value types stops the run first (err.series_repeat, err.duration_value); a caller that reads without the checks, as the calibration does, gets the message"
+sites = ["flextool/engine/input/_spinedb_reader/_unroll.py::_read"]

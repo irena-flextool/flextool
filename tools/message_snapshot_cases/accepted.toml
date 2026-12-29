@@ -8,3 +8,70 @@
 #
 # "*" stands for any text; everything else is compared as it stands.  An entry whose lines no longer differ fails the
 # comparison: delete it when the change is in both snapshots.
+
+[[accepted]]
+reason = "a key that stands twice in one map stops the run (item 1199)"
+cases = ["err.dup_period_key/*", "err.repeated_time_step/*"]
+removed = ["[print] Inputs prepared *", "[print] Solve start: *", "[print] FlexData built *", "[end] the first LP build, *"]
+added = [
+  "[error *.FlexToolConfigError] The key '*' stands twice in a map of the input data, *",
+  "    | Entity class: *", "    | Entity: *", "    | Alternative: *", "    | Parameter: *",
+]
+
+[[accepted]]
+reason = "a key that stands twice in one map stops the run when the input is read (item 1199), before the solve's data"
+cases = ["err.repeated_key_of_an_efficiency/*"]
+removed = ["[print] Inputs prepared *", "[print] Solve start: *", "[error *.FlexDataIntegrityError] node.penalty_up: 2 authored rows share *"]
+added = [
+  "[error *.FlexToolConfigError] The key 'p2020' stands twice in a map of the input data, *",
+  "    | Entity class: group", "    | Entity: electricity", "    | Alternative: *", "    | Parameter: co2_price",
+]
+
+[[accepted]]
+reason = "the input is read first, so the message of an unreadable value comes once, not in the log and as the error"
+cases = ["err.unreadable_number/*"]
+removed = [
+  "[log ERROR] Input data found in a parameter could not be read.", "    | Entity class: unit", "    | Entity: coal_plant",
+  "    | Alternative: *", "    | Parameter: existing", "    | Parameter type: float", "    | Reason: Could not decode *",
+]
+added = []
+
+[[accepted]]
+reason = "an unreadable map is named by entity and parameter instead of a traceback (item 1206, 2)"
+cases = ["err.unreadable_map/*", "err.unreadable_solve_map/*"]
+removed = ["[error *Error] *Expecting value: line 1 column 12 (char 11)"]
+added = [
+  "[error *.FlexToolConfigError] Input data found in a parameter could not be read.",
+  "    | Entity class: *", "    | Entity: *", "    | Alternative: *", "    | Parameter: *", "    | Parameter type: map",
+  "    | Reason: Could not decode *",
+]
+
+[[accepted]]
+reason = "the data version is checked before the values"
+cases = ["err.old_data_version_and_bad_input/*"]
+removed = ["[error *] Input values out of range:", "    |   unit 'coal_plant' efficiency = -1 *"]
+added = [
+  "[error *.FlexToolConfigError] The input database is at FlexTool data version 90; *", "    | Migrate it first: *",
+  "    | or add --migrate *", "    | A frozen database *", "    | (The FlexTool window migrates *",
+]
+
+[[accepted]]
+reason = "FlexTool's own message for a database of an older Spine schema instead of a traceback (item 1206, 1)"
+cases = ["err.old_spine_schema/*"]
+removed = ["[error spinedb_api.exception.SpineDBVersionError] *"]
+added = [
+  "[error *.FlexToolConfigError] The SpineDB schema of the input database is older *", "    | Migrate it first: *",
+  "    | or add --migrate *", "    | A frozen database *", "    | (The FlexTool window migrates *",
+]
+
+[[accepted]]
+reason = "FlexTool's own message for a database of a newer Spine schema instead of a traceback (item 1206, 1)"
+cases = ["err.newer_spine_schema/*"]
+removed = ["[error spinedb_api.exception.SpineDBVersionError] *"]
+added = ["[error *.FlexToolConfigError] The SpineDB schema of the input database is newer *"]
+
+[[accepted]]
+reason = "FlexTool's own message for a scenario that the database does not have instead of a traceback (item 1206, 3)"
+cases = ["err.unknown_scenario/*"]
+removed = ["[error spinedb_api.exception.SpineDBAPIError] Scenario 'no_such_scenario' not found."]
+added = ["[error *.FlexToolConfigError] The input database has no scenario 'no_such_scenario'."]
