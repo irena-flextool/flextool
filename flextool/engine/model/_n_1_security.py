@@ -6,7 +6,8 @@ rows n_1_rating_{forward,back}.
 
 :func:`rows_to_write` is the one place that says which rows (line, outage, step) are written: those of ``FlexData.n_1_rows`` when it
 is set, else all that can bind (:func:`candidates`).  :func:`add_constraints` writes the rows of the list it gets and makes no choice
-of its own.
+of its own.  A solve that is repeated with only the rows that matter sets ``n_1_rows``: :mod:`._n_1_check` finds them,
+``solve/_orchestration/_n_1_rounds.py`` repeats the solve.
 """
 from __future__ import annotations
 
@@ -108,10 +109,15 @@ def rows_to_write(d: "FlexData") -> pl.DataFrame:
     :func:`candidates` × the steps of their case (``n_1_case``)."""
     if d.n_1_rows is not None:
         return d.n_1_rows.select("p", "o", "d", "t").sort("p", "o", "d", "t")
+    return _on_steps_of_cases(d, candidates(d))
+
+
+def _on_steps_of_cases(d: "FlexData", pairs: pl.DataFrame) -> pl.DataFrame:
+    """``(p, o, d, t)`` of the *pairs* ``(p, o, d, c)`` in the steps of their case, in the dtypes of the rows."""
     keyed = d.dt.select("d", "t").with_columns(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8)).join(
         d.n_1_case.select(pl.col("d").cast(pl.Utf8).alias("_d"), pl.col("t").cast(pl.Utf8).alias("_t"), "c"),
         on=["_d", "_t"])
-    return (candidates(d).rename({"d": "_d"}).join(keyed, on=["_d", "c"])
+    return (pairs.rename({"d": "_d"}).join(keyed, on=["_d", "c"])
             .select(pl.col("p").cast(d.n_1_pair.schema["p"]), "o", "d", "t").sort("p", "o", "d", "t"))
 
 
@@ -150,12 +156,12 @@ def add_variables(b: "_Build") -> None:
     if rows.height == 0:
         return
     b.n_1_rows = rows
-    size = dict(rows=2 * rows.height, lines=rows["p"].n_unique(), outages=rows["o"].n_unique(), steps=d.dt.height)
-    solve = run_warnings.complete_solve(b.solve_name)
-    write_log_only("N-1 security of solve {solve}: {lines} lines x {outages} outages x {steps} steps, {rows} rows (two "
-                   "directions, without the rows that cannot matter)".format(solve=b.solve_name, **size))
-    if size["rows"] > MANY_ROWS:
-        run_warnings.note("W-0409", [solve], per_run=True, **size)
+    if d.n_1_rows is None:      # a solve with chosen rows says how many it has itself
+        size = dict(rows=2 * rows.height, lines=rows["p"].n_unique(), outages=rows["o"].n_unique(), steps=d.dt.height)
+        write_log_only("N-1 security of solve {solve}: {lines} lines x {outages} outages x {steps} steps, {rows} rows (two "
+                       "directions, without the rows that cannot matter)".format(solve=b.solve_name, **size))
+        if size["rows"] > MANY_ROWS:
+            run_warnings.note("W-0409", [run_warnings.complete_solve(b.solve_name)], per_run=True, **size)
     index = rows.select("p", "d", "t").unique().sort("p", "d", "t")
     b.n_1_partition = _partition(d, rows)
 
@@ -164,8 +170,9 @@ def add_variables(b: "_Build") -> None:
     # vq_n_1_overload_forward[p,d,t], vq_n_1_overload_back[p,d,t] ≥ 0   ∀ (p,o,d,t) ∈ rows_to_write
     # Flow of line p after the worst outage above its rating after an outage, MW, in the direction of the line
     # and against it.  Any overload means that the network is not N-1 secure.  A line whose every row is averaged
-    # over coarse steps has one per coarse step.
-    steps = _line_steps(rows, b.n_1_partition)
+    # over coarse steps has one per coarse step, also when only some of its rows are written (n_1_rows): it is the same
+    # overload that the rows left out would have.
+    steps = _line_steps(*_rows_of_the_lines(d, rows, b.n_1_partition))
     b.vq_n_1_overload = tuple(
         _coarse_flows.alias(b, b.m.add_var(name, ("p", "d", "t"), _coarse_flows.domain(b, index, steps), lower=0.0),
                             index, steps)
@@ -183,6 +190,44 @@ def _partition(d: "FlexData", rows: pl.DataFrame) -> "pl.DataFrame | None":
                          keys.join(failing, on="o").select("p", "o", kind=pl.lit("p"), e="e")]).sort("p", "o", "kind", "e")
     steps = coarse_row_partition(d, "n_1_rating", members)
     return steps.with_columns(pl.col(c).cast(rows.schema[c]) for c in ("p", "o", "d", "t")) if steps.height > 0 else None
+
+
+def coarse_classes(d: "FlexData", pairs: pl.DataFrame) -> "tuple[pl.DataFrame, pl.DataFrame]":
+    """The coarse steps of the rows of *pairs* ``(p, o)`` (Utf8) without a list pair × step: ``(p, o, k)`` with the class k of each
+    pair, and ``(k, d, b_first, t, w)`` (:func:`_partition`) of the classes whose rows can be averaged over coarse steps.  The pairs of a
+    class have the same coarse steps: their lines have, and so do the parts that fail."""
+    def numbered(frame: pl.DataFrame, key: str, name: str) -> pl.DataFrame:
+        """*frame* with *name*, the number of its *key* (from 1), in its place."""
+        numbers = frame.select(key).unique().sort(key).with_row_index(name, offset=1).with_columns(pl.col(name).cast(pl.Int64))
+        return frame.join(numbers, on=key).drop(key)
+
+    steps = d.process_coarse_step.select(pl.col("p", "d", "b_first", "t").cast(pl.Utf8)).sort("p", "d", "t")
+    layout = numbered(steps.group_by("p", maintain_order=True).agg(
+        pl.concat_str("d", "b_first", "t", separator=" ").str.join(",").alias("steps")), "steps", "layout")
+    of_line = pairs.select("p").unique().join(layout, on="p", how="left").select("p", line=pl.col("layout").fill_null(0))
+    of_outage = (d.n_1_outage_arc.select(pl.col("o", "p").cast(pl.Utf8)).unique().join(layout, on="p", how="left")
+                 .group_by("o").agg(pl.col("layout").fill_null(0).unique().sort().cast(pl.Utf8).str.join(",").alias("lost")))
+    classed = numbered(pairs.join(of_line, on="p").join(of_outage, on="o")
+                       .select("p", "o", like=pl.concat_str("line", "lost", separator="|")), "like", "k")
+    one = classed.sort("k", "p", "o").unique("k", keep="first", maintain_order=True)
+    part = _partition(d, one.select("p", "o").join(d.dt.select("d", "t").head(1), how="cross"))
+    if part is None:
+        return classed, pl.DataFrame(schema={"k": pl.Int64, "d": pl.Utf8, "b_first": pl.Utf8, "t": pl.Utf8, "w": pl.Float64})
+    return classed, part.join(one, on=["p", "o"]).select("k", pl.col("d", "b_first", "t").cast(pl.Utf8), "w")
+
+
+def _rows_of_the_lines(d: "FlexData", rows: pl.DataFrame, part: "pl.DataFrame | None") -> "tuple[pl.DataFrame, pl.DataFrame | None]":
+    """All rows of the lines in the chosen *rows*, and their coarse steps *part*, as far as :func:`_line_steps` needs them: of the
+    pairs of a line with the same coarse steps and the same cases one."""
+    if d.n_1_rows is None or part is None:
+        return rows, part
+    chosen = candidates(d).join(rows.select(pl.col("p").cast(pl.Utf8)).unique(), on="p", how="semi")
+    classed, _steps = coarse_classes(d, chosen.select("p", "o").unique())
+    cases = chosen.sort("d", "c").group_by("p", "o", maintain_order=True).agg(
+        pl.concat_str("d", "c", separator=" ").str.join(",").alias("cases"))
+    one = classed.join(cases, on=["p", "o"]).sort("p", "o").unique(["p", "k", "cases"], keep="first")
+    all_rows = _on_steps_of_cases(d, chosen.join(one, on=["p", "o"], how="semi"))
+    return all_rows, _partition(d, all_rows)
 
 
 def overload_cells(d: "FlexData") -> pl.DataFrame:
@@ -267,7 +312,8 @@ def add_constraints(b: "_Build") -> None:
     # ± (own[p,o,d] · f[p,d,t] + factor[p,o,d] · f[o,d,t]) − vq_n_1_overload_{forward,back}[p,d,t]
     #   − share[p,o,d] · R[p,d,t] · (invested[p,d] − retired[p,d])
     #   ≤ share[p,o,d] · R[p,d,t] · existing_count[p,d]
-    #   ∀ (p,o,d,t) ∈ rows_to_write   (+: forward, −: back)
+    #   ∀ (p,o,d,t) ∈ rows_to_write   (+: forward, −: back): all that can bind, or in a solve that is repeated with the
+    #   violated rows (solve.n_1_solve_method) those chosen so far (_n_1_check)
     #   f[p,d,t] = (v_flow − v_flow_back)[p,s,k,d,t] · unitsize[p], the flow before the outage, first to second node, MW
     #   f[o,d,t] = Σ_{(o,q,s,k) ∈ n_1_outage_arc} sign · (v_flow − v_flow_back)[q,s,k,d,t] · unitsize[q]
     #   R[p,d,t] = post_outage_rating_ratio[p,d,t] · availability[p,d,t] · unitsize[p], of a coarse line the

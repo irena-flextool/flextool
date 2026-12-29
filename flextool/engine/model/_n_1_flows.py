@@ -69,8 +69,8 @@ class OutageFlows:
     """The flows of the *lines* after the *outages* ``(p)`` / ``(o)``, both sorted by name.
 
     ``rating`` ``[line, step]``: the rating after an outage, MW, of all circuits (``R`` of the rows n_1_rating), with the
-    capacity of the solution (invested, retired); infinite or NaN without a limit.  Iterating gives, per period, case and
-    outage in the order of the names,
+    capacity of the solution (invested, retired); infinite or NaN without a limit.  Iterating gives, per period, outage in the
+    order of the names, and case,
 
         outage   the row of ``outages``
         at       the index of a ``[line, step]`` array for the lines and steps of this block
@@ -87,7 +87,7 @@ class OutageFlows:
     lost: np.ndarray
 
     def __iter__(self) -> "Iterator[tuple[int, tuple[np.ndarray, np.ndarray], np.ndarray, np.ndarray]]":
-        for (period, case, outage), pair in self.pairs.group_by("d", "c", "outage", maintain_order=True):
+        for (period, outage, case), pair in self.pairs.group_by("d", "outage", "c", maintain_order=True):
             at = np.ix_(pair["line"].to_numpy(), self.steps.of_case[period, case])
             after = (pair["own"].to_numpy()[:, None] * self.before[at]
                      + pair["factor"].to_numpy()[:, None] * self.lost[outage, at[1]])
@@ -121,5 +121,5 @@ def flows_after_outages(d: "FlexData", sol: "Solution", steps: Steps, pairs: pl.
         rating = steps.grid(line_rates(d, lines), lines, "rate") * steps.grid(capacity, lines, per=("d",))
     rating = np.where(rating < NO_CAPACITY, 0.0, rating)
     pairs = (pairs.join(lines.with_row_index("line"), on="p").join(outages.with_row_index("outage"), on="o")
-             .sort("d", "c", "outage", "line"))
+             .sort("d", "outage", "c", "line"))
     return OutageFlows(lines, outages, rating, steps, pairs, before, lost)
