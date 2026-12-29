@@ -21,7 +21,7 @@ Every such reader goes through this module:
 * :func:`net_flow_values` — the flows, those of a one-variable connection as its net flow;
 * :func:`expand_coarse` — the same for an LP-shaped long frame;
 * :func:`expand_steps` — the same with the coarse steps given: the reader of the output parquets
-  (:func:`flextool.process_outputs.read_highs_solution.extract_variable`).
+  (:func:`flextool.process_outputs.read_highs_solution.variable_cells`).
 
 A value is only ever written to a fine step that the LP does not have a column for, so an LP whose processes are
 all fine (no coarse process, or a solve that kept the process fine) is returned unchanged.  The raw horizon dump

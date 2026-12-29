@@ -7,7 +7,7 @@ they need comes from the solve's FlexData and provider.
 
 A variable the solve does not have (e.g. ``v_ramp_up`` without a ramp cost)
 gives a table with its rows and no columns
-(``read_highs_solution.extract_variable``).
+(``read_highs_solution.write_variable``).
 
 :class:`OutputWriterState` is this module's per-cascade scratch carrier.
 """
