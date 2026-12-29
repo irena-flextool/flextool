@@ -15,6 +15,9 @@
     and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, and the
     overload has its own line in the costs, *N-1 overload penalty*.
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
+  - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
+    of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  A solve chooses this
+    itself above 100 000 rows; `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
   The upgrade renames the values of a database.  An Excel workbook that an earlier FlexTool exported can still be imported.
 - **Leaving DC power flow out of a solve has a parameter of its own**, `solve.reduce_network_detail_method` (*none*,

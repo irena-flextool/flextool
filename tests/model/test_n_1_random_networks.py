@@ -10,6 +10,9 @@ lines (some parallel to another, some nodes with one line only: their outage spl
 circuits that may fail together, ratings after an outage of 1 to 1.5 times the capacity, and lines out of service in a step
 (``availability`` 0).  Three more networks have nodes that balance over the two steps together, so that some of their lines are
 coarse (one flow for both steps): only the tables are compared for them.
+
+Both comparisons are made for a solve with every outage and for one that is repeated with the violated ones (``solve.n_1_solve_method``).  The
+two are compared with each other in more kinds of models: every rating as before an outage, lines that can be built, integer start-ups.
 """
 from __future__ import annotations
 
@@ -20,7 +23,9 @@ import numpy as np
 import polars as pl
 import pytest
 
+from flextool.engine.model._n_1_security import candidates
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8, write_run_outputs
+from tests.model._n_1_db import ROLLING, SOLVE, names
 
 pytestmark = pytest.mark.solver
 
@@ -31,9 +36,10 @@ STEPS = ("t0001", "t0002")
 PENALTY = 40.0
 #: Every node has a unit at this cost beside its own, so that no load is shed.
 LAST_RESORT = 3000.0
+METHODS = pytest.mark.parametrize("method", ["all_constraints", "violated_constraints"])
 
 
-def _network(seed: int) -> dict:
+def _network(seed: int, *, ratio: float | None = None, coarse: bool = False) -> dict:
     rng = random.Random(seed)
     nodes = [f"s{seed}n{i}" for i in range(rng.randint(3, 6))]
     pairs = [(nodes[i], nodes[rng.randrange(i)]) for i in range(1, len(nodes))]
@@ -45,22 +51,23 @@ def _network(seed: int) -> dict:
         lines[f"s{seed}l{i}"] = {
             "ends": rng.sample(ends, 2), "x": round(rng.uniform(0.05, 0.4), 3), "circuits": circuits,
             "mw": round(rng.uniform(40.0, 120.0) / circuits, 1), "together": circuits == 2 and rng.random() < 0.5,
-            "ratio": round(rng.uniform(1.0, 1.5), 2),
+            "ratio": round(rng.uniform(1.0, 1.5), 2) if ratio is None else ratio,
             "available": {t: 0.0 if rng.random() < 0.1 else round(rng.uniform(0.7, 1.0), 2) for t in STEPS}}
     # The two nodes of a line, and each other node with a chance of one half.
-    coarse = {n for n in nodes if n in pairs[0] or rng.random() < 0.5} if seed in COARSE_SEEDS else set()
-    return {"nodes": nodes, "lines": lines, "coarse": coarse,
+    coarse_nodes = {n for n in nodes if n in pairs[0] or rng.random() < 0.5} if coarse or seed in COARSE_SEEDS else set()
+    return {"nodes": nodes, "lines": lines, "coarse": coarse_nodes,
             "cost": {n: round(rng.uniform(10.0, 90.0), 2) for n in nodes},
             "size": {n: round(rng.uniform(80.0, 250.0), 1) for n in nodes},
             "demand": {n: {t: round(rng.uniform(0.0, 160.0), 1) for t in STEPS} for n in nodes}}
 
 
-def _database(networks: list[dict]) -> tuple[list, list]:
+def _database(networks: list[dict], method: str) -> tuple[list, list]:
     def by_step(values: dict) -> list:
         return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
 
     ents: list = []
-    vals: list = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")]]
+    vals: list = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
+                  ["solve", SOLVE, "n_1_solve_method", b64(method)]]
     for k, net in enumerate(networks):
         ents.append(["group", f"g{k}", None])
         vals += [["group", f"g{k}", "transfer_method", b64("dc_power_flow_n_1")],
@@ -90,6 +97,12 @@ def _database(networks: list[dict]) -> tuple[list, list]:
                          ["connection", name, "virtual_unitsize", b64(line["mw"])],
                          ["connection", name, "circuits_fail_together", b64("yes" if line["together"] else "no")]]
     return ents, vals
+
+
+def rows_of_all(step) -> int:
+    """The rows (one direction) of every outage that can matter in the solve *step*."""
+    d = step.flex_data
+    return candidates(d).join(d.n_1_case.select(pl.col("d", "t").cast(pl.Utf8), "c"), on=["d", "c"]).height
 
 
 def _joined(a: str, b: str, lines: list[list[str]]) -> bool:
@@ -157,11 +170,14 @@ def _least_cost(net: dict, step: str) -> tuple[float, int]:
     return h.getInfo().objective_function_value, len(outages)
 
 
-def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory) -> None:
+@METHODS
+def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -> None:
     networks = [_network(seed) for seed in (*SEEDS, *COARSE_SEEDS)]
-    ents, vals = _database(networks)
+    ents, vals = _database(networks, method)
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="n1_random", base_chain=["init"], entities=ents, values=vals)
     [step] = steps.values()
+    rows = step.flex_data.n_1_rows
+    assert rows is None if method == "all_constraints" else 0 < 3 * rows.height < rows_of_all(step)
     flows = {(p, t): v for p, t, v in utf8(step.solution.value("v_flow")).select("p", "t", "value").iter_rows()}
     overload = {t: {} for t in STEPS}
     for side in ("forward", "back"):
@@ -210,7 +226,8 @@ def _on_steps(net: dict) -> dict[str, dict[str, dict]]:
     return out
 
 
-def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory) -> None:
+@METHODS
+def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, method) -> None:
     """The dispatch is the model's; the flows after each outage come from a power flow of the network that is left.  Per line and step the
     table has the largest |flow| / rating and the largest |flow| - rating of all of them (also of the outages whose row the model leaves
     out), each outage it names is one with the largest, and an outage that splits the network loses the flow of the line.  A node that
@@ -219,7 +236,7 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory) 
     from flextool.lean_parquet import read_lean_parquet
 
     networks = [_network(seed) for seed in (*SEEDS, *COARSE_SEEDS)]
-    ents, vals = _database(networks)
+    ents, vals = _database(networks, method)
     steps, work, scenario = _RUNS.get(tmp_path_factory, alt="n1_random", base_chain=["init"], entities=ents, values=vals, results=True)
     folder = write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp("n1_random_out"))
     [step] = steps.values()
@@ -282,3 +299,39 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory) 
     # Some line with one flow for both steps has an overload in both.
     assert any(net["coarse"].issuperset(line["ends"]) and all(expected_overload.get((name, "overload", t), 0.0) > 1.0 for t in STEPS)
                for net in networks for name, line in net["lines"].items())
+
+
+@pytest.mark.parametrize("kind", ["ratio_1", "coarse", "invest", "rolls", "integers"])
+@pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, kind, save_memory) -> None:
+    """The violated outages alone give the cost of all of them (guards ``_n_1_rounds`` and ``_n_1_check``, which only one side uses), with
+    HiGHS in this process and, as with ``--save-memory``, in one of its own."""
+    seeds = {"coarse": range(30, 42), "integers": (3, 4)}.get(kind, range(20, 26))
+    networks = [_network(seed, ratio=None if kind == "rolls" else 1.0, coarse=kind == "coarse") for seed in seeds]
+    extra: list = []
+    if kind == "invest":
+        extra = [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
+        extra += [["connection", line, name, b64(value)] for net in networks for line in net["lines"] for name, value in (
+            ("invest_method", "invest_no_limit"), ("invest_cost", 1.0), ("lifetime_technical", 20.0), ("discount_rate", 5.0))]
+    elif kind == "rolls":
+        extra = ROLLING
+    elif kind == "integers":
+        extra = [["solve", SOLVE, "solver_mip_gap", b64(0.0)]]
+        for net in networks:
+            for n, size in net["size"].items():
+                extra += [["unit", f"{n}u", name, b64(value)] for name, value in (
+                    ("existing", 2.0), ("virtual_unitsize", size / 2.0), ("startup_method", "integer"), ("startup_cost", 10.0),
+                    ("conversion_method", "min_load_efficiency"), ("min_load", 0.4), ("efficiency_at_min_load", 0.5), ("efficiency", 0.6))]
+    cost, rows = {}, {}
+    for method in ("all_constraints", "violated_constraints"):
+        ents, vals = _database(networks, method)
+        replaced = {tuple(str(x) for x in v[:3]) for v in extra}
+        vals = [v for v in vals if tuple(str(x) for x in v[:3]) not in replaced] + extra
+        steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=f"n1_{kind}_{method[:3]}_{int(save_memory)}", base_chain=["init"], entities=ents, values=vals,
+                                      warm=not save_memory)
+        cost[method] = sum(step.obj for step in steps.values())
+        rows[method] = [step.flex_data.n_1_rows for step in steps.values()]
+        assert len(steps) == (2 if kind == "rolls" else 1)
+    assert cost["violated_constraints"] == pytest.approx(cost["all_constraints"], rel=1e-7)
+    assert all(r is None for r in rows["all_constraints"])
+    assert all(0 < 2 * r.height < rows_of_all(step) for r, step in zip(rows["violated_constraints"], steps.values()))

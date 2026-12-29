@@ -427,9 +427,9 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`existing` to one without it."),
     _w("W-0409", "many rows of N-1 security: {rows} ({lines} lines, {outages} outages, {steps} steps)",
        "N-1 security makes a very large problem", _DC,
-       "Each protected line has two rows per outage and time step, which is more than 5 million rows here. The solve "
-       "can take very long or run out of memory.\n\n"
-       "**How to fix:** solve fewer steps at a time (`solve_mode` *rolling_window*), protect fewer lines (a group with "
+       "Each protected line has two rows per outage and time step, which is more than 5 million rows here, and the solve has all of "
+       "them (`n_1_solve_method` *all_constraints*, or a Benders solve). It can take very long or run out of memory.\n\n"
+       "**How to fix:** set `n_1_solve_method` to *automatic* (without Benders), solve fewer steps at a time (`solve_mode` *rolling_window*), protect fewer lines (a group with "
        "`n_1_monitored_lines`), or list the outages that matter (`group__connection` of the `dc_power_flow_n_1` group). A "
        "`post_outage_rating_ratio` above 1 also leaves out rows that cannot matter.",
        severity=NOTE),

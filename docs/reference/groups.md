@@ -55,7 +55,18 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 - plan the investments without it (`reduce_network_detail_method` *n_1* in the investment solve) and check them in a dispatch solve with it, or
 - keep it in both, so that the lines are reinforced for N-1.
 
-**Size.** Each protected line has two rows per outage and time step: 177 lines with 177 outages have 1.3 million rows in a day. The run log gives the number for each solve. Rows that cannot matter are left out, which happens more with ratios above 1. For long solves, roll through the year, protect fewer lines or list fewer outages (note W-0409 tells when there are more than 5 million rows).
+**Size.** Each protected line has two rows per outage and time step: 177 lines with 177 outages have 1.3 million rows in a day. Rows that cannot matter are left out, which happens more with ratios above 1. Few of the others matter, but which ones is only known from a solution. The solve's `n_1_solve_method` says how they are found:
+
+- *automatic* (default): *all_constraints* up to 100 000 rows in the solve or roll, *violated_constraints* above that.
+- *all_constraints*: one solve with every row.
+- *violated_constraints*: the first solve has none of these rows. FlexTool then computes the flows after **every** outage, adds the rows that are violated, and solves again until none is. The day above takes 4 solves with at most 1 600 rows, and 4 seconds instead of 79.
+
+The cost of the result is the same. Where several dispatches cost the same, the two can choose different ones, and in a rolling solve the next roll then starts from another state. The console says after how many solves a solve is N-1 secure, or that it is not because an overload is paid for, and the run log has a line for each solve. A run whose solve is still not done after 30 solves stops with an error; use *all_constraints* there.
+
+- A roll, and the next solve of a chain, starts with the outages that mattered in the one before it, so it often needs one solve only. All outages are checked again whatever it starts with.
+- With *integer* start-ups or other integer variables every repeat is a whole integer problem. If that takes too long, compare with *all_constraints*, or leave the integers out (`reduce_unit_detail_method`).
+- A time limit of the solver holds for each of the solves.
+- With `decomposition` *benders* every row is written: *automatic* does so, and *violated_constraints* is an input error. Note W-0409 tells when a solve gets more than 5 million rows. Then solve fewer time steps at a time, protect fewer lines or list fewer outages.
 
 ## Limits for nodes
 

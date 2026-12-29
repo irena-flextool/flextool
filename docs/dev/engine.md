@@ -316,7 +316,8 @@ non-synchronous share), `_cumulative_invest` (investment floors and
 group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_n_1_security` (the flows after each outage; its
 `rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
-`candidates`; `_n_1_flows` gives the flows after each outage from a solution), `_exact` (direction switch of `exclusive_mip` connections),
+`candidates`; `_n_1_flows` gives the flows after each outage from a solution, `_n_1_check` the rows that a
+solution breaks), `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
 Small helpers shared by these live in `_common`. A term that asks what a process takes from or gives to a
@@ -1034,6 +1035,8 @@ The loop that drives them is the `solve/_orchestration/` package: `_entry`
 (`run_chain_from_db`, `run_orchestration`), `_cascade` (`_drive_cascade` and its
 per-sub-solve `_run_one`: load, solve, outputs, handoff), `_lp_solver` (`LpSolver.solve(data, settings)`: build or
 warm reuse, scale, solve, unscale, accept or reject; it can be called again for the same sub-solve with other data),
+`_n_1_rounds` (`solve_until_done`, the driver that repeats a solve with other data until a `Rounds` object is content, and
+`N1Rounds`, which adds the violated N-1 rows: `solve.n_1_solve_method`),
 `_highs_options` (the HiGHS option set of a sub-solve), `_autoscale_hooks` (the
 autoscale steps around a solve), `_guards` (solve-chain guards and the realization
 solves of stochastic solves), `_steps` (`OrchestrationStep`) and `_memory` (the

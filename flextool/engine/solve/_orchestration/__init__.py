@@ -49,6 +49,7 @@ Modules
 * ``_steps`` — :class:`OrchestrationStep`, :class:`SnapshotSolution`, the objective-scale outputs.
 * ``_guards`` — guards of the solve chain and the realization solves of stochastic solves.
 * ``_lp_solver`` — one solve: :class:`LpSolver` builds, scales, solves, unscales and judges the LP of given data.
+* ``_n_1_rounds`` — a solve repeated until its solution holds for every outage of N-1 security.
 * ``_cascade`` — the master loop, :func:`_drive_cascade`.
 * ``_entry`` — :func:`run_orchestration` and :func:`run_chain_from_db`.
 """

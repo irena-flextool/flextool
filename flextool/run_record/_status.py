@@ -658,6 +658,7 @@ class RunRecorder:
                 "warm_used": None,
                 "benders": None,
                 "reduced": None,
+                "times_solved": None,
                 "log_anchor": log_anchor,
             }
             solves = self._status["solves"]
@@ -683,6 +684,15 @@ class RunRecorder:
             entry["reduced"] = {"unit": str(unit), "system": str(system), "network": str(network),
                                 "summary": None if summary is None else str(summary)[:_MESSAGE_LIMIT]}
             self._write()
+
+    @_flushing
+    def solve_repeated(self, solves: int) -> None:
+        """The running solve was solved *solves* times, each time with more N-1 rows (``solve.n_1_solve_method``): ``times_solved``,
+        None of a solve that is solved once by its method."""
+        with self._lock:
+            if self._current is not None:
+                self._current["times_solved"] = int(solves)
+                self._write()
 
     @_flushing
     def solve_classified(

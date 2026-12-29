@@ -27,6 +27,7 @@ Model changes (results will remain the same):
 - Switch off the scenario plots (png) when the result viewer is enough; it shows every plot from the results. To see where a run's time goes, phase by phase, use `flextool-time-runs`. See: [Check that exercises run fast enough](../terminal_workflow.md#check-that-exercises-run-fast-enough)
 - When using HiGHS solver: presolve is on by default and parallel mode is off. To try parallel mode, set `parallel = on` in your solve's `solver_arguments` map or give HiGHS more threads (`--highs-threads` in the terminal; more than 1 turns parallel mode on). Keep HiGHS parallel off when executing multiple scenarios in parallel. See [HiGHS](../solvers/highs.md).
 - Especially with MIP problems, consider using a commercial solver like CPLEX (license required). See: [How to use CPLEX as the solver](#how-to-use-cplex-as-the-solver)
+- With [N-1 security](../reference/groups.md#n-1-security), keep the solve's `n_1_solve_method` at *automatic* (default). A large solve is then solved a few times with only the outages that matter, in a fraction of the time and memory of one solve with all of them. In a rolling solve most rolls need one solve only.
 
 Model changes (results will be affected):
 

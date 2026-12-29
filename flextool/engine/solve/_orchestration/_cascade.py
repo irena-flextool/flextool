@@ -65,6 +65,7 @@ from flextool.engine.solve._orchestration._guards import (
     _spawn_realized_dispatch_siblings,
 )
 from flextool.engine.solve._orchestration._lp_solver import LpSolver, SolveSettings
+from flextool.engine.solve._orchestration._n_1_rounds import n_1_rounds, refuse_with_benders, solve_until_done
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +340,9 @@ def _drive_cascade(
             # consume these; the consume-side guard fires only for Benders
             # predecessors NOT in this set.
             self._benders_invest_handoff_names: set[str] = set()
+            # The pairs (line, outage) at their limit in the last sub-solve that was solved in rounds for N-1 security: the
+            # first guess of the next one (``_n_1_rounds``).
+            self._n_1_pairs = None
             # The BendersResult of the Benders solve just run (``_run_benders_solve``), read by its final solve.
             self._benders_result = None
 
@@ -1190,7 +1194,9 @@ def _drive_cascade(
             # The Benders incumbent of this solve when its final solve (item 287) runs below: the whole model,
             # built as a monolithic solve, with every investment decision fixed to it.  ``None`` otherwise.
             _bfinal = None
+            _n_1_method = state.solve.n_1_solve_method_for(complete_solve_name)
             if state.solve.decomposition_for(base_solve_name) == "benders":
+                refuse_with_benders(data, _n_1_method, base_solve_name)
                 from flextool.engine.solve._benders_final import final_solve_on
                 _final_on = final_solve_on(run_options)
                 # Without the final solve a Benders solve writes no outputs, so it has no raw dump either.
@@ -1308,8 +1314,17 @@ def _drive_cascade(
                 pinned_investments=_bfinal.invest_solution_vars if _bfinal is not None else None,
                 memory_recorder=_memrec_local if _emit_phase else None,
             )
+            # N-1 security with many rows: solved in rounds, each with the rows that the last solution breaks.  The final solve of
+            # a Benders solve has all rows, as its master and regions have.
+            _n_1 = None if _bfinal is not None else n_1_rounds(data, _n_1_method, _settings.roll_label, self._n_1_pairs)
             try:
-                _outcome = self._lp_solver.solve(data, _settings)
+                if _n_1 is None:
+                    _outcome = self._lp_solver.solve(data, _settings)
+                else:
+                    _outcome, _n_solves = solve_until_done(self._lp_solver, _n_1, _settings)
+                    run_record.active().solve_repeated(_n_solves)
+                    if _n_1.at_limit is not None:
+                        self._n_1_pairs = _n_1.at_limit
             except (MemoryError, SolveOutcomeError, FlexToolSolveOutcomeError) as _solve_exc:
                 # A configuration, licence or internal error (an option the solver refuses, a missing binary or
                 # licence, a solution file that does not line up) is not caught: the run fails, as it would

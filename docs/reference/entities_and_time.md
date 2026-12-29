@@ -142,6 +142,10 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
     - *reduce_system_detail_method*: choice. System detail this solve leaves out: reserves, inertia limits or non-synchronous limits. Default `none`.
     - *reduce_network_detail_method*: (extension *transfer physics*) choice. Network detail this solve leaves out: N-1 security, or the DC power flow. Default `none`.
 
+  - N-1 security (extension *transfer physics*):
+
+    - *n_1_solve_method*: choice. How a solve with [N-1 security](groups.md#n-1-security) finds the outages that matter: *all_constraints* solves once with every outage, *violated_constraints* solves several times, each time with the outages that the last solution did not survive, and *automatic* (default) takes the first for small problems and the second for large ones (more than 100 000 rows in the solve or roll). The cost is the same. A realization solve is solved as its parent is.
+
   - For commercial solvers:
 
     - *solver_precommand* is not used: FlexTool never runs commands stored in a database (FlexTool 3 ran it in front of CPLEX). It is kept only so that older databases still read, and a value gives a warning; to hold a floating licence, use the solver's own licence server setup.
