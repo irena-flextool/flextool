@@ -192,7 +192,7 @@ the feature is untouched. A level that finds nothing to leave out says so in the
 What each value removes:
 
 - `none` removes nothing.
-- `integers` removes: whole units online (they become continuous), [capacity in whole units](connections.md#capacity-in-whole-units) (any capacity can be decided) and the `exclusive_mip` connection method (those connections become *regular*).
+- `integers` removes: whole units online (they become continuous), [capacity in whole units](connections.md#capacity-in-whole-units) (any capacity can be decided, and an AC line can be in the network in part) and the `exclusive_mip` connection method (those connections become *regular*).
 - `integers_ramps` removes: what `integers` removes, and the ramp limits and ramp costs.
 - `integers_min_limits` removes: what `integers` removes, and min load, the `min_share_of_min_load` floors and the minimum up and down times. A `min_load_efficiency` unit more efficient at min load than at full load runs at its full-load efficiency.
 - `integers_ramps_min_limits` removes: what `integers` removes, the ramp limits and ramp costs, and the min limits.

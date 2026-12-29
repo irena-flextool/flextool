@@ -27,8 +27,8 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._lp_rows import assert_same_lp
-from tests.engine._unit_db import RunCache, b64, build, cstr_over, unitsize, utf8
-from tests.model._n_1_db import SOLVE
+from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, cstr_over, unitsize, utf8
+from tests.model._n_1_db import SOLVE, dc_model
 from tests.model.test_whole_units import CAN_BUILD, ENDS, _decided, _from_a, _model, _per_hour
 
 pytestmark = pytest.mark.solver
@@ -242,6 +242,34 @@ def test_a_rating_above_the_capacity_is_in_the_bound(tmp_path_factory) -> None:
     step = _step(tmp_path_factory, _ac(NEW, 180.0, {"ac": ("A", "C", more), "cb": ("C", "B", more)}, x=1600.0))
     assert _big_m(step) == [pytest.approx(240.0)]
     assert _per_hour(step) == pytest.approx(5400.0, rel=1e-7)
+
+
+@pytest.mark.parametrize("x, cost", [(1400.0, 5900.0), (1600.0, 6000.0)], ids=["built", "not_built"])
+def test_nodes_that_balance_over_two_steps(tmp_path_factory, x, cost) -> None:
+    """One flow and one angle for both steps, one pair of rows with the mean of M.  The steps are alike, so the values are those of one step."""
+    ents, vals = _ac(NEW, 180.0, {"ac": AC, "cb": CB}, x=x)
+    ents += [["group", "slow", None], *(["group__node", ["slow", n], None] for n in "ABC")]
+    step = _step(tmp_path_factory, (ents, [*vals, ["group", "slow", "new_stepduration", b64(2.0)]]))
+    assert _per_hour(step) == pytest.approx(cost, rel=1e-7)
+    problem = build(step.flex_data)
+    for side in ("max", "min"):
+        assert cstr_over(problem, f"dc_flow_switched_{side}_coarse").height == 1 and cstr_over(problem, f"dc_flow_switched_{side}") is None
+
+
+def test_each_forecast_has_its_own_lines(tmp_path_factory) -> None:
+    """Load 180 at B and wind there: 40 MW in the forecast *high*, 20 and then 10 in *low*.  The line saves 30 for each MW of the load left above 100, up to 150: 1200
+    in *high*, 1500 in *low*.  At X = 1350 it is built in *low* only."""
+    beside = {"link": ("A", "B", _new_line(1350.0)), "ac": AC, "cb": CB}
+    ents, vals = dc_model(beside, 180.0, method="dc_power_flow_n_0")
+    ents += [["unit", "wB", None], ["unit__outputNode", ["wB", "B"], None], ["unit__node__profile", ["wB", "B", "wprof"], None],
+             ["group__unit", ["stoch_g", "wB"], None]]
+    vals = [v for v in vals if v[0] != "timeset"] + [
+        ["unit", "wB", "existing", b64(100.0)], ["unit", "wB", "conversion_method", b64("none")],
+        ["unit__node__profile", ["wB", "B", "wprof"], "profile_method", b64("upper_limit")], ["solve", "stoch_2p_inv", "solver_mip_gap", b64(0.0)]]
+    steps = _RUNS.get(tmp_path_factory, alt="lis_fan", base_chain=["init", "base", "stoch", "recourse"], entities=ents, values=vals,
+                      fixture_json=FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json")[0]
+    in_service = _in_service(next(iter(steps.values())).solution)
+    assert in_service == {"p2035_high": 0.0, "p2035_low": 1.0, "p2040_high": 0.0, "p2040_low": 1.0}
 
 
 def test_without_the_power_flow_only_the_units_are_whole(tmp_path_factory) -> None:

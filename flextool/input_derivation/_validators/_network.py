@@ -194,7 +194,7 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
             if (n1 in nodes) == (n2 in nodes):
                 continue
             run_warnings.warn("W-0104", (conn, g), details={
-                (conn, g): "a DC power-flow line" if conn in dc_pf else "use transfer_method exclusive_mip"})
+                (conn, g): "an AC line modelled with the DC power flow" if conn in dc_pf else "use transfer_method exclusive_mip"})
 
 
 def validate_ladder_methods(db, logger: logging.Logger) -> None:

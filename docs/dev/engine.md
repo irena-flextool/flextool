@@ -395,7 +395,7 @@ off by clearing their switch fields before the build ([Solve-level detail reduct
 ramp-cost set, `*min_limits` the min-load and min-time sets, `reserves` the `has_reserve` gate, `inertia` /
 `non_synchronous` the group sets behind `has_inertia` / `has_non_sync`, `n_1` (network) the N-1 fields, and `dc_power_flow` (network) those and the DC sets.
 `integers*` keeps the online flags and sets `relax_integrality`, which `_online` and `_exact` read as
-`integer=not d.relax_integrality`, and with which `_whole_units` adds nothing. The capacity margin is never cleared.
+`integer=not d.relax_integrality`, and `_dc_power_flow` for `v_line_in_service`, and with which `_whole_units` adds nothing. The capacity margin is never cleared.
 
 **Dense axes.** `_prepare` also declares FlexTool's dense trailing axes,
 `m.declare_dense_axes(("d", "t"))` — `(period, timestep)`. polar-high then
@@ -522,7 +522,9 @@ For a unit, connection or storage node `e` in period `d`:
     extends at most what it has in service at its end of life (`maxExtend_cohort`), once;
   - with `capacity_integrality_method` *integer* (`process_whole_units`) each decision column of the process (`v_invest`,
     `v_divest`, `v_divest_built`, `v_extend`) equals an integer column of its own (`model/_whole_units.py`, `wholeInvest_p`
-    and the like).  The decisions are whole, `cap` need not be: `existing` can hold a part of a unit, which an `existing` per
+    and the like).  An AC line of the DC power flow whose `cap` the solve can bring to 0 or up from 0 (`dc_line_switched`) also has
+    the binary `v_line_in_service` = 1 exactly when `cap` ≥ 1, and `dc_flow_switched_{max,min}` with a bound M (`p_dc_line_big_m`,
+    `flex_data/_dc_network.py`) in place of `dc_flow_eq`.  The decisions are whole, `cap` need not be: `existing` can hold a part of a unit, which an `existing` per
     period can change from period to period, and an earlier solve that relaxes its integers hands on any size;
   - `cap[e,d] = existing[e,d] + invested[e,d] − retired[e,d]`.
 - `existing_mw[e,d]` (`p_entity_all_existing`, MW or MWh; the `existing` of

@@ -281,8 +281,8 @@ def _no_balance_dt(d) -> pl.DataFrame:
 
 
 DC_ONLINE_MESSAGE = (
-    "Connection(s) {names} have a startup_method but are in a DC power-flow group. A DC power-flow "
-    "line's flow is set by the voltage angles; switching it off would need line-switching constraints that "
+    "Connection(s) {names} have a startup_method but are in a DC power-flow group. The flow of an AC line "
+    "(modelled with the DC power flow) is set by the voltage angles; switching it off would need line-switching constraints that "
     "FlexTool does not have. Remove startup_method from these connections, or take them out of the DC "
     "power-flow group.")
 

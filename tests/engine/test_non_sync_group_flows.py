@@ -275,4 +275,4 @@ def test_dc_power_flow_line_crossing_warning(tmp_path_factory) -> None:
         _steps(tmp_path_factory, "ns_w_dcpf", ents, vals, NET)
     hits = [n for call in got.calls if call.code == "W-0104" for n in call.names]
     assert hits == ["west_north, gwe"], hits
-    assert got.detail("W-0104", "west_north, gwe") == "a DC power-flow line"
+    assert got.detail("W-0104", "west_north, gwe") == "an AC line modelled with the DC power flow"

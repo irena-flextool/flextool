@@ -67,7 +67,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(`no_losses_no_variable_cost`, and the lines of a `dc_power_flow_n_0` group, which use it "
        "internally) can flow both ways at once at no cost, so the optimiser can loosen the limit by up to the "
        "line capacity. The case is named as (connection, group). `is_DC` connections are not reported.\n\n"
-       "**How to fix:** use `transfer_method: exclusive_mip` for the connection (a DC power-flow line: check the results "
+       "**How to fix:** use `transfer_method: exclusive_mip` for the connection (an AC line modelled with the DC power flow: check the results "
        "for simultaneous flows both ways)."),
     _w("W-0105", "group's member nodes have different units of measure",
        "Group of nodes in different units of measure", _UOM,
@@ -423,7 +423,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "is named as (the network's groups, node).\n\n"
        "**How to fix:** nothing; set `reference_node` to choose it yourself.",
        severity=NOTE),
-    _w("W-0405", "AC line (modelled with the DC power flow) has no existing capacity",
+    _w("W-0405", "line has no existing capacity (AC line in the DC power flow)",
        "AC line without existing capacity", _DC,
        "The line has no `existing` capacity in any period. In a solve that cannot build it, it is not part of the "
        "network and changes nothing. In a solve that can invest in it, it holds the voltage angles of its two nodes "
@@ -434,7 +434,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** if the line exists, give its `existing`. For a new line that a solve can build, set `capacity_integrality_method` to "
        "*integer*, with the size of the line as `virtual_unitsize`: the line is then part of the network only when it is built, "
        "and the solve is an integer problem. The warning does not name such lines."),
-    _w("W-0413", "AC line (modelled with the DC power flow) has very little capacity left by an earlier solve",
+    _w("W-0413", "an earlier solve left very little capacity of an AC line (DC power flow)",
        "AC line with very little capacity", _DC,
        "Earlier solves built or left less than 1 % of a unit (`virtual_unitsize`) of the line. The line is part of the network with the "
        "full susceptance of its `reactance`, as a line of any size is, and its small rating limits the difference of the voltage angles of its two "

@@ -230,7 +230,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     for g, members in sorted(flagged.items()):
         if other := sorted(members - net.lines):
             errors.append(f"Group '{g}' has n_1_monitored_lines yes, but {', '.join(other)} "
-                          f"{'is no DC power-flow line' if len(other) == 1 else 'are no DC power-flow lines'}.  Take "
+                          f"{'is no AC line' if len(other) == 1 else 'are no AC lines'} (modelled with the DC power flow).  Take "
                           "them out of the group.")
     chosen = set().union(*flagged.values()) if flagged else set()
     monitored = {g: (lines & chosen) or lines for g, lines in lines_of.items()}

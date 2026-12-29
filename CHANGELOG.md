@@ -35,6 +35,9 @@
   plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
   - The limits stay in MW.  Limits that allow no whole number of units are an input error; a maximum below one unit gives a warning.
   - A partial unit in `existing` stays until its lifetime ends.
+  - An AC line that the solve does not build, retires completely or does not extend is not part of the network: the power flows as if it did
+    not exist.  Until now, and with *linear*, it holds the voltage angles of its two nodes equal, which makes the line look better than it is.
+    A new AC line is one unit at most.  Warning W-0405 now names *linear* lines only.
   - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
     whole units out of a solve.  Not available with Benders decomposition, nor with N-1 security for an AC line that the solve can
     retire or extend beyond its lifetime.

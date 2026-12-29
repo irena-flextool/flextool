@@ -78,6 +78,24 @@ limit.
 **The way out: let each solve start at the first hour that it realizes.** A storage that is bound over the periods then
 starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.
 
+### AC lines that the investment solve decides
+
+This is about AC lines modelled with the DC power flow, in an investment solve before a dispatch solve. The dispatch solve can have more
+detail: integer start-ups, or N-1 security (`transfer_method` *dc_power_flow_n_1*) that the investment solve leaves out with
+`reduce_network_detail_method` *n_1*.
+
+- **A line that got capacity has the same flows in both solves**, for the same data. Of a line of 100 MW with *linear* investments, 30 MW are an
+  ordinary line of 30 MW in the dispatch, with the full susceptance of its `reactance`.
+- **A *linear* line that got none differs.** In the investment solve it holds the voltage angles of its two nodes equal. In the
+  dispatch it is not part of the network, which is right. The same holds for a line that the investment solve retires
+  completely or does not extend. With `capacity_integrality_method` *integer* both solves leave the line out, so they agree here too
+  ([capacity in whole units](../reference/connections.md#capacity-in-whole-units)).
+- **A very small capacity is still a line.** With 0.01 MW a line has its full susceptance and holds the angles almost equal in the dispatch too.
+  Note W-0413 names the lines that earlier solves left with less than 1 % of a unit.
+- **A new line can make the network less secure.** A cheap plant at A serves 45 MW at B over a new line of 30 MW and a second path of 100 MW, 30 and
+  15 MW. When the second path fails, the new line must carry all of it, so with N-1 security the plant can produce 30 MW. Without the new line
+  it could produce 45 MW where N-1 security accepts the loss of the only path. Check such a plan in a dispatch solve with N-1 security.
+
 ### Solves that share a period
 
 Several solves of a sequence can realize parts of the same period. The later solve keeps the time that both realize (warning

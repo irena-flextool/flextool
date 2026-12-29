@@ -171,6 +171,28 @@ def _patch_dc_n_1(data: dict) -> dict:
         ["connection", "line_1_5", "post_outage_rating_ratio", 1.1]])
 
 
+def _patch_dc_lines_in_service(data: dict) -> dict:
+    """IEEE 14 bus, an investment solve with AC lines in whole units: two new ones (one the only way to a node of its own) and a line of two
+    circuits that can be retired; beside them a new linear line."""
+    def new(name: str, ends: list[str], method: str) -> tuple[list, list]:
+        return ([["connection", name], ["connection__node__node", [name, *ends]]],
+                [["connection", name, key, value] for key, value in dict(
+                    reactance=0.1, virtual_unitsize=50.0, invest_method="invest_total", invest_max_total=100.0, invest_cost=100.0,
+                    lifetime_technical=40.0, capacity_integrality_method=method).items()])
+
+    ents, vals = [["node", "far"], ["group__node", ["ac_network", "far"]]], []
+    for more in (new("new_1_4", ["bus_1", "bus_4"], "integer"), new("new_far", ["bus_4", "far"], "integer"),
+                 new("linear_3_5", ["bus_3", "bus_5"], "linear")):
+        ents, vals = ents + more[0], vals + more[1]
+    return _overlay(data, name="dc_lines_in_service", base=["base"], entities=ents, values=vals + [
+        ["node", "far", "node_type", "balance"], ["node", "far", "inflow", -20.0],
+        ["node", "far", "penalty_up", 5000.0], ["node", "far", "penalty_down", 5000.0],
+        ["solve", "dispatch", "invest_periods", {"type": "array", "value_type": "str", "data": ["p1"]}], ["solve", "dispatch", "realized_invest_periods", {"type": "array", "value_type": "str", "data": ["p1"]}],
+        ["connection", "line_1_5", "existing", 2.0], ["connection", "line_1_5", "virtual_unitsize", 60.0],
+        ["connection", "line_1_5", "invest_method", "retire_no_limit"], ["connection", "line_1_5", "fixed_cost", 10.0],
+        ["connection", "line_1_5", "lifetime_technical", 40.0], ["connection", "line_1_5", "capacity_integrality_method", "integer"]])
+
+
 def _patch_conn_online_roll(data: dict) -> dict:
     """One-way west_east with linear online variables in the rolling fullYear dispatch (horizon 36, jump
     24): every continuation roll carries the connection's online state."""

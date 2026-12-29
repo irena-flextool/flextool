@@ -243,13 +243,13 @@ def derive_dc_power_flow(
             "picks one).")
     if no_reactance:
         errors.append(
-            "Lines of a DC power-flow group need a reactance above 0 (their susceptance is base_MVA / "
+            "AC lines (modelled with the DC power flow) need a reactance above 0 (their susceptance is base_MVA / "
             "reactance): " + ", ".join(f"'{c}' ({why})" for c, why in sorted(no_reactance.items()))
             + ".  Give these connections a positive reactance, or take their nodes out of the group.")
     mixed_base = {c: g for c, g in sorted(line_base_mva.items()) if len(set(g.values())) > 1}
     if mixed_base:
         errors.append(
-            "Lines in several DC power-flow groups with different base_MVA (their susceptance is "
+            "AC lines in several DC power-flow groups with different base_MVA (their susceptance is "
             "base_MVA / reactance): " + "; ".join(
                 f"'{c}' (" + ", ".join(f"{g}: {v:g}" for g, v in sorted(gm.items())) + ")"
                 for c, gm in mixed_base.items())

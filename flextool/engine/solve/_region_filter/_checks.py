@@ -395,7 +395,7 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     dc_hit = sorted(procs & ({str(p) for p in dc_arcs.get_column("p").to_list()} if dc_arcs is not None else set()))
     if dc_hit:
         raise FlexToolConfigError(
-            "Benders decomposition: DC power-flow line(s) between regions (or between a region and the master, or held "
+            "Benders decomposition: AC line(s), modelled with the DC power flow, between regions (or between a region and the master, or held "
             "by the master for a user constraint over regions): "
             + ", ".join(dc_hit) + ".  The split cannot carry the voltage angles across the cut.  Put both nodes "
             "of the line in one region, or take the nodes out of the DC power-flow group.")
