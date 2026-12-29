@@ -137,8 +137,8 @@ def compute_slacks(par, s, v, r) -> None:
     levels = v.q_reserve.columns.columns
     scale = par.reserve_upDown_group_shortfall_scale
     r.q_reserves_dt = v.q_reserve.times(scale.with_levels(**dict(zip(levels, scale.columns.columns, strict=True))), missing="empty")
-    if scale.columns.height:         # its result table has the steps that the solve looks ahead to as empty rows
-        r.q_reserves_dt = r.q_reserves_dt.on_rows(scale.rows, missing="empty")
+    if scale.columns.height:         # its result table has the steps that the solve looks ahead to as empty rows; a solve without reserves has no scale
+        r.q_reserves_dt = r.q_reserves_dt.on_rows(labels_of_both(v.q_reserve.rows, scale.rows), missing="empty")
     r.q_reserves_d_sample, r.q_reserves_d = sample(r.q_reserves_dt), annualized(r.q_reserves_dt, par, power=True)
     prices = par.reserve_upDown_group_penalty
     prices = prices.factors(**dict(zip(levels, prices.rows.columns, strict=True)))
