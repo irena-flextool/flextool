@@ -70,9 +70,10 @@ def compute_connection_flows(par, s, v, r) -> None:
     # Expose combined directional flows (process, node) for use by calc_group_flows
     r.from_conn, r.to_conn = to_left.beside(to_right), from_left.beside(from_right)
 
-    # MWh over the realized steps of each period with their weights; out_ancillary scales them to a year.
+    # MWh over the realized steps of each period with their weights; out_ancillary scales them to a year.  No column without a realized step.
     weight = par.step_duration.times(par.timestep_weight)
-    r.connection_d, r.connection_losses_d = (table.times(weight).sum_rows(["period"]) for table in (r.connection_dt, r.connection_losses_dt))
+    r.connection_d, r.connection_losses_d = (table.times(weight).sum_rows(["period"]).at_columns(range(table.columns.height) if table.rows.height else ())
+                                             for table in (r.connection_dt, r.connection_losses_dt))
 
     # DC power flow: the angles and their differences per connection (no column without)
     r.angle_dt, r.connection_angle_diff_dt = v.angle, _angle_differences(v, s)

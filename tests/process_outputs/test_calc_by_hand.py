@@ -10,6 +10,7 @@ import polars as pl
 import pytest
 
 from flextool.process_outputs.calc_capacity_flows import compute_capacity_and_flows
+from flextool.process_outputs.calc_connections import compute_connection_flows
 from flextool.process_outputs.calc_costs import compute_costs
 from flextool.process_outputs.calc_group_flows import compute_group_flows
 from flextool.process_outputs.calc_piecewise import piecewise_excess
@@ -344,6 +345,20 @@ def test_operating_costs() -> None:
     assert r.costPenalty_d.to_dict() == pytest.approx({"p10": 43, "p5": 29})
     assert r.costOper_and_penalty_d.to_dict() == pytest.approx({"p10": 14547, "p5": 8669})
     assert len(r.costFee_d) == 0
+
+
+def test_connection_flows_and_a_run_without_a_realized_step() -> None:
+    """l gives 5, 0 and 8 MW to far and takes 6, 0 and 8 from n: 1, 0 and 0 MW are lost.  Weighted 2, 3 and 1 h: 10 and 8 MWh, losses -2 and 0 (what comes out less what goes in).  Without a
+    realized step the tables per step keep the connection, those per period have no column."""
+    flow = table({("l", "n", "l"): [6, 0, 8], ("l", "l", "far"): [5, 0, 8]}, *ARC)
+    s = SimpleNamespace(process_connection=labels(["l"], "process"), process_method=labels([("l", "one_way")], "process", "method"),
+                        process_source=labels([("l", "n")], "process", "source"), process_sink=labels([("l", "far")], "process", "sink"),
+                        connection_dc_power_flow=labels([], "connection"), process_source_sink=labels([("l", "n", "far")], *ARC))
+    v = SimpleNamespace(angle=table({}, "node"))
+    r = calculated(compute_connection_flows, _parameters(), s, v, SimpleNamespace(flow_dt=flow, flow_floor_dt=flow * 0.0))
+    assert cells(r.connection_d) == near({"l": [10, 8]}) and cells(r.connection_losses_d) == near({"l": [-2, 0]})
+    r = calculated(compute_connection_flows, _parameters(), s, v, SimpleNamespace(flow_dt=flow[:0], flow_floor_dt=flow[:0]))
+    assert list(r.connection_dt.columns) == ["l"] and r.connection_d.shape == (0, 0) and r.connection_losses_d.shape == (0, 0)
 
 
 def test_a_solve_whose_prices_are_all_0_costs_nothing() -> None:
