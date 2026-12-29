@@ -210,7 +210,7 @@ def _commodity_costs(par, s, v, r, step_x_rp: ResultTable) -> None:
     the LP's commodity_cost_* terms; a draw is MWh per start-up, its MW-average × step_duration (as a flow).  A node may have several
     commodities, each with its price: its flows pay them all.
 
-    A commodity without a price (``p_commodity_price``; e.g. one with a co2_content only) costs nothing.  Commodities priced on a price ladder (price_ladder_annual /
+    A commodity without a price (``p_commodity_price``; e.g. one with a co2_content only), or in a step without one, costs nothing.  Commodities priced on a price ladder (price_ladder_annual /
     price_ladder_cumulative) are priced from v_trade (:func:`_ladder_costs`) instead (#57) — the LP objective skips them in the flat
     commodity-price term (model/core/_objective.py _obj_commodity), so the flat-price
     output must too, or the ladder commodity would be double-priced."""
@@ -219,7 +219,7 @@ def _commodity_costs(par, s, v, r, step_x_rp: ResultTable) -> None:
     with_price = (s.commodity_node.join(par.commodity_price.columns, on="commodity", how="semi", maintain_order="left")
                   .join(s.commodity_with_ladder, on="commodity", how="anti", maintain_order="left"))
     for table, side, name in ((taken, "source", "cost_commodity"), (flows, "sink", "sales_commodity")):
-        cost = _of_commodity(table, with_price, side).times(par.commodity_price).times(step_x_rp)
+        cost = _of_commodity(table, with_price, side).times(par.commodity_price, missing="empty").times(step_x_rp)
         by_commodity, by_process = (cost.sum_columns([level]).column_order(level) for level in ("commodity", "process"))
         ladder = _ladder_costs(par, s, v, taken, flows, step_x_rp) if side == "source" else None
         if ladder is not None:
@@ -277,7 +277,8 @@ def _co2(par, s, r) -> None:
 
 
 def _process_costs(par, s, v, r, step_x_rp: ResultTable) -> None:
-    """The other operational costs, the start-ups and the ramps by process."""
+    """The other operational costs, the start-ups and the ramps by process.  A price table lacks the steps (periods) of a solve in which each of
+    its prices is 0: they cost nothing."""
     # Mod objective (~line 2347-2376): flow × unitsize × varCost × step_duration × timestep_weight × inflation / period_share ×
     # pdt_branch_weight.  The mod splits the ``other_operational_cost`` contribution into three sums keyed by ``pssdt_varCost_noEff``,
     # ``pssdt_varCost_eff_unit_source``/``_sink``, and ``_eff_connection``.  For ``min_load_efficiency`` processes the
@@ -287,7 +288,7 @@ def _process_costs(par, s, v, r, step_x_rp: ResultTable) -> None:
     # contributions, matching the objective.  See ``test_cost_aggregation_semantics.TestMinLoadEfficiencySectionTerm``.
     prices = par.process_source_sink_varCost
     priced = r.flow_dt.columns.join(prices.columns, on=r.flow_dt.columns.columns, how="semi", maintain_order="left")
-    r.cost_process_other_operational_cost_dt = (r.flow_dt.pick(priced).times(step_x_rp).times(prices).sum_columns(["process"]).pick(s.process, missing=0)
+    r.cost_process_other_operational_cost_dt = (r.flow_dt.pick(priced).times(step_x_rp).times(prices, missing="empty").sum_columns(["process"]).pick(s.process, missing=0)
                                                 .on_rows(step_x_rp.rows, missing=0))        # also the steps a single solve looks ahead to
     sizes = par.entity_unitsize.factors(process="entity")
 
@@ -299,7 +300,7 @@ def _process_costs(par, s, v, r, step_x_rp: ResultTable) -> None:
     r.process_shutdown_dt = units_of(v.shutdown_linear, v.shutdown_integer)
     starting = (s.process_online.join(r.process_startup_dt.columns, on="process", how="semi", maintain_order="left")
                 .join(par.process_startup_cost.columns, on="process", how="semi", maintain_order="left"))
-    r.cost_startup_dt = (r.process_startup_dt.pick(starting).times_column(sizes).times(par.process_startup_cost).times(par.timestep_weight)
+    r.cost_startup_dt = (r.process_startup_dt.pick(starting).times_column(sizes).times(par.process_startup_cost, missing="empty").times(par.timestep_weight)
                          .pick(s.process_online, missing=0))
 
     # The LP objective (model/core/_objective.py _obj_ramp_cost): (v_ramp_up + v_ramp_down) × unitsize × ramp_cost
@@ -310,7 +311,7 @@ def _process_costs(par, s, v, r, step_x_rp: ResultTable) -> None:
     prices = par.process_ramp_cost
     ramp = units_of(v.ramp_up, v.ramp_down)
     ramp = ramp.pick(ramp.columns.join(prices.columns, on=ramp.columns.columns, how="semi", maintain_order="left"))
-    r.cost_ramp_dt = (ramp.times_column(sizes).times(prices).times(par.timestep_weight).sum_columns(["process"]).on_rows(r.flow_dt.rows, missing=0)
+    r.cost_ramp_dt = (ramp.times_column(sizes).times(prices, missing="empty").times(par.timestep_weight).sum_columns(["process"]).on_rows(r.flow_dt.rows, missing=0)
                       .pick(prices.columns.select("process").unique(maintain_order=True), missing=0))
 
 

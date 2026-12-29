@@ -346,6 +346,19 @@ def test_operating_costs() -> None:
     assert len(r.costFee_d) == 0
 
 
+def test_a_solve_whose_prices_are_all_0_costs_nothing() -> None:
+    """p5 is a solve of its own: the price tables have no row of it, as each price in it is 0.  Its start-up, its ramp, a's output and its fuel cost nothing;
+    left are the coal 120 and the CO2 30, a year of them 150 x 3 / 0.25.  p10 costs what it did."""
+    par, s, v, r = _cost_case()
+    par.process_source_sink_varCost, par.commodity_price = par.process_source_sink_varCost[:2], par.commodity_price[:2]
+    par.process_startup_cost, par.process_ramp_cost = par.process_startup_cost[:1], par.process_ramp_cost[:1]
+    r = calculated(compute_costs, par, s, v, r)
+    assert cells(r.cost_process_other_operational_cost_dt)["a"] == near({"a": [12, 9, 0]})["a"]
+    assert cells(r.cost_startup_dt)["a"] == [2000, 0, None] and cells(r.cost_ramp_dt)["a"] == [10, 60, 0]
+    assert cells(r.cost_commodity_dt)["fuel"] == [120, 120, 0]
+    assert r.costOper_d.to_dict() == pytest.approx({"p10": 14504, "p5": 1800})
+
+
 def test_investment_and_fixed_costs_by_line() -> None:
     """2 x 10 MW decided in p10: 5 and -1 per MW; 0.5 x 10 MW at the label of the fan: 3; the investment of p5 starts in p9, which is not realized: nothing.
     Retired 1 x 10 MW at 4, and 6 of a cohort.  30 MW of existing capacity at 0.1, and its fixed cost 30 x 2 x 2, 40 x 1 x 3.  In service in p10 20 + 5 MW built,
