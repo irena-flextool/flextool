@@ -2,6 +2,11 @@
 
 **Data version 91.**  The upgrade renames two choices; the results do not change.
 
+### Behaviour changes — read before upgrading
+- **A key that stands twice in one map stops the run.**  For example, a price map with p2020 twice, 20 and 30, was read as a price of 50, without
+  a message.  The error names the entity, the alternative, the parameter and the key; remove one of the two.
+  - Affected: mostly maps that a script has written.  If a scenario stops with this error, its earlier results are likely wrong.
+
 ### Improvements
 - **N-1 security of a DC power-flow network**: with the new `transfer_method` *dc_power_flow_n_1* of a group, the flows after the
   loss of any one line stay within the lines' ratings, without a change of the dispatch.
@@ -84,6 +89,8 @@
   reading shows every message it changes.
 
 ### Fixes
+- A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
+  that cannot be read, instead of a Python error.  An input database that has not been upgraded is named before any error in its data.
 - **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
   scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
   unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.

@@ -4,11 +4,12 @@ Memo (``SpineDbReader._frame_memo``): a frame is a pure function of the reader's
 construction only for the ``solve`` class (``register_derived_solve``, ``remove_solve_values``).  Those two drop
 the ``solve`` frames, so a read after them sees the change; every other frame is the same object on every read.
 
-Unroll: a Map of scalars, a TimeSeries (read as the map of its stamps) and an Array are written one level at a
-time.  The expected frames below
+Unroll: a map of scalars (a Spine time series is read as the map of its stamps) and an array are written one level at
+a time.  The expected frames below
 are written out by hand from the values the fixture stores.
 
-The database is built in the pytest tmp dir with ``spinedb_api`` (never a checked-in ``.sqlite``).
+The database is the shipped schema with a class and parameters of its own, built in the pytest tmp dir (never a
+checked-in ``.sqlite``).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import spinedb_api as api
 from spinedb_api import DatabaseMapping
 
 from flextool.engine import SpineDbReader
+from tests.db_utils import new_db
 
 
 def _add(db, cls: str, byname: tuple, par: str, value) -> None:
@@ -30,20 +32,17 @@ def _add(db, cls: str, byname: tuple, par: str, value) -> None:
 
 @pytest.fixture
 def url(tmp_path) -> str:
-    url = f"sqlite:///{tmp_path / 'reader.sqlite'}"
-    db = DatabaseMapping(url, create=True)
-    for cls in ("node", "solve"):
-        db.add_entity_class(name=cls)
+    url = new_db(tmp_path / "reader.sqlite", alternatives=["Base"])
+    db = DatabaseMapping(url)
     db.add_entity_class(name="unit__node", dimension_name_list=("node", "node"))
     for par in ("flat", "ts", "arr", "jagged", "dup", "scalar"):
         db.add_parameter_definition(entity_class_name="node", name=par)
     db.add_parameter_definition(entity_class_name="unit__node", name="cost")
-    db.add_parameter_definition(entity_class_name="solve", name="solve_mode")
-    db.add_parameter_definition(entity_class_name="solve", name="years_represented")
     db.add_scenario(name="s")
     db.add_scenario_alternative(scenario_name="s", alternative_name="Base", rank=1)
     for n in ("a", "b"):
         db.add_entity(entity_class_name="node", name=n)
+        db.add_entity_alternative(entity_class_name="node", entity_byname=(n,), alternative_name="Base", active=True)
     db.add_entity(entity_class_name="unit__node", element_name_list=("a", "b"))
     db.add_entity(entity_class_name="solve", name="y1")
     _add(db, "node", ("a",), "flat", api.Map(["k1", "k2", "k3"], [1.0, 2.0, 3.0]))

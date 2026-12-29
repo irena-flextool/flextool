@@ -570,19 +570,9 @@ def _shipped_definitions() -> dict[tuple[str, str], Any]:
     return {(row[0], row[1]): row[2] for row in _shipped()["parameter_definitions"]}
 
 
-@functools.cache
-def _shipped_classes() -> dict[str, tuple[str, ...]]:
-    return {row[0]: tuple(row[1] or ()) for row in _shipped()["entity_classes"]}
-
-
 def shipped_definitions() -> tuple[tuple[str, str], ...]:
     """``(class, name)`` of every parameter definition of the shipped schema."""
     return tuple(_shipped_definitions())
-
-
-def shipped_classes() -> dict[str, tuple[str, ...]]:
-    """``{class: dimension classes}`` of the shipped schema (``()`` for a 0-dimensional class)."""
-    return dict(_shipped_classes())
 
 
 def shipped_definition_default(entity_class: str, parameter: str) -> Any:

@@ -10,7 +10,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.input_data import TIME_SERIES, ArrayValue, InputBuilder, MapValue, UnreadValue
+from flextool.input_data import TIME_SERIES, ArrayValue, InputBuilder, MapValue, MapView, UnreadValue
 
 
 def periods(*pairs, label="period"):
@@ -127,6 +127,29 @@ def test_values_with_the_same_keys_share_one_key_list():
     ]
     assert inflow.keys_of(0) is inflow.keys_of(1) is penalty.keys_of(0)
     assert penalty.keys_of(1) is not penalty.keys_of(0)
+
+
+def test_a_held_map_reads_its_keys_and_values_in_place():
+    """A map of two levels whose branches differ: p1 has two steps, p2 an empty map and p3 a number."""
+    b = builder()
+    inner = MapValue("time", "str", ["t1", "t2"], [1.0, 2.0])
+    empty = MapValue("time", "str", [], [])
+    stored = MapValue("period", "str", ["p1", "p2", "p3"], [inner, empty, 5.0])
+    b.add_value("node", "inflow", ("west",), "low", stored, "map")
+    b.add_value("node", "inflow", ("east",), "low", 4.0, "float")
+    b.add_value("node", "inflow", ("north",), "low", MapValue("period", "str", ["p1"], [empty]), "map")
+    table = b.build().values("node", "inflow")
+    held = table.held(0)
+    assert (type(held), held.index_name, held.key_type, held.size) == (MapView, "period", "str", 3)
+    assert held.indexes == ["p1", "p2", "p3"]
+    assert (held.at(0).indexes, held.at(0).values, held.at(0).at(1)) == (["t1", "t2"], [1.0, 2.0], 2.0)
+    assert (held.at(1), held.at(2)) == (empty, 5.0)
+    assert held == stored and held.copied() == table.row(0).value == stored
+    named = held.renamed(("d", "t"))
+    assert (named.index_name, named.at(0).index_name, named.at(1).index_name) == ("d", "t", "t")
+    assert named.at(0).values == [1.0, 2.0] and held.index_name == "period"
+    assert table.held(1) == 4.0
+    assert [table.holds_nothing(row) for row in range(3)] == [False, False, True]
 
 
 def test_keys_that_join_to_the_same_text_are_not_the_same_keys():

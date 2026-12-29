@@ -6,10 +6,9 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-import spinedb_api as api
-
 from flextool.engine.input._derived_solves import NO_ENTRY, SPLIT_PERIOD_PARAMS
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.input_data import ArrayValue, MapValue
 
 
 class _SolveCopies:
@@ -210,25 +209,23 @@ class _SolveCopies:
 
     def copy_reader_values(self, copy_name: str) -> dict[str, Any]:
         """The ``solve`` parameter values a solve of a 2-D period map (*copy_name*) has instead of its database
-        solve's, as parsed Spine values for ``SpineDbReader.register_derived_solve(replace=...)`` (``None`` = no
+        solve's, as the reader's values for ``SpineDbReader.register_derived_solve(replace=...)`` (``None`` = no
         value): the period lists as arrays, ``period_timeset`` and ``years_represented`` (its own periods only;
         like every solve it discounts from the start of the run, the years before it coming from the run's
         period history) as maps with the index name
         ``period``, and ``stochastic_branches`` with its own rows (:meth:`_split_fan_rows`).  Every other parameter is
         its database solve's."""
-        def as_array(tuples: "list | None") -> "api.Array | None":
-            return api.Array([str(t[1]) for t in tuples], value_type=str) if tuples else None
+        def as_array(tuples: "list | None") -> "ArrayValue | None":
+            return ArrayValue("i", "str", [str(t[1]) for t in tuples]) if tuples else None
 
         out: dict[str, Any] = {par: as_array(getattr(self, field_name).get(copy_name))
                                for par, field_name in SPLIT_PERIOD_PARAMS.items()}
         timesets = self.timesets_used_by_solves.get(copy_name, [])
-        out["period_timeset"] = (api.Map([str(p) for p, _ in timesets], [str(ts) for _, ts in timesets],
-                                         index_name="period") if timesets else None)
+        out["period_timeset"] = period_map([(p, str(ts)) for p, ts in timesets])
         own = {str(p) for p, _ in timesets}
         years = [(str(p), float(y)) for p, y in self.solve_period_years_represented.get(copy_name, [])
                  if str(p) in own]
-        out["years_represented"] = (api.Map([p for p, _ in years], [y for _, y in years], index_name="period")
-                                    if years else None)
+        out["years_represented"] = period_map(years)
         if copy_name in self.stochastic_branches:
             out["stochastic_branches"] = _fan_rows_to_map(self.stochastic_branches[copy_name])
         return out
@@ -239,7 +236,12 @@ class _SolveCopies:
         return {solve: parent for solve, (parent, _outer) in self.map2d_duplicate_of.items()}
 
 
-def _fan_rows_to_map(rows: list) -> "api.Map | None":
+def period_map(rows: "list[tuple[Any, Any]]") -> "MapValue | None":
+    """The ``solve`` parameter value with a value per period; ``None`` without rows."""
+    return MapValue("period", "str", [str(p) for p, _ in rows], [v for _, v in rows]) if rows else None
+
+
+def _fan_rows_to_map(rows: list) -> "MapValue | None":
     """The ``stochastic_branches`` value of the rows ``(period, branch, analysis_time, realized, weight)``: a map
     period -> branch -> analysis_time -> realized -> weight, each level in the order of its first row."""
     if not rows:
@@ -250,10 +252,10 @@ def _fan_rows_to_map(rows: list) -> "api.Map | None":
             str(realized)] = weight
     names = ("period", "branch", "analysis_time", "realized")
 
-    def build(level: dict, depth: int) -> "api.Map":
+    def build(level: dict, depth: int) -> "MapValue":
         keys = list(level)
         values = [level[k] if depth == len(names) - 1 else build(level[k], depth + 1) for k in keys]
-        return api.Map(keys, values, index_name=names[depth])
+        return MapValue(names[depth], "str", keys, values)
 
     return build(tree, 0)
 

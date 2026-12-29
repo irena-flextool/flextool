@@ -22,7 +22,7 @@ from spinedb_api.filters.alternative_filter import ALTERNATIVE_FILTER_TYPE
 from spinedb_api.filters.execution_filter import EXECUTION_FILTER_TYPE
 from spinedb_api.filters.scenario_filter import SCENARIO_FILTER_TYPE, scenario_name_from_dict
 
-from flextool.engine.input._db_reader import check_version, schema_version_message
+from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
 from flextool.input_data._data import TIME_SERIES, ArrayValue, ByName, InputData, MapValue, ParameterKey, UnreadValue
@@ -71,8 +71,8 @@ def load_input(
     *parameters* are the values to read: all, a list of classes and ``(class, parameter)`` pairs, or ``"names"`` for
     none. Classes, entities and definitions are read in any case.
 
-    Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's version (before any value is read),
-    an unknown scenario, a value that cannot be read and a key that stands twice in one map."""
+    Raises ``FlexToolConfigError`` for a database that is not at this FlexTool's version and, when a scenario is read,
+    for one whose parameter defaults are not FlexTool's (both before any value is read), for an unknown scenario, a value that cannot be read and a key that stands twice in one map."""
     if alternatives not in ("scenario", "all"):
         raise ValueError(f"alternatives must be 'scenario' or 'all', not {alternatives!r}")
     if alternatives == "all":
@@ -89,10 +89,12 @@ def load_input(
     wanted = _wanted(parameters)
     try:
         with open_read_only(source) as db:
-            check_version(db, logger or _logger)
+            _db_reader.check_version(db, logger or _logger)
+            if alternatives == "scenario":  # (the input of a run)
+                _db_reader.check_defaults(db)
             return _Reader(db, scenario, wanted).read()
     except SpineDBVersionError as exc:
-        raise FlexToolConfigError(schema_version_message(os.fspath(source), exc)) from None
+        raise FlexToolConfigError(_db_reader.schema_version_message(os.fspath(source), exc)) from None
 
 
 def _scenario_of(filters: list[dict]) -> str:

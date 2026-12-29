@@ -216,29 +216,25 @@ def _silent_map_tier(keys: "object", periods: "set[str] | None",
 
 def _tier_for_value(v: object, periods: "set[str] | None" = None,
                     timesteps: "set[str] | None" = None) -> str:
-    """Classify a single raw Spine parameter value.
+    """Classify a single value of ``profile.profile`` as the reader holds it.
 
     Mirror of the input-writer dispatch logic.  *periods* / *timesteps*: the
     solve's vocabulary for a 1-D map without an index name
     (:func:`_silent_map_tier`); ``None`` keeps such a map ``time``.
     """
-    from spinedb_api.parameter_value import (
-        Map, TimeSeries, Array,
-    )
     from flextool.engine.input._param_shapes import _normalise_label
-    if not isinstance(v, (Map, TimeSeries, Array)):
+    from flextool.input_data import ArrayValue, MapValue
+    if not isinstance(v, (MapValue, ArrayValue)):
         return "scalar"
-    if isinstance(v, TimeSeries):
-        return "time"
-    if isinstance(v, Map):
+    if isinstance(v, MapValue):
         # Walk to find depth + outer index name.
         depth = 0
         cur: object = v
-        while isinstance(cur, Map):
+        while isinstance(cur, MapValue):
             depth += 1
-            if not cur.values:
+            if cur.size == 0:
                 break
-            cur = cur.values[0]
+            cur = cur.at(0)
         outer_idx = (v.index_name or "").lower()
         if depth == 1:
             if outer_idx == "period":

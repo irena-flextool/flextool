@@ -180,6 +180,20 @@ def _import(db, rows: dict) -> None:
     db.commit_session("Import test data")
 
 
+def add_class(db, name: str) -> None:
+    """Add the class *name*, active by default as in the shipped schema, to the open mapping *db* of a database that a
+    test builds without that schema.  The class ``model`` comes with the current data version, which every reader
+    asks for."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.shipped_schema import shipped_schema
+
+    shipped = shipped_schema().classes.get(name)
+    db.add_or_update_entity_class(name=name, active_by_default=shipped is None or shipped.active_by_default)
+    if name == "model":
+        version, type_ = to_database(float(FLEXTOOL_DB_VERSION))
+        db.add_parameter_definition(entity_class_name="model", name="version", default_value=version, default_type=type_)
+
+
 def stored_values(url: str) -> dict:
     """``{(class, byname, parameter, alternative): value}`` of the database, as Spine reads them."""
     with open_database_mapping(url) as db:

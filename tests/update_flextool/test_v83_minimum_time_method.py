@@ -296,9 +296,17 @@ def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
     return next((st for p, st in pm.select("process", "startup").iter_rows() if p == unit), None)
 
 
+@pytest.fixture
+def any_version(monkeypatch) -> None:
+    """The engine's reader takes a database at the version before the step too: the tests ask what it reads there."""
+    from flextool.engine.input import _db_reader
+
+    monkeypatch.setattr(_db_reader, "check_version", lambda db, logger: None)
+
+
 @pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", DB_ROWS)
-def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
+def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, tmp_path: Path, any_version) -> None:
     """``online`` / ``need`` of the planner equal the run's process classification (startup ≠ no_startup in
     ``input/process_method``, which the engine reads) and the engine's ungated time reading (``_try_param``,
     ``float(v) > 0``) in every scenario of the row."""
@@ -327,7 +335,7 @@ def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, 
 
 @pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", DB_ROWS)
-def test_m3_gated_rows_after_part_1_keep_the_needed_times(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
+def test_m3_gated_rows_after_part_1_keep_the_needed_times(name: str, v82_schema_db_url: str, tmp_path: Path, any_version) -> None:
     """M3 after the engine gate (C rev 3 §10.3): on the database part 1 migrated, the gated ``_process_min_time``
     of ``u`` in each scenario equals the times the engine built before (the planner's ``need`` on the v82
     database), outside C §10.1: where a method of the user's resolves (§10.1 (1)) or in an undecided unit's

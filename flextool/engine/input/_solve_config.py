@@ -70,7 +70,7 @@ from flextool.engine.input._solve_accessors import (
     is_investment_solve,
     solve_decides_investments as solve_decides_investments,
 )
-from flextool.engine.input._solve_copies import _SolveCopies, register_solve_copies
+from flextool.engine.input._solve_copies import _SolveCopies, period_map, register_solve_copies
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._solver_settings import SolverConfig, SolverSettings
 from flextool.sqlite_url import sqlite_url_string
@@ -927,10 +927,8 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         index name ``period`` (as :meth:`copy_reader_values`)."""
         timesets, years = SolveConfig.realization_window(self, parent)
         return {
-            "period_timeset": (api.Map([str(p) for p, _ in timesets], [str(ts) for _, ts in timesets],
-                                       index_name="period") if timesets else None),
-            "years_represented": (api.Map([str(p) for p, _ in years], [float(y) for _, y in years],
-                                          index_name="period") if years else None),
+            "period_timeset": period_map([(p, str(ts)) for p, ts in timesets]),
+            "years_represented": period_map([(p, float(y)) for p, y in years]),
         }
 
     def solver_config_for(self, solve_name: str) -> SolverConfig:

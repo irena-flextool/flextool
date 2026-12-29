@@ -28,6 +28,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
+from tests.db_utils import add_class
 
 
 # Late imports inside the helpers so the module collects even when
@@ -67,6 +68,7 @@ def _build_db(
         db.add_scenario_alternative_item(
             scenario_name="Base", alternative_name="Base", rank=1,
         )
+        add_class(db, "model")
         db.add_entity_class_item(name="widget")
         db.add_parameter_definition_item(
             name=parameter_name,

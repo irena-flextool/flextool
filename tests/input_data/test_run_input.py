@@ -1,0 +1,103 @@
+"""A run reads its scenario into the input object once, before the input checks, and its reader takes everything from
+that object."""
+
+from __future__ import annotations
+
+import pytest
+
+from flextool import input_derivation
+from flextool.engine import run_chain_from_db
+from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._spinedb_reader import SpineDbReader
+from flextool.input_data import MapView, load_input, spine
+from tests.db_utils import FIXTURES, b64, b64_map, new_db
+
+
+def test_a_key_that_stands_twice_stops_the_run(tmp_path, monkeypatch):
+    """Item 1199: coal's price of p2020 as 20 and 30 was read as 50.  The run stops before it derives any input."""
+    twice = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 20.0], ["p2020", 30.0]]}, "map")
+    url = new_db(
+        tmp_path / "input.sqlite",
+        FIXTURES / "tests.json",
+        alternatives=[["two_prices", ""]],
+        scenarios=[["coal_two_prices", False, ""]],
+        scenario_alternatives=[
+            ["coal_two_prices", "two_prices", None],
+            ["coal_two_prices", "coal", "two_prices"],
+            ["coal_two_prices", "west", "coal"],
+            ["coal_two_prices", "init", "west"],
+        ],
+        parameter_values=[["commodity", "coal", "price", twice, "two_prices"]],
+    )
+    derived = []
+    monkeypatch.setattr(input_derivation, "run", lambda *args, **kwargs: derived.append(args))
+    with pytest.raises(FlexToolConfigError) as error:
+        run_chain_from_db(url, "coal_two_prices", work_folder=tmp_path / "work")
+    assert str(error.value).splitlines() == [
+        "The key 'p2020' stands twice in a map of the input data, so FlexTool cannot tell which value to use. "
+        "Remove one of the two.",
+        "Entity class: commodity",
+        "Entity: coal",
+        "Alternative: two_prices",
+        "Parameter: price",
+    ]
+    assert not derived
+
+
+@pytest.mark.solver
+def test_a_run_loads_its_input_once(tmp_path, monkeypatch):
+    """A run of four solves: one load, and the reader is made on the object that it gave."""
+    loaded, given = [], []
+    original, init = spine.load_input, SpineDbReader.__init__
+
+    def load(*args, **kwargs):
+        loaded.append(original(*args, **kwargs))
+        return loaded[-1]
+
+    def made(self, *args, data=None, **kwargs):
+        given.append(data)
+        init(self, *args, data=data, **kwargs)
+
+    monkeypatch.setattr(spine, "load_input", load)
+    monkeypatch.setattr(SpineDbReader, "__init__", made)
+    url = new_db(tmp_path / "input.sqlite", FIXTURES / "tests.json")
+    assert len(run_chain_from_db(url, "multi_year", work_folder=tmp_path / "work")) == 4
+    assert len(loaded) == len(given) == 1 and given[0] is loaded[0]
+
+
+def test_arcs_whose_names_join_alike_keep_their_own_values(tmp_path):
+    """The arcs (a__b, c) and (a, b__c) are both a__b__c when their names are joined."""
+    arcs = {("a__b", "c"): 1.0, ("a", "b__c"): 2.0}
+    entities = [["unit", "a__b"], ["unit", "a"], ["node", "c"], ["node", "b__c"]]
+    url = new_db(
+        tmp_path / "input.sqlite",
+        alternatives=[["base", ""]],
+        scenarios=[["s", False, ""]],
+        scenario_alternatives=[["s", "base", None]],
+        entities=[*entities, *(["unit__inputNode", arc] for arc in arcs)],
+        entity_alternatives=[[cls, name, "base", True] for cls, name in entities],
+        parameter_values=[["unit__inputNode", arc, "other_operational_cost", value, "base"] for arc, value in arcs.items()],
+    )
+    frame = SpineDbReader(url, "s").parameter_explicit("unit__inputNode", "other_operational_cost")
+    assert {(unit, node): value for unit, node, value in frame.rows()} == arcs
+
+
+def test_the_reader_keeps_its_maps_in_the_columns(tmp_path):
+    """The values that the reader holds between two frames, also under another index name: no list of keys or numbers."""
+    url = new_db(
+        tmp_path / "input.sqlite",
+        alternatives=[["base", ""]],
+        scenarios=[["s", False, ""]],
+        scenario_alternatives=[["s", "base", None]],
+        entities=[["node", "west"]],
+        entity_alternatives=[["node", "west", "base", True]],
+        parameter_values=[["node", "west", "inflow", b64_map({"t1": -1.0, "t2": -2.0}), "base"]],
+    )
+    given = SpineDbReader(url, "s", data=load_input(url, "s"))
+    named = given.with_index_names("node", "inflow", {("west",): ("time",)})
+    for reader, column in ((SpineDbReader(url, "s"), "period"), (given, "period"), (named, "t")):
+        frame = reader.parameter("node", "inflow")
+        assert frame.columns == ["name", column, "value"]
+        assert frame.rows() == [("west", "t1", -1.0), ("west", "t2", -2.0)]
+        held = [value for rows in reader._param_rows.values() for _, value in rows if hasattr(value, "indexes")]
+        assert [type(value) for value in held] == [MapView]

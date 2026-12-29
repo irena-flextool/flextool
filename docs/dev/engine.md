@@ -171,18 +171,18 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 | Source | Implementation | When used |
 |---|---|---|
 | `CsvSource` | `_input_source.py` | Path wrapper for a sub-solve's work folder (`input/` + `solve_data/`). `load_flextool(path_or_csv_source, provider=..., db_reader=...)` forms the provider keys from its directories and reads the provider, never the files. |
-| `SpineDbReader` | `_spinedb_reader/` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
+| `SpineDbReader` | `_spinedb_reader/` | The reader of the run's `InputData` (it loads one itself when it is given only a database and a scenario) — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
 | `InMemoryReader` | `_inmemory_reader.py` | Same `InputSource` protocol as `SpineDbReader`, driven by an in-memory dict-of-frames fixture. The vehicle for fast unit tests under `tests/engine/`. |
 
-**Database extensions.**  `SpineDbReader` adds the entity classes and parameter definitions of the shipped
-schema that the database lacks (an extension it does not have installed, `update_flextool/extensions.py`): a class
-without entities and a definition with its shipped default and no values, under negative ids.  A database without
+**Database extensions.**  The input object that `SpineDbReader` reads (`flextool/input_data/`) has the entity classes and
+parameter definitions of the shipped schema that the database lacks (an extension it does not have installed,
+`update_flextool/extensions.py`): a class without entities and a definition with its shipped default and no values.  A database without
 an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
 `tests/engine/test_extension_lp_identity.py`); `_db_reader.parameter_definition_default` falls back the same way.
 
 **The defaults.**  There is no single place where a parameter's default is applied, and the engine runs only a database
-with FlexTool's defaults.  `_db_reader.check_defaults` refuses another one where the input is derived and in
-`SpineDbReader`; `InMemoryReader` gives the shipped defaults.  The readers rely on it:
+with FlexTool's defaults.  `_db_reader.check_defaults` refuses another one where a scenario is loaded
+(`input_data.load_input`) and where the input is derived; `InMemoryReader` gives the shipped defaults.  The readers rely on it:
 - `SpineDbReader.parameter` fills the database's default in for a parameter whose stored values are all scalars;
 - `_param_shapes/_source.py::_try_parameter_frame` drops the default once one entity of the class has a value, for the
   shape-resolved parameters that ship with one, and each reader fills it in itself;

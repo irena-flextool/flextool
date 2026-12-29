@@ -6,7 +6,8 @@ format. :class:`~flextool.input_data._builder.InputBuilder` makes it.
 The values of one ``(class, parameter)`` are a :class:`ValueTable`: a row per stored value (entity, alternative,
 type), the numbers of all its values in one flat array, and the keys of a map as a :class:`KeyList` that every value
 with the same keys shares, over all tables. An hourly series so costs its numbers only. The objects a reader gets from
-a table (:class:`MapValue`, :class:`ArrayValue`) are made for the call and not kept.
+a table (:class:`MapValue`, :class:`ArrayValue`) are made for the call and not kept; a reader that keeps its values
+holds them as :class:`MapView`.
 
 Everything here is read-only after the build: a changed input is a new :class:`InputData` that shares the unchanged
 tables.
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -50,6 +52,15 @@ class MapValue:
     key_type: str
     indexes: list
     values: list
+
+    @property
+    def size(self) -> int:
+        """The number of keys."""
+        return len(self.indexes)
+
+    def at(self, position: int) -> Any:
+        """The value of the key at *position*."""
+        return self.values[position]
 
 
 @dataclass(frozen=True)
@@ -94,6 +105,19 @@ class KeyLevel(NamedTuple):
     key_type: str
 
 
+class Branch(NamedTuple):
+    """One map inside a :class:`KeyList`: the keys *path* lead to it, and it has the rows from *first* to *end*.
+
+    *starts* is the first row of each of its keys and *below* the branch under each key that has one; both ``None``
+    when every row is a key of its own with a leaf."""
+
+    path: tuple
+    first: int
+    end: int
+    starts: list[int] | None = None
+    below: Mapping[int, Branch] | None = None
+
+
 @dataclass(frozen=True, eq=False)
 class KeyList:
     """The keys of a map (*form* ``map``), the positions of an array (``array``), or no key at all (``scalar``).
@@ -114,33 +138,38 @@ class KeyList:
         """The level of the branch that the keys *path* lead to."""
         return self.levels[len(path)] if self.branch_levels is None else self.branch_levels[tuple(map(str, path))]
 
-    def as_map(self, leaves: list) -> MapValue:
-        """The map with these keys and *leaves*, one per row (an ``EMPTY`` leaf as :data:`EMPTY_MAP`)."""
+    @cached_property
+    def root(self) -> Branch:
+        """The map's branches, worked out once for all values with these keys."""
         columns = [column.to_list() for column in self.keys.get_columns()]
 
-        def branch(path: tuple, first: int, end: int) -> MapValue:
+        def branch(path: tuple, first: int, end: int) -> Branch:
             depth = len(path)
-            level = self.level(path)
-            here = columns[depth]
-            below = columns[depth + 1] if depth + 1 < len(columns) else None
-            keys, values = [], []
+            if depth + 1 == len(columns) or all(key is None for key in columns[depth + 1][first:end]):
+                return Branch(path, first, end)
+            here, under = columns[depth], columns[depth + 1]
+            starts, below = [], {}
             row = first
             while row < end:
-                key, leaf, after = here[row], leaves[row], row + 1
-                if below is not None and below[row] is not None:
-                    while after < end and here[after] == key and below[after] is not None:
+                key, after = here[row], row + 1
+                if under[row] is not None:
+                    while after < end and here[after] == key and under[after] is not None:
                         after += 1
-                    leaf = branch((*path, key), row, after)
-                elif leaf is EMPTY_MAP:
-                    leaf = MapValue(*self.level((*path, key)), [], [])
-                keys.append(key)
-                values.append(leaf)
+                    below[len(starts)] = branch((*path, key), row, after)
+                starts.append(row)
                 row = after
-            if level.key_type == "float" and self.branch_levels is not None:
-                keys = [float(key) for key in keys]  # (a column that another branch fills with texts)
-            return MapValue(*level, keys, values)
+            return Branch(path, first, end, starts, below)
 
         return branch((), 0, self.height)
+
+    def keys_of(self, branch: Branch) -> list:
+        """The keys of one map."""
+        depth = len(branch.path)
+        column = self.keys.get_column(f"k{depth}")
+        keys = column[branch.first : branch.end] if branch.starts is None else column.gather(branch.starts)
+        if self.branch_levels is not None and self.level(branch.path).key_type == "float":
+            keys = keys.cast(pl.Float64)  # (a column that another branch fills with texts)
+        return keys.to_list()
 
 
 class _EmptyMap:
@@ -203,6 +232,22 @@ class ValueTable:
     def stored(self) -> Iterator[StoredValue]:
         """Every row, nulls included."""
         return (self.row(row) for row in range(self.height))
+
+    def held(self, row: int) -> Any:
+        """The value of a row for a reader that keeps it: a map as a :class:`MapView`, all else as :meth:`row` has
+        it."""
+        keys = self.keys_of(row)
+        return MapView(self, row, keys, keys.root) if keys is not None and keys.form == "map" else self._value(row)
+
+    def holds_nothing(self, row: int) -> bool:
+        """Whether the row is a map without a value in it: empty, or with empty maps only."""
+        keys = self.keys_of(row)
+        if keys is None or keys.form != "map":
+            return False
+        start = int(self.start[row])
+        return keys.height == 0 or (
+            self.kinds is not None and bool((self.kinds[start : start + keys.height] == EMPTY).all())
+        )
 
     def row(self, row: int) -> StoredValue:
         return StoredValue(
@@ -271,15 +316,14 @@ class ValueTable:
         keys = self.keys_of(row)
         if keys is None:
             return UnreadValue(self.unread[row]) if row in self.unread else None
+        if keys.form == "map":
+            return MapView(self, row, keys, keys.root).copied()
         start = int(self.start[row])
-        leaves = self._leaves(start, start + keys.height)
-        if keys.form == "scalar":
-            return leaves[0]
-        if keys.form == "array":
-            return ArrayValue(*keys.levels[0], leaves)
-        return keys.as_map(leaves)
+        leaves = self.leaves(start, start + keys.height)
+        return leaves[0] if keys.form == "scalar" else ArrayValue(*keys.levels[0], leaves)
 
-    def _leaves(self, first: int, end: int) -> list:
+    def leaves(self, first: int, end: int) -> list:
+        """The leaves from *first* to *end*: numbers, texts, a boolean, ``None`` and :data:`EMPTY_MAP`."""
         numbers = self.numbers[first:end].tolist()
         if self.kinds is None:
             return numbers
@@ -296,6 +340,92 @@ class ValueTable:
                 else None
             )
         return numbers
+
+
+class MapView(MapValue):
+    """A map of a :class:`ValueTable` read in place: it holds where it is, and its keys and values are made each time
+    they are asked for. Its branches are views too. *names* are its index names by level where they are not the
+    stored ones."""
+
+    __slots__ = ("_branch", "_keys", "_names", "_row", "_table")
+
+    def __init__(
+        self, table: ValueTable, row: int, keys: KeyList, branch: Branch, names: tuple[str, ...] = ()
+    ) -> None:
+        for name, value in (
+            ("_table", table),
+            ("_row", row),
+            ("_keys", keys),
+            ("_branch", branch),
+            ("_names", names),
+        ):
+            object.__setattr__(self, name, value)
+
+    def renamed(self, names: tuple[str, ...]) -> MapView:
+        """The same map with other index names, one per level (the levels below keep theirs)."""
+        return MapView(self._table, self._row, self._keys, self._branch, names)
+
+    def _name(self, path: tuple) -> str:
+        return self._names[len(path)] if len(path) < len(self._names) else self._keys.level(path).label
+
+    @property
+    def index_name(self) -> str:
+        return self._name(self._branch.path)
+
+    @property
+    def key_type(self) -> str:
+        return self._keys.level(self._branch.path).key_type
+
+    @property
+    def indexes(self) -> list:
+        return self._keys.keys_of(self._branch)
+
+    @property
+    def values(self) -> list:
+        if self._branch.starts is not None:
+            return [self.at(position) for position in range(self.size)]
+        start = int(self._table.start[self._row])
+        leaves = self._table.leaves(start + self._branch.first, start + self._branch.end)
+        if self._table.kinds is not None and any(leaf is EMPTY_MAP for leaf in leaves):
+            leaves = [self._empty(at) if leaf is EMPTY_MAP else leaf for at, leaf in enumerate(leaves)]
+        return leaves
+
+    @property
+    def size(self) -> int:
+        branch = self._branch
+        return branch.end - branch.first if branch.starts is None else len(branch.starts)
+
+    def at(self, position: int) -> Any:
+        branch = self._branch
+        if branch.below is not None and position in branch.below:
+            return MapView(self._table, self._row, self._keys, branch.below[position], self._names)
+        row = branch.first + position if branch.starts is None else branch.starts[position]
+        leaf = int(self._table.start[self._row]) + row
+        value = self._table.leaves(leaf, leaf + 1)[0]
+        return self._empty(position) if value is EMPTY_MAP else value
+
+    @property
+    def keys_id(self) -> int:
+        """The same for maps with the same keys, labels and key types on every level."""
+        return id(self._keys)
+
+    def copied(self) -> MapValue:
+        """The map with its keys and values as lists."""
+        values = [value.copied() if isinstance(value, MapView) else value for value in self.values]
+        return MapValue(self.index_name, self.key_type, self.indexes, values)
+
+    def _empty(self, position: int) -> MapValue:
+        """The empty map under the key at *position*."""
+        path = (*self._branch.path, self.indexes[position])
+        return MapValue(self._name(path), self._keys.level(path).key_type, [], [])
+
+    __hash__ = None
+
+    def __eq__(self, other: object) -> bool:
+        return self.copied() == (other.copied() if isinstance(other, MapView) else other)
+
+    def __repr__(self) -> str:
+        return f"MapView({self.index_name!r}, {self.size} keys)"
 
 
 def entity_columns(dimensions: Sequence[str]) -> list[str]:

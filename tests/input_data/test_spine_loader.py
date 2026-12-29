@@ -1,6 +1,6 @@
 """A Spine database read into the input object: which values and entities a scenario has, the facts of the whole
 database, the errors, and that the file is closed. The rows of the small databases and their expected values stand in
-the tests; the last one compares with Spine's scenario filter and the engine's reader."""
+the tests; the last one compares with Spine's scenario filter."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subquer
 
 from flextool._child_python import quoted_for
 from flextool._resources import package_data_path
+from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.input_data import TIME_SERIES, ArrayValue, MapValue, UnreadValue, load_input
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -117,7 +117,8 @@ def test_an_inactive_entity_and_its_relationships_are_left_out(tmp_path):
 
 
 @pytest.mark.parametrize("default, expected", [(True, [("west",)]), (False, [])])
-def test_an_entity_no_alternative_speaks_of_has_the_activity_of_its_class(tmp_path, default, expected):
+def test_an_entity_no_alternative_speaks_of_has_the_activity_of_its_class(tmp_path, monkeypatch, default, expected):
+    monkeypatch.setattr(_db_reader, "check_defaults", lambda db: None)  # (one of the two is not FlexTool's)
     url = database(tmp_path, entities=[["node", "west"]])
     change(url, f"UPDATE entity_class SET active_by_default = {int(default)} WHERE name = 'node'")
     data = load_input(url, "s")
@@ -249,14 +250,17 @@ def test_every_stored_form_is_read(tmp_path):
 
 
 def test_definitions_have_the_defaults_and_value_lists_of_the_database(tmp_path):
-    """Values from schemas/spinedb_schema.json; the changed default is the one of the database."""
+    """Values from schemas/spinedb_schema.json; the changed default is the one of the database, which a load of every
+    alternative takes and a load of a scenario, the input of a run, refuses."""
     url = nodes_with(tmp_path)
     change(
         url,
         "UPDATE parameter_definition SET default_value = CAST('77' AS BLOB) WHERE name = 'penalty_down' AND entity_class_id = "
         "(SELECT id FROM entity_class WHERE name = 'node')",
     )
-    data = load_input(url, "s")
+    with pytest.raises(FlexToolConfigError, match="node.penalty_down: 77"):
+        load_input(url, "s")
+    data = load_input(url, alternatives="all")
     up, down, integrality = (
         data.definition(*key)
         for key in (("node", "penalty_up"), ("node", "penalty_down"), ("connection", "capacity_integrality_method"))
@@ -505,8 +509,7 @@ def walked(value):
 @pytest.mark.parametrize("scenario", ["coal", "lossless_2way", "all"])
 def test_the_loader_reads_what_the_run_reads_today(fixture_url, scenario):
     """Against Spine's scenario filter with the time series of today's readers: the entities, the values, their order
-    and types. And against SpineDbReader: the classes and defaults it has, those of the extensions included. coal and
-    lossless_2way leave entities out."""
+    and types. coal and lossless_2way leave entities out."""
     data = load_input(fixture_url, scenario)
     with open_database_mapping(fixture_url) as db:
         read_time_series_as_maps(db)
@@ -532,6 +535,3 @@ def test_the_loader_reads_what_the_run_reads_today(fixture_url, scenario):
         for key, table in data.tables.items()
         if len(table)
     } == values
-    reader = SpineDbReader(fixture_url, scenario)
-    for key, definition in data.definitions.items():
-        assert reader.parameter_default(*key) == definition.default, key

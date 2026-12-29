@@ -211,7 +211,7 @@ def _drive_cascade(
         state, "_memory_recorder", _NoopMemoryRecorder()
     )
 
-    # Build a SpineDbReader once and reuse it across the cascade.
+    # Build a SpineDbReader once, on the run's input object, and reuse it across the cascade.
     # The override chain fires for every per-solve load through it.  A
     # reader that cannot be built stops the run: without it every load
     # would silently run without the DB overrides and build a wrong LP.
@@ -228,6 +228,7 @@ def _drive_cascade(
             db_url, scenario=scenario_name,
             axis_enums=_cascade_axis_enums,
             contract=_cascade_contract,
+            data=state.input_data,
         )
     except Exception as exc:  # noqa: BLE001 — any failure is re-raised with context
         raise FlexToolConfigError(
@@ -241,8 +242,8 @@ def _drive_cascade(
             "cascade_spinedb_reader_constructed", _drive_logger,
             user_label="Inputs prepared",
         )
-    # ``read_input`` timing row: both reads of the database (the input derivation and the reader above, each with the
-    # check of the defaults), the input preparation and the run set-up between them.
+    # ``read_input`` timing row: both reads of the database (the input object and the input derivation, each with the
+    # check of the defaults), the input preparation and the run set-up up to the reader above.
     if runner.state.read_input_start is not None and runner.state.timing_recorder is not None:
         runner.state.timing_recorder.record(
             "read_input",

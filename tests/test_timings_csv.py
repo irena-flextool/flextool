@@ -29,6 +29,7 @@ from flextool.engine import run_chain_from_db  # noqa: E402  # imports after sys
 from flextool.engine.input import _db_reader  # noqa: E402
 from flextool.engine.input._spinedb_reader import SpineDbReader  # noqa: E402
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider  # noqa: E402
+from flextool.input_data import spine  # noqa: E402
 from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402  # imports after sys.path manipulation above
 
 
@@ -127,9 +128,10 @@ def test_timings_csv_exists_and_has_expected_schema(
 def test_read_input_covers_both_reads_of_the_database(
     test_db_url: str, workdir: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A run reads the database twice: where the input is derived and in its ``SpineDbReader``, each time with the check
-    of the defaults first.  Both reads lie within the one ``read_input`` row, so none of that time is untimed."""
-    spans: dict[str, list[tuple[float, float]]] = {"check": [], "reader": [], "read_input": []}
+    """A run reads the database twice: into its input object and where the input is derived, each time with the check
+    of the defaults first.  Both reads and the reader on the object lie within the one ``read_input`` row, so none of that
+    time is untimed."""
+    spans: dict[str, list[tuple[float, float]]] = {"check": [], "load": [], "reader": [], "read_input": []}
 
     def spanned(name, function):
         def call(*args, **kwargs):
@@ -148,12 +150,13 @@ def test_read_input_covers_both_reads_of_the_database(
 
     monkeypatch.setattr(TimingRecorder, "record", recorded)
     monkeypatch.setattr(_db_reader, "check_defaults", spanned("check", _db_reader.check_defaults))
+    monkeypatch.setattr(spine, "load_input", spanned("load", spine.load_input))
     monkeypatch.setattr(SpineDbReader, "__init__", spanned("reader", SpineDbReader.__init__))
     run_chain_from_db(test_db_url, "coal", work_folder=workdir)
 
-    assert (len(spans["check"]), len(spans["reader"]), len(spans["read_input"])) == (2, 1, 1)
+    assert {name: len(found) for name, found in spans.items()} == {"check": 2, "load": 1, "reader": 1, "read_input": 1}
     (start, end), = spans["read_input"]
-    for name in ("check", "reader"):
+    for name in ("check", "load", "reader"):
         assert all(start <= a and b <= end for a, b in spans[name]), (name, spans)
 
 

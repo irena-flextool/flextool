@@ -1,21 +1,14 @@
-"""Production :class:`InputSource` implementation backed by SpineDB.
+"""The :class:`InputSource` of a run: the frames of one scenario's input.
 
-Wraps :class:`spinedb_api.DatabaseMapping`, applies a scenario filter
-once at construction, and exposes per-(entity_class, parameter_name)
-polars frames on demand.
+:class:`SpineDbReader` takes the entities, definitions and values from the input object
+(:class:`~flextool.input_data.InputData`, read once per run), hides the start-up arcs, applies the storage view and
+gives polars frames per ``(entity class, parameter)`` on demand.  It reads no database itself.
 
-Lazy-evaluation pattern
------------------------
-The constructor materialises three eager caches: the per-class entity
-universe, the per-(class, parameter) row list, and the per-(class,
-parameter) default.  Subsequent :meth:`parameter` calls walk the
-cached rows once, build the result with :class:`polars.LazyFrame`
-chains (default broadcast / left-join / cast), and ``.collect()`` once
-at the boundary.  Callers receive eager DataFrames (the API contract);
-internal composition stays lazy so polars can fuse / optimise the
-chain.
+The numbers and keys of the maps stay in the input object's columns: the reader holds a
+:class:`~flextool.input_data.MapView` per map, whose lists are made when a frame is built and dropped with it.  Callers
+receive eager DataFrames, memoised for the reader's lifetime.
 
-The value unrolling (parsed value -> rows, period / time placement, the axis cast, materialisation) is the
+The value unrolling (value -> rows, period / time placement, the axis cast, materialisation) is the
 :class:`~._unroll._ValueUnroll` mixin in ``_unroll``.
 """
 from __future__ import annotations
@@ -28,20 +21,16 @@ from typing import Any
 
 import polars as pl
 
-from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader._unroll import (
-    _ValueUnroll, first_branch, holds_nothing, keys_digest, level_keys, renamed_levels, same_keys,
+    _ValueUnroll, first_branch, keys_id, level_keys, renamed_levels,
 )
+from flextool.input_data import ArrayValue, InputData, MapValue, load_input
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     load_axis_contract,
 )
 from flextool.sqlite_url import sqlite_url_string
-
-# Late imports of spinedb_api at construction time keep the import
-# graph free of an unconditional dependency for users who only consume
-# CSVs.
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +38,7 @@ from flextool.sqlite_url import sqlite_url_string
 
 
 class SpineDbReader(_ValueUnroll):
-    """Read flextool input data directly from a SpineDB scenario.
+    """Read a scenario's input as frames.
 
     Parameters
     ----------
@@ -57,18 +46,17 @@ class SpineDbReader(_ValueUnroll):
         Spine sqlite URL.  Bare paths are auto-prefixed with
         ``sqlite:///``.
     scenario : str
-        Scenario name to apply via
-        :func:`spinedb_api.filters.scenario_filter.apply_scenario_filter_to_subqueries`.
+        The scenario to read.
+    data : InputData | None
+        The input of that scenario when the caller has loaded it (a run loads it once); ``None``: it is loaded here
+        (:func:`flextool.input_data.load_input`).
 
-    The constructor opens the DB, applies the filter, and pre-builds
-    three caches:
+    The constructor fills three caches from the input object, under ids of its own:
 
-    * ``_entities[class_id]``: list of (entity_id, name, element_name_list).
-    * ``_param_rows[(class_id, pdef_id)]``: list of (entity_id, value, type).
-    * ``_param_defs[(class_id, pdef_name)]``: pdef row + parsed default.
-
-    The DB is closed at construction time after the caches are built —
-    no DB handle is held across calls.
+    * ``_entities_by_class[class_id]``: list of (entity_id, name, element_name_list).
+    * ``_param_rows[(class_id, pdef_id)]``: list of (entity_id, value); a value is a number, a text, a boolean,
+      ``None`` (a null), an ``ArrayValue`` or a ``MapValue`` (a ``MapView`` of the object's columns).
+    * ``_pdef_by_class_name[(class_id, pdef_name)]``: id, name and default.
     """
 
     # ------------------------------------------------------------------
@@ -81,6 +69,7 @@ class SpineDbReader(_ValueUnroll):
         *,
         axis_enums: dict[str, pl.Enum] | None = None,
         contract: AxisContract | None = None,
+        data: InputData | None = None,
     ):
         url = str(db_url)
         if "://" not in url:
@@ -117,121 +106,50 @@ class SpineDbReader(_ValueUnroll):
         # Memo of :meth:`run_memo` (solve-agnostic derived values, same lifetime argument).
         self._run_memo: dict[tuple, Any] = {}
 
-        # Build caches once.
-        from spinedb_api import from_database
-        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
-        from flextool.update_flextool.db_handle import open_database_mapping
-        from spinedb_api.filters.scenario_filter import (
-            apply_scenario_filter_to_subqueries,
-        )
+        self._fill_caches(load_input(url, scenario) if data is None else data)
+        self._hide_startup_only_arcs()
+        self._apply_storage_view()
 
-        with open_database_mapping(url) as db:
-            _db_reader.check_defaults(db)
-            read_time_series_as_maps(db)   # Spine time series are read as time maps
-            apply_scenario_filter_to_subqueries(db, scenario)
+    def _fill_caches(self, data: InputData) -> None:
+        """Take the classes, entities, definitions and values of *data* (the shipped classes and definitions that the
+        database lacks are among them, without entities and values)."""
+        from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
 
-            # Class id ↔ name map.
-            self._class_id_to_name: dict[int, str] = {}
-            self._class_name_to_id: dict[str, int] = {}
-            for c in db.query(db.entity_class_sq).all():
-                self._class_id_to_name[c.id] = c.name
-                self._class_name_to_id[c.name] = c.id
-
-            # Class dim names (from wide subquery).  None for 0-dim.
-            self._class_dim_names: dict[int, list[str] | None] = {}
-            for c in db.query(db.wide_entity_class_sq).all():
-                if c.dimension_name_list:
-                    self._class_dim_names[c.id] = c.dimension_name_list.split(",")
-                else:
-                    self._class_dim_names[c.id] = None
-
-            # Per-class entities (via wide_entity_sq for element_name_list).
-            self._entities_by_class: dict[int, list[tuple[int, str, list[str] | None]]] = (
-                defaultdict(list)
-            )
-            for e in db.query(db.wide_entity_sq).all():
-                if e.element_name_list:
-                    elements = e.element_name_list.split(",")
-                else:
-                    elements = None
-                self._entities_by_class[e.class_id].append(
-                    (e.id, e.name, elements)
-                )
-
-            # Parameter definitions (cached eagerly, parsed defaults).
-            self._pdef_by_class_name: dict[tuple[int, str], dict] = {}
-            for p in db.query(db.wide_parameter_definition_sq).all():
-                default_val = from_database(p.default_value, p.default_type)
-                self._pdef_by_class_name[(p.entity_class_id, p.name)] = {
-                    "id": p.id,
-                    "name": p.name,
-                    "default_value": default_val,
-                    "default_type": p.default_type,
-                    "value_list_id": p.parameter_value_list_id,
-                }
-
-            # Per-(class_id, pdef_id) value rows.  We load eagerly,
-            # parsing values via ``from_database`` once, so per-call
-            # ``parameter()`` is pure polars assembly.
-            self._param_rows: dict[tuple[int, int], list[tuple[int, Any]]] = (
-                defaultdict(list)
-            )
+        self._class_name_to_id: dict[str, int] = {name: at for at, name in enumerate(data.classes, 1)}
+        self._class_id_to_name: dict[int, str] = {at: name for name, at in self._class_name_to_id.items()}
+        # Class dim names.  None for 0-dim.
+        self._class_dim_names: dict[int, list[str] | None] = {
+            self._class_name_to_id[name]: list(cls.dimensions) or None for name, cls in data.classes.items()}
+        self._entities_by_class: dict[int, list[tuple[int, str, list[str] | None]]] = defaultdict(list)
+        # entity_id → (class_id, name) for joining.
+        self._entity_by_id: dict[int, tuple[int, str]] = {}
+        entity_ids: dict[str, dict[tuple[str, ...], int]] = {}
+        for name, cls in data.classes.items():
+            cls_id, ids = self._class_name_to_id[name], entity_ids.setdefault(name, {})
+            for byname in data.entities(name):
+                eid = ids[byname] = len(self._entity_by_id) + 1
+                entity = "__".join(byname)
+                self._entity_by_id[eid] = (cls_id, entity)
+                self._entities_by_class[cls_id].append((eid, entity, list(byname) if cls.dimensions else None))
+        self._pdef_by_class_name: dict[tuple[int, str], dict] = {
+            (self._class_name_to_id[cls], name): {
+                "id": at,
+                "name": name,
+                "default_value": definition.default,
+                "default_type": definition.default_type,
+                "value_list_id": definition.value_list,
+            }
+            for at, ((cls, name), definition) in enumerate(data.definitions.items(), 1)
+        }
+        self._param_rows: dict[tuple[int, int], list[tuple[int, Any]]] = defaultdict(list)
+        for (cls, name), table in data.tables.items():
+            cls_id, ids = self._class_name_to_id[cls], entity_ids[cls]
             # An empty map of a parameter with a shape entry holds no number: it is a null (no value for its entity),
             # so that it cannot tell the shape of the other entities' values.
-            from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
-            shaped = {pdef["id"] for (cls_id, name), pdef in self._pdef_by_class_name.items()
-                      if (self._class_id_to_name.get(cls_id), name) in PARAM_ALLOWED_SHAPES}
-            for r in db.query(db.parameter_value_sq).all():
-                v = from_database(r.value, r.type)
-                if r.parameter_definition_id in shaped and holds_nothing(v):
-                    v = None
-                self._param_rows[(r.entity_class_id, r.parameter_definition_id)] \
-                    .append((r.entity_id, v))
-
-            # entity_id → (class_id, name) for joining.
-            self._entity_by_id: dict[int, tuple[int, str]] = {}
-            for cls_id, ents in self._entities_by_class.items():
-                for eid, name, _ in ents:
-                    self._entity_by_id[eid] = (cls_id, name)
-
-            self._add_shipped_fallback()
-            self._hide_startup_only_arcs()
-            self._apply_storage_view()
-
-    def _add_shipped_fallback(self) -> None:
-        """Add the entity classes and parameter definitions of the shipped schema that the database lacks (an
-        extension it does not have installed, :mod:`flextool.update_flextool.extensions`): a class without
-        entities, a definition with the shipped default and no values, under negative ids that never collide with
-        database ids.  The run then reads the database as a full one in which those parameters are unset."""
-        from spinedb_api import to_database
-
-        from flextool.update_flextool.extensions import (
-            shipped_classes,
-            shipped_definition_default,
-            shipped_definitions,
-        )
-
-        next_id = -1
-        for cls, dims in shipped_classes().items():
-            if cls in self._class_name_to_id:
-                continue
-            self._class_id_to_name[next_id] = cls
-            self._class_name_to_id[cls] = next_id
-            self._class_dim_names[next_id] = list(dims) if dims else None
-            next_id -= 1
-        for cls, name in shipped_definitions():
-            cls_id = self._class_name_to_id[cls]
-            if (cls_id, name) in self._pdef_by_class_name:
-                continue
-            default = shipped_definition_default(cls, name)
-            self._pdef_by_class_name[(cls_id, name)] = {
-                "id": next_id,
-                "name": name,
-                "default_value": default,
-                "default_type": None if default is None else to_database(default)[1],
-                "value_list_id": None,
-            }
-            next_id -= 1
+            shaped = (cls, name) in PARAM_ALLOWED_SHAPES
+            self._param_rows[(cls_id, self._pdef_by_class_name[(cls_id, name)]["id"])] = [
+                (ids[table.entity_names[entity]], None if shaped and table.holds_nothing(row) else table.held(row))
+                for row, entity in enumerate(table.entity.tolist())]
 
     def _apply_storage_view(self) -> None:
         """Project the ``storage`` class into the node vocabulary the engine reads (:mod:`._storage_projection`);
@@ -252,10 +170,9 @@ class SpineDbReader(_ValueUnroll):
         from every parameter value of the class, so no arc consumer (process topology, method fork, conversion,
         capacity, input shares, ramps, profiles, user constraints, reserves) sees it.  Its ``startup_input_method`` /
         ``startup_energy`` values stay (:data:`STARTUP_ARC_PARAMETERS`), with the arc's (unit, node) kept in
-        ``_hidden_elements`` so their frames name the unit and the node (:meth:`_entity_dim_values`).
+        ``_hidden_by_id`` so their frames name the unit and the node (:meth:`_dims_by_entity_id`).
         :meth:`startup_arcs` lists every arc with a start-up role (``startup_and_input`` arcs stay ordinary arcs).
         """
-        self._hidden_elements: dict[tuple[int, str], list[str]] = {}
         self._hidden_by_id: dict[int, list[str]] = {}
         self._startup_arcs: list[tuple[str, str, str]] = []
         cls_id = self._class_name_to_id.get("unit__inputNode")
@@ -267,14 +184,13 @@ class SpineDbReader(_ValueUnroll):
         default = pdef["default_value"]
         explicit = {eid: v for eid, v in self._param_rows.get((cls_id, pdef["id"]), [])}
         hidden: set[int] = set()
-        for eid, name, elements in self._entities_by_class.get(cls_id, []):
+        for eid, _name, elements in self._entities_by_class.get(cls_id, []):
             method = explicit.get(eid, default)
             if method not in ("startup_and_input", "startup_only") or not elements or len(elements) != 2:
                 continue
             self._startup_arcs.append((elements[0], elements[1], str(method)))
             if method == "startup_only":
                 hidden.add(eid)
-                self._hidden_elements[(cls_id, name)] = list(elements)
                 self._hidden_by_id[eid] = list(elements)
         self._startup_arcs.sort()
         if not hidden:
@@ -357,8 +273,9 @@ class SpineDbReader(_ValueUnroll):
         lookups filter by the active solve's name, and a name that is not a ``solve`` entity reads nothing (the
         synthetic ``<base>_<anchor>`` fallback covers only the period lists).
 
-        Every ``solve`` parameter row of the parent is deep-copied under a fresh entity id, except the
-        parameters in *drop* (no row) and in *replace* (``{parameter: parsed value}``; ``None`` = no row).
+        Every ``solve`` parameter row of the parent is repeated under a fresh entity id (the values are never
+        changed in place, so the solves share them), except the parameters in *drop* (no row) and in *replace*
+        (``{parameter: value}``; ``None`` = no row).
         The caches touched: ``_entities_by_class[solve_cls]`` (so :meth:`entities` lists it),
         ``_entity_by_id`` (the fresh id maps back to *new_name*, so value-join / unroll paths name it) and
         ``_param_rows``.  Idempotent: a second call for a registered name is a no-op.  Raises
@@ -408,7 +325,7 @@ class SpineDbReader(_ValueUnroll):
                 continue
             for eid, val in self._param_rows.get(key, []):
                 if eid == parent_eid:
-                    self._param_rows[key].append((new_eid, copy.deepcopy(val)))
+                    self._param_rows[key].append((new_eid, val))
                     break
 
     def remove_solve_values(self, solve_name: str, parameters: Iterable[str]) -> None:
@@ -531,10 +448,9 @@ class SpineDbReader(_ValueUnroll):
     # (no normalisation, no canonical default substitution) so the
     # caller can detect "wrong index_name" and raise loudly.
     #
-    # ``TimeSeries`` / ``Array`` collapse to a single canonical label
-    # (``"time"`` / ``""`` respectively) — neither is valid for the
-    # registry-routed parameters today, but rejecting them with an
-    # accurate label is better than silently treating them as a Map.
+    # An array has the single label ``""``: not valid for the
+    # registry-routed parameters today, but rejecting it with an
+    # accurate label is better than silently treating it as a Map.
     def parameter_shape_info(self, entity_class: str,
                               parameter_name: str) -> "list[str | None]":
         cls_id = self._class_name_to_id.get(entity_class)
@@ -719,17 +635,14 @@ class SpineDbReader(_ValueUnroll):
     def outer_keys(self, entity_class: str, parameter_name: str,
                    entities: "Iterable[tuple[str, ...]]") -> "Iterator[tuple[list[tuple[str, ...]], list[str]]]":
         """``(entities, keys)`` for each distinct key list among the maps of *entities* (class-dim value tuples): the keys of
-        the first level as text, straight from the values, with no frame.  One list exists at a time."""
+        the first level as text, straight from the values, with no frame.  One list exists at a time.  Maps whose
+        index names or lower levels differ come apart, also when these keys are the same."""
         cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
         dims_of, wanted = self._dims_by_entity_id(cls_id), set(entities)
-        alike: "dict[Any, tuple[list[tuple[str, ...]], Any]]" = {}
-        digest = last = None
+        alike: "dict[int, tuple[list[tuple[str, ...]], Any]]" = {}
         for eid, v in self._param_rows.get((cls_id, pdef["id"]), []):
             if dims_of.get(eid) in wanted:
-                if last is None or not same_keys(v, last):
-                    digest = keys_digest(v)
-                alike.setdefault(digest, ([], v))[0].append(dims_of[eid])
-                last = v
+                alike.setdefault(keys_id(v), ([], v))[0].append(dims_of[eid])
         return ((same, level_keys(v)) for same, v in alike.values())
 
     def with_index_names(self, entity_class: str, parameter_name: str,
@@ -767,33 +680,31 @@ class SpineDbReader(_ValueUnroll):
 
     @staticmethod
     def _index_name_path(v: Any) -> "list[str | None]":
-        """Walk *v*'s nesting and return raw ``Map.index_name`` labels
-        per depth level.  Used by :meth:`parameter_shape_info`.
+        """The raw index names of *v*, one per level, along its first branch that holds a value; ``""`` for an array
+        and none for a scalar.  Used by :meth:`parameter_shape_info`.
 
         Differs from :meth:`_discover_index_cols` in that it returns
         the raw DB labels (``None`` / empty when unset) instead of the
         canonical defaults — that's the whole point of the shape
         resolver path.
+
+        *v* is a value of the input object or a Spine one: the storage view of the input derivation and the Excel
+        export ask with theirs.
         """
         from spinedb_api.parameter_value import (
             Map, TimeSeries, Array,
         )
         out: list[str | None] = []
         cur = v
-        while True:
-            if isinstance(cur, Map):
-                out.append(cur.index_name if cur.index_name else None)
-                if len(cur.values) == 0:
-                    break
-                cur = first_branch(cur)
-                continue
-            if isinstance(cur, TimeSeries):
-                out.append("time")
-                break
-            if isinstance(cur, Array):
-                out.append("")
-                break
-            break
+        while isinstance(cur, (MapValue, Map)):
+            out.append(cur.index_name if cur.index_name else None)
+            if (cur.size if isinstance(cur, MapValue) else len(cur.values)) == 0:
+                return out
+            cur = first_branch(cur)
+        if isinstance(cur, TimeSeries):
+            out.append("time")
+        elif isinstance(cur, (ArrayValue, Array)):
+            out.append("")
         return out
 
     def parameter_explicit(self, entity_class: str,
@@ -913,8 +824,7 @@ class SpineDbReader(_ValueUnroll):
         default = pdef["default_value"]
 
         # Step 1 — unroll each row into per-column lists.  The shape
-        # depends on the value's runtime type (scalar / Map / TimeSeries
-        # / Array).  We don't know up-front whether the parameter is
+        # depends on the value's runtime type (scalar / Map / Array).  We don't know up-front whether the parameter is
         # "scalar across all rows"; we infer per-row.
         columns, index_cols, leaf_dtype = self._unroll_rows(
             rows, ent_cols, parameter_name, entity_class=entity_class,

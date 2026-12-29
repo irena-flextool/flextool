@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Sequence
 from flextool import run_record
 from flextool.process_outputs.roll_store import RollStore
 from flextool.run_options import RunOptions
+from flextool.input_data import load_input
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     PathConfig,
@@ -554,6 +555,10 @@ def _run_chain_from_db(
     try:
         # Start of the ``read_input`` timing row (recorded once the run's database reader exists).
         _t_read_input_start = time.perf_counter()
+        # The scenario's input, read once: a database of another version, a value that cannot be read or a key that
+        # stands twice in one map stops the run here, before the input checks.
+        input_data = load_input(db_url, scenario_name, logger=logger)
+        _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")
         write_workdir_inputs(
             db_url,
             scenario_name,
@@ -605,6 +610,7 @@ def _run_chain_from_db(
             timeline=tc,
             handoffs={},
         )
+        state.input_data = input_data
         # Stash the memory recorder so ``run_orchestration`` →
         # ``_PolarHighCascadeSolver`` can fire the remaining first-iter
         # checkpoints (load / build / solve) without having to plumb it

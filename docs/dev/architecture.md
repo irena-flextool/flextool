@@ -189,8 +189,8 @@ flextool/                          The installed Python package
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Spine DB → polars frames (the input API).
-├── input_data/                    One loader: Spine DB → `InputData` (not used
-│                                    by a run yet).
+├── input_data/                    One loader: Spine DB → `InputData`, read once
+│                                    per run.
 ├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
 │                                    (engine.md; folder map in its README.md).
@@ -300,15 +300,19 @@ spec writes, is an input error raised in the spec's value order.
 ### `flextool/input_data/` — the input as FlexTool's own object
 
 `load_input(source, scenario)` opens the database once (read-only, without the
-filter that a Spine Toolbox URL carries), checks the data version, reads the
-scenario and closes it. The result, `InputData`, knows nothing of Spine. No run
-uses it yet: the readers move to it one by one, until it is the only read of the
-input database.
+filter that a Spine Toolbox URL carries), checks the data version and the
+defaults, reads the scenario and closes it. The result, `InputData`, knows
+nothing of Spine. `run_chain_from_db` loads it at its start, before the input
+checks, and the engine's `SpineDbReader` takes everything from it. The input
+derivation and the solve and timeline configuration still read the database
+themselves: they move to the object one by one, until it is the only read.
 
 - `_data.py`: the object. A `ValueTable` per `(class, parameter)` has a row per
   value, its numbers in one flat array, and its keys in a `KeyList` that all
   values with the same keys share. Iterating gives plain numbers, texts,
-  `MapValue` and `ArrayValue`; `frame()` and `key_lists()` read the columns.
+  `MapValue` and `ArrayValue`; `frame()` and `key_lists()` read the columns. A
+  reader that keeps its values holds a `MapView` per map, which makes its keys
+  and numbers when asked and does not keep them.
   `whole` holds the facts of the whole database that the input checks ask for.
 - `_builder.py`: `InputBuilder`, what a loader of any format (or a test) fills.
   The rules of every format are here: order, shared keys, the error of a key that

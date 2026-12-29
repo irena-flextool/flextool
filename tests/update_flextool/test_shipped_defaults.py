@@ -461,7 +461,7 @@ def test_the_in_memory_reader_has_the_shipped_defaults() -> None:
 @pytest.mark.solver
 @pytest.mark.parametrize(("scenario", "solves"), [("coal", 1), ("multi_year", 4)])
 def test_a_run_checks_once_per_read_not_per_solve(tmp_path, monkeypatch, scenario, solves) -> None:
-    """Two reads of the database, the input derivation's and the reader's, however many LPs the run solves."""
+    """Two reads of the database, the load of the input object and the input derivation's, however many LPs the run solves."""
     from flextool.engine import run_chain_from_db
 
     calls = []

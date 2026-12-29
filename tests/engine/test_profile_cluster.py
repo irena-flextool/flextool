@@ -329,9 +329,11 @@ def test_column_fallback_silent_2d_time_outer_keys_stay_stochastic() -> None:
 def test_raw_silent_2d_map_tiers() -> None:
     """The raw-value classification (SpineDbReader path): unnamed outer level keyed by periods -> period_time;
     by time steps -> stochastic; a 3-level map stays stochastic."""
-    from spinedb_api import Map
-
     from flextool.engine.preprocess.params._profiles import _tier_for_value
+    from flextool.input_data import MapValue
+
+    def Map(keys, values):
+        return MapValue("x", "str", keys, values)
 
     periods, steps = {"p2020"}, {"t0001", "t0002"}
     pt = Map(["p2020"], [Map(["t0001", "t0002"], [0.2, 0.4])])
