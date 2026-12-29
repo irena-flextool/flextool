@@ -16,7 +16,9 @@ from flextool.process_outputs.out_ancillary import connection_cf, co2_duals, co2
 from flextool.process_outputs.out_capacity import storage_capacity, unit_capacity
 from flextool.process_outputs.out_costs import CO2, cost_breakdown_by_entity, cost_summaries, generic
 from flextool.process_outputs.out_fees import co2_fees, constraint_fees, flowgroup_fees, profile_fees
-from flextool.process_outputs.out_flows import unit_inputNode, unit_online_and_startup, unit_startup_energy, unit_VRE_curtailment_and_potential
+from flextool.process_outputs.out_flows import (
+    unit_cf_inputNode, unit_cf_outputNode, unit_inputNode, unit_online_and_startup, unit_outputNode, unit_startup_energy,
+    unit_VRE_curtailment_and_potential)
 from flextool.process_outputs.out_group import nodeGroup_flows
 from flextool.process_outputs.out_market import market_results
 from flextool.process_outputs.out_node import node_additional_results, node_summary
@@ -548,15 +550,38 @@ def test_an_inertia_at_both_sides_of_a_process_at_one_node_is_that_of_its_sink()
     assert values(output_frames(inertia_results, par, s, None, r)["nodeGroup_inertia_dt_g"], "a") == [100.0] * 3
 
 
-def test_averages_over_the_hours_of_a_period_leave_the_step_weights_out() -> None:
-    """Online 2, 1 units in p10 (2 h and 1 h, weights 1 and 3): (2·2 + 1·1) / (0.5 · 8760), as the hours of the steps; with the weights it would be
-    (2·2 + 3·1·1) / (0.5 · 8760).  The start-ups do count them: (1 + 3·1) / 0.5 = 8.  The capacity factors are as the online average."""
+def test_yearly_averages_count_the_weights_of_the_steps() -> None:
+    """Online 2, 1 units in p10 (2 h and 1 h, weights 1 and 3): (2·2 + 3·1·1) / (0.5 · 8760), as the hours of a year that the steps stand
+    for.  The start-ups: (1 + 3·1) / 0.5 = 8."""
     s = SimpleNamespace(process_unit=members(["u", "w"], "process"), process_online=members(["u"], "process"))
     r = SimpleNamespace(process_online_dt=dt({"u": [2.0, 1.0, 0.0]}, "process"), process_startup_dt=dt({"u": [1.0, 1.0, 0.0]}, "process"))
     tables = output_frames(unit_online_and_startup, parameters(), s, None, r)
     assert list(tables["unit_online_dt_e"].columns) == ["u"]
-    assert by_period(tables["unit_online_average_d_e"], "u") == approx({"p10": 5.0 / 4380.0, "p5": 0.0, "p7": EMPTY})
+    assert by_period(tables["unit_online_average_d_e"], "u") == approx({"p10": 7.0 / 4380.0, "p5": 0.0, "p7": EMPTY})
     assert by_period(tables["unit_startup_d_e"], "u") == approx({"p10": 8.0, "p5": 0.0, "p7": EMPTY})
+
+
+def test_capacity_factors_of_a_unit_are_its_energy_of_a_year() -> None:
+    """u (10 MW in p10, 20 in p5, none in p7) gives 5 MW for 2 h and 7 MW for 1 h of weight 3 in p10: (10 + 21) / 0.5 = 62 MWh a year, over 10 x
+    8760; in p5 13 / 0.25 = 52 over 20 x 8760.  It takes twice that from two nodes, 3 and 1 parts, and nothing from a node without a flow.  z has no
+    capacity.  Exactly the reported energy of the year over the capacity, to the last digit."""
+    s = SimpleNamespace(process_unit=members(["u", "z"], "process"), process_source_sink=members([], "process", "source", "sink"),
+                        process_sink=members([("u", "n"), ("z", "n"), ("c", "n")], "process", "sink"),
+                        process_source=members([("u", "gas"), ("u", "oil"), ("u", "idle")], "process", "source"))
+    flow = dt({("u", "u", "n"): [5, 7, 13], ("z", "z", "n"): [0, 0, 0], ("u", "gas", "u"): [7.5, 10.5, 19.5], ("u", "oil", "u"): [2.5, 3.5, 6.5],
+               ("c", "m", "n"): [1, 1, 1]}, "process", "source", "sink")
+    capacity = pd.DataFrame({"u": [10.0, 20.0, 0.0], "z": [0.0, 0.0, 0.0], "c": [1.0, 1.0, 1.0]}, index=PERIODS).rename_axis("process", axis=1)
+    par, r = parameters(), SimpleNamespace(flow_dt=flow, entity_all_capacity=capacity)
+    out = output_frames(unit_cf_outputNode, par, s, None, r)["unit_outputs_cf_d_ee"]
+    taken = output_frames(unit_cf_inputNode, par, s, None, r)["unit_inputs_cf_d_ee"]
+    assert list(out.columns) == [("u", "n"), ("z", "n")] and list(taken.columns) == [("u", "gas"), ("u", "oil"), ("u", "idle")]
+    assert by_period(out, ("u", "n")) == approx({"p10": 62 / 87_600, "p5": 52 / 175_200, "p7": EMPTY})
+    assert values(out, ("z", "n")) == [EMPTY] * 3
+    assert by_period(taken, ("u", "gas")) == approx({"p10": 93 / 87_600, "p5": 78 / 175_200, "p7": EMPTY})
+    assert by_period(taken, ("u", "oil")) == approx({"p10": 31 / 87_600, "p5": 26 / 175_200, "p7": EMPTY})
+    assert by_period(taken, ("u", "idle")) == approx({"p10": 0.0, "p5": 0.0, "p7": EMPTY})
+    a_year = output_frames(unit_outputNode, par, s, None, r)["unit_outputNode_d_ee"][("u", "n")]
+    assert [out.loc[d, ("u", "n")] for d in ("p10", "p5")] == [a_year["p10"] / (10.0 * 8760.0), a_year["p5"] / (20.0 * 8760.0)]
 
 
 def _look_ahead() -> tuple[pd.MultiIndex, SimpleNamespace]:
@@ -587,9 +612,9 @@ def test_curtailment_of_a_solve_that_looks_ahead() -> None:
 
 
 def test_capacity_factor_of_a_connection_in_a_solve_that_looks_ahead() -> None:
-    """|10| x 2 + |-20| x 1 = 40 MWh of 100 MW in 0.5 of a year, 30 MWh in 0.25; 0 in the look-ahead period p7, as for the units."""
+    """|10| x 2 h + |-20| x 1 h x 3 (its weight) = 80 MWh of 100 MW in 0.5 of a year, 30 MWh in 0.25; 0 in the look-ahead period p7, as for the units."""
     _, par = _look_ahead()
     r = SimpleNamespace(connection_dt=dt({"c": [10, -20, 30]}, "process"),
                         entity_all_capacity=pd.DataFrame({"c": [100.0, 100.0, 100.0]}, index=PERIODS).rename_axis("process", axis=1))
     factor = output_frames(connection_cf, par, None, None, r)["connection_cf_d_e"]
-    assert by_period(factor, "c") == approx({"p10": 40 / 100 / 4380, "p5": 30 / 100 / 2190, "p7": 0})
+    assert by_period(factor, "c") == approx({"p10": 80 / 100 / 4380, "p5": 30 / 100 / 2190, "p7": 0})

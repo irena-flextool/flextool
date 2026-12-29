@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from flextool.process_outputs._annualize import period_energy, periods_of, realized_timestep_weight, weighted_period_average
+from flextool.process_outputs._annualize import periods_of, realized_timestep_weight, weighted_period_average
 from flextool.process_outputs.out_flows import capacity_factor
 from flextool.process_outputs.out_storage import by_storage, processes_by_storage, to_storage_unit
 from flextool.result_table import ResultTable
@@ -30,7 +30,7 @@ def connection_wards(par, s, v, r, debug):
 
 def connection_cf(par, s, v, r, debug):
     """Connection capacity factors for periods"""
-    return capacity_factor(period_energy(r.connection_dt.absolute(), par), par, r).with_levels(connection="process"), 'connection_cf_d_e'
+    return capacity_factor(r.connection_dt.absolute(), par, r).with_levels(connection="process"), 'connection_cf_d_e'
 
 
 def reserves(par, s, v, r, debug):

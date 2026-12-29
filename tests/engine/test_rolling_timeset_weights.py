@@ -232,3 +232,43 @@ def test_the_co2_fee_in_the_results_is_that_of_the_year(tmp_path_factory, solve)
     fees = pl.read_parquet(write_run_outputs(steps, work, "s", tmp_path_factory.mktemp("out")) / "group_fee_d_glstp.parquet")
     for value, expected in (("deviation", HALF), ("cost", 876_000.0)):
         assert fees[f"('s', 'g', 'annual', 'above', '1', '{value}')"].to_list() == pytest.approx([expected], rel=1e-6)
+
+
+#: How the 8 h are solved: options of ``_run``.  "representative": the blocks t1-t2 and t5-t6, the first for 1 of the 4 base periods of 2 h, the other
+#: for 3 of them, so they weigh 0.5 and 1.5 too.  "shared": the solve B holds t5-t8 again and realizes them.
+WAYS = {
+    "single": {"solve": {}}, "rolls": {}, "rolls_look_ahead": {"solve": {**ROLLS, "rolling_solve_horizon": 8.0}},
+    "coarse_rolls": {"solve": {**ROLLS, "new_stepduration": 2.0}},
+    "shared": {"solves": {"A": {}, "B": {"period_timeset": _map({"p1": "late"}, "period")}}, "timesets": {"late": ("t5", 4, None)}},
+    "representative": {
+        "solve": {"period_timeset": _map({"p1": "rp"}, "period")}, "entities": [("timeset", "rp")],
+        "values": [("timeset", "rp", "timeline", "tl"), ("timeset", "rp", "timeset_duration", _map({"t1": 2.0, "t5": 2.0}, "time")),
+                   ("timeset", "rp", "representative_period_weights", api.Map(["t1", "t3", "t5", "t7"], [
+                       _map({block: 1.0}, "representative_start") for block in ("t1", "t5", "t5", "t5")], index_name="base_start"))]}}
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_capacity_factors_are_the_energy_of_the_year_over_that_of_the_capacity(tmp_path_factory, way):
+    """Coal gives the 10 MW in t1-t4, which stand for a quarter of the year, the clean unit in t5-t8: 10 x 8760 / 4 = 21,900 and 65,700 MWh a year.
+    Of 50 MW that is 0.05 and 0.15 (0.1 and 0.1 without the weights).  Coal is a unit of 50 MW that is online only at full load: 0.2 units in t1-t4,
+    0.05 on average."""
+    from flextool.engine import run_chain_from_db
+
+    options = WAYS[way]
+    early = _map({f"t{i}": 1.0 if i < 5 else 0.0 for i in range(1, 9)}, "time")
+    values = [*options.get("values", ()), ("unit", "coal", "availability", early), ("unit", "coal", "startup_method", "linear"),
+              ("unit", "coal", "min_load", 1.0)]
+    url = _run(tmp_path_factory, first=1.0, just_db=True, **{**options, "values": values})
+    work = tmp_path_factory.mktemp("work")
+    steps = run_chain_from_db(url, "s", work_folder=work, keep_solutions=True)
+    folder = write_run_outputs(steps, work, "s", tmp_path_factory.mktemp("out"))
+
+    def of(table: str, unit: str, *node: str) -> float:
+        value, = pl.read_parquet(folder / f"{table}.parquet")[str(("s", unit, *node))]
+        return value
+
+    assert [of("unit_outputNode_d_ee", unit, "e") for unit in ("coal", "clean")] == pytest.approx([21_900.0, 65_700.0], rel=1e-6)
+    assert [of("unit_outputs_cf_d_ee", unit, "e") for unit in ("coal", "clean")] == pytest.approx([0.05, 0.15], rel=1e-6)
+    assert of("unit_inputs_cf_d_ee", "coal", "mine") == pytest.approx(0.05, rel=1e-6)
+    assert of("unit_outputs_cf_d_ee", "coal", "e") == of("unit_outputNode_d_ee", "coal", "e") / (50.0 * 8760.0)
+    assert of("unit_online_average_d_e", "coal") == pytest.approx(0.05, rel=1e-6)

@@ -46,6 +46,12 @@
   the ramps out (`reduce_unit_detail_method`).  Now nothing is charged there.  The first was so since 4.0.0, the second since 4.4.0.
 - **Constant flows in a dispatch plot are stacked in the order of their names.**  Rounding noise decided their order, so it could differ
   between scenarios and between the plot and the list of colours.  The order of flows that vary does not change.
+- **Yearly capacity factors and the average number of units online use the weights of the time steps**, as the annual energy does.
+  Affected: models with representative periods or with unequal `timeset_weights`, since 4.0.0; no other model.  The tables `unit_cf__outputNode__d`,
+  `unit_cf__inputNode__d`, `connection_cf__d`, `unit_online__d_average` and `connection_online__d_average`, with their plots, the parameters `cf` and
+  `online_average` of the results database, comparisons and the AI assistant, counted each time step by its length only.  Now a capacity factor is
+  exactly the annual energy / (capacity × 8760 h).  Example: 0.460 instead of 0.329 in a small model with representative periods, and at
+  most 0.08 of difference in a large one.  Costs, energies and investments were right and do not change.
 - **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
   too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
   of one that only just did not fit were left out without a word.

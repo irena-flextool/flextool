@@ -357,8 +357,8 @@ These are period-level tables only — there are no per-timestep per-entity cost
 
 ## Capacity factors
 
-- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: time-average of flow [MWh/h] divided by the unit's capacity [MW], which is on its output side; so the input cf of a unit at full load is 1/`efficiency`. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
-- `connection__node__node` entity `cf` parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization), divided by connection capacity
+- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: the energy of a full year (`flow_annualized`, so with the timestep weights) divided by the unit's capacity [MW] and 8760 h. The capacity is on the unit's output side; so the input cf of a unit at full load is 1/`efficiency`. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
+- `connection__node__node` entity `cf` parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization): its energy of a full year, with the timestep weights, divided by the connection capacity and 8760 h
 
 ## Energy balance in nodes
 
@@ -432,7 +432,7 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
 ## Unit online and startup
 
 - `unit` entity `online_t` parameter — [count] number of units online at each timestep
-- `unit` entity `online_average` parameter — [count] average online status over the period (weighted by step duration)
+- `unit` entity `online_average` parameter — [count] average online status over the period, each time step weighted by its duration and its timestep weight (`timeset_weights`, representative-period weights)
 - `unit` entity `startup_cumulative` parameter — [count] startups during the period scaled to a full year (weighted by `rp_cost_weight` to handle representative periods correctly)
 - `unit__node` entity `startup_energy_t` parameter — [MWh] energy that the unit's start-ups take from the node in each timestep (`unit__inputNode` `startup_input_method` *startup_and_input* or *startup_only*: `startup_energy` × MW started)
 - `unit__node` entity `startup_energy_annualized` parameter — [MWh] the same summed over the period and scaled to a full year. The start-up input is also in the unit's input flow from the node (`flow_t`, `flow_annualized`), the commodity cost, the CO2 emissions and the node balance; a *startup_only* arc has no other flow
@@ -442,7 +442,7 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
 Only for connections with a `startup_method`:
 
 - `connection` entity `online_t` parameter — [count] units of the connection online at each timestep
-- `connection` entity `online_average` parameter — [count] average online status over the period (weighted by step duration)
+- `connection` entity `online_average` parameter — [count] average online status over the period, each time step weighted by its duration and its timestep weight (`timeset_weights`, representative-period weights)
 - `connection` entity `startup_cumulative` parameter — [count] startups during the period scaled to a full year (as for units)
 
 ## Unit curtailment and VRE potential

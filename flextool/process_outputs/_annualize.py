@@ -20,32 +20,24 @@ import polars as pl
 from flextool.result_table import ResultTable
 
 
-def annualized(table: ResultTable, par, *, power: bool, weighted: bool = True) -> ResultTable:
+def annualized(table: ResultTable, par, *, power: bool) -> ResultTable:
     """The per-step *table* (rows period, time) summed over the steps of each period and scaled to a year::
 
         annual[d] = Σ_t x[d,t] · step_duration[d,t] · timestep_weight[d,t] / complete_period_share_of_year[d]
 
     ``power``: the table holds power (MW) or another rate, so each step counts its duration; an amount per step (an inflow, MWh;
-    a number of start-ups; a cost) does not.  ``weighted=False`` leaves the weights out (an average over the steps as they are).
+    a number of start-ups; a cost) does not.
     ``timestep_weight`` is 1 without ``timeset_weights``.
 
     A step without a duration or weight is one that no solve realizes (an upper solve's planned step): it counts nothing.  A period
     whose steps have a duration but are not in the table is 0, and one that has a share of a year but no step (its
     dispatch is not realized) is an empty row.
     """
-    factors = [par.step_duration] * power + [par.timestep_weight] * weighted
-    factor = factors[0] if len(factors) == 1 else factors[0].times(factors[1], missing=0)
+    factor = par.step_duration.times(par.timestep_weight, missing=0) if power else par.timestep_weight
     share = par.complete_period_share_of_year
     with_steps = periods_of(table, factor)
     return (table.times(factor, missing=0).sum_rows(["period"]).on_rows(with_steps, missing=0)
             .on_rows(periods_of(with_steps, share), missing="empty").ratio(share, missing="empty"))
-
-
-def period_energy(power: ResultTable, par) -> ResultTable:
-    """The energy (MWh) of each period over its realized steps: Σ_t power · step_duration, without weights and not scaled to a year.  0 in a period
-    that the solve looks ahead to (it has steps with a duration, but no flow)."""
-    energy = power.times(par.step_duration).sum_rows(["period"])
-    return energy.on_rows(periods_of(energy, par.step_duration), missing=0)
 
 
 def on_both(table: ResultTable, factor: ResultTable, calculate) -> ResultTable:

@@ -5,7 +5,6 @@ from dataclasses import replace
 
 import polars as pl
 
-from flextool.process_outputs._annualize import period_energy
 from flextool.process_outputs._solver_noise import capacity_floor, step_thresholds
 from flextool.process_outputs.drop_levels import of_last_solve
 from flextool.result_table import ResultTable, places_of
@@ -172,8 +171,3 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
         pl.col("period_previous").alias("period"), pl.col("time_previous").alias("time"))
     places = places_of(before, steps)
     r.ramp_dt = r.flow_dt.minus(r.flow_dt.at_rows(places, steps)).zero_within(r.flow_floor_dt.plus(r.flow_floor_dt.at_rows(places, steps)))
-
-    # The energy of the realized steps of each period by input and by output, MWh.
-    energy = period_energy(r.flow_dt, par)
-    r.process_source_flow_d = energy.sum_columns(["process", "source"]).pick(s.process_source, missing=0)
-    r.process_sink_flow_d = energy.sum_columns(["process", "sink"]).pick(s.process_sink, missing=0)

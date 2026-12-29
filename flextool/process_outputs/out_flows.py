@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from flextool.process_outputs._annualize import annualized, periods_of
+from flextool.process_outputs._annualize import annualized, on_both
 from flextool.result_table import ResultTable
 
 #: Hours of a year: a period's energy per year over them is its average power.
@@ -74,27 +74,30 @@ def unit_startup_energy(par, s, v, r, debug):
     return [(energy_dt, "unit_startup_energy_dt_ee"), (annualized(energy_dt, par, power=False), "unit_startup_energy_d_ee")]
 
 
-def capacity_factor(energy_d: ResultTable, par, r) -> ResultTable:
-    """The energy *energy_d* of each period (not scaled to a year) over what the capacity of the process gives in the hours of the period.
-    Empty where the capacity is 0 (an investment candidate that is not built), and in a period that has a capacity or a
-    share of a year but no flow."""
-    share = par.complete_period_share_of_year
-    periods = periods_of(energy_d, r.entity_all_capacity, share)
-    energy_d, capacity, share = (t.on_rows(periods, missing="empty") for t in (energy_d, r.entity_all_capacity, share))
-    return energy_d.ratio(capacity).ratio(share.scaled(HOURS))
+def capacity_factor(flow_dt: ResultTable, par, r) -> ResultTable:
+    """The energy of a year (:func:`annualized`, so with the weights of the steps) of the flows *flow_dt* (MW) over what the capacity of the
+    process gives in the hours of a year.  Empty where the capacity is 0 (an investment candidate that is not built), and in a period that has
+    a capacity or a share of a year but no flow."""
+    return on_both(annualized(flow_dt, par, power=True), r.entity_all_capacity.scaled(HOURS), ResultTable.ratio)
+
+
+def _flows_at(nodes: pl.DataFrame, r) -> ResultTable:
+    """The flows (MW) of the units at their *nodes* (``process`` and the side of the node); 0 for a node without a flow column."""
+    flows = r.flow_dt.pick(nodes, missing="skip")
+    return flows.with_levels(**{level: level for level in nodes.columns}).pick(nodes, missing=0)
 
 
 def unit_cf_outputNode(par, s, v, r, debug):
     """Unit capacity factors by output node for periods"""
-    flow_d = r.process_sink_flow_d.where(columns=_of(s.process_unit))
-    return capacity_factor(flow_d, par, r).with_levels(unit="process", sink="sink"), "unit_outputs_cf_d_ee"
+    flow_dt = _flows_at(s.process_sink.filter(_of(s.process_unit)), r)
+    return capacity_factor(flow_dt, par, r).with_levels(unit="process", sink="sink"), "unit_outputs_cf_d_ee"
 
 
 def unit_cf_inputNode(par, s, v, r, debug):
     """Unit capacity factors by input node for periods"""
     # !!! This should account for efficiency losses in direct conversion units (but it does not)
-    flow_d = r.process_source_flow_d.where(columns=_of(s.process_unit))
-    return capacity_factor(flow_d, par, r).with_levels(unit="process", source="source"), "unit_inputs_cf_d_ee"
+    flow_dt = _flows_at(s.process_source.filter(_of(s.process_unit)), r)
+    return capacity_factor(flow_dt, par, r).with_levels(unit="process", source="source"), "unit_inputs_cf_d_ee"
 
 
 def unit_VRE_curtailment_and_potential(par, s, v, r, debug):
@@ -139,12 +142,12 @@ def unit_ramps(par, s, v, r, debug):
 
 
 def _online_and_startup(processes: pl.DataFrame, par, s, r, kind: str) -> list:
-    """The units online of each of *processes* with a start-up method (a number of units), their average over the hours of the period,
-    and their start-ups a year."""
+    """The units online of each of *processes* with a start-up method (a number of units), their average over the hours of a year that
+    the steps stand for, and their start-ups a year."""
     online = processes.join(s.process_online, on="process", how="semi", maintain_order="left")
     online_dt = r.process_online_dt.pick(online)
     return [(online_dt, f"{kind}_online_dt_e"),
-            (annualized(online_dt, par, power=True, weighted=False).scaled(1.0 / HOURS), f"{kind}_online_average_d_e"),
+            (annualized(online_dt, par, power=True).scaled(1.0 / HOURS), f"{kind}_online_average_d_e"),
             (annualized(r.process_startup_dt.pick(online), par, power=False), f"{kind}_startup_d_e")]
 
 

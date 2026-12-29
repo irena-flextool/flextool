@@ -181,9 +181,6 @@ def test_flows_of_a_direct_unit_and_of_a_signed_connection() -> None:
     assert cells(r.flow_dt) == near({("b", "x", "b"): [21, 41, 62], ("b", "b", "n"): [10, 20, 30], ("l", "m", "n"): [50, -40, 0]})
     assert cells(r.flow_floor_dt) == near({("b", "x", "b"): [0, 0, 0.1], ("b", "b", "n"): [0, 0, 0.05], ("l", "m", "n"): [0, 0, 1]})
     assert cells(r.ramp_dt) == near({("b", "x", "b"): [None, 20, 21], ("b", "b", "n"): [None, 10, 10], ("l", "m", "n"): [None, -90, 40]})
-    # MWh of the realized steps: 21 x 2 + 41 = 83 in p10, not scaled to a year
-    assert cells(r.process_source_flow_d) == near({("b", "x"): [83, 62], ("l", "m"): [60, 0]})
-    assert cells(r.process_sink_flow_d) == near({("b", "n"): [40, 30], ("l", "n"): [60, 0]})
 
 
 def test_start_up_input_as_power() -> None:
