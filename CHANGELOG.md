@@ -34,7 +34,8 @@
     above asks for 100 MW at 240 MW and for 90 MW at 90 MW.  This adds a binary variable per plant and time step.
   - A solve that leaves out the integers (`reduce_unit_detail_method`) divides by the units for these plants too.  An investment
     solve of that kind plans with less reserve at part load than the dispatch solve after it asks for.
-  - A plant that is built in the same solve still fails as a whole.
+  - A plant that is built in the same solve still fails as a whole, and so does capacity that a life extension keeps in the solve that
+    decides on it.
   - The upgrade prints the names of the plants it concerns.
 
 ### Fixes

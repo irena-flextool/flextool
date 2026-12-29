@@ -26,7 +26,8 @@ horizon: the cash flows (E at the start, the parent's salvage S received at the 
 
 The largest flow (``p_flow_upper``, units of 500 MW) holds the capacity that an extension can keep: ``retiring`` 1, 1, then 1 + 100/500 and
 1 + 200/500 with its investment limits.  It sizes the shortfall of a reserve: ``failing``, whose loss nothing covers, runs at its 500 MW
-in every period and is 500 MW short at 1 CUR/MW.
+in every period and is 500 MW short at 1 CUR/MW.  ``units``, the same plant as 5 units of 100 MW: one of them fails until its end of life; what the
+extension keeps from p2030 on is a decision of the solve and fails whole, 500 MW.
 
 Each case is a plant that alone serves a town of 1000 MW (the slack costs 900 CUR/MWh, a MWh of coal power 50), so its
 decisions are its own and every cheap extension is taken in full.  The cases stand in four models (:data:`RUNS`): only ``salvage`` has a net salvage value, in ``kept``
@@ -90,19 +91,24 @@ RUNS = {
     "salvage": {"tie": dict(salvage=200.0), "moved_5": dict(cost=100.0, years=5.0, salvage=200.0),
                 "moved_10": dict(cost=100.0, salvage=200.0), "retired": dict(cost=100.0, salvage=200.0, method="invest_retire_no_limit")},
     "never": {"brief": dict(cost=100.0, years=1.0)},
-    "reserve": {"failing": dict(cost=100.0, method="not_allowed")},
+    "reserve": {"failing": dict(cost=100.0, method="not_allowed"),
+                "units": dict(cost=100.0, method="not_allowed", extra={"existing": 5.0, "virtual_unitsize": 100.0})},
 }
 #: A capacity margin of 100 MW on the town of ``firm``.
 MARGIN = ([["group", "cm", None], ["group__node", ["cm", "firm_town"], None]],
           [["group", "cm", "capacity_margin_method", b64("absolute")], ["group", "cm", "capacity_margin_absolute", b64(100.0)],
            ["group", "cm", "penalty_capacity_margin", b64(1000.0)]])
-#: The loss of ``failing`` as the only reserve requirement of its town.
-LINK = ["reserve__upDown__unit__node", ["rs", "up", "failing", "failing_town"]]
-FAILURE = ([["reserve", "rs", None], ["group", "rg", None], ["group__node", ["rg", "failing_town"], None],
-            ["reserve__upDown__group", ["rs", "up", "rg"], None], [*LINK, None]],
-           [["reserve__upDown__group", ["rs", "up", "rg"], "reserve_method", b64("large_failure_only")],
-            ["reserve__upDown__group", ["rs", "up", "rg"], "penalty_reserve", b64(1.0)],
-            [*LINK, "large_failure_ratio", b64(1.0)], [*LINK, "max_share", b64(0.0)]])
+
+
+def _failure(plant: str) -> tuple[list, list]:
+    """The loss of *plant* as the only reserve requirement of its town."""
+    link, group = ["reserve__upDown__unit__node", ["rs", "up", plant, f"{plant}_town"]], ["reserve__upDown__group", ["rs", "up", f"rg_{plant}"]]
+    return ([["group", f"rg_{plant}", None], ["group__node", [f"rg_{plant}", f"{plant}_town"], None], [*group, None], [*link, None]],
+            [[*group, "reserve_method", b64("large_failure_only")], [*group, "penalty_reserve", b64(1.0)],
+             [*link, "large_failure_ratio", b64(1.0)], [*link, "max_share", b64(0.0)]])
+
+
+FAILURE = ([["reserve", "rs", None], *_failure("failing")[0], *_failure("units")[0]], [*_failure("failing")[1], *_failure("units")[1]])
 
 
 @pytest.fixture(scope="module")
@@ -305,4 +311,7 @@ def test_an_extended_plant_runs_beside_a_reserve_that_nothing_covers(solved) -> 
     by_period = dict(flow.group_by("d").agg(pl.col("value").min() * MW).iter_rows())
     assert by_period == {d: pytest.approx(500.0) for d in ("p2020", "p2025", "p2030", "p2035")}
     summary, _provider, violations = reserve_requirement_report(step.flex_data, step.solution)
-    assert violations.height == 0 and summary["shortfall"].to_list() == [pytest.approx(500.0)] * summary.height
+    whole, units = (summary.filter(pl.col("node_group") == f"rg_{plant}") for plant in ("failing", "units"))
+    assert violations.height == 0 and whole["shortfall"].to_list() == [pytest.approx(500.0)] * whole.height
+    assert dict(units.select("period", "shortfall").unique().iter_rows()) == {
+        "p2020": pytest.approx(100.0), "p2025": pytest.approx(100.0), "p2030": pytest.approx(500.0), "p2035": pytest.approx(500.0)}
