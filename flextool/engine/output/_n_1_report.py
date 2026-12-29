@@ -100,7 +100,7 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
     overload_outage, overload_outage_kind, priced, hours, cost)``:
 
         flow_after   = own[l,o] · f_l + factor[l,o] · f_o     MW, first to second node, with the flows f before the outage; after an outage
-                       that takes power from the network with the reserve that replaces it in the solution (``_n_1_flows``)
+                       that takes power from the network with the reserve that replaces it in the solution (``_n_1_flows``); 0 within the tolerance
         rating_after = share[l,o] · R_l                       MW, R_l as in the rows of the model
 
     of the outage o with the largest |flow_after| / rating_after (over the scale of the line where the rating is 0), and
@@ -133,6 +133,7 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
                            (after_outage, np.full(after.shape, outage))):
             whole[at] = np.where(fuller, new, whole[at])
         overloads.add(outage, at, after, share)
+    flow_after[np.abs(flow_after) <= flows.tolerance] = 0.0         # flows that cancel leave the rounding of their sum
 
     line, step = np.nonzero((after_outage >= 0) & np.isfinite(rating))
     if len(line) == 0:

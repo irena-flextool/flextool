@@ -31,7 +31,7 @@
     of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  A solve chooses this
     itself above 100 000 rows; `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
     Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
-    N-1 secure, by the same rule as the result tables.
+    N-1 secure, by the same rule as the result tables, for all the time steps that it plans, also those of its look-ahead.
 - **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
   the capacity that a solve decides comes in whole units of `virtual_unitsize`: one or two circuits, not 1.4.  It works for DC links,
   plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
