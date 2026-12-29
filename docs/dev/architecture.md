@@ -189,6 +189,8 @@ flextool/                          The installed Python package
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Spine DB → polars frames (the input API).
+├── input_data/                    One loader: Spine DB → `InputData` (not used
+│                                    by a run yet).
 ├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
 │                                    (engine.md; folder map in its README.md).
@@ -294,6 +296,27 @@ outlives its read.  A spec's rows are held as text columns and moved to a
 polars frame when their `(class, parameter)` has been read (or every
 200 000 rows within one).  A value that does not decode, or a type no
 spec writes, is an input error raised in the spec's value order.
+
+### `flextool/input_data/` — the input as FlexTool's own object
+
+`load_input(source, scenario)` opens the database once (read-only, without the
+filter that a Spine Toolbox URL carries), checks the data version, reads the
+scenario and closes it. The result, `InputData`, knows nothing of Spine. No run
+uses it yet: the readers move to it one by one, until it is the only read of the
+input database.
+
+- `_data.py`: the object. A `ValueTable` per `(class, parameter)` has a row per
+  value, its numbers in one flat array, and its keys in a `KeyList` that all
+  values with the same keys share. Iterating gives plain numbers, texts,
+  `MapValue` and `ArrayValue`; `frame()` and `key_lists()` read the columns.
+  `whole` holds the facts of the whole database that the input checks ask for.
+- `_builder.py`: `InputBuilder`, what a loader of any format (or a test) fills.
+  The rules of every format are here: order, shared keys, the error of a key that
+  stands twice in one map, the shipped definitions the database lacks.
+- `spine.py`: the Spine loader, the only module here that imports spinedb-api.
+  It picks the scenario's values by rank and activity before it reads any, and
+  parses them 16 at a time, since the stored texts take far more memory than the
+  numbers.
 
 ### `flextool/input_derivation/` — once-per-run input checks and derivations
 

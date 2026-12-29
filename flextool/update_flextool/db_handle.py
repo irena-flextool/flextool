@@ -27,7 +27,13 @@ from spinedb_api import DatabaseMapping, SpineDBAPIError
 from spinedb_api.filters.tools import FILTER_IDENTIFIER, apply_filter_stack, load_filters, pop_filter_configs
 from sqlalchemy.engine import URL, Engine
 
-from flextool.sqlite_url import SQLITE_PREFIX, to_sqlalchemy_url
+from flextool.sqlite_url import (
+    SQLITE_PREFIX,
+    read_only_sqlite_url_string,
+    sqlite_file_path,
+    sqlite_url,
+    to_sqlalchemy_url,
+)
 
 
 def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMapping:
@@ -37,14 +43,7 @@ def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMap
     A Spine filter query of such a string (``?spinedbfilter=...``, e.g. from Spine Toolbox) is taken off the
     URL and its filters applied to the opened mapping, as ``DatabaseMapping`` does for a string
     (``apply_filters=False`` skips them)."""
-    target = to_sqlalchemy_url(url)
-    configs: list = []
-    if isinstance(url, str) and isinstance(target, URL) and FILTER_IDENTIFIER in target.query:
-        values = target.query[FILTER_IDENTIFIER]
-        values = [values] if isinstance(values, str) else list(values)
-        # spinedb-api parses the filter values (a config file path, or a ``cfg:`` shorthand) of a string only.
-        configs, _ = pop_filter_configs(SQLITE_PREFIX + "x?" + urlencode([(FILTER_IDENTIFIER, value) for value in values]))
-        target = target.difference_update_query([FILTER_IDENTIFIER])
+    target, configs = _without_filters(url)
     apply_filters = kwargs.get("apply_filters", True)
     _refuse_missing_or_empty_sqlite_file(target, create=bool(kwargs.get("create", False)))
     try:
@@ -59,6 +58,40 @@ def database_mapping(url: str | os.PathLike[str] | URL, **kwargs) -> DatabaseMap
             db.close()
             raise
     return db
+
+
+def _without_filters(url: str | os.PathLike[str] | URL) -> tuple[str | URL, list]:
+    """The target to open for *url* and the filter configurations of its Spine filter query."""
+    target = to_sqlalchemy_url(url)
+    if not (isinstance(url, str) and isinstance(target, URL) and FILTER_IDENTIFIER in target.query):
+        return target, []
+    values = target.query[FILTER_IDENTIFIER]
+    values = [values] if isinstance(values, str) else list(values)
+    # spinedb-api parses the filter values (a config file path, or a ``cfg:`` shorthand) of a string only.
+    configs, _ = pop_filter_configs(SQLITE_PREFIX + "x?" + urlencode([(FILTER_IDENTIFIER, value) for value in values]))
+    return target.difference_update_query([FILTER_IDENTIFIER]), configs
+
+
+def url_filters(url: str | os.PathLike[str]) -> list[dict]:
+    """The filters of the Spine filter query of *url* (``?spinedbfilter=...``), as their configurations; the
+    database is not opened."""
+    target, configs = _without_filters(url)
+    if isinstance(target, str) and "://" in target:     # a database server: spinedb-api reads such a URL itself
+        configs, _ = pop_filter_configs(target)
+    return load_filters(configs)
+
+
+@contextmanager
+def open_read_only(url: str | os.PathLike[str]) -> Iterator[DatabaseMapping]:
+    """:func:`open_database_mapping` for reading the whole database: a SQLite file (its path or URL) is
+    opened read-only, and the filters of the URL are left out (:func:`url_filters` gives them)."""
+    target, _ = _without_filters(url)
+    path = sqlite_file_path(url)
+    if path is not None:
+        _refuse_missing_or_empty_sqlite_file(sqlite_url(path), create=False)
+        target = read_only_sqlite_url_string(path)
+    with open_database_mapping(target, apply_filters=False) as db:
+        yield db
 
 
 def _refuse_missing_or_empty_sqlite_file(target: str | URL, *, create: bool) -> None:

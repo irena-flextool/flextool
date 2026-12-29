@@ -1,0 +1,52 @@
+"""The input of a run as FlexTool's own object, read once from its source.
+
+* :func:`load_input` reads a Spine database (:mod:`flextool.input_data.spine`, the only module here that uses
+  spinedb-api);
+* :class:`InputData` and its parts are the object (:mod:`flextool.input_data._data`);
+* :class:`InputBuilder` makes one, for a loader of another format or a test (:mod:`flextool.input_data._builder`).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder
+from flextool.input_data._data import (
+    TIME_SERIES,
+    ArrayValue,
+    ClassInfo,
+    Definition,
+    InputData,
+    KeyLevel,
+    KeyList,
+    MapValue,
+    StoredValue,
+    UnreadValue,
+    ValueTable,
+    WholeDatabase,
+)
+
+__all__ = [
+    "TIME_SERIES",
+    "WHOLE_PARAMETERS",
+    "ArrayValue",
+    "ClassInfo",
+    "Definition",
+    "InputBuilder",
+    "InputData",
+    "KeyLevel",
+    "KeyList",
+    "MapValue",
+    "StoredValue",
+    "UnreadValue",
+    "ValueTable",
+    "WholeDatabase",
+    "load_input",
+]
+
+
+def load_input(source, scenario: str | None = None, **options: Any) -> InputData:
+    """:func:`flextool.input_data.spine.load_input` (spinedb-api is imported by the call)."""
+    from flextool.input_data import spine
+
+    return spine.load_input(source, scenario, **options)

@@ -11,6 +11,7 @@ import spinedb_api as api
 from flextool import run_record
 from flextool._child_python import quoted_for
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.sqlite_url import SQLITE_PREFIX, sqlite_file_path
 
 
 class DictMode(Enum):
@@ -105,6 +106,8 @@ def _database_location(db: api.DatabaseMapping) -> str:
         return "<database>"
     database = getattr(url, "database", None)
     if getattr(url, "drivername", "").startswith("sqlite") and database:
+        if database.startswith("file:") and url.query.get("uri") == "true":      # opened read-only, named by a URI
+            return quoted_for(sqlite_file_path(f"{SQLITE_PREFIX}{database}?uri=true"))
         return quoted_for(database)
     return str(url)
 
