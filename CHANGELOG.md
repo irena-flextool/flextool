@@ -75,6 +75,9 @@
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
   solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls
   and runs with `--save-memory` do not change.
+- Developers: `tools/message_snapshot.py` records what a run says up to its first LP (warnings, notes, log lines and errors, in
+  order) for the test and example scenarios and a set of faulty inputs, and compares two such snapshots, so a change of the input
+  reading shows every message it changes.
 
 ### Fixes
 - **A solve can retire all of the capacity that exists, also with `cumulative_max_capacity`.**  Since 3.8.0 a unit, storage or connection with

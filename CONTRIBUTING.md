@@ -141,6 +141,22 @@ python tools/lp_snapshot.py compare --against-current --canonical _audit_reports
 python tools/lp_snapshot.py current --install _audit_reports/lp_new                         # then keep it as current
 ```
 
+### Message snapshot gate (input reading and checks)
+
+A change to `flextool/input_derivation/`, `flextool/engine/input/` or `flextool/spinedb_backend/` that should not change what a run says is checked with `tools/message_snapshot.py`: it runs each case up to the first LP build and records, in order, every warning and note (code, names, values, details), every other log line and the class and text of the error. Only folders and the time and memory figures of the progress rows are masked. Each case runs with the scenario name and with a Spine Toolbox filter URL. The cases are the scenarios of the test and example databases, the patched fixtures of `lp_snapshot`, and an error corpus (`tools/message_snapshot_cases/*.json`): a few rows on a fixture per message.
+
+```bash
+python tools/message_snapshot.py snapshot _audit_reports/msg_base --fast -j 4   # before the change: 106 cases, 3 to 4 min with 4 processes
+python tools/message_snapshot.py snapshot _audit_reports/msg_new --fast -j 4    # after
+python tools/message_snapshot.py compare _audit_reports/msg_base _audit_reports/msg_new
+python tools/message_snapshot.py snapshot _audit_reports/msg_base -j 4          # every case (958), before a merge: about 35 min
+python tools/message_snapshot.py tally _audit_reports/msg_base -v               # which codes, raise statements and texts no case reached
+```
+
+- **A message changed on purpose** goes into `tools/message_snapshot_cases/accepted.toml` with its reason. An entry that matches no difference any more fails the comparison: delete it once the change is in both snapshots.
+- **A new check or message** gets a case in the error corpus. `tally` fails for a `raise` or a code of these packages that no case reaches, unless `not_reached.toml` gives the reason.
+- **Not covered**: messages of the LP build, of later solves and of the outputs; and a wrong value that no message shows, which `lp_snapshot` is for.
+
 ### Plot snapshot gate (plot code)
 
 A change to `flextool/plot_outputs/` or its consumers that should not change the plots is checked with `tools/plot_snapshot.py`: it runs a fixed set of fixtures and scenario comparisons and keeps every plot plan (in a form that does not depend on how plans are stored), PNG and plot-data CSV. `compare` checks the plans within `rtol 1e-12` and in the order they are drawn, the PNGs pixel by pixel and the CSVs byte by byte, and writes a picture of the differing pixels. Each difference gets its kind: content, palette (colours moved with the legend order) or order. For the comparisons it also keeps the plans the result viewer computes in memory. The solved results are kept with the snapshot, so the snapshot after the change needs no solver.
