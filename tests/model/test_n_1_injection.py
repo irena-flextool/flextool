@@ -240,7 +240,7 @@ CASES = {
                   [("hv at A (fast up)", "link"), ("hv at X (fast up)", "link")]),
     "both_ends_circuits": (_both_ends(CIRCUITS, NARROW), {"U": 80.0, "L": 20.0},
                            [("hv at A (fast up)", "link_unit"), ("hv at X (fast up)", "link_unit")]),
-    "one_name": (_one_name(), {"U": 85.0, "L": 15.0}, [("U storage (fast up)", "storage"), ("U unit (fast up)", "unit")]),
+    "one_name": (_one_name(), {"U": 85.0, "L": 15.0}, [("U (fast up)", "unit"), ("U (storage) (fast up)", "storage")]),
     "far_for_another": (_far_for_another(), {"U": 85.0, "L": 15.0}, [("hv (fast up)", "link")]),
     "far_for_itself": (_far_for_itself(1.0), {"U": 20.0, "L": 80.0}, [("hv (fast up)", "link_unit")]),
     "far_for_itself_wide": (_far_for_itself(9.0), {"U": 20.0, "L": 80.0}, [("hv (fast up)", "link_unit")]),
@@ -575,3 +575,16 @@ def test_the_flow_is_that_of_the_reserve_that_replaces_the_loss(tmp_path_factory
     _steps, cells = _tables(tmp_path_factory, "inj_res_less", model)
     loading = cells("n_1_loading_dt_e")
     assert loading["ab", "flow_after"][1] + loading["ac", "flow_after"][1] == pytest.approx(-30.0, abs=1e-4)
+
+
+def test_a_storage_with_the_name_of_a_unit_has_one_name_in_all_tables(tmp_path_factory) -> None:
+    """The unit U and the storage U: the outages and the providers of the reserve are called the same, and so is a storage U whose unit U is no outage."""
+    both = _one_name()
+    both.values = [[*v[:3], b64(0.5), *v[4:]] if v[1][2:3] == ["U"] and v[2] == "max_share" else v for v in both.values]
+    storage_only = _one_name()
+    storage_only.add("group__storage", ["net", "U"])
+    for alt, model, named in (("both", both, {"U (fast up)", "U (storage) (fast up)"}), ("storage", storage_only, {"U (storage) (fast up)"})):
+        [step], cells = _tables(tmp_path_factory, f"inj_res_name_{alt}", model)
+        assert set(step.flex_data.n_1_injection["o"].to_list()) == named, alt
+        if alt == "both":
+            assert {"U", "U (storage)"} <= {column[3] for column in cells("nodeGroup_reserve_provider_dt_eegee")}

@@ -744,7 +744,7 @@ one that a new line keeps from splitting the network. A period in which relaxed 
   *overload_outage* the one of the overload, empty without an overload. The name is that of the line or `is_DC` connection that fails, with
   `__all_circuits` when all its circuits or units fail together (`circuits_fail_together`). A unit, a storage or an `is_DC` connection
   that leaves the network, and a line with a `large_failure_ratio` that splits it, has the reserve that replaces its power behind its name, *coal (primary up)*, and also the node or the reserve
-  group where it has several; a storage with the name of another outage is called *coal storage (primary up)*. It is no outage in a time step in which it loses nothing, as a storage that charges.
+  group where it has several; a storage with the name of a unit or connection is called *coal (storage) (primary up)*, with *(storage)* as in the [reserve tables](#reserves). It is no outage in a time step in which it loses nothing, as a storage that charges.
 - `n_1_loading_d_e` — each period × (connection, parameter): *loading_max* [-], the largest loading; *overload_hours* [h/a], the hours a
   year with an overload; *overload_energy* [MWh/a], the overload that the model paid `penalty_n_1_overload` for, summed over the period
   and scaled to a full year. The energy times the penalty is the *N-1 overload penalty* of the costs.

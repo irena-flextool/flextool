@@ -26,6 +26,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import _leaves, flow_connection_name
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess._reserve_methods import RESERVE_N_1_METHODS
+from flextool.safe_names import names_among_processes
 from flextool.update_flextool.extensions import shipped_definition_default
 
 #: What fails: a line without circuits of its own; one of the circuits of a line with ``virtual_unitsize``; all of them
@@ -76,21 +77,20 @@ def _members(backend, cls: str) -> dict[str, set[str]]:
 
 
 class _Failure(NamedTuple):
-    """What has to be replaced when *process* fails: its flow at *node*, by the reserve of (reserve, updown, group).  *cls*, *entity*: what
-    the user calls it (a storage fails with its internal connection as the process); a storage can have the name of a unit or a connection."""
+    """What has to be replaced when *process* fails: its flow at *node*, by the reserve of (reserve, updown, group).  *name*: what
+    the results call it (a storage fails with its internal connection as the process)."""
 
     process: str
     node: str
     reserve: str
     updown: str
     group: str
-    cls: str
-    entity: str
+    name: str
 
 
-def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]], storages: dict[str, tuple[str, ...]]) -> list[_Failure]:
+def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]], names: dict[str, str]) -> list[_Failure]:
     """The failures of the ``reserve__upDown__<cls>__node`` relationships ``(reserve, upDown, entity, node)``: a ``large_failure_ratio``
-    above 0 and a reserve group with the node and a large-failure ``reserve_method``.  *storages*: ``{internal connection: (storage, node)}``."""
+    above 0 and a reserve group with the node and a large-failure ``reserve_method``.  *names*: ``{internal connection: storage}``, as the results call it."""
     covering: dict[tuple[str, str], list[str]] = {}
     for pv in backend.find_parameter_values(entity_class_name="reserve__upDown__group", parameter_definition_name="reserve_method"):
         reserve, updown, group = pv["entity_byname"]
@@ -101,14 +101,13 @@ def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]], storage
         if pv["type"] is None or not any(v > 0.0 for v in _leaves(pv["parsed_value"])):
             continue
         reserve, updown, process, node = pv["entity_byname"]
-        what = ("storage", storages[process][0]) if process in storages else (cls, process)
-        out += [_Failure(process, node, reserve, updown, g, *what) for g in covering.get((reserve, updown), ()) if node in group_nodes.get(g, ())]
+        out += [_Failure(process, node, reserve, updown, g, names.get(process, process)) for g in covering.get((reserve, updown), ()) if node in group_nodes.get(g, ())]
     return sorted(set(out))
 
 
 def _outage_names(failures: "list[_Failure]") -> "dict[_Failure, str]":
     """The name of the outage of each failure, its key in the model: ``coal (primary up)``, with the node and the reserve group where the
-    process has several, and with the class, ``coal storage (primary up)``, where a storage and another process have one name."""
+    process has several.  A storage with the name of a unit or connection is ``coal (storage)``, as in the reserve tables."""
     def several(key, value) -> set:
         seen: dict = {}
         for f in failures:
@@ -117,8 +116,7 @@ def _outage_names(failures: "list[_Failure]") -> "dict[_Failure, str]":
 
     nodes = several(lambda f: f.process, lambda f: f.node)
     groups = several(lambda f: f[:4], lambda f: f.group)
-    classes = several(lambda f: f.entity, lambda f: f.cls)
-    return {f: f.entity + (f" {f.cls}" if f.entity in classes else "") + (f" at {f.node}" if f.process in nodes else "")
+    return {f: f.name + (f" at {f.node}" if f.process in nodes else "")
             + f" ({f.reserve} {f.updown}" + (f", {f.group}" if f[:4] in groups else "") + ")" for f in failures}
 
 
@@ -246,8 +244,11 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         for entity in backend.find_entities(entity_class_name=cls):
             unit_nodes.setdefault(entity["entity_byname"][0], set()).add(entity["entity_byname"][1])
     storages = {flow_connection_name(e["entity_byname"][0]): e["entity_byname"] for e in backend.find_entities(entity_class_name="storage__node")}
-    of_units = _large_failures(backend, "unit", net.group_nodes, storages)
-    of_connections = _large_failures(backend, "connection", net.group_nodes, storages)
+    processes = {e["entity_byname"][0] for cls in ("unit", "connection") for e in backend.find_entities(entity_class_name=cls)}
+    storage_names = names_among_processes((storage for storage, _node in storages.values()), processes)
+    names = {process: storage_names[storage] for process, (storage, _node) in storages.items()}
+    of_units = _large_failures(backend, "unit", net.group_nodes, names)
+    of_connections = _large_failures(backend, "connection", net.group_nodes, names)
     of_storages = [f for f in of_connections if f.process in storages and f.updown == "up"]     # the discharge, never the charging
     outages: list[tuple[str, str, str]] = []
     injections: list[tuple[str, str, _Failure, bool]] = []
@@ -296,8 +297,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
                 outages.append((g, c, all_units))
 
     errors += _check_values(backend, monitored)
-    names = _outage_names(sorted({f for _g, _kind, f, _splits in injections}))
-    errors += _same_name([*names.values(), *{c for _g, c, _kind in outages}])
+    outage_names = _outage_names(sorted({f for _g, _kind, f, _splits in injections}))
+    errors += _same_name([*outage_names.values(), *{c for _g, c, _kind in outages}])
     if errors:
         raise FlexToolConfigError("\n\n".join(errors))
     provider.put("input/n_1_monitored", pl.DataFrame(
@@ -308,7 +309,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     provider.put("input/n_1_unlisted", pl.DataFrame(
         unlisted, schema={"group": pl.Utf8, "process": pl.Utf8, "by_unit": pl.Boolean, "together": pl.Boolean}, orient="row"))
     provider.put("input/n_1_injection", pl.DataFrame(
-        [(g, f.process, names[f], kind, f.node, f.reserve, f.updown, f.group, splits) for g, kind, f, splits in injections],
+        [(g, f.process, outage_names[f], kind, f.node, f.reserve, f.updown, f.group, splits) for g, kind, f, splits in injections],
         schema={**dict.fromkeys(("group", "process", "outage", "kind", "node", "reserve", "updown", "reserve_group"), pl.Utf8), "splits": pl.Boolean},
         orient="row"))
 

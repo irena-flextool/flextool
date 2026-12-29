@@ -25,6 +25,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
 #: Device names Windows reserves, with or without an extension (``CON``, ``nul.txt``).
@@ -172,6 +173,21 @@ def display_name_problem(name: object) -> str | None:
     if reason is None and (name.startswith("'") or name.endswith("'")):  # type: ignore[union-attr]
         reason = "starts or ends with a single quote ('), which Excel does not allow in sheet names"
     return reason
+
+
+def names_among_processes(storages: Iterable[str], processes: Collection[str]) -> dict[str, str]:
+    """``{storage: name}``, how the results and messages that list *storages* among the units and connections of the run (*processes*) name each: by its own
+    name, or, where a unit or connection has that name (allowed: ``_validators/_names.py``), with " (storage)" after it, as often as it takes until no
+    unit, connection or other storage has the name.  The only way back is this mapping: a storage may be called "x (storage)" itself."""
+    storages = sorted(set(storages))
+    taken, names = {*processes, *storages}, {}
+    for storage in storages:
+        name = storage
+        while storage in processes and name in taken:
+            name += " (storage)"
+        taken.add(name)
+        names[storage] = name
+    return names
 
 
 def describe_name(name: object) -> str:

@@ -52,7 +52,7 @@ from spinedb_api.parameter_value import Map
 
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
-from flextool.process_outputs.out_storage import names_among_processes
+from flextool.process_outputs.out_storage import storage_names
 from flextool.process_outputs.solve_order import SolveLabels, period_solve_labels
 from flextool.result_table import ResultTable
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
@@ -940,7 +940,7 @@ class _Sets:
         connections = set(s.process_connection["process"])
         sources = {p: n for p, n in s.process_source.rows() if p in connections}
         sinks = {p: n for p, n in s.process_sink.rows() if p in connections}
-        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, {name: storage for storage, name in names_among_processes(s).items()},
+        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, {name: storage for storage, name in storage_names(s).items()},
                    {p: (p, sources[p], sinks[p]) for p in sources if p in sinks})
 
 
