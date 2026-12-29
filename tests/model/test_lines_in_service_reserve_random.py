@@ -13,7 +13,11 @@ What is asked for does not depend on what is built, so it is written here from t
   keeps its flow else;
 * a line whose outage does not split the network has the requirement all the same, and all reserve of the group covers it.
 
-A part of the networks is solved without N-1 security: then the requirements are all that there is."""
+A part of the networks is solved without N-1 security: then the requirements are all that there is.
+
+In the networks from 1000 on some lines and links hold reserve themselves, and some plants that fail, lines and links have no investment limit.  A line replaces nothing with its reserve;
+an ``is_DC`` connection does where no line, a new one included, can join its other node to the node of the failure after it.  A requirement of an outage that does not split the network
+counts the reserve of all of them, but not of what fails."""
 from __future__ import annotations
 
 import functools
@@ -34,14 +38,32 @@ from tests.model.test_n_1_random_networks import _joined
 pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
-#: 80 is without N-1 security; in 281 a line carries power both ways at once, which costs nothing.
-SEEDS = (77, 80, 142, 196, 281)
+#: 80 is without N-1 security; in 281 a line carries power both ways at once, which costs nothing; in 1148 a new line would hold the reserve for the loss of another line.
+SEEDS = (77, 80, 142, 196, 281, 1039, 1148)
 PENALTY, SHORT, LAST_RESORT = 60.0, 70.0, 300.0
 UNIT, LINK, STORAGE = "reserve__upDown__unit__node", "reserve__upDown__connection__node", "reserve__upDown__storage"
 INF = highspy.kHighsInf
+#: The networks from this number on have what is said last in the module text.
+OF_THEIR_OWN = 1000
+NO_LIMIT = {"invest_method": "invest_no_limit", "fixed_cost": 3e4 * PER_YEAR, "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0}
+
+
+def _of_three_nodes() -> dict:
+    """Network 2505: a plant at b0 and the line a0-b1 without an investment limit, and one new line.  With 1e6 MW as the loss of the plant HiGHS called 5236 CUR per hour the
+    optimum, with the new line built; 3499 is right."""
+    a, b, c = "q2505a0", "q2505b0", "q2505b1"
+    line = {"ratio": 1.0, "need": {}, "link": False, "units": 1, "together": True, "own": set()}
+    return {"name": "q2505", "nodes": [a, b, c], "fails": {b: 1.0}, "storage": None, "stored": 0.0, "n_1": True, "unlimited": {"q2505l2", "q2505b0u"},
+            "lines": {"q2505l2": {**line, "ends": [a, c], "x": 0.1646, "kind": "fixed", "mw": 55.2, "rate": 5.99, "available": {"t0001": 0.71, "t0002": 0.0}},
+                      "q2505l3": {**line, "ends": [b, a], "x": 0.023, "kind": "new", "mw": 129.3, "rate": 1.05, "available": {"t0001": 1.0, "t0002": 1.0}}},
+            "share": {a: {"up": 0.15, "down": 0.0}, b: {"up": 0.0, "down": 0.0}, c: {"up": 0.24, "down": 0.0}}, "reliability": {a: 0.96, b: 0.81, c: 0.82},
+            "cost": {a: 71.71, b: 16.03, c: 82.03}, "size": {a: 168.4, b: 88.2, c: 238.5},
+            "demand": {a: {"t0001": 2.9, "t0002": 68.1}, b: {"t0001": 53.7, "t0002": 0.2}, c: {"t0001": 5.8, "t0002": 18.5}}}
 
 
 def _network(seed: int) -> dict:
+    if seed == 2505:
+        return _of_three_nodes()
     rng, name = random.Random(seed), f"q{seed}"
     areas = [[f"{name}{side}{i}" for i in range(rng.randint(2, 3))] for side in "ab"] + ([[f"{name}c0"]] if rng.random() < 0.4 else [])
     nodes, pairs = sum(areas, []), []
@@ -75,7 +97,16 @@ def _network(seed: int) -> dict:
     if more.random() < 0.4 and _joined(*ends, [line["ends"] for line in lines.values()]):
         lines[f"{name}dc"] = {"ends": ends, "x": None, "kind": "fixed", "link": True, "units": more.choice((1, 2)), "together": more.random() < 0.5, "mw": round(more.uniform(20.0, 60.0), 1),
                               "rate": 1.0, "ratio": 1.0, "available": dict.fromkeys(STEPS, 1.0), "need": {(n, "up"): more.choice((0.5, 1.0)) for n in more.sample(ends, more.choice((1, 2)))}}
-    return {"name": name, "nodes": nodes, "lines": lines, "fails": {n: rng.choice((0.5, 1.0, 1.0)) for n in fails}, "storage": rng.choice(nodes) if rng.random() < 0.3 else None,
+    # From 1000 on: lines and links that hold reserve themselves, and plants, lines and links without an investment limit, at a price that nobody pays.
+    last, unlimited = random.Random(9000 + seed), set()
+    for key, line in lines.items():
+        whole = line["units"] == 1 or line["together"] or not line["link"]
+        line["own"] = {(n, ud) for n in line["ends"] for ud in ("up", "down") if last.random() < 0.4} if seed >= OF_THEIR_OWN and whole and last.random() < 0.6 else set()
+        if seed >= OF_THEIR_OWN and line["kind"] == "fixed" and last.random() < 0.4:
+            unlimited.add(key)
+    if seed >= OF_THEIR_OWN:
+        unlimited |= {f"{n}u" for n in fails if last.random() < 0.7}
+    return {"name": name, "nodes": nodes, "lines": lines, "unlimited": unlimited, "fails": {n: rng.choice((0.5, 1.0, 1.0)) for n in fails}, "storage": rng.choice(nodes) if rng.random() < 0.3 else None,
             "n_1": rng.random() < 0.85, "share": {n: {ud: round(rng.uniform(0.1, 0.8), 2) for ud in ("up", "down")} for n in nodes},
             "reliability": {n: round(rng.uniform(0.7, 1.0), 2) for n in nodes}, "cost": {n: round(rng.uniform(10.0, 90.0), 2) for n in nodes},
             "size": {n: round(rng.uniform(80.0, 250.0), 1) for n in nodes}, "stored": round(rng.uniform(20.0, 90.0), 1),
@@ -102,7 +133,7 @@ def _database(networks: list[dict], method: str, extra=()) -> tuple[list, list]:
             add("group__node", [group, n])
             add("group__node", [area, n])
             for unit, size, cost in ((f"{n}u", net["size"][n], net["cost"][n]), (f"{n}x", 2000.0, LAST_RESORT)):
-                add("unit", unit, existing=size, conversion_method="none")
+                add("unit", unit, conversion_method="none", **({"existing": size} if unit not in net["unlimited"] else {"existing": 1.0, "virtual_unitsize": size, **NO_LIMIT}))
                 add("unit__outputNode", [unit, n], other_operational_cost=cost)
             for ud in ("up", "down"):
                 add(UNIT, ["fast", ud, f"{n}u", n], max_share=net["share"][n][ud], reliability=net["reliability"][n],
@@ -115,13 +146,16 @@ def _database(networks: list[dict], method: str, extra=()) -> tuple[list, list]:
             add(STORAGE, ["fast", "up", s], large_failure_ratio=1.0, max_share=0.0)
         for name, line in net["lines"].items():
             kind = line["kind"]
-            add("connection", name, virtual_unitsize=line["mw"], fixed_cost=line["rate"] * PER_YEAR, invest_cost=0.0, discount_rate=0.0, lifetime_technical=40.0, large_failure_method="whole_flow" if line["together"] else "equal_circuit_share",
-                invest_method={"fixed": "not_allowed", "new": "invest_no_limit", "old": "retire_no_limit"}[kind], capacity_integrality_method="linear" if kind == "fixed" else "integer",
+            paid = NO_LIMIT if name in net["unlimited"] else {"fixed_cost": line["rate"] * PER_YEAR, "invest_method": {"fixed": "not_allowed", "new": "invest_no_limit", "old": "retire_no_limit"}[kind],
+                                                              "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0}
+            add("connection", name, virtual_unitsize=line["mw"], **paid, large_failure_method="whole_flow" if line["together"] else "equal_circuit_share",
+                capacity_integrality_method="linear" if kind == "fixed" else "integer",
                 availability=by_index("time", line["available"]), **({} if kind == "new" else {"existing": float(line["units"])}),
                 **({"is_DC": "yes"} if line["link"] else {"reactance": line["x"], "post_outage_rating_ratio": line["ratio"]}))
             add("connection__node__node", [name, *line["ends"]])
-            for (n, ud), ratio in line["need"].items():
-                add(LINK, ["fast", ud, name, n], large_failure_ratio=ratio, max_share=0.0)
+            for n, ud in sorted({*line["need"], *line["own"]}):
+                ratio = line["need"].get((n, ud))
+                add(LINK, ["fast", ud, name, n], max_share=float((n, ud) in line["own"]), **({} if ratio is None else {"large_failure_ratio": ratio}))
     return ents, vals
 
 
@@ -242,6 +276,17 @@ def _least_cost(net: dict, built: dict[str, int]) -> float:
             """The sign of the flow of the line that brings power to its end n."""
             return 1.0 if lines[name]["ends"][1] == n else -1.0
 
+        own_held = {}
+        for name, line in there.items():
+            for n, ud in sorted(line["own"]):
+                own_held[name, n, ud] = column(0.0, 0.0, line["mw"] * line["units"])
+                row(-INF, capacity(name), {own_held[name, n, ud]: 1.0, flow[name]: (1.0 if ud == "up" else -1.0) * into(name, n)})
+
+        def makes_its_own(name: str, n: str, u: str, failing: "str | None") -> bool:
+            """Whether the reserve of the link at its node n can replace power at u."""
+            [far] = set(lines[name]["ends"]) - {n}
+            return lines[name]["link"] and not _joined(far, u, [line["ends"] for q, line in lines.items() if q != failing and not line["link"]])
+
         def replace(u: str, ud: str, side, loses: dict[int, float], *, own: str = "", failing: "str | None" = None, free: "dict[str, str] | None" = None) -> None:
             """Reserve of the nodes *side*, but not of the node *own*, and the *free* capacity of new lines replace what is lost at u: *loses*, or 0 where that is negative.  What is not
             replaced stays unserved (or unused) at u.  The lines that leave the side keep their flow, that of the line that fails is made up for by what replaces it."""
@@ -260,6 +305,11 @@ def _least_cost(net: dict, built: dict[str, int]) -> float:
                 if n != own:
                     brought.append(column(0.0, 0.0, INF))
                     row(-INF, 0.0, {brought[-1]: 1.0, held[n, ud]: -net["reliability"][n]})
+                    inject(n, brought[-1], sign)
+            for (name, n, way), c in own_held.items():
+                if way == ud and n in side and name != failing and makes_its_own(name, n, u, failing):
+                    brought.append(column(0.0, 0.0, INF))
+                    row(-INF, 0.0, {brought[-1]: 1.0, c: -1.0})
                     inject(n, brought[-1], sign)
             for q, n in (free or {}).items():
                 if q in there:
@@ -291,6 +341,7 @@ def _least_cost(net: dict, built: dict[str, int]) -> float:
                     replace(u, ud, _side(net, lines, name, u), {flow[name]: loses}, failing=name, free=free)
                     continue
                 enough = {**everywhere[ud], short[ud]: 1.0, flow[name]: -loses}
+                enough |= {c: 1.0 - shares[0] if p == name else 1.0 for (p, n, way), c in own_held.items() if way == ud and free.get(p) != n}
                 room = 0.0
                 for q, n in free.items():
                     if q in there:
@@ -302,7 +353,7 @@ def _least_cost(net: dict, built: dict[str, int]) -> float:
             if net["n_1"]:
                 replace(u, "up", frozenset(nodes), loses, own=own)
             else:
-                row(0.0, INF, {**{c: v for c, v in everywhere["up"].items() if c != held.get((own, "up"))}, short["up"]: 1.0, **{c: -x for c, x in loses.items()}})
+                row(0.0, INF, {**{c: v for c, v in everywhere["up"].items() if c != held.get((own, "up"))}, **{c: 1.0 for (_p, _n, way), c in own_held.items() if way == "up"}, short["up"]: 1.0, **{c: -x for c, x in loses.items()}})
     h.run()
     assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
     return h.getInfo().objective_function_value + sum(line["mw"] * line["units"] * line["rate"] * built.get(name, 1) for name, line in net["lines"].items())
@@ -319,19 +370,20 @@ def _every_set(seed: int) -> dict[tuple[int, ...], float]:
 # ─── the solves ────────────────────────────────────────────────────────────
 
 
-def _solved(tmp_path_factory, method: str, extra=()):
-    ents, vals = _database([_network(seed) for seed in SEEDS], method, extra)
+def _solved(tmp_path_factory, method: str, extra=(), seeds: tuple[int, ...] = SEEDS):
+    ents, vals = _database([_network(seed) for seed in seeds], method, extra)
     return next(iter(_RUNS.get(tmp_path_factory, alt="lis_reserve_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
 
 
-def _found(step) -> dict[int, tuple[float, dict[str, float], float]]:
+def _found(step, seeds: tuple[int, ...] = SEEDS) -> dict[int, tuple[float, dict[str, float], float]]:
     """``{seed: (cost per hour, {line in whole units: its units}, the shortfalls of both steps [MW])}``."""
     d, sol = step.flex_data, step.solution
-    units = {name: 0.0 if line["kind"] == "new" else float(line["units"]) for seed in SEEDS for name, line in _network(seed)["lines"].items()}
+    units = {name: 0.0 if line["kind"] == "new" else float(line["units"]) for seed in seeds for name, line in _network(seed)["lines"].items()}
     for family, sign in (("v_invest_p", 1.0), ("v_divest_p", -1.0)):
         if family in sol._vars:
             for p, v in utf8(sol.value(family)).select("p", "value").iter_rows():
-                units[p] += sign * v
+                if p in units:
+                    units[p] += sign * v
     output = {(p, t): v * unitsize(step, p) for p, t, v in utf8(sol.value("v_flow")).select("p", "t", "value").iter_rows()}
     over: dict[tuple[str, str], float] = {}
     for side in ("forward", "back") if "vq_n_1_overload_back" in sol._vars else ():
@@ -341,7 +393,7 @@ def _found(step) -> dict[int, tuple[float, dict[str, float], float]]:
     assert violations.height == 0, violations
     short = dict(summary.group_by("node_group").agg(pl.col("shortfall").sum()).iter_rows())
     out = {}
-    for seed in SEEDS:
+    for seed in seeds:
         net = _network(seed)
         missing = short.get(f"{net['name']}area", 0.0)
         cost = sum(output[f"{n}u", t] * net["cost"][n] + output[f"{n}x", t] * LAST_RESORT for n in net["nodes"] for t in STEPS)
@@ -366,6 +418,13 @@ def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method) -> None:
         assert largest_uncovered(step.flex_data, step.solution) is None
 
 
+@pytest.mark.parametrize("method", ["all_constraints", "violated_constraints"])
+def test_a_plant_without_a_limit(tmp_path_factory, method) -> None:
+    step = _solved(tmp_path_factory, method, seeds=(2505,))
+    [(cost, whole, _missing)] = _found(step, (2505,)).values()
+    assert cost == pytest.approx(min(_every_set(2505).values()), rel=1e-6) and whole == {"q2505l3": 1.0}
+
+
 def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
     whole, relaxed = (_found(_solved(tmp_path_factory, "all_constraints", extra)) for extra in ((), [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]))
     assert all(relaxed[seed][0] <= whole[seed][0] * (1.0 + 1e-6) for seed in SEEDS)
@@ -387,3 +446,7 @@ def test_the_networks_have_what_they_are_made_for() -> None:
                         free += bool(_beside(net, lines, name, u))
                         hangs += _side(net, lines, name, u) not in (one, two)
     assert splits > 10 and free > 5 and hangs > 2, (splits, free, hangs)
+    own = [line for seed in SEEDS for line in _network(seed)["lines"].values() if line["own"]]
+    assert any(line["link"] for line in own) and any(line["kind"] == "new" for line in own)
+    unlimited = {name for seed in SEEDS for name in _network(seed)["unlimited"]}
+    assert {name.endswith("u") for name in unlimited} == {True, False}

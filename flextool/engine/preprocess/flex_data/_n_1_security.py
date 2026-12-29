@@ -68,10 +68,11 @@ from flextool.engine.preprocess._line_graph import bridges, network_of
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
-from flextool.engine.preprocess.flex_data._dc_network import lines_in_service, steps_out, susceptances
+from flextool.engine.preprocess.flex_data._dc_network import lines_in_service, steps_out
 from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, fewest_units, former_count, in_network, line_capacity, units_in_service
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, outage_factors, transfer_factors
 from flextool.engine.preprocess.flex_data._n_1_switched import SwitchedLines
+from flextool.engine.preprocess.flex_data._node_power import susceptances
 from flextool.engine.preprocess.params._direct._common import _filter_param_by_periods
 from flextool.engine.preprocess.params._direct._groups import pdGroup_penalty_n_1_overload_from_source
 from flextool.engine.preprocess.params._direct._process import p_post_outage_rating_ratio_from_source

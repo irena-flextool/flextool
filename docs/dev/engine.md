@@ -317,8 +317,8 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_n_1_security` (the flows after each outage; its
 `rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
 `candidates`), `_n_1_injection` (outages of units, storages and links that leave the network: the
-hypothetical deployment of the reserve; `blocks_to_write` alone decides which outages and steps get one; its `plan` also makes the table of the switched lines after these
-outages, because their bounds need the largest loss, which is known on the build only;
+hypothetical deployment of the reserve; `_replacing` alone says who can provide it, for the rows, the reports and the verdict; `blocks_to_write` alone decides which outages and steps get one; its `plan` also makes the table of the switched lines after these
+outages, because their bounds need the largest loss, which is known on the build only and is never more than what can leave the node (`flex_data/_node_power.py`);
 `_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring), `_n_1_check` the rows that a
 solution breaks), `_free_capacity` (new lines in whole units beside a line that splits the network: their free
 capacity in its reserve requirement, with N-1 security or without it), `_exact` (direction switch of `exclusive_mip` connections),

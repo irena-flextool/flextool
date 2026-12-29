@@ -31,7 +31,7 @@ from flextool.engine.model._common import (
 )
 from flextool.engine.model._reserve_connection import _add_connection_reserve_constraints
 from flextool.engine.input._param_shapes import promote_param_to_dt
-from flextool.engine.preprocess.flex_data._dc_network import most_power
+from flextool.engine.preprocess.flex_data._node_power import bounds_apply, flows_above_capacity, most_brought, most_power
 from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT
 
 if TYPE_CHECKING:
@@ -175,10 +175,11 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
     (the part of it that fails, ``_failure.failing_share``; 1 without a row); of *part* (:func:`_n_1_failing`) at most ``most`` of its row in
     ``exact``, and in place of the flow the ``value`` of its row in ``full``, a full subunit; otherwise the sum over
     all arcs (the dynamic requirement).  With *of_each* the bound of each process: ``p`` is a key too.  An AC line in whole units carries no more than the units that it can have
-    (``_dc_network.most_power``), also without limits of its own.  On the source side the bound of an arc in process_source_sink_eff is
+    (``_node_power.most_power``), also without limits of its own.  On the source side the bound of an arc in process_source_sink_eff is
     multiplied by the full-load draw per unit of flow, ``slope + section`` (:func:`_with_full_load_draw`):
     the requirement counts the flow drawn from the node, ``v_flow · slope + v_online · section``, and
-    ``v_online ≤ p_flow_upper``.  None when there is nothing to sum.
+    ``v_online ≤ p_flow_upper``.  In a solve with N-1 security or lines in whole units that can add capacity, the flows of a process at one node are together at most what can
+    leave the node, or reach it (``_node_power.most_brought``), × ``ratio``.  None when there is nothing to sum.
     """
     if (ratio_set is None or ratio_set.height == 0 or ratio_param is None
             or rug_sel is None or rug_sel.height == 0):
@@ -225,6 +226,10 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
     # Fixed summation order over the arcs (the joins leave row order unspecified); a forward and a reverse
     # arc of one process at one node differ only in n, the value breaks any remaining tie.
     bound = bound.sort("r", "ud", "g", "d", "t", "p", "source", "sink", "n", "value")
+    if (above := flows_above_capacity(d)) is not None:
+        bound = bound.join(above, on=["p", "d"], how="left", maintain_order="left").with_columns(value=pl.col("value") * pl.col("above").fill_null(1.0)).drop("above")
+    if bounds_apply(d):
+        bound = _within_node(d, bound, ratio_param, taken=side == "source")
     if per_process_max:
         by_process = bound.group_by("r", "ud", "g", "p", "d", "t", maintain_order=True).agg(pl.col("value").sum())
         if share is not None:
@@ -254,6 +259,17 @@ def _within_whole_units(d, upper: pl.LazyFrame) -> pl.LazyFrame:
     lines = pl.concat([keys_utf8(frame.select("p"), ["p"]) for frame in bounded]).unique()
     most = (most_power(d, lines).join(keys_utf8(d.p_unitsize.frame, ["p"]).select("p", size="value"), on="p").select("p", "d", __most=pl.col("most") / pl.col("size")))
     return upper.join(most.lazy(), on=["p", "d"], how="left").with_columns(value=pl.min_horizontal("value", "__most")).drop("__most")
+
+
+def _within_node(d, bound: pl.LazyFrame, ratio: Param, *, taken: bool) -> pl.LazyFrame:
+    """The rows *bound* ``(r, ud, g, d, t, p, source, sink, n, value)`` [MW × *ratio*] added up per process and node, each at most what the process can bring to the node (or take from
+    it) × its ratio."""
+    keys = ["r", "ud", "g", "d", "t", "p", "n"]
+    rows = bound.group_by(keys, maintain_order=True).agg(pl.col("value").sum()).collect()
+    most = most_brought(d, rows.select("p", "n").unique(), taken)
+    of_ratio = keys_utf8(ratio.frame.lazy().select("p", "r", "ud", "n", __ratio="value").collect(), ["p", "r", "ud", "n"])
+    return (rows.join(most, on=["p", "n", "d"], how="left", maintain_order="left").join(of_ratio, on=["p", "r", "ud", "n"], how="left", maintain_order="left")
+            .with_columns(value=pl.min_horizontal("value", pl.col("most") * pl.col("__ratio").abs())).select(*keys, "value").lazy())
 
 
 def _back_arcs(d) -> "pl.DataFrame | None":
@@ -610,12 +626,13 @@ def add_variables(b: "_Build") -> None:
 
     # ─── VAR. ─── vq_reserve ─────────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # 0 ≤ vq_reserve[r,ud,g,d,t] ≤ 1   ∀ (r,ud,g) ∈ reserve_upDown_group, (d,t) ∈ dt
+    # 0 ≤ vq_reserve[r,ud,g,d,t] ≤ 1 (or no upper bound, below)   ∀ (r,ud,g) ∈ reserve_upDown_group, (d,t) ∈ dt
     # Shortfall of the reserve requirement of group g, as a fraction of the
     # largest requirement: MW = vq_reserve · scale[r,ud,g,d,t]
-    # (reserve_shortfall_scale).
+    # (reserve_shortfall_scale).  No upper bound where the scale is what can leave the node of a new plant (_node_power.bounds_apply): power that is
+    # dumped there can make the requirement larger.
     b.vq_reserve = m.add_var("vq_reserve", ("r", "ud", "g", "d", "t"),
-                             d.reserve_upDown_group.join(d.dt, how="cross"), lower=0.0, upper=1.0)
+                             d.reserve_upDown_group.join(d.dt, how="cross"), lower=0.0, upper=float("inf") if bounds_apply(d) else 1.0)
 
     # ─── VAR. ─── v_reserve_total ────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────

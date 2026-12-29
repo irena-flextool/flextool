@@ -155,7 +155,7 @@ def test_the_most_that_a_flow_changes_is_needed(tmp_path_factory) -> None:
 def test_the_bounds_come_from_what_a_line_can_carry(tmp_path_factory, monkeypatch) -> None:
     """A-B can be retired and built again without a limit: 1e6 MW, but the angles of its nodes let it carry no more than 1000 · 2π.  Every bound follows the most capacity of a
     line (``most_capacity``): 300 MW on A-C and C-B in place of 100."""
-    from flextool.engine.preprocess.flex_data import _dc_network
+    from flextool.engine.preprocess.flex_data import _dc_network, _node_power
 
     def bound(link: dict, x: float, column: str) -> float:
         step = _step(tmp_path_factory, _ac(link, 180.0, {**TRIANGLE, "ac": AC}, x=x, method=N_1))
@@ -164,8 +164,9 @@ def test_the_bounds_come_from_what_a_line_can_carry(tmp_path_factory, monkeypatc
     assert bound({**RETIRABLE, "invest_method": "invest_retire_no_limit"}, 1500.0, "most_flow") == pytest.approx(2000.0 * 3.14159265 + 100.0)
     assert bound(NEW, 1500.0, "most_flow") == pytest.approx(200.0)
     original = _dc_network.most_capacity
-    monkeypatch.setattr(_dc_network, "most_capacity", lambda d, procs: original(d, procs).with_columns(
-        most=pl.when(pl.col("p").is_in(["ac", "cb"])).then(300.0).otherwise(pl.col("most"))))
+    for module in (_dc_network, _node_power):
+        monkeypatch.setattr(module, "most_capacity", lambda d, procs: original(d, procs).with_columns(
+            most=pl.when(pl.col("p").is_in(["ac", "cb"])).then(300.0).otherwise(pl.col("most"))))
     monkeypatch.setitem(globals(), "_RUNS", RunCache())        # a run of a patched engine is not kept
     assert bound(NEW, 1500.0, "most_flow") == pytest.approx(400.0)
 

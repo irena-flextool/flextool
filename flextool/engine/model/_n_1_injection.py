@@ -27,9 +27,9 @@ from polar_high import Param, Sum, Where
 from flextool.engine.input._axis_enums import keys_utf8, utf8_select
 from flextool.engine.model import _dc_power_flow, _failure, _free_capacity, _reserve, _reserve_market
 from flextool.engine.model._common import _has_rows, _var_view
-from flextool.engine.preprocess.flex_data._dc_network import most_power
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
 from flextool.engine.preprocess.flex_data._n_1_switched import counted_in
+from flextool.engine.preprocess.flex_data._node_power import most_power
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build

@@ -26,7 +26,7 @@ from flextool.engine.model._common import _has_rows, _var_view, net_flow
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess.flex_data import coarse_row_partition
-from flextool.engine.preprocess.flex_data._dc_network import most_power
+from flextool.engine.preprocess.flex_data._node_power import most_power
 from flextool.engine.preprocess.flex_data._line_capacity import from_zero, line_capacity, line_rates
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
 from flextool.run_record import write_log_only

@@ -1,0 +1,207 @@
+"""Who can provide reserve for a failure in an N-1 network with AC lines in whole units, how much fails when the solve can take circuits away, and plants and links without an investment limit.
+
+Hand values, CUR per hour.  The costs of a solve that can retire a line are those beside the fixed costs of what exists: it saves them; the dispatch after it has the costs of its flows alone.
+
+**Reserve of a line.**  k: A-B, 100 MW, ratio 1 at B; load 80 at B; gA 20 CUR/MWh, gB 50, 30 MW, which holds reserve; a shortfall costs 100.  q: D-B, 80 MW, X = 100, holds reserve at B itself.
+r: A-D can be retired and saves 3000.  A line brings power, it makes none: without r nothing is at D.  1600 + 50 short: **6600**, 3600 beside what r saves.  With the reserve of q it would be 1600 + 100.
+An ``is_DC`` link D-B holds reserve the same way; new lines can join D to A and to B, so it is not known where its power comes from: **6600**, not 1600.
+
+**No line left.**  q alone joins A and B; load 100 at A, U 100 MW (10 CUR/MWh, ratio 1), L (60), the reserve is at B: not built, U = 0: **6000**.  At X = 10 it is built: U = 80, L = 20: **2010**.
+
+**One circuit left.**  k: 2 x 50 MW with *equal_circuit_share*, each saves 100 when it is retired; gB of 100 MW holds 12.5 MW of reserve.  One circuit is left, and fails whole: f = 12.5, 250 + 3375 =
+**3625**.  Counted as a half of k: f = 25, 3250 before the dispatch says otherwise.  A link of two poles of 50 MW that leaves the network and brings power for nothing, load 100, L at 60, 25 MW of reserve:
+25 MW on it: **4500**.
+
+**A line that may have no capacity joins nothing for certain.**  k as above, without N-1 security; q: D-B, 80 MW, X = 500; gD: 40 MW at D, 19 CUR/MWh; r: A-D is *linear*.  q and gD: 40 on k, 10 short:
+760 + 800 + 500 + 1000 = **3060** where r is new and dear; 1000 less where it is there and saves 1000.  The dispatch after it: **2560**.  With q counted for the 10 MW both would be 1000 too low.
+
+**availability above 1**: k of 2 x 50 MW at 1.5 has two circuits, not three: half of it fails, 10 MW of reserve allow f = 20: 400 + 3000 = **3400**.
+
+**Without a limit.**  A-B of 50 MW, overloads cost nothing; load 200 at A; U at A, 100 MW, 10 CUR/MWh, more at 1 CUR/MW and hour without a limit; R1 at B holds 300 MW of reserve.  U = 200: **2100**, and 200 MW come
+over A-B after its outage.  The loss can be 200 MW, the load.  q, X = 1000, is not built; its bound is 50 + 200, with half of the loss 150, and it would be: 3100.  *A link* B-A of 100 MW, more at 1 CUR/MW and hour, in
+the place of U; gB at B, 400 MW, makes the power at 20 CUR/MWh and holds the reserve: 50 on A-B, 150 on the link: **4050**, and all 200 on A-B after its outage.  270 MW can leave A, the load, A-B and q of 20 MW; with half of it
+the bound of q is 185 and q is built, which leaves A-B only 20 MW before the outage: 5060."""
+from __future__ import annotations
+
+import polars as pl
+import pytest
+
+from flextool.engine.model import _n_1_injection, _reserve
+from flextool.engine.model._n_1_flows import Steps
+from flextool.engine.output._n_1_report import largest_uncovered, line_report, lost_report, uncovered_report
+from flextool.engine.preprocess.flex_data import _node_power
+from tests.engine._unit_db import b64, build
+from tests.model._n_1_db import SOLVE
+from tests.model.test_lines_in_service import _said
+from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, in_service, new, old, per_hour, secure, solved
+from tests.model.test_n_1_injection import LINK, Model
+from tests.model.test_n_1_split import _plant, _ratio
+
+pytestmark = pytest.mark.solver
+
+N_0, N_1 = "dc_power_flow_n_0", "dc_power_flow_n_1"
+THERE = {"existing": 100.0}
+TWO_POLES = {"existing": 2.0, "virtual_unitsize": 50.0, "large_failure_method": "equal_circuit_share"}
+
+
+def _model(lines: dict, *, method: str = N_1, b: tuple[float, float] = (30.0, 1.0)) -> Model:
+    model = _ratio(Model(demand={"B": 80.0}, lines=lines, method=method), "B", line="k")
+    _plant(model, "gA", 400.0, 20.0)
+    _plant(model, "gB", b[0], 50.0, b[1])
+    model.values = [[*v[:3], b64(100.0)] if v[2] == "penalty_reserve" else v for v in model.values]
+    return model
+
+
+def _uncovered(step) -> "float | None":
+    found = largest_uncovered(step.flex_data, step.solution)
+    return None if found is None else round(found[0], 3)
+
+
+def _rounds(method: str) -> list:
+    return ["solve", SOLVE, "n_1_solve_method", b64(method)]
+
+
+# ─── who ───────────────────────────────────────────────────────────────────
+
+
+def _behind_a_line_that_goes(retires: bool = True) -> Model:
+    r = old(80.0, 3000.0) if retires else {"existing": 80.0}
+    return _model({"k": ("AB", THERE), "q": ("DB", new(80.0, 100.0)), "r": ("AD", r), "d2": ("AC", THERE)}).reserve("q", "B", 1.0, cls=LINK)
+
+
+@METHODS
+def test_a_line_replaces_nothing_with_its_reserve(tmp_path_factory, rounds) -> None:
+    step = solved(tmp_path_factory, _behind_a_line_that_goes(), _rounds(rounds))
+    assert per_hour(step) == pytest.approx(3600.0, rel=1e-6) and in_service(step)["r"] == 0.0
+    assert _uncovered(step) == 50.0
+    checked(step)
+    inv, disp = chain(tmp_path_factory, _behind_a_line_that_goes())
+    assert (per_hour(inv), per_hour(disp)) == pytest.approx((3600.0, 6600.0), rel=1e-6)
+
+
+def test_the_verdict_has_the_rule_of_the_rows_without_a_shortfall_too(tmp_path_factory, monkeypatch) -> None:
+    """A solution of rows that count the reserve of q has no shortfall, and is not secure."""
+    data = solved(tmp_path_factory, _behind_a_line_that_goes()).flex_data
+    with monkeypatch.context() as patch:
+        patch.setattr(_n_1_injection, "_replacing", lambda _d, everyone, reach: everyone.join(reach, on=["o", "n"]).select("o", "d", "c", "p", "n"))
+        solution = build(data).solve(options={"mip_rel_gap": 0.0})
+    assert solution.obj / 8760.0 == pytest.approx(-1300.0, rel=1e-6)
+    assert solution.value("vq_reserve")["value"].abs().max() < 1e-9
+    missing, outage = largest_uncovered(data, solution)      # 50 of the 80 MW, or more where gB holds less than it could
+    assert missing > 50.0 - 1e-3 and outage == "k (fast up)"
+
+
+@pytest.mark.parametrize("q2, cost, missing", [(new(80.0, 1e6), 6600.0, 50.0), (None, 1600.0, None)], ids=["joined_to_both", "of_its_own"])
+def test_a_link_replaces_where_its_other_node_is_in_no_part_that_lines_can_join(tmp_path_factory, q2, cost, missing) -> None:
+    lines = {"k": ("AB", THERE), "dc": ("DB", {"existing": 1.0, "virtual_unitsize": 80.0, "is_DC": "yes"})}
+    lines |= {"q": ("DB", new(80.0, 100.0)), "q2": ("AD", q2)} if q2 else {"q": ("AC", new(80.0, 100.0))}
+    step = solved(tmp_path_factory, _model(lines).reserve("dc", "B", 1.0, cls=LINK))
+    assert per_hour(step) == pytest.approx(cost, rel=1e-6)
+    assert _uncovered(step) == missing
+    checked(step)
+
+
+@METHODS
+def test_no_line_is_left(tmp_path_factory, rounds) -> None:
+    for x, cost, built in ((1e6, 6000.0, 0.0), (10.0, 2010.0, 1.0)):
+        model = Model(demand={"A": 100.0}, lines={"q": ("AB", new(80.0, x))}).unit("U", "A", 100.0).reserve("U", "A", 0.0, large_failure_ratio=1.0)
+        step = solved(tmp_path_factory, model.unit("L", "A").unit("R1", "B", 100.0).reserve("R1", "B", 1.0), _rounds(rounds))
+        assert per_hour(step) == pytest.approx(cost, rel=1e-6) and in_service(step) == {"q": built}
+        assert secure(step)
+        checked(step)
+        steps = Steps(step.flex_data, None)
+        reports = [report(step.flex_data, step.solution, steps) for report in (line_report, uncovered_report, lost_report)]
+        assert built or [report is None or report.height == 0 for report in reports] == [True] * 3
+
+
+# ─── how much ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("method", [N_1, N_0])
+def test_the_last_circuit_fails_whole(tmp_path_factory, method) -> None:
+    k = new(50.0, 100.0, existing=2.0, invest_method="retire_no_limit", large_failure_method="equal_circuit_share")
+    inv, disp = chain(tmp_path_factory, _model({"k": ("AB", k), "ac": ("AC", {"existing": 10.0})}, method=method, b=(100.0, 0.125)))
+    assert (per_hour(inv), per_hour(disp)) == pytest.approx((3525.0, 3625.0), rel=1e-6)
+    for step in (inv, disp):
+        checked(step)
+        assert method == N_0 or _uncovered(step) is None
+
+
+def test_the_last_pole_fails_whole(tmp_path_factory) -> None:
+    model = Model(demand={"A": 100.0}, lines={"ab": ("AB", {"existing": 25.0}), "q": ("AC", new(80.0, 1.0))}).node("X", reserve=False)
+    model.link("dc", "A", "X", **TWO_POLES, is_DC="yes", fixed_cost=100.0 * 8.76 / 50.0, capacity_integrality_method="integer", invest_method="retire_no_limit", discount_rate=0.0,
+               lifetime_technical=40.0).unit("Z", "X").reserve("dc", "A", 0.0, cls=LINK, large_failure_ratio=1.0)
+    inv, disp = chain(tmp_path_factory, model.unit("L", "A").unit("R1", "B", 100.0).reserve("R1", "B", 0.25))
+    assert (per_hour(inv), per_hour(disp)) == pytest.approx((4400.0, 4500.0), rel=1e-6)
+    assert secure(inv) and secure(disp)
+
+
+def test_more_availability_is_no_more_circuits(tmp_path_factory) -> None:
+    step = solved(tmp_path_factory, _model({"k": ("AB", {**TWO_POLES, "availability": 1.5}), "ac": ("AC", {"existing": 10.0})}, b=(100.0, 0.1)))
+    assert per_hour(step) == pytest.approx(3400.0, rel=1e-6)
+    assert _reserve._failure.failing_share(step.flex_data).frame["value"].unique().to_list() == [0.5]
+
+
+# ─── what is certain ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("r, cost", [
+    (new(80.0, 1000.0, existing=1.0, invest_method="retire_no_limit", capacity_integrality_method="linear"), 2060.0),
+    (new(80.0, 1e6, capacity_integrality_method="linear"), 3060.0)], ids=["retirable", "new"])
+def test_a_linear_line_that_may_go_joins_nothing_for_certain(tmp_path_factory, r, cost) -> None:
+    model = _model({"k": ("AB", THERE), "q": ("DB", new(80.0, 500.0)), "r": ("AD", r)}, method=N_0)
+    _plant(model, "gD", 40.0, 19.0)
+    inv, disp = chain(tmp_path_factory, model)
+    assert in_service(inv) == {"q": 1.0} and inv.flex_data.reserve_free_line is None
+    assert (per_hour(inv), per_hour(disp)) == pytest.approx((cost, 2560.0), rel=1e-6)
+
+
+def test_a_linear_line_that_keeps_a_part_is_certain(tmp_path_factory) -> None:
+    r = new(80.0, 1000.0, existing=1.0, invest_method="retire_total", retire_max_total=70.0, capacity_integrality_method="linear")
+    step = solved(tmp_path_factory, _model({"k": ("AB", THERE), "q": ("DB", new(80.0, 500.0)), "r": ("AD", r)}, method=N_0))
+    assert step.flex_data.reserve_free_line["p"].unique().to_list() == ["q"]
+
+
+# ─── without a limit ───────────────────────────────────────────────────────
+
+
+def _unlimited(what: str, overload: float = 0.0) -> Model:
+    more = {"existing": 1.0, "virtual_unitsize": 100.0, "invest_method": "invest_no_limit", "fixed_cost": 8.76, "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0}
+    model = Model(demand={"A": 200.0}, lines={"ab": ("AB", {"existing": 50.0}), "q": ("AB", new(20.0, 1000.0))})
+    model.values.append(["group", "net", "penalty_n_1_overload", b64(overload)])
+    if what == "plant":
+        _plant(model, "gB", 300.0, 20.0, 1.0)
+        return model.unit("U", "A", **more).reserve("U", "A", 0.0, large_failure_ratio=1.0)
+    _plant(model, "gB", 400.0, 20.0, 1.0)
+    return model.link("dc", "B", "A", is_DC="yes", **more).reserve("dc", "A", 0.0, cls=LINK, large_failure_ratio=1.0)
+
+
+@METHODS
+@pytest.mark.parametrize("what, cost, lost", [("plant", 2100.0, 200.0), ("link", 4050.0, 270.0)])
+def test_the_loss_is_what_can_leave_the_node(tmp_path_factory, monkeypatch, what, cost, lost, rounds) -> None:
+    step = solved(tmp_path_factory, _unlimited(what), _rounds(rounds))
+    assert per_hour(step) == pytest.approx(cost, rel=1e-6) and in_service(step) == {"q": 0.0}
+    d, name = step.flex_data, "U" if what == "plant" else "dc"
+    assert _node_power.most_brought(d, pl.DataFrame({"p": [name], "n": ["A"]}))["most"].to_list() == pytest.approx([lost])
+    if what == "link" or rounds == "violated_constraints":
+        return
+    whole = _node_power.most_brought
+    monkeypatch.setattr(_reserve, "most_brought", lambda *args: whole(*args).with_columns(pl.col("most") / 2.0))
+    assert build(d).solve(options={"mip_rel_gap": 0.0}).obj / 8760.0 == pytest.approx(cost + 1000.0, rel=1e-6)
+
+
+def test_the_loss_of_a_link_is_needed(tmp_path_factory, monkeypatch) -> None:
+    whole = _node_power.most_brought
+    monkeypatch.setattr(_node_power, "most_brought", lambda *args: whole(*args).with_columns(pl.col("most") / 2.0))
+    # The bound is made with the data: another run than that of the test above, so another price of next to nothing.
+    assert per_hour(solved(tmp_path_factory, _unlimited("link", 1e-9))) == pytest.approx(5060.0, rel=1e-6)
+
+
+def test_the_warning_names_what_nothing_limits(tmp_path_factory, coded_log) -> None:
+    """A plant that uses power at A has no limit either: it could use all of U."""
+    more = {"virtual_unitsize": 100.0, "invest_method": "invest_no_limit", "fixed_cost": 8.76, "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0}
+    solved(tmp_path_factory, _unlimited("plant"), ["solve", SOLVE, "n_1_solve_method", b64("automatic")])
+    assert not _said(coded_log(), "W-0418")
+    solved(tmp_path_factory, _unlimited("plant").unit("E", "A", 1.0, side="input", **more))
+    [warned] = _said(coded_log(), "W-0418")
+    assert "'U'" in warned and "'q'" not in warned
