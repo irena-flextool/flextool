@@ -183,6 +183,23 @@ def test_flows_of_a_direct_unit_and_of_a_signed_connection() -> None:
     assert cells(r.ramp_dt) == near({("b", "x", "b"): [None, 20, 21], ("b", "b", "n"): [None, 10, 10], ("l", "m", "n"): [None, -90, 40]})
 
 
+def test_floors_of_a_unit_with_a_negative_unit_size() -> None:
+    """The same unit b with the size -10 MW: its flows and start-up input change their sign, the floors are the same positive numbers.  A change of
+    its output from -10 to -10.04 MW is within the floors 0.005 x 10 at both steps: 0."""
+    par, s, v, r = _flow_case()
+    par.entity_unitsize = pd.Series({"b": -10.0, "l": 100.0}).rename_axis("entity")
+    v.noise_floor["v_online_linear"] = [0, 0, 0.5]
+    v.noise_floor["v_flow"] = [0.005, 0.005, 0.005]
+    v.flow[("b", "x", "n")] = [1, 1.004, 3]
+    r = calculated(compute_capacity_and_flows, par, s, v, r)
+    # The input: 2 x the floor of the output, and in p5 0.1 x 0.5 units online x 10 MW.
+    assert cells(r.flow_dt[[("b", "b", "n")]]) == near({("b", "b", "n"): [-10, -10.04, -30]})
+    assert cells(r.flow_floor_dt[[("b", "x", "b"), ("b", "b", "n")]]) == near({("b", "x", "b"): [0.1, 0.1, 0.6], ("b", "b", "n"): [0.05, 0.05, 0.05]})
+    assert cells(r.ramp_dt[[("b", "b", "n")]]) == near({("b", "b", "n"): [None, 0, -19.96]})
+    assert cells(r.startup_draw_dt) == near({("b", "h"): [-20, 0, -80]}) and cells(r.startup_draw_floor_dt) == near({("b", "h"): [2, 0, 0]})
+    assert cells(r.capacity_floor_d) == near({"b": [2, 3], "l": [0, 0]})
+
+
 def test_start_up_input_as_power() -> None:
     """One start-up x 4 MWh x 10 in the 2 hours of t1: 20 MW; x 8 MWh x 10 in the one hour of p5: 80 MW.  The floor: 0.1 start-ups x 4 x 10 / 2."""
     r = calculated(compute_capacity_and_flows, *_flow_case())
@@ -400,11 +417,3 @@ def test_excess_input_of_a_piecewise_unit() -> None:
                       process_piecewise_input_dt=table({"b": [10, 10, 100, 9], "a": [1, 1, None, 9], "c": [1, 1, 1, 9]}, "process", rows=planned))
     found = piecewise_excess(given(par), given(SimpleNamespace(dt_realize_dispatch=STEPS)))
     assert [(e.unit, e.steps, e.largest, e.at, e.total) for e in found] == [("a", 1, 1.0, ("p5", "t1"), 1.0), ("b", 2, 4.0, ("p10", "t1"), 8.0)]
-
-
-def test_the_floor_of_a_negative_unit_size_is_negative() -> None:
-    """Known fault, kept: with the unit size -10 the threshold 0.005 gives the floor -0.05 (its size is meant), so a difference of such flows is not 0
-    within the noise of the solver."""
-    par, s, v, r = _flow_case()
-    par.entity_unitsize = pd.Series({"b": -10.0, "l": 100.0}).rename_axis("entity")
-    assert cells(calculated(compute_capacity_and_flows, par, s, v, r).flow_floor_dt)[("b", "b", "n")] == [0, 0, pytest.approx(-0.05)]

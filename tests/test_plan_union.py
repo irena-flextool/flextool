@@ -392,6 +392,19 @@ def test_levels_with_another_name_are_the_same_level(tmp_path: pathlib.Path, ord
     assert dict(zip(plotted.labels.rows.rows(), zip(*_wide(plotted).values()))) == expected
 
 
+@pytest.mark.parametrize("order", [("old", "new"), ("new", "old")])
+def test_a_level_without_a_name_in_an_older_file_is_the_same_level(tmp_path: pathlib.Path, order):
+    """FlexTool 4.8.3 wrote the shortfall of the capacity margin without a name for the level of the groups: beside a new result both have
+    their groups, whichever comes first, and alone the old file has them too."""
+    key = "nodeGroup_slack_capacity_margin_d_g"
+    for scenario, level, shortfall in (("old", None, 5.0), ("new", "group", 7.0)):
+        _write_per_scenario_raw(tmp_path, scenario, key, pd.DataFrame(
+            {(scenario, "north"): [shortfall], (scenario, "south"): [0.0]}, index=pd.Index(["p2030"], name="period")).rename_axis(columns=["scenario", level]))
+    both = {("old", "north"): [5.0], ("old", "south"): [0.0], ("new", "north"): [7.0], ("new", "south"): [0.0]}
+    assert _wide(union_raw_data(_folders(tmp_path, list(order)), key)) == both
+    assert _wide(union_raw_data(_folders(tmp_path, ["old"]), key)) == {("old", "north"): [5.0], ("old", "south"): [0.0]}
+
+
 def test_a_table_with_another_number_of_levels_is_left_out(tmp_path: pathlib.Path, capsys):
     """A has (unit, period) rows, B unit rows only (another version's table): A's table stays as it is, and it is said."""
     from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files

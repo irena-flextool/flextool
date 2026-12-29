@@ -82,8 +82,7 @@ def test_slack_lines_are_timestep_weighted() -> None:
 def test_capacity_margin_line_is_unchanged() -> None:
     margin = _run().q_capacity_margin_d_not_annualized
     assert margin.loc["p1", "g"] == pytest.approx(7.0, rel=1e-12)
-    # Known fault, kept: the level of the groups has no name, so the plot of nodeGroup_slack_capacity_margin_d_g names no group.
-    assert margin.columns.names == [None]
+    assert margin.columns.names == ["group"]          # without the name the plot of the table shows no group names
 
 
 def test_reserve_penalty_takes_each_groups_own_scale() -> None:

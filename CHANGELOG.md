@@ -56,6 +56,12 @@
   models with such a unit or connection in a group with `has_inertia` (rare), since 4.0.0.  The tables `group_inertia__dt` and
   `group__unit__node_inertia__dt` (`inertia_t` and `inertia_unit_node_t` in the results database) had only the constant of the output side, so they showed too
   little.  The optimisation always counted both, so dispatch, investments, slacks and costs do not change.
+- **The plot *Violation of capacity margin* of a run with one group shows the name of the group.**  Affected: models with a capacity margin.  The level of the groups had no name in the table
+  `nodeGroup_slack_capacity_margin_d_g`; now it is `group`, as in the other tables.  The values do not change, and results of
+  earlier versions are read as before.
+- **Solver noise in the flows of a unit with a negative capacity is set to 0**, as for other units: where such a unit is netted with others
+  (flow aggregates of a dispatch group, CO2, ramps), a difference within the tolerance of the solver was shown as a tiny value instead
+  of 0.  Affected: models with a negative `existing`, since 4.8.0.
 - **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
   too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
   of one that only just did not fit were left out without a word.

@@ -10,7 +10,7 @@ profile, a demand) has floor 0.
 
 ``floor_i`` comes from the threshold of the operand's variable family in the solve that realized the step
 (``v.noise_floor`` / ``v.noise_floor_d``: :func:`step_thresholds` / :func:`period_thresholds`, model units) times the
-multiplier that turns the variable into the result's units (unit size, slope, …): ``r.flow_floor_dt`` beside
+magnitude of the multiplier that turns the variable into the result's units (unit size, slope, …): ``r.flow_floor_dt`` beside
 ``r.flow_dt``, ``r.capacity_floor_d`` beside ``r.entity_all_capacity`` (``calc_capacity_flows``).
 """
 from __future__ import annotations
@@ -59,14 +59,14 @@ def period_thresholds(v, periods: pl.DataFrame, families: Iterable[str]) -> Resu
 
 
 def capacity_floor(v, capacity: ResultTable, unitsize: ResultTable, nodes: pl.DataFrame) -> ResultTable:
-    """The floor of each entity's capacity (``r.entity_all_capacity``: period × entity) in its units: unit size ×
-    the thresholds of its investment and retirement decisions summed over the periods up to each period (the
+    """The floor of each entity's capacity (``r.entity_all_capacity``: period × entity) in its units: the magnitude
+    of its unit size × the thresholds of its investment and retirement decisions summed over the periods up to each period (the
     capacity in service sums them; the rows of *capacity* are its periods in order).  0 for an entity without such a
     decision (its capacity is a parameter)."""
     entities = capacity.columns.to_series()
     decided = pl.concat([getattr(v, name).columns.select(pl.nth(0).alias("entity")) for name in ("invest", "divest", "divest_built", "extend")]).to_series()
     is_node = entities.is_in(nodes.to_series().to_list())
-    size = np.nan_to_num(unitsize.numbers(places_of(entities.to_frame(unitsize.rows.columns[0]), unitsize.rows))[:, 0], nan=1.0)
+    size = np.abs(np.nan_to_num(unitsize.numbers(places_of(entities.to_frame(unitsize.rows.columns[0]), unitsize.rows))[:, 0], nan=1.0))
     floor = np.zeros((len(entities), capacity.rows.height))
     for of_kind, families in ((~is_node, CAPACITY_FAMILIES["process"]), (is_node, CAPACITY_FAMILIES["node"])):
         chosen = (entities.is_in(decided.to_list()) & of_kind).to_numpy()

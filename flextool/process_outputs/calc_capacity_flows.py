@@ -36,6 +36,12 @@ def _repeated(total: ResultTable, columns: pl.DataFrame) -> ResultTable:
     return ResultTable(total.rows, columns, total.values.select(pl.col("c0").alias(f"c{i}") for i in range(columns.height)))
 
 
+def _unit_sizes(par) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """The unit size of each process, and its magnitude: a unit with a negative size has negative flows, but its floors are positive."""
+    sizes = par.entity_unitsize.factors(process="entity")
+    return sizes, sizes.with_columns(pl.col("value").abs())
+
+
 def _family(thresholds: ResultTable, *families: str) -> ResultTable:
     """The sum of the thresholds of *families*, a total per step."""
     return thresholds.where(columns=pl.col("variable").is_in(families)).sum_columns([])
@@ -57,14 +63,14 @@ def startup_draws(par, s, v, steps: pl.DataFrame, thresholds: ResultTable) -> tu
     energy = par.process_node_startup_energy
     energy = energy.where(columns=pl.col("process").is_in(starts.columns["process"].to_list()))
     energy = energy.at_rows(places_of(steps.select("period"), energy.rows), steps)
-    sizes = par.entity_unitsize.factors(process="entity")
+    sizes, magnitudes = _unit_sizes(par)
 
-    def power(units: ResultTable, energy: ResultTable) -> ResultTable:
+    def power(units: ResultTable, energy: ResultTable, sizes: pl.DataFrame = sizes) -> ResultTable:
         return units.times(energy).times_column(sizes, missing="empty").ratio(par.step_duration, missing="empty")
 
     draw = power(_known_where_left_out(starts.pick(energy.columns), s), energy)
     noise = _repeated(_family(thresholds, "v_startup_linear", "v_startup_integer"), energy.columns)
-    return draw, power(noise, energy.absolute())
+    return draw, power(noise, energy.absolute(), magnitudes)
 
 
 def flows_by_direction(r, s, *, floor: bool = False) -> ResultTable:
@@ -104,7 +110,7 @@ def _flows(par, s, v, r, thresholds: ResultTable) -> tuple[ResultTable, ResultTa
     converts like any other.  The operation of a process without capacity in a period is already 0 in the solution
     (engine.output._solution_noise.zero_capacity_operation).
 
-    The floor of a flow: the noise thresholds of the variables that build it times their multipliers (_solver_noise).  A net flow within the
+    The floor of a flow: the noise thresholds of the variables that build it times the magnitudes of their multipliers (_solver_noise).  A net flow within the
     floors of its two directions is 0."""
     steps = s.dt_realize_dispatch
     arcs = s.process_method_sources_sinks.rename({"orig_source": "source", "orig_sink": "sink"})
@@ -113,14 +119,14 @@ def _flows(par, s, v, r, thresholds: ResultTable) -> tuple[ResultTable, ResultTa
         # A run whose only solve is a Benders solve without its final solve result has no flow variables at all.
         none = ResultTable(steps, s.process_source_sink_alwaysProcess, pl.DataFrame(schema=dict.fromkeys(map(str, range(arcs.height)), pl.Float64)))
         return none, none
-    sizes = par.entity_unitsize.factors(process="entity")
+    sizes, magnitudes = _unit_sizes(par)
     flow = v.flow.on_rows(steps, missing="empty").pick(arcs.select(*_ARC, *ends)).times_column(sizes)
     order = flow.columns
-    floor = _repeated(_family(thresholds, "v_flow"), flow.columns).times_column(sizes)
+    floor = _repeated(_family(thresholds, "v_flow"), flow.columns).times_column(magnitudes)
 
     back = of_last_solve(v.flow_back).on_rows(steps, missing="empty").pick(flow.columns, missing="skip").times_column(sizes)
     if back.columns.height:
-        floor = floor.plus(_repeated(_family(thresholds, "v_flow_back"), back.columns).times_column(sizes), missing=0)
+        floor = floor.plus(_repeated(_family(thresholds, "v_flow_back"), back.columns).times_column(magnitudes), missing=0)
         one_way = order.join(back.columns, on=order.columns, how="anti", maintain_order="left")
         flow = flow.pick(one_way).beside(flow.pick(back.columns).minus(back).zero_within(floor.pick(back.columns))).pick(order)
 
@@ -131,14 +137,15 @@ def _flows(par, s, v, r, thresholds: ResultTable) -> tuple[ResultTable, ResultTa
     without = drawn.join(with_section, on="process", how="anti", maintain_order="left")
     slope, section = par.process_slope, par.process_section
 
-    def with_inputs(output: ResultTable, slope: ResultTable, units: ResultTable, section: ResultTable) -> ResultTable:
+    def with_inputs(output: ResultTable, slope: ResultTable, units: ResultTable, section: ResultTable, sizes: pl.DataFrame) -> ResultTable:
         """*output* with the inputs of the processes *drawn* instead of their outputs."""
         at_minimum = units.pick(with_section).times(section).times_column(sizes).with_levels(**{level: level for level in order.columns})
         return output.pick(given).beside(output.pick(without).times(slope), output.pick(with_section).times(slope).plus(at_minimum)).pick(order)
 
     online = _known_where_left_out(r.process_online_dt.on_rows(steps, missing="empty"), s)
     online_noise = _repeated(_family(thresholds, "v_online_linear"), with_section.select("process").unique(maintain_order=True))
-    flow, floor = with_inputs(flow, slope, online, section), with_inputs(floor, slope.absolute(), online_noise, section.absolute())
+    flow, floor = with_inputs(flow, slope, online, section, sizes), with_inputs(
+        floor, slope.absolute(), online_noise, section.absolute(), magnitudes)
     return tuple(table.with_levels(process="process", source="always_source", sink="always_sink") for table in (flow, floor))
 
 

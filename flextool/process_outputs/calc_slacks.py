@@ -120,9 +120,7 @@ def compute_slacks(par, s, v, r) -> None:
     # investment, a roll), and a column for every capacity-margin group.
     q = v.q_capacity_margin
     groups = labels_of_both(q.columns, s.groupCapacityMargin)
-    q = q.on_rows(labels_of_both(q.rows, s.period_in_use), missing="empty").pick(groups, missing="empty")
-    # The level of the groups has no name in the result table, so its plot shows none of their names (since the table is there; kept).
-    r.q_capacity_margin_d_not_annualized = q.with_levels(**{"": "group"})
+    r.q_capacity_margin_d_not_annualized = q = q.on_rows(labels_of_both(q.rows, s.period_in_use), missing="empty").pick(groups, missing="empty")
     # By group (the group cost tables) and its sum (the system line).
     r.costPenalty_capacity_margin_dg = on_both(q.times(par.group_penalty_capacity_margin, missing="empty").scaled(1000.0),
                                                par.inflation_factor_operations_yearly, ResultTable.times)
