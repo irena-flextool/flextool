@@ -798,9 +798,9 @@ def _drive_cascade(
 
         def _benders_final_out_of_memory(self, complete_solve_name: str, exc: BaseException, *, bres,
                                          data) -> int:
-            """Building or writing the whole model of the final solve of Benders solve *complete_solve_name* ran
-            out of memory: W-0572 (it names ``--benders-final-solve off``), the Benders result stands
-            (:meth:`_benders_final_not_accepted`)."""
+            """The final solve of Benders solve *complete_solve_name* ran out of memory in this process, while the whole
+            model was built, scaled, written or solved or its solution read: W-0572 (it names ``--benders-final-solve off``),
+            the Benders result stands (:meth:`_benders_final_not_accepted`)."""
             import gc
 
             gc.collect()

@@ -96,10 +96,10 @@ without a warm start, and solves it as every other solve of the run: in
 FlexTool's process, or with `--save-memory` (HiGHS) in a separate solver
 process. The peak memory of the run is the larger of the Benders loop and
 the whole model. A final solve that runs out of memory while FlexTool
-builds it or in a separate solver process, stops or finds no solution is
-reported (warning W-0572) and the run goes on with the Benders result; a
-solver in FlexTool's process that the operating system stops for lack of
-memory stops the run, so use `--save-memory` when the whole model is close
+builds it, scales it or reads its solution, or in a separate solver process,
+stops or finds no solution is reported (warning W-0572) and the run goes on
+with the Benders result; a solver in FlexTool's process that the operating
+system stops for lack of memory stops the run, so use `--save-memory` when the whole model is close
 to the memory available; a solver configuration or licence error stops the run
 as without Benders. If the whole model does not fit in memory —
 often the reason to use Benders — run with `--benders-final-solve off`
