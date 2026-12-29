@@ -134,7 +134,8 @@ class LpSolver:
 
     *run_state* is the run's outer state (solver settings, option files, the logger that is not silenced), *state* the
     runner's (work folder, the logger held at ERROR).  *before_new_lp* (called with the solve's name) runs when the last LP
-    is released and before a new reusable one is built: it lets go of the solutions that still hold a HiGHS model.
+    is released and before a new one is built: it lets go of the solutions of finished sub-solves, which hold a HiGHS model.
+    The outcome of an earlier call for the same sub-solve holds one too: the caller drops it before the next call.
     """
 
     def __init__(self, run_state: RunnerState, state: RunnerState, run_options, before_new_lp: "Callable[[str], None]") -> None:
@@ -203,8 +204,8 @@ class LpSolver:
         fingerprint and solver key).  Called before every LP that is not
         a reuse of it: a fresh warm build, a cold / subprocess build
         (non-HiGHS solver, save-memory) and a Benders solve.  Its HiGHS
-        instance (``WarmProblem._h``) is not released by the parked
-        ``Solution.highs`` loop, so keeping it would let two LPs coexist."""
+        instance (``WarmProblem._h``) does not go with the
+        solutions of the finished steps, so keeping it would let two LPs coexist."""
         self._warm_problem = None
         self._kept_scaling = None
         self._prior_data = None
@@ -236,8 +237,7 @@ class LpSolver:
         else:
             # First of all the last LP goes: its HiGHS model must not live beside the new one.
             self.release()
-            if s.reuse:
-                self._before_new_lp(s.solve_name)
+            self._before_new_lp(s.solve_name)
             pb = self._build(data, s)
             pb.set_solver_options(highs_options)
             mark = _no_marks if s.reuse else _rss_marks()

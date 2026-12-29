@@ -37,6 +37,10 @@
   - A plant that is built in the same solve still fails as a whole, and so does capacity that a life extension keeps in the solve that
     decides on it.
   - The upgrade prints the names of the plants it concerns.
+- **Rolling and nested runs with large solves need less memory.**  The solved model and the solution of a roll are freed before the
+  next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
+  solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls
+  and runs with `--save-memory` do not change.
 
 ### Fixes
 - **A plant whose life is extended runs at its capacity beside a reserve that covers its failure.**  Since 4.6.0 the capacity that

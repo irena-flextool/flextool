@@ -49,6 +49,8 @@ from flextool.engine.solve._orchestration._memory import (
     _phase_prof,
     _try_malloc_trim,
     get_phase_recorder,
+    holds_solved_model,
+    release_solved_step,
 )
 from flextool.engine.solve._orchestration._steps import (
     OrchestrationStep,
@@ -368,15 +370,16 @@ def _drive_cascade(
             self._lp_solver.release()
 
         def _release_solved_lps(self, complete_solve_name: str) -> None:
-            """Let go of the HiGHS model of every earlier step before a new reusable LP is built, so that two of them never
-            coexist (the rolls of a rolling solve).  The writers and the handoff read each step in its own solve.  The
-            Providers stay: the rolls of a level share theirs (``state._level_providers``)."""
+            """Let go of the solution, with its HiGHS model, and the input data of every earlier step before a new LP is built,
+            so that two of them never coexist (the rolls of a rolling solve).  The writers and the handoff read each step
+            in its own solve.  The Providers stay: the rolls of a level share theirs (``state._level_providers``).  So does
+            the Benders step of this solve when its final solve comes: it holds decisions, no model."""
             if keep_solutions:
                 return
             released = False
             for step in self._all_steps.values():
-                if step.solution is not None and getattr(step.solution, "highs", None) is not None:
-                    step.solution.highs = None
+                if holds_solved_model(step):
+                    release_solved_step(step)
                     released = True
             if released:
                 _try_malloc_trim()
@@ -903,8 +906,8 @@ def _drive_cascade(
             # and it is not the level THIS solve belongs to; same-level steps
             # are kept for warm reuse.  The LP kept by ``LpSolver`` for an exhausted
             # level was already nulled at the level boundary
-            # (``_run_model._native_run_model.native_run_model``, the per-level boundary), so nulling the step's
-            # ``solution.highs`` here drops the last reference and frees it.
+            # (``_run_model._native_run_model.native_run_model``, the per-level boundary), so dropping the step's
+            # solution here drops the last reference and frees it.
             # malloc_trim reclaims the HiGHS (glibc) heap; the polars-side
             # provider is freed by dropping the Python ref.
             if not keep_solutions:
@@ -920,9 +923,8 @@ def _drive_cascade(
                     _lvl = self._step_level_keys.get(_k)
                     if _lvl is None or _lvl == _tlvl or _lvl in _upcoming:
                         continue  # current level or still-upcoming: keep
-                    _sol = getattr(_step, "solution", None)
-                    if _sol is not None and getattr(_sol, "highs", None) is not None:
-                        _sol.highs = None
+                    if holds_solved_model(_step):
+                        release_solved_step(_step)
                         _released = True
                     if getattr(_step, "flex_data_provider", None) is not None:
                         _step.flex_data_provider = None
@@ -1197,8 +1199,9 @@ def _drive_cascade(
                                          console=not self._benders_dump_notice_printed)
                     self._benders_dump_notice_printed = True
                 # The Benders master / regions are their own WarmProblems:
-                # release the previous monolithic LP for the whole loop.
+                # release the previous monolithic LP and solution for the whole loop.
                 self._lp_solver.release()
+                self._release_solved_lps(complete_solve_name)
                 self._benders_result = None
                 _rc = self._run_benders_solve(
                     complete_solve_name, base_solve_name, data,
@@ -1690,120 +1693,22 @@ def _drive_cascade(
                     "outputs_written_end", self.state.logger,
                     user_label="Outputs written",
                 )
-            # Warm-path per-level retention slim.  Per the
-            # user's design:
-            #
-            # * Keep ONE ``Solution.highs`` (the live ``polar_high.Solution``
-            #   wrapping the WarmProblem's HiGHS instance) per level —
-            #   the MOST RECENT parked one of each level.
-            # * Keep ONE ``flex_data_provider`` per level — same gating.
-            # * Drop both as soon as the pipeline has no more upcoming
-            #   solves of that level (``state._all_level_keys[i+1:]``).
-            # * Drop ``Solution._vars`` after ``Outputs written`` on
-            #   warm too (warm-start uses HiGHS' basis, not these
-            #   polars frames).
-            # * Drop ``flex_data`` after the solve consumes it.
-            #
-            # ``flex_data`` and ``solution`` (the Python object, minus
-            # the heavy ``.highs`` + ``._vars`` slots) on the LAST step
-            # overall survive the per-iter slim because cmd_run_flextool
-            # passes them to ``write_outputs``.  We never null the
-            # ``step.solution`` object itself here — only its
-            # ``_vars`` dict and its ``.highs`` reference.
-            #
-            # Memory-pressure-yielding for kept Highs instances is a
-            # future concern, explicitly out of scope per the user.
-            #
-            # ``keep_solutions=True`` opts out of per-iter slimming
-            # entirely — for callers (tests, tools) that read every
-            # step's ``flex_data`` + ``solution`` after the cascade
-            # returns and would crash on the nulled fields otherwise.
+            # What the run still holds of the earlier steps.  Where this solve built its LP, their solutions and input data
+            # went before that (:meth:`_release_solved_lps`); where it used the last LP again, they go now.  Their
+            # Provider goes unless their level goes on after this solve (the outer solve of a nested run).  This step keeps
+            # all: the outputs of the run read its solution, input data and Provider if no solve follows.
+            # ``keep_solutions`` (tests, tools) keeps everything.
             if not _save_memory and not keep_solutions:
-                _all_level_keys = getattr(
-                    self.state, "_all_level_keys", ()
-                )
-                _iter_idx = getattr(
-                    self.state, "_current_iter_index", None,
-                )
-                _upcoming_levels: "set" = set()
-                if _iter_idx is not None and _all_level_keys:
-                    _upcoming_levels = set(
-                        _all_level_keys[_iter_idx + 1:]
-                    )
+                _iter_idx = getattr(self.state, "_current_iter_index", None)
+                _upcoming_levels = (set() if _iter_idx is None
+                                    else set(getattr(self.state, "_all_level_keys", ())[_iter_idx + 1:]))
                 _this_level = self._step_level_keys.get(step_key)
-                # Walk every parked step.  For each, decide whether to
-                # keep its ``solution.highs`` + ``flex_data_provider``.
                 for _k, _step in self._all_steps.items():
-                    _step_lvl = self._step_level_keys.get(_k)
-                    _is_just_parked = (_k == step_key)
-                    # The frames of ``solution`` and ``flex_data`` are dropped on
-                    # every PRIOR step regardless of level (the per-iter
-                    # writers + handoff carrier already consumed them).
-                    if not _is_just_parked and _step.solution is not None:
-                        _step.solution.release_frames()
-                    if not _is_just_parked:
-                        _step.flex_data = None
-                    # ``solution.highs`` + ``flex_data_provider`` are
-                    # kept only on the MOST RECENT parked step of each
-                    # level whose pipeline still has upcoming iters.
-                    # Just-parked step's level always has at least one
-                    # member (itself) so the "drop entire level" rule
-                    # fires only on PRIOR steps whose level is exhausted.
-                    if _is_just_parked:
-                        # Even the just-parked step drops its highs +
-                        # flex_data_provider when its level has no
-                        # more upcoming iters.  Saves the level's last
-                        # parked Highs for the duration of subsequent
-                        # other-level work that would otherwise pin it.
-                        if (
-                            _step_lvl is not None
-                            and _step_lvl not in _upcoming_levels
-                            and _this_level != _step_lvl
-                        ):
-                            # Can't happen: just-parked step's level
-                            # IS ``_this_level``.  Defensive no-op.
-                            pass
+                    if _k == step_key:
                         continue
-                    # Prior step.  Drop its highs / provider when EITHER:
-                    #   (a) the level it belongs to is exhausted
-                    #       (``_step_lvl not in _upcoming_levels`` and
-                    #       ``_step_lvl != _this_level``), OR
-                    #   (b) the level it belongs to is the same as the
-                    #       just-parked step's level — in which case
-                    #       the just-parked step is the new "most recent
-                    #       of this level" and this older sibling is
-                    #       superseded.
-                    _level_exhausted = (
-                        _step_lvl is not None
-                        and _step_lvl != _this_level
-                        and _step_lvl not in _upcoming_levels
-                    )
-                    _same_level_older = (
-                        _step_lvl is not None
-                        and _step_lvl == _this_level
-                    )
-                    if _level_exhausted or _same_level_older:
-                        if _step.solution is not None:
-                            try:
-                                # Null the WHOLE solution, not just
-                                # ``.highs``.  A superseded prior step's
-                                # ``polar_high.Solution`` retains the
-                                # ``col_names``/``row_names`` lists and the
-                                # ``col_value``/``row_dual``/``col_dual``
-                                # numpy arrays — all O(LP size) (~1.26 GB
-                                # per roll on the real DES).  Nulling only
-                                # ``.highs`` released the HiGHS handle but
-                                # left those arrays parked for the whole
-                                # cascade; dropping the whole object is the
-                                # per-roll floor-ratchet release.  Warm
-                                # reuse is unaffected — it runs off
-                                # the LP that ``LpSolver`` keeps, never off parked
-                                # step solutions; and ``handoff`` (the only
-                                # per-step state later consumers need) lives
-                                # on the step, not inside ``solution``.
-                                _step.solution = None
-                            except Exception:  # noqa: BLE001
-                                pass
+                    release_solved_step(_step)
+                    _step_lvl = self._step_level_keys.get(_k)
+                    if _step_lvl is not None and (_step_lvl == _this_level or _step_lvl not in _upcoming_levels):
                         _step.flex_data_provider = None
                 # Trim the libc heap after potentially dropping multiple
                 # large Highs instances + polars frames.
