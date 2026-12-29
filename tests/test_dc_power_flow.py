@@ -109,7 +109,6 @@ def _create_test_db(db_path: str) -> str:
             ("group", "transfer_method"),
             ("group", "base_MVA"),
             ("group", "reference_node"),
-            ("group", "candidate_precapacity_to_avoid_big_m"),
             ("node", "existing"),
             ("node", "virtual_unitsize"),
         ]

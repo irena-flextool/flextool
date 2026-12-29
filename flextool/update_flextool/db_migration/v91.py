@@ -14,6 +14,10 @@ is dropped, and a printed line names the solve.
 A ``large_failure_ratio`` now covers the failure of one unit of ``virtual_unitsize``, not of the whole plant.  No value changes, but
 the reserve requirement of these plants does: printed lines name them (:func:`_v91_failing_units`).
 
+New is ``connection.capacity_integrality_method`` (:data:`V91_INTEGRALITY_METHODS`, core): whether the capacity that a solve
+decides comes in whole units.  ``group.candidate_precapacity_to_avoid_big_m``, which the model never used, goes with its values
+(:func:`_v91_remove_unused`).
+
 One step, :func:`_migrate_v91_schema_batch`, run by ``db_migration``; a further change of the same release is a row in a
 table or a part of its own."""
 from __future__ import annotations
@@ -25,11 +29,13 @@ from flextool.update_flextool.db_migration.common import (
     _commit_step,
     _ensure_parameter_group,
     _pdef_or_none,
+    _remove_items_bounded,
     _rename_choices,
     _upsert_definition,
     extension_installed,
     numeric_leaves,
 )
+from flextool.update_flextool.db_migration.v87_layout_connections import LAYOUT as _V87_CONNECTION
 from flextool.update_flextool.db_migration.v88_separate_dispatch import CONNECTION_STARTUP_TEXT
 from flextool.update_flextool.db_migration.v89 import V89_TEXTS
 from flextool.update_flextool.extensions import read_installed, resolve_description
@@ -81,8 +87,7 @@ _NETWORK_TEXT = (
     "[choice] Network detail that this solve leaves out, to make it faster.\n"
     "- `none` (default): the solve keeps **all detail**.\n"
     "- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n"
-    "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles or N-1 "
-    "security.")
+    "- `dc_power_flow`: AC lines are **lossless transport** limited by their capacity, without angles or N-1 security.")
 
 _N_1_SOLVE = ("solve", "n_1_solve_method")
 _N_1_SOLVE_LIST = "n_1_solve_methods"
@@ -93,6 +98,18 @@ _N_1_SOLVE_TEXT = (
     "- `all_constraints`: **one solve** with every outage.\n"
     "- `violated_constraints`: solved **several times**, each time with the outages that the last solution did not survive.\n"
     "- The cost is **the same**.\n- Among equally good dispatches the choice can differ.")
+
+_INTEGRALITY = ("connection", "capacity_integrality_method")
+_INTEGRALITY_LIST = "capacity_integrality_methods"
+V91_INTEGRALITY_METHODS: tuple[str, ...] = ("linear", "integer")
+_INTEGRALITY_TEXT = (
+    "[choice] Whether the capacity that a solve decides for the connection comes in whole units.\n"
+    "- `linear` (default): **any** capacity within the limits.\n"
+    "- `integer`: the solve builds, retires and extends **whole units** of `virtual_unitsize`, which must be above 0.\n"
+    "- A partial unit in `existing` **stays** until its lifetime ends.\n"
+    "- At present a solve with such a decision is an **integer problem**: slower, and without prices.")
+#: The definition that version 91 removes.
+V91_UNUSED = ("group", "candidate_precapacity_to_avoid_big_m")
 
 _SYSTEM_HEAD = (
     "[choice] System detail that this solve leaves out, to make it faster.\n"
@@ -112,6 +129,16 @@ def _renamed(text):
     return text
 
 
+def _edited(text: str, old: str, new: str) -> str:
+    """*text* with *new* for *old*, which it must have."""
+    if old not in text:
+        raise ValueError(f"v91: {old!r} is not in the text {text!r}")
+    return text.replace(old, new)
+
+
+_UNITSIZE_TEXT = _V87_CONNECTION[("connection", "virtual_unitsize")][1]
+_REACTANCE_TEXT = V89_TEXTS[("connection", "reactance")][1]
+_REFERENCE_TEXT = V89_TEXTS[("group", "reference_node")][1]
 #: ``{(class, name): (old shipped text, new text)}``, each possibly with extension variants (a description the user
 #: edited is kept).
 V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
@@ -119,18 +146,14 @@ V91_TEXTS: dict[tuple[str, str], tuple[object, object]] = {
         "- `is_DC` connections",
         "- `dc_power_flow_n_1`: as `dc_power_flow_n_0`, and the flows stay within the ratings **after each outage** too.\n"
         "- `is_DC` connections")),
-    **{key: (old, _renamed(old)) for key, old in (
-        (("connection", "reactance"), V89_TEXTS[("connection", "reactance")][1]),
-        (("connection", "startup_method"), CONNECTION_STARTUP_TEXT))},
-    ("group", "candidate_precapacity_to_avoid_big_m"): (
-        "[MW] Not applied by the model: a DC line without existing capacity carries no flow until invested in.\n"
-        "- Give such a line a **small `existing`** yourself, e.g. 0.1 MW.\n"
-        "- Constant.",
-        "[MW] Not applied by the model.\n"
-        "- A DC line without capacity is **left out** of the network in a solve that cannot invest in it.\n"
-        "- In a solve that can, it holds the angles of its nodes **equal** until it is built.\n"
-        "- A small `existing` does **not** avoid that.\n"
-        "- Constant."),
+    ("connection", "reactance"): (_REACTANCE_TEXT, _edited(
+        _renamed(_REACTANCE_TEXT), "A DC power-flow line", "An AC line (modelled with the DC power flow)")),
+    ("connection", "startup_method"): (CONNECTION_STARTUP_TEXT, _renamed(CONNECTION_STARTUP_TEXT)),
+    ("connection", "virtual_unitsize"): (_UNITSIZE_TEXT, _edited(
+        _UNITSIZE_TEXT, "stay **continuous**, and their limits are in MW.",
+        "are **continuous**, or whole units with `capacity_integrality_method` `integer`.\n- Their limits are in MW.")),
+    ("group", "reference_node"): (_REFERENCE_TEXT, _edited(
+        _REFERENCE_TEXT, "DC power-flow lines", "AC lines")),
     _SYSTEM: (
         _SYSTEM_HEAD + "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity.\n"
         + _SYSTEM_TAIL,
@@ -210,6 +233,29 @@ def _v91_definition(db, cls: str, name: str, default, **fields) -> None:
     if _pdef_or_none(db, cls, name) is None:
         fields["default_value"], fields["default_type"] = to_database(default)
     _upsert_definition(db, 91, cls, name, **fields)
+
+
+def _v91_integrality(db) -> None:
+    """``connection.capacity_integrality_method`` with its value list.  Idempotent."""
+    _ensure_parameter_group(db, "investment", "7fb095", 20)
+    if not db.get_item("parameter_value_list", name=_INTEGRALITY_LIST):
+        db.add_parameter_value_list(name=_INTEGRALITY_LIST)
+    _append_list_members(db, _INTEGRALITY_LIST, V91_INTEGRALITY_METHODS)
+    _v91_definition(db, *_INTEGRALITY, V91_INTEGRALITY_METHODS[0], parameter_value_list_name=_INTEGRALITY_LIST,
+                    parameter_group_name="investment", description=_INTEGRALITY_TEXT, parameter_type_list=("str",))
+
+
+def _v91_remove_unused(db) -> None:
+    """Remove :data:`V91_UNUSED` with its values and print each value.  Idempotent."""
+    pdef = _pdef_or_none(db, *V91_UNUSED)
+    if pdef is None:
+        return
+    held = sorted((pv["entity_byname"][0], pv["alternative_name"]) for pv in db.find_parameter_values(
+        entity_class_name=V91_UNUSED[0], parameter_definition_name=V91_UNUSED[1]))
+    if held:
+        print(f"v91: {V91_UNUSED[1]} is removed, it was never used by the model.  It had a value in:")
+        print("\n".join(f"  {V91_UNUSED[0]} {group} [{alternative}]" for group, alternative in held))
+    _remove_items_bounded(db, "parameter_definition", [pdef["id"]], f"v91: {V91_UNUSED[1]} is removed")
 
 
 def _v91_solve_definitions(db) -> None:
@@ -295,7 +341,10 @@ def _migrate_v91_schema_batch(db) -> None:
         _v91_n_1_definitions(db)
         _v91_solve_definitions(db)
     _v91_network_detail(db, has_network)
+    _v91_integrality(db)
+    _v91_remove_unused(db)
     _v91_texts(db)
     _v91_failing_units(db)
     _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
-                     "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method and solve.n_1_solve_method")
+                     "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method and solve.n_1_solve_method; "
+                     "connection.capacity_integrality_method; group.candidate_precapacity_to_avoid_big_m is removed")

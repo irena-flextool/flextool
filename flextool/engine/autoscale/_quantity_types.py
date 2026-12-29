@@ -74,8 +74,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [year] Calendar year the existing capacity was built (age = model.start_year - build_year). Constant.
     ('build_year', 'unit'): QuantityType.DIMENSIONLESS,
     # [year] Calendar year the existing capacity was built (age = model.start_year - build_year). Constant.
-    ('candidate_precapacity_to_avoid_big_m', 'group'): QuantityType.POWER,
-    # [MW] Small pre-existing capacity assigned to investment candidate connections in DC power flow groups that have zero existing capacity. This...
+    ('capacity_integrality_method', 'connection'): QuantityType.DIMENSIONLESS,
     ('capacity_margin_absolute', 'group'): QuantityType.POWER,
     # [MW] Capacity the group needs above its demand at every time step of an investment period (capacity_margin_method absolute).
     ('capacity_margin_relative', 'group'): QuantityType.FRACTION,

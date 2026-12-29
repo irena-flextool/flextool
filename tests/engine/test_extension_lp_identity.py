@@ -13,7 +13,7 @@ lists they empty) and parameter groups — and whose installed list names only t
 - without reserves: ``reserve``, ``upDown`` and the four ``reserve__upDown__*`` classes, the non-synchronous
   limits, ``reserve_methods``;
 - without transfer physics: ``reactance``, ``base_MVA``, ``reference_node``, the group's ``transfer_method`` with
-  ``transfer_methods_group``, ``candidate_precapacity_to_avoid_big_m`` (the connection's ``is_DC`` is core);
+  ``transfer_methods_group`` (the connection's ``is_DC`` is core);
 - without complex investments: the retirement and cumulative limits, ``lifetime_method``, ``end_of_life_method``,
   life extension, ``net_salvage_value``, construction lead time, ``payback_time``, the age of existing capacity
   (``age_at_model_start``, ``build_year``, ``model.start_year``) with the ``retirement`` group, the group investment limits, capacity

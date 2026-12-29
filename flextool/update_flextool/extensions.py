@@ -79,7 +79,7 @@ EXTENSIONS: tuple[Extension, ...] = (
         name="transfer_physics",
         title="Transfer physics",
         definitions=(("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
-                     ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m"),
+                     ("group", "transfer_method"),
                      ("group", "n_1_monitored_lines"), ("group", "penalty_n_1_overload"),
                      ("connection", "post_outage_rating_ratio"), ("connection", "circuits_fail_together"),
                      ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")),

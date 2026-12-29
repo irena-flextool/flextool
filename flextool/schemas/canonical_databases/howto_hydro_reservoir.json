@@ -849,6 +849,17 @@
     ],
     [
       "connection",
+      "capacity_integrality_method",
+      [
+        "\"linear\"",
+        "str"
+      ],
+      "capacity_integrality_methods",
+      "[choice] Whether the capacity that a solve decides for the connection comes in whole units.\n- `linear` (default): **any** capacity within the limits.\n- `integer`: the solve builds, retires and extends **whole units** of `virtual_unitsize`, which must be above 0.\n- A partial unit in `existing` **stays** until its lifetime ends.\n- At present a solve with such a decision is an **integer problem**: slower, and without prices.",
+      "investment"
+    ],
+    [
+      "connection",
       "circuits_fail_together",
       [
         "\"no\"",
@@ -1202,7 +1213,7 @@
       "virtual_unitsize",
       null,
       null,
-      "[MW] Size of one unit: with it, `existing` is the number of units.\n- `integer` start-ups commit **whole units** of this size.\n- Investments and retirements stay **continuous**, and their limits are in MW.\n- **No value** means the existing capacity, or 1000 MW without it.\n- Constant.",
+      "[MW] Size of one unit: with it, `existing` is the number of units.\n- `integer` start-ups commit **whole units** of this size.\n- Investments and retirements are **continuous**, or whole units with `capacity_integrality_method` `integer`.\n- Their limits are in MW.\n- **No value** means the existing capacity, or 1000 MW without it.\n- Constant.",
       "basics"
     ],
     [
@@ -1402,14 +1413,6 @@
       null,
       null,
       "[MVA] Base power of the per-unit system in DC power flow, e.g. 100.\n- The susceptance of a line is this **divided by** its `reactance`.\n- **No value** means 100.\n- Constant.",
-      "network"
-    ],
-    [
-      "group",
-      "candidate_precapacity_to_avoid_big_m",
-      null,
-      null,
-      "[MW] Not applied by the model.\n- A DC line without capacity is **left out** of the network in a solve that cannot invest in it.\n- In a solve that can, it holds the angles of its nodes **equal** until it is built.\n- A small `existing` does **not** avoid that.\n- Constant.",
       "network"
     ],
     [
@@ -1704,7 +1707,7 @@
       "reference_node",
       null,
       null,
-      "[name] Reference node of DC power flow, whose angle is fixed to zero.\n- Each **connected network** of DC power-flow lines has one reference node.\n- Groups that share a node are one network: two reference nodes named in one network are an error.\n- **No value** picks the node with the largest existing capacity in the network.\n- A node outside the group is ignored with a warning.\n- Constant.",
+      "[name] Reference node of DC power flow, whose angle is fixed to zero.\n- Each **connected network** of AC lines has one reference node.\n- Groups that share a node are one network: two reference nodes named in one network are an error.\n- **No value** picks the node with the largest existing capacity in the network.\n- A node outside the group is ignored with a warning.\n- Constant.",
       "network"
     ],
     [
@@ -2366,7 +2369,7 @@
         "str"
       ],
       "reduce_network_detail_methods",
-      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles or N-1 security.",
+      "[choice] Network detail that this solve leaves out, to make it faster.\n- `none` (default): the solve keeps **all detail**.\n- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n- `dc_power_flow`: AC lines are **lossless transport** limited by their capacity, without angles or N-1 security.",
       "solve_advanced"
     ],
     [
@@ -3946,6 +3949,12 @@
     ],
     [
       "connection",
+      "capacity_integrality_method",
+      "str",
+      0
+    ],
+    [
+      "connection",
       "circuits_fail_together",
       "str",
       0
@@ -4697,12 +4706,6 @@
     [
       "group",
       "base_MVA",
-      "float",
-      0
-    ],
-    [
-      "group",
-      "candidate_precapacity_to_avoid_big_m",
       "float",
       0
     ],
@@ -7126,6 +7129,20 @@
     ]
   ],
   "parameter_value_lists": [
+    [
+      "capacity_integrality_methods",
+      [
+        "\"linear\"",
+        "str"
+      ]
+    ],
+    [
+      "capacity_integrality_methods",
+      [
+        "\"integer\"",
+        "str"
+      ]
+    ],
     [
       "capacity_margin_methods",
       [
