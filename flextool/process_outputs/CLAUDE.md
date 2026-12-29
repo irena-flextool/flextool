@@ -2,9 +2,9 @@
 
 - **A result is a `ResultTable`** (`flextool/result_table.py`, whose docstring is the reference): text labels of the rows and
   columns as polars frames, the values beside them; an empty cell is null, never NaN.  `write_outputs` puts it in the order
-  of the run and writes every file from it.  The output functions (`out_*`), `_annualize`, `_solve_summary` and `_unit_context` get `par`, `s`, `v`, `r`
-  as `_pandas_bridge.Tables`: a parameter, variable or result is a `ResultTable` (a series: a total), a set a polars frame of its labels.
-  `read_*`, `drop_levels` and `calc_*` are still in pandas and are converted one by one; `_pandas_bridge.py` gets no new user.
+  of the run and writes every file from it.  The calculations (`calc_*`) and the output functions (`out_*`) get `par`, `s`, `v`, `r` from
+  `post_process_results`: a parameter, variable or result is a `ResultTable` (a series: a total), a set a polars frame of its labels.
+  Only `read_*` and `drop_levels` are still in pandas; `_pandas_bridge.py` turns what they give into tables and gets no new user.
   - **A new table:** the engine hands `RollBlock.report` a long polars frame; an `out_*` function returns
     `[(ResultTable.from_long(report, rows=["period", "time"], columns=["node"], value="value", name=NAME), NAME)]`.  Then
     `ALL_OUTPUTS`, `OUTPUT_DIMS` / `OUTPUT_TRANSFORM`, `_output_descriptions`, a field of `TimeSeriesResults`
@@ -15,6 +15,10 @@
   - **Say what a missing partner means:** `missing="error"` (default), `"empty"` or `0`, in `times`, `ratio`, `plus`, `minus`,
     `on_rows`, `times_column`, `pick`.  An empty cell of a partner that is there makes the result empty; sums skip empty cells.
     A ratio to 0 is empty (`by_zero=0`: 0).
+  - **Two step tables need not have the same rows.**  A run of one solve has its parameters (and what is made of them alone) for every step the solve
+    sees, its variables and flows for the realized ones; with several solves both are cut.  So `on_rows` before `plus` / `minus`; a cost table has the other
+    steps as empty rows, and their period is 0 in the period tables.  Try `look_ahead_periods` of `tools/result_snapshot.py`.
+  - **A new cost** goes into `OPERATING_COSTS` or `PENALTY_COSTS` of `calc_costs.py`, whose docstring names the other two places.
   - **From steps to a year** only with `_annualize.annualized`; a period with a share of a year but no realized step is an empty row.
   - polars leaves out `+ 0.0`: use `without_negative_zero()`.  `group_by` and joins need `maintain_order`.
   - Prove a change that should not change results with `tools/result_snapshot.py`.

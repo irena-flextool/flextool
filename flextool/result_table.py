@@ -41,7 +41,7 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 ``sum_columns``        over the columns with the same labels of the levels *by*
 ``sum_rows``           over the rows with the same labels: steps to periods
 ``column_sums``        over all rows: a total with the labels of the columns as its rows
-``max_columns``, ``max_rows``  the largest value of them
+``max_columns``, ``min_columns``, ``max_rows``  the largest (smallest) value of them
 ``average_rows``       their weighted average, over the cells that have a value
 ``on_rows``            the same columns on other rows
 ``beside``             tables on the same rows side by side
@@ -52,6 +52,7 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 ``scaled``, ``clipped``  each cell times a number; no cell below or above a number
 ``zero_within``        0 where a cell is within the floor of another table (solver noise)
 ``filled``, ``emptied``  a number in the empty cells; some cells made empty
+``long``               the cells as a long frame, for joins that a table cannot do
 ``numbers``            the numbers as an array, for a calculation that is numpy; its rows and columns by :func:`places_of`
 =====================  ===============================================================================================
 
@@ -62,7 +63,7 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 * ``0``: it counts as 0; in ``plus`` and ``minus`` an empty cell counts as 0 too, but a cell without a value on both sides is empty;
 * ``"skip"`` (``pick`` only): a label that no column has is left out.
 
-Any other value is an error, also where nothing is missing.
+Any other value is an error, also where nothing is missing.  A table without columns misses no partner.
 
 An *empty cell* of a partner that is there is not a missing partner: it makes the product, ratio, sum or difference empty.
 Sums over rows or columns skip empty cells, and a sum of empty cells only is 0, or empty with ``nothing="empty"``.
@@ -250,11 +251,24 @@ class ResultTable:
             out[:, known] = (cells if rows is None else cells.select(pl.all().gather(rows))).to_numpy()
         return out
 
+    def long(self) -> pl.DataFrame:
+        """The cells that have a value as a long frame: the row levels, the column levels and ``value``, a column of the table after the other
+        (the reverse of :meth:`from_long`)."""
+        cells = self.values.unpivot(variable_name="__column", value_name="value") if self.values.width else pl.DataFrame(schema={"value": pl.Float64})
+        height, width = self.rows.height, self.values.width
+        rows, columns = np.tile(np.arange(height), width), np.repeat(np.arange(width), height)
+        there = cells["value"].is_not_null()
+        return pl.concat([self.rows[rows].filter(there), self.columns[columns].filter(there), cells.select("value").filter(there)], how="horizontal")
+
     # -- choosing rows and columns ---------------------------------------------------------------------------------
 
-    def at_rows(self, places: "pl.Series | np.ndarray") -> ResultTable:
-        """The rows at *places*, in that order."""
+    def at_rows(self, places: "pl.Series | np.ndarray", labels: "pl.DataFrame | None" = None) -> ResultTable:
+        """The rows at *places*, in that order.  With *labels* they get these labels, and a null of *places* is an empty row: the value of
+        another step (the one before) or of the period of each step, by :func:`places_of`."""
         places = pl.Series(places)
+        if labels is not None:
+            values = self.values.select(pl.all().gather(places)) if self.values.width and self.rows.height else self.values.clear(labels.height)
+            return ResultTable(labels, self.columns, values, self.name)
         return replace(self, rows=self.rows[places], values=self.values[places] if self.values.width else self.values)
 
     def at_columns(self, places: Iterable[int]) -> ResultTable:
@@ -407,6 +421,10 @@ class ResultTable:
         return self._over_columns(by, lambda cells: pl.sum_horizontal(cells) if nothing == 0 else
                                   pl.when(pl.any_horizontal(c.is_not_null() for c in cells)).then(pl.sum_horizontal(cells)), 0.0 if nothing == 0 else None, sort)
 
+    def min_columns(self, by: Sequence[str]) -> ResultTable:
+        """The smallest of the columns with the same labels of the levels *by*, as :meth:`max_columns`."""
+        return self._over_columns(by, pl.min_horizontal, None, False)
+
     def max_columns(self, by: Sequence[str]) -> ResultTable:
         """The largest of the columns with the same labels of the levels *by*, in the order first seen; of empty cells only: empty."""
         return self._over_columns(by, pl.max_horizontal, None, False)
@@ -422,11 +440,13 @@ class ResultTable:
         cells = self.values.select(over([pl.col(f"c{p}") for p in places]).alias(f"c{i}") for i, places in enumerate(groups["__place"].to_list()))
         return ResultTable(self.rows, groups.select(by), cells, self.name)
 
-    def sum_rows(self, by: Sequence[str], *, nothing: 'Literal["empty", 0]' = 0) -> ResultTable:
+    def sum_rows(self, by: Sequence[str], *, nothing: 'Literal["empty", 0]' = 0, spread: bool = False) -> ResultTable:
         """The sums of the rows with the same labels of the levels *by* (at least one), in the order first seen.  *nothing*: what the sum of
-        empty cells only is."""
+        empty cells only is.  With *spread* an empty cell is not skipped but makes its sum empty."""
         _check("nothing", nothing, ("empty", 0))
         cells = pl.col(self.values.columns)
+        if spread:
+            return self._over_rows(by, pl.when(cells.is_not_null().all()).then(cells.sum()))
         return self._over_rows(by, cells.sum() if nothing == 0 else pl.when(cells.is_not_null().any()).then(cells.sum()))
 
     def max_rows(self, by: Sequence[str]) -> ResultTable:
@@ -559,6 +579,8 @@ class ResultTable:
         _check("missing", missing)
         self._calculates()
         other._calculates()
+        if not self.columns.height:         # no cell, so no partner is missing
+            return self
         levels = other.rows.columns
         if other.rows is not self.rows and not other.rows.equals(self.rows):
             partner_rows = self.rows.select(levels)

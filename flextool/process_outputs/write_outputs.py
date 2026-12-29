@@ -747,7 +747,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         given = post_process_results(par, s, v)
         # W5: input burnt above the part-load curve of a multi-line piecewise_linear unit (realized steps).
         from flextool.process_outputs.calc_piecewise import warn_piecewise_excess
-        warn_piecewise_excess(par, s, unit_ctx.node_units)
+        warn_piecewise_excess(given[0], given[1], unit_ctx.node_units)
         start = log_time("Post-processed outputs", start, timing_recorder)
         try:
             summary_text = summary_solve_text(*given, investment_only=no_dispatch)

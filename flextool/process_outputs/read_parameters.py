@@ -57,10 +57,8 @@ def _build_p_node(flex_data: "FlexData") -> pd.DataFrame:
         annual_flow,0
         peak_inflow,0
 
-    Rows are parameter names; columns are nodes.  The only consumer
-    today is :func:`out_node.node_summary` indirectly via
-    ``r.node_inflow_d`` / ``s.node_balance``; the table is otherwise
-    unread.  We build it from the available FlexData fields and fall
+    Rows are parameter names; columns are nodes.  No result reads it.
+    We build it from the available FlexData fields and fall
     back to zeros for missing parameters.
     """
     nodes = []

@@ -27,8 +27,6 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Mapping
 
-import numpy as np
-import pandas as pd
 import polars as pl
 
 if TYPE_CHECKING:
@@ -228,26 +226,20 @@ def piecewise_excess(par, s) -> list[Excess]:
     """The :class:`Excess` of every multi-line piecewise_linear unit with input above its curve in some realized
     step (``par.process_piecewise_input_dt`` / ``par.process_piecewise_excess_dt`` [MW], after ``drop_levels``),
     in unit order."""
-    exc = getattr(par, "process_piecewise_excess_dt", None)
-    inp = getattr(par, "process_piecewise_input_dt", None)
-    if exc is None or inp is None or exc.empty or len(exc.columns) == 0:
+    excess, drawn = par.process_piecewise_excess_dt, par.process_piecewise_input_dt
+    if excess.is_empty:
         return []
-    realized = s.dt_realize_dispatch
-    exc = exc.reindex(index=realized)
-    inp = inp.reindex(index=realized, columns=exc.columns)
-    hours = par.step_duration.reindex(realized).to_numpy(dtype=float)
-    out: list[Excess] = []
-    for unit in sorted(str(c) for c in exc.columns):
-        e = exc[unit].to_numpy(dtype=float)
-        q = inp[unit].to_numpy(dtype=float)
-        hit = ~np.isnan(e) & (np.nan_to_num(e) > EXCESS_RTOL * np.maximum(np.abs(np.nan_to_num(q)), 1.0))
-        if not hit.any():
-            continue
-        energy = pd.Series(e * hours, index=realized)[hit]
-        at = energy.idxmax()
-        out.append(Excess(unit=unit, steps=int(hit.sum()), largest=float(energy.max()),
-                          at=(str(at[0]), str(at[1])), total=float(energy.sum())))
-    return out
+    steps, step = s.dt_realize_dispatch, ["period", "time"]
+    cells = (excess.on_rows(steps, missing="empty").long()
+             .join(drawn.long().rename({"value": "input"}), on=[*step, "process"], how="left", maintain_order="left")
+             .filter(pl.col("value") > EXCESS_RTOL * pl.max_horizontal(pl.col("input").fill_null(0.0).abs(), 1.0))
+             .join(par.step_duration.factors().rename({"value": "hours"}), on=step, how="left", maintain_order="left")
+             .with_columns(energy=pl.col("value") * pl.col("hours")))
+    largest = pl.col("energy").arg_max()
+    found = cells.group_by("process").agg(pl.len().alias("steps"), pl.col("energy").max().alias("largest"), pl.col("period").get(largest),
+                                          pl.col("time").get(largest), pl.col("energy").sum().alias("total")).sort("process")
+    return [Excess(unit=row["process"], steps=row["steps"], largest=row["largest"], at=(row["period"], row["time"]), total=row["total"])
+            for row in found.iter_rows(named=True)]
 
 
 def warn_piecewise_excess(par, s, node_units: "Mapping[str, str] | None" = None,
@@ -259,8 +251,7 @@ def warn_piecewise_excess(par, s, node_units: "Mapping[str, str] | None" = None,
         return found
     log = logger or _logger
     node_units = node_units or {}
-    sources = getattr(s, "process_source", None)
-    pairs = [(str(p), str(n)) for p, n in sources] if sources is not None and len(sources) else []
+    pairs = s.process_source.rows()
     details: dict[str, str] = {}
     for f in found:
         units = {node_units.get(n, "MWh") for p, n in pairs if p == f.unit}

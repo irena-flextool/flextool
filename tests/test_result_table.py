@@ -236,6 +236,22 @@ def test_the_labels_of_two_frames():
 def test_a_sum_that_an_empty_cell_makes_empty():
     assert cells(FLOW.sum_columns(["node"], spread=True)) == {"n": [2.0, None, 5.0], "m": [None] * 3}
     assert cells(ResultTable(STEPS, UNITS[:0], pl.DataFrame()).sum_columns([], spread=True)) == {"": [0.0] * 3}
+    assert cells(FLOW.sum_rows(["period"], spread=True)) == {("u1", "n"): [None, 4.0], ("u2", "n"): [0.0, 1.0], ("u3", "m"): [None, None]}
+
+
+def test_rows_under_other_labels_and_the_long_form():
+    """The step before each: none for the first of the run."""
+    before = FLOW.at_rows(pl.Series([None, 0, 1], dtype=pl.UInt32), STEPS)
+    assert before.rows.equals(STEPS) and cells(before) == {("u1", "n"): [None, 2.0, None], ("u2", "n"): [None, 0.0, 0.0], ("u3", "m"): [None] * 3}
+    assert ResultTable(STEPS[:0], UNITS, FLOW.values[:0]).at_rows(pl.Series([None], dtype=pl.UInt32), STEPS[:1]).values.rows() == [(None,) * 3]
+    long = FLOW.long()
+    assert long.columns == ["period", "time", "unit", "node", "value"]
+    assert long.rows() == [("p10", "t1", "u1", "n", 2.0), ("p5", "t1", "u1", "n", 4.0), ("p10", "t1", "u2", "n", 0.0), ("p10", "t2", "u2", "n", 0.0),
+                           ("p5", "t1", "u2", "n", 1.0)]
+    back = ResultTable.from_long(long, rows=["period", "time"], columns=["unit", "node"], all_rows=STEPS, all_columns=UNITS)
+    assert cells(back) == cells(FLOW)
+    assert ResultTable(STEPS, UNITS[:0], pl.DataFrame()).long().shape == (0, 5)
+    assert cells(FLOW.min_columns(["node"])) == {"n": [0.0, 0.0, 1.0], "m": [None] * 3}
 
 
 def test_from_long_keeps_the_order_and_leaves_missing_cells_empty():

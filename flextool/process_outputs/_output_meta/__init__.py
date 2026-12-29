@@ -7,7 +7,7 @@ produced by one of a small, named set of transforms (see :class:`Transform`),
 and the displayed unit + temporal semantics fall out of the transform applied
 to a base quantity.
 
-This is the "derive from transforms" layer.  ``annualize_dt_to_d`` (the single
+This is the "derive from transforms" layer.  ``annualized`` (the single
 dt→d aggregation helper all annual outputs now route through, see
 ``_annualize.py``) is the runtime embodiment of the ``*_ANNUAL`` transforms;
 this module is the static counterpart that labels the resulting columns.

@@ -41,6 +41,20 @@ def annualized(table: ResultTable, par, *, power: bool, weighted: bool = True) -
             .on_rows(periods_of(with_steps, share), missing="empty").ratio(share, missing="empty"))
 
 
+def period_energy(power: ResultTable, par) -> ResultTable:
+    """The energy (MWh) of each period over its realized steps: Σ_t power · step_duration, without weights and not scaled to a year.  0 in a period
+    that the solve looks ahead to (it has steps with a duration, but no flow)."""
+    energy = power.times(par.step_duration).sum_rows(["period"])
+    return energy.on_rows(periods_of(energy, par.step_duration), missing=0)
+
+
+def on_both(table: ResultTable, factor: ResultTable, calculate) -> ResultTable:
+    """*calculate* (``ResultTable.times`` or ``ratio``) of the period table *table* and the *factor* of each period, on the periods of
+    both.  A period that one of them lacks (no step of it is realized; a look-ahead period) is an empty row."""
+    periods = periods_of(table, factor)
+    return calculate(table.on_rows(periods, missing="empty"), factor.on_rows(periods, missing="empty"))
+
+
 def periods_of(*tables: "ResultTable | pl.DataFrame") -> pl.DataFrame:
     """The periods in the rows of any of *tables* (or label frames), in the order first seen."""
     rows = [t.rows if isinstance(t, ResultTable) else t for t in tables]

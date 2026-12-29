@@ -48,13 +48,11 @@ def output_frames(function, par, s, v, r, debug: bool = False) -> dict[str, "pd.
 
 
 def calculated(function, par, s, v, r) -> SimpleNamespace:
-    """*r* with what the ``calc_*`` function *function* adds to it, on namespaces of pandas frames, as pandas frames.  What it adds to *s* is
-    there too."""
+    """*r* with what the ``calc_*`` function *function* adds to it, on namespaces of pandas frames, as pandas frames."""
     inputs, results = [given(namespace) for namespace in (par, s, v)], SimpleNamespace(**vars(given_all(r)))
     before = set(vars(results))
     function(*inputs, results)
-    return SimpleNamespace(**vars(r), **{name: frame(value) if isinstance(value, ResultTable) else value
-                                         for name, value in vars(results).items() if name not in before})
+    return SimpleNamespace(**vars(r), **{name: _as_pandas(value) for name, value in vars(results).items() if name not in before})
 
 
 class Frames:
@@ -66,14 +64,18 @@ class Frames:
     def __getattr__(self, name: str):
         if name.startswith("__"):
             raise AttributeError(name)
-        value = getattr(self._source, name)
-        if isinstance(value, ResultTable):
-            value = frame(value)
-        elif isinstance(value, pl.DataFrame):       # labels, or a long list with numbers
-            labels_only = set(value.dtypes) <= {pl.String}
-            value = _index(value) if labels_only else pd.DataFrame({c: value[c].to_list() for c in value.columns})
+        value = _as_pandas(getattr(self._source, name))
         setattr(self, name, value)
         return value
+
+
+def _as_pandas(value):
+    """A result table as :func:`frame` gives it, a frame of labels as an index, a long list with numbers as a frame; anything else as it is."""
+    if isinstance(value, ResultTable):
+        return frame(value)
+    if isinstance(value, pl.DataFrame):
+        return _index(value) if set(value.dtypes) <= {pl.String} else pd.DataFrame({c: value[c].to_list() for c in value.columns})
+    return value
 
 
 def post_processed(par, s, v) -> Frames:

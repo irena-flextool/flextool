@@ -15,15 +15,13 @@ from flextool.process_outputs.drop_levels import drop_levels
 def post_process_results(par, s, v) -> tuple:
     """``(par, s, v, r)`` as the output functions take them (result tables and frames of labels): the parameters, sets and variables
     without the level of the solve, and ``r``, the results calculated from them."""
+    par, s, v = map(Tables, drop_levels(par, s, v))
     r = SimpleNamespace()
-
-    par, s, v = drop_levels(par, s, v)
     compute_capacity_and_flows(par, s, v, r)
     compute_connection_flows(par, s, v, r)
     compute_storage_and_vre(par, s, v, r)
     compute_slacks(par, s, v, r)
     compute_costs(par, s, v, r)
-    given = tuple(Tables(namespace) for namespace in (par, s, v, r))
-    compute_group_flows(*given)
-    compute_ramp_envelope(*given)
-    return given
+    compute_group_flows(par, s, v, r)
+    compute_ramp_envelope(par, s, v, r)
+    return par, s, v, r

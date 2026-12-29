@@ -17,24 +17,24 @@ import pytest
 
 from flextool.process_outputs._solver_noise import (
     capacity_floor,
-    period_threshold,
+    period_thresholds,
     snap_within,
     snap_within_expr,
-    step_threshold,
+    step_thresholds,
 )
+from tests._support.result_frames import frame, given, labels, table
 
 INDEX = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
 
 
-def test_snap_within_scalars_frames_and_polars() -> None:
+def test_snap_within_scalars_arrays_and_polars() -> None:
     """Net flow 5.0000003 − 5 = 3e-7 with operand floors 2e-7 + 2e-7 = 4e-7 → 0; 5.000001 − 5 = 1e-6 kept; an empty
     cell stays empty; −0.0 becomes 0.0."""
     assert snap_within(5.0000003 - 5.0, 2e-7 + 2e-7)[()] == 0.0
     assert snap_within(5.000001 - 5.0, 4e-7)[()] == pytest.approx(1e-6)
-    frame = pd.DataFrame({"a": [3e-7, 1e-6, np.nan, -0.0]})
-    out = snap_within(frame, pd.DataFrame({"a": [4e-7, 4e-7, 4e-7, 0.0]}))
-    assert out["a"].iloc[0] == 0.0 and out["a"].iloc[1] == pytest.approx(1e-6) and np.isnan(out["a"].iloc[2])
-    assert str(out["a"].iloc[3]) == "0.0"
+    out = snap_within(np.array([3e-7, 1e-6, np.nan, -0.0]), np.array([4e-7, 4e-7, 4e-7, 0.0]))
+    assert out[0] == 0.0 and out[1] == pytest.approx(1e-6) and np.isnan(out[2])
+    assert str(float(out[3])) == "0.0"
     polars = pl.DataFrame({"x": [3e-7, 1e-6, None], "f": [4e-7, None, 4e-7]})
     got = polars.select(snap_within_expr(pl.col("x"), pl.col("f")).alias("x"))["x"].to_list()
     assert got[0] == 0.0 and got[1] == pytest.approx(1e-6) and got[2] is None
@@ -52,20 +52,25 @@ def _v(step: dict[str, list[float]] | None = None, period: dict[str, list[float]
 
 def test_thresholds_follow_the_realizing_solve_of_each_step() -> None:
     """Two rolls with user_bound_scale −3 and −2: v_flow 4e-7 at t1, 2e-7 at t2; a family without a row is 0."""
-    v = _v({"v_flow": [4e-7, 2e-7]}, {"v_invest_p": [1e-7, 3e-7]})
-    assert step_threshold(v, "v_flow", INDEX).tolist() == [4e-7, 2e-7]
-    assert step_threshold(v, "v_state", INDEX).tolist() == [0.0, 0.0]
-    assert period_threshold(v, "v_invest_p", ["p2", "p3"]).tolist() == [3e-7, 0.0]
+    v = given(_v({"v_flow": [4e-7, 2e-7]}, {"v_invest_p": [1e-7, 3e-7]}))
+    steps = frame(step_thresholds(v, labels(INDEX), ["v_flow", "v_state"]))
+    assert steps["v_flow"].tolist() == [4e-7, 2e-7]
+    assert steps["v_state"].tolist() == [0.0, 0.0]
+    periods = labels(pd.Index(["p2", "p3"], name="period"))
+    assert frame(period_thresholds(v, periods, ["v_invest_p"]))["v_invest_p"].tolist() == [3e-7, 0.0]
 
 
 def test_capacity_floor_sums_the_decisions_in_service() -> None:
     """Unit u (unit size 100, invested in p1 and p2) has invest thresholds 1e-7 / 3e-7 and divest 0: floor 1e-5 MW
     in p1, (1e-7 + 3e-7) · 100 = 4e-5 MW in p2.  Unit k (no decision) has floor 0."""
     v = _v(period={"v_invest_p": [1e-7, 3e-7]})
-    v.invest = pd.DataFrame({"u": [1.0, 2.0]}, index=pd.Index(["p1", "p2"], name="period"))
-    v.divest = pd.DataFrame()
-    capacity = pd.DataFrame({"u": [100.0, 300.0], "k": [50.0, 50.0]}, index=pd.Index(["p1", "p2"], name="period"))
-    floor = capacity_floor(v, capacity, pd.Series({"u": 100.0, "k": 10.0}), nodes=[])
+    periods = pd.Index(["p1", "p2"], name="period")
+    none = pd.DataFrame(index=periods, columns=pd.Index([], name="entity"))
+    v.invest = pd.DataFrame({"u": [1.0, 2.0]}, index=periods).rename_axis("entity", axis=1)
+    v.divest = v.divest_built = v.extend = none
+    capacity = pd.DataFrame({"u": [100.0, 300.0], "k": [50.0, 50.0]}, index=periods).rename_axis("process", axis=1)
+    sizes = pd.Series({"u": 100.0, "k": 10.0}).rename_axis("entity")
+    floor = frame(capacity_floor(given(v), table(capacity), table(sizes), nodes=labels(pd.Index([], name="node"))))
     assert floor["u"].tolist() == pytest.approx([1e-5, 4e-5])
     assert floor["k"].tolist() == [0.0, 0.0]
 

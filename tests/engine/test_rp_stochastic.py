@@ -518,6 +518,7 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     from the solution and reports every step."""
     from flextool.process_outputs import drop_levels as dl
     from flextool.process_outputs.calc_storage_vre import node_state_change_dt
+    from tests._support.result_frames import frame, given
     from flextool.process_outputs.roll_store import StoredRolls
     from flextool.process_outputs.write_outputs import _read_outputs
 
@@ -546,8 +547,9 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     par, sets, v = dl.drop_levels(par, sets, v)
     # output_raw holds realized rows only: v_state of the forecast periods from the solution.
     v.state = (step.solution.value("v_state").to_pandas().astype({"n": str, "d": str, "t": str})
-               .pivot_table(index=["d", "t"], columns="n", values="value").rename_axis(["period", "time"]))
-    change = node_state_change_dt(sets, v, par.entity_unitsize)["s"]
+               .pivot_table(index=["d", "t"], columns="n", values="value").rename_axis(["period", "time"]).rename_axis("node", axis=1))
+    sets, v, par = map(given, (sets, v, par))
+    change = frame(node_state_change_dt(sets, v, par.entity_unitsize, par.node_state_start))["s"]
     got = {(str(d), str(t)): float(x) for (d, t), x in change.items()}
     assert got == pytest.approx({
         ("p1_high", "t0001"): 1.0, ("p1_high", "t0002"): 0.0, ("p2_high", "t0003"): -1.0, ("p2_high", "t0004"): 0.0,

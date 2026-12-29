@@ -1,13 +1,47 @@
-import numpy as np
-import pandas as pd
+"""The capacity, the units online and the flows of every process, in their reported units."""
+from __future__ import annotations
 
-from flextool.process_outputs._solver_noise import capacity_floor, snap_within, step_threshold, step_thresholds
+from dataclasses import replace
+
+import polars as pl
+
+from flextool.process_outputs._annualize import period_energy
+from flextool.process_outputs._solver_noise import capacity_floor, step_thresholds
+from flextool.result_table import ResultTable, places_of
 
 #: Sink label of the start-up draws when they join the flows of a node (calc_costs): a draw is not an arc.
 STARTUP_SINK = "__startup__"
+#: The per-step variable families whose noise thresholds ``r.step_thresholds_dt`` holds.
+STEP_FAMILIES = ('v_flow', 'v_online_linear', 'v_startup_linear', 'v_shutdown_linear', 'v_reserve', 'v_state')
+_ARC = ["process", "source", "sink"]
 
 
-def startup_draw_dt(par, s, v, index: pd.Index, *, floor: bool = False) -> pd.DataFrame:
+def units_of(linear: ResultTable, integer: ResultTable) -> ResultTable:
+    """A variable of the units online that the processes have in a linear or in an integer form; one that has both has their sum."""
+    return linear.plus(integer.on_rows(linear.rows, missing="empty"), missing=0)
+
+
+def _known_where_left_out(units: ResultTable, s) -> ResultTable:
+    """The units online or started *units*, 0 instead of empty at the steps of a solve whose reduce_unit_detail_method left out the online
+    variables: it has none online.  An empty cell of any other solve stays empty."""
+    cells = getattr(s, "reduced_cells", None)
+    if not cells:
+        return units
+    none_online = pl.Series(cells.step_mask("online", units.rows)).replace_strict({True: 0.0, False: None}, return_dtype=pl.Float64)
+    return units.plus(_repeated(ResultTable.total(units.rows, none_online), units.columns), missing=0)
+
+
+def _repeated(total: ResultTable, columns: pl.DataFrame) -> ResultTable:
+    """The numbers of *total* in each of *columns*."""
+    return ResultTable(total.rows, columns, total.values.select(pl.col("c0").alias(f"c{i}") for i in range(columns.height)))
+
+
+def _family(thresholds: ResultTable, *families: str) -> ResultTable:
+    """The sum of the thresholds of *families*, a total per step."""
+    return thresholds.where(columns=pl.col("variable").is_in(families)).sum_columns([])
+
+
+def startup_draws(par, s, v, steps: pl.DataFrame, thresholds: ResultTable) -> tuple[ResultTable, ResultTable]:
     """The start-up input energy of the units (``unit__inputNode.startup_input_method`` startup_and_input /
     startup_only), per step and (process, node), as the step's average power [MW]: × step_duration gives the MWh
     the step's start-ups take from the node.
@@ -17,211 +51,137 @@ def startup_draw_dt(par, s, v, index: pd.Index, *, floor: bool = False) -> pd.Da
     The same measure as the model's term (core._conversion._startup_draw), an event at the first fine step of a coarse step.
     It is not a flow: ``r.flow_dt`` (ramps, capacity factors, flow groups, variable costs) leaves it out; the
     consumers that report the energy taken from a node add it (commodity cost, CO2, node balance, unit inputs).
-    A step of a solve whose reduce_unit_detail_method left out the online variables has no start-up (NaN): 0
-    there, as the section term of ``flow_dt``.  No columns without start-up inputs.  With *floor*: the floor of
-    each draw instead (_solver_noise: the start-ups' noise threshold in place of the start-ups)."""
-    se = getattr(par, 'process_node_startup_energy', None)
-    empty = pd.DataFrame(index=index, columns=pd.MultiIndex.from_tuples([], names=['process', 'node']), dtype=float)
-    if se is None or se.empty or len(se.columns) == 0:
-        return empty
-    starts = v.startup_linear.add(v.startup_integer, fill_value=0)
-    cols = se.columns[se.columns.get_level_values('process').isin(starts.columns)]
-    if len(cols) == 0:
-        return empty
-    procs = cols.get_level_values('process')
-    su = starts.reindex(index=index, columns=procs)
-    if floor:
-        threshold = step_threshold(v, 'v_startup_linear', index) + step_threshold(v, 'v_startup_integer', index)
-        su = pd.DataFrame(np.repeat(threshold[:, None], len(procs), axis=1), index=index, columns=su.columns)
-    left_out = getattr(s, 'reduced_cells', None)
-    if left_out:
-        su = su.mask(pd.DataFrame(np.repeat(left_out.step_mask('online', index)[:, None], len(procs), axis=1),
-                                  index=index, columns=su.columns) & su.isna(), 0.0)
-    energy = se[cols].reindex(index.get_level_values('period')).to_numpy()
-    if floor:
-        energy = np.abs(energy)
-    unitsize = par.entity_unitsize.reindex(procs).to_numpy()
-    duration = par.step_duration.reindex(index).to_numpy()[:, None]
-    out = pd.DataFrame(su.to_numpy() * energy * unitsize / duration, index=index, columns=cols, dtype=float)
-    out.columns.names = ['process', 'node']
-    return out
+    No columns without start-up inputs.  The second table: the floor of each draw (_solver_noise: the start-ups' noise threshold in
+    place of the start-ups)."""
+    starts = units_of(v.startup_linear, v.startup_integer).on_rows(steps, missing="empty")
+    energy = par.process_node_startup_energy
+    energy = energy.where(columns=pl.col("process").is_in(starts.columns["process"].to_list()))
+    energy = energy.at_rows(places_of(steps.select("period"), energy.rows), steps)
+    sizes = par.entity_unitsize.factors(process="entity")
+
+    def power(units: ResultTable, energy: ResultTable) -> ResultTable:
+        return units.times(energy).times_column(sizes, missing="empty").ratio(par.step_duration, missing="empty")
+
+    draw = power(_known_where_left_out(starts.pick(energy.columns), s), energy)
+    noise = _repeated(_family(thresholds, "v_startup_linear", "v_startup_integer"), energy.columns)
+    return draw, power(noise, energy.absolute())
 
 
-def startup_draw_by_node(r) -> pd.DataFrame:
-    """``r.startup_draw_dt`` summed per node [MW]: the start-up input taken from each node."""
-    draw = getattr(r, 'startup_draw_dt', None)
-    if draw is None or draw.empty or len(draw.columns) == 0:
-        return pd.DataFrame(index=getattr(draw, 'index', None))
-    return draw.T.groupby(level='node').sum().T
-
-
-def flows_by_direction(r, s, *, floor: bool = False) -> pd.DataFrame:
+def flows_by_direction(r, s, *, floor: bool = False) -> ResultTable:
     """``r.flow_dt`` with the signed flow of each one-variable connection as the two flows that a connection with a variable
     per direction has: what runs from a to b under (process, a, b), what runs back, as a positive value, under (process, b, a).
     So a column with a node as its source is what the process takes there, one with it as its sink what it gives.
     ``r.flow_dt`` itself without such a connection.  With *floor*: the floors (``r.flow_floor_dt``)."""
     values = r.flow_floor_dt if floor else r.flow_dt
-    one_variable = {p for p, method in getattr(s, 'process_method', ()) if method == 'method_2way_1var_off'}
-    cols = r.flow_dt.columns[r.flow_dt.columns.get_level_values('process').isin(one_variable)]
-    if not len(cols):
+    signed = pl.col("process").is_in(s.process_method.filter(pl.col("method") == "method_2way_1var_off")["process"].to_list())
+    flows = r.flow_dt.where(columns=signed)
+    if not flows.columns.height:
         return values
-    runs_back = r.flow_dt[cols] < 0.0
-    out = values.copy()
-    out[cols] = values[cols].mask(runs_back, 0.0)
-    back = values[cols].abs().where(runs_back, 0.0)
-    back.columns = pd.MultiIndex.from_tuples([(p, b, a) for p, a, b in cols], names=values.columns.names)
-    return pd.concat([out, back], axis=1)
+    of_signed = values.where(columns=signed)
+    runs_back = replace(flows, values=flows.values.select((pl.all() < 0.0).fill_null(False).cast(pl.Float64)))
+    onward = of_signed.times(replace(runs_back, values=runs_back.values.select(pl.all().neg() + 1.0)))
+    back = of_signed.absolute().times(runs_back).filled(0.0).with_levels(process="process", source="sink", sink="source")
+    return values.where(columns=~signed).beside(onward, back)
 
 
-def flows_with_startup(r, flows: pd.DataFrame, *, floor: bool = False) -> pd.DataFrame:
+def flows_with_startup(r, flows: ResultTable, *, floor: bool = False) -> ResultTable:
     """*flows* (:func:`flows_by_direction`) with the start-up draws as extra (process, node, ``STARTUP_SINK``) columns:
-    everything a process takes from a node (the commodity cost and the CO2 of the inputs).  *flows* itself without
-    start-up draws.  With *floor*: the floors of the draws (``r.startup_draw_floor_dt``)."""
-    draw = getattr(r, 'startup_draw_floor_dt' if floor else 'startup_draw_dt', None)
-    if draw is None or draw.empty or len(draw.columns) == 0:
-        return flows
-    extra = draw.reindex(flows.index).copy()
-    extra.columns = pd.MultiIndex.from_tuples([(p, n, STARTUP_SINK) for p, n in draw.columns],
-                                              names=flows.columns.names)
-    return pd.concat([flows, extra], axis=1)
+    everything a process takes from a node (the commodity cost and the CO2 of the inputs).  With *floor*: the floors of the draws."""
+    draw = r.startup_draw_floor_dt if floor else r.startup_draw_dt
+    return flows.beside(draw.on_rows(flows.rows, missing="empty").with_levels(process="process", source="node", sink=pl.lit(STARTUP_SINK)))
 
 
-#: The per-step variable families whose noise thresholds ``r.step_thresholds_dt`` holds.
-STEP_FAMILIES = ('v_flow', 'v_online_linear', 'v_startup_linear', 'v_shutdown_linear', 'v_reserve', 'v_state')
+def _of_last_solve(table: ResultTable) -> ResultTable:
+    """*table* without its row level ``solve``; of several solves that have a row the last."""
+    if "solve" not in table.rows.columns:
+        return table
+    rows = table.rows.drop("solve")
+    last = rows.with_row_index("__row").unique(rows.columns, keep="last", maintain_order=True)["__row"]
+    return replace(table, rows=rows).at_rows(last.sort())
+
+
+def _flows(par, s, v, r, thresholds: ResultTable) -> tuple[ResultTable, ResultTable]:
+    """``(flows, their floors)`` in MW, a column per arc of ``s.process_source_sink_alwaysProcess``::
+
+        flow[p, a, b] = (v_flow − v_flow_back) · unitsize                                    an output, or an arc with a variable of its own
+        flow[p, a, p] = v_flow · unitsize · slope + online · section · unitsize             the input of a process whose one variable is its output
+
+    A connection with one signed flow (method_2way_1var_off) has the variable ``v_flow`` forward and ``v_flow_back`` back (negative = sink →
+    source), as in the engine's node balance.  A direct unit's single v_flow is its output; the input it draws is output × slope (+ online × section, with
+    min_load_efficiency), as in nodeBalance_eq (balance_flow_terms: source_eff / source_section).  ``slope`` has the output / input
+    conversion_flow_coeff ratio in it (#10 / Q12, ``p_slope_from_source``).  A profile on the unit limits that same v_flow, so a unit with a profile
+    converts like any other.  The operation of a process without capacity in a period is already 0 in the solution
+    (engine.output._solution_noise.zero_capacity_operation).
+
+    The floor of a flow: the noise thresholds of the variables that build it times their multipliers (_solver_noise).  A net flow within the
+    floors of its two directions is 0."""
+    steps = s.dt_realize_dispatch
+    arcs = s.process_method_sources_sinks.rename({"orig_source": "source", "orig_sink": "sink"})
+    ends = ["always_source", "always_sink"]
+    if not steps.height:
+        # A run whose only solve is a Benders solve without its final solve result has no flow variables at all.
+        none = ResultTable(steps, s.process_source_sink_alwaysProcess, pl.DataFrame(schema=dict.fromkeys(map(str, range(arcs.height)), pl.Float64)))
+        return none, none
+    sizes = par.entity_unitsize.factors(process="entity")
+    flow = v.flow.on_rows(steps, missing="empty").pick(arcs.select(*_ARC, *ends)).times_column(sizes)
+    order = flow.columns
+    floor = _repeated(_family(thresholds, "v_flow"), flow.columns).times_column(sizes)
+
+    back = _of_last_solve(v.flow_back).on_rows(steps, missing="empty").pick(flow.columns, missing="skip").times_column(sizes)
+    if back.columns.height:
+        floor = floor.plus(_repeated(_family(thresholds, "v_flow_back"), back.columns).times_column(sizes), missing=0)
+        one_way = order.join(back.columns, on=order.columns, how="anti", maintain_order="left")
+        flow = flow.pick(one_way).beside(flow.pick(back.columns).minus(back).zero_within(floor.pick(back.columns))).pick(order)
+
+    drawn = arcs.filter(pl.col("method").is_in(s.method_1var_per_way["method"].to_list()) & (pl.col("source") == pl.col("always_source"))
+                        & (pl.col("sink") != pl.col("always_sink"))).select(*_ARC, *ends)
+    given = order.join(drawn, on=order.columns, how="anti", maintain_order="left")
+    with_section = drawn.join(s.process__ct_method.filter(pl.col("method") == "min_load_efficiency"), on="process", how="semi", maintain_order="left")
+    without = drawn.join(with_section, on="process", how="anti", maintain_order="left")
+    slope, section = par.process_slope, par.process_section
+
+    def with_inputs(output: ResultTable, slope: ResultTable, units: ResultTable, section: ResultTable) -> ResultTable:
+        """*output* with the inputs of the processes *drawn* instead of their outputs."""
+        at_minimum = units.pick(with_section).times(section).times_column(sizes).with_levels(**{level: level for level in order.columns})
+        return output.pick(given).beside(output.pick(without).times(slope), output.pick(with_section).times(slope).plus(at_minimum)).pick(order)
+
+    online = _known_where_left_out(r.process_online_dt.on_rows(steps, missing="empty"), s)
+    online_noise = _repeated(_family(thresholds, "v_online_linear"), with_section.select("process").unique(maintain_order=True))
+    flow, floor = with_inputs(flow, slope, online, section), with_inputs(floor, slope.absolute(), online_noise, section.absolute())
+    return tuple(table.with_levels(process="process", source="always_source", sink="always_sink") for table in (flow, floor))
 
 
 def compute_capacity_and_flows(par, s, v, r) -> None:
     """Compute capacity, process online state, and flow-related quantities."""
-    step_duration = par.step_duration
-    unitsize = par.entity_unitsize
-
-    # hours_in_realized_period
-    hours_in_realized_period = step_duration.groupby(level='period').sum()
-    hours_in_realized_period = hours_in_realized_period.reindex(s.d_realized_period)
-    r.realized_period_share_of_year = hours_in_realized_period / 8760
-
-    s.nb = s.node_balance.union(s.node_balance_period)
-
     # entity_all_capacity: read directly from model output (existing + cumulative invest - divest)
     # The model tracks which investments apply to which periods (the cohort table),
-    # handling both single-solve and multi-solve scenarios.
-    r.entity_all_capacity = par.entity_all_capacity.copy()
-    # Drop solve level from index — downstream code expects (period,) only.
-    # For rolling scenarios, keep only the last solve per period.
-    if r.entity_all_capacity.index.nlevels > 1:
-        r.entity_all_capacity = r.entity_all_capacity.droplevel('solve')
-        r.entity_all_capacity = r.entity_all_capacity[~r.entity_all_capacity.index.duplicated(keep='last')]
-    r.entity_all_capacity.columns.name = 'process'  # Required for level=0 matching in VRE calculations
+    # handling both single-solve and multi-solve scenarios; of several solves with a period the last.
+    capacity = _of_last_solve(par.entity_all_capacity).with_levels(process=pl.nth(0))
     # The floor of each capacity (its investment decisions' noise, _solver_noise) for the differences built on it;
     # the capacity (existing + invested − retired + extended) is itself 0 within it.
-    r.capacity_floor_d = capacity_floor(v, r.entity_all_capacity, unitsize, getattr(s, 'node', ()))
-    r.entity_all_capacity = snap_within(r.entity_all_capacity, r.capacity_floor_d)
-    # The operation of a process without capacity in a period is already 0 in the solution
-    # (engine.output._solution_noise.zero_capacity_operation).
+    r.capacity_floor_d = capacity_floor(v, capacity, par.entity_unitsize, s.node)
+    r.entity_all_capacity = capacity.zero_within(r.capacity_floor_d)
+    r.process_online_dt = units_of(v.online_linear, v.online_integer)
 
-    # process_online_dt
-    r.process_online_dt = v.online_linear.add(v.online_integer, fill_value=0)
-
-    # flow_dt: applies unit-size scaling and slope/section transformations
-    s.process_source_sink_alwaysProcess = s.process_method_sources_sinks.droplevel(['method', 'orig_source', 'orig_sink'])
-    s.process_source_sink_alwaysProcess.names = ['process', 'source', 'sink']
-
-    r.flow_dt = pd.DataFrame(
-        index=s.dt_realize_dispatch,
-        columns=s.process_source_sink_alwaysProcess,
-        dtype=float
-    )
-    slope = par.process_slope
-    section = par.process_section
-    # The floor of each flow in its reported units (MW): the noise thresholds of the variables that build it times
-    # their multipliers (_solver_noise).
-    r.flow_floor_dt = pd.DataFrame(index=r.flow_dt.index, columns=r.flow_dt.columns, dtype=float)
-    flow_threshold = pd.Series(step_threshold(v, 'v_flow', r.flow_dt.index), index=r.flow_dt.index)
-    back_threshold = pd.Series(step_threshold(v, 'v_flow_back', r.flow_dt.index), index=r.flow_dt.index)
-    online_threshold = pd.Series(step_threshold(v, 'v_online_linear', r.flow_dt.index), index=r.flow_dt.index)
-
-    # No realized dispatch step (a run whose only solve is a Benders solve without its final solve result, which
-    # has no flow variables at all): the flows stay an empty frame.
-    for row in (s.process_method_sources_sinks if len(s.dt_realize_dispatch) else ()):
-        p = row[0]
-        method = row[1]
-        orig_source, orig_sink = row[2], row[3]
-        always_source, always_sink = row[4], row[5]
-
-        flow_val = v.flow[[(p, orig_source, orig_sink)]] * unitsize[p]
-        floor_val = flow_threshold * unitsize[p]
-
-        # method_2way_1var_off arcs carry a single signed flow
-        # ``v_flow - v_flow_back``: the forward variable ``v_flow >= 0``
-        # plus a non-negative reverse auxiliary ``v_flow_back``.  Subtract
-        # the back auxiliary so the reported flow is the true signed net
-        # (negative = sink->source), matching the engine's nodeBalance.
-        flow_back = getattr(v, "flow_back", None)
-        if (flow_back is not None and not flow_back.empty
-                and (p, orig_source, orig_sink) in flow_back.columns):
-            # ``flow_back`` shares ``v.flow``'s (solve, period, time) row
-            # index, so its column lines up element-wise with ``flow_val``
-            # (which is ``v.flow[[col]] * unitsize``).  Subtract by raw
-            # values to stay agnostic to row-index level differences.
-            # A net flow within the floors of the two directions is 0 (_solver_noise).
-            back_vals = (flow_back[(p, orig_source, orig_sink)] * unitsize[p]).to_numpy()
-            floor_val = floor_val + back_threshold * unitsize[p]
-            flow_val = pd.DataFrame(snap_within(flow_val.to_numpy() - back_vals[:, None],
-                                                floor_val.reindex(flow_val.index).to_numpy()[:, None]),
-                                    index=flow_val.index, columns=flow_val.columns)
-
-        # A direct unit's single v_flow is its output; the input it draws is output × slope (+ online × section),
-        # as in nodeBalance_eq (balance_flow_terms: source_eff / source_section).  A profile on the unit limits that
-        # same v_flow, so a unit with a profile converts like any other.
-        if (method in s.method_1var_per_way and
-                orig_source == always_source and orig_sink != always_sink):
-            # ``slope[p]`` already carries the direct unit's output/input conversion_flow_coeff
-            # ratio (#10 / Q12 — folded at the source by ``p_slope_from_source``),
-            # so no separate coefficient division is applied here.
-            flow_val = flow_val.mul(slope[p], axis=0)
-            floor_val = floor_val.mul(slope[p].abs(), axis=0)
-            if (p, 'min_load_efficiency') in s.process__ct_method:
-                online_p = r.process_online_dt[p]
-                # A solve whose reduce_unit_detail_method left out online variables has no units online (NaN)
-                # and a section folded to 0 (_reduce_detail): its fuel is output × slope alone.  Only its steps
-                # are filled; a missing online cell of any other solve stays NaN.
-                left_out = getattr(s, 'reduced_cells', None)
-                if left_out:
-                    online_p = online_p.reindex(flow_val.index)
-                    online_p = online_p.mask(left_out.step_mask('online', online_p.index) & online_p.isna(), 0.0)
-                flow_val = flow_val.add(online_p * section[p] * unitsize[p], axis=0)
-                floor_val = floor_val.add(online_threshold * section[p].abs() * unitsize[p], fill_value=0.0)
-        r.flow_dt[p, always_source, always_sink] = flow_val
-        r.flow_floor_dt[p, always_source, always_sink] = floor_val.reindex(r.flow_dt.index).to_numpy()
-
-    r.startup_draw_dt = startup_draw_dt(par, s, v, r.flow_dt.index)
-    r.startup_draw_floor_dt = startup_draw_dt(par, s, v, r.flow_dt.index, floor=True)
+    steps = s.dt_realize_dispatch
+    s.process_source_sink_alwaysProcess = s.process_method_sources_sinks.select(
+        "process", pl.col("always_source").alias("source"), pl.col("always_sink").alias("sink"))
+    thresholds = step_thresholds(v, steps, (*STEP_FAMILIES, "v_flow_back", "v_startup_integer"))
     # The noise thresholds of the per-step variables the later differences use (_solver_noise), model units.
-    r.step_thresholds_dt = step_thresholds(v, r.flow_dt.index, STEP_FAMILIES)
+    r.step_thresholds_dt = thresholds.where(columns=pl.col("variable").is_in(STEP_FAMILIES))
+    r.flow_dt, r.flow_floor_dt = _flows(par, s, v, r, thresholds)
+    r.startup_draw_dt, r.startup_draw_floor_dt = startup_draws(par, s, v, steps, thresholds)
 
     # ramp_dt: flow change from the step each step's ramp is measured from (s.ramp_link: the adjacent
     # predecessor, or the previous roll's last realized step at a roll boundary) — on the realized flows, so
-    # the change is in the reported flow's own units.  Empty (NaN) at steps without one.
-    r.ramp_dt = pd.DataFrame(index=r.flow_dt.index, columns=r.flow_dt.columns, dtype=float)
-    if len(s.ramp_link) > 0:
-        current_idx = s.ramp_link.droplevel(['period_previous', 'time_previous'])
-        previous_idx = s.ramp_link.droplevel(['period', 'time']).set_names(['period', 'time'])
-        # A change within the floors of the two flows is 0 (_solver_noise).
-        floor = (r.flow_floor_dt.reindex(current_idx).to_numpy(dtype=float)
-                 + r.flow_floor_dt.reindex(previous_idx).to_numpy(dtype=float))
-        change = pd.DataFrame(
-            snap_within(r.flow_dt.reindex(current_idx).to_numpy(dtype=float)
-                        - r.flow_dt.reindex(previous_idx).to_numpy(dtype=float), floor),
-            index=current_idx, columns=r.flow_dt.columns, dtype=float)
-        r.ramp_dt = change.reindex(r.flow_dt.index)
+    # the change is in the reported flow's own units.  Empty at steps without one.  A change within the floors of the two flows is 0
+    # (_solver_noise).
+    before = steps.join(s.ramp_link, on=["period", "time"], how="left", maintain_order="left").select(
+        pl.col("period_previous").alias("period"), pl.col("time_previous").alias("time"))
+    places = places_of(before, steps)
+    r.ramp_dt = r.flow_dt.minus(r.flow_dt.at_rows(places, steps)).zero_within(r.flow_floor_dt.plus(r.flow_floor_dt.at_rows(places, steps)))
 
-    # flow_d (with step_duration), process_source_flow_d, process_sink_flow_d
-    r.flow_d = r.flow_dt.mul(step_duration, axis=0).groupby('period').sum()
-    r.process_source_flow_d = (
-        r.flow_d.T.groupby(level=['process', 'source']).sum().T
-        .reindex(columns=s.process_source, fill_value=0.0)
-    )
-    r.process_sink_flow_d = (
-        r.flow_d.T.groupby(level=['process', 'sink']).sum().T
-        .reindex(columns=s.process_sink, fill_value=0.0)
-    )
+    # The energy of the realized steps of each period by input and by output, MWh.
+    energy = period_energy(r.flow_dt, par)
+    r.process_source_flow_d = energy.sum_columns(["process", "source"]).pick(s.process_source, missing=0)
+    r.process_sink_flow_d = energy.sum_columns(["process", "sink"]).pick(s.process_sink, missing=0)

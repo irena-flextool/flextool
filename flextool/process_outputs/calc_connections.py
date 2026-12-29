@@ -1,154 +1,78 @@
-import pandas as pd
+"""The flows and losses of the connections."""
+from __future__ import annotations
 
-from flextool.process_outputs._pandas_bridge import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import snap_within
+import polars as pl
 
-
-def _difference(a: pd.DataFrame, b: pd.DataFrame, floor_a: pd.DataFrame, floor_b: pd.DataFrame) -> pd.DataFrame:
-    """``a − b`` (a cell missing on one side counts as 0), exactly 0 within the floors of the two (_solver_noise)."""
-    return snap_within(a.sub(b, fill_value=0), floor_a.add(floor_b, fill_value=0))
+from flextool.process_outputs._annualize import annualized
+from flextool.result_table import ResultTable, labels_of_both
 
 
-def _directions(frame: pd.DataFrame, s) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """The (process, node) frames of the four directional flows in *frame* (connection columns (process, source,
-    sink)): connection → left node, left node → connection, connection → right node, right node → connection."""
-    cols = frame.columns
-    parts = (
-        (frame[cols[cols.droplevel('source').isin(s.process_source)]], 'source'),
-        (frame[cols[cols.droplevel('sink').isin(s.process_source)]], 'sink'),
-        (frame[cols[cols.droplevel('source').isin(s.process_sink)]], 'source'),
-        (frame[cols[cols.droplevel('sink').isin(s.process_sink)]], 'sink'),
-    )
-    out = []
-    for part, level in parts:
-        part = part.copy()
-        part.columns = part.columns.droplevel(level)
-        part.columns.names = ['process', 'node']
-        out.append(part)
-    return tuple(out)
+def _difference(a: ResultTable, b: ResultTable, floor_a: ResultTable, floor_b: ResultTable) -> ResultTable:
+    """``a − b`` (a column or cell missing on one side counts as 0), exactly 0 within the floors of the two (_solver_noise)."""
+    return a.minus(b, missing=0).zero_within(floor_a.plus(floor_b, missing=0)).pick(labels_of_both(a.columns, b.columns))
+
+
+def _directions(flows: ResultTable, s) -> tuple[ResultTable, ResultTable, ResultTable, ResultTable]:
+    """The (process, node) tables of the four directional flows in *flows* (connection columns (process, source,
+    sink)): connection → left node, left node → connection, connection → right node, right node → connection.  A connection with a variable per
+    direction has an arc in each; one with one signed variable only left → connection and connection → right, and the
+    signed value gives the right net flows."""
+    def at(ends: pl.DataFrame, side: str, of_arc: str) -> ResultTable:
+        """The arcs whose *of_arc* is the process's node among *ends* (its level *side*)."""
+        chosen = flows.columns.join(ends.select("process", pl.col(side).alias(of_arc)), on=["process", of_arc], how="semi", maintain_order="left")
+        return flows.pick(chosen).with_levels(process="process", node=of_arc)
+
+    return (at(s.process_source, "source", "sink"), at(s.process_source, "source", "source"),
+            at(s.process_sink, "sink", "sink"), at(s.process_sink, "sink", "source"))
+
+
+def _by_process(table: ResultTable) -> ResultTable:
+    return table.with_levels(process="process")
+
+
+def _angle_differences(v, s) -> ResultTable:
+    """The angle at the source less that at the sink of each connection with DC power flow whose nodes both have an angle."""
+    arcs = (s.connection_dc_power_flow.join(s.process_source_sink.unique("process", keep="first", maintain_order=True), left_on="connection",
+                                            right_on="process", maintain_order="left"))
+    nodes = v.angle.columns
+    for side in ("source", "sink"):
+        arcs = arcs.join(nodes.rename({"node": side}), on=side, how="semi", maintain_order="left")
+    source, sink = (v.angle.pick(arcs.select("connection", pl.col(side).alias("node"))).with_levels(connection="connection") for side in ("source", "sink"))
+    return source.minus(sink)
 
 
 def compute_connection_flows(par, s, v, r) -> None:
     """Compute connection flow quantities and expose from_conn/to_conn for group aggregations."""
-    step_duration = par.step_duration
-
-    # Identify method_2way_1var connections (single signed flow variable).
-    # These include DC power flow connections (no_losses_no_variable_cost).
-    conn_1var: set[str] = set()
-    for proc, method in s.process_method:
-        if proc in s.process_connection and method == 'method_2way_1var_off':
-            conn_1var.add(proc)
-
-    # Filter to connection processes.
-    # For 2var connections: clip to non-negative (each direction is a separate variable).
-    # For 1var connections: keep sign (positive = left→right, negative = right→left).
-    all_conn_flows = r.flow_dt[
-        r.flow_dt.columns[r.flow_dt.columns.get_level_values('process').isin(s.process_connection)]
-    ]
-    cols_1var = [c for c in all_conn_flows.columns if c[0] in conn_1var]
-    cols_2var = [c for c in all_conn_flows.columns if c[0] not in conn_1var]
-    parts = []
-    if cols_1var:
-        parts.append(all_conn_flows[cols_1var])  # keep sign
-    if cols_2var:
-        parts.append(all_conn_flows[cols_2var].clip(lower=0.0))  # clip
-    if len(parts) > 1:
-        conn_flows = pd.concat(parts, axis=1)
-    elif parts:
-        conn_flows = parts[0]
-    else:
-        # No connections: preserve the 3-level MultiIndex so droplevel() works downstream
-        conn_flows = all_conn_flows  # already empty with correct column names
-
-    # Split into the four directional flows present in one connection.
-    # For 2var: both forward and reverse entries exist in process_source_sink.
-    # For 1var: only one entry exists — left_to_conn and conn_to_right match,
-    #           conn_to_left and right_to_conn are empty. The signed flow value
-    #           naturally gives correct net flow and directional results.
-    conn_to_left, left_to_conn, conn_to_right, right_to_conn = _directions(conn_flows, s)
-    floors = r.flow_floor_dt.reindex(index=conn_flows.index, columns=conn_flows.columns).fillna(0.0)
-    floor_to_left, floor_left_to, floor_to_right, floor_right_to = _directions(floors, s)
+    # A connection with a variable per direction: each at least 0.  One with a single signed variable (method_2way_1var_off, among them those
+    # with DC power flow) keeps the sign (positive = left→right, negative = right→left); these come first.
+    of_connections = r.flow_dt.where(columns=pl.col("process").is_in(s.process_connection["process"].to_list()))
+    one_variable = pl.col("process").is_in(s.process_method.filter(pl.col("method") == "method_2way_1var_off")["process"].to_list())
+    flows = of_connections.where(columns=one_variable).beside(of_connections.where(columns=~one_variable).clipped(lower=0.0))
+    to_left, from_left, to_right, from_right = _directions(flows, s)
+    floors = _directions(r.flow_floor_dt.pick(flows.columns).filled(0.0), s)
+    floor_to_left, floor_from_left, floor_to_right, floor_from_right = floors
 
     # The net flows and the losses are differences of flows: within the floors of the flows they are 0
     # (_solver_noise).
-    def _proc(frame: pd.DataFrame) -> pd.DataFrame:
-        return frame.droplevel('node', axis=1)
+    r.connection_dt = _difference(*map(_by_process, (to_right, to_left, floor_to_right, floor_to_left)))
 
-    r.connection_dt = _difference(_proc(conn_to_right), _proc(conn_to_left),
-                                  _proc(floor_to_right), _proc(floor_to_left))
+    def both(left: ResultTable, right: ResultTable) -> ResultTable:
+        return _by_process(left).plus(_by_process(right), missing=0).pick(labels_of_both(*(_by_process(t).columns for t in (left, right))))
+
     # Losses = total_out - total_in (negative when energy is lost in connections)
-    r.connection_losses_dt = _difference(
-        _proc(conn_to_left).add(_proc(conn_to_right), fill_value=0),
-        _proc(left_to_conn).add(_proc(right_to_conn), fill_value=0),
-        _proc(floor_to_left).add(_proc(floor_to_right), fill_value=0),
-        _proc(floor_left_to).add(_proc(floor_right_to), fill_value=0),
-    )
-    r.connection_to_left_node__dt = _difference(conn_to_left, left_to_conn, floor_to_left, floor_left_to)
-    r.connection_to_right_node__dt = _difference(conn_to_right, right_to_conn, floor_to_right, floor_right_to)
-    # v_flow is MW — multiply by step_duration for MWh, then weight each
-    # (d, t) by par.timestep_weight (=1.0 with no/uniform timeset_weights →
-    # byte-identical) before the period sum and annualisation.
-    r.connection_to_left_node__d = annualize_dt_to_d(
-        r.connection_to_left_node__dt, par.timestep_weight,
-        par.complete_period_share_of_year, step_duration,
-    )
-    r.connection_to_right_node__d = annualize_dt_to_d(
-        r.connection_to_right_node__dt, par.timestep_weight,
-        par.complete_period_share_of_year, step_duration,
-    )
+    r.connection_losses_dt = _difference(both(to_left, to_right), both(from_left, from_right),
+                                         both(floor_to_left, floor_to_right), both(floor_from_left, floor_from_right))
+    r.connection_to_left_node__dt = _difference(to_left, from_left, floor_to_left, floor_from_left)
+    r.connection_to_right_node__dt = _difference(to_right, from_right, floor_to_right, floor_from_right)
+    r.connection_to_left_node__d = annualized(r.connection_to_left_node__dt, par, power=True)
+    r.connection_to_right_node__d = annualized(r.connection_to_right_node__dt, par, power=True)
 
-    # Expose combined directional flows for use by calc_group_flows
-    r.from_conn = pd.concat([conn_to_left, conn_to_right], axis=1)  # columns: ['process', 'node']
-    r.to_conn = pd.concat([left_to_conn, right_to_conn], axis=1)    # columns: ['process', 'node']
+    # Expose combined directional flows (process, node) for use by calc_group_flows
+    r.from_conn, r.to_conn = to_left.beside(to_right), from_left.beside(from_right)
 
-    # connection_d — weight each (d, t) by par.timestep_weight (=1.0 with
-    # no/uniform timeset_weights → byte-identical) here at the period sum;
-    # the cpsoy annualisation is applied downstream in out_ancillary.
-    r_conn_weighted = r.connection_dt.mul(step_duration, axis=0).mul(par.timestep_weight, axis=0)
-    if not r_conn_weighted.empty:
-        r.connection_d = r_conn_weighted[
-            r_conn_weighted.index.get_level_values('period').isin(s.d_realized_period)
-        ].groupby(level='period').sum()
-    else:
-        r.connection_d = pd.DataFrame(
-            index=s.d_realized_period,
-            columns=pd.Index([], name='process'),
-        )
+    # MWh over the realized steps of each period with their weights; out_ancillary scales them to a year.
+    weight = par.step_duration.times(par.timestep_weight)
+    r.connection_d, r.connection_losses_d = (table.times(weight).sum_rows(["period"]) for table in (r.connection_dt, r.connection_losses_dt))
 
-    # connection_losses_d — weight each (d, t) by par.timestep_weight as above
-    # (cpsoy annualisation applied downstream in out_ancillary).
-    r_conn_losses_weighted = r.connection_losses_dt.mul(step_duration, axis=0).mul(par.timestep_weight, axis=0)
-    if not r_conn_losses_weighted.empty:
-        r.connection_losses_d = r_conn_losses_weighted[
-            r_conn_losses_weighted.index.get_level_values('period').isin(s.d_realized_period)
-        ].groupby(level='period').sum()
-    else:
-        r.connection_losses_d = pd.DataFrame(
-            index=s.d_realized_period,
-            columns=pd.Index([], name='process'),
-        )
-
-    # DC power flow: angle differences per connection
-    if not v.angle.empty and not s.connection_dc_power_flow.empty:
-        angle_diff_cols: dict[str, pd.Series] = {}
-        for conn in s.connection_dc_power_flow:
-            # Find source and sink nodes for this connection from process_source_sink
-            pss_for_conn = s.process_source_sink[
-                s.process_source_sink.get_level_values('process') == conn
-            ]
-            if pss_for_conn.empty:
-                continue
-            source_node = pss_for_conn.get_level_values('source')[0]
-            sink_node = pss_for_conn.get_level_values('sink')[0]
-            if source_node in v.angle.columns and sink_node in v.angle.columns:
-                angle_diff_cols[conn] = v.angle[source_node] - v.angle[sink_node]
-        if angle_diff_cols:
-            r.connection_angle_diff_dt = pd.DataFrame(angle_diff_cols)
-            r.connection_angle_diff_dt.columns.name = 'connection'
-        else:
-            r.connection_angle_diff_dt = pd.DataFrame()
-    else:
-        r.connection_angle_diff_dt = pd.DataFrame()
-
-    # Store angle_dt for output (may be empty)
-    r.angle_dt = v.angle
+    # DC power flow: the angles and their differences per connection (no column without)
+    r.angle_dt, r.connection_angle_diff_dt = v.angle, _angle_differences(v, s)

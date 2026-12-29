@@ -14,8 +14,9 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from flextool.process_outputs.calc_slacks import reserve_period_average
+from flextool.process_outputs import calc_slacks
 from flextool.process_outputs.reduced_cells import ReducedCells
+from tests._support.result_frames import frame, given, table
 
 STEPS = pd.MultiIndex.from_tuples([("p1", f"t{i}") for i in range(1, 5)], names=["period", "time"])
 COLS = pd.MultiIndex.from_tuples([("u1", "r", "up", "n")], names=["process", "reserve", "updown", "node"])
@@ -23,6 +24,10 @@ COLS = pd.MultiIndex.from_tuples([("u1", "r", "up", "n")], names=["process", "re
 
 def _reserve(values) -> pd.DataFrame:
     return pd.DataFrame({COLS[0]: values}, index=STEPS).set_axis(COLS, axis=1)
+
+
+def reserve_period_average(reserves: pd.DataFrame, par: SimpleNamespace, cells=None) -> pd.DataFrame:
+    return frame(calc_slacks.reserve_period_average(table(reserves), given(par), cells))
 
 
 def _par(weights) -> SimpleNamespace:

@@ -1,49 +1,46 @@
-import pandas as pd
+"""The slacks, their penalties and the reserves held."""
+from __future__ import annotations
 
-from flextool.process_outputs._pandas_bridge import annualize_dt_to_d, realized_timestep_weight, weighted_period_average
+import polars as pl
+
+from flextool.process_outputs._annualize import annualized, on_both, realized_timestep_weight, weighted_period_average
+from flextool.result_table import ResultTable, labels_of_both
 
 
-def reserve_period_average(frame: pd.DataFrame, par, reduced_cells=None) -> pd.DataFrame:
-    """The period average of a per-step reserve frame (MW, rows ``(period, time)``):
+def reserve_period_average(reserves: ResultTable, par, reduced_cells=None) -> ResultTable:
+    """The period average of the per-step table *reserves* (MW, rows ``(period, time)``):
     ``Σ_t w·Δt·X / Σ_t w·Δt`` over the period's steps (:func:`._annualize.weighted_period_average`), ``w`` the
     timestep weight of each step (a ``ValueError`` when a step has none).
 
     The rows of the steps whose solve left reserves out (``reduced_cells``, ``reduce_system_detail_method``) are
-    emptied first, so they count in neither sum.  An empty frame gives an empty per-period frame.
+    emptied first, so they count in neither sum.
     """
-    if frame.empty or len(frame.index) == 0:
-        if 'period' in (frame.index.names or ()):
-            return frame.groupby(level='period').sum()
-        return pd.DataFrame(index=pd.Index([], name='period'), columns=frame.columns, dtype=float)
+    if reserves.is_empty:
+        return reserves.sum_rows(["period"])
     if reduced_cells:
-        mask = reduced_cells.step_mask('reserves', frame.index)
-        if mask.any():
-            frame = frame.astype(float)
-            frame.loc[mask, :] = float('nan')
-    weight = realized_timestep_weight(par, frame.index, what='Reserve results')
-    return weighted_period_average(frame, weight, par.step_duration)
+        reserves = reserves.emptied(pl.Series(reduced_cells.step_mask("reserves", reserves.rows)))
+    weight = realized_timestep_weight(par, reserves.rows, what="Reserve results")
+    return weighted_period_average(reserves, weight, par.step_duration)
 
 
-def inertia_limit_on_slack_cells(limit: pd.DataFrame, q_inertia: pd.DataFrame) -> pd.DataFrame:
+def inertia_limit_on_slack_cells(limit: ResultTable, q_inertia: ResultTable) -> ResultTable:
     """``group_inertia_limit`` on the ``(period, time) × group`` cells of ``vq_inertia``, 0 where it has no value.
 
     The limit is per (period, time); a step without a limit (not authored, or authored 0) has no requirement, so
-    its slack is 0 MWs rather than a blank cell.  The 0 must not stand in for a limit that is there but whose index
-    does not line up with the slack's (other level names, or time labels of another type or spelling): that would
+    its slack is 0 MWs rather than a blank cell.  The 0 must not stand in for a limit that is there but whose steps
+    do not line up with the slack's (other level names, or another spelling of the time labels): that would
     report every shortfall as 0.  A group whose limit has a value but none on the slack's cells raises.
     """
-    if limit.empty or q_inertia.empty:
-        return limit.reindex(index=q_inertia.index, columns=q_inertia.columns).fillna(0.0)
-    if list(limit.index.names) != list(q_inertia.index.names):
-        raise ValueError(f"group_inertia_limit is indexed by {list(limit.index.names)}, the inertia slack by "
-                         f"{list(q_inertia.index.names)}")
-    on_cells = limit.reindex(index=q_inertia.index, columns=q_inertia.columns)
-    lost = [g for g in q_inertia.columns.intersection(limit.columns)
-            if limit[g].notna().any() and not on_cells[g].notna().any()]
+    if limit.rows.columns != q_inertia.rows.columns and not limit.is_empty:
+        raise ValueError(f"group_inertia_limit is indexed by {limit.rows.columns}, the inertia slack by {q_inertia.rows.columns}")
+    given = limit.pick(q_inertia.columns, missing="empty")
+    on_cells = given.on_rows(q_inertia.rows, missing="empty") if limit.rows.height else given.at_rows(pl.Series([None] * q_inertia.rows.height, dtype=pl.UInt32), q_inertia.rows)
+    lost = [group for group, column in zip(q_inertia.columns.to_series(), given.values.columns, strict=True)
+            if q_inertia.rows.height and given.values[column].count() and not on_cells.values[column].count()]
     if lost:
         raise ValueError(f"group_inertia_limit of {lost} has values, but none at the (period, time) steps of the "
                          f"inertia slack: the indexes do not line up")
-    return on_cells.fillna(0.0)
+    return on_cells.filled(0.0)
 
 
 def compute_slacks(par, s, v, r) -> None:
@@ -62,7 +59,8 @@ def compute_slacks(par, s, v, r) -> None:
       ``timestep_weight`` already baked in (so it can still be totalled
       per-step by ``costs__dt.csv``).  The remaining period-level factors
       (``inflation`` and ``/ period_share``) are applied at
-      ``calc_costs.costPenalty_d`` where ``costPenalty_dt`` is aggregated.
+      ``calc_costs.costPenalty_d`` where the tables of ``calc_costs.PENALTY_COSTS`` are aggregated.  **A new slack**: its amount and its
+      penalty per step as here (:func:`penalty` below), then its name in ``PENALTY_COSTS``.
 
     * **Capacity-margin slack** is a per-period decision (no timestep
       dimension).  The mod term is
@@ -73,13 +71,23 @@ def compute_slacks(par, s, v, r) -> None:
 
     The slack variables are read snapped (exactly 0 within the solver's noise, engine.output._solution_noise).
     """
-    # Per-step scaling factor for all per-(d, t) cost terms:
-    # step_duration × timestep_weight.  Combined once for readability.
-    step_x_rp = par.step_duration.mul(par.timestep_weight, axis=0)
+    # Per-step scaling factor for all per-(d, t) cost terms: step_duration × timestep_weight.
+    step_x_rp = par.step_duration.times(par.timestep_weight)
+    # A single solve that looks ahead has steps that are not realized: a cost table has them as empty rows, so the cost of their periods is 0.
+    steps = step_x_rp.rows
+
+    def penalty(slack: ResultTable, price: ResultTable) -> ResultTable:
+        """The cost per step (CUR) of the *slack* (MW, MWs) at its *price*: slack · price · step_duration · timestep_weight."""
+        return slack.times(price, missing="empty").times(step_x_rp).on_rows(steps, missing="empty")
+
+    def sample(slack: ResultTable) -> ResultTable:
+        """Σ_t slack · step_duration · timestep_weight per period: the slack over the represented sample, on the scale of "Time in use" (the
+        Created / Removed / Inertia / NonSync / Reserve lines of summary_solve.csv).  Not annualised (no / period_share, no inflation)."""
+        return slack.times(step_x_rp).sum_rows(["period"])
 
     # Reserve held at each step, MW: v_reserve counts in units of the process's unit size, like v_flow
     # (model/_reserve.py: MW = v_reserve · unitsize[p]).  A capacity held, not an energy: no step_duration.
-    r.reserves_dt = v.reserve.mul(par.entity_unitsize, axis=1, level='process')
+    r.reserves_dt = v.reserve.times_column(par.entity_unitsize.factors(process=par.entity_unitsize.rows.columns[0]), missing="empty")
     # Average MW held over the period (item 188): Σ_t w·Δt·MW / Σ_t w·Δt over the period's realized steps,
     # w = timestep_weight (the ratio rule of the period shares; complete_period_share_of_year, the max over the
     # solves after a rolling union, is not needed).  Steps whose solve left reserves out
@@ -87,83 +95,51 @@ def compute_slacks(par, s, v, r) -> None:
     # period shared with a solve that kept reserves is not averaged with 0 MW.
     r.reserves_d = reserve_period_average(r.reserves_dt, par, getattr(s, 'reduced_cells', None))
 
-    # upward_node_slack_dt is already MWh per step (q_state_up × step_duration),
-    # so the period aggregate is a plain groupby-sum; no extra step_duration.
-    # node_penalty_* are complete over
-    # nodeBalance ∪ nodeBalancePeriod (⊇ the q_state nodes) and solve-keyed
-    # (concat-unioned), so direct column
-    # indexing is safe — no missing-column densify needed here.
-    # The annualised ``_d`` reporting series weights each (d, t) by
-    # par.timestep_weight (=1.0 with no/uniform timeset_weights →
-    # byte-identical) before the period sum, matching the cost-weighted
-    # objective.  The ``_d_sample`` sums (the Created / Removed / Inertia /
-    # NonSync / Reserve lines of summary_solve.csv) are weighted the same way,
-    # Σ_t w·Δt·slack, but not annualised (no / period_share, no inflation): the
-    # slack over the represented sample, on the scale of "Time in use".  Before,
-    # they were unweighted sums, which disagree with the penalty the objective
-    # charges whenever the timestep weights are not uniform.
-    r.upward_node_slack_dt = v.q_state_up.mul(par.step_duration, axis=0)
-    r.upward_node_slack_d_sample = r.upward_node_slack_dt.mul(par.timestep_weight, axis=0).groupby('period').sum()
-    r.downward_node_slack_dt = v.q_state_down.mul(par.step_duration, axis=0)
-    r.downward_node_slack_d_sample = r.downward_node_slack_dt.mul(par.timestep_weight, axis=0).groupby('period').sum()
-    # Node-state slack penalty: apply timestep_weight (step_duration already in _slack_dt).
-    upward_node_penalty = r.upward_node_slack_dt.mul(par.node_penalty_up[v.q_state_up.columns]) \
-                                               .mul(par.timestep_weight, axis=0)
-    downward_node_penalty = r.downward_node_slack_dt.mul(par.node_penalty_down[v.q_state_down.columns]) \
-                                                   .mul(par.timestep_weight, axis=0)
-    r.costPenalty_node_state_upDown_dt = pd.concat([upward_node_penalty, downward_node_penalty], axis=1, keys=['up', 'down'], names=['upDown'])
-    r.costPenalty_node_state_upDown_dt = r.costPenalty_node_state_upDown_dt.reorder_levels([1, 0], axis=1)
+    # Node balance: q_state is MW, the slack tables MWh per step.  node_penalty_* are complete over
+    # nodeBalance ∪ nodeBalancePeriod (⊇ the q_state nodes) and solve-keyed (concat-unioned).
+    r.upward_node_slack_dt, r.downward_node_slack_dt = (q.times(par.step_duration) for q in (v.q_state_up, v.q_state_down))
+    r.upward_node_slack_d_sample, r.downward_node_slack_d_sample = sample(v.q_state_up), sample(v.q_state_down)
+    r.costPenalty_node_state_upDown_dt = penalty(v.q_state_up, par.node_penalty_up).with_levels(node="node", upDown=pl.lit("up")).beside(
+        penalty(v.q_state_down, par.node_penalty_down).with_levels(node="node", upDown=pl.lit("down")))
 
-    # Inertia penalty: mod uses × step_duration × timestep_weight (objective line ~2380).
-    # Per-step cost = q × inertia_limit × penalty × step_duration × timestep_weight.
-    r.q_inertia_dt = v.q_inertia.mul(inertia_limit_on_slack_cells(par.group_inertia_limit, v.q_inertia))
-    r.q_inertia_d_sample = r.q_inertia_dt.mul(step_x_rp, axis=0).groupby('period').sum()
-    r.q_inertia_d = annualize_dt_to_d(r.q_inertia_dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration)
-    r.costPenalty_inertia_dt = r.q_inertia_dt.mul(par.group_penalty_inertia).mul(step_x_rp, axis=0)
+    # Inertia and synchronous generation: the penalty is per period; the cost tables of the groups have a column for every group with a penalty.
+    def of_groups(slack: ResultTable, price: ResultTable) -> ResultTable:
+        return penalty(slack, price).pick(labels_of_both(slack.columns, price.columns), missing="empty")
 
-    # Non-synchronous penalty: mod uses × step_duration × timestep_weight (objective line ~2382).
+    r.q_inertia_dt = v.q_inertia.times(inertia_limit_on_slack_cells(par.group_inertia_limit, v.q_inertia))
+    r.q_inertia_d_sample, r.q_inertia_d = sample(r.q_inertia_dt), annualized(r.q_inertia_dt, par, power=True)
+    r.costPenalty_inertia_dt = of_groups(r.q_inertia_dt, par.group_penalty_inertia)
     r.q_non_synchronous_dt = v.q_non_synchronous
-    r.q_non_synchronous_d_sample = r.q_non_synchronous_dt.mul(step_x_rp, axis=0).groupby('period').sum()
-    r.q_non_synchronous_d = annualize_dt_to_d(
-        r.q_non_synchronous_dt, par.timestep_weight,
-        par.complete_period_share_of_year, par.step_duration)
-    r.costPenalty_non_synchronous_dt = r.q_non_synchronous_dt \
-        .mul(par.group_penalty_non_synchronous) \
-        .mul(step_x_rp, axis=0)
+    r.q_non_synchronous_d_sample, r.q_non_synchronous_d = sample(r.q_non_synchronous_dt), annualized(r.q_non_synchronous_dt, par, power=True)
+    r.costPenalty_non_synchronous_dt = of_groups(r.q_non_synchronous_dt, par.group_penalty_non_synchronous)
 
-    # Capacity-margin penalty: per-period event; no step_duration, no rp_weight.
+    # Capacity margin: per-period event; no step_duration, no rp_weight.
     # vq × penalty × 1000 × inflation.
     # Penalty is expressed per kW in the template; the ×1000 converts to /MW.
     # The slack table has a row for every period in use, empty where the slack does not exist (a period without
     # investment, a roll), and a column for every capacity-margin group.
     q = v.q_capacity_margin
-    r.q_capacity_margin_d_not_annualized = q.reindex(
-        index=q.index.union(s.period_in_use),
-        columns=q.columns.union(pd.Index(list(s.groupCapacityMargin))))
+    groups = labels_of_both(q.columns, s.groupCapacityMargin)
+    q = q.on_rows(labels_of_both(q.rows, s.period_in_use), missing="empty").pick(groups, missing="empty")
+    # The level of the groups has no name in the result table, so its plot shows none of their names (since the table is there; kept).
+    r.q_capacity_margin_d_not_annualized = q.with_levels(**{"": "group"})
     # By group (the group cost tables) and its sum (the system line).
-    r.costPenalty_capacity_margin_dg = r.q_capacity_margin_d_not_annualized \
-        .mul(par.group_penalty_capacity_margin[s.groupCapacityMargin]) \
-        .mul(1000.0) \
-        .mul(par.inflation_factor_operations_yearly, axis=0)
-    r.costPenalty_capacity_margin_d = r.costPenalty_capacity_margin_dg.sum(axis=1)
+    r.costPenalty_capacity_margin_dg = on_both(q.times(par.group_penalty_capacity_margin, missing="empty").scaled(1000.0),
+                                               par.inflation_factor_operations_yearly, ResultTable.times)
+    r.costPenalty_capacity_margin_d = r.costPenalty_capacity_margin_dg.sum_columns([])
 
     # vq_reserve is a fraction of the group's largest possible requirement
     # (``reserve_upDown_group_shortfall_scale``, the same multiplier the LP
     # uses in the reserve balances and the penalty; the reservation for
-    # timeseries groups).  ``reindex``, not ``[...]``: the output static view keeps the reserve groups of every
+    # timeseries groups), so the scale is applied once — not alongside ``reservation``.  The output static view keeps the reserve groups of every
     # solve, while a solve that left reserves out (``reduce_system_detail_method``) has no scale for them; those
-    # cells become NaN, and ``reduced_cells`` empties them anyway.
-    r.q_reserves_dt = v.q_reserve.mul(
-        par.reserve_upDown_group_shortfall_scale.reindex(columns=v.q_reserve.columns), axis=1)
-    r.q_reserves_d_sample = r.q_reserves_dt.mul(step_x_rp, axis=0).groupby(level='period').sum()
-    r.q_reserves_d = annualize_dt_to_d(r.q_reserves_dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration)
-    # Reserve slack penalty: step_duration is already here (line below);
-    # add timestep_weight to match mod line ~2388.  ``shortfall_scale`` is the same multiplier the LP uses (it
-    # equals the reservation for timeseries-only groups), so it is applied once here — not alongside
-    # ``reservation``.  The scale is reindexed to vq_reserve's columns as above: its column level is named
-    # ``upDown`` and vq_reserve's ``updown``, so a plain ``.mul`` of two frames whose columns differ in set or
-    # order aligns on the level names and multiplies every group by every upDown (the penalty came out doubled).
-    r.costPenalty_reserve_upDown_dt = v.q_reserve.mul(par.step_duration, axis=0) \
-        .mul(par.timestep_weight, axis=0) \
-        .mul(par.reserve_upDown_group_penalty.reindex(v.q_reserve.columns), axis=1) \
-        .mul(par.reserve_upDown_group_shortfall_scale.reindex(columns=v.q_reserve.columns), axis=1)
+    # cells are empty, and ``reduced_cells`` empties them anyway.
+    levels = v.q_reserve.columns.columns
+    scale = par.reserve_upDown_group_shortfall_scale
+    r.q_reserves_dt = v.q_reserve.times(scale.with_levels(**dict(zip(levels, scale.columns.columns, strict=True))), missing="empty")
+    if scale.columns.height:         # its result table has the steps that the solve looks ahead to as empty rows
+        r.q_reserves_dt = r.q_reserves_dt.on_rows(scale.rows, missing="empty")
+    r.q_reserves_d_sample, r.q_reserves_d = sample(r.q_reserves_dt), annualized(r.q_reserves_dt, par, power=True)
+    prices = par.reserve_upDown_group_penalty
+    prices = prices.factors(**dict(zip(levels, prices.rows.columns, strict=True)))
+    r.costPenalty_reserve_upDown_dt = r.q_reserves_dt.times_column(prices, missing="empty").times(step_x_rp).on_rows(steps, missing="empty")

@@ -499,9 +499,10 @@ def _frame(times: list, values: list, *, names=("period", "time")):
 def test_slack_limit_lookup_fills_only_the_steps_without_a_limit() -> None:
     """A step the limit leaves out reads 0; a step it gives keeps its value (the shortfall survives)."""
     from flextool.process_outputs.calc_slacks import inertia_limit_on_slack_cells
+    from tests._support.result_frames import frame, table
 
     q = _frame(["t0001", "t0002", "t0003"], [0.0, 0.375, 0.5])
-    got = inertia_limit_on_slack_cells(_frame(["t0002", "t0003"], [800.0, 200.0]), q)
+    got = frame(inertia_limit_on_slack_cells(table(_frame(["t0002", "t0003"], [800.0, 200.0])), table(q)))
     assert got["electricity"].tolist() == [0.0, 800.0, 200.0]
     assert q.mul(got)["electricity"].tolist() == [0.0, 300.0, 100.0]
 
@@ -515,6 +516,7 @@ def test_slack_limit_lookup_rejects_a_misaligned_limit(limit) -> None:
     """A limit with values whose index does not line up with the slack's raises instead of reading 0 everywhere
     (which would report every shortfall as 0 MWs)."""
     from flextool.process_outputs.calc_slacks import inertia_limit_on_slack_cells
+    from tests._support.result_frames import table
 
     with pytest.raises(ValueError, match="group_inertia_limit"):
-        inertia_limit_on_slack_cells(limit, _frame(["t0001", "t0002"], [0.375, 0.0]))
+        inertia_limit_on_slack_cells(table(limit), table(_frame(["t0001", "t0002"], [0.375, 0.0])))

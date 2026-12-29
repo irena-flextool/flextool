@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import polars as pl
 
-from flextool.process_outputs._annualize import periods_of
+from flextool.process_outputs._annualize import on_both, periods_of
 from flextool.process_outputs.out_fees import fee_cost_lines
 from flextool.process_outputs.out_market import fix_slack_cost_lines, fix_slack_process_costs
 from flextool.process_outputs.out_storage import by_storage, storage_flows
@@ -32,16 +32,9 @@ def _side_by_side(tables: dict[str, ResultTable], rows: pl.DataFrame) -> ResultT
     return named[0].beside(*named[1:])
 
 
-def _with(table: ResultTable, factor: ResultTable, calculate) -> ResultTable:
-    """*calculate* (``ResultTable.times`` or ``ratio``) of the period table *table* and the *factor* of each period, on the periods of
-    both.  A period that one of them lacks (no step of it is realized; a look-ahead period) is an empty row."""
-    periods = periods_of(table, factor)
-    return calculate(table.on_rows(periods, missing="empty"), factor.on_rows(periods, missing="empty"))
-
-
 def _a_year(costs_dt: ResultTable, par) -> ResultTable:
     """Costs per step (their step weights in them) as M CUR a year per period."""
-    return _with(costs_dt.sum_rows(["period"]), par.complete_period_share_of_year, ResultTable.ratio).scaled(_MILLIONS)
+    return on_both(costs_dt.sum_rows(["period"]), par.complete_period_share_of_year, ResultTable.ratio).scaled(_MILLIONS)
 
 
 def generic(par, s, v, r, debug):
@@ -90,7 +83,7 @@ def cost_summaries(par, s, v, r, debug):
     # 2. Per period: a year, and discounted.  The operations factor sums (1+r)^y over the years the period represents, so the
     # discounted cost is over those years: years_represented has no part here.
     operation_annual = _a_year(costs_dt, par)
-    operation_discounted = _with(operation_annual, discount_ops, ResultTable.times)
+    operation_discounted = on_both(operation_annual, discount_ops, ResultTable.times)
 
     # 3. The investment-type and fixed costs, discounted from the start of the run, each in the period its event is reported in.  In
     # every period of the run: the fixed cost of existing capacity is there also in one no solve realizes, the last solve's
@@ -202,12 +195,12 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
             # Each value of the discounted costs without its discount factor is a year's: the investment factor for the cost
             # lines, the operations factor for the fixed costs and the capacity margin penalty.
             year = flavour == "annualized"
-            pieces = {category: (table if year else _with(table, discount_ops, ResultTable.times)).stacked(kind) for category, table in operation.items()}
+            pieces = {category: (table if year else on_both(table, discount_ops, ResultTable.times)).stacked(kind) for category, table in operation.items()}
             if lines is not None:
                 shown = lines.pick(pl.DataFrame({"category": shown_lines(lines)})).scaled(_MILLIONS)
                 shown = shown.ratio(discount_inv, missing="empty") if year else shown
                 pieces |= {category: shown.where(columns=pl.col("category") == category).sum_columns([]) for category in shown.columns["category"]}
-            pieces |= {category: (_with(table, discount_ops, ResultTable.ratio) if year else table).stacked(kind) for category, table in discounted.items()}
+            pieces |= {category: (on_both(table, discount_ops, ResultTable.ratio) if year else table).stacked(kind) for category, table in discounted.items()}
             if not pieces:
                 continue
             pairs = pl.concat([piece.rows for piece in pieces.values()]).unique().sort("period", kind)

@@ -1031,8 +1031,8 @@ def test_pre_existing_fixed_uses_user_existing() -> None:
     import inspect
     import flextool.process_outputs.calc_costs as cc
     src = inspect.getsource(cc.compute_costs)
-    assert "par.entity_user_existing * par.entity_fixed_cost" in src
-    assert "entity_all_existing * par.entity_fixed_cost" not in src
+    assert "on_both(par.entity_user_existing, par.entity_fixed_cost, ResultTable.times)" in src
+    assert "par.entity_all_existing" not in src
 
 
 def test_storage_state_reference_price_credit() -> None:

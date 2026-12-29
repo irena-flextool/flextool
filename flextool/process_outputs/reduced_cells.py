@@ -77,17 +77,11 @@ class ReducedCells:
     def __bool__(self) -> bool:
         return bool(self.solves)
 
-    def step_mask(self, feature: "str | tuple[str, str]", index: "pd.Index | pl.DataFrame") -> np.ndarray:
-        """True for the rows of ``index`` (with ``period`` and ``time`` levels) at a step of ``feature``."""
-        steps = self.steps.get(feature)
-        if isinstance(index, pl.DataFrame):
-            left_out = pl.DataFrame(list(steps if steps is not None else ()), schema={"period": pl.String, "time": pl.String}, orient="row").unique()
-            return index.select("period", "time").join(left_out.with_columns(__left_out=True), on=["period", "time"], how="left",
-                                                       maintain_order="left")["__left_out"].is_not_null().to_numpy()
-        if steps is None or not len(steps) or not {"period", "time"} <= set(index.names or ()):
-            return np.zeros(len(index), dtype=bool)
-        rows = pd.MultiIndex.from_arrays([_str_level(index, "period"), _str_level(index, "time")])
-        return np.asarray(rows.isin(steps), dtype=bool)
+    def step_mask(self, feature: "str | tuple[str, str]", rows: pl.DataFrame) -> np.ndarray:
+        """True for the rows of the labels *rows* (with ``period`` and ``time``; null: False) at a step of ``feature``."""
+        steps = pl.DataFrame(list(self.steps.get(feature, ())), schema={"period": pl.String, "time": pl.String}, orient="row").unique()
+        return rows.select("period", "time").join(steps.with_columns(__left_out=True), on=["period", "time"], how="left",
+                                                  maintain_order="left")["__left_out"].is_not_null().to_numpy()
 
 
 def _str_level(index: pd.Index, name: str) -> pd.Index:
