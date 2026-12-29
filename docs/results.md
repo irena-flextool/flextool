@@ -347,8 +347,8 @@ To get prices of a model with integers, run the solve without them (for example 
 
 ## Energy flows
 
-- `unit__node` entity `flow_annualized` parameter — [MWh] cumulative flow from the node (if node is input) or to the node (if node is output), annualized to a full year
-- `unit__node` entity `flow_t` parameter — [MW] flow at each timestep
+- `unit__node` entity `flow_annualized` parameter — [MWh] cumulative flow from the node (if node is input) or to the node (if node is output), annualized to a full year; the input includes the start-up input. A unit that takes from and gives to the same node has one value there: what it gives less what it takes
+- `unit__node` entity `flow_t` parameter — [MW] flow at each timestep, to the node positive, from the node negative; for a unit with an input and an output at the same node what it gives less what it takes (the parquet and CSV tables have the two apart, as for `flow_annualized`, `ramp_t` and `cf`)
 - `connection__node__node` entity `flow_annualized` parameter — [MWh] annualized cumulative flow through the connection (left-to-right is positive)
 - `connection__node__node` entity `flow_t` parameter — [MW] flow through the connection at each timestep
 - table `connection_losses_d_eee` (not in the results database) — [MWh] annualized losses on the connection
@@ -363,7 +363,7 @@ To get prices of a model with integers, run the solve without them (for example 
 
 ## Capacity factors
 
-- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: the energy of a full year (`flow_annualized`, so with the timestep weights) divided by the unit's capacity [MW] and 8760 h. The capacity is on the unit's output side; so the input cf of a unit at full load is 1/`efficiency`. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
+- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: the energy of a full year (`flow_annualized`, so with the timestep weights) divided by the unit's capacity [MW] and 8760 h. The capacity is on the unit's output side; so the input cf of a unit at full load is 1/`efficiency`. The input cf includes the start-up input of a *startup_and_input* arc, as `flow_annualized` does; a node that the unit takes from only at start-ups (*startup_only*) has no cf. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
 - `connection__node__node` entity `cf` parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization): its energy of a full year, with the timestep weights, divided by the connection capacity and 8760 h
 
 ## Energy balance in nodes
@@ -565,7 +565,7 @@ data (a cohort table); they cover the periods of the capacity tables.
 ## Reserves
 
 A built-in storage is listed among the units and connections by its name. Where a unit or connection of the scenario has the same name, the storage
-is `<name> (storage)` in the tables `process_reserve_upDown_node_dt_eppe`, `process_reserve_average_d_eppe` and `nodeGroup_reserve_provider_dt_eegee`,
+is `<name> (storage)` (with one more " (storage)" when that name is taken too) in the tables `process_reserve_upDown_node_dt_eppe`, `process_reserve_average_d_eppe` and `nodeGroup_reserve_provider_dt_eegee`,
 and in the lists of the flow group members; the results database keeps them apart by their classes.
 
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` (a built-in storage, at its node) `reservation_t` parameter — [MW] reserve provision at each timestep
@@ -586,7 +586,7 @@ A step whose solve left reserves out has empty cells in these tables. A reserve 
 
 - `group` entity `inertia_t` parameter — [MWs] total inertia in the group of nodes at each timestep
 - `group` entity `inertia_largest_flow_t` parameter — [MW] largest individual flow coming into the group of nodes with `has_inertia`
-- `group` entity `inertia_unit_node_t` parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing `(unit, node)`; a unit with an `inertia_constant` on both its input and its output at the node has the sum of the two, as in the inertia constraint
+- `group` entity `inertia_unit_node_t` parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing `(unit, node)`; a unit with an `inertia_constant` on both its input and its output at the node has the sum of the two
 
 ## Ramps
 
@@ -598,6 +598,8 @@ and output of every unit, whether or not the unit has ramp limits.
 |---|---|---|---|
 | `unit_ramp__outputNode__dt`: each unit output | MW per time step (or the node's unit) | + the output rose, − it fell | the step has no previous step: the first step of a solve, the step after a gap in the timeline, the first step of a representative period, or a period that does not continue the previous one |
 | `unit_ramp__inputNode__dt`: each unit input | MW per time step (or the node's unit) | + the unit took more from the node, − less | as above |
+
+A unit with an input and an output at the same node has one `ramp_t` in the results database: the change of what it gives less what it takes.
 
 In a rolling solve, the first step of a window is compared with the last realized step of the previous window. No
 column is a sum of the others. The room the system has to ramp is in the [ramp envelope](#ramp-envelope) below.

@@ -78,7 +78,7 @@ def _with_tied_flows(nodes: ResultTable, combined: ResultTable, par, s) -> Resul
     ratio = (flows.columns.join(size.factors(), on="entity").join(size.factors(node="entity"), on="node", suffix="_of_the_node")
              .select("entity", "node", value=pl.col("value") / pl.col("value_of_the_node")))
     # A node without a tied flow keeps its value.
-    return nodes.plus(flows.times_column(ratio).with_levels(entity="node").sum_columns(["entity"]), missing=0)
+    return nodes.plus(flows.times_column(ratio).with_levels(entity="node").sum_columns(["entity"], nothing="empty"), missing=0)
 
 
 def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
@@ -276,7 +276,7 @@ def inertia_results(par, s, v, r, debug):
     at_source = _inertia_at("source", par.process_source, par, s, r)
     at_sink = _inertia_at("sink", par.process_sink, par, s, r)
     parts = [part.on_rows(s.dt_realize_dispatch, missing="empty") for part in at_source + at_sink]
-    # A process with an inertia at its source and at its sink at the same node has both there, as in inertia_constraint.
+    # A process with an inertia at its source and at its sink at the same node has the sum of the two there.
     by_unit = parts[0].beside(parts[1]).plus(parts[2].beside(parts[3]), missing=0)
     # A group has the (process, node) whose node is in it (as in inertia_constraint: the arcs whose inertia side node is in g).
     members = s.groupInertia.join(s.group_node.unique(maintain_order=True), on="group", maintain_order="left_right")
