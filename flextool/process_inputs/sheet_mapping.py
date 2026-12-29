@@ -197,7 +197,8 @@ def _entities(sheet: _MappedSheet, out: Extracted) -> None:
 
 
 def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -> None:
-    """The parameter values.  A map or array has the order of the sheet: that of a timeline is the order of its time steps."""
+    """The parameter values.  A map or array has the order of the sheet: that of a timeline is the order of its time steps.
+    (The reader puts the periods of a map in ascending order.)"""
     out.value_type = sheet.hidden("ParameterValueType") or "constant"
     out.index_name = "IndexName_0" if sheet.in_header("IndexName") else sheet.hidden("IndexName")
     # One column has all values when the parameter is not in the header.
