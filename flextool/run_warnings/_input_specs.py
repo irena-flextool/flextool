@@ -516,6 +516,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "are checked, whatever its `n_1_outage_method` says.\n\n"
        "**How to fix:** remove the `n_1_outage_method` of the group, or its members if the method should choose the outages.",
        severity=NOTE),
+    _w("W-0417", "link inside the N-1 network is no outage: it has no large_failure_ratio there",
+       "`is_DC` connection that is no N-1 outage", _DC,
+       "This `is_DC` connection joins two nodes of the network of a `dc_power_flow_n_1` group. Every line of such a network is an outage, but an `is_DC` connection only "
+       "when it has a `large_failure_ratio` at one of its nodes, in a reserve group with that node and a large_failure `reserve_method`, whatever `n_1_outage_method` "
+       "says. So N-1 security does not check what happens when this connection fails: its power would move to the lines.\n\n"
+       "**How to fix:** nothing, when its failure need not be checked. Otherwise give it such a `large_failure_ratio` (`reserve__upDown__connection__node`), and reserve must "
+       "cover it too. To check it without reserve, make the group an outage list (`group__connection`) with this connection and the other outages to check.",
+       severity=NOTE),
     _w("W-0411", "solve '{solve}' {found}",
        "Network is not N-1 secure", _DC,
        "The network of a `dc_power_flow_n_1` group does not survive every outage in some realized time steps, for one or both of two reasons, or it is not known whether it does.\n\n"

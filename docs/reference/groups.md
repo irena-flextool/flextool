@@ -45,6 +45,7 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 - `n_1_outage_method` - Which outages are checked, on the *dc_power_flow_n_1* group. It has no effect when the group has an outage list of its own (below); note W-0416 names a group that has both.
     - *lines_and_plants* (default): every line between the nodes of the group, and each unit, storage and `is_DC` connection at its nodes that has a `large_failure_ratio` in a large_failure reserve there.
     - *lines*: every line, and the `is_DC` connections with such a ratio between two nodes that lines join. Units, storages and other `is_DC` connections are no outages. Their reserve is still required, but it need not fit through the lines. A line with a ratio that splits the network is still checked with its reserve.
+    - With both, an `is_DC` connection inside the network **without** such a ratio is no outage: note W-0417 names it.
 
 **Outages.** Without members in the *dc_power_flow_n_1* group, `n_1_outage_method` says what the outages are. With members (`group__connection`, `group__unit`, `group__storage`), exactly those are. The group is then an outage list, so it cannot also limit investments or be used for another purpose that acts on its members (an input error).
 

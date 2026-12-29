@@ -269,10 +269,11 @@ def derive_dc_power_flow(
     reference_nodes = _network_references(dc_pf_nodes, with_existing | buildable, connection_endpoints, group_nodes,
                                           dc_pf_groups, explicit_refs, capacities)
 
+    links_with_capacity = set().union(*_lines_with_capacity(backend, is_dc_connections))
     derive_n_1_security(backend, provider, DcNetworkInput(
         n_1_groups=[g for g in dc_pf_groups if group_transfer_methods[g] == "dc_power_flow_n_1"],
         group_nodes=group_nodes, endpoints=connection_endpoints, lines=dc_pf_connections, dc_links=is_dc_connections,
-        with_capacity=with_existing | buildable))
+        with_capacity=with_existing | buildable | links_with_capacity))
 
     # --- Build canonical frames and place them on the Provider ---
     # node_dc_power_flow — single-column ``node``, sorted (matches the
@@ -357,7 +358,7 @@ def _node_capacities(backend, nodes: set[str]) -> dict[str, float]:
 
 
 def _lines_with_capacity(backend, lines: set[str]) -> tuple[set[str], set[str]]:
-    """``(with existing capacity, buildable)`` of the DC power-flow *lines*: an ``existing`` above 0 (a constant, or in
+    """``(with existing capacity, buildable)`` of the DC power-flow *lines* (or ``is_DC`` links): an ``existing`` above 0 (a constant, or in
     some period), and an ``invest_method`` that allows investment."""
     existing = {pv["entity_byname"][0] for pv in backend.find_parameter_values(
         entity_class_name="connection", parameter_definition_name="existing")

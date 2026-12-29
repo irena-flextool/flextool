@@ -238,6 +238,31 @@ def test_an_outage_list_goes_before_the_method(tmp_path_factory, coded_log) -> N
     assert len(noted) == 1 and "net" in noted[0], noted
 
 
+def _beside_two_lines(ratio: float = 0.0, end: str = "B", **link) -> Model:
+    """A demand of 190 at B, two lines of 60 MW from A, and the link hv of 130 MW from A to *end*, with the *ratio* for the reserve at A."""
+    line = {**LINE, "existing": 60.0}
+    model = Model(lines={"ab": ("AB", line), "ab2": ("AB", line)}, demand={"B": 190.0})
+    model.unit("gA", "A").unit("gB", "B")
+    if end not in "AB":
+        model.node(end)
+    model.link("hv", "A", end, **{"existing": 130.0, "is_DC": "yes", **link})
+    return model.reserve("hv", "A", 0.0, cls="reserve__upDown__connection__node", large_failure_ratio=ratio) if ratio else model
+
+
+@pytest.mark.parametrize("case, model, named", [
+    ("inside", _beside_two_lines(), True), ("lines", _beside_two_lines(), True), ("ratio", _beside_two_lines(1.0), False),
+    ("listed", _beside_two_lines().add("group__connection", ["net", "ab"]), False), ("leaving", _beside_two_lines(end="out"), False),
+    ("no_capacity", _beside_two_lines(existing=0.0), False)])
+def test_a_note_names_the_links_inside_that_are_no_outage(tmp_path_factory, coded_log, case, model, named) -> None:
+    """Without a ratio the 130 MW of hv are never lost: 60 through the lines, which carry it with one of them out, and 130 through hv."""
+    step = _solve(tmp_path_factory, f"fm_noted_{case}", model, *([LINES] if case == "lines" else []))
+    if named:
+        assert "hv" not in _kinds(step)
+        assert sum(_mw(step, "hv").values()) == pytest.approx(130.0 * len(STEPS), abs=1e-3)
+    noted = [line for line in coded_log().splitlines() if "W-0417" in line]
+    assert len(noted) == named and all("'hv'" in line for line in noted), noted
+
+
 def test_one_circuit_needs_its_size(tmp_path_factory) -> None:
     with pytest.raises(FlexToolConfigError, match="E has large_failure_method equal_circuit_share, which needs the size of one circuit.*virtual_unitsize above 0"):
         _solve(tmp_path_factory, "fm_no_size", double_line(), ["connection", "E", "large_failure_method", b64("equal_circuit_share")])

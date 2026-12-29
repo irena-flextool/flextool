@@ -55,7 +55,7 @@ class DcNetworkInput:
     endpoints: dict[str, list[tuple[str, str]]]
     lines: set[str]                 # every DC power-flow line
     dc_links: set[str]              # every is_DC connection
-    with_capacity: set[str]         # the lines that have capacity, or that a solve can build
+    with_capacity: set[str]         # the lines and links that have capacity, or that a solve can build
 
 
 def _values(backend, cls: str, name: str) -> dict[str, object]:
@@ -281,6 +281,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     injections: list[tuple[str, str, _Failure, bool]] = []
     unlisted: list[tuple[str, str, bool]] = []
     listed_anyway: list[str] = []
+    never_fails: set[str] = set()
     for g in net.n_1_groups:
         nodes = net.group_nodes.get(g, set())
         ends_of = {c: {n for ends in net.endpoints.get(c, ()) for n in ends} for c in net.dc_links}
@@ -311,6 +312,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
                                                  if m not in {f.process for f in failures[kind]}}, nodes, unit_nodes, storages)
         else:
             failing = lines_of[g] | ({f.process for f in of_connections} & inside)
+            never_fails |= (inside & net.with_capacity) - failing
             if outage_method.get(g) == LINES_ONLY:
                 failures = {kind: [] for kind in failures}
         unlisted += [(g, c, kind_of(c) == CIRCUIT)
@@ -332,6 +334,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         raise FlexToolConfigError("\n\n".join(errors))
     if listed_anyway:
         run_warnings.note("W-0416", sorted(listed_anyway), per_run=True)
+    if never_fails:
+        run_warnings.note("W-0417", sorted(never_fails), per_run=True)
     provider.put("input/n_1_monitored", pl.DataFrame(
         [(g, c) for g, lines in sorted(monitored.items()) for c in sorted(lines)],
         schema={"group": pl.Utf8, "process": pl.Utf8}, orient="row"))
