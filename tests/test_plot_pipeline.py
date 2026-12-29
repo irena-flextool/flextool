@@ -14,7 +14,7 @@ import pytest
 
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
-from tests._support.result_frames import long_table
+from tests._support.result_frames import long_table, table
 from tests._support.plot_figures import live_plan, result_figures, save_plans, write_plots, year_weights
 
 
@@ -1040,14 +1040,14 @@ class TestWritePlotData:
                               "time": [0.5] * 6}, index=index)
         inflow = pd.Series([7.0, 8, 9, 10, 11, 12], index=index)
         out = tmp_path / "dispatch_nodeGroup_g_s.png"
-        plot_dispatch_area(flows, inflow, out, title="g - s", timeline=(1, 4), write_plot_data=True)
+        plot_dispatch_area(table(flows), table(inflow), out, title="g - s", timeline=(1, 4), write_plot_data=True)
         frame = pd.read_csv(out.with_suffix(".csv"))
         # The demand line has its legend name; a flow already called that, or called like the index, is renamed.
         assert list(frame.columns) == ["time", "wind", "Demand", "time (series)", "Demand (line)"]
         assert frame["time"].tolist() == ["t0002", "t0003", "t0004"]
         assert frame["Demand (line)"].tolist() == [8.0, 9.0, 10.0]
         assert frame["Demand"].tolist() == [-2.0, -3.0, -4.0]
-        plot_dispatch_area(flows, inflow, tmp_path / "no_csv.png", title="g - s", timeline=(1, 4))
+        plot_dispatch_area(table(flows), table(inflow), tmp_path / "no_csv.png", title="g - s", timeline=(1, 4))
         assert not (tmp_path / "no_csv.csv").exists()
 
     def test_series_named_like_an_index_level(self, tmp_path):
