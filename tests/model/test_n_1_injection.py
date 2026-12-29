@@ -29,6 +29,8 @@ CUR/MWh, hold upward reserve.  Of an import i_B from B and i_C from C ab carries
   can replace them there, so it holds 50 MW at X.  What it loses in the town is its flow only: 1750.  *far, for itself*: 2 × 50 MW, lines of 100 MW (with
   ratings after an outage of 1 and of 9 times that), R1 holds 10 MW, no R2.  The circuit that is left holds reserve at X, which replaces nothing at A: flow / 2 ≤ 10,
   U = 20, 200 + 4800 = 5000.
+* **a small share of a large loss**: U and L serve 4000 MW at A, R1 at B holds 4000.  A-B has 10 000 MW/rad, a second line of 0.1 MW beside it 0.5: it takes 0.5 / 10000.5 of
+  what is deployed: U = 0.1 · 20001 = 2000.1 MW.  The factor is 5e-5, less than ``small_number_threshold``.
 * **charging**: a storage at A that charges 90 MW in place of K: the reserve requirement is the same, but the loss of a charging storage is no outage of the
   network: 5700.
 """
@@ -275,6 +277,17 @@ def test_the_reserve_must_come_through_the_lines(tmp_path_factory, cases) -> Non
             name: {t: pytest.approx(mw, abs=1e-4) for t in STEPS} for name, mw in output.items()}, case
         assert [(o.replace(f"_{case} ", " ").replace(f"_{case})", ")"), kind) for o, kind in found
                 if o.split(" ")[0].partition("_")[2] == case] == outages, case
+
+
+
+def test_a_small_share_of_a_large_loss_counts(tmp_path_factory) -> None:
+    model = Model(demand={"A": 4000.0}, lines={"ab": ("AB", {"existing": 5000.0, "reactance": 0.01}), "weak": ("AB", {"existing": 0.1, "reactance": 200.0})})
+    model.unit("U", "A", 4000.0).unit("L", "A", 4000.0).unit("R1", "B", 4000.0)
+    model.reserve("U", "A", 0.0, large_failure_ratio=1.0).reserve("R1", "B", 1.0)
+    step = _solve(tmp_path_factory, "inj_small_share", model, ["group", "net", "penalty_n_1_overload", b64(1e7)])
+    u = utf8(step.solution.value("v_flow")).filter((pl.col("p") == "U") & (pl.col("t") == "t0001"))["value"].item() * unitsize(step, "U")
+    assert u == pytest.approx(2000.1, rel=1e-6)
+    assert uncovered_losses(step.flex_data, step.solution, Steps(step.flex_data, None)) is None
 
 
 def test_a_link_with_integer_start_ups_needs_a_reserve_group_at_each_end(tmp_path_factory) -> None:

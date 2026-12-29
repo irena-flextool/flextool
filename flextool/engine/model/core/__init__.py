@@ -46,7 +46,8 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_line_in_service[p,d]               a line in whole units has capacity, 0 or 1             [_dc_power_flow]
   vq_n_1_overload_{forward,back}[p,d,t]
                                        flow of line p after an outage above its rating, MW    [_n_1_security]
-  v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, MW     [_n_1_injection]
+  v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, in
+                                       units of the largest loss                              [_n_1_injection]
   v_n_1_replaced[r,ud,g,p_fail,d,t]    reserve that counts for the failure of a process, MW   [_n_1_injection]
   v_n_1_switched_flow[p,o,d,t]         change of the transfer of a line in whole units after
                                        outage o, in units of the most that it can be         [_n_1_switched]

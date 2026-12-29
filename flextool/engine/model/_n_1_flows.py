@@ -233,6 +233,9 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
     held, total = _held(steps, outages, held_mw)
     none = np.zeros(steps.frame.height)
     chosen = var_values(sol, d, "v_n_1_deployed")
+    if chosen is not None:
+        chosen = (named(chosen, "o", "n", "d", "t", "value").join(found.units.rename({"value": "unit"}), on=["o", "d"], how="left")
+                  .with_columns(pl.col("value") * pl.col("unit")))
     with_variable = found.factors.select(*CELL, "n").unique()
     at_u = {key for part in found.failing.values() if (rows := nothing_elsewhere(d, part)) is not None
             for key in rows.select(pl.col("r", "ud", "g", "p_fail").cast(pl.Utf8)).iter_rows()}
@@ -246,7 +249,7 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
             nodes = pl.DataFrame({"n": [row["u"]]})
         variable = np.zeros((nodes.height, steps.frame.height))
         if chosen is not None:
-            variable = np.maximum(steps.grid(chosen.filter(pl.col("o").cast(pl.Utf8) == name), nodes), 0.0)
+            variable = np.maximum(steps.grid(chosen.filter(pl.col("o") == name), nodes), 0.0)
         # The providers without a variable, per case.
         direct, behind = np.zeros_like(variable), np.zeros_like(variable)
         place = {n: i for i, n in enumerate(nodes["n"])}
@@ -354,11 +357,11 @@ def _what_fails(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFr
                 ) -> "dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]":
     """``{outage: (lost, need, own_left)}`` ``[step]`` of ``_reserve_report.one_unit_fails`` at the node of each outage."""
     fails = one_unit_fails(d, sol, held)
+    if fails is None:
+        raise ValueError(f"N-1 security: no loss is known of {', '.join(outages['o'])}")
     labels = outages.select("r", "ud", "g", f="p_fail", n="u")
     values = [steps.grid(fails, labels, value) for value in ("lost", "need", "own_left")]
     return {o: tuple(value[i] for value in values) for i, o in enumerate(outages["o"])}
-    if fails is None:
-        raise ValueError(f"N-1 security: no loss is known of {', '.join(outages['o'])}")
 
 
 def _shortfalls(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame) -> "dict[tuple, np.ndarray]":

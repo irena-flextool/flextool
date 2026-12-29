@@ -236,8 +236,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_n_1_security.py add_variables: flow of a line after an outage above its rating, MW.
     "vq_n_1_overload_forward": VarFamily(QuantityType.POWER),
     "vq_n_1_overload_back": VarFamily(QuantityType.POWER),
-    # flextool/engine/model/_n_1_injection.py add_variables: reserve after the outage of a unit, a storage or a link, MW.
-    "v_n_1_deployed": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_injection.py add_variables: reserve after the outage of a unit, a storage or a link, MW.  The
+    # deployments are counted in units of the largest loss, their coefficient (InjectionPlan.units).
+    "v_n_1_deployed": VarFamily(QuantityType.DIMENSIONLESS),
     "v_n_1_replaced": VarFamily(QuantityType.POWER),
     # flextool/engine/model/_n_1_switched.py add_variables: change of the transfer of a line in whole units after an outage, in units
     # of the most that it can be, its coefficient (n_1_switched), and of the voltage angles of an area, radians as v_angle.

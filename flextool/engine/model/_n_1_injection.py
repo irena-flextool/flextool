@@ -25,6 +25,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _reserve, _reserve_market
 from flextool.engine.model._common import _connection_procs, _has_rows
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
+from flextool.engine.preprocess.flex_data._n_1_switched import counted_in
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -48,6 +49,8 @@ class InjectionPlan:
     providers: pl.DataFrame
     #: ``(p, o, n, d, c, value)``: ± (Φ[p,n] − Φ[p,u]) of the lines and nodes with a variable, − for downward reserve.
     factors: pl.DataFrame
+    #: ``(o, d, value)``: what the deployments after each outage are counted in, MW: the power of two from the largest loss that they replace on.
+    units: pl.DataFrame
     #: ``(p, o, d, c)``: the lines whose rows are written.
     lines: pl.DataFrame
     #: ``(o, d, c)``: the cells with a block: those with a line row, or with reserve that the requirement row of the group counts but that is
@@ -125,12 +128,15 @@ def plan(d: "FlexData", limits) -> "InjectionPlan | None":
     most = _most_replaced(d, outages, limits)
     limit = limits(factors.select("p").unique()).filter(pl.col("mw").is_finite())
     lines = (factors.group_by("p", *CELL).agg(most=pl.col("value").abs().max())
-             .join(most, on=["o", "d"]).join(limit, on=["p", "d"])
-             .filter(pl.col("shrinks") | (pl.col("most") * pl.col("mw_lost") > (pl.col("least") + ZERO) * pl.col("mw")))
+             .join(most, on=["o", "d"], how="left").join(limit, on=["p", "d"])
+             # A loss that is not known can be any.
+             .filter(pl.col("shrinks") | pl.col("mw_lost").is_null() | (pl.col("most") * pl.col("mw_lost") > (pl.col("least") + ZERO) * pl.col("mw")))
              .select("p", *CELL).sort("p", *CELL))
     factors = factors.join(lines, on=["p", *CELL], how="semi").sort("p", "o", "n", "d", "c")
     blocks = pl.concat([lines.select(CELL), short]).unique().sort(CELL)
-    return InjectionPlan(outages, steps, inside.sort(*CELL, "p", "n"), factors, lines, blocks, failing)
+    units = most.with_columns(value=pl.col("mw_lost").map_elements(counted_in, return_dtype=pl.Float64)).select("o", "d", "value")
+    units = steps.select("o", "d").unique().join(units, on=["o", "d"], how="left").with_columns(pl.col("value").fill_null(1.0)).sort("o", "d")
+    return InjectionPlan(outages, steps, inside.sort(*CELL, "p", "n"), factors, units, lines, blocks, failing)
 
 
 def _with_units_left(failing: dict) -> pl.DataFrame:
@@ -222,9 +228,10 @@ def add_variables(b: "_Build") -> None:
 
     # ─── VAR. ─── v_n_1_deployed ─────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_n_1_deployed[o,n,d,t] ≥ 0   ∀ outages o of a unit, a storage, a link that leaves the network or, for each side with a ratio, a line
+    # v_n_1_deployed[o,n,d,t] ≥ 0, in units of unit[o,d] MW   ∀ outages o of a unit, a storage, a link that leaves the network or, for each side with a ratio, a line
     #   that splits it, (d,t) with a block (blocks_to_write), n = the nodes with a provider whose deployment changes the flow of a line with a row
-    # Reserve that the providers at node n would deploy after outage o, MW.  One set of values per outage: each is a state of
+    # Reserve that the providers at node n would deploy after outage o.  unit = the power of two from the largest loss on (InjectionPlan.units): a factor
+    # that the build makes 0 (small_number_threshold) then stands for no more than that many MW.  One set of values per outage: each is a state of
     # its own that never happens together with another.  No cost, and no flow of the solution changes.
     cells = found.factors.select(*CELL, "n").unique().join(found.steps, on=CELL).select("o", "n", "d", "t").sort("o", "n", "d", "t")
     if cells.height > 0:
@@ -255,7 +262,12 @@ def flow_shift(b: "_Build") -> dict:
     """What the deployment after outage o adds to the flow of line p, MW, open dims (p, o, d, t)."""
     if b.v_n_1_deployed is None:
         return {}
-    return {"deployed": Sum(b.v_n_1_deployed * coefficient(b, b.n_1_injection.factors, ("p", "o", "n")), over=("n",))}
+    return {"deployed": Sum(_deployed(b) * coefficient(b, b.n_1_injection.factors, ("p", "o", "n")), over=("n",))}
+
+
+def _deployed(b: "_Build"):
+    """The deployments, MW."""
+    return b.v_n_1_deployed * Param(("o", "d"), _on_axes(b, b.n_1_injection.units))
 
 
 def add_constraints(b: "_Build") -> None:
@@ -269,7 +281,7 @@ def add_constraints(b: "_Build") -> None:
 
     # ─── EQ. ─── n_1_deployment_limit ────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_n_1_deployed[o,n,d,t] − Σ_{p ≠ f : (p,r,ud,n) ∈ pruna_g} v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n]  ≤  0
+    # unit[o,d] · v_n_1_deployed[o,n,d,t] − Σ_{p ≠ f : (p,r,ud,n) ∈ pruna_g} v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n]  ≤  0
     #   ∀ (o,n,d,t) of v_n_1_deployed;   f, (r,ud,g) = what fails in o and the requirement that covers it
     #   pruna_g = the providers of g that can deploy at n (InjectionPlan.providers)
     # The providers at a node deploy no more than the reserve that they hold, as far as it counts.
@@ -278,13 +290,13 @@ def add_constraints(b: "_Build") -> None:
         at_node = (found.providers.join(with_variable, on=[*CELL, "n"], how="semi").join(found.steps, on=CELL)
                    .join(requirement, on="o").select("o", "p", "n", "r", "ud", "d", "t").sort("o", "p", "n", "d", "t"))
         m.add_cstr("n_1_deployment_limit", over=b.v_n_1_deployed.frame.select("o", "n", "d", "t"), sense="<=",
-                   lhs_terms={"deployed": b.v_n_1_deployed,
+                   lhs_terms={"deployed": _deployed(b),
                               "reserve_neg": -Sum(Where(held, _on_axes(b, at_node)), over=("p", "r", "ud"))},
                    rhs_terms={"zero": 0.0})
 
     # ─── EQ. ─── n_1_replacement ─────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_n v_n_1_deployed[o,n,d,t] + Σ_{(p,n) ∈ direct} v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n]
+    # Σ_n unit[o,d] · v_n_1_deployed[o,n,d,t] + Σ_{(p,n) ∈ direct} v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n]
     #   + elsewhere[o,d,t] − v_n_1_replaced[r,ud,g,f,d,t]  ≥  0        ∀ (o,d,t) with a block
     #   direct    = the providers in the network of u (of a line: on the side of u, after the split) that have no v_n_1_deployed (at u, or without effect on a line with a row), and
     #               the units of f itself: their reserve is at u and changes no flow
@@ -307,7 +319,7 @@ def add_constraints(b: "_Build") -> None:
     direct = _on_axes(b, direct.join(cells, on=CELL).select("p", "r", "ud", "n", "o", "g", "p_fail", "d", "t").sort("o", "p", "n", "d", "t"))
     lhs: dict = {"replaced_neg": -b.v_n_1_replaced}
     if b.v_n_1_deployed is not None:
-        lhs["deployed"] = Sum(b.v_n_1_deployed, over=("n",))
+        lhs["deployed"] = Sum(_deployed(b), over=("n",))
     if direct.height > 0:
         lhs["direct"] = Sum(Where(held, direct), over=("p", "n"))
     elsewhere, partly = _elsewhere(b)
