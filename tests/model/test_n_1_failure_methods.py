@@ -54,7 +54,7 @@ def _pairs(step, outage: str) -> list[str]:
 
 
 def _kinds(step) -> dict[str, str]:
-    return dict(step.flex_data.n_1_outage.rows())
+    return dict(step.flex_data.n_1_outage.select("o", "kind").rows())
 
 
 # ─── lines ─────────────────────────────────────────────────────────────────
@@ -106,6 +106,23 @@ def test_an_overload_that_is_paid_for_covers_the_outage_of_one_circuit_too(tmp_p
     assert step.obj / 8760.0 == pytest.approx(7500.0, rel=1e-7)
     mw, line, outage = largest_overload(step.flex_data, step.solution)
     assert (mw, line, outage) == (pytest.approx(200.0, abs=1e-4), "E", "D__all_circuits")
+
+
+@METHODS
+@pytest.mark.parametrize("wide", ["Z", "K__all_circuits", "K__all_circuits (of K)"])
+def test_a_line_with_the_name_of_an_outage(tmp_path_factory, method, wide) -> None:
+    """K of 2 x 100 MW (1000 MW/rad), a line of 500 MW (5000) and E of 90 MW (500) from A to B, demand 380.  Without the wide line E carries P / 3 <= 90: P = 270 (K: 2 P / 3 <= 200 is
+    P = 300).  Without all of K E carries P / 11.  The name of the wide line changes nothing, also where K alone would give the outage of all its circuits that name."""
+    lines = {"K": ("A", "B", PAIR), wide: ("A", "B", {"existing": 500.0, "reactance": 0.02}), "E": ("A", "B", {"existing": 90.0, "reactance": 0.2})}
+    step = _solve(tmp_path_factory, f"fm_name_{len(wide)}_{method[:3]}", dc_model(lines, 380.0), ["solve", SOLVE, "n_1_solve_method", b64(method)])
+    _assert_mw(step, gA=270.0, gB=110.0)
+    d = step.flex_data
+    all_of_k = {"Z": "K__all_circuits", "K__all_circuits": "K__all_circuits (of K)", "K__all_circuits (of K)": "K__all_circuits"}[wide]
+    assert sorted(d.n_1_outage.select("p", "kind", "o").rows()) == sorted([("E", "line", "E"), ("K", "all_circuits", all_of_k), ("K", "circuit", "K"), (wide, "line", wide)])
+    assert sorted(d.n_1_outage_arc.select(pl.col("p", "o").cast(pl.Utf8)).rows()) == sorted([("E", "E"), ("K", all_of_k), ("K", "K"), (wide, wide)])
+    assert (_pairs(step, wide), _pairs(step, all_of_k)) == (["E", "K"], sorted(["E", wide]))
+    report = {row["connection"]: row for row in line_report(d, step.solution, Steps(d, None)).iter_rows(named=True)}
+    assert (report["E"]["outage"], report["E"]["outage_kind"], abs(report["E"]["flow_after"])) == (wide, "line", pytest.approx(90.0, abs=1e-4))
 
 
 NEW = {"reactance": 0.1, "virtual_unitsize": 100.0, "capacity_integrality_method": "integer", "invest_method": "invest_no_limit", "invest_cost": 0.0, "fixed_cost": 8.76,

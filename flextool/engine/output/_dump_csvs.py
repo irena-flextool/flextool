@@ -276,7 +276,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "n_1_listed_outage": ("solve_data", "n_1_listed_outage.csv", {"g": "group", "p": "process"}),
     "n_1_unaffected": ("solve_data", "n_1_unaffected.csv", {"p": "process", "d": "period", "c": "case", "o": "outage"}),
     "n_1_split": ("solve_data", "n_1_split.csv", {"o": "outage", "p": "process", "d": "period", "c": "case"}),
-    "n_1_outage": ("solve_data", "n_1_outage.csv", {"o": "outage"}),
+    "n_1_outage": ("solve_data", "n_1_outage.csv", {"o": "outage", "p": "process"}),
     "p_post_outage_rating_ratio": ("solve_data", "post_outage_rating_ratio.csv",
                                    {"p": "process", "d": "period", "t": "time", "value": "value"}),
     "pdGroup_penalty_n_1_overload": ("solve_data", "pdGroup_penalty_n_1_overload.csv",

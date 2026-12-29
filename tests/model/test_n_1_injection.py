@@ -150,7 +150,7 @@ def _overload(step) -> dict[tuple[str, str], float]:
 def _outages(step) -> list[tuple[str, str]]:
     """``(name, kind)`` of the outages that take power from the network."""
     d = step.flex_data
-    return d.n_1_outage.join(d.n_1_injection.select("o"), on="o", how="semi").sort("o").rows() if d.n_1_injection is not None else []
+    return d.n_1_outage.join(d.n_1_injection.select("o"), on="o", how="semi").sort("o").select("o", "kind").rows() if d.n_1_injection is not None else []
 
 
 # ─── the town ──────────────────────────────────────────────────────────────

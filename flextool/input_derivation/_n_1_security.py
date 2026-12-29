@@ -5,7 +5,8 @@ and what reserve has to replace; ``n_1_outage_method`` *lines* leaves the units,
 a line or link with ``virtual_unitsize`` fails says its ``large_failure_method``, as for the reserve requirement.  Placed on the Provider:
 
 * ``input/n_1_monitored``  ``group, process``          the lines whose flow after an outage is limited
-* ``input/n_1_outage``     ``group, process, kind``    the outages of lines and of ``is_DC`` connections inside the network (:data:`KINDS`)
+* ``input/n_1_outage``     ``group, process, kind, name_of_all``    the outages of lines and of ``is_DC`` connections inside the network (:data:`KINDS`).  An
+  outage has the name of its process, and that of all its circuits or units together ``name_of_all`` (:func:`_names_of_all`)
 * ``input/n_1_injection``  ``group, process, outage, kind, node, reserve, updown, reserve_group, splits``    the outages that take power from
   the network at a node or stop taking it: units, storages and ``is_DC`` connections that leave the network; and (*splits*) the lines and
   links of ``input/n_1_outage`` with a ``large_failure_ratio`` at the node, for the time steps in which their outage splits the network.
@@ -125,6 +126,18 @@ def _outage_names(failures: "list[_Failure]") -> "dict[_Failure, str]":
     groups = several(lambda f: f[:4], lambda f: f.group)
     return {f: f.name + (f" at {f.node}" if f.process in nodes else "")
             + f" ({f.reserve} {f.updown}" + (f", {f.group}" if f[:4] in groups else "") + ")" for f in failures}
+
+
+def _names_of_all(processes: set[str], taken: set[str]) -> dict[str, str]:
+    """The name of the outage of all circuits or units of each of the *processes*: ``K__all_circuits``, and with `` (of K)`` behind it where another
+    connection or outage has that name (*taken*)."""
+    names: dict[str, str] = {}
+    for process in sorted(processes):
+        name = f"{process}__all_circuits"
+        while name in taken or name in names.values():
+            name += f" (of {process})"
+        names[process] = name
+    return names
 
 
 def _same_name(names: list[str]) -> list[str]:
@@ -322,8 +335,9 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     provider.put("input/n_1_monitored", pl.DataFrame(
         [(g, c) for g, lines in sorted(monitored.items()) for c in sorted(lines)],
         schema={"group": pl.Utf8, "process": pl.Utf8}, orient="row"))
+    name_of_all = _names_of_all({c for _g, c, _kind in outages}, {*net.endpoints, *outage_names.values()})
     provider.put("input/n_1_outage", pl.DataFrame(
-        outages, schema={"group": pl.Utf8, "process": pl.Utf8, "kind": pl.Utf8}, orient="row"))
+        [(*row, name_of_all[row[1]]) for row in outages], schema=dict.fromkeys(("group", "process", "kind", "name_of_all"), pl.Utf8), orient="row"))
     provider.put("input/n_1_unlisted", pl.DataFrame(
         unlisted, schema={"group": pl.Utf8, "process": pl.Utf8, "by_circuit": pl.Boolean}, orient="row"))
     provider.put("input/n_1_injection", pl.DataFrame(

@@ -743,7 +743,9 @@ network in that period: they have no values, and the solve is not known to be N-
     - *overload* — [MW] the largest flow above the rating after an outage, 0 when the line stays within its rating after all of them.
 - `n_1_worst_outage_dt_e` — each time step × (connection, parameter): the names of the outages. *outage* is the one of the loading and
   *overload_outage* the one of the overload, empty without an overload. The name is that of the line or `is_DC` connection that fails, with
-  `__all_circuits` when all its circuits or units fail together (`large_failure_method` *whole_flow* with `virtual_unitsize`). Of a line with *whole_flow* the outage of one circuit is there for the line itself only: the loading of the other lines is the one after the outage of all circuits. A unit, a storage or an `is_DC` connection
+  `__all_circuits` when all its circuits or units fail together (`large_failure_method` *whole_flow* with `virtual_unitsize`), and ` (of <line>)` behind that if another connection has this name. Of a line with *whole_flow* the outage of one circuit is
+  there for the line itself only: the loading of the other lines is the one after the outage of all circuits. In two cases it is there for the other lines too, because the outage of all circuits does not cover it: when that outage would
+  split the network without a line that the solve can build, and when the line has coarse time steps (`new_stepduration`) and other lines are in service in only a part of a coarse step. A unit, a storage or an `is_DC` connection
   that leaves the network, and a line with a `large_failure_ratio` that splits it, has the reserve that replaces its power behind its name, *coal (primary up)*, and also the node or the reserve
   group where it has several; a storage with the name of a unit or connection is called *coal (storage) (primary up)*, with *(storage)* as in the [reserve tables](#reserves). It is no outage in a time step in which it loses nothing, as a storage that charges.
 - `n_1_loading_d_e` — each period × (connection, parameter): *loading_max* [-], the largest loading; *overload_hours* [h/a], the hours a

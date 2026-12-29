@@ -269,7 +269,7 @@ def test_the_outage_of_a_link_moves_its_power_to_the_lines(tmp_path_factory) -> 
     for alt, link, mw, outage in (("n1_poles", {**poles, **ONE_CIRCUIT}, 130.0, ("link", "link_unit")), ("n1_bipole", poles, 100.0, ("link__all_circuits", "link_all_units"))):
         step = run(alt, link)
         _assert_mw(step, gA=mw, gB=160.0 - mw)
-        assert step.flex_data.n_1_outage.rows() == [outage]
+        assert step.flex_data.n_1_outage.select("o", "p", "kind").rows() == [(outage[0], "link", outage[1])]
 
 
 # ─── lines out of service ──────────────────────────────────────────────────

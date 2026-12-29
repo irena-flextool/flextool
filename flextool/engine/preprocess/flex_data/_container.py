@@ -865,13 +865,13 @@ class FlexData:
     n_1_switched_area: pl.DataFrame | None = None                # (p, n, d, c, value)
     n_1_in_service: pl.DataFrame | None = None                   # (p, d, c, units, whole, covered)
     n_1_listed_line: pl.DataFrame | None = None                  # (g, p)
-    n_1_listed_outage: pl.DataFrame | None = None                # (g, p, kind)
+    n_1_listed_outage: pl.DataFrame | None = None                # (g, p, kind, name_of_all)
     # Only in the data of the network that a solution built (apply_built_network): the lines and links that nothing is known about.
     n_1_unchecked: pl.DataFrame | None = None                    # (p, d, c)
     # For the results only: an outage without effect per line, the outages that split the network, what each outage is.
     n_1_unaffected: pl.DataFrame | None = None                   # (p, d, c, o)
     n_1_split: pl.DataFrame | None = None                        # (o, p, source, sink, sign, share, d, c)
-    n_1_outage: pl.DataFrame | None = None                       # (o, kind)
+    n_1_outage: pl.DataFrame | None = None                       # (o, p, kind)
     p_post_outage_rating_ratio: Param | None = None              # (p[, d][, t])
     pdGroup_penalty_n_1_overload: Param | None = None            # (g, d)
     p_connection_susceptance: Param | None = None                # (p,)
