@@ -472,15 +472,15 @@ def share_of(share: "Param | None", failing: pl.DataFrame, dt: pl.DataFrame, ful
     return Param(tuple(keys), out.with_columns(pl.col("value").fill_null(1.0)))
 
 
-def note_methods(b: "_Build", binaries: int) -> None:
-    """Note W-0114: the units whose method works as *full_subunit_always* in this solve; W-0115: the *binaries* of *exact_subunit* in a solve of more than
+def note_methods(b: "_Build", failing: set[str], binaries: int) -> None:
+    """Note W-0114: the units of *failing*, those with a requirement row, whose method works as *full_subunit_always* in this solve; W-0115: the *binaries* of *exact_subunit* in a solve of more than
     :data:`MANY_HOURS` of steps."""
     d = b.d
     chosen = dict(d.process_reserve_failure_method.select(pl.col("p", "method").cast(pl.Utf8)).iter_rows()) if _has_rows(
         getattr(d, "process_reserve_failure_method", None)) else {}
-    always = {p: chosen[p] for p in methods_in_use(d).get(FULL_SUBUNIT_ALWAYS, ()) if chosen[p] != FULL_SUBUNIT_ALWAYS}
+    always = {p: chosen[p] for p in methods_in_use(d).get(FULL_SUBUNIT_ALWAYS, ()) if p in failing and chosen[p] != FULL_SUBUNIT_ALWAYS}
     if always:
         run_warnings.note("W-0114", sorted(always), per_run=True, details=always)
     hours = float(d.p_step_duration.frame.lazy().select(pl.col("value").sum()).collect().item()) if d.p_step_duration is not None else float(d.dt.height)
     if binaries > 0 and hours > MANY_HOURS:
-        run_warnings.note("W-0115", methods_in_use(d)[EXACT_SUBUNIT], per_run=True, count=binaries)
+        run_warnings.note("W-0115", [p for p in methods_in_use(d)[EXACT_SUBUNIT] if p in failing], per_run=True, count=binaries)

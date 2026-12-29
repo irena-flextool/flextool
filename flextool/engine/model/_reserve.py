@@ -645,7 +645,8 @@ def add_variables(b: "_Build") -> None:
         if (index := _with_requirement(b, several, ("p", "d", "t"))) is not None:
             b.v_any_subunit_online = _coarse_flows.alias(
                 b, m.add_var("v_any_subunit_online", ("p", "d", "t"), _coarse_flows.domain(b, index), lower=0.0, upper=1.0, integer=True), index)
-        _failure.note_methods(b, b.v_full_unit_fails.frame.height if b.v_full_unit_fails is not None else 0)
+        _failure.note_methods(b, {p for part in n1.values() for p in part["fail_g"]["p_fail"].cast(pl.Utf8).to_list()},
+                              b.v_full_unit_fails.frame.height if b.v_full_unit_fails is not None else 0)
 
 
 def _with_requirement(b: "_Build", index: "list[pl.DataFrame]", dims: tuple[str, ...]) -> "pl.DataFrame | None":

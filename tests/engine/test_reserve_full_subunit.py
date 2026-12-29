@@ -1,10 +1,10 @@
-"""One unit of a plant with *integer* start-ups fails in the large-failure reserve requirement (``engine/model/_failure.py``, the exact rule).
+"""``large_failure_method`` *exact_subunit*: what one subunit of a plant can lose at most (``engine/model/_failure.py``), and random plants with every method.
 
-The town of ``test_reserve_one_unit_fails.py``: ``plant``, 3 units of 100 MW at 10 CUR/MWh with ``large_failure_ratio`` 1, and ``g2``, 100 MW
+The town of ``test_reserve_equal_share.py``: ``plant``, 3 units of 100 MW at 10 CUR/MWh with ``large_failure_ratio`` 1, and ``g2``, 100 MW
 at 50 CUR/MWh that can hold a share of its capacity as upward reserve; a shortfall costs 5000 CUR/MW.  Hand values, per hour.  What one unit
 loses, its own reserve included, is min(x + own, 100), x = the output of the plant and own = the reserve it holds.
 
-* **load 90 and 240**, no own reserve: 90 and 100.  Where the solve leaves out integers: 90/3 = 30 and 240/3 = 80.
+* **load 90 and 240**, no own reserve: 90 and 100.  (Without integers *exact_subunit* is *full_subunit_always*: 100.)
 * **own reserve**, load 90, the plant can hold 0.1 · 300 = 30: min(x + 30, 100) ≤ 30 + g2.  g2 can hold 70: x = 90 (100 ≤ 100).  60: either
   x + 30 ≤ 90, or 100 ≤ 90, which does not hold: x = 60 and g2 runs 30.  (The whole plant: x ≤ g2, 70 in the first case.)
 * **two plants**: plant (3 x 100) and ``big``, 2 units of 150 MW at 20 CUR/MWh.  Load 440: 300 + 140, one unit of ``big`` can carry its 140, more than
@@ -12,7 +12,7 @@ loses, its own reserve included, is min(x + own, 100), x = the output of the pla
 * **maintenance**: one of the three units is away.  Loads 200 and 90: 100 and 90.  Two away and load 90: one unit, 90, nothing to decide.
 * **a minimum output**: a profile keeps the plant at 0.4 · 300 = 120 MW or more: 100 in every step, nothing to decide.
 * **a coarse step**: one flow, one number of units online and one reserve per day, so one decision per day.
-* **built in the same solve**, 2 units and one more built, load 240: the new capacity fails with the unit, 240 − 100 = 140 (the linear rule: 120).  The
+* **built in the same solve**, 2 units and one more built, load 240: the new capacity fails with the unit, 240 − 100 = 140 (without integers a full subunit: 100).  The
   dispatch solve after it has 3 units: 100.
 * **a consumer**, downward reserve: efficiency 0.5, 0.4 at the minimum output 0.4, so a unit online draws 5/3 per MW of output and 1/3 of its 100 MW.
   A full unit draws 200 MW.  Output 120 with two units: 200 + 200/3 = 266.7, so 200.  Output 50 with one: 250/3 + 100/3 = 116.7.
@@ -23,15 +23,11 @@ loses, its own reserve included, is min(x + own, 100), x = the output of the pla
   200.  With *input_share_max* 0.7 and 0.5, and a ``large_failure_ratio`` 1 and 0.5: 140 of the first and 60 of the second, 170.
 * **two outputs** with ``large_failure_ratio`` 1 and 0.5: a full unit has all of its 100 MW at the first, so 100.  150 + 100 MW: 200, so 100.  50 + 60 MW:
   80.
-* **circuits**: a link of 2 x 100 MW from cheap power (20 CUR/MWh) to a town of 150 MW, where g2 runs 150 − f and can hold min(50, 100 − (150 − f)).  The
-  loss min(f, 100) is at least 50 more than that at every flow f, so the link carries all 150: 100 against 50.  A circuit carries one
-  direction, so 100 is right too for a link with a method of two flows that may hold reserve itself (``max_share`` not given), and with both ends in
-  the group.
 * **below one full unit** the need holds the plant's own reserve and all reserve counts: load 50, the plant holds 30 of the 80 that a
   timeseries asks for: need 80, counted 80.
-* **random plants** against a mixed-integer model of the test's own: per plant and step a choice between "all of the output and of the reserve" and
-  "one full unit", written without the number of units; and **random flows** the same way: a consumer with a *min_load_efficiency*, a unit with two inputs
-  and a link.  There no unit may lose more, with the reserve it holds, than the reserve and the shortfall of the group.
+* **random plants** with every method and every kind of start-ups against a mixed-integer model of the test's own, written from the table in
+  ``docs/reference/reserves.md``; and **random flows** the same way: a consumer with a *min_load_efficiency*, a unit with two inputs
+  and a link.  With the three methods of a full subunit no subunit may lose more, with the reserve it holds, than the reserve and the shortfall of the group.
 """
 from __future__ import annotations
 
@@ -431,13 +427,22 @@ def test_random_plants_against_a_model_of_its_own(tmp_path_factory) -> None:
     for process, flow in utf8(step.solution.value("v_flow")).select("p", "value").iter_rows():
         unit, case = process.rsplit("_", 1)
         found[case] += costs[unit] * sizes[process] * flow
-    shortfalls = 0
+    output, own = ({(p, t): v * sizes[p] for p, t, v in utf8(step.solution.value(name)).select("p", "t", "value").iter_rows()} for name in ("v_flow", "v_reserve"))
+    shortfalls = checked = 0
     for case, data in random_cases.items():
-        short = _report(step, case, "shortfall")
+        short, held = _report(step, case, "shortfall"), _report(step, case, "provided")
+        for (name, p), t in ((x, t) for x in data["plants"].items() if x[1]["method"] in METHODS[2:] for t in range(STEPS)):
+            # The most that one subunit can have of the output and of the reserve: the one that counts more first.
+            key = f"{name}_{case}", f"t{t + 1:04d}"
+            room, loss = p["size"], 0.0
+            for weight, mw in sorted(((p["ratio"], output[key]), (p["reliability"], own.get(key, 0.0))), reverse=True):
+                loss, room = loss + weight * min(mw, room), room - min(mw, room)
+            checked += loss > 1.0
+            assert held[t] + short[t] >= loss - 1e-4, (key, p["method"])
         shortfalls += any(s > 1.0 for s in short)
         found[case] += data["penalty"] * sum(short)
     assert found == {case: pytest.approx(_least_cost(data), rel=1e-6, abs=1e-2) for case, data in random_cases.items()}
-    assert 6 < shortfalls < 56 and _binaries(step) > 25 and step.solution._vars["v_any_subunit_online"].frame.height > 10
+    assert checked > 80 and 6 < shortfalls < 56 and _binaries(step) > 25 and step.solution._vars["v_any_subunit_online"].frame.height > 10
 
 
 # ─── random flows: a consumer with a part-load curve, a unit with two inputs, a link ───
