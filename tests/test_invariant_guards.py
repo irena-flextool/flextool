@@ -542,21 +542,30 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
 #: pandas and pyarrow, and what of polars needs one of them (its conversions, and the readers and writers that use them).
 _NOT_OURS = ("pandas", "pyarrow")
 _POLARS_WITH_THEM = frozenset({"to_pandas", "from_pandas", "to_arrow", "from_arrow", "use_pyarrow", "pyarrow_options", "from_dataframe",
-                               "write_database", "scan_pyarrow_dataset", "read_delta", "scan_delta", "write_delta"})
+                               "write_database", "scan_pyarrow_dataset", "read_delta", "scan_delta", "write_delta",
+                               "sink_delta", "read_database", "read_database_uri", "scan_iceberg", "write_iceberg"})
 _MAY_USE_THEM = re.compile("|".join(sorted({*_NOT_OURS, *_POLARS_WITH_THEM})))
 
 
 def _uses_of_pandas(tree: ast.Module) -> list[tuple[int, str]]:
     """(line, what) of each import of pandas or pyarrow, also inside a function or by name, and of each name of
-    :data:`_POLARS_WITH_THEM`.  Comments and other texts may name them."""
+    :data:`_POLARS_WITH_THEM`, also in a ``getattr``.  Comments and other texts may name them; code in a text (``exec``, a
+    child process) is not looked at."""
     hits = []
+    importers = {"import_module", "__import__"} | {
+        alias.asname for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == "importlib"
+        for alias in node.names if alias.name == "import_module" and alias.asname}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
-            names = [node.module or "", *(alias.name for alias in node.names if alias.name in _POLARS_WITH_THEM)]
-        elif isinstance(node, ast.Call) and (getattr(node.func, "attr", None) or getattr(node.func, "id", None)) in ("import_module", "__import__"):
-            names = [arg.value for arg in node.args[:1] if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+            of_polars = (node.module or "").split(".")[0] == "polars"      # (FlexTool has a read_database of its own)
+            names = [node.module or "", *(alias.name for alias in node.names if of_polars and alias.name in _POLARS_WITH_THEM)]
+        elif isinstance(node, ast.Call):
+            called = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+            texts = (node.args[:1] + [keyword.value for keyword in node.keywords if keyword.arg == "name"] if called in importers
+                     else node.args[1:2] if called == "getattr" else [])
+            names = [text.value for text in texts if isinstance(text, ast.Constant) and isinstance(text.value, str)]
         elif isinstance(node, ast.Attribute):
             names = [node.attr]
         elif isinstance(node, ast.keyword):
@@ -583,9 +592,17 @@ def test_the_program_does_not_use_pandas_or_pyarrow():
 @pytest.mark.parametrize("line", [
     "import pandas as pd", "def f():\n    from pandas import DataFrame", "import pyarrow.parquet as pq", "pd = importlib.import_module('pandas')",
     "pa = __import__('pyarrow')", "frame.to_pandas()", "pl.from_pandas(x)", "from polars import from_arrow", "a = t.to_arrow()",
-    "pl.read_parquet(p, use_pyarrow=True)", "frame.write_database('t', url)"])
+    "pl.read_parquet(p, use_pyarrow=True)", "frame.write_database('t', url)", "importlib.import_module(name='pandas.api')",
+    "from importlib import import_module as load\nload('pyarrow')", "getattr(frame, 'to_pandas')()", "pl.read_database_uri(q, uri)",
+    "pl.read_database(q, connection)", "pl.scan_iceberg(t)", "frame.write_iceberg(t, mode='append')", "frame.sink_delta(t)"])
 def test_the_pandas_check_finds(line):
-    assert _uses_of_pandas(ast.parse(line))
+    assert _MAY_USE_THEM.search(line) and _uses_of_pandas(ast.parse(line))
+
+
+def test_the_pandas_check_leaves_other_names_alone():
+    assert not _uses_of_pandas(ast.parse(
+        "from flextool.export_to_tabular.db_reader import read_database\nread_database(url)\ngetattr(frame, 'to_dicts')\n"
+        "import_module('polars')\nmeta['pandas']"))
 
 
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)

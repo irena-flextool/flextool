@@ -7,7 +7,7 @@ the level (its letter in ``map_dimensions_for_plots``, :func:`level_kind`):
 
 * :data:`TIME` (periods, steps, solves, stochastic stages and branches): the order of the result table;
 * :data:`ENTITY` (entities, groups, scenarios): alphabetical without regard to case, numbers as numbers
-  (:func:`natural_key`);
+  (:func:`~flextool.common_utils.natural_order.natural_key`);
 * :data:`CATEGORY` (FlexTool's own categories: cost types, flow kinds): the order of the result table.
 
 Where a time-like level comes in several orders (the steps of compared scenarios, of the periods or of the rolls), the
@@ -16,11 +16,11 @@ them.
 """
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from heapq import heapify, heappop, heappush
 from itertools import chain, groupby, pairwise
 
+from flextool.common_utils.natural_order import natural_key
 from flextool.plot_outputs.color_template import template_label_order
 
 TIME, ENTITY, CATEGORY = "time", "entity", "category"
@@ -47,13 +47,6 @@ def level_kind(level: str, letter: str) -> str:
     if level.lower() in TIME_LEVELS or letter in _TIME_LETTERS:
         return TIME
     return ENTITY if letter in _ENTITY_LETTERS else CATEGORY
-
-
-def natural_key(label: str) -> tuple:
-    """The sort key of entity labels: case ignored, runs of digits as numbers (``node2`` before ``node10``); labels that
-    differ in case or leading zeros only, by code point."""
-    parts = re.split(r"([0-9]+)", label.casefold())
-    return tuple(int(part) if i % 2 else part for i, part in enumerate(parts)), label
 
 
 def settings_labels(template: Mapping | None, level: str) -> list[str]:

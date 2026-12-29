@@ -7,16 +7,20 @@ parameter values and scenarios out of it (:mod:`flextool.process_inputs.sheet_ma
 from __future__ import annotations
 
 import csv
+import io
 import json
 import logging
+import re
 import sys
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from spinedb_api import Array, Map, SpineDBAPIError, from_database, to_database
 from spinedb_api.parameter_value import IndexedValue
 
-from flextool.process_inputs.cell_workbook import Table, TableWorkbook, as_table
+from flextool.common_utils.natural_order import ascends, natural_key, time_order
+from flextool.process_inputs.cell_workbook import Row, Table, TableWorkbook, as_table
 from flextool.process_inputs.sheet_mapping import AS_READ, OTHER_COLUMNS, Extracted, extract
 
 # Backward-compatible remapping for parameter *names* that older
@@ -153,6 +157,22 @@ def _remap_value(value: Any, parameter_name: str) -> Any:
 def _header_text(cell: Any) -> Optional[str]:
     """A header cell as stripped text, or ``None`` for an empty cell."""
     return None if cell is None else str(cell).strip() or None
+
+
+def _split_cells(cells: List[str]) -> List[str]:
+    """What looks like one cell that an unquoted comma split in two: a decimal comma (``5,5``), a name with a comma and a
+    space."""
+    return [f"{first},{second}" for first, second in pairwise(cells)
+            if (re.fullmatch(r"\s*[+-]?[0-9]+", first) and re.fullmatch(r"[0-9]+\s*", second))
+            or (first.strip() and second.strip() and second[0] == " ")]
+
+
+def _step_back(steps: List[Any]) -> Optional[Tuple[str, str]]:
+    """The first two neighbours of *steps* in descending order, when the steps differ by their numbers only (``t0002``,
+    ``t0001``); names of other kinds have no order of their own."""
+    if len({re.sub(r"[0-9]+", "0", str(step)) for step in steps}) != 1 or ascends(list(map(str, steps))):
+        return None
+    return next(((str(a), str(b)) for a, b in pairwise(steps) if natural_key(str(b)) < natural_key(str(a))), None)
 
 
 class TabularReader:
@@ -340,7 +360,7 @@ class TabularReader:
                 )
             placement.append(actual)
 
-        result = [[None if actual is None else row[actual] for actual in placement] for row in table]
+        result = [Row([None if actual is None else row[actual] for actual in placement], row.number) for row in table]
         # Header cells given under a legacy name carry the current name, so
         # the parameter they define is the current one.
         for pos, actual in enumerate(placement):
@@ -379,8 +399,9 @@ class TabularReader:
 
         header_rows = []
         for name in expected:
-            row = list(table[first_at[name]]) if name in first_at else [None] * len(table[0])
+            row = Row([None] * len(table[0]), None)
             if name in first_at:
+                row = Row(table[first_at[name]], table[first_at[name]].number)
                 row[label_column] = name
             header_rows.append(row)
         return header_rows + table[len(labels):]
@@ -494,6 +515,8 @@ class TabularReader:
         # (class, parameter, alternative) -> [(entity, missing periods)]
         sparse: Dict[Tuple, list] = {}
         without_index = 0
+        # order of the periods -> the solves whose rows have another
+        reordered: Dict[Tuple, list] = {}
         value_type, index_name = extracted.value_type, extracted.index_name
 
         # A period sheet ('_p') gives each parameter per period; a blank
@@ -503,6 +526,7 @@ class TabularReader:
         sheet_periods: list = []
         if value_type == 'map' and index_name == 'period' and table_name.endswith('_p'):
             sheet_periods = list(dict.fromkeys(self.model_periods + extracted.index_labels))
+            sheet_periods = [sheet_periods[at] for at in time_order(list(map(str, sheet_periods)))]
 
         for col_name, cells in extracted.values:
             if value_type == 'constant':
@@ -564,7 +588,21 @@ class TabularReader:
                         indexes = [p for p in sheet_periods if p in present]
                         values = [present[p] for p in indexes]
                 if index_name == 'period':
+                    # The model takes the order of the periods of a solve as
+                    # their order in time.
+                    sheet_order = list(map(str, indexes))
+                    if not ascends(sheet_order, decimals_only=True):
+                        order = time_order(sheet_order)
+                        indexes, values = [indexes[at] for at in order], [values[at] for at in order]
+                        if table_name == 'solve_period':
+                            solves = reordered.setdefault(tuple(dict.fromkeys(indexes)), [])
+                            solves.append(f"{'/'.join(map(str, col_name[3]))} (alternative {col_name[2]})")
                     self.period_keys_seen.update(dict.fromkeys(indexes))
+                if index_name == 'timestep' and (steps := _step_back(indexes)):
+                    self.warn(
+                        f"Sheet '{table_name}': the time steps of {'/'.join(map(str, col_name[3]))} (alternative {col_name[2]}) are "
+                        f"not in ascending order ({steps[0]} stands before {steps[1]}); the model takes them in the order of the sheet."
+                    )
                 self._write_parameter_value(db_map, col_name, lambda: Map(indexes, values, index_name=index_name), 'a map',
                                             table_name, mapping_name, errors, overrides)
 
@@ -582,6 +620,12 @@ class TabularReader:
         for (cls, param, alt), count in zero_filled.items():
             print(f"\n  Note: sheet '{table_name}': {count} {cls} '{param}' map(s) in alternative "
                   f"'{alt}' leave periods blank; a blank lower limit is no limit, written as 0.")
+        for periods, solves in reordered.items():
+            self.warn(
+                f"Sheet '{table_name}': the periods of {', '.join(dict.fromkeys(solves))} do not ascend by their "
+                f"names; the model takes them in the order {', '.join(map(str, periods))}. If this is not the order in time, rename the "
+                f"periods so that they ascend."
+            )
         if without_index:
             self.warn(
                 f"Sheet '{table_name}': {without_index} value(s) are in rows without a {index_name or 'timestep'}; "
@@ -700,7 +744,9 @@ class TabularReader:
         return workbook.table(physical_sheet), self.get_table_column_types(sheet_name)
 
     def read_csv_file(self, csv_file_path: str) -> Tuple[Table, Dict[str, str]]:
-        """Read the CSV file of a table of the specification; returns what :meth:`read_excel_sheet` does."""
+        """Read the CSV file of a table of the specification; returns what :meth:`read_excel_sheet` does.  Raises
+        ``ValueError`` for a file with a row whose cells are shifted by a comma (:meth:`_check_width`) or with
+        a quotation mark that is not closed."""
         file_path = Path(csv_file_path)
         filename = file_path.name
 
@@ -709,26 +755,71 @@ class TabularReader:
             self.logger.info(f"Skipping {filename} - not in selected tables")
             return [], {}
 
-        with open(file_path, encoding='utf-8-sig', newline='') as f:
-            rows = [row for row in csv.reader(f) if row]
+        text = file_path.read_bytes().decode('utf-8-sig')
+        # After a quotation mark that is not closed the rest of the file would be one cell.  Only a strict reader says so;
+        # it also refuses what others read, so it is for files where a mark can be missing.
+        reader = csv.reader(io.StringIO(text, newline=''), strict=text.count('"') % 2 == 1)
+        try:
+            lines = [(reader.line_num, row) for row in reader if row]
+        except csv.Error as e:
+            raise ValueError(f"{filename}, line {reader.line_num}: {e}. A quotation mark that is not closed is the likely "
+                             "cause. The file is not imported.") from e
+        self._check_width(filename, lines)
         # Every cell of a CSV file is text, so the columns that the spec does not type need a type here.
-        return as_table(rows), {**self.get_table_column_types(filename), OTHER_COLUMNS: AS_READ}
+        return as_table([row for _line, row in lines], [line for line, _row in lines]), {**self.get_table_column_types(filename), OTHER_COLUMNS: AS_READ}
+
+    def _check_width(self, filename: str, lines: List[Tuple[int, List[str]]]) -> None:
+        """Refuse a file in which a row below the heading row is wider than that row and the first line: a comma without
+        quotation marks (``5,5``) split a cell, and the cells after it stand in the wrong columns.  Extra cells that are all
+        empty are no fault, but a shifted row can end with them too: it is refused when it has as many cells that look split.
+        Any other row wider than the heading row is a warning: a comma at the end of every line but the heading, or notes
+        beside the data."""
+        heading = self.get_table_layout(filename).get('header_row', self.get_table_options(filename).get('row', 0))
+        if len(lines) <= heading:
+            return
+        width = len(lines[heading][1])
+        widest = max(width, len(lines[0][1]))
+        shifted, wide = [], []
+        for line, row in lines[heading + 1:]:
+            if len(row) <= width or not any(cell.strip() for cell in row):
+                continue
+            if len(row) > widest and (any(cell.strip() for cell in row[width:]) or len(_split_cells(row)) >= len(row) - width):
+                shifted.append((line, row))
+            else:
+                wide.append(line)
+        if shifted:
+            line, row = shifted[0]
+            split = next(iter(_split_cells(row)), None)
+            raise ValueError(
+                f"{filename}, line {', '.join(str(line) for line, _row in shifted[:5])}{', ...' if len(shifted) > 5 else ''}: "
+                f"more cells ({len(row)}) than the heading row ({width}), so the cells after the extra one would be read in the "
+                f"wrong columns. The likely cause is a comma inside a cell{f' (such as {split!r})' if split else ''}: write a "
+                "decimal point, or put the cell in quotation marks. The file is not imported.")
+        if wide:
+            self.warn(
+                f"{filename}, line {', '.join(map(str, wide[:5]))}{', ...' if len(wide) > 5 else ''}: more cells than the heading "
+                f"row; those beyond it are not imported. Check that no number or name has a comma in it without quotation marks: "
+                f"its row would be shifted.")
 
     # ==================== Spine DB Processing Methods ====================
 
     def extract(self, table: Table, mapping: Dict[str, Any], table_options: Dict[str, Any],
                 column_types: Dict[str, str], table_name: str) -> Extracted:
         """What *mapping* takes out of a table (:func:`~flextool.process_inputs.sheet_mapping.extract`); cells that should
-        be numbers and are not are logged."""
+        be numbers and are not are left out with a warning."""
         extracted = extract(table[1:] if table_options.get('header') else table, mapping, column_types)
         # Translate legacy parameter names (renamed by later migrations) so the
         # values match a parameter definition instead of being dropped.
         extracted.values = [((ent_class, _PARAMETER_NAME_REMAP.get(parameter, parameter), alternative, entity), cells)
                             for (ent_class, parameter, alternative, entity), cells in extracted.values]
-        for column, cells in extracted.not_numbers:
-            shown = ", ".join(repr(str(cell)) for cell in cells[:3]) + (", ..." if len(cells) > 3 else "")
-            self.logger.warning(
-                f" Sheet '{table_name}', column {column} contains non-numeric values: {shown}. "
-                f"They are left out, the numbers of the column are imported.\n{' ':<30}"
+        for column, cells in extracted.not_numbers[:5]:
+            shown = ", ".join(f"{str(cell)!r} in row {number}" for number, cell in cells[:3])
+            self.warn(
+                f"Sheet '{table_name}', column '{column}': {shown}{f' and {len(cells) - 3} more' if len(cells) > 3 else ''}: "
+                f"not a number; left out, the other values of the column are imported."
             )
+        more = [column for column, _cells in extracted.not_numbers[5:]]
+        if more:
+            self.warn(f"Sheet '{table_name}': cells that are not numbers are left out in {len(more)} more column(s) too: "
+                      f"{', '.join(map(repr, more[:5]))}{', ...' if len(more) > 5 else ''}.")
         return extracted

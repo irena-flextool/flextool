@@ -354,7 +354,7 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                 raise ValueError(f"No specification found for sheet {table_name}")
 
             table_options = tabular_reader.get_table_options(table_name)
-            table = [row[table_options.get('column', 0):] for row in table[table_options.get('row', 0):]]
+            table = table[table_options.get('row', 0):]
 
             # Process each mapping in the table
             for mapping_name, mapping in mappings.items():

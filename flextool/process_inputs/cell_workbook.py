@@ -14,15 +14,26 @@ from __future__ import annotations
 
 import datetime
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 
 logger = logging.getLogger(__name__)
 
+
+class Row(list):
+    """The cells of a row of a table, with its *number* in the sheet (or line in the file), counted from 1."""
+
+    __slots__ = ("number",)
+
+    def __init__(self, cells: Iterable[Any], number: int | None) -> None:
+        super().__init__(cells)
+        self.number = number
+
+
 #: A table is a list of rows of one length; an empty cell is ``None``.
-Table = list[list[Any]]
+Table = list[Row]
 
 #: Texts that stand for an empty cell in a table (spreadsheet errors and the usual words for "no value").
 _EMPTY_TEXTS = frozenset({
@@ -127,10 +138,12 @@ def _table_value(value: Any) -> Any:
     return value
 
 
-def as_table(rows: list[list[Any]]) -> Table:
-    """*rows* as they were read, as a :data:`Table`: every row as wide as the widest."""
+def as_table(rows: list[list[Any]], numbers: Sequence[int] | None = None) -> Table:
+    """*rows* as they were read, as a :data:`Table`: every row as wide as the widest.  *numbers*: those of the rows (1, 2,
+    ... when not given)."""
     width = max(map(len, rows), default=0)
-    return [[_table_value(value) for value in row] + [None] * (width - len(row)) for row in rows]
+    return [Row([_table_value(value) for value in row] + [None] * (width - len(row)), number)
+            for row, number in zip(rows, numbers or range(1, len(rows) + 1))]
 
 
 def _openpyxl_rows(path: str | Path, sheet_name: str) -> list[list[Any]]:

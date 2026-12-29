@@ -14,6 +14,7 @@ numbers, and a value goes to the database one by one.
 """
 from __future__ import annotations
 
+import datetime
 import re
 from dataclasses import dataclass, field
 from math import prod
@@ -54,8 +55,8 @@ class Extracted:
     scenarios: list[str] = field(default_factory=list)
     #: (scenario, its alternatives by rank)
     scenario_alternatives: list[tuple[str, list[str]]] = field(default_factory=list)
-    #: The columns with cells that are not numbers where the specification wants numbers: (position, the cells).
-    not_numbers: list[tuple[int, list]] = field(default_factory=list)
+    #: The columns with cells that are left out because they are no numbers: (name of the column, (row number, cell) of each).
+    not_numbers: list[tuple[str, list[tuple[int, Any]]]] = field(default_factory=list)
 
 
 class _MappedSheet:
@@ -75,7 +76,8 @@ class _MappedSheet:
         n_header = -min(positions + [0])
         if len(table) < n_header:
             raise ValueError(f"the sheet ends before its header row {n_header}")
-        self.rows = table[max(n_header, mapping.get("read_start_row", 0)):]
+        self._start = max(n_header, mapping.get("read_start_row", 0))
+        self.rows = table[self._start:]
         labels = {position for position in positions if position >= 0} | set(mapping.get("skip_columns", ()))
         self.columns = [column for column in range(len(table[0]) if table else 0) if column not in labels]
         for map_type, rules in self.rules.items():
@@ -100,6 +102,13 @@ class _MappedSheet:
     def header(self, position: int) -> list:
         """The header row at a (negative) position."""
         return self.table[-position - 1]
+
+    def column_name(self, column: int) -> str:
+        """The name of a column for a message: its labels in the header rows (in the last row above the values, when no map
+        type is in the header)."""
+        rows = sorted({-position - 1 for places in self.places.values() for position in places if position < 0})
+        labels = [self.table[row][column] for row in rows or range(self._start)[-1:]]
+        return ", ".join(str(label) for label in labels if label is not None)
 
     def hidden(self, map_type: str) -> Any:
         """The value that the mapping itself gives a map type."""
@@ -188,7 +197,8 @@ def _entities(sheet: _MappedSheet, out: Extracted) -> None:
 
 
 def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -> None:
-    """The parameter values.  A map or array has the order of the sheet: that of a timeline is the order of its time steps."""
+    """The parameter values.  A map or array has the order of the sheet: that of a timeline is the order of its time steps.
+    (The reader puts the periods of a map in ascending order.)"""
     out.value_type = sheet.hidden("ParameterValueType") or "constant"
     out.index_name = "IndexName_0" if sheet.in_header("IndexName") else sheet.hidden("IndexName")
     # One column has all values when the parameter is not in the header.
@@ -231,23 +241,23 @@ def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -
 
 
 def _cells(sheet: _MappedSheet, columns: list[int], column_types: dict[str, str], out: Extracted) -> list[list]:
-    """The cells of *columns*, each column in the type that the specification gives it: a cell that is not the number it
-    wants is left empty and reported."""
+    """The cells of *columns*, each column in the type that the specification gives it.  A cell that is not the number it wants
+    is left empty and reported, and so is a date in a column of no type: no parameter of FlexTool is a date."""
     cells = []
     for column in columns:
         read = [row[column] for row in sheet.rows]
         column_type = column_types.get(str(column), column_types.get(OTHER_COLUMNS))
         if column_type == "string":
             read = [None if cell is None else str(cell) for cell in read]
-        elif column_type == AS_READ:
-            numbers = [_number(cell) for cell in read]
-            read = [cell if number is None else number for cell, number in zip(read, numbers)]
-        elif column_type == "float" and not all(isinstance(cell, bool) for cell in read):
-            numbers = [_number(cell) for cell in read]
-            not_numbers = [cell for cell, number in zip(read, numbers) if number is None and cell is not None]
-            if not_numbers:
-                out.not_numbers.append((column, not_numbers))
-            read = numbers
+        elif column_type != "float" or not all(isinstance(cell, bool) for cell in read):
+            wanted = [_number(cell) if column_type == "float" else _undated(cell) for cell in read]
+            left_out = [(row.number, cell) for row, cell, kept in zip(sheet.rows, read, wanted)
+                        if kept is None and cell is not None and str(cell).strip()]
+            if left_out:
+                out.not_numbers.append((sheet.column_name(column), left_out))
+            read = wanted
+            if column_type == AS_READ:
+                read = [cell if (number := _number(cell)) is None else number for cell in read]
         cells.append(read)
     return cells
 
@@ -267,6 +277,11 @@ def _one_type_of_numbers(cells: list[list], wants_numbers: list[bool], names: li
     for at, read in enumerate(cells):
         if numbers[at] and not whole[at]:
             cells[at] = [None if cell is None else float(cell) for cell in read]
+
+
+def _undated(cell: Any) -> Any:
+    """The cell, or ``None`` when a spreadsheet has a date, a time or a duration there."""
+    return None if isinstance(cell, (datetime.date, datetime.time, datetime.timedelta)) else cell
 
 
 def _number(cell: Any) -> int | float | None:
