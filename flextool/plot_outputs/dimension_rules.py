@@ -218,15 +218,19 @@ def _places(labels: pl.DataFrame, levels: Collection[str]) -> tuple[pl.DataFrame
     return found, places.to_numpy().astype(np.int64)
 
 
-def _collapsed(cells: PlotTable, over: Collection[str], value: pl.Expr) -> PlotTable:
-    """*cells* with one cell per label tuple of the levels that are not in *over*: *value* (of :data:`_CELLS`) over them."""
+def _collapsed(cells: PlotTable, over: Collection[str], value: pl.Expr, years: np.ndarray | float = 1.0) -> PlotTable:
+    """*cells* times *years* (:func:`_years`) with one cell per label tuple of the levels that are not in *over*: *value* (of
+    :data:`_CELLS`) over them.  An empty cell adds nothing; infinity times no years is no number, and empties the sum."""
     rows, at_row = _places(cells.rows, [level for level in cells.row_levels if level not in over])
     columns, at_column = _places(cells.columns, [level for level in cells.column_levels if level not in over])
     shape = len(columns), len(rows)
     if shape == cells.values.shape:
-        return replace(cells, rows=rows, columns=columns)
+        return replace(cells, rows=rows, columns=columns, values=cells.values * years)
     frame = pl.DataFrame({"at": (at_column[:, None] * len(rows) + at_row).ravel(), "value": cells.values.ravel()},
                          nan_to_null=True)
+    if isinstance(years, np.ndarray):
+        years = pl.Series(np.broadcast_to(years, cells.values.shape).ravel(), nan_to_null=True)
+        frame = frame.with_columns(pl.col("value") * years)
     values = frame.group_by("at", maintain_order=True).agg(value)["value"]      # the places in ascending order
     return replace(cells, rows=rows, columns=columns, values=values.fill_null(np.nan).to_numpy().reshape(shape))
 
@@ -241,7 +245,10 @@ def period_weights(table: PlotTable | None) -> pl.DataFrame | None:
     if table is None or table.is_empty:
         return None
     scenario = pl.col(ordering.SCENARIO_LEVEL) if ordering.SCENARIO_LEVEL in table.column_levels else pl.lit("")
-    labels = table.columns.select(scenario.alias("scenario")).join(
+    scenarios = table.columns.with_columns(scenario.alias("scenario")).select("scenario")
+    if scenarios.is_duplicated().any():
+        raise ValueError(f"the years of the periods need one column per scenario, not {len(scenarios)} columns")
+    labels = scenarios.join(
         table.rows.select(pl.col(table.row_levels[-1]).alias("period")), how="cross", maintain_order="left_right")
     return labels.select("period", "scenario", pl.Series("weight", table.values.ravel(), nan_to_null=True)).unique(
         ["period", "scenario"], keep="first", maintain_order=True)
@@ -263,9 +270,9 @@ def _summed(table: PlotTable, rule: dict[str, str], weights: pl.DataFrame | None
     named = [level for level in over if rule[level] in "yz" or level in table.column_levels
              or len(labels.values_of(level)) > 1]
     # 'y' and 'z' weight the periods; on another level (one that is a total already) they are a plain sum.
-    if "period" in table.row_levels and rule["period"] in "yz":
-        table = replace(table, values=table.values * _years(table, weights, mean=rule["period"] == "z"))
-    return _collapsed(table, over, _sum_or_empty()), named
+    weighted = "period" in table.row_levels and rule["period"] in "yz"
+    years = _years(table, weights, mean=rule["period"] == "z") if weighted else 1.0
+    return _collapsed(table, over, _sum_or_empty(), years), named
 
 
 def _years(table: PlotTable, weights: pl.DataFrame | None, *, mean: bool) -> np.ndarray:
