@@ -3602,7 +3602,7 @@
         "str"
       ],
       "n_1_outage_methods",
-      "[choice] What N-1 security takes as outages when the group has no outage list of its own.\n- `lines_and_plants` (default): every line, and the units, storages and `is_DC` connections whose loss a **reserve** must cover (`large_failure_ratio`).\n- `lines`: every line, and of those `is_DC` connections the ones **inside** the network. No units, storages or other connections.\n- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n- **No effect** when the group has units, storages or connections as members: they are the outages.",
+      "[choice] What N-1 security takes as outages when the group has no outage list of its own.\n- `lines_and_plants` (default): every line, and each unit, storage and `is_DC` connection whose loss a **reserve** must cover.\n- `lines`: every line, and of the `is_DC` connections the ones **inside** the network. No units, storages or other connections.\n- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n- **No effect** when the group has units, storages or connections as members: they are the outages.",
       "network"
     ],
     [
