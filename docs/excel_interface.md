@@ -186,7 +186,8 @@ A few practical notes:
   entity takes one header row per dimension.
 - The description row shows the unit of each parameter, the bracket its description starts with (`[MW]`,
   `[choice]`). The full description is in the note (comment) on that cell and on the parameter name: hover over
-  either to read it. The parameter reference right of the data shows each description in full, formatted.
+  either to read it. The parameter reference right of the data, a white box, shows each description in full, formatted:
+  each line on a row of its own, so the rows of the data keep their normal height.
 
 - Sheets whose parameter group was not selected at export time are simply
   absent. Re-export later if you decide to start editing them.

@@ -27,6 +27,10 @@
 - **FlexTool no longer requires pandas**, and it starts a run a little faster without it.  Your scripts still find pandas as long as
   `spinedb-api` is installed, which requires it (FlexTool installs `spinedb-api`).  The developer installation `.[dev]` has pandas and
   pyarrow for the tests.
+- **The rows of an exported input workbook have the normal height.**  Right of the data each parameter sheet lists its parameters with their
+  descriptions, and a description of several lines made its row, and the data on it, several lines high.  Now each line of a description
+  is on a row of its own, in a white box with a thin line between the parameters.  A workbook that you have keeps its high rows until it
+  is exported again; the import reads both.
 - **FlexTool 3.x workbooks are imported in about half the time** (3 s instead of 5 s for a large model).
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
   4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).  The raw
