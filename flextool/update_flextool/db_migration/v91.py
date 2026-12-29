@@ -205,6 +205,16 @@ _FAILURE_TEXTS: dict[str, str] = {
 }
 
 
+#: ``{class: {name: FlexTool's member}}``: the methods of version 91, which a run without a stored default reads as these members.
+V91_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
+    "connection": {_FAILURE: "whole_flow", _INTEGRALITY[1]: V91_INTEGRALITY_METHODS[0]},
+    "group": {"n_1_monitored_lines": "no", _OUTAGES[1]: V91_OUTAGE_METHODS[0]},
+    "solve": {_N_1_SOLVE[1]: V91_N_1_SOLVE_METHODS[0], _NETWORK[1]: V91_NETWORK_METHODS[0]},
+    "storage": {_FAILURE: "whole_flow"},
+    "unit": {_FAILURE: "whole_flow"},
+}
+
+
 def _failure_text(what: str, detail: str = "") -> tuple[str, str]:
     """The description of ``large_failure_ratio`` for *what* before and after version 91."""
     head = (f"[-] Share of the {what}'s flow whose loss the reserve must cover, e.g. 1.\n"

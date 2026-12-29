@@ -168,6 +168,7 @@ def _reset_parameter(db, d: DefaultDifference, definition, home: _Home,
         V90_METHOD_DEFAULTS,
         constraints_without_sense,
     )
+    from flextool.update_flextool.db_migration.v91 import V91_METHOD_DEFAULTS
 
     key = (d.entity_class, d.parameter)
     relying = scenarios_on_the_default(db, *key)
@@ -193,7 +194,8 @@ def _reset_parameter(db, d: DefaultDifference, definition, home: _Home,
         notes = tuple(f"now applies as {d.shipped}: {line}" for line in constraints_without_sense(db))
         can_change = bool(notes)
     else:
-        can_change = d.parameter not in V90_METHOD_DEFAULTS.get(d.entity_class, {}) and bool(relying)
+        read_alike = {**V90_METHOD_DEFAULTS.get(d.entity_class, {}), **V91_METHOD_DEFAULTS.get(d.entity_class, {})}
+        can_change = d.parameter not in read_alike and bool(relying)
         if can_change:
             notes = ("no value stands for an empty default, so nothing was written; FlexTool's default now counts for: "
                      + _names(sorted(relying)),)

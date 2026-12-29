@@ -27,6 +27,7 @@ from flextool.engine.input._storage_view import BUILT_IN_PARAMETERS
 from flextool.update_flextool import FLEXTOOL_DB_VERSION, database_copy, reset_defaults
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration.v90 import SENSE, V90_CHANGED_DEFAULTS, V90_METHOD_DEFAULTS
+from flextool.update_flextool.db_migration.v91 import V91_METHOD_DEFAULTS
 from flextool.update_flextool.frozen import freeze, sha256_of
 from flextool.update_flextool.reset_defaults import reset_database
 from flextool.update_flextool.shipped_defaults import default_differences
@@ -761,5 +762,7 @@ def test_the_names_are_in_the_shipped_schema() -> None:
     names = [reset_defaults._BRANCHING, reset_defaults._STORAGE_METHOD, SENSE, *V90_CHANGED_DEFAULTS,
              *(("storage", name) for name in BUILT_IN_PARAMETERS),
              *(("solve", name) for name in (reset_defaults._FORECASTS, *reset_defaults._INVESTS)),
-             *((cls, name) for cls, methods in V90_METHOD_DEFAULTS.items() for name in methods)]
+             *((cls, name) for table in (V90_METHOD_DEFAULTS, V91_METHOD_DEFAULTS) for cls, methods in table.items() for name in methods)]
     assert [key for key in names if key not in schema.parameters] == []
+    assert {(cls, name): member for cls, methods in V91_METHOD_DEFAULTS.items() for name, member in methods.items()} == {
+        (cls, name): schema.parameters[cls, name].default for cls, methods in V91_METHOD_DEFAULTS.items() for name in methods}
