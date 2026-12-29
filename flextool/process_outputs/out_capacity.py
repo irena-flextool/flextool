@@ -63,26 +63,33 @@ def _capacity(par, s, v, r, entities: pl.DataFrame, level: str) -> ResultTable:
 
     ``existing`` is the capacity before any decision (``par.entity_pre_existing``), not ``entity_all_existing``: that has the
     investments of the solves before, which are the ``invested`` of their period; the retirements are its ``divested``;
-    ``total`` has them all."""
+    ``total`` has them all.  A run that realizes no period (a stochastic one with forecasts only) has no period of its own: the table has those of
+    the existing capacity then."""
     entities = entities.select(pl.nth(0).alias("entity"))
+    periods = run_periods(s) or par.entity_pre_existing.rows["period"].to_list()
     invested, in_construction = _invested(par, s, r)
     parts = {"existing": _long(par.entity_pre_existing.pick(entities)), "invested": invested, "in_construction": in_construction,
              "divested": _divested(par, s, v, r), "total": _long(r.entity_all_capacity.with_levels(entity="process").pick(entities))}
     cells = pl.concat([part.select("entity", "period", "value", pl.lit(name).alias("parameter")) for name, part in parts.items()])
-    rows = entities.join(pl.DataFrame({"period": run_periods(s)}, schema={"period": pl.String}), how="cross", maintain_order="left_right")
+    rows = entities.join(pl.DataFrame({"period": periods}, schema={"period": pl.String}), how="cross", maintain_order="left_right")
     # A decision for a period that no solve realizes (a commissioning after the run) and those of other classes have no row here.
     return ResultTable.from_long(cells.rename({"entity": level}), rows=[level, "period"], columns=["parameter"], all_rows=rows.rename({"entity": level}),
                                  all_columns=pl.DataFrame({"parameter": CAPACITY_PARAMETERS}), outside="skip")
 
 
+def _label(entities: pl.DataFrame, s, level: str) -> str:
+    """The name of the first row level, *level*; in a run that realizes no period it has always been ``entity``."""
+    return level if run_periods(s) or not entities.height else "entity"
+
+
 def unit_capacity(par, s, v, r, debug):
     """Unit capacity by period"""
-    return _capacity(par, s, v, r, s.process_unit, "unit"), "unit_capacity_ed_p"
+    return _capacity(par, s, v, r, s.process_unit, _label(s.process_unit, s, "unit")), "unit_capacity_ed_p"
 
 
 def connection_capacity(par, s, v, r, debug):
     """Connection capacity by period"""
-    return _capacity(par, s, v, r, s.process_connection, "connection"), "connection_capacity_ed_p"
+    return _capacity(par, s, v, r, s.process_connection, _label(s.process_connection, s, "connection")), "connection_capacity_ed_p"
 
 
 def storage_flow_capacity(par, s, v, r, debug):

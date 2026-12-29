@@ -494,6 +494,18 @@ def _capacity_case(**sets) -> tuple:
     return par, s, v, r
 
 
+def test_capacity_of_a_run_that_realizes_no_period() -> None:
+    """Forecasts only: no period, no decision.  The table has the existing and the total capacity of the solve's periods; its first level is ``entity``."""
+    par, s, v, r = _capacity_case(d_realize_dispatch_or_invest=PERIODS[:0], ed_invest=members([], "entity", "period"), ed_divest=members([], "entity", "period"))
+    v.divest_built = v.divest_built.iloc[:0]
+    table = output_frames(unit_capacity, par, s, v, r)["unit_capacity_ed_p"]
+    assert list(table.index) == [("u", "p10"), ("u", "p5"), ("k", "p10"), ("k", "p5")] and table.index.names == ["entity", "period"]
+    assert values(table, "existing") == [30.0, 30.0, 7.0, 7.0] and values(table, "total") == [50.0, 55.0, 7.0, 7.0]
+    assert all(values(table, column) == [EMPTY] * 4 for column in ("invested", "in_construction", "divested"))
+    stored = output_frames(storage_capacity, par, s, v, r)["storage_capacity_ed_p"]
+    assert list(stored.index) == [("S", "p10"), ("S", "p5")] and stored.index.names == ["storage", "period"]
+
+
 def test_capacity_table() -> None:
     table = output_frames(unit_capacity, *_capacity_case())["unit_capacity_ed_p"]
     assert list(table.index) == [("u", "p10"), ("u", "p5"), ("k", "p10"), ("k", "p5")] and table.index.names == ["unit", "period"]
