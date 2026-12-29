@@ -201,7 +201,7 @@ NON_SYNC_FIELDS: tuple[str, ...] = (
 )
 DC_FIELDS: tuple[str, ...] = (
     "node_dc_power_flow", "connection_dc_power_flow", "node_reference_angle", "p_connection_susceptance",
-    "process_source_toSink_dc", "dc_line_period", "dc_line_out",
+    "process_source_toSink_dc", "dc_line_period", "dc_line_out", "dc_line_switched", "p_dc_line_most_units", "p_dc_line_big_m",
 )
 SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,

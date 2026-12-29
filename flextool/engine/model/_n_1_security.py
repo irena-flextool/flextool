@@ -142,15 +142,16 @@ def _on_steps_of_cases(d: "FlexData", pairs: pl.DataFrame) -> pl.DataFrame:
 
 
 def _refuse_lines_that_come_or_go(d) -> None:
-    """Raise when this solve can build a DC line from zero in the network of a protected line, or can take one out of service in
-    whole units: the factors are those of the lines in service, so they cannot tell a line that may or may not be there."""
+    """Raise when this solve can build an AC line from zero in the network of a protected line, or can take one out of service in
+    whole units (also with relaxed integers, where the line can be there in part): the factors are those of the lines in service, so they
+    cannot tell a line that may or may not be there."""
     arcs = dc_arcs_frame(d)
     if arcs is None:
         return
     arcs = arcs.select(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))
     capacity = line_capacity(d, arcs.select("p"))
     new = capacity.filter(from_zero())
-    whole = [] if d.relax_integrality or not _has_rows(d.process_whole_units) else d.process_whole_units["p"].cast(pl.Utf8).to_list()
+    whole = d.process_whole_units["p"].cast(pl.Utf8).to_list() if _has_rows(d.process_whole_units) else []
     going = capacity.filter(pl.col("p").is_in(whole) & (pl.col("shrinks") | pl.col("extended")))
     if new.height + going.height == 0:
         return

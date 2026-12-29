@@ -2,7 +2,13 @@
 
 Owns the variable v_angle and the rows dc_reference_angle_eq and dc_flow_eq: the flow on each DC arc equals
 the connection's susceptance times the voltage-angle difference of its end nodes.  One node per connected
-component of the period (node_reference_angle, preprocess/flex_data/_dc_network.py) has its angle pinned to 0.  The reverse flow
+component of the period (node_reference_angle, preprocess/flex_data/_dc_network.py) has its angle pinned to 0.
+
+A line in whole units that the solve can bring into the network or out of it (dc_line_switched) has the binary v_line_in_service: 1 exactly when
+it has capacity (line_in_service_{min,max}).  dc_flow_switched_{max,min} in place of dc_flow_eq hold its flow to the angle difference
+when it is in service, and leave both free, within a bound that no network reaches, when it is not.
+
+The reverse flow
 v_flow_back of the arcs, its capacity row and its node-balance terms belong to model/core/, which shares them
 with the other method_2way_1var_off arcs; :func:`nodeBalance_back_flow_terms` builds those balance terms.
 
@@ -22,7 +28,7 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Var
 
 from flextool.engine.input._axis_enums import cast_dim, join_aligned
-from flextool.engine.model import _coarse_flows
+from flextool.engine.model import _capacity, _coarse_flows
 from flextool.engine.model._common import _has_rows
 from flextool.engine.preprocess._provider_io import _provider_column, _provider_get
 
@@ -115,9 +121,9 @@ def load_data(inp_dir: str | Path, *, provider=None) -> dict:
 # Arcs
 
 
-# Bound of the non-reference angles: π truncated to 8 digits, the literal the angle bounds have always used
-# (a change would shift the LP's bound values).
-_PI_LITERAL = 3.14159265
+#: Bound of the non-reference angles: π truncated to 8 digits, the literal the angle bounds have always used
+#: (a change would shift the LP's bound values).
+ANGLE_BOUND = 3.14159265
 
 
 def dc_arcs_frame(d) -> pl.DataFrame | None:
@@ -153,7 +159,7 @@ def dc_arcs_frame(d) -> pl.DataFrame | None:
 
 
 def add_variables(b: _Build) -> None:
-    """Declare v_angle when the DC power-flow network is active."""
+    """Declare v_angle when the DC power-flow network is active, and v_line_in_service."""
     d = b.d
     if not has_feature(d) or d.dt is None or d.dt.height == 0:
         return
@@ -176,8 +182,21 @@ def add_variables(b: _Build) -> None:
     b.angle_steps = _angle_steps(b)
     b.v_angle = _coarse_flows.alias(
         b, b.m.add_var("v_angle", ("n", "d", "t"), _coarse_flows.domain(b, angle_idx, b.angle_steps),
-                       lower=-_PI_LITERAL, upper=_PI_LITERAL),
+                       lower=-ANGLE_BOUND, upper=ANGLE_BOUND),
         angle_idx, b.angle_steps)
+
+    switched = getattr(d, "dc_line_switched", None)
+    if not _has_rows(switched):
+        return
+    # ─── VAR. ─── v_line_in_service ──────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # v_line_in_service[p,d] ∈ {0, 1}   ∀ (p,d) ∈ dc_line_switched
+    #   dc_line_switched = the lines of process_whole_units whose capacity in d the solve can bring up from 0 (an investment, a life
+    #   extension) or down to 0 (a retirement, when no part of a unit stays)
+    # 1: line p has capacity in period d and is part of the network.  Continuous in [0, 1] with d.relax_integrality: a line built in part then
+    # follows its angles loosely, and the cost is a lower bound.
+    b.v_line_in_service = b.m.add_var("v_line_in_service", ("p", "d"), switched.select("p", "d"), lower=0.0, upper=1.0,
+                                      integer=not d.relax_integrality)
 
 
 def _angle_steps(b: _Build) -> pl.DataFrame:
@@ -194,10 +213,12 @@ def _angle_steps(b: _Build) -> pl.DataFrame:
 
 
 def add_constraints(b: _Build) -> None:
-    """dc_reference_angle_eq and dc_flow_eq, when the DC power-flow network is active."""
+    """dc_reference_angle_eq, line_in_service_{min,max}, dc_flow_eq and dc_flow_switched_{max,min}, when the DC power-flow network is
+    active."""
     if not b.has_proc or b.v_angle is None:
         return
     _eq_reference_angle(b)
+    _eq_line_in_service(b)
     _eq_dc_flow(b)
 
 
@@ -226,8 +247,40 @@ def _eq_reference_angle(b: _Build) -> None:
     )
 
 
+def _eq_line_in_service(b: _Build) -> None:
+    """line_in_service_{min,max}: a switched line is in service exactly when it has capacity, and a new line has one unit at most."""
+    d = b.d
+    most = getattr(d, "p_dc_line_most_units", None)
+    if most is None:
+        return
+    cells = most.frame.select("p", "d")
+    invested, retired = _capacity.process_in_service(b, cells.select("p").unique(), "_line")
+    decided = {name: term for name, term in (("invested", invested), ("retired", None if retired is None else -retired)) if term is not None}
+    existing = {} if d.p_process_existing_count is None else {"existing": d.p_process_existing_count}
+
+    # ─── EQ. ─── line_in_service_min / line_in_service_max ───────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # v_line_in_service[p,d] ≤ cap[p,d]                                      ∀ (p,d) ∈ dc_line_switched   (line_in_service_min)
+    # cap[p,d] ≤ most_units[p,d] · v_line_in_service[p,d]                    ∀ (p,d) ∈ dc_line_switched   (line_in_service_max)
+    # cap[p,d] ≤ most_units[p,d]                 ∀ (p,d) ∈ p_dc_line_most_units, ∉ dc_line_switched       (line_in_service_max)
+    #   cap[p,d] = existing_count[p,d] + invested[p,d] − retired[p,d]  units in service (model/_capacity.py)
+    #   most_units = max(1, existing_count) of a new line (no existing capacity given in any period), else what the line's limits allow
+    # A line is in the network exactly when it has a unit.  A new line has one at most, also when an earlier solve built it (the last form),
+    # because its reactance is that of one unit.
+    in_service, always = {}, most.frame
+    if b.v_line_in_service is not None:
+        b.m.add_cstr("line_in_service_min", over=d.dc_line_switched.select("p", "d"), sense="<=",
+                     lhs_terms={"in_service": b.v_line_in_service, **{name: -term for name, term in decided.items()}}, rhs_terms=existing)
+        in_service = {"in_service": -(b.v_line_in_service * most)}
+        always = join_aligned(most.frame, d.dc_line_switched, on=["p", "d"], how="anti")
+    b.m.add_cstr("line_in_service_max", over=cells, sense="<=", lhs_terms={**decided, **in_service},
+                 rhs_terms={**({"most": Param(("p", "d"), always)} if always.height else {}),
+                            **{name: -term for name, term in existing.items()}})
+
+
 def _eq_dc_flow(b: _Build) -> None:
-    """dc_flow_eq: flow on each DC arc from the angle difference of its end nodes."""
+    """dc_flow_eq, and dc_flow_switched_{max,min} of the switched lines: flow on each DC arc from the angle difference of its end
+    nodes."""
     d, v_flow, v_angle = b.d, b.v_flow, b.v_angle
     if v_flow is None or d.p_unitsize is None or d.p_connection_susceptance is None:
         return
@@ -239,7 +292,7 @@ def _eq_dc_flow(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # (v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t]) · unitsize[p]
     #   = susceptance[p] · (v_angle[s,d,t] − v_angle[k,d,t])
-    #   ∀ (p,s,k) ∈ DC arcs (dc_arcs_frame) with (p,d) ∈ dc_line_period, (d,t) ∈ dt with (p,d,t) ∉ dc_line_out
+    #   ∀ (p,s,k) ∈ DC arcs (dc_arcs_frame) with (p,d) ∈ dc_line_period, ∉ dc_line_switched, (d,t) ∈ dt with (p,d,t) ∉ dc_line_out
     # A line without capacity in d that the solve cannot give any is not in dc_line_period, and a line with availability
     # 0 in (d,t) is in dc_line_out: its flow is 0, and a row would hold the angles of its nodes equal.
     # Linearised AC flow: the signed flow (MW) on a DC arc follows the angle difference of its end nodes.
@@ -256,6 +309,10 @@ def _eq_dc_flow(b: _Build) -> None:
         over = over.join(d.dc_line_out, on=["p", "d", "t"], how="anti")
     if over.height == 0:
         return
+    switched = getattr(d, "dc_line_switched", None)
+    if switched is not None:
+        over_switched = over.join(switched, on=["p", "d"], how="semi")
+        over = over.join(switched, on=["p", "d"], how="anti")
     flow_signed = Where(v_flow, dc_arcs)
     if b.v_flow_back is not None:
         flow_signed = flow_signed - b.v_flow_back
@@ -266,14 +323,39 @@ def _eq_dc_flow(b: _Build) -> None:
                       frame=v_angle.frame.rename({"n": "sink"}), lower=v_angle.lower, upper=v_angle.upper)
     angle_diff = (Where(v_angle_src, dc_arcs.select("p", "source"))
                   - Where(v_angle_snk, dc_arcs.select("p", "sink"))) * d.p_connection_susceptance
-    _coarse_flows.add_row_rule_cstr(
-        b, "dc_flow_eq",
-        over      = over,
-        sense     = "==",
-        lhs_terms = {"flow": flow_signed * d.p_unitsize},
-        rhs_terms = {"angle_diff": angle_diff},
-        partition = _dc_partition(b, dc_arcs, over),
-    )
+    if over.height > 0:
+        _coarse_flows.add_row_rule_cstr(
+            b, "dc_flow_eq",
+            over      = over,
+            sense     = "==",
+            lhs_terms = {"flow": flow_signed * d.p_unitsize},
+            rhs_terms = {"angle_diff": angle_diff},
+            partition = _dc_partition(b, dc_arcs, over),
+        )
+    if switched is None or over_switched.height == 0:
+        return
+
+    # ─── EQ. ─── dc_flow_switched_max / dc_flow_switched_min ─────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # ± ((v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t]) · unitsize[p] − susceptance[p] · (v_angle[s,d,t] − v_angle[k,d,t]))
+    #   ≤ M[p,d,t] · (1 − v_line_in_service[p,d])
+    #   ∀ (p,s,k) ∈ DC arcs with (p,d) ∈ dc_line_switched, (d,t) ∈ dt with (p,d,t) ∉ dc_line_out      (+: _max, −: _min)
+    #   M (p_dc_line_big_m, MW) = susceptance · the largest angle difference that the ends of the line can have while it is out of service,
+    #   whatever else is built (preprocess/flex_data/_dc_network._switched_bounds, at most 2 · the bound of v_angle)
+    # A line in service follows the angles, as in dc_flow_eq; one without capacity has flow 0 (maxFlow) and leaves the angles free.
+    # Row rule (coarse steps): dc_flow_switched_max_coarse / dc_flow_switched_min_coarse, as dc_flow_eq_coarse, with the mean of M.
+    big_m = d.p_dc_line_big_m
+    lhs = {"flow": flow_signed * d.p_unitsize, "angle_diff": -angle_diff}
+    partition = _dc_partition(b, dc_arcs, over_switched)
+    for name, sense, sign in (("dc_flow_switched_max", "<=", 1.0), ("dc_flow_switched_min", ">=", -1.0)):
+        _coarse_flows.add_row_rule_cstr(
+            b, name,
+            over      = over_switched,
+            sense     = sense,
+            lhs_terms = {**lhs, "in_service": b.v_line_in_service * (big_m * sign)},
+            rhs_terms = {"bound": big_m * sign},
+            partition = partition,
+        )
 
 
 def _dc_partition(b: _Build, dc_arcs: pl.DataFrame, over: pl.DataFrame) -> "pl.DataFrame | None":

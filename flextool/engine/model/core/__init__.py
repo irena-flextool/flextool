@@ -43,6 +43,7 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_exact_forward[p,d,t]               exclusive_mip connection forward (a built-in storage's [_exact]
                                        charging), binary
   v_angle[n,d,t]                       voltage angle, rad in [−π, π]                          [_dc_power_flow]
+  v_line_in_service[p,d]               a line in whole units has capacity, 0 or 1             [_dc_power_flow]
   vq_n_1_overload_{forward,back}[p,d,t]
                                        flow of line p after an outage above its rating, MW    [_n_1_security]
   v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, MW     [_n_1_injection]
@@ -69,7 +70,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
   Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
                       combinedFlowLimit (charge + discharge of a combined_limit built-in storage);
                       flow_fix_eq (the flows a market stage holds);
-                      dc_reference_angle_eq, dc_flow_eq [_dc_power_flow];
+                      dc_reference_angle_eq, dc_flow_eq, dc_flow_switched_{max,min}, line_in_service_{max,min} (lines in whole
+                      units) [_dc_power_flow];
                       n_1_rating_{forward,back}, n_1_injection_rating_{forward,back} + overload penalty [_n_1_security];
                       n_1_deployment_limit, n_1_replacement, n_1_replaced_upper [_n_1_injection]
                       (the arc-local families of coarse processes — maxFlow, maxOutputSum, conversion_indirect,

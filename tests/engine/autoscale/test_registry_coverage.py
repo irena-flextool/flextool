@@ -250,6 +250,8 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # ``online_fix_eq_{linear,integer}`` (resolver strips the UC suffix to
     # the registered ``online_fix_eq`` base).
     "online_fix_eq_linear", "online_fix_eq_integer",
+    # lines in whole units — _dc_power_flow.py _eq_dc_flow
+    "dc_flow_switched_max", "dc_flow_switched_max_coarse", "dc_flow_switched_min", "dc_flow_switched_min_coarse",
     # capacity in whole units — _whole_units.py FAMILIES
     "wholeInvest_p", "wholeDivest_p", "wholeDivest_built_p", "wholeExtend_p",
     # Slice D per-path total caps — model/core/_invest.py ``_eq_invest_total_caps``

@@ -827,6 +827,11 @@ class FlexData:
     # connected part; the steps in which one of them has an availability of 0 (flex_data._dc_network).
     dc_line_period: pl.DataFrame | None = None                   # (p, d)
     dc_line_out: pl.DataFrame | None = None                      # (p, d, t)
+    # Lines in whole units that the solve can bring into the network or out of it, the most units of them (and of new lines that are there
+    # already), the bound of |flow − susceptance · angle difference| while they are out.  None without such a line.
+    dc_line_switched: pl.DataFrame | None = None                 # (p, d)
+    p_dc_line_most_units: Param | None = None                    # (p, d)
+    p_dc_line_big_m: Param | None = None                         # (p, d, t) MW
     node_reference_angle: pl.DataFrame | None = None             # (n, d)
     # N-1 security (flex_data._n_1_security): the flow of line p after outage o in the case c (the lines in service, and
     # how many circuits of each) of the period, the case of each step, the arcs of what fails, the group of each monitored line.

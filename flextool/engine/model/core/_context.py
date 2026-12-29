@@ -366,6 +366,7 @@ class _Build:
     vq_inertia: Var | None = None
     vq_non_synchronous: Var | None = None
     v_angle: Var | None = None
+    v_line_in_service: Var | None = None         # (p, d) of dc_line_switched, 0 or 1 (_dc_power_flow)
     angle_steps: pl.DataFrame | None = None      # (n, d, b_first, t) of the coarse-angle nodes (_dc_power_flow)
     # N-1 security (_n_1_security): the rows (p, o, d, t) to write, their coarse steps, the overloads (forward, back).
     n_1_rows: pl.DataFrame | None = None

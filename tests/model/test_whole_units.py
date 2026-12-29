@@ -19,8 +19,8 @@ the first period only: 1, then 2.  Load 130 then 70 with retirement: 2, then 1 o
 0.4 built: 3000 + 130 + 200 = 3330.  Whole: 2 kept, 1 built: 3000 + 100 + 500 = **3600** (2 kept: 4600; the 2.6 and 0.4 add up to 3 whole
 units too, but neither is whole).
 
-**AC line** of 100 MW beside the lines A-C and C-B (equal reactances), load 45, X = 1000 per line: any: 30 MW: 900 + 300 = 1200.  Whole: 900 + 1000
-= **1900** (not built it holds the angles of A and B equal, so nothing flows: 2250).
+**AC line** of 100 MW beside the lines A-C and C-B (equal reactances), load 45, X = 1000 per line: any: 30 MW: 900 + 300 = 1200 (not built it
+holds the angles of A and B equal, so nothing flows: 2250).  Whole: not built, A-C-B carries it all: **900**; load 180: ``test_lines_in_service``.
 """
 from __future__ import annotations
 
@@ -188,9 +188,9 @@ def test_relaxed_is_the_lp_of_linear(tmp_path_factory) -> None:
     assert_same_lp(linear, relaxed)
 
 
-def test_an_ac_line_is_built_whole(tmp_path_factory) -> None:
+def test_an_ac_line_is_built_whole_or_is_not_there(tmp_path_factory) -> None:
     beside = {name: (*ends, {"existing": 100.0, "reactance": 0.1}) for name, ends in (("ac", ("A", "C")), ("cb", ("C", "B")))}
-    for integer, units, cost in ((False, 0.3, 1200.0), (True, 1.0, 1900.0)):
+    for integer, units, cost in ((False, 0.3, 1200.0), (True, 0.0, 900.0)):
         step = _step(tmp_path_factory, f"wu_ac_{integer}", _model(
             {**CAN_BUILD, "reactance": 0.1}, 45.0, size=100.0, lines=beside, method="dc_power_flow_n_0", integer=integer))
         assert _decided(step) == {"p2020": pytest.approx(units, abs=1e-6)}
@@ -202,7 +202,8 @@ def test_an_ac_line_is_built_whole(tmp_path_factory) -> None:
     {**ENDS, "existing": 1.0, "invest_method": "invest_no_limit", "life_extension_cost": 1.0, "life_extension_years": 5.0},
 ], ids=["retired", "extended"])
 def test_n_1_security_of_a_line_that_can_go_whole_is_refused(tmp_path_factory, link) -> None:
-    """The line A-B beside A-C-B, 100 MW each: any size, no N-1 security, or no integers is accepted."""
+    """The line A-B beside A-C-B, 100 MW each: any size, or no N-1 security, is accepted.  With relaxed integers the line can be in the
+    network in part, which the factors of the outages do not know either."""
     beside = {name: (*ends, {"existing": 100.0, "reactance": 0.1}) for name, ends in (("ac", ("A", "C")), ("cb", ("C", "B")))}
 
     def solve(integer: bool = True, method: str = "dc_power_flow_n_1", **parameters):
@@ -210,11 +211,11 @@ def test_n_1_security_of_a_line_that_can_go_whole_is_refused(tmp_path_factory, l
         return _step(tmp_path_factory, "wu_n_1", _model({**link, "reactance": 0.1}, 0.0, loads={"p2020": 150.0, "p2025": 150.0}, x=1600.0,
                                                         size=100.0, lines=beside, method=method, integer=integer, extra=extra))
 
-    with pytest.raises(FlexToolConfigError, match="retire, or can extend beyond their lifetime, in whole units: link"):
-        solve()
+    for relaxed in ({}, {"reduce_unit_detail_method": "integers"}):
+        with pytest.raises(FlexToolConfigError, match="retire, or can extend beyond their lifetime, in whole units: link"):
+            solve(**relaxed)
     if "life_extension_cost" not in link:       # (an extension has a new line beside it)
-        for step in (solve(integer=False), solve(reduce_unit_detail_method="integers")):
-            assert step.solution.optimal
+        assert solve(integer=False).solution.optimal
     for step in (solve(method="dc_power_flow_n_0"), solve(reduce_network_detail_method="n_1")):
         assert step.solution.optimal
 

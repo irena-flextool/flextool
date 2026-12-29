@@ -1,7 +1,8 @@
-"""The graph of the DC power-flow lines: its connected networks and its bridges."""
+"""The graph of the DC power-flow lines: its connected networks, its bridges and the shortest paths in it."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+import heapq
+from collections.abc import Iterable, Mapping
 
 
 def network_of(nodes: Iterable[str], lines: Iterable[tuple[str, str]]) -> dict[str, str]:
@@ -60,4 +61,20 @@ def bridges(lines: Iterable[tuple[str, str, str]]) -> set[str]:
     return found
 
 
-__all__ = ["bridges", "network_of"]
+def shortest_from(start: str, neighbours: Mapping[str, Mapping[str, float]]) -> dict[str, float]:
+    """``{node: length of the shortest path from *start*}`` of the nodes it can reach; *neighbours* ``{node: {node: length of the line between
+    them}}``, lengths of 0 or above."""
+    found: dict[str, float] = {}
+    todo = [(0.0, start)]
+    while todo:
+        length, node = heapq.heappop(todo)
+        if node in found:
+            continue
+        found[node] = length
+        for other, further in neighbours.get(node, {}).items():
+            if other not in found:
+                heapq.heappush(todo, (length + further, other))
+    return found
+
+
+__all__ = ["bridges", "network_of", "shortest_from"]

@@ -104,6 +104,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "process_source_inertia", "process_sink_nonSync", "p_process_sink_inertia_constant",
     "p_process_source_inertia_constant", "process_delayed", "process_delayed__duration", "process_source_delayed",
     "process_source_undelayed", "p_delay_history_input", "p_process_delay_weight", "connection_dc_power_flow", "dc_line_period", "dc_line_out",
+    "dc_line_switched", "p_dc_line_most_units", "p_dc_line_big_m",
     "n_1_pair", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_unaffected", "n_1_split", "n_1_injection", "n_1_injection_line", "n_1_transfer", "p_post_outage_rating_ratio",
     "p_connection_susceptance", "p_pdt_varCost_source", "p_pdt_varCost_sink", "p_pdt_varCost_process",
     # start-up input draws (STARTUP_FIELDS): their nodes are the unit's region's or shared (_validate_startup_nodes)

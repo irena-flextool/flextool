@@ -264,7 +264,7 @@ def add_cstr(b: "_Build", name: str, *, over: pl.DataFrame, sense: str, lhs_term
     #             connection_reserve_{up,down}_coarse, connection_reserve_{up,down}_online{sfx}_coarse,
     #             connection_reserve_{up,down}_exact_coarse, reserve_storage_up_floor_coarse,
     #             reserve_storage_down_headroom_coarse, maxFlow_exact_{forward,reverse}_coarse; by the row rule
-    #             (add_row_rule_cstr): dc_flow_eq_coarse, capacityMargin_coarse, inertia_constraint_coarse,
+    #             (add_row_rule_cstr): dc_flow_eq_coarse, dc_flow_switched_{max,min}_coarse, capacityMargin_coarse, inertia_constraint_coarse,
     #             non_sync_constraint_coarse, {max,min}Instant_flow_coarse,
     #             process_constraint_{equal,less_than,greater_than}_coarse,
     #             process_constraint_less_than_with_fee_below_coarse, process_constraint_greater_than_with_fee_above_coarse,

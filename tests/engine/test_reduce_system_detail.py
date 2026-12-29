@@ -284,8 +284,8 @@ def test_field_lists_cover_the_system_frames_by_their_columns(tmp_path_factory) 
     plain = _frames(_solve(tmp_path_factory, "rs_dc_plain", ents,
                            [v for v in vals if v[2] != "transfer_method"]).flex_data)
     only_dc = set(dc) - set(plain)
-    # dc_line_out needs a line with an availability of 0: none here.
-    expected = set(DC_FIELDS) - {"dc_line_out"}
+    # dc_line_out needs a line with an availability of 0, the others one whose capacity is decided in whole units: none here.
+    expected = set(DC_FIELDS) - {"dc_line_out", "dc_line_switched", "p_dc_line_most_units", "p_dc_line_big_m"}
     assert only_dc - {"process_source_sink_2way_1var"} == expected, only_dc ^ expected
 
 

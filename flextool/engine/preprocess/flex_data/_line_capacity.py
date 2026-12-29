@@ -65,6 +65,18 @@ def line_capacity(flex_data: FlexData, procs: pl.DataFrame) -> pl.DataFrame:
         *(pl.col(flag).fill_null(False) for flag in ("built", "extended", "shrinks"))).sort("p", "d")
 
 
+def most_capacity(flex_data: FlexData, procs: pl.DataFrame) -> pl.DataFrame:
+    """``(p, d, most)`` (Utf8 keys), MW: the most capacity that each connection of *procs* ``(p)`` can have in each period: what it has and what
+    the decisions of this solve can add within the connection's own limits (``p_flow_upper``; ``max_flow_for_unconstrained_variables``
+    without a limit)."""
+    keys = ["p", "d"]
+    size = keys_utf8(frame_of(flex_data.p_unitsize).lazy().select("p", size="value"), ["p"])
+    return (keys_utf8(promote_param_to_dt(flex_data.p_flow_upper, flex_data.dt).select(*keys, "value"), keys)
+            .join(keys_utf8(procs.lazy().select("p").unique(), ["p"]), on="p", how="semi")
+            .group_by(keys).agg(pl.col("value").max()).join(size, on="p", how="left")
+            .select(*keys, most=pl.col("value") * pl.col("size")).sort(keys).collect())
+
+
 def in_network() -> pl.Expr:
     """Over :func:`line_capacity`: the line has capacity in the period, or this solve can give it some."""
     return (pl.col("mw") > 0.0) | pl.col("built") | pl.col("extended")
@@ -146,4 +158,4 @@ def units_in_service(d: FlexData, members: pl.DataFrame) -> "pl.LazyFrame | None
     return units.with_columns(value=pl.col("built") * pl.col("available"))
 
 
-__all__ = ["NO_CAPACITY", "ONE_UNIT", "former_count", "from_zero", "in_network", "line_capacity", "units_in_service"]
+__all__ = ["NO_CAPACITY", "ONE_UNIT", "former_count", "from_zero", "in_network", "line_capacity", "most_capacity", "units_in_service"]

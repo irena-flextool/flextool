@@ -50,7 +50,7 @@ from flextool.engine.preprocess._line_graph import bridges, network_of
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
-from flextool.engine.preprocess.flex_data._dc_network import steps_out
+from flextool.engine.preprocess.flex_data._dc_network import lines_in_service, steps_out, susceptances
 from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, former_count, in_network, line_capacity, units_in_service
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, outage_factors, transfer_factors
 from flextool.engine.preprocess.params._direct._common import _filter_param_by_periods
@@ -107,18 +107,11 @@ def _cases(flex_data: FlexData, links: set[str], units: dict[tuple[str, str], di
     """``n_1_case`` and ``(period, case, lines and links in service, those of more than one unit with their number)`` of every case; *units*:
     :func:`_units`."""
     link_period = line_capacity(flex_data, pl.DataFrame({"p": sorted(links)}, schema={"p": pl.Utf8})).filter(in_network())
-    there: dict[str, set[str]] = {}
-    for p, d in (*flex_data.dc_line_period.select(pl.col("p", "d").cast(pl.Utf8)).iter_rows(), *link_period.select("p", "d").iter_rows()):
-        there.setdefault(d, set()).add(p)
-    out: dict[tuple[str, str], set[str]] = {}
-    for frame in (flex_data.dc_line_out, steps_out(flex_data, link_period)):
-        for p, d, t in () if frame is None else frame.select(pl.col("p", "d", "t").cast(pl.Utf8)).iter_rows():
-            out.setdefault((d, t), set()).add(p)
+    there = pl.concat([frame.select(pl.col("p", "d").cast(pl.Utf8)) for frame in (flex_data.dc_line_period, link_period)])
     number: dict[tuple[str, frozenset[str], tuple[tuple[str, float], ...]], int] = {}
     count: dict[str, int] = {}
     rows = []
-    for d, t in flex_data.dt.select(pl.col("d", "t").cast(pl.Utf8)).iter_rows():
-        in_service = frozenset(there.get(d, set()) - out.get((d, t), set()))
+    for (d, t), in_service in lines_in_service(flex_data, there, [flex_data.dc_line_out, steps_out(flex_data, link_period)]).items():
         key = (d, in_service, tuple((p, n) for p, n in units.get((d, t), {}).items() if p in in_service))
         if key not in number:
             number[key] = count.setdefault(d, 0)
@@ -137,10 +130,6 @@ def _note_unlisted(flex_data: FlexData, unlisted: pl.DataFrame, splits: dict[str
              if p in together or any((d, c) in cases and p not in units.get((d, t), {}) for d, t, c in steps.iter_rows())]
     if names:
         run_warnings.note("W-0412", names, per_run=True)
-
-
-def _susceptances(flex_data: FlexData) -> dict[str, float]:
-    return dict(flex_data.p_connection_susceptance.frame.select(pl.col("p").cast(pl.Utf8), "value").iter_rows())
 
 
 def _link_arcs(flex_data: FlexData, links: set[str], nodes: set[str]) -> pl.DataFrame:
@@ -168,7 +157,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     links = set(outages.filter(pl.col("kind").is_in([LINK, LINK_UNIT, LINK_ALL_UNITS]))["process"].to_list())
     link_arcs = _link_arcs(flex_data, links, set(nodes))
     link_ends = {p: (min(s, k), max(s, k)) for p, s, k in link_arcs.select("p", "source", "sink").iter_rows()}
-    susceptance = _susceptances(flex_data) if arcs.height > 0 else {}
+    susceptance = susceptances(flex_data) if arcs.height > 0 else {}
     line_arcs = arcs.select("p", "source", "sink", sign=pl.lit(1.0))
     failing_arcs: dict[str, list[tuple]] = {}
     for p, *arc in pl.concat([line_arcs, link_arcs]).iter_rows():

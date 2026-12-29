@@ -231,6 +231,8 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # ``v_angle`` (radians).  Dimensionless in our taxonomy.
     # flextool/engine/model/_dc_power_flow.py add_variables
     "v_angle": VarFamily(QuantityType.DIMENSIONLESS),
+    # Whether a line in whole units has capacity (0 or 1).
+    "v_line_in_service": VarFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_n_1_security.py add_variables: flow of a line after an outage above its rating, MW.
     "vq_n_1_overload_forward": VarFamily(QuantityType.POWER),
     "vq_n_1_overload_back": VarFamily(QuantityType.POWER),
@@ -693,6 +695,14 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "dc_flow_eq": CstrFamily(None),
     # The row rule on coarse steps (a coarse line between coarse-angle nodes) — _coarse_flows.add_row_rule_cstr.
     "dc_flow_eq_coarse": CstrFamily(None),
+    # The same for a line in whole units that can be out of the network, with the bound M (MW) on the right-hand side.
+    "dc_flow_switched_max": CstrFamily(QuantityType.POWER),
+    "dc_flow_switched_max_coarse": CstrFamily(QuantityType.POWER),
+    "dc_flow_switched_min": CstrFamily(QuantityType.POWER),
+    "dc_flow_switched_min_coarse": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_dc_power_flow.py _eq_line_in_service: units in service against 0 or 1
+    "line_in_service_max": CstrFamily(QuantityType.DIMENSIONLESS),
+    "line_in_service_min": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_dc_power_flow.py _eq_reference_angle — fixed-zero angle
     # at the reference node; RHS=0, skip per-row scaling.
     "dc_reference_angle_eq": CstrFamily(None),

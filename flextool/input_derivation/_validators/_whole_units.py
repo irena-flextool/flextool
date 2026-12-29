@@ -216,3 +216,21 @@ def validate_whole_units(src) -> None:
                         entity: f"{name} is at most {most:g} MW, one unit is {size:g} MW: {_STOPS[word]}"})
     if errors:
         raise FlexToolConfigError("Capacity in whole units:\n  " + "\n  ".join(errors))
+
+
+def validate_one_new_unit(src, cls: str, names: set[str]) -> None:
+    """Raise :class:`FlexToolConfigError` for the new AC lines *names* with a minimum of a period above one unit: they can have one at
+    most, because their ``reactance`` is that of one unit."""
+    if not names:
+        return
+    methods = {e: m for e, (m, _default) in _effective_values(src, cls, "invest_method").items()}
+    sizes = {e: v[0] for e, v in _explicit_values(getattr(src, "_db", src), cls, "virtual_unitsize").items() if v}
+    errors = []
+    for limit in ("invest_min_period", "cumulative_min_capacity"):
+        for entity, values in sorted(_values(src, cls, limit).items()):
+            if entity in names and methods.get(entity) in LIMIT_METHODS[limit] and max(values.values()) > sizes[entity] * (1.0 + _EPS):
+                errors.append(f"{cls} '{entity}' has {limit} {max(values.values()):g} MW, but a new AC line (modelled with the DC power flow) "
+                              f"with capacity_integrality_method integer is built as one unit of {sizes[entity]:g} MW (virtual_unitsize), whose "
+                              "reactance it has. Give each circuit as a connection of its own, or raise virtual_unitsize.")
+    if errors:
+        raise FlexToolConfigError("Capacity in whole units:\n  " + "\n  ".join(errors))
