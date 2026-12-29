@@ -38,7 +38,9 @@
   (`plan_union.side_by_side`, `combine_dispatch_mappings`), not the model scenario name in the parquet.  The run-index suffix flows to legends and file names on purpose.
 - **Row and column order is kept as built.** The plots show periods, steps and FlexTool's own categories in the order
   of the result table, so write them in timeline order (and categories in the order to show), never in text order.
-- **Plots, the comparison, the window, the assistant and the calibration work on polars** (guarded): `long_table.plot_tables` takes
+- **No pandas and no pyarrow, here or anywhere in the program** (guarded; a test's pandas tables go through
+  `tests/_support/result_frames.py`).
+- **Plots, the comparison, the window, the assistant and the calibration read result tables:** `long_table.plot_tables` takes
   the result tables of a run, `lean_parquet.read_lean_parquet` reads one from its file.  A table that a dispatch or ramp plot
   reads is in `data_models.DISPATCH_TABLES`.  A change of what a plot shows or of the saved plan raises `PLAN_SCHEMA_VERSION`; prove a
   change of the plot code with `tools/plot_snapshot.py`.

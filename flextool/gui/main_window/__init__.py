@@ -49,7 +49,7 @@ from flextool.gui.main_window._scenario_lists import ScenarioListsMixin
 from flextool.gui.main_window._execution import ExecutionMixin, run_button_text
 from flextool.gui.main_window._outputs import OutputsMixin
 
-if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib and pandas, Calibrate the engine
+if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib, Calibrate the engine
     from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
     from flextool.gui.result_viewer import ResultViewer
     from flextool.gui.hover_tooltip import HoverTooltip

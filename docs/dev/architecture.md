@@ -628,7 +628,7 @@ Rules that hold across these modules:
 - **One producer.** A plot is planned once (`compute_all_plot_plans`); the image files and the viewer both draw that
   plan (`build_figure_from_plan`), so they show the same. The viewer computes a plan itself (`compute_live_plan`, the
   same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.
-- **Polars inside.** The package does not import pandas (guard test). A table comes in as a `ResultTable`,
+- **Polars inside.** A table comes in as a `ResultTable`,
   from its parquet file or from the run; an empty cell is null (NaN in a matrix) all the way, never 0.
 - **Order.** `ordering.py` alone orders labels: those listed in `plot_settings.yaml` (or `subplot_order`) first; then
   periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
@@ -1314,6 +1314,10 @@ existing entries.
 - **Multi-format I/O at the edges only.** Inputs (Excel / ODS / CSV / old
   `.xlsm` / MATPOWER) convert to Spine DB; outputs render from parquets.
   The engine itself is single-source / single-sink.
+- **polars, numpy and plain Python; no pandas, no pyarrow.** Results are `ResultTable`s, engine data polars frames,
+  the sheets of a workbook rows of cells. spinedb-api installs both libraries, FlexTool requires neither: a static guard
+  finds their use (`tests/test_invariant_guards.py`), and `tests/test_run_without_pandas.py` runs the program where they
+  cannot be imported.
 - **Verify hooks instead of conventions.** CI verifies that schemas,
   canonical DBs, and test fixtures stay in sync — drift is a failed
   workflow, not a code-review catch.

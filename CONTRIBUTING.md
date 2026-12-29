@@ -16,8 +16,9 @@
    pip install -e ".[dev]" -c .github/constraints.txt
    ```
    The `[dev]` extra pulls in `pytest` (pinned to the 9.x series), `pytest-xdist`,
-   `pytest-timeout`, `ruff`, `setuptools` and `networkx` (the network view's tests draw
-   with it). The CI workflows install the same
+   `pytest-timeout`, `ruff`, `setuptools`, `networkx` (the network view's tests draw
+   with it), and `pandas` with `pyarrow` (tests compare results as pandas tables; the program uses
+   neither). The CI workflows install the same
    `.[dev]` extra with the same constraints file, so a local run uses the test tools
    and the polars / pandas / numpy versions CI uses (a result can depend on them:
    row order, `-0` in a written table). `pyproject.toml` keeps the wider ranges users
@@ -545,7 +546,7 @@ cap in `pyproject.toml`; so does polar-high, which builds every LP. The rest
 | package | cap | why |
 |---|---|---|
 | `polars` | `<3` (next major) | majors change behaviour silently (2.0 broke the rolling warm-start) |
-| `pandas` | `<4` (next major) | floor `>=2.2.3` is spinedb-api's own requirement |
+| `pandas` | `<4` (next major) | the `dev` extra only: tests use it, the program does not; floor `>=2.2.3` is spinedb-api's own requirement |
 | `spinedb-api` | `<0.37` (next minor) | 0.x: minor releases break the API (0.33, 0.34, 0.36); `>=0.36.5` for the `parameter_group` table |
 | `highspy` | `<1.16` (next minor) | patch releases allowed; `>=1.15.1`: from 1.15 the Windows wheel ships its own `msvcp140.dll` (1.14.0 import-crashes on Windows 10 1809 / Server 2019, HiGHS#2964) |
 | `polar-high` | `<3.18` (next minor) | fixes (3.17.x) need no FlexTool release; a new minor comes with one that was tested with it |

@@ -8,11 +8,11 @@ without finishing its ``_run_status.json`` (a crash, a kill, a signal), this pro
 code.  See ``flextool/run_record/`` and ``docs/dev/architecture.md`` "Run record".
 
 This module uses the standard library only and never imports ``flextool``: ``import flextool`` imports polars,
-pandas and spinedb_api (about a second and 180 MB), which this process would hold for the whole run.  It loads
-two stdlib-only files of the installed package by path instead (:func:`_load_file`, the one by-path loader):
-``flextool/run_record/_owner.py`` (the log writer, the status helpers, the signal names and exit codes) and,
-when it is first needed, ``flextool/env_check.py`` (the compatible-polars check, asked here, in the process that
-has the terminal, before the child starts; ``_owner`` classifies exits with the same module object).
+which this process would hold in memory for the whole run. It loads two stdlib-only files of the installed
+package by path instead (:func:`_load_file`, the one by-path loader): ``flextool/run_record/_owner.py`` (the log
+writer, the status helpers, the signal names and exit codes) and, when it is first needed,
+``flextool/env_check.py`` (the compatible-polars check, asked here, in the process that has the terminal, before
+the child starts; ``_owner`` classifies exits with the same module object).
 
 The engine's command line passes through unchanged (``--threads`` too: the child reads it from its own command
 line), plus ``--run-launcher flextool-run`` when it names no launcher.  The child's environment is this

@@ -533,6 +533,12 @@ files. At night CI writes the files of every run
 (`FLEXTOOL_TEST_RESULT_FILES=all`), to see that the writers take every model of
 the tests; the folder still raises. `tests/_support/result_files.py` does it.
 
+**Results as pandas tables.** Tests may use pandas and pyarrow (the `dev` extra); the program may not.
+`tests/_support/result_frames.py` turns a pandas table into the `ResultTable` that a function of the program takes and back
+(`table`, `frame`), and reads and writes result files as pandas (`read_lean_parquet`, `write_lean_parquet`).
+`tests/test_run_without_pandas.py` runs commands of FlexTool with both libraries blocked
+(`python -m tests._support.without_pandas flextool.cli.<command> ...`).
+
 ## Adding a new test
 
 - **Engine unit test.** Drop a `test_*.py` file into

@@ -1,7 +1,7 @@
 """``flextool-assistant``: the read-only FlexTool tools for AI assistants (``flextool.assistant.cli``).
 
 With ``--mcp`` the command speaks the protocol of AI agents on stdout, so nothing else may ever write there.
-``import flextool`` loads polars, pandas, spinedb_api and FlexTool's own start-up checks, any of which may print.
+``import flextool`` loads polars and FlexTool's own start-up checks, any of which may print.
 So this module, which uses only the standard library, first keeps private copies of stdin and stdout for the
 protocol and points the real ones away: file descriptor 1 and ``sys.stdout`` at stderr, file descriptor 0 at the
 null device (a stray ``input()`` reads end of file), on Windows also the process's standard handles.  Only then is

@@ -23,6 +23,10 @@
 - **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table**
   (`flextool.result_table.ResultTable`) instead of a pandas table.  "Result files in a Python script" in the documentation of the
   results has the lines that make a pandas table of it, and those that do it with pandas alone.
+- **FlexTool no longer requires pandas**, and it starts a run a little faster without it.  Your scripts still find pandas as long as
+  `spinedb-api` is installed, which requires it (FlexTool installs `spinedb-api`).  The developer installation `.[dev]` has pandas and
+  pyarrow for the tests.
+- **FlexTool 3.x workbooks are imported in about half the time** (3 s instead of 5 s for a large model).
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
   4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).
 
