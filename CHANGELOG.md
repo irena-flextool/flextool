@@ -1,12 +1,13 @@
 ## Unreleased (4.8.4)
 
 ### Improvements
-- **Writing the results of a run takes less time**, most of all as CSV files: a dispatch of one full year with CSV files takes 12.4 s
-  instead of 15.9 s, and the results of a model with 110 unit flows over 14,280 time steps are written in 12 s instead of 30 s.  The
-  results do not change.  In the CSV files the last of the eight digits can differ by one.
-- **Excel workbooks and the results database are written much faster.**  For a dispatch of one full year the workbook takes 6 s
-  instead of 15 s and the results database 2 s instead of 17 s; for a model with 14,280 time steps 9 s instead of 22 s, and 2 s
-  instead of 20 s.  Their contents do not change, but for the column `solve` of the workbook (see Fixes).
+- **Writing the results of a run takes less time**, most of all as CSV files: a run of one full year of dispatch with CSV files
+  takes 11 s instead of 16 s, and the results of a model with 110 unit flows over 14,280 time steps are written in 6 s instead of 33 s (without
+  CSV files in 5 s instead of 16 s).  The results do not change but for the points under Fixes.  In the CSV files the last of the eight
+  digits can differ by one.
+- **Excel workbooks and the results database are written much faster.**  For one full year of dispatch the results are written in 8 s
+  instead of 17 s with a workbook and in 3 s instead of 20 s with the results database; for a model with 14,280 time steps in 12 s instead of
+  24 s, and in 4 s instead of 23 s.  Their contents do not change but for the points under Fixes, such as the column `solve` of the workbook.
 - **The parquet files in `output_parquet/` take half the space.**  `pandas.read_parquet` gives the same columns, order and values as
   before.  Two types no longer depend on the data: a column of numbers is always `float64` (some columns of `nodeGroup_gdt_p` were
   `int64` when they held only zeros), and a label column of a table without rows is text.  FlexTool's own
@@ -17,8 +18,8 @@
   2.1 GB).  Tables, workbook and plots do not change.  The dispatch view of the result viewer opens faster too: it reads only the
   tables it draws.
 - **The plots of a run and of a comparison are prepared faster and with less memory**, most of all in models with many entities.  For a
-  model with 110 unit flows over 14,280 time steps a run prepares its plots in 1.6 s instead of 6.3 s and needs at most 1.6 GB
-  instead of 2.1 GB while it writes its results.  In the result viewer the largest plot of a comparison of four scenarios is ready
+  model with 110 unit flows over 14,280 time steps a run prepares its plots in 1.6 s instead of 6.3 s and needs at most 1.3 GB
+  instead of 2.0 GB while it writes its results.  In the result viewer the largest plot of a comparison of four scenarios is ready
   to draw in 0.07 s instead of 0.3 s.  The plots do not change.
 - **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table**
   (`flextool.result_table.ResultTable`) instead of a pandas table.  "Result files in a Python script" in the documentation of the
@@ -28,7 +29,8 @@
   pyarrow for the tests.
 - **FlexTool 3.x workbooks are imported in about half the time** (3 s instead of 5 s for a large model).
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
-  4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).
+  4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).  The raw
+  results of a run (`output_raw/rolls.arrows`) of 4.8.3 are read too; 4.8.3 says of those of 4.8.4 that they are of another version.
 
 ### Fixes
 - **The sheets of an Excel result workbook no longer depend on whether CSV files are written too.**  Until now they had a column
@@ -83,11 +85,10 @@
   of one that only just did not fit were left out without a word.
 - **A name with a control character no longer makes a workbook that Excel has to repair** (a node, unit or other name in the header of
   a table with one header row).
-- **A run with a unit that takes from and gives to the same node writes its results database.**  It stopped with "attempting to import more than one parameter_value" and wrote no database; so in
+- **A run with a unit that takes from and gives to the same node writes its results database.**  It stopped with "attempting to import more than one parameter_value" and wrote no database.  This was so in
   4.8.3.  In the database `flow_t` and `flow_annualized` of such a unit are what it gives to the node less what it takes, `ramp_t` is the change of that, and `cf` is that of the output.  The other files
   have the input and the output apart, as before.
 - **A disk that is full while results are written as parquet, CSV or Excel files is named as such, with the file.**  Until now the run ended with "File out of specification" or without the name of the file.
-- **FlexTool 4.8.3 says of the raw results of a 4.8.4 run (`output_raw/rolls.arrows`) that they are of another FlexTool version**, instead of failing while it reads them.  4.8.4 reads those of 4.8.3.
 - **An error while the results database is written leaves the earlier results of the scenario in it.**  They were deleted first, so a
   full disk or a locked file in the middle lost them.
 - **The discounted costs of a solve (`cost_discounted_solve`) stand under the right solve when the results database is written again
