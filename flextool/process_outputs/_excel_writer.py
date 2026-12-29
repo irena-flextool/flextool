@@ -25,6 +25,7 @@ from collections.abc import Iterable, Iterator, Sequence
 import xlsxwriter
 
 from flextool.common_utils.garbage import no_cycle_collection
+from flextool.lean_parquet import full_disk_names
 from flextool.process_outputs._csv_tables import TOTAL_HEADER
 from flextool.process_outputs._output_meta import (
     OUTPUT_DESCRIPTION,
@@ -334,7 +335,7 @@ def write_plain_workbook(excel_path, sheets: "Iterable[tuple[str, ResultTable]]"
     labels repeated in every row, no units.  A table that is too large for a sheet is left out, and the log names it."""
     fitting = [(name, table) for name, table in sheets
                if _fits(name, table.rows.height + 1, table.rows.width + table.values.width)]
-    with open(excel_path, "wb") as file, xlsxwriter.Workbook(file, **XLSX_TEXT_OPTIONS) as book:
+    with full_disk_names(excel_path), open(excel_path, "wb") as file, xlsxwriter.Workbook(file, **XLSX_TEXT_OPTIONS) as book:
         for name, table in fitting:
             worksheet = book.add_worksheet(name)
             row_levels = table.rows.columns
@@ -410,7 +411,7 @@ def write_excel_with_metadata(excel_path, sheets: "Iterable[tuple[str, str, Resu
         meta_rows.extend(_metadata_rows(sheet_name, raw_key, table, ctx))
         units_rows.append(units_sheet_row(sheet_name, raw_key, measures))
 
-    with no_cycle_collection(), open(excel_path, "wb") as file, xlsxwriter.Workbook(file, **XLSX_TEXT_OPTIONS) as book:
+    with no_cycle_collection(), full_disk_names(excel_path), open(excel_path, "wb") as file, xlsxwriter.Workbook(file, **XLSX_TEXT_OPTIONS) as book:
         units_sheet = _write_list_sheet(book, UNITS_SHEET, UNITS_SHEET_COLUMNS, units_rows, _UNITS_WIDTHS)
         if meta_rows:
             columns = (COMPARISON_METADATA_COLUMNS if any("scenario" in r for r in meta_rows)
