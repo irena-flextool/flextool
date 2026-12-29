@@ -1,6 +1,6 @@
 """The N-1 security data of a solve: how the flow of each monitored line changes with each outage.
 
-The lists of lines and outages come from the input derivation (``input/n_1_monitored``, ``input/n_1_outage``); the factors
+The lists of lines and outages come from the input derivation (``input/n_1_monitored``, ``input/n_1_outage``, ``input/n_1_injection``); the factors
 (:mod:`._n_1_factors`) are those of the lines in service: a *case* c of a period is one set of lines and ``is_DC`` links in
 service in some of its steps (lines: ``dc_line_period`` without ``dc_line_out``; links by the same rule).  What is not in service
 is no outage.  FlexData fields:
@@ -12,6 +12,12 @@ is no outage.  FlexData fields:
   (``own`` 1, ``factor`` 0) are left out: the rating after an outage is at least the capacity.
 * ``n_1_outage_arc`` ``(o, p, source, sink, sign)``: the flow arcs of what fails; f[o] = Σ sign · flow, from the first node to the
   second (as a DC power-flow line), of an ``is_DC`` connection the power it delivers.
+* ``n_1_injection`` ``(o, p, n, r, ud, g)``: the outages that take the flow of p at the node n away: units, storages and links that leave the
+  network.  Its loss is replaced by the reserve of (r, ud, g), so the flows after it depend on who deploys (``model/_n_1_injection.py``).
+* ``n_1_injection_line`` ``(o, p)``: the monitored lines p of these outages.
+* ``n_1_area`` ``(n, d, c, area)``: the connected part of the network that each node is in.
+* ``n_1_transfer`` ``(p, n, d, c, value)``: Φ, the share of a power injected at node n that flows on the monitored line p (0 where it has no row);
+  only a difference of two nodes of one area means something.
 * ``n_1_line_group`` ``(p, g)``: the group of each monitored line, whose penalty it has.
 * ``n_1_unaffected`` ``(p, d, c, o)``: the first outage by name that leaves the flow of the monitored line p as it was, of a line
   that has one.  No row needs it; the largest loading after an outage does (``engine/output/_n_1_report.py``).
@@ -21,7 +27,7 @@ is no outage.  FlexData fields:
 * ``p_post_outage_rating_ratio`` and ``pdGroup_penalty_n_1_overload``, read from the database *source*.
 
 The name of an outage o is the name of what fails, with ``__all_circuits`` when all circuits of a line (all units of an
-``is_DC`` connection) fail together.
+``is_DC`` connection) fail together; those of ``n_1_injection`` have the names of ``input/n_1_injection``.
 """
 from __future__ import annotations
 
@@ -47,6 +53,7 @@ from flextool.input_derivation._n_1_security import ALL_CIRCUITS, CIRCUIT, LINE,
 ALL_CIRCUITS_SUFFIX = "__all_circuits"
 _UNAFFECTED = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "o": pl.Utf8}
 _SPLIT = {"o": pl.Utf8, "p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8, "sign": pl.Float64, "share": pl.Float64, "d": pl.Utf8, "c": pl.Int64}
+_AREA = {"n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "area": pl.Int64}
 _PAIR = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
 
 
@@ -130,7 +137,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     """Set the N-1 fields (module docstring) after :func:`._dc_network.apply_dc_network`.  Nothing without a group with
     ``transfer_method`` *dc_power_flow_n_1*."""
     monitored = _provider_get(provider, "input/n_1_monitored", nonempty=True)
-    outages = _provider_get(provider, "input/n_1_outage", nonempty=True)
+    outages = _provider_get(provider, "input/n_1_outage")
     arcs = _dc_arcs_utf8(flex_data)
     if monitored is None or outages is None or arcs is None or flex_data.dc_line_period is None:
         return
@@ -150,7 +157,11 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     unaffected: dict[tuple[str, str, int], str] = {}
     split: dict[str, None] = {}
     split_rows: list[tuple] = []
-    kinds: dict[str, str] = {}
+    injections = _injections(flex_data, provider)
+    kinds: dict[str, str] = dict(injections.select("outage", "kind").iter_rows())
+    at_risk = monitored.join(injections.select("group").unique(), on="group", how="semi")["process"].unique().to_list()
+    areas: list[tuple] = []
+    transfers: list[pl.DataFrame] = []
     steps, cases = _cases(flex_data, links)
     for d, c, in_service in cases:
         there = arcs.filter(pl.col("p").is_in(sorted(in_service))).sort("p")
@@ -167,6 +178,10 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
                          LINE: (whole, *outage_factors(between, whole))}
         splitting = bridges([(p, s, k) for p, s, k, _b in lines])
         network = network_of(nodes, [(s, k) for _p, s, k, _b in lines])
+        if injections.height > 0:
+            number = {first: a for a, first in enumerate(sorted(set(network.values())))}
+            areas += [(n, d, c, number[network[n]]) for n in nodes]
+            transfers.append(_transfers([name for name, *_rest in lines], nodes, phi, at_risk).with_columns(d=pl.lit(d), c=pl.lit(c, dtype=pl.Int64)))
         for (group,), listed in outages.group_by("group", maintain_order=True):
             protected = [row[p] for p in monitored.filter(pl.col("group") == group)["process"].to_list() if p in row]
             names, columns = [], []     # one (own, factor, share) of the protected lines per outage
@@ -219,18 +234,44 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
         flex_data.n_1_unaffected = pl.DataFrame([(*at, o) for at, o in sorted(unaffected.items())], schema=_UNAFFECTED, orient="row")
     if split_rows:
         flex_data.n_1_split = pl.DataFrame(sorted(set(split_rows)), schema=_SPLIT, orient="row")
+    if areas:
+        flex_data.n_1_injection = injections.select("outage", "process", "node", "reserve", "updown", "reserve_group").unique().sort("outage").rename(
+            {"outage": "o", "process": "p", "node": "n", "reserve": "r", "updown": "ud", "reserve_group": "g"})
+        flex_data.n_1_injection_line = (injections.select("group", pl.col("outage").alias("o")).join(monitored, on="group")
+                                        .select("o", pl.col("process").alias("p")).unique().sort("o", "p"))
+        flex_data.n_1_area = pl.DataFrame(areas, schema=_AREA, orient="row")
+        flex_data.n_1_transfer = pl.concat(transfers).select("p", "n", "d", "c", "value")
     frame = pl.concat(pairs or [pl.DataFrame(schema=_PAIR)]).unique(subset=["p", "o", "d", "c"], maintain_order=True)
+    protected = pl.concat([frame.select("p"), *([flex_data.n_1_injection_line.select("p")] if areas else [])]).unique()
+    if protected.height == 0:
+        return
+    flex_data.n_1_line_group = (monitored.select(pl.col("process").alias("p"), pl.col("group").alias("g"))
+                                .join(protected, on="p", how="semi")
+                                .unique(subset=["p"], keep="first", maintain_order=True).sort("p"))
+    flex_data.pdGroup_penalty_n_1_overload = _filter_param_by_periods(
+        pdGroup_penalty_n_1_overload_from_source(source, period_filter=flex_data.dt), flex_data.dt)
     if frame.height == 0:
         return
     flex_data.n_1_pair = frame.sort("p", "o", "d", "c")
     failing = frame.select("o").unique().sort("o").with_columns(p=pl.col("o").str.strip_suffix(ALL_CIRCUITS_SUFFIX))
     flex_data.n_1_outage_arc = (failing.join(pl.concat([line_arcs, link_arcs]), on="p", how="inner")
                                 .select("o", "p", "source", "sink", "sign").sort("o", "source", "sink"))
-    flex_data.n_1_line_group = (monitored.select(pl.col("process").alias("p"), pl.col("group").alias("g"))
-                                .join(frame.select("p").unique(), on="p", how="semi")
-                                .unique(subset=["p"], keep="first", maintain_order=True).sort("p"))
-    flex_data.pdGroup_penalty_n_1_overload = _filter_param_by_periods(
-        pdGroup_penalty_n_1_overload_from_source(source, period_filter=flex_data.dt), flex_data.dt)
+
+
+def _injections(flex_data: FlexData, provider) -> pl.DataFrame:
+    """``input/n_1_injection`` of the processes and nodes of the solve."""
+    listed = _provider_get(provider, "input/n_1_injection")
+    there = utf8_select(flex_data.process_source_sink, ("p", "source", "sink"))
+    ends = pl.concat([there.select("p", n=side) for side in ("source", "sink")]).unique()
+    return listed.join(ends, left_on=["process", "node"], right_on=["p", "n"], how="semi", maintain_order="left")
+
+
+def _transfers(lines: list[str], nodes: tuple[str, ...], phi: np.ndarray, protected: list[str]) -> pl.DataFrame:
+    """``(p, n, value)`` of the factors Φ ``phi[line, node]`` that are not 0, of the *protected* lines."""
+    rows = np.flatnonzero(np.isin(np.array(lines, dtype=object), protected))
+    line, node = np.nonzero(np.abs(phi[rows]) >= ZERO)
+    return pl.DataFrame({"p": np.array(lines, dtype=object)[rows[line]].tolist(), "n": np.array(nodes, dtype=object)[node].tolist(),
+                         "value": phi[rows[line], node]}, schema={"p": pl.Utf8, "n": pl.Utf8, "value": pl.Float64})
 
 
 def _pairs(lines: list[str], outages: list[str], d: str, c: int, columns: list[tuple]) -> tuple[pl.DataFrame, list[tuple[str, str]]]:

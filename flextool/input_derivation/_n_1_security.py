@@ -3,30 +3,34 @@
 A group with ``transfer_method`` *dc_power_flow_n_1* has an outage list and monitored lines.  Placed on the Provider:
 
 * ``input/n_1_monitored``  ``group, process``          the lines whose flow after an outage is limited
-* ``input/n_1_outage``     ``group, process, kind``    the outages (:data:`KINDS`)
+* ``input/n_1_outage``     ``group, process, kind``    the outages of lines and of ``is_DC`` connections inside the network (:data:`KINDS`)
+* ``input/n_1_injection``  ``group, process, outage, kind, node, reserve, updown, reserve_group``    the outages that take power from
+  the network at a node or stop taking it: units, storages and ``is_DC`` connections that leave the network.  One per large-failure
+  reserve requirement that has to replace the power; ``outage`` is its name (:func:`_outage_names`)
 
 The factors that connect the two depend on the lines in service, so they are made per solve
 (``engine/preprocess/flex_data/_n_1_security.py``).
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._storage_view import _leaves
+from flextool.engine.input._storage_view import _leaves, flow_connection_name
+from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess._reserve_methods import RESERVE_N_1_METHODS
 from flextool.update_flextool.extensions import shipped_definition_default
-
-_logger = logging.getLogger(__name__)
 
 #: What fails: a line without circuits of its own; one of the circuits of a line with ``virtual_unitsize``; all of them
 #: (``circuits_fail_together``); and the same three of an ``is_DC`` connection and its units.
 LINE, CIRCUIT, ALL_CIRCUITS = "line", "circuit", "all_circuits"
 LINK, LINK_UNIT, LINK_ALL_UNITS = "link", "link_unit", "link_all_units"
-KINDS: tuple[str, ...] = (LINE, CIRCUIT, ALL_CIRCUITS, LINK, LINK_UNIT, LINK_ALL_UNITS)
+#: A unit or a storage; one of them where it has several (``virtual_unitsize``, ``number_of_existing_storages``).
+UNIT, STORAGE = "unit", "storage"
+KINDS: tuple[str, ...] = (LINE, CIRCUIT, ALL_CIRCUITS, LINK, LINK_UNIT, LINK_ALL_UNITS, UNIT, STORAGE)
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class DcNetworkInput:
     endpoints: dict[str, list[tuple[str, str]]]
     lines: set[str]                 # every DC power-flow line
     dc_links: set[str]              # every is_DC connection
+    with_capacity: set[str]         # the lines that have capacity, or that a solve can build
 
 
 def _values(backend, cls: str, name: str) -> dict[str, object]:
@@ -66,19 +71,46 @@ def _members(backend, cls: str) -> dict[str, set[str]]:
     return out
 
 
-def _large_failures(backend, cls: str, nodes: set[str], group_nodes: dict[str, set[str]]) -> set[str]:
-    """The entities of the reserve relationship class *cls* ``(reserve, upDown, entity, node)`` with a
-    ``large_failure_ratio`` above 0 at one of *nodes*, for a reserve group with that node and a large-failure
-    ``reserve_method``."""
-    methods = {pv["entity_byname"]: str(pv["parsed_value"]) for pv in backend.find_parameter_values(
-        entity_class_name="reserve__upDown__group", parameter_definition_name="reserve_method")}
-    covered = {(r, ud, n) for (r, ud, g), method in methods.items() if method in RESERVE_N_1_METHODS
-               for n in group_nodes.get(g, ())}
-    return {pv["entity_byname"][2] for pv in backend.find_parameter_values(
-        entity_class_name=cls, parameter_definition_name="large_failure_ratio")
-        if pv["type"] is not None and pv["entity_byname"][3] in nodes
-        and (*pv["entity_byname"][:2], pv["entity_byname"][3]) in covered
-        and any(v > 0.0 for v in _leaves(pv["parsed_value"]))}
+class _Failure(NamedTuple):
+    """What has to be replaced when *process* fails: its flow at *node*, by the reserve of (reserve, updown, group)."""
+
+    process: str
+    node: str
+    reserve: str
+    updown: str
+    group: str
+
+
+def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]]) -> list[_Failure]:
+    """The failures of the reserve relationship class *cls* ``(reserve, upDown, entity, node)``: a ``large_failure_ratio`` above 0
+    and a reserve group with the node and a large-failure ``reserve_method``."""
+    covering: dict[tuple[str, str], list[str]] = {}
+    for pv in backend.find_parameter_values(entity_class_name="reserve__upDown__group", parameter_definition_name="reserve_method"):
+        reserve, updown, group = pv["entity_byname"]
+        if str(pv["parsed_value"]) in RESERVE_N_1_METHODS:
+            covering.setdefault((reserve, updown), []).append(group)
+    out = []
+    for pv in backend.find_parameter_values(entity_class_name=cls, parameter_definition_name="large_failure_ratio"):
+        if pv["type"] is None or not any(v > 0.0 for v in _leaves(pv["parsed_value"])):
+            continue
+        reserve, updown, entity, node = pv["entity_byname"]
+        out += [_Failure(entity, node, reserve, updown, g) for g in covering.get((reserve, updown), ()) if node in group_nodes.get(g, ())]
+    return sorted(set(out))
+
+
+def _outage_names(failures: "list[_Failure]", shown: dict[str, str]) -> "dict[_Failure, str]":
+    """The name of the outage of each failure: ``coal (primary up)``, with the node and the reserve group where the entity has several.
+    *shown*: the name of the entity of a process that has another one (a storage)."""
+    def several(key, value) -> set:
+        seen: dict = {}
+        for f in failures:
+            seen.setdefault(key(f), set()).add(value(f))
+        return {k for k, values in seen.items() if len(values) > 1}
+
+    nodes = several(lambda f: f.process, lambda f: f.node)
+    groups = several(lambda f: f[:4], lambda f: f.group)
+    return {f: shown.get(f.process, f.process) + (f" at {f.node}" if f.process in nodes else "")
+            + f" ({f.reserve} {f.updown}" + (f", {f.group}" if f[:4] in groups else "") + ")" for f in failures}
 
 
 def _fixes_groups(backend) -> set[str]:
@@ -126,6 +158,45 @@ def _check_values(backend, monitored: dict[str, set[str]]) -> list[str]:
     return errors
 
 
+def _not_covered(group: str, kind: str, missing: dict[str, str], nodes: set[str], unit_nodes: dict[str, set[str]],
+                 storages: dict[str, tuple[str, ...]]) -> list[str]:
+    """The errors of the members *missing* ``{process: name}`` of an outage list that no large-failure reserve covers at the *nodes*."""
+    away = {name for process, name in missing.items()
+            if (kind == UNIT and not unit_nodes.get(process, set()) & nodes)
+            or (kind == STORAGE and (process not in storages or storages[process][1] not in nodes))}
+    start = f"Outage list of the dc_power_flow_n_1 group '{group}': "
+    errors = []
+    if away:
+        errors.append(f"{start}{', '.join(sorted(away))} {'has' if len(away) == 1 else 'have'} no flow at a node of the group.  Take "
+                      "them out of the group.")
+    if uncovered := sorted(set(missing.values()) - away):
+        cls = {UNIT: "unit__node", STORAGE: "storage", LINK: "connection__node"}[kind]
+        errors.append(
+            f"{start}nothing replaces the power of {', '.join(uncovered)} after an outage.  Give them a large_failure_ratio "
+            f"(reserve__upDown__{cls}{', upward' if kind == STORAGE else ''}) at a node of the network, in a reserve group with that node "
+            "whose reserve_method has large_failure, or take them out of the group."
+            + ("  Of a storage whose storage_method is node_is_the_storage list the units and is_DC connections of its node instead."
+               if kind == STORAGE else ""))
+    return errors
+
+
+def _several_nodes(group: str, units: set[str], unit_nodes: dict[str, set[str]], network: dict[str, str]) -> list[str]:
+    """The error of the outages *units* that have flows at several nodes of one connected network."""
+    found = {}
+    for unit in sorted(units):
+        by_network: dict[str, list[str]] = {}
+        for n in sorted(unit_nodes.get(unit, set()) & set(network)):
+            by_network.setdefault(network[n], []).append(n)
+        if several := [ns for ns in by_network.values() if len(ns) > 1]:
+            found[unit] = ", ".join(several[0])
+    if not found:
+        return []
+    return [f"Outages of the dc_power_flow_n_1 group '{group}': " + "; ".join(f"unit '{u}' has flows at the nodes {ns}" for u, ns in found.items())
+            + ".  The flows after the outage of a unit can be checked only when it is at one node of a network.  Model a converter as an is_DC "
+            "connection, split a plant into one unit per node, or give the group the outages to check as members (group__unit, "
+            "group__storage, group__connection) without this unit; its reserve requirement in MW stays."]
+
+
 def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     """The monitored lines and the outages of the *dc_power_flow_n_1* groups; every input error of them in one
     :class:`FlexToolConfigError`."""
@@ -150,31 +221,48 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
                   if any(x > 0.0 for x in _leaves(v))}
     together = _yes(backend, "connection", "circuits_fail_together")
     member_use = _member_use(backend, net.n_1_groups)
+    dc_nodes = {n for c in net.lines for ends in net.endpoints[c] for n in ends} | set().union(*(net.group_nodes.get(g, set()) for g in net.n_1_groups))
+    network = network_of(dc_nodes, [ends for c in net.lines & net.with_capacity for ends in net.endpoints[c]])
+    unit_nodes: dict[str, set[str]] = {}
+    for cls in ("unit__inputNode", "unit__outputNode"):
+        for entity in backend.find_entities(entity_class_name=cls):
+            unit_nodes.setdefault(entity["entity_byname"][0], set()).add(entity["entity_byname"][1])
+    storages = {flow_connection_name(e["entity_byname"][0]): e["entity_byname"] for e in backend.find_entities(entity_class_name="storage__node")}
+    of_units = _large_failures(backend, "reserve__upDown__unit__node", net.group_nodes)
+    of_connections = _large_failures(backend, "reserve__upDown__connection__node", net.group_nodes)
+    of_storages = [f for f in of_connections if f.process in storages and f.updown == "up"]     # the discharge, never the charging
     outages: list[tuple[str, str, str]] = []
-    not_checked: set[str] = set()
+    injections: list[tuple[str, str, _Failure]] = []
     for g in net.n_1_groups:
         nodes = net.group_nodes.get(g, set())
-        inside = {c for c in net.dc_links if any(a in nodes and b in nodes for a, b in net.endpoints.get(c, ()))}
+        ends_of = {c: {n for ends in net.endpoints.get(c, ()) for n in ends} for c in net.dc_links}
+        at_group = {c for c, ends in ends_of.items() if ends & nodes}
+        inside = {c for c in at_group if any(a in network and b in network and network[a] == network[b] for a, b in net.endpoints[c])}
+        # Two parts of the group's network that only the link joins: without reserve its power is lost, and reported.
+        between = {c for c in at_group - inside if any(a in nodes and b in nodes for a, b in net.endpoints[c])}
         listed = connections.get(g, set())
-        others = {cls: _members(backend, f"group__{cls}").get(g, set()) for cls in ("unit", "storage")}
-        if listed or any(others.values()):
+        units, held = (_members(backend, f"group__{cls}").get(g, set()) for cls in ("unit", "storage"))
+        failures = {UNIT: [f for f in of_units if f.node in nodes], STORAGE: [f for f in of_storages if f.node in nodes],
+                    LINK: [f for f in of_connections if f.process in at_group - inside and f.node in nodes]}
+        if listed or units or held:
             if g in member_use:
                 errors.append(f"The units, connections and storages of the dc_power_flow_n_1 group '{g}' are its outage "
                               f"list, but the group also has {', '.join(member_use[g])}, which acts on them.  Use a group "
                               "of its own for that.")
-            if wrong := sorted(listed - lines_of[g] - inside):
+            if wrong := sorted(listed - lines_of[g] - at_group):
                 errors.append(f"Outage list of the dc_power_flow_n_1 group '{g}': {', '.join(wrong)} "
                               f"{'is' if len(wrong) == 1 else 'are'} neither a line between two nodes of the group nor an "
-                              "is_DC connection between them.  Take them out of the group.")
-            if units := sorted(set().union(*others.values())):
-                errors.append(f"Outage list of the dc_power_flow_n_1 group '{g}': outages of units and storages are not "
-                              f"supported yet ({', '.join(units)}).  Take them out of the group.")
-            failing = listed & (lines_of[g] | inside)
+                              "is_DC connection of one of them.  Take them out of the group.")
+            failing = listed & (lines_of[g] | inside | (between - {f.process for f in failures[LINK]}))
+            own_names = {flow_connection_name(s): s for s in held}
+            for kind, members in ((UNIT, {u: u for u in units}), (STORAGE, own_names), (LINK, {c: c for c in listed & (at_group - inside) - failing})):
+                failures[kind] = [f for f in failures[kind] if f.process in members]
+                errors += _not_covered(g, kind, {m: name for m, name in members.items()
+                                                 if m not in {f.process for f in failures[kind]}}, nodes, unit_nodes, storages)
         else:
-            large = _large_failures(backend, "reserve__upDown__connection__node", nodes, net.group_nodes)
-            failing = lines_of[g] | (large & inside)
-            not_checked |= _large_failures(backend, "reserve__upDown__unit__node", nodes, net.group_nodes)
-            not_checked |= {c for c in large if c in net.dc_links and c not in inside}
+            failing = lines_of[g] | ({f.process for f in of_connections} & inside)
+        errors += _several_nodes(g, {f.process for f in failures[UNIT]}, unit_nodes, network)
+        injections += [(g, LINK_UNIT if kind == LINK and f.process in with_units else kind, f) for kind, found in failures.items() for f in found]
         for c in sorted(failing):
             whole, unit, all_units = ((LINK, LINK_UNIT, LINK_ALL_UNITS) if c in net.dc_links
                                       else (LINE, CIRCUIT, ALL_CIRCUITS))
@@ -185,14 +273,16 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     errors += _check_values(backend, monitored)
     if errors:
         raise FlexToolConfigError("\n\n".join(errors))
-    if not_checked:
-        _logger.info("N-1 security: the outages of %s (large_failure_ratio) are not checked on the lines yet.",
-                     ", ".join(sorted(not_checked)))
     provider.put("input/n_1_monitored", pl.DataFrame(
         [(g, c) for g, lines in sorted(monitored.items()) for c in sorted(lines)],
         schema={"group": pl.Utf8, "process": pl.Utf8}, orient="row"))
     provider.put("input/n_1_outage", pl.DataFrame(
         outages, schema={"group": pl.Utf8, "process": pl.Utf8, "kind": pl.Utf8}, orient="row"))
+    names = _outage_names(sorted({f for _g, _kind, f in injections}), {flow: storage for flow, (storage, *_node) in storages.items()})
+    provider.put("input/n_1_injection", pl.DataFrame(
+        [(g, f.process, names[f], kind, *f[1:]) for g, kind, f in injections],
+        schema=dict.fromkeys(("group", "process", "outage", "kind", "node", "reserve", "updown", "reserve_group"), pl.Utf8), orient="row"))
 
 
-__all__ = ["ALL_CIRCUITS", "CIRCUIT", "DcNetworkInput", "KINDS", "LINE", "LINK", "LINK_ALL_UNITS", "LINK_UNIT", "derive_n_1_security"]
+__all__ = ["ALL_CIRCUITS", "CIRCUIT", "DcNetworkInput", "KINDS", "LINE", "LINK", "LINK_ALL_UNITS", "LINK_UNIT", "STORAGE", "UNIT",
+           "derive_n_1_security"]

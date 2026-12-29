@@ -459,7 +459,7 @@ def test_groups_that_share_a_line_need_the_same_penalty(tmp_path_factory, first,
 @pytest.mark.parametrize("alt, model, message", [
     ("n1_low", triangle(ratio=0.9), r"post_outage_rating_ratio below 1: 'ab' \(0.9\), 'ac' \(0.9\), 'cb' \(0.9\)"),
     ("n1_low_step", triangle(ratio=by_index("time", {"t0001": 1.0, "t0002": 0.95})), r"post_outage_rating_ratio below 1: 'ab' \(0.95\)"),
-    ("n1_unit", triangle(entities=[["group__unit", ["net", "gA"], None]]), r"outages of units and storages are not .*gA"),
+    ("n1_unit", triangle(entities=[["group__unit", ["net", "gA"], None]]), r"nothing replaces the power of gA after"),
     ("n1_limits", triangle(entities=[["group__connection", ["net", "ab"], None]],
                             extra=[["group", "net", "invest_method", b64("invest_total")],
                                    ["group", "net", "invest_max_total", b64(10.0)]]), r"'net' are its outage list.*invest_method invest_total"),

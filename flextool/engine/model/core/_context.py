@@ -2,12 +2,14 @@
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import polars as pl
 from polar_high import Param
 from polar_high.engine import Var
 from flextool.engine.input._solve_state import FlexToolConfigError
 
+if TYPE_CHECKING:
+    from flextool.engine.model._n_1_injection import InjectionPlan
 
 _LOG = logging.getLogger(__name__)
 
@@ -371,6 +373,11 @@ class _Build:
     n_1_rows: pl.DataFrame | None = None
     n_1_partition: pl.DataFrame | None = None
     vq_n_1_overload: "tuple[Var, Var] | None" = None
+    # The outages that take power from the network, what their providers deploy and the reserve that counts (_n_1_injection).
+    n_1_injection: "InjectionPlan | None" = None
+    n_1_injection_rows: pl.DataFrame | None = None     # (p, o, d, t)
+    v_n_1_deployed: Var | None = None
+    v_n_1_replaced: Var | None = None
     group_row_steps: dict = field(default_factory=dict)  # row-rule family -> its coarse steps (_group_slack)
     # (side, level) -> the deviation variable of the user constraints' compliance fees (_user_constraints)
     user_cstr_fee_slacks: dict = field(default_factory=dict)

@@ -43,6 +43,8 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_angle[n,d,t]                       voltage angle, rad in [−π, π]                          [_dc_power_flow]
   vq_n_1_overload_{forward,back}[p,d,t]
                                        flow of line p after an outage above its rating, MW    [_n_1_security]
+  v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, MW     [_n_1_injection]
+  v_n_1_replaced[r,ud,g,p_fail,d,t]    reserve that counts for the failure of a process, MW   [_n_1_injection]
   vq_flow_fix[p,source,sink,d,t]       the part of a market stage's flow fix a roll cannot hold (declared with
                                        flow_fix_eq); × unitsize = MW
   vq_reserve_fix[p,r,ud,n,d,t]         the part of a market stage's reserve award a roll cannot hold (declared
@@ -66,7 +68,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       combinedFlowLimit (charge + discharge of a combined_limit built-in storage);
                       flow_fix_eq (the flows a market stage holds);
                       dc_reference_angle_eq, dc_flow_eq [_dc_power_flow];
-                      n_1_rating_{forward,back} + overload penalty [_n_1_security]
+                      n_1_rating_{forward,back}, n_1_injection_rating_{forward,back} + overload penalty [_n_1_security];
+                      n_1_deployment_limit, n_1_replacement, n_1_replaced_upper [_n_1_injection]
                       (the arc-local families of coarse processes — maxFlow, maxOutputSum, conversion_indirect,
                       conversion_piecewise, minInputShare and profile_flow_* — are written once per coarse step as
                       <family>_coarse [_coarse_flows])

@@ -229,6 +229,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_n_1_security.py add_variables: flow of a line after an outage above its rating, MW.
     "vq_n_1_overload_forward": VarFamily(QuantityType.POWER),
     "vq_n_1_overload_back": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_injection.py add_variables: reserve after the outage of a unit, a storage or a link, MW.
+    "v_n_1_deployed": VarFamily(QuantityType.POWER),
+    "v_n_1_replaced": VarFamily(QuantityType.POWER),
     # ``v_flow_back`` mirrors v_flow on the reverse direction.
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_flow_back": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
@@ -692,6 +695,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "n_1_rating_forward_coarse": CstrFamily(QuantityType.POWER),
     "n_1_rating_back": CstrFamily(QuantityType.POWER),
     "n_1_rating_back_coarse": CstrFamily(QuantityType.POWER),
+    "n_1_injection_rating_forward": CstrFamily(QuantityType.POWER),
+    "n_1_injection_rating_back": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_injection.py add_constraints
+    "n_1_deployment_limit": CstrFamily(QuantityType.POWER),
+    "n_1_replacement": CstrFamily(QuantityType.POWER),
+    "n_1_replaced_upper": CstrFamily(QuantityType.POWER),
 
     # ── Reserve.
     # flextool/engine/model/_reserve.py add_constraints

@@ -206,6 +206,7 @@ SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
 }
 N_1_FIELDS: tuple[str, ...] = (
     "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_unaffected", "n_1_split", "n_1_outage",
+    "n_1_injection", "n_1_injection_line", "n_1_area", "n_1_transfer",
     "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
 )
 #: FlexData fields cleared (set to None) by each ``reduce_network_detail_method`` value.
@@ -762,8 +763,8 @@ def _reduce_system(d: "FlexData", parts: frozenset[str], report: ReduceReport) -
 
 def _reduce_network(d: "FlexData", fields: tuple[str, ...], report: ReduceReport) -> dict:
     """The changed fields of the network level that clears ``fields`` (field -> None); fills ``report.removed``."""
-    if "n_1_pair" in fields and _names(d.n_1_pair):
-        report.removed["n_1"] = sorted(_names(d.n_1_pair))
+    if "n_1_line_group" in fields and _names(d.n_1_line_group):
+        report.removed["n_1"] = sorted(_names(d.n_1_line_group))
     if "connection_dc_power_flow" in fields and _has_rows(d.node_dc_power_flow) and _names(d.connection_dc_power_flow):
         report.removed["dc_power_flow"] = sorted(_names(d.connection_dc_power_flow))
     return {f: None for f in fields if getattr(d, f) is not None}
@@ -810,6 +811,8 @@ def apply_reduce_detail(d: "FlexData", unit: str = "none", system: str = "none",
     new.update(_reduce_system(d, sparts, report))
     new.update(_reduce_network(d, nfields, report))
     _interaction_notes(d, uparts, sparts, report)
+    if "reserves" in sparts and "n_1_injection" not in nfields and _has_rows(d.n_1_injection):
+        report.notes["n_1_lines_only"] = sorted(d.n_1_injection["o"].to_list())
     if not new:
         return d, report
     out = copy.copy(d)
@@ -855,6 +858,7 @@ _NOTE_TEXT: dict[str, str] = {
     "inertia_from_flows": "inertia of {} is now counted from flows, not from units online",
     "downward_reserve_to_zero": "the downward reserve of {} now reaches down to zero flow, not to min load",
     "fractional_online_constraints": "{} now count fractional units online",
+    "n_1_lines_only": "N-1 security does not check {}, whose power reserves would replace",
 }
 #: Names listed in full up to this count; above it the line gives the count only.
 _NAMES_MAX = 5
@@ -888,6 +892,8 @@ def _note_entities(key: str, names: list[str], units: set[str]) -> str:
         return _counted(names, "group", "groups")
     if key == "fractional_online_constraints":
         return _counted(names, "user constraint", "user constraints")
+    if key == "n_1_lines_only":
+        return _counted(names, "outage", "outages")
     return _entities("online", names, units)
 
 

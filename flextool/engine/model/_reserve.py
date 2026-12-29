@@ -701,6 +701,59 @@ def _drawn_terms(b: "_Build", flow_view: Var, arcs: pl.DataFrame, us, ratio, *, 
     return terms
 
 
+def failing_flow_terms(b: "_Build", ud: str, fail_arcs: "pl.DataFrame | None", fail_back: "pl.DataFrame | None",
+                       share: "Param | None") -> dict:
+    """The flow that is lost, x of the reserveBalance_{up,down}_n_1_eq header, × *share* ``(p_fail, d, t)``: of the arcs *fail_arcs* and
+    *fail_back* of :func:`_n_1_failing` (or some of them; a further key column of theirs stays open)."""
+    side, other = {name: ends for name, _row, *ends in _N_1_DIRECTIONS}[ud]
+    d = b.d
+    # The failing process f is the dim p_fail: unitsize and ratio re-keyed on it.
+    us_fail = Param(("p_fail",), d.p_unitsize.frame.pipe(rename_to_axis, {"p": "p_fail"}))
+    ratio_fail = Param(("p_fail", "r", "ud", "n"),
+                       d.p_process_reserve_upDown_node_large_failure_ratio_value.frame.pipe(rename_to_axis, {"p": "p_fail"}))
+    terms: dict = {}
+    if ud == "down" and _has_rows(fail_arcs):
+        terms = _drawn_terms(b, _flow_node_view(b.v_flow, side, {"p": "p_fail"}), fail_arcs, us_fail,
+                             ratio_fail, p_col="p_fail", over=(other, "n"))
+        terms = {("n_1_failure" if k == "noEff" else f"n_1_failure_{k}"): v for k, v in terms.items()}
+    elif _has_rows(fail_arcs):
+        terms = {"n_1_failure": Sum(Where(_flow_node_view(b.v_flow, side, {"p": "p_fail"}) * us_fail
+                                          * ratio_fail, fail_arcs), over=(other, "n"))}
+    if fail_back is not None and b.v_flow_back is not None and other == "source":
+        terms |= _back_in_terms(b, _flow_node_view(b.v_flow_back, other, {"p": "p_fail"}), fail_back,
+                                us_fail, ratio_fail, p_col="p_fail", over=(side, "n"),
+                                key="n_1_failure_back")
+    elif fail_back is not None and b.v_flow_back is not None:
+        terms["n_1_failure_back"] = Sum(
+            Where(_flow_node_view(b.v_flow_back, other, {"p": "p_fail"}) * us_fail * ratio_fail, fail_back),
+            over=(side, "n"))
+    return terms if share is None else {k: v * share for k, v in terms.items()}
+
+
+def own_reserve(b: "_Build", own: pl.DataFrame, share: "Param | None"):
+    """own of the reserveBalance_{up,down}_n_1_eq header, × *share* ``(p_fail, d, t)``: the reserve of the providers *own*
+    ``(p, r, ud, n, g, p_fail)`` with p = p_fail."""
+    held = Sum(Where(b.v_reserve * b.d.p_unitsize * b.d.p_process_reserve_upDown_node_reliability, own), over=("p", "n"))
+    return held if share is None else held * share
+
+
+def _counted_reserve(b: "_Build", total: pl.DataFrame, fail_g: pl.DataFrame) -> dict:
+    """The reserve that counts for each failing process of *fail_g*: v_reserve_total of the groups *total* ``(r, ud, g)``, or
+    v_n_1_replaced where the process has one."""
+    if b.v_n_1_replaced is None:
+        return {"total": Where(b.v_reserve_total, total)}
+    keys = ["r", "ud", "g", "p_fail", "d", "t"]
+    cells = fail_g.join(total, on=["r", "ud", "g"], how="semi").join(b.d.dt.select("d", "t"), how="cross")
+    replaced = cells.join(b.v_n_1_replaced.frame.select(keys), on=keys, how="semi", maintain_order="left")
+    rest = cells.join(b.v_n_1_replaced.frame.select(keys), on=keys, how="anti", maintain_order="left")
+    terms: dict = {}
+    if rest.height > 0:
+        terms["total"] = Where(b.v_reserve_total, rest)
+    if replaced.height > 0:
+        terms["replaced"] = Where(b.v_n_1_replaced, replaced)
+    return terms
+
+
 def add_constraints(b: "_Build") -> None:
     """Reserve requirements of the node groups, per-process reserve limits and the storage energy rows."""
     if not b.has_reserve:
@@ -875,6 +928,8 @@ def add_constraints(b: "_Build") -> None:
     #     down: Σ_{(f,s,n) ∈ twoway1var_arcs, (f,r,ud,n) ∈ lfr_g} v_flow_back[f,s,n,d,t] · unitsize[f] · ratio[f,r,ud,n]
     #   n       = the units of f available in the step, of which one fails; 1 without virtual_unitsize (_failure)
     #   pruna_g = the providers of the reserve_sum above, per group
+    #   v_n_1_replaced[r,ud,g,f,d,t] in place of v_reserve_total where it exists: N-1 security of a DC power-flow network, in which
+    #             only the reserve counts that the lines can carry to the node of f (_n_1_injection)
     #   lfr_g   = process_reserve_upDown_node_large_failure_ratio with n ∈ group g,
     #             (r,ud,g) ∈ reserve_upDown_group_method_n_1 with ud = up / down
     #   fail_g  = (r,ud,g,f): f in lfr_g with a flow (v_flow or v_flow_back) into (up) / out of (down) a node of g
@@ -923,11 +978,7 @@ def add_constraints(b: "_Build") -> None:
     # Each unit online runs at its minimum output at least, so one unit loses that much; with all N online, at most a
     # full unit.  A full unit holds no reserve, so own is not added.  No row uses more than one failure's worth.
     if n1:
-        lfr_param = d.p_process_reserve_upDown_node_large_failure_ratio_value
-        # The failing process f is the dim p_fail: unitsize and ratio re-keyed on it.
-        us_fail = Param(("p_fail",), p_unitsize.frame.pipe(rename_to_axis, {"p": "p_fail"}))
-        ratio_fail = Param(("p_fail", "r", "ud", "n"), lfr_param.frame.pipe(rename_to_axis, {"p": "p_fail"}))
-        for ud_filter, name, side, other in _N_1_DIRECTIONS:
+        for ud_filter, name, _side, _other in _N_1_DIRECTIONS:
             if ud_filter not in n1:
                 continue
             part = n1[ud_filter]
@@ -944,24 +995,7 @@ def add_constraints(b: "_Build") -> None:
 
             def _failing_flow(by_variable: bool) -> dict:
                 """x of the header, × 1/n of the linear rule."""
-                fail_arcs, fail_back = (_of(part[k], by_variable) for k in ("fail_arcs", "fail_back_arcs"))
-                terms: dict = {}
-                if ud_filter == "down" and _has_rows(fail_arcs):
-                    terms = _drawn_terms(b, _flow_node_view(v_flow, side, {"p": "p_fail"}), fail_arcs, us_fail,
-                                         ratio_fail, p_col="p_fail", over=(other, "n"))
-                    terms = {("n_1_failure" if k == "noEff" else f"n_1_failure_{k}"): v for k, v in terms.items()}
-                elif _has_rows(fail_arcs):
-                    terms = {"n_1_failure": Sum(Where(_flow_node_view(v_flow, side, {"p": "p_fail"}) * us_fail
-                                                      * ratio_fail, fail_arcs), over=(other, "n"))}
-                if fail_back is not None and b.v_flow_back is not None and other == "source":
-                    terms |= _back_in_terms(b, _flow_node_view(b.v_flow_back, other, {"p": "p_fail"}), fail_back,
-                                            us_fail, ratio_fail, p_col="p_fail", over=(side, "n"),
-                                            key="n_1_failure_back")
-                elif fail_back is not None and b.v_flow_back is not None:
-                    terms["n_1_failure_back"] = Sum(
-                        Where(_flow_node_view(b.v_flow_back, other, {"p": "p_fail"}) * us_fail * ratio_fail, fail_back),
-                        over=(side, "n"))
-                return terms if share is None else {k: v * share for k, v in terms.items()}
+                return failing_flow_terms(b, ud_filter, _of(part["fail_arcs"], by_variable), _of(part["fail_back_arcs"], by_variable), share)
 
             def _own_reserve(by_variable: bool) -> dict:
                 """−own of the header, × 1/n of the linear rule (p and p_fail compared on their labels)."""
@@ -972,9 +1006,7 @@ def add_constraints(b: "_Build") -> None:
                              .filter(pl.col("p").cast(pl.Utf8) == pl.col("p_fail").cast(pl.Utf8)))
                 if pruna_own.height == 0:
                     return {}
-                own = Sum(Where(v_reserve * p_unitsize * d.p_process_reserve_upDown_node_reliability, pruna_own),
-                          over=("p", "n"))
-                return {"reserve_own_neg": -own if share is None else -(own * share)}
+                return {"reserve_own_neg": -own_reserve(b, pruna_own, share)}
 
             lhs_terms = {}
             if lhs_vq is not None:
@@ -982,7 +1014,7 @@ def add_constraints(b: "_Build") -> None:
             if rug_total is not None:
                 total_ud = rug_total.join(n1_rug, on=["r", "ud", "g"], how="semi")
                 if total_ud.height > 0:
-                    lhs_terms["total"] = Where(b.v_reserve_total, total_ud)
+                    lhs_terms |= _counted_reserve(b, total_ud, fail_g)
                     lhs_terms |= _own_reserve(False)
             failure_terms = _failing_flow(False)
             if fail_unit is not None:

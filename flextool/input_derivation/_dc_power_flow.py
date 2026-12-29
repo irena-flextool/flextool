@@ -267,7 +267,8 @@ def derive_dc_power_flow(
 
     derive_n_1_security(backend, provider, DcNetworkInput(
         n_1_groups=[g for g in dc_pf_groups if group_transfer_methods[g] == "dc_power_flow_n_1"],
-        group_nodes=group_nodes, endpoints=connection_endpoints, lines=dc_pf_connections, dc_links=is_dc_connections))
+        group_nodes=group_nodes, endpoints=connection_endpoints, lines=dc_pf_connections, dc_links=is_dc_connections,
+        with_capacity=with_existing | buildable))
 
     # --- Build canonical frames and place them on the Provider ---
     # node_dc_power_flow — single-column ``node``, sorted (matches the

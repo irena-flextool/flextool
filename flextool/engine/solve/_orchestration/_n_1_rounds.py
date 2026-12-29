@@ -20,7 +20,7 @@ from flextool import run_warnings
 from flextool.engine import _behaviour_changes
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._n_1_check import CheckResult, N1Check
-from flextool.engine.model._n_1_security import has_feature
+from flextool.engine.model._n_1_security import has_feature, has_pairs
 from flextool.run_record import write_log_only
 
 if TYPE_CHECKING:
@@ -120,10 +120,10 @@ class N1Rounds:
 
 
 def n_1_rounds(data: "FlexData", method: str, label: str, guess: "pl.DataFrame | None") -> "N1Rounds | None":
-    """The rounds of the sub-solve *label* with *data*, or None for one solve with all rows: without N-1 security, with
+    """The rounds of the sub-solve *label* with *data*, or None for one solve with all rows: without outages of lines or links, with
     ``n_1_solve_method`` *all_constraints*, and with *automatic* up to :data:`AUTOMATIC_ROWS` rows.  *guess* ``(p, o, steps)``: the
     pairs at their limit in an earlier solve, whose rows the first solve gets; which they are has no effect on the result."""
-    if method == "all_constraints" or not has_feature(data):
+    if method == "all_constraints" or not has_pairs(data):
         return None
     check = N1Check(data)
     if check.size == 0 or (method == "automatic" and check.size <= AUTOMATIC_ROWS):
