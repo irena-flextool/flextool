@@ -67,6 +67,13 @@
   and runs with `--save-memory` do not change.
 
 ### Fixes
+- **A solve can retire all of the capacity that exists, also with `cumulative_max_capacity`.**  Since 3.8.0 a unit, storage or connection with
+  `invest_method` *cumulative_limits* could retire, of its `existing` capacity and in one period, only as much as may stay in service.
+  Existing 130 MW with a maximum of 25 MW had no solution: 105 MW must go and only 25 MW could.
+  - Where a solution existed, too little could be retired: with `existing` 100 MW and a maximum of 90 MW, 10 MW stayed although nothing
+    needed them.
+  - Affected: *cumulative_limits* where `cumulative_max_capacity` is less than the `existing` capacity in service.  If the scenario had
+    a solution, run it again: more may now be retired and the cost may be lower.
 - **A plant whose life is extended runs at its capacity beside a reserve that covers its failure.**  Since 4.6.0 the capacity that
   `life_extension_cost` keeps in service was missing from the largest reserve shortfall.  A plant with a `large_failure_ratio`, or a flow
   with an `increase_reserve_ratio`, could then not run above what the other reserve covered, whatever `penalty_reserve` was: in one model

@@ -389,16 +389,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # Exact entry: the "ramp" prefix above would otherwise catch it.
     "ramp_change_eq": CstrFamily(QuantityType.DIMENSIONLESS),
 
-    # ── Investment caps — entity scope.  v_invest / v_divest ≤ max_units: a count of units (of unitsize /
+    # ── Investment caps — entity scope.  v_invest ≤ max_units: a count of units (of unitsize /
     # state_unitsize), not MW or MWh, so DIMENSIONLESS like the invest columns themselves.
     # flextool/engine/model/core/_invest.py _eq_invest_max_units
     "maxInvest_var_bound": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/core/_invest.py _eq_invest_max_units
-    "maxDivest_var_bound": CstrFamily(QuantityType.DIMENSIONLESS),
-    # flextool/engine/model/core/_invest.py _eq_invest_max_units
     "maxInvest_var_bound_n": CstrFamily(QuantityType.DIMENSIONLESS),
-    # flextool/engine/model/core/_invest.py _eq_invest_max_units
-    "maxDivest_var_bound_n": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_whole_units.py add_constraints: units of the decision = its whole units
     "wholeInvest_p": CstrFamily(QuantityType.DIMENSIONLESS),
     "wholeDivest_p": CstrFamily(QuantityType.DIMENSIONLESS),

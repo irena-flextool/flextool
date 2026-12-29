@@ -44,7 +44,6 @@ _INVEST_NAMES = (
     "maxDivest_entity_period_n", "maxDivest_entity_period_p",
     "minDivest_entity_period_n", "minDivest_entity_period_p",
     "maxDivest_cohort_n", "maxDivest_cohort_p",
-    "maxDivest_var_bound", "maxDivest_var_bound_n",
     "maxInvest_var_bound", "maxInvest_var_bound_n",
     "maxRetired_existing_n", "maxRetired_existing_p",
     "wholeDivest_p", "wholeDivest_built_p", "wholeExtend_p", "wholeInvest_p",

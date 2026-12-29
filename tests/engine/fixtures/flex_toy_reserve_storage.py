@@ -96,7 +96,7 @@ def data(*, direction: str = "up", duration: float | None = 0.5,
     invest_cost : float
         Annuity (``ed_entity_annual_discounted``) per invested var-unit.
     max_units : float
-        ``p_entity_max_units`` structural cap on invest/divest.
+        ``p_entity_max_units`` structural cap on what is invested.
     """
     ud = "up" if direction == "up" else "down"
     slope = 1.0 / eta
@@ -271,9 +271,8 @@ def data(*, direction: str = "up", duration: float | None = 0.5,
     # ``__at_reserve_down_{invest,divest}`` virtual-var views and the cross-
     # Enum n→e / n→p casts that ride through ``canonicalise()``.
     if invest or divest:
-        # ``p_entity_max_units`` is the shared invest/divest structural cap
-        # (required by the ``INVEST`` field check and the maxInvest/maxDivest
-        # var bounds).
+        # ``p_entity_max_units`` is the structural cap on what is invested
+        # (required by the ``INVEST`` field check and maxInvest_var_bound).
         kwargs["p_entity_max_units"] = Param(("e", "d"),
             pl.DataFrame({"e": ["bat"], "d": ["p2020"],
                           "value": [float(max_units)]}))

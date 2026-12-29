@@ -109,14 +109,12 @@ CAPACITY_MARGIN: tuple[str, ...] = ("period_invest",)
 INVEST: tuple[str, ...] = ("p_entity_max_units", "cohort_alive")
 
 
-DIVEST: tuple[str, ...] = ("p_entity_max_units", "cohort_alive", "dd_forward", "p_entity_pre_existing",
-                            "pd_divest_set")
+DIVEST: tuple[str, ...] = ("cohort_alive", "dd_forward", "p_entity_pre_existing", "pd_divest_set")
 
 
 # The node analogue of DIVEST: a node retirement removes its capacity in the same periods and costs per state unit
 # (p_state_unitsize); without them a node divest would cost or earn but never lose capacity.
-DIVEST_N: tuple[str, ...] = ("p_entity_max_units", "cohort_alive", "dd_forward", "nd_divest_set",
-                              "p_entity_pre_existing", "p_state_unitsize")
+DIVEST_N: tuple[str, ...] = ("cohort_alive", "dd_forward", "nd_divest_set", "p_entity_pre_existing", "p_state_unitsize")
 
 
 # A retirement of model-built capacity counts in the periods of cdd_divest_built (into the capacity rows through

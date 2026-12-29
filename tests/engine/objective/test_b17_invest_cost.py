@@ -13,7 +13,7 @@ Both share a fixture: extend ``toy_invest_3d`` with a divest-eligible
 process holding ``existing=5`` units (so divestment is feasible).  Zero
 inflow / zero demand pins ``v_flow=0`` so the maxFlow constraint
 ``v_flow + Σ v_divest ≤ existing/unitsize`` permits ``v_divest`` up to
-the upper bound ``p_entity_max_units=5``.  With a *positive* divest
+what exists, ``p_entity_pre_existing=5``.  With a *positive* divest
 credit the LP maximises ``v_divest`` — yielding a closed-form Δobj per
 period under the perturbation.
 """
@@ -96,7 +96,7 @@ def test_b17_3_and_4_process_divest_credits_isolated(toy_invest_3d):
     Two independent perturbations on the SAME divest-enabled fixture:
       • Δlfd 10→30 with annd=0 ⇒ Δobj_3 = -(30-10)*Σv_divest*unitsize
       • Δannd 10→40 with lfd=0 ⇒ Δobj_4 = -(40-10)*Σv_divest*unitsize
-    With existing=5, max_units=5, zero demand ⇒ v_divest=5 each of 3 periods
+    With existing=5, zero demand ⇒ v_divest=5 each of 3 periods
     ⇒ Σ v_divest = 15, unitsize=1.
     """
     # --- B17-3: lifetime-FC perturbation (annd held at 0) -----------------

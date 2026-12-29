@@ -81,7 +81,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       maxFlow_exact_{forward,reverse} (exact connections) [_exact];
                       minFlow_{minload,output_floor,reserve,reserve_arc} [_unit_floors];
                       ramp_{sink,source}_{up,down}_constraint; ramp_change_eq (ramp cost)
-  Investment          max{Invest,Divest}_var_bound[_n], _entity_period_{p,n}, _entity_total[_path][_n];
+  Investment          maxInvest_var_bound[_n]; max{Invest,Divest}_entity_period_{p,n}, _entity_total[_path][_n];
                       maxRetired_existing_{p,n}; divestedBuilt_{p,n}, maxDivest_cohort_{p,n} [_retire_built];
                       extendedCapacity_{p,n}, maxExtend_cohort_{p,n} [_extend];
                       whole{Invest,Divest,Divest_built,Extend}_p (capacity in whole units) [_whole_units];

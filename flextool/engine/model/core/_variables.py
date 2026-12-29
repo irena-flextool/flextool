@@ -121,7 +121,7 @@ def _declare_variables(b: _Build) -> None:
     # Capacity built / retired in period d, as a count of unitsize (process)
     # or state unitsize (storage node).  Only pre-existing capacity can be retired:
     # pd/nd_divest_set hold the periods where the entity has some (before its end of life).  Upper bounds are the
-    # maxInvest_var_bound / maxDivest_var_bound rows.
+    # maxInvest_var_bound / maxRetired_existing rows.
     if b.has_invest_p:
         b.v_invest_p = m.add_var("v_invest_p", ("p", "d"), d.pd_invest_set)
     if b.has_divest_p:

@@ -19,54 +19,32 @@ from flextool.engine.model.core._context import _Build
 
 
 def _eq_invest_max_units(b: _Build) -> None:
-    """Units invested or divested per period."""
-    if not (b.has_invest_p or b.has_divest_p or b.has_invest_n or b.has_divest_n):
-        return
+    """Units invested per period."""
     m, d = b.m, b.d
 
-    # ─── EQ. ─── max{Invest,Divest}_var_bound[_n] ────────────────────────────
+    # ─── EQ. ─── maxInvest_var_bound[_n] ─────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_invest_p[p,d] ≤ max_units[p,d]   ∀ (p,d) ∈ pd_invest_set     (maxInvest_var_bound)
-    # v_divest_p[p,d] ≤ max_units[p,d]   ∀ (p,d) ∈ pd_divest_set     (maxDivest_var_bound)
     # v_invest_n[n,d] ≤ max_units[n,d]   ∀ (n,d) ∈ nd_invest_set     (maxInvest_var_bound_n)
-    # v_divest_n[n,d] ≤ max_units[n,d]   ∀ (n,d) ∈ nd_divest_set     (maxDivest_var_bound_n)
-    # Caps the units invested or divested in one period (max_units = p_entity_max_units).
-    # Emitted as rows, not as variable bounds.
-    if b.has_invest_p or b.has_divest_p:
-        max_units_p = Param(("p", "d"), _entity_rows(d.p_entity_max_units.frame, "e", d.process_source_sink, "p"))
+    # Caps the units invested in one period (max_units = p_entity_max_units).  Emitted as rows, not as variable
+    # bounds.  What can be retired is what exists: maxRetired_existing, maxDivest_cohort.
     if b.has_invest_p:
         m.add_cstr(
             "maxInvest_var_bound",
             over      = d.pd_invest_set,
             sense     = "<=",
             lhs_terms = {"invest":    b.v_invest_p},
-            rhs_terms = {"max_units": max_units_p},
+            rhs_terms = {"max_units": Param(
+                ("p", "d"), _entity_rows(d.p_entity_max_units.frame, "e", d.process_source_sink, "p"))},
         )
-    if b.has_divest_p:
-        m.add_cstr(
-            "maxDivest_var_bound",
-            over      = d.pd_divest_set,
-            sense     = "<=",
-            lhs_terms = {"divest":    b.v_divest_p},
-            rhs_terms = {"max_units": max_units_p},
-        )
-    if b.has_invest_n or b.has_divest_n:
-        max_units_n = Param(("n", "d"), _entity_rows(d.p_entity_max_units.frame, "e", d.nodeState, "n"))
     if b.has_invest_n:
         m.add_cstr(
             "maxInvest_var_bound_n",
             over      = d.nd_invest_set,
             sense     = "<=",
             lhs_terms = {"invest":    b.v_invest_n},
-            rhs_terms = {"max_units": max_units_n},
-        )
-    if b.has_divest_n:
-        m.add_cstr(
-            "maxDivest_var_bound_n",
-            over      = d.nd_divest_set,
-            sense     = "<=",
-            lhs_terms = {"divest":    b.v_divest_n},
-            rhs_terms = {"max_units": max_units_n},
+            rhs_terms = {"max_units": Param(
+                ("n", "d"), _entity_rows(d.p_entity_max_units.frame, "e", d.nodeState, "n"))},
         )
 
 
@@ -241,7 +219,8 @@ def _eq_retired_existing(b: _Build) -> None:
     #     chain realized and that still count in d; handoff realized_retire, engine.md "Capacity symbols")
     # Only capacity that existed before the run can be retired: the capacity retired so far and still counting in
     # d stays within the pre-existing capacity of d (a declining existing map, or an entity that also invests,
-    # cannot retire more than was there).  A retirement option exists only where pre_existing > 0.
+    # cannot retire more than was there).  This row is the only bound of v_divest: it holds one for each of its
+    # (e,d), since a retirement counts in its own period.  A retirement option exists only where pre_existing > 0.
     pre_frame = _capacity.existing_not_retired(b)
     for axis, active_set, var, members in (
             ("p", b.cap.retired_frame("p"), b.v_divest_p if b.has_divest_p else None,
