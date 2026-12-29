@@ -901,7 +901,7 @@ def _drive_cascade(
             # consumed its solution on its own iter, so releasing here is safe.
             # A level is "exhausted" when no upcoming iter shares its level_key
             # and it is not the level THIS solve belongs to; same-level steps
-            # are kept for warm reuse.  ``self._warm_problem`` for an exhausted
+            # are kept for warm reuse.  The LP kept by ``LpSolver`` for an exhausted
             # level was already nulled at the level boundary
             # (``_run_model._native_run_model.native_run_model``, the per-level boundary), so nulling the step's
             # ``solution.highs`` here drops the last reference and frees it.
@@ -1282,7 +1282,7 @@ def _drive_cascade(
             # warm reuse exists in the first place (peak RSS).  Retired
             # path: route every HiGHS cold solve through the same
             # ``cmd_solve_mps`` subprocess the save-memory branch uses,
-            # bounding peak RSS to ``write_mps``'s footprint.  Mutate
+            # bounding peak RSS to ``write_mps``'s footprint.  Change
             # only the local ``_save_memory`` — do NOT touch the env
             # var, which would leak to sibling solves.
             if (
@@ -1316,8 +1316,8 @@ def _drive_cascade(
                 if _bfinal is None:
                     raise
                 if isinstance(_solve_exc, MemoryError):
-                    # The whole model of the final solve does not fit in the memory left (its build, the
-                    # in-process HiGHS model or, with --save-memory, the MPS file).
+                    # The whole model of the final solve does not fit in the memory left (its build and
+                    # scaling, the in-process HiGHS model or, with --save-memory, the MPS file, its solution).
                     return self._benders_final_out_of_memory(complete_solve_name, _solve_exc,
                                                              bres=_bfinal, data=data)
                 # The solver ended without a solution (infeasible, unbounded, a limit, its process stopped
@@ -1799,7 +1799,7 @@ def _drive_cascade(
                                 # cascade; dropping the whole object is the
                                 # per-roll floor-ratchet release.  Warm
                                 # reuse is unaffected — it runs off
-                                # ``self._warm_problem``, never off parked
+                                # the LP that ``LpSolver`` keeps, never off parked
                                 # step solutions; and ``handoff`` (the only
                                 # per-step state later consumers need) lives
                                 # on the step, not inside ``solution``.
