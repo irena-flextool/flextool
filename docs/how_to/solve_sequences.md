@@ -94,7 +94,8 @@ detail: integer start-ups, or N-1 security (`transfer_method` *dc_power_flow_n_1
   Note W-0413 names the lines that earlier solves left with less than 1 % of a unit.
 - **A new line can make the network less secure.** A cheap plant at A serves 45 MW at B over a new line of 30 MW and a second path of 100 MW, 30 and
   15 MW. When the second path fails, the new line must carry all of it, so with N-1 security the plant can produce 30 MW. Without the new line
-  it could produce 45 MW where N-1 security accepts the loss of the only path. Check such a plan in a dispatch solve with N-1 security.
+  it could produce 45 MW where N-1 security accepts the loss of the only path. Check such a plan in a dispatch solve with N-1 security, or
+  let the investment solve have N-1 security too, with lines in whole units ([New lines](../reference/groups.md#n-1-security)).
 
 ### Solves that share a period
 

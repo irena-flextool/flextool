@@ -19,7 +19,9 @@
     Reserve on the other side of the cut does not count, and with `circuits_fail_together` the reserve covers all circuits.
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
-  - Investments can raise the capacity of the lines for it.  New lines cannot be planned with it yet.
+  - Investments can raise the capacity of the lines for it.  New lines, retirements and life extensions can be planned with it when they come in whole units
+    (`connection.capacity_integrality_method` *integer*, below), but not yet beside outages that reserve has to replace.  The results are those of the
+    network that is built.
   - The results show how full each line is after its worst outage, its largest overload in MW and which outages these are, per time step
     and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, because of
     an overload or because reserve does not cover the loss of a unit, a storage, a link or such a line.  The
@@ -39,8 +41,7 @@
     not exist.  Until now, and with *linear*, it holds the voltage angles of its two nodes equal, which makes the line look better than it is.
     A new AC line is one unit at most.  Warning W-0405 now names *linear* lines only.
   - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
-    whole units out of a solve.  Not available with Benders decomposition, nor with N-1 security for an AC line that the solve can
-    retire or extend beyond its lifetime.
+    whole units out of a solve.  Not available with Benders decomposition.
   - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`
     *fix_price*): an input error that says what to use.
 - The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had

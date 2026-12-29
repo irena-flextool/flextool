@@ -78,6 +78,7 @@ A solve that decides the capacity of a connection chooses any size: 1.4 circuits
     - *A new line* (without `existing` in any period) is one unit at most, because its `reactance` is that of one unit. This holds in later solves too. For two circuits, give two connections. A minimum above one unit is an input error.
     - *A line that exists* can be reinforced or partly retired in whole circuits. Its rating changes, its reactance does not. Circuits that can be retired one by one are better given as connections of their own.
     - *With relaxed integers* a line built in part follows the voltage angles only loosely. The cost is still a lower bound.
+    - *[N-1 security](groups.md#n-1-security)* can plan such lines, also new ones.
 
 At present a solve with such a decision is an integer problem (MIP): it is slower, and it has no prices or other marginal values. A dispatch solve after it has them.
 

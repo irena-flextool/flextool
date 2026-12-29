@@ -77,10 +77,22 @@ With `transfer_method` *dc_power_flow_n_1* the network is operated so that it su
 
 **Ratings.** After an outage a line may carry its capacity (× `availability`) × its `post_outage_rating_ratio`. The rating of a line that balances over coarse steps (`new_stepduration`) is the average over its coarse step, as its capacity is.
 
-**Investments.** New capacity raises the rating of a line, so N-1 security can make the model reinforce lines. The reactances stay those of the existing network. The number of circuits is the one before the solve: what the solve itself builds or retires changes it only for the solves after it. A line that has capacity only because the solve extends it beyond its lifetime or builds it again has the circuits that it had: `existing` of the period, or where that is 0, of the last period that has any. A solve that can build a *new* line (no `existing` capacity) cannot have N-1 security: this is an input error. So is a line that the solve can retire or extend beyond its lifetime in whole units (`capacity_integrality_method` *integer*, also with relaxed integers). Two ways to use it:
+**Investments.** New capacity raises the rating of a line, so N-1 security can make the model reinforce lines. The reactances stay those of the existing network. The number of circuits is the one before the solve: what the solve itself builds or retires changes it only for the solves after it. A line that has capacity only because the solve extends it beyond its lifetime or builds it again has the circuits that it had: `existing` of the period, or where that is 0, of the last period that has any.
 
-- plan the investments without it (`reduce_network_detail_method` *n_1* in the investment solve) and check them in a dispatch solve with it, or
-- keep it in both, so that the lines are reinforced for N-1.
+**New lines.** N-1 security can plan a new line (no `existing` capacity) in whole units: `capacity_integrality_method` *integer*. A new *linear* line is an input error. Two ways to use N-1 security with investments:
+
+- keep it in the investment solve, so that lines are built and reinforced for it, or
+- leave it out of the investment solve (`reduce_network_detail_method` *n_1*) and check the plan in a dispatch solve with it. This also works with *linear* lines.
+
+**Lines in whole units that the solve can build, retire or extend beyond their lifetime:**
+
+- After each outage the flows are those of the network that is built. A line that is not there carries nothing, and is no outage.
+- *What is checked does not depend on what is built.* An outage that splits the network of the lines that **exist** is not checked, also when a new line would hold the network together. Neither is the outage of a new line between two parts that no existing line joins, nor that of an `is_DC` connection between them. So two new lines to a new area are not checked against each other.
+- *The results show the network that was built*, with all its outages. They can therefore name an overload after an outage that the solve did not check. It is not priced, but the solve is not N-1 secure (W-0411). A later solve has the lines as existing ones and checks these outages too, so it can be stricter than the investment solve.
+- *A retirement* can leave another line as the only connection between two parts of the network. The solve retires a line in this way only if the line that is left carries nothing in any time step.
+- *Circuits* that fail one at a time are those before the solve, also when the solve retires some of them. Circuits that can be retired one by one are better given as connections of their own. Of an `is_DC` connection whose units the solve can retire in whole units, the number is the fewest that `retire_max_total` or `retire_max_period` lets it leave, at least 1. That is the safe side.
+- *Not yet possible:* outages that reserve has to replace (units, storages, `is_DC` connections that leave the network, lines with a `large_failure_ratio` that split it) in the same network and solve as such lines. This is an input error; the message says what to do.
+- *With relaxed integers* a line built in part has no flows after an outage. The solve has every row, its cost is a lower bound, and the results have no loadings for a period with such a line.
 
 **Size.** Each protected line has two rows per outage and time step: 177 lines with 177 outages have 1.3 million rows in a day. The outage of a unit has two rows per line as well, and a variable for each node with reserve: ten units have 87 000 rows and 4 300 variables in that day. Rows that cannot matter are left out, which happens more with ratios above 1. Few of the others matter, but which ones is only known from a solution. The solve's `n_1_solve_method` says how they are found:
 

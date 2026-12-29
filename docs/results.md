@@ -727,6 +727,10 @@ loss without enough reserve shows as a shortfall, not as a loading. The warning 
 fails, 150 MW on the circuit that is left is a loading of 1.5 and an overload of 50 MW. When the line beside it fails, 285 MW on both
 circuits is a loading of 1.43 and an overload of 85 MW. Of equally bad outages the first by name is shown.
 
+Where the solve decides on AC lines in whole units (`capacity_integrality_method` *integer*), the tables are those of the network that it built. A line that is not
+there has no values and is no outage. An overload can then follow an outage that the solve did not check, and it is not priced:
+one that a new line keeps from splitting the network. A period in which relaxed integers build such a line in part has no values.
+
 - `n_1_loading_dt_e` — each time step × (connection, parameter):
     - *loading* — [-] the largest of the flows after an outage divided by the rating after it. Above 1 the network is not N-1 secure; at most 1 is not enough for it (see above).
       Empty where the line has no rating.

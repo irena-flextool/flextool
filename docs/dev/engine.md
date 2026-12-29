@@ -320,6 +320,9 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 hypothetical deployment of the reserve; `blocks_to_write` alone decides which outages and steps get one;
 `_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring), `_n_1_check` the rows that a
 solution breaks), `_exact` (direction switch of `exclusive_mip` connections),
+`_n_1_switched` (the unknowns after an outage where the solve decides which AC lines are there: one transfer per such line, outage and step,
+written with the first row of the outage that needs them; the derivation is in `flex_data/_n_1_switched.py`. `_n_1_flows.as_built` gives the reports and the
+check the data with the factors of the network that a solution built),
 `_whole_units` (the capacity decisions of the processes in `process_whole_units` as whole units),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
