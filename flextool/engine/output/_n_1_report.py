@@ -174,7 +174,7 @@ def _loadings(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | N
                            (after_outage, np.full(after.shape, outage))):
             whole[at] = np.where(fuller, new, whole[at])
         overloads.add(outage, at, after, share)
-    flow_after[np.abs(flow_after) <= flows.tolerance] = 0.0         # flows that cancel leave the rounding of their sum
+    flow_after[np.abs(flow_after) <= flows.tolerance] = 0.0         # flows that cancel leave the noise of the solver, which ResultTable does not clear from a sum
 
     line, step = np.nonzero((after_outage >= 0) & np.isfinite(rating))
     if len(line) == 0:
