@@ -413,9 +413,9 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('penalty_n_1_overload', 'group'): QuantityType.PRICE_PER_ENERGY,
     # [CUR/MWh] Penalty for the flow of a line after an outage above its rating. Constant or period.
     ('n_1_monitored_lines', 'group'): QuantityType.DIMENSIONLESS,
+    ('n_1_outage_method', 'group'): QuantityType.DIMENSIONLESS,
     ('post_outage_rating_ratio', 'connection'): QuantityType.FRACTION,
     # [-] Rating of the line after an outage divided by its capacity. Constant, period, time or period+time.
-    ('circuits_fail_together', 'connection'): QuantityType.DIMENSIONLESS,
     ('penalty_reserve', 'reserve__upDown__group'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/MW] Penalty for violating a reserve constraint. Constant.
     ('penalty_up', 'node'): QuantityType.PRICE_PER_ENERGY,

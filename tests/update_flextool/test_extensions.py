@@ -90,9 +90,11 @@ def test_reserve_items_are_tagged() -> None:
         ("realization_release_methods", m) for m in ("keep", "release")} | {
         ("large_failure_methods_unit", m) for m in (
             "whole_flow", "full_subunit_always", "full_subunit_when_online", "equal_subunit_share", "exact_subunit")} | {
-        ("large_failure_methods_storage", m) for m in ("whole_flow", "full_subunit_always", "equal_subunit_share")} | {
-        ("large_failure_methods_connection", m) for m in ("whole_flow", "equal_circuit_share")}
-    assert all(tags.definitions[(cls, "large_failure_method")] == RES for cls in ("unit", "storage", "connection"))
+        ("large_failure_methods_storage", m) for m in ("whole_flow", "full_subunit_always", "equal_subunit_share")}
+    assert all(tags.definitions[(cls, "large_failure_method")] == RES for cls in ("unit", "storage"))
+    # That of connections is core: N-1 security of transfer physics reads it too.
+    assert ("connection", "large_failure_method") not in tags.definitions
+    assert ("large_failure_methods_connection", "whole_flow") not in tags.value_list_entries
     assert tags.definitions[("reserve", "realization_release_method")] == RES
     assert tags.parameter_groups["reserve"] == RES
     # inertia is not reserves; the solve-detail reduction entries are complex solves (one tag per item)
@@ -110,7 +112,7 @@ def test_transfer_physics_items_are_tagged() -> None:
         ("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
         ("group", "transfer_method"),
         ("group", "n_1_monitored_lines"), ("group", "penalty_n_1_overload"),
-        ("connection", "post_outage_rating_ratio"), ("connection", "circuits_fail_together"),
+        ("connection", "post_outage_rating_ratio"), ("group", "n_1_outage_method"),
         ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")}
     # is_DC is core (owner decision): it feeds the non-synchronous limit (reserves) as well as the group override
     assert ("connection", "is_DC") not in tags.definitions

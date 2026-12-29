@@ -25,7 +25,7 @@ ADDED = {
     ("group", "n_1_monitored_lines"): ("no", "yes_no", YES_NO, "network", "transfer_physics"),
     ("group", "penalty_n_1_overload"): (5000.0, None, None, "network", "transfer_physics"),
     ("connection", "post_outage_rating_ratio"): (1.0, None, None, "network", "transfer_physics"),
-    ("connection", "circuits_fail_together"): ("no", "yes_no", YES_NO, "network", "transfer_physics"),
+    ("group", "n_1_outage_method"): ("lines_and_plants", "n_1_outage_methods", ["lines_and_plants", "lines"], "network", "transfer_physics"),
     ("connection", "capacity_integrality_method"): (
         "linear", "capacity_integrality_methods", ["linear", "integer"], "investment", None),
     ("unit", "large_failure_method"): (
@@ -34,7 +34,7 @@ ADDED = {
     ("storage", "large_failure_method"): (
         "whole_flow", "large_failure_methods_storage", ["whole_flow", "full_subunit_always", "equal_subunit_share"], "reserve", "reserves"),
     ("connection", "large_failure_method"): (
-        "whole_flow", "large_failure_methods_connection", ["whole_flow", "equal_circuit_share"], "reserve", "reserves"),
+        "whole_flow", "large_failure_methods_connection", ["whole_flow", "equal_circuit_share"], "network", None),
     ("solve", "reduce_network_detail_method"): (
         "none", "reduce_network_detail_methods", ["none", "dc_power_flow", "n_1"], "solve_advanced", "transfer_physics"),
     ("solve", "n_1_solve_method"): (

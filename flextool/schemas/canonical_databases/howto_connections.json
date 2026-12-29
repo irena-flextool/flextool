@@ -628,17 +628,6 @@
     ],
     [
       "connection",
-      "circuits_fail_together",
-      [
-        "\"no\"",
-        "str"
-      ],
-      "yes_no",
-      "[yes/no] Whether all circuits of a line or DC link can fail at once, e.g. two circuits on the same towers.\n- `no` (default): an outage is the outage of **one circuit** (one pole of a DC link).\n- `yes`: the outage of **all circuits** is an outage too.\n- **Works only** with `virtual_unitsize`: without it the line or link is one circuit.",
-      "network"
-    ],
-    [
-      "connection",
       "constraint_capacity_coeff",
       null,
       null,
@@ -844,8 +833,8 @@
         "str"
       ],
       "large_failure_methods_connection",
-      "[choice] How much of the connection fails at once, for the reserve of its `large_failure_ratio`.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as shared towers.\n- `equal_circuit_share`: **one circuit**, the flow divided by the circuits available.\n- A circuit is one of several parallel units of `virtual_unitsize`, also of a pipeline.",
-      "reserve"
+      "[choice] How much of the connection fails at once, for the large-failure reserve and for N-1 security.\n- `whole_flow` (default): **all of its flow**, which also covers a common cause such as shared towers.\n- `equal_circuit_share`: **one circuit**, the flow divided by the circuits available.\n- `whole_flow` with N-1 security: the circuits left after the outage of one are checked too.\n- A circuit is one of several parallel units of `virtual_unitsize`, also of a pipeline.",
+      "network"
     ],
     [
       "connection",
@@ -1403,6 +1392,17 @@
       ],
       "yes_no",
       "[yes/no] Whether the connections of this group are the lines that N-1 security protects.\n- N-1 security limits their flow **after each outage**.\n- **Works only** for lines of a group with `transfer_method` `dc_power_flow_n_1`.\n- Without such a group, **every line** of the `dc_power_flow_n_1` group is protected.",
+      "network"
+    ],
+    [
+      "group",
+      "n_1_outage_method",
+      [
+        "\"lines_and_plants\"",
+        "str"
+      ],
+      "n_1_outage_methods",
+      "[choice] What N-1 security takes as outages when the group has no outage list of its own.\n- `lines_and_plants` (default): every line, and the units, storages and `is_DC` connections whose loss a **reserve** must cover.\n- `lines`: every line and the `is_DC` connections **inside** the network, without the units, storages and other connections.\n- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n- **No effect** when the group has units, storages or connections as members: they are the outages.",
       "network"
     ],
     [
@@ -3756,12 +3756,6 @@
     ],
     [
       "connection",
-      "circuits_fail_together",
-      "str",
-      0
-    ],
-    [
-      "connection",
       "constraint_capacity_coeff",
       "map",
       1
@@ -4747,6 +4741,12 @@
     [
       "group",
       "n_1_monitored_lines",
+      "str",
+      0
+    ],
+    [
+      "group",
+      "n_1_outage_method",
       "str",
       0
     ],
@@ -7610,6 +7610,20 @@
       "minimum_time_methods",
       [
         "\"none\"",
+        "str"
+      ]
+    ],
+    [
+      "n_1_outage_methods",
+      [
+        "\"lines_and_plants\"",
+        "str"
+      ]
+    ],
+    [
+      "n_1_outage_methods",
+      [
+        "\"lines\"",
         "str"
       ]
     ],

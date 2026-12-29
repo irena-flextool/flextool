@@ -71,10 +71,12 @@ EXTENSIONS: tuple[Extension, ...] = (
         title="Reserves",
         classes=("reserve", "upDown"),
         definition_patterns=("has_non_synchronous", "non_synchronous_limit", "penalty_non_synchronous",
-                             "is_non_synchronous", "large_failure_method"),
+                             "is_non_synchronous"),
+        # That of connections is core: N-1 security (transfer_physics) reads it too.
+        definitions=(("unit", "large_failure_method"), ("storage", "large_failure_method")),
         # The reserve release of a market design's realization (data version 88): the definition is on reserve.
         value_lists=("reserve_methods", "realization_release_methods", "large_failure_methods_unit",
-                     "large_failure_methods_storage", "large_failure_methods_connection"),
+                     "large_failure_methods_storage"),
     ),
     Extension(
         name="transfer_physics",
@@ -82,9 +84,9 @@ EXTENSIONS: tuple[Extension, ...] = (
         definitions=(("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
                      ("group", "transfer_method"),
                      ("group", "n_1_monitored_lines"), ("group", "penalty_n_1_overload"),
-                     ("connection", "post_outage_rating_ratio"), ("connection", "circuits_fail_together"),
+                     ("group", "n_1_outage_method"), ("connection", "post_outage_rating_ratio"),
                      ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")),
-        value_lists=("transfer_methods_group", "reduce_network_detail_methods", "n_1_solve_methods"),
+        value_lists=("transfer_methods_group", "reduce_network_detail_methods", "n_1_solve_methods", "n_1_outage_methods"),
     ),
     Extension(
         name="complex_investments",

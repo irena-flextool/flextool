@@ -69,12 +69,16 @@ V91_DEFINITIONS: tuple[tuple[str, str, object, str | None, tuple[str, ...], str]
      "- **Works only** in a group with `transfer_method` `dc_power_flow_n_1`.\n"
      "- A value **below 1** is an input error.\n"
      "- Constant, period, time or period+time."),
-    ("connection", "circuits_fail_together", "no", "yes_no", ("str",),
-     "[yes/no] Whether all circuits of a line or DC link can fail at once, e.g. two circuits on the same towers.\n"
-     "- `no` (default): an outage is the outage of **one circuit** (one pole of a DC link).\n"
-     "- `yes`: the outage of **all circuits** is an outage too.\n"
-     "- **Works only** with `virtual_unitsize`: without it the line or link is one circuit."),
 )
+_OUTAGES = ("group", "n_1_outage_method")
+_OUTAGES_LIST = "n_1_outage_methods"
+V91_OUTAGE_METHODS: tuple[str, ...] = ("lines_and_plants", "lines")
+_OUTAGES_TEXT = (
+    "[choice] What N-1 security takes as outages when the group has no outage list of its own.\n"
+    "- `lines_and_plants` (default): every line, and the units, storages and `is_DC` connections whose loss a **reserve** must cover.\n"
+    "- `lines`: every line and the `is_DC` connections **inside** the network, without the units, storages and other connections.\n"
+    "- **Works only** with `transfer_method` `dc_power_flow_n_1`.\n"
+    "- **No effect** when the group has units, storages or connections as members: they are the outages.")
 
 _SYSTEM = ("solve", "reduce_system_detail_method")
 _SYSTEM_LIST = "reduce_system_detail_methods"
@@ -193,9 +197,10 @@ _FAILURE_TEXTS: dict[str, str] = {
         "- `equal_subunit_share`: the flow divided by the subunits available, **too low** when one runs alone.\n"
         "- The subunits are the `number_of_existing_storages`, each of `unit_size_flow`."),
     "connection": (
-        "[choice] How much of the connection fails at once, for the reserve of its `large_failure_ratio`.\n"
+        "[choice] How much of the connection fails at once, for the large-failure reserve and for N-1 security.\n"
         "- `whole_flow` (default): **all of its flow**, which also covers a common cause such as shared towers.\n"
         "- `equal_circuit_share`: **one circuit**, the flow divided by the circuits available.\n"
+        "- `whole_flow` with N-1 security: the circuits left after the outage of one are checked too.\n"
         "- A circuit is one of several parallel units of `virtual_unitsize`, also of a pipeline."),
 }
 
@@ -218,19 +223,24 @@ V91_TEXTS.update({
 
 
 def _v91_failure_methods(db) -> None:
-    """``large_failure_method`` of units, storages and connections with their value lists.  Idempotent."""
+    """``large_failure_method`` of units and storages, with the extension *reserves*, and of connections, which N-1 security reads too and every
+    database has, with their value lists.  Idempotent."""
     for cls, members in V91_FAILURE_METHODS.items():
-        _v91_definition(db, cls, _FAILURE, members[0], ("reserve", "7aaeb0", 40), (f"large_failure_methods_{cls}", members),
+        if cls != "connection" and not extension_installed(db, "reserves"):
+            continue
+        _v91_definition(db, cls, _FAILURE, members[0], _NETWORK_GROUP if cls == "connection" else ("reserve", "7aaeb0", 40), (f"large_failure_methods_{cls}", members),
                         description=_FAILURE_TEXTS[cls], parameter_type_list=("str",))
 
 
 def _v91_n_1_definitions(db) -> None:
-    """The choice *dc_power_flow_n_1* and :data:`V91_DEFINITIONS`.  Idempotent."""
+    """The choice *dc_power_flow_n_1*, :data:`V91_DEFINITIONS` and ``group.n_1_outage_method``.  Idempotent."""
     if db.get_item("parameter_value_list", name=V91_TRANSFER_LIST):
         _append_list_members(db, V91_TRANSFER_LIST, V91_TRANSFER_NEW)
     for cls, name, default, value_list, types, text in V91_DEFINITIONS:
         _v91_definition(db, cls, name, default, _NETWORK_GROUP, (value_list, ("yes", "no")) if value_list else None,
                         description=text, parameter_type_list=types)
+    _v91_definition(db, *_OUTAGES, V91_OUTAGE_METHODS[0], _NETWORK_GROUP, (_OUTAGES_LIST, V91_OUTAGE_METHODS), description=_OUTAGES_TEXT,
+                    parameter_type_list=("str",))
 
 
 def _v91_definition(db, cls: str, name: str, default, group: tuple[str, str, int], value_list: tuple[str, tuple[str, ...]] | None,
@@ -351,8 +361,7 @@ def _migrate_v91_schema_batch(db) -> None:
         _v91_solve_definitions(db)
     _v91_network_detail(db, has_network)
     _v91_integrality(db)
-    if extension_installed(db, "reserves"):
-        _v91_failure_methods(db)
+    _v91_failure_methods(db)
     _v91_remove_unused(db)
     _v91_texts(db)
     _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
