@@ -15,7 +15,7 @@ from flextool.engine.model._common import _has_rows
 from flextool.engine.model._n_1_check import CheckResult, N1Check
 from flextool.engine.model._n_1_security import has_feature, has_pairs
 from flextool.engine.model._n_1_switched import has_feature as decides_lines
-from flextool.engine.model._whole_units import deciding
+from flextool.engine.model._whole_units import FAMILIES, deciding
 from flextool.engine.output._n_1_report import largest_overload, largest_uncovered
 from flextool.engine.solve._orchestration._repeated_solves import Broken, Ending
 from flextool.run_record import write_log_only
@@ -41,7 +41,7 @@ class N1Rounds:
         self._data, self._check = data, check
         self.title = f"N-1 security of solve {label}"
         #: A line that is built in part is no network, so its flows say little of those after an outage.
-        self.relaxation_is_alike = not decides_lines(data)
+        self.keep_integers = ("v_line_in_service", *(whole for whole, _row in FAMILIES.values())) if decides_lines(data) else ()
         self._written = np.empty(0, dtype=np.int64) if guess is None else check.rows_of_pairs(guess, FIRST_GUESS_ROWS)
         self._blocks = np.empty(0, dtype=np.int64)
         self._checked = 0

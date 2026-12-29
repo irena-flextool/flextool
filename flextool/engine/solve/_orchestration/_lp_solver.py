@@ -107,9 +107,10 @@ class SolveSettings:
     #: Do not print the scaling line of the console, but give it with the outcome (``SolveOutcome.print_scaling_line``): of a
     #: sub-solve that is solved several times only the last LP has one.
     hold_scaling_line: bool = False
-    #: Solve the relaxation: the same LP with every integer variable continuous (``SolveOutcome.relaxed``).
+    #: Solve the relaxation: the same LP with every integer variable continuous but for those of the names *keep_integers* (``SolveOutcome.relaxed``).
     relax_integers: bool = False
-    #: ``{variable: values}`` (:func:`integer_values`): every integer variable is fixed to its value there (``SolveOutcome.fixed``).
+    keep_integers: tuple[str, ...] = ()
+    #: ``{variable: values}`` (:func:`integer_values`): every variable that is (still) integer is fixed to its value there (``SolveOutcome.fixed``).
     fixed_integers: "dict[str, pl.DataFrame] | None" = None
     #: ``{variable: values}``, by the names of the columns and in the model's own units: a solution to start the search of a problem with integers from, of whatever
     #: earlier LP (HiGHS in this process; others start from nothing).  Only a hint, it never changes what is accepted: names that the LP does not have are left out,
@@ -148,7 +149,7 @@ class SolveOutcome:
 
     ``data``: what the LP was built from; the outputs and the handoff of the solution read this one.  ``started`` / ``ended``:
     ``time.perf_counter`` around the solver.  ``highs_options``: those the LP was built with.
-    ``relaxed``: the model has integers and was solved without them (``SolveSettings.relax_integers``): no solution of the model.  ``fixed``: with its
+    ``relaxed``: the model has integers and was solved without them, or some of them (``SolveSettings.relax_integers``): no solution of the model.  ``fixed``: with its
     integers fixed (``SolveSettings.fixed_integers``): a solution, maybe not the best.  In both cases the solution is None where the solver ended without one,
     which raises for any other solve.  ``first``: stopped at its first solution (``SolveSettings.first_solution``), unless the solver
     proved that this is within the gap asked for: then it is a solve like any other.
@@ -317,7 +318,7 @@ class LpSolver:
             self.release()
             self._before_new_lp(s.solve_name)
             pb = self._build(data, s)
-            relaxed = s.relax_integers and _relax(pb)
+            relaxed = s.relax_integers and _relax(pb, s.keep_integers)
             if fixed:
                 _fix(pb, s.fixed_integers)
             if s.start:
@@ -642,9 +643,9 @@ class LpSolver:
         run_warnings.warn_grouped("W-0550", solve=s.solve_name, step=step, effect=effect, details=f"in '{s.solve_name}': {exc}")
 
 
-def _relax(pb: "Problem") -> bool:
-    """Make every integer variable of a new LP continuous; whether it had any.  Before the scaling, which leaves integer columns as they are."""
-    integers = [v for v in pb._vars.values() if v.integer and v.frame.height > 0]
+def _relax(pb: "Problem", keep: tuple[str, ...]) -> bool:
+    """Make every integer variable of a new LP continuous but those of the names *keep*; whether it had any.  Before the scaling, which leaves integer columns as they are."""
+    integers = [v for name, v in pb._vars.items() if v.integer and v.frame.height > 0 and name not in keep]
     for v in integers:
         v.integer = False
     return bool(integers)

@@ -231,6 +231,8 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
             return real(self, data, dataclasses.replace(settings, **changed))
         relaxed = variant(relax_integers=True)
         found["relaxed"] = relaxed.relaxed, relaxed.solution.obj, relaxed.solution.col_names, relaxed.solution.row_names, relaxed.bound
+        some = variant(relax_integers=True, keep_integers=("v_exact_forward",))
+        found["some"] = some.relaxed, some.solution.obj, set(_lp_solver.integer_values(some.solution))
         best = variant()
         integers = _lp_solver.integer_values(best.solution)
         found["best"] = best.relaxed, best.solution.obj, best.solution.col_names, best.solution.row_names, best.bound
@@ -254,6 +256,7 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
     assert (relaxed[0], best[0], found["fixed"][0]) == (True, False, True)
     assert {"v_online_integer", "v_exact_forward"} < found["families"] and len(found["families"]) > 3
     assert relaxed[2:4] == best[2:4] and relaxed[1] < best[1] * (1.0 - 1e-6)
+    assert (found["some"][0], found["some"][2]) == (True, {"v_exact_forward"}) and relaxed[1] <= found["some"][1] * (1.0 + 1e-9) and found["some"][1] < best[1]
     assert relaxed[4] is None and best[4].asked == 0.0 and best[4].lowest == pytest.approx(best[1], rel=1e-6)
     assert found["fixed"][1] == pytest.approx(best[1], rel=1e-7) and found["started"] == pytest.approx(best[1], rel=1e-7)
     acceptance, gap, higher, partial = found["stopped"]

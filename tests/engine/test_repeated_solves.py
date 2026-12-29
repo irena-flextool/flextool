@@ -40,15 +40,15 @@ class _Told:
 
     title, label = "a problem", "s"
 
-    def __init__(self, outcomes: list[SolveOutcome], broken: list[int], *, alike: bool = True) -> None:
-        self.outcomes, self.broken, self.relaxation_is_alike = iter(outcomes), iter(broken), alike
+    def __init__(self, outcomes: list[SolveOutcome], broken: list[int], *, keep: tuple[str, ...] = ()) -> None:
+        self.outcomes, self.broken, self.keep_integers = iter(outcomes), iter(broken), keep
         self.asked: list[dict] = []
         self.ending: "Ending | None" = None
 
     def solve(self, _data, settings: SolveSettings) -> SolveOutcome:
-        ask = {"relax": settings.relax_integers, "first": settings.first_solution, "bound": settings.lower_bound,
+        ask = {"relax": settings.relax_integers, "keep": settings.keep_integers, "first": settings.first_solution, "bound": settings.lower_bound,
                **{name: None if values is None else values["v_on"]["value"][0] for name, values in (("fixed", settings.fixed_integers), ("start", settings.start))}}
-        self.asked.append({name: value for name, value in ask.items() if value not in (None, False)})
+        self.asked.append({name: value for name, value in ask.items() if value not in (None, False, ())})
         return next(self.outcomes)
 
     def data(self) -> None:
@@ -93,12 +93,25 @@ def test_beyond_the_gap_the_next_solve_gets_the_best_start_and_the_bound() -> No
     assert (outcome.solution.obj, in_full, told.ending.above) == (102.0, 3, "")
 
 
-def test_first_solutions_where_a_relaxation_says_little() -> None:
-    told = _Told([_outcome(150.0, 1.0, acceptance=FIRST, first=True), _outcome(151.0, 1.0, fixed=True),
-                  _outcome(140.0, 2.0, acceptance=FIRST, first=True), _outcome(120.0, 3.0, lowest=119.0)], [3, 0, 0, 0], alike=False)
+def test_first_solutions_where_some_integers_have_to_stay() -> None:
+    """The others are left out, also when those that stay are fixed.  Nothing of it is a start or a bound for the problem itself."""
+    first = {"relax": True, "keep": ("v_on",), "first": True}
+    told = _Told([_outcome(150.0, 1.0, acceptance=FIRST, first=True, relaxed=True), _outcome(151.0, 1.0, fixed=True, relaxed=True),
+                  _outcome(140.0, 2.0, relaxed=True, lowest=139.9), _outcome(120.0, 3.0, lowest=119.9), _outcome(120.5, 3.0, fixed=True)], [3, 0, 0, 1, 0], keep=("v_on",))
     outcome, in_full = told.run()
-    assert told.asked == [{"first": True}, {"fixed": 1.0}, {"first": True}, {"start": 2.0}]
-    assert (outcome.solution.obj, in_full) == (120.0, 1)
+    assert told.asked == [first, {"relax": True, "keep": ("v_on",), "fixed": 1.0}, first, {}, {"fixed": 3.0}]
+    assert (outcome.solution.obj, in_full, told.ending.cheap) == (120.5, 1, ("2 to the first solution", "2 with fixed integers"))
+
+
+def test_first_solutions_have_an_end() -> None:
+    """Five times, or once where the first solution takes all the time that the user allows."""
+    pair = [_outcome(150.0, 1.0, acceptance=FIRST, first=True), _outcome(151.0, 1.0, fixed=True)]
+    told = _Told([*pair * 5, _outcome(120.0, 3.0)], [1, 0] * 5 + [0], keep=("v_on",))
+    assert told.run()[1] == 1 and [ask.get("first", False) for ask in told.asked] == [True, False] * 5 + [False]
+    slow = _outcome(150.0, 1.0, acceptance=AT_LIMIT, first=True)
+    told = _Told([slow, pair[1], _outcome(120.0, 3.0)], [1, 0, 0], keep=("v_on",))
+    outcome, _in_full = told.run()
+    assert outcome.solution.obj == 120.0 and not outcome.acceptance.limit_stopped
 
 
 def test_a_limit_of_the_user_ends_it_after_the_integers_are_fixed() -> None:
