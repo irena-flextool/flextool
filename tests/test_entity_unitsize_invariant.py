@@ -3,7 +3,7 @@ solve-invariant ``p_all_entity_unitsize`` carrier — including invest
 candidates that are absent from the (pss-filtered) ``p_unitsize`` /
 ``p_state_unitsize`` reconstruction.
 
-Before the carrier wiring, ``_build_entity_unitsize_series`` rebuilt the
+Before the carrier wiring, ``_build_entity_unitsize`` rebuilt the
 Series only from the pss-filtered ``p_unitsize`` / ``p_state_unitsize``
 plus a densify over the *current solve's* entity universe.  An entity
 that was an invest candidate in some sub-solve but absent from the LAST
@@ -21,13 +21,16 @@ from types import SimpleNamespace
 import polars as pl
 from polar_high import Param
 
-from flextool.process_outputs.read_parameters import (
-    _build_entity_unitsize_series,
-)
+from flextool.process_outputs.read_parameters import _build_entity_unitsize
+from tests._support.result_frames import frame
+
+
+def _sizes(flex_data, *, entity_universe):
+    return frame(_build_entity_unitsize(flex_data, entity_universe=entity_universe))
 
 
 def _fake_flex_data(*, with_carrier: bool):
-    """Minimal ``flex_data`` shape that ``_build_entity_unitsize_series``
+    """Minimal ``flex_data`` shape that ``_build_entity_unitsize``
     reads: ``p_all_entity_unitsize`` (carrier), ``p_unitsize`` (process
     side, keyed ``p``), ``p_state_unitsize`` (node side, keyed ``n``).
 
@@ -65,7 +68,7 @@ def test_entity_unitsize_includes_carrier_only_entity():
     fd = _fake_flex_data(with_carrier=True)
     # An ``entity_universe`` that pointedly EXCLUDES CaboVerde_wind, to
     # prove the carrier — not the densify — is what surfaces it.
-    s = _build_entity_unitsize_series(
+    s = _sizes(
         fd, entity_universe=["Aruba_coal", "Aruba_elec"]
     )
     assert "CaboVerde_wind" in s.index, (
@@ -77,14 +80,13 @@ def test_entity_unitsize_includes_carrier_only_entity():
     assert s.loc["Aruba_coal"] == 500.0
     assert s.loc["Aruba_elec"] == 100.0
     assert s.index.name == "entity"
-    assert s.name == "entity"
 
 
 def test_entity_unitsize_fallback_without_carrier():
     """Without the carrier (CSV/fixture path), the reconstruction +
     densify still works and does NOT invent the carrier-only entity."""
     fd = _fake_flex_data(with_carrier=False)
-    s = _build_entity_unitsize_series(
+    s = _sizes(
         fd, entity_universe=["Aruba_coal", "Aruba_elec", "new_invest"]
     )
     # Reconstructed values present.

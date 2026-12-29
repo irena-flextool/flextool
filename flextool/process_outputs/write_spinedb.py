@@ -52,7 +52,6 @@ from spinedb_api.parameter_value import Map
 
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
-from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.process_outputs.solve_order import SolveLabels, period_solve_labels
 from flextool.result_table import ResultTable
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
@@ -909,10 +908,10 @@ class _Sets:
 
     @classmethod
     def of(cls, s) -> _Sets:
-        connections = set(s.process_connection)
-        sources = {p: n for p, n in s.process_source if p in connections}
-        sinks = {p: n for p, n in s.process_sink if p in connections}
-        return cls(SolveLabels.of(s), set(s.process_unit), connections, {storage for storage, _ in getattr(s, "storage_flow", ())},
+        connections = set(s.process_connection["process"])
+        sources = {p: n for p, n in s.process_source.rows() if p in connections}
+        sinks = {p: n for p, n in s.process_sink.rows() if p in connections}
+        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, set(s.storage_flow["storage"]),
                    {p: (p, sources[p], sinks[p]) for p in sources if p in sinks})
 
 
@@ -1120,11 +1119,8 @@ def _total_to_map(table: ResultTable, spec: dict[str, Any]) -> list[tuple[str, t
 def _discount_factor_map(par, attr: str, solves: SolveLabels, solve_name: str) -> "Map | None":
     """The ``Map(solve -> period -> value)`` of the numbers per period *attr* of
     ``par`` (the inflation factors).  Returns None when unavailable/empty."""
-    factors = getattr(par, attr, None)
-    if factors is None:
-        return None
-    table = from_pandas(factors, attr)
-    if table.is_empty or table.values.width != 1:
+    table = getattr(par, attr, None)
+    if table is None or table.is_empty or table.values.width != 1:
         return None
     solve_of = period_solve_labels(solves.periods)
     by_solve: dict[str, dict[str, float]] = {}

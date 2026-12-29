@@ -25,10 +25,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-import pandas as pd
 import polars as pl
 
 from flextool.process_outputs._solve_tables import STEP, cells_of
+from flextool.result_table import ResultTable
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -185,23 +185,33 @@ def over_all_solves(last: SimpleNamespace, rolls: "StoredRolls") -> SimpleNamesp
     The slices are realized already, and each solve has its own ``solve`` label: there is nothing to fill or to
     deduplicate here (``drop_levels`` cuts, deduplicates and drops the label).  One without a ``solve`` level is the
     same in every solve and stays; one without a row in any solve stays too (it has the right shape)."""
-    from flextool.process_outputs.read_parameters import _has_solve_level
-    from flextool.process_outputs.read_sets import _multi_index_has_solve
-
     out = SimpleNamespace(**vars(last))
     for attr, value in vars(last).items():
-        if _multi_index_has_solve(value) if isinstance(value, pd.Index) else _has_solve_level(value):
-            table = rolls.table(attr)
-            if table is None or len(table) == 0:
-                continue
-            if isinstance(value, pd.Series):
-                table.name = value.name
-            setattr(out, attr, table)
+        table = rolls.table(attr) if varies_by_solve(value) else None
+        if table is not None and table.rows.height:
+            setattr(out, attr, table.rows if table.is_set else table)
     return out
+
+
+def varies_by_solve(value) -> bool:
+    """Whether the parameter (a result table) or set (a frame of labels) *value* has a row level ``solve``."""
+    labels = value.rows if isinstance(value, ResultTable) else value
+    return isinstance(labels, pl.DataFrame) and "solve" in labels.columns
+
+
+def with_static_attrs(ns: SimpleNamespace, static_ns: SimpleNamespace) -> SimpleNamespace:
+    """The parameters or sets *ns*, those that do not vary by solve taken from *static_ns*.
+
+    The static sets / parameters of a sub-solve whose ``reduce_*_detail_method`` reduced its data come from its
+    pre-transform data (``preprocess._reduce_detail.output_static_view``), the solve-keyed ones from the reduced
+    data, so a reduced last solve does not erase the tables of earlier full solves."""
+    return SimpleNamespace(**{attr: value if varies_by_solve(value) else getattr(static_ns, attr, value) for attr, value in vars(ns).items()})
 
 
 __all__ = [
     "over_all_solves",
+    "varies_by_solve",
+    "with_static_attrs",
     "write_all_params_realized_slice",
     "write_all_sets_realized_slice",
 ]

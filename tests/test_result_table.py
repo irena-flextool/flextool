@@ -11,9 +11,8 @@ import pytest
 
 from flextool.lean_parquet import read_lean_parquet, write_result_table
 from flextool.process_outputs._csv_tables import write_table_csv
-from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.process_outputs.solve_order import with_solves
-from flextool.result_table import MissingLabels, ResultTable, TextTable, labels_of_both, places_of
+from flextool.result_table import MissingLabels, ResultTable, TextTable, labels_of_both, one_per, places_of
 
 # Three steps of 2 h: p10 comes before p5 in the run.  u1 and u2 give to the node n, u3 (without any value) to m.
 STEPS = pl.DataFrame({"period": ["p10", "p10", "p5"], "time": ["t1", "t2", "t1"]})
@@ -283,9 +282,18 @@ def test_a_missing_label_is_refused_not_lost():
         ResultTable(STEPS, pl.DataFrame({"node": ["n", None]}), FLOW.values.select("c0", "c1"))
     with pytest.raises(ValueError, match="missing label .* of the level 'node'"):
         FLOW.pick(pl.DataFrame({"node": ["n", None]}))
-    # the pandas tables that still come in name a missing label ""
-    frame = pd.DataFrame({"a": [1.0, 2.0]}, index=pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", None)], names=["period", "time"]))
-    assert from_pandas(frame).rows["time"].to_list() == ["t1", ""]
+
+
+def test_the_first_or_the_last_of_the_rows_with_the_same_labels():
+    """p5 has rows of a and b, p10 of b only: the first is a's and b's, the last b's and b's, in the order of the frame.  The first value
+    of p5 that is not empty: 2 of a in u1, 4 of b in u2."""
+    rows = pl.DataFrame({"solve": ["a", "b", "b"], "period": ["p5", "p10", "p5"]})
+    assert one_per(rows, ["period"], keep="first").rows() == [("a", "p5"), ("b", "p10")]
+    assert one_per(rows, ["period"], keep="last").rows() == [("b", "p10"), ("b", "p5")]
+    table = ResultTable(rows, pl.DataFrame({"unit": ["u1", "u2"]}), pl.DataFrame({"c0": [2.0, 1.0, 3.0], "c1": [None, None, 4.0]}))
+    assert table.at_rows([]).rows.columns == ["solve", "period"] and table.at_rows([]).rows.height == 0
+    first = table.first_rows(["period"])
+    assert first.rows.rows() == [("p5",), ("p10",)] and first.values.rows() == [(2.0, 4.0), (1.0, None)]
 
 
 def test_labels_and_values_of_other_types():

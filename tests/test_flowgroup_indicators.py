@@ -306,9 +306,8 @@ def test_backfill_group_process_node_from_provider() -> None:
     wo._backfill_group_indicator_sets(s, output_dir=None, provider=provider)
 
     # green after: the membership index is populated from the Provider.
-    assert isinstance(s.group_process_node, pd.MultiIndex)
-    assert list(s.group_process_node.names) == ['group', 'process', 'node']
-    assert set(s.group_process_node) == {
+    assert s.group_process_node.columns == ['group', 'process', 'node']
+    assert set(s.group_process_node.rows()) == {
         ('gA', 'coal_plant', 'elec'),
         ('gA', 'west_east', 'west'),
         ('gB', 'wind_plant', 'elec'),
@@ -351,5 +350,5 @@ def test_backfill_group_process_from_provider() -> None:
 
     wo._backfill_group_indicator_sets(s, output_dir=None, provider=provider)
 
-    assert list(s.group_process.names) == ['group', 'process']
-    assert list(s.group_process) == [('gA', 'coal_plant'), ('gA', 'west_east'), ('gB', 'wind_plant')]
+    assert s.group_process.columns == ['group', 'process']
+    assert s.group_process.rows() == [('gA', 'coal_plant'), ('gA', 'west_east'), ('gB', 'wind_plant')]

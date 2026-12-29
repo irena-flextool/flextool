@@ -84,13 +84,19 @@ def build_replay_s(results: dict[str, ResultTable], invest_labels: "dict[str, st
     process_source, process_sink = _build_connection_ends(results)
     return SimpleNamespace(
         solve_period_time=steps,
-        solve_period=steps.select("solve", "period").unique("period", keep="last", maintain_order=True).rows(),
-        solve_invest_period=[(solve, period) for period, solve in (invest_labels or {}).items()],
-        process_unit=_collect_process_names(results, _UNIT_PREFIX),
-        process_connection=_collect_process_names(results, _CONNECTION_PREFIX),
-        process_source=process_source,
-        process_sink=process_sink,
+        solve_period=steps.select("solve", "period").unique("period", keep="last", maintain_order=True),
+        solve_invest_period=_members([(solve, period) for period, solve in (invest_labels or {}).items()], "solve", "period"),
+        process_unit=_members([(p,) for p in _collect_process_names(results, _UNIT_PREFIX)], "process"),
+        process_connection=_members([(p,) for p in _collect_process_names(results, _CONNECTION_PREFIX)], "process"),
+        process_source=_members(process_source, "process", "source"),
+        process_sink=_members(process_sink, "process", "sink"),
+        storage_flow=_members([], "storage", "process"),
     )
+
+
+def _members(rows: list[tuple], *levels: str) -> pl.DataFrame:
+    """The set of *rows* as a frame of labels."""
+    return pl.DataFrame(rows, schema=dict.fromkeys(levels, pl.String), orient="row")
 
 
 # ---------------------------------------------------------------------------

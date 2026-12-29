@@ -1,7 +1,6 @@
 """From what the solves wrote to what the output functions take."""
 from types import SimpleNamespace
 
-from flextool.process_outputs._pandas_bridge import Tables
 from flextool.process_outputs.calc_capacity_flows import compute_capacity_and_flows
 from flextool.process_outputs.calc_connections import compute_connection_flows
 from flextool.process_outputs.calc_costs import compute_costs
@@ -15,7 +14,7 @@ from flextool.process_outputs.drop_levels import drop_levels
 def post_process_results(par, s, v) -> tuple:
     """``(par, s, v, r)`` as the output functions take them (result tables and frames of labels): the parameters, sets and variables
     without the level of the solve, and ``r``, the results calculated from them."""
-    par, s, v = map(Tables, drop_levels(par, s, v))
+    par, s, v = drop_levels(par, s, v)
     r = SimpleNamespace()
     compute_capacity_and_flows(par, s, v, r)
     compute_connection_flows(par, s, v, r)

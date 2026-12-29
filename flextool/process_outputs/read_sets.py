@@ -1,34 +1,20 @@
-"""In-memory replacement for the CSV-based ``read_sets``.
+"""The sets of a solve as the calculations of the results read them.
 
-Translates the polars ``FlexData`` set-frames into the pandas
-:class:`pd.Index` / :class:`pd.MultiIndex` shapes the downstream
-``out_*`` modules consume.  CSV reads are gone entirely — every
-attribute on the returned :class:`SimpleNamespace` maps to a FlexData
-field (or, for a small handful of derived sets, a simple in-memory
-projection of one or more FlexData fields).
+Translates the set frames of ``FlexData`` into a namespace of frames of labels: a text column per level, named as the level
+(``process``, ``node``, ...).  Every attribute maps to a FlexData field, or for a small handful of derived sets to a
+projection of one or more fields.  An empty set has its columns too.
 
-Failure mode: every helper raises loudly when a FlexData field is
-absent or has an unexpected schema.  Empty sets are returned as
-empty :class:`pd.Index` / :class:`pd.MultiIndex` with the correct
-``names`` / ``dtype`` so downstream consumers can call
-``.intersection`` / ``.get_level_values`` etc. without crashing.
+The sets that vary by solve are defined in :mod:`._solve_sets`, for this module and for the per-roll results.
 """
 from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Sequence
 
-import pandas as pd
 import polars as pl
 
-from flextool.process_outputs._inmemory_helpers import (
-    empty_index,
-    empty_multi_index,
-    long_dim,
-    to_index,
-    to_multi_index,
-)
-from flextool.process_outputs._solve_sets import solve_sets
+from flextool.process_outputs._solve_sets import members_of, solve_sets
+from flextool.process_outputs.persist_realized_slice import with_static_attrs
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -41,86 +27,20 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
-def _in_name_order(frame: pl.DataFrame, *columns: str) -> pd.DataFrame:
-    """The distinct rows of *columns* as text, in the order of the names: the same in every run, so that tables have one
+def _none(*levels: str) -> pl.DataFrame:
+    """A set without a member."""
+    return pl.DataFrame(schema=dict.fromkeys(levels, pl.String))
+
+
+def _in_name_order(members: pl.DataFrame) -> pl.DataFrame:
+    """The distinct *members*, in the order of the names: the same in every run, so that tables have one
     order of columns and sums over them repeat to the last digit."""
-    return frame.select(pl.col(*columns).cast(pl.Utf8)).unique().sort(*columns).to_pandas()
+    return members.unique().sort(members.columns)
 
 
-def _index_or_empty(
-    frame_pl: "pl.DataFrame | None",
-    *,
-    dim: str,
-    name: str | None = None,
-) -> pd.Index:
-    """Return an :class:`pd.Index` for ``frame_pl[dim]`` or an empty Index."""
-    name = name if name is not None else long_dim(dim)
-    if frame_pl is None or frame_pl.height == 0 or dim not in frame_pl.columns:
-        return empty_index(name=name)
-    return to_index(frame_pl, dim=dim, name=name)
-
-
-def _multi_index_or_empty(
-    frame_pl: "pl.DataFrame | None",
-    *,
-    dims: Sequence[str],
-    names: Sequence[str] | None = None,
-) -> pd.MultiIndex:
-    """Return a :class:`pd.MultiIndex` for ``frame_pl[*dims]`` or an
-    empty MultiIndex with the given names."""
-    if names is None:
-        names = [long_dim(d) for d in dims]
-    if frame_pl is None or frame_pl.height == 0:
-        return empty_multi_index(list(names))
-    if not all(d in frame_pl.columns for d in dims):
-        return empty_multi_index(list(names))
-    return to_multi_index(frame_pl, dims=dims, names=names)
-
-
-def _commodity_node_from_flex(
-    flex_data: "FlexData",
-    *,
-    attrs: Sequence[tuple[str, str]],
-) -> pd.MultiIndex:
-    """Derive a ``(commodity, node)`` MultiIndex from FlexData flow_* frames.
-
-    Each entry of ``attrs`` is a ``(field_name, node_column)`` tuple where
-    ``field_name`` is a ``flex_data`` attribute that — when present — is a
-    polars frame with at least columns ``c`` and ``node_column``.  The
-    union of ``(c, node_column)`` across all listed frames is returned
-    as a deterministic, deduplicated ``pd.MultiIndex`` with names
-    ``("commodity", "node")``.  Returns an empty MultiIndex when nothing
-    is populated.
-
-    All Enum columns are cast to Utf8 before crossing the pandas
-    boundary to avoid Enum-vs-Utf8 join-key mismatches downstream
-    (cf. ``specs/enum_dtype_refactor_handoff.md``).
-    """
-    pieces: list[pl.DataFrame] = []
-    for field_name, node_col in attrs:
-        fr = getattr(flex_data, field_name, None)
-        if fr is None or fr.height == 0 or node_col not in fr.columns:
-            continue
-        c_col = "c" if "c" in fr.columns else "commodity"
-        if c_col not in fr.columns:
-            continue
-        pieces.append(
-            fr.select(
-                pl.col(c_col).cast(pl.Utf8).alias("commodity"),
-                pl.col(node_col).cast(pl.Utf8).alias("node"),
-            )
-        )
-    if not pieces:
-        return empty_multi_index(["commodity", "node"])
-    df = (
-        pl.concat(pieces, how="vertical_relaxed")
-          .unique()
-          .sort("commodity", "node")
-          .to_pandas()
-    )
-    if df.empty:
-        return empty_multi_index(["commodity", "node"])
-    return pd.MultiIndex.from_frame(df, names=["commodity", "node"])
+def _commodity_node_from_flex(flex_data: "FlexData", *, attrs: Sequence[tuple[str, str]]) -> pl.DataFrame:
+    """The set ``(commodity, node)`` of the FlexData flow_* frames *attrs*, ``(field, node column)`` each."""
+    return _in_name_order(pl.concat([members_of(getattr(flex_data, field, None), commodity="c", node=node) for field, node in attrs]))
 
 
 # Emitting-flow frames that contribute to the CO2 emissions set, as
@@ -266,49 +186,11 @@ def _process_commodity_node_from_flex(
     *,
     attrs: Sequence[tuple[str, str]],
     extra_pieces: Sequence[pl.DataFrame] = (),
-) -> pd.MultiIndex:
-    """Derive a ``(process, commodity, node)`` MultiIndex from FlexData
-    flow_* frames.
-
-    Each entry of ``attrs`` is a ``(field_name, node_column)`` tuple.  The
-    union of ``(p, c, node_column)`` rows across all listed frames is
-    returned as a deterministic, deduplicated ``pd.MultiIndex`` with
-    names ``("process", "commodity", "node")``.  ``extra_pieces`` are
-    already-projected frames (columns ``process``, ``commodity``,
-    ``node``) folded into the same union.
-    """
-    pieces: list[pl.DataFrame] = []
-    for field_name, node_col in attrs:
-        fr = getattr(flex_data, field_name, None)
-        if fr is None or fr.height == 0 or node_col not in fr.columns:
-            continue
-        c_col = "c" if "c" in fr.columns else "commodity"
-        p_col = "p" if "p" in fr.columns else "process"
-        if c_col not in fr.columns or p_col not in fr.columns:
-            continue
-        pieces.append(
-            fr.select(
-                pl.col(p_col).cast(pl.Utf8).alias("process"),
-                pl.col(c_col).cast(pl.Utf8).alias("commodity"),
-                pl.col(node_col).cast(pl.Utf8).alias("node"),
-            )
-        )
-    for fr in extra_pieces:
-        if fr is not None and fr.height > 0:
-            pieces.append(fr.select("process", "commodity", "node"))
-    if not pieces:
-        return empty_multi_index(["process", "commodity", "node"])
-    df = (
-        pl.concat(pieces, how="vertical_relaxed")
-          .unique()
-          .sort("process", "commodity", "node")
-          .to_pandas()
-    )
-    if df.empty:
-        return empty_multi_index(["process", "commodity", "node"])
-    return pd.MultiIndex.from_frame(
-        df, names=["process", "commodity", "node"],
-    )
+) -> pl.DataFrame:
+    """The set ``(process, commodity, node)`` of the FlexData flow_* frames *attrs*, ``(field, node column)`` each, and of
+    *extra_pieces*, frames with these columns."""
+    pieces = [members_of(getattr(flex_data, field, None), process="p", commodity="c", node=node) for field, node in attrs]
+    return _in_name_order(pl.concat([*pieces, *extra_pieces]))
 
 
 def _node_types(flex_data: "FlexData") -> dict[str, str]:
@@ -341,8 +223,8 @@ def balance_nodes(flex_data: "FlexData") -> list:
 # ---------------------------------------------------------------------------
 
 
-def _storage_sets(flex_data: "FlexData", node_state: pd.Index,
-                  processes: pd.Index) -> tuple[pd.MultiIndex, pd.Index, pd.MultiIndex]:
+def _storage_sets(flex_data: "FlexData", node_state: pl.DataFrame,
+                  processes: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """``(storage, node)`` of the node that holds each storage's state, cut to the state nodes of the solve, the
     internal entities of the built-in storages and ``(storage, process)`` of their internal connections (among
     *processes*) (``FlexData.storage_state_node`` / ``storage_internal_entity``, the storage view's
@@ -350,25 +232,11 @@ def _storage_sets(flex_data: "FlexData", node_state: pd.Index,
 
     A state node that no storage claims reports under its own name: only a source below the storage view (the
     in-memory test reader, which writes the node vocabulary) has such nodes."""
-    pairs: list[tuple[str, str]] = []
-    frame = getattr(flex_data, "storage_state_node", None)
-    if frame is not None and frame.height > 0:
-        pairs = [(str(st), str(n)) for st, n in frame.select("storage", "n").iter_rows()]
-    in_solve = {str(n) for n in node_state}
-    pairs = [(st, n) for st, n in pairs if n in in_solve]
-    claimed = {n for _, n in pairs}
-    pairs += [(str(n), str(n)) for n in node_state if str(n) not in claimed]
-    state_node = pd.MultiIndex.from_tuples(sorted(pairs), names=["storage", "node"]) if pairs else (
-        pd.MultiIndex.from_arrays([[], []], names=["storage", "node"]))
-    internal = getattr(flex_data, "storage_internal_entity", None)
-    rows = ([(str(st), str(e)) for st, e in internal.select("storage", "e").iter_rows()]
-            if internal is not None and internal.height else [])
-    names = sorted({e for _, e in rows})
-    in_processes = {str(p) for p in processes}
-    flows = sorted((st, e) for st, e in rows if e in in_processes)
-    flow_index = (pd.MultiIndex.from_tuples(flows, names=["storage", "process"]) if flows
-                  else pd.MultiIndex.from_arrays([[], []], names=["storage", "process"]))
-    return state_node, pd.Index(names, name="entity", dtype="object"), flow_index
+    claimed = members_of(getattr(flex_data, "storage_state_node", None), storage="storage", node="n").join(node_state, on="node", how="semi")
+    own = node_state.join(claimed, on="node", how="anti").select(pl.col("node").alias("storage"), "node")
+    internal = members_of(getattr(flex_data, "storage_internal_entity", None), storage="storage", process="e")
+    return (pl.concat([claimed, own]).sort("storage", "node"), _in_name_order(internal.select(pl.col("process").alias("entity"))),
+            internal.join(processes, on="process", how="semi").sort("storage", "process"))
 
 
 def read_sets(
@@ -377,70 +245,28 @@ def read_sets(
     *,
     solve_name: str = "solve",
 ) -> SimpleNamespace:
-    """Translate ``FlexData`` set frames into the legacy ``s`` namespace.
-
-    Parameters
-    ----------
-    flex_data : FlexData
-        The polars input bundle the LP was built from.
-    solution : polar_high.Solution
-        Currently unused — kept for signature symmetry with
-        :func:`read_parameters` and to allow future post-solve sets.
-    solve_name : str, optional
-        The active solve identifier; injected as the leading level on
-        sets whose legacy layout was ``(solve, period, …)``.
-
-    Returns
-    -------
-    SimpleNamespace
-        Sets as :class:`pd.Index` / :class:`pd.MultiIndex` /
-        :class:`pd.Series` matching the legacy CSV-path signature.
-    """
+    """The sets of a solve (module docstring), from its input bundle *flex_data*; *solve_name* is the label of the first level
+    ``solve`` of those that vary by solve.  *solution* is not used, it is there as in :func:`.read_parameters.read_parameters`."""
     s = SimpleNamespace()
 
     # ─── Periods, steps and their links (per solve) ───────────────────────
-    for solve_set in solve_sets(flex_data):
-        members = solve_set.members
-        setattr(s, solve_set.name, pd.MultiIndex.from_arrays(
-            [[solve_name] * members.height, *(column.to_list() for column in members.iter_columns())],
-            names=["solve", *members.columns]))
+    for solve_set in solve_sets(flex_data):         # a missing label (a step without a step before it) is ""
+        setattr(s, solve_set.name, solve_set.members.select(pl.lit(solve_name, dtype=pl.String).alias("solve"), pl.all().fill_null("")))
 
     # ─── Process / entity sets ────────────────────────────────────────────
-    # entity = nodes ∪ processes
     # The nodes with a balance: nodeBalance (balance, storage) and nodeBalancePeriod (balance_within_period).
-    nodes = balance_nodes(flex_data)
-
-    processes = []
-    if (flex_data.process_source_sink is not None
-            and flex_data.process_source_sink.height > 0):
-        processes = _in_name_order(flex_data.process_source_sink, "p")["p"].tolist()
-
-    s.entity = pd.Index(nodes + processes, name="entity")
-    s.node = pd.Index(nodes, name="node")
-    s.process = pd.Index(processes, name="process")
-
+    s.node = pl.DataFrame({"node": balance_nodes(flex_data)}, schema={"node": pl.String})
+    arcs = members_of(flex_data.process_source_sink, process="p", source="source", sink="sink")
+    s.process = _in_name_order(arcs.select("process"))
     # process_unit / process_connection — partition of processes.
-    unit_set = set()
-    if (flex_data.process_unit is not None
-            and flex_data.process_unit.height > 0):
-        unit_set = set(flex_data.process_unit["p"].to_list())
-    s.process_unit = pd.Index(sorted(unit_set), name="process")
-    s.process_connection = pd.Index(
-        [p for p in processes if p not in unit_set],
-        name="process",
-    )
+    s.process_unit = _in_name_order(members_of(flex_data.process_unit, process="p"))
+    s.process_connection = s.process.join(s.process_unit, on="process", how="anti", maintain_order="left")
 
     # process_online / process_online_integer / process_online_linear —
     # processes with unit commitment.
-    s.process_online = _index_or_empty(
-        flex_data.process_online, dim="p", name="process",
-    )
-    s.process_online_integer = _index_or_empty(
-        flex_data.process_online_integer, dim="p", name="process",
-    )
-    s.process_online_linear = _index_or_empty(
-        flex_data.process_online_linear, dim="p", name="process",
-    )
+    s.process_online = members_of(flex_data.process_online, process="p")
+    s.process_online_integer = members_of(flex_data.process_online_integer, process="p")
+    s.process_online_linear = members_of(flex_data.process_online_linear, process="p")
 
     # process_VRE — processes whose source is via a profile_upper
     # method on the source side.  Flextool emits this set distinctly;
@@ -448,40 +274,19 @@ def read_sets(
     # source ∉ sink (i.e., upstream profile drives the flow).  We
     # leave this as an approximation: union of profile-upper processes
     # constrained to (process, node) pairs.
-    if (flex_data.process_profile_upper is not None
-            and flex_data.process_profile_upper.height > 0):
-        # process_VRE: (process, node) pairs where the process has a
-        # profile_upper on its sink (output) arc.  ``calc_storage_vre``
-        # filters via ``process_VRE.isin(process_sink)`` and indexes
-        # flow_dt / potentialVREgen_dt columns by (process, sink) — so
-        # the node
-        # half must be the OUTPUT side (sink), matching the convention
-        # used by ``process__node__profile__profile_method`` below.
-        cols = flex_data.process_profile_upper.columns
-        if "sink" in cols:
-            ent_dim = "sink"
-        elif "source" in cols:
-            ent_dim = "source"
-        else:
-            ent_dim = cols[1] if len(cols) > 1 else cols[0]
-        s.process_VRE = pd.MultiIndex.from_frame(
-            _in_name_order(flex_data.process_profile_upper, "p", ent_dim), names=["process", "node"],
-        )
-    else:
-        s.process_VRE = empty_multi_index(["process", "node"])
+    #
+    # ``calc_storage_vre`` asks for the pairs that are in process_sink and picks
+    # flow_dt / potentialVREgen_dt columns by (process, sink) — so
+    # the node half must be the OUTPUT side (sink), matching the convention
+    # used by ``process__node__profile__profile_method`` below.
+    s.process_VRE = _in_name_order(members_of(flex_data.process_profile_upper, process="p", node="sink"))
 
     # process_source_sink: (process, source, sink) tuples.
-    s.process_source_sink = _multi_index_or_empty(
-        flex_data.process_source_sink, dims=("p", "source", "sink"),
-        names=["process", "source", "sink"],
-    )
+    s.process_source_sink = arcs
 
     # process_source_sink_uncapped: the conversion_flow_coeff = 0 arcs (no per-arc capacity, ramp or min-load
     # row in the model); the ramp envelope leaves them out.
-    s.process_source_sink_uncapped = _multi_index_or_empty(
-        getattr(flex_data, "process_source_sink_uncapped", None), dims=("p", "source", "sink"),
-        names=["process", "source", "sink"],
-    )
+    s.process_source_sink_uncapped = members_of(getattr(flex_data, "process_source_sink_uncapped", None), process="p", source="source", sink="sink")
 
     # process_method_sources_sinks — derived (method/orig_source/orig_sink/
     # always_source/always_sink).  FlexData doesn't carry these explicit
@@ -501,65 +306,34 @@ def read_sets(
     # been split into ``(p, source, p)`` / ``(p, p, sink)`` rows by
     # ``process_source_sink_canonical`` upstream, so always=orig is correct
     # for those rows.
-    if (flex_data.process_source_sink is not None
-            and flex_data.process_source_sink.height > 0):
-        pss_pdf = flex_data.process_source_sink.select(
-            "p", "source", "sink",
-        ).to_pandas()
-
-        rows: list[tuple[str, str, str, str, str, str]] = []
-        for p, src, snk in zip(
-            pss_pdf["p"], pss_pdf["source"], pss_pdf["sink"],
-        ):
-            if src == p or snk == p:
-                # Indirect / noConversion form — already split, always=orig.
-                rows.append((p, "method_1way_1var_LP", src, snk, src, snk))
-            else:
-                # Direct-method arc — emit BOTH always-process variants so
-                # downstream consumers get a source-side and a sink-side
-                # column in r.flow_dt (with slope applied on the source
-                # side).  See process_arc_unions write_process_arc_unions
-                # at L248-263 for the legacy equivalent.
-                rows.append((p, "method_1way_1var_LP", src, snk, src, p))
-                rows.append((p, "method_1way_1var_LP", src, snk, p, snk))
-        rows = list(dict.fromkeys(rows))
-        cols = ["process", "method", "orig_source", "orig_sink",
-                "always_source", "always_sink"]
-        s.process_method_sources_sinks = pd.MultiIndex.from_frame(
-            pd.DataFrame(rows, columns=cols),
-            names=cols,
-        )
-    else:
-        s.process_method_sources_sinks = empty_multi_index(
-            ["process", "method", "orig_source", "orig_sink",
-             "always_source", "always_sink"],
-        )
+    # A direct-method arc gets BOTH always-process variants so
+    # downstream consumers get a source-side and a sink-side
+    # column in r.flow_dt (with slope applied on the source
+    # side).  See process_arc_unions write_process_arc_unions
+    # at L248-263 for the legacy equivalent.
+    direct = (pl.col("source") != pl.col("process")) & (pl.col("sink") != pl.col("process"))
+    numbered = arcs.with_row_index("__arc")
+    halves = pl.concat([numbered.with_columns(always_source="source", always_sink=pl.when(direct).then("process").otherwise("sink")),
+                        numbered.filter(direct).with_columns(always_source="process", always_sink="sink")])
+    s.process_method_sources_sinks = halves.sort("__arc", maintain_order=True).select(
+        "process", pl.lit("method_1way_1var_LP").alias("method"), pl.col("source").alias("orig_source"), pl.col("sink").alias("orig_sink"),
+        "always_source", "always_sink").unique(maintain_order=True)
 
     # process_method — variable-style classification (1var_LP, 2var_LP,
     # …).  Currently approximated as ``method_1way_1var_LP`` for every
     # process that appears in ``process_source_sink``; this is the
     # legacy seed the rest of the reader has always carried.
-    if (flex_data.process_source_sink is not None
-            and flex_data.process_source_sink.height > 0):
-        pdf = _in_name_order(flex_data.process_source_sink, "p")
-        pdf["method"] = "method_1way_1var_LP"
-        # Tag method_2way_1var_off processes correctly (the .mod's
-        # single-signed-flow 2-way method).  ``calc_connections`` keys on
-        # this label to KEEP the sign of the flow (positive = node_1→node_2,
-        # negative = the reverse) instead of clipping it at 0 like a 2-var
-        # connection.  Without this, a forced reverse flow would be clipped
-        # away.  ``process_source_sink_2way_1var`` is the engine-side set of
-        # those arcs (DC + non-DC).
-        twoway1var = getattr(flex_data, "process_source_sink_2way_1var", None)
-        if twoway1var is not None and twoway1var.height > 0:
-            tw_procs = set(twoway1var.select("p").unique().to_pandas()["p"])
-            pdf.loc[pdf["p"].isin(tw_procs), "method"] = \
-                "method_2way_1var_off"
-        s.process_method = pd.MultiIndex.from_frame(
-            pdf, names=["process", "method"],
-        )
-    else:
-        s.process_method = empty_multi_index(["process", "method"])
+    #
+    # Tag method_2way_1var_off processes correctly (the .mod's
+    # single-signed-flow 2-way method).  ``calc_connections`` keys on
+    # this label to KEEP the sign of the flow (positive = node_1→node_2,
+    # negative = the reverse) instead of clipping it at 0 like a 2-var
+    # connection.  Without this, a forced reverse flow would be clipped
+    # away.  ``process_source_sink_2way_1var`` is the engine-side set of
+    # those arcs (DC + non-DC).
+    signed = members_of(getattr(flex_data, "process_source_sink_2way_1var", None), process="p")["process"].to_list()
+    s.process_method = s.process.with_columns(
+        method=pl.when(pl.col("process").is_in(signed)).then(pl.lit("method_2way_1var_off")).otherwise(pl.lit("method_1way_1var_LP")))
 
     # process__ct_method — conversion-time classification, orthogonal
     # to ``process_method``.  Values that the downstream calculators
@@ -574,91 +348,42 @@ def read_sets(
     # subset simply don't appear in the index — which is correct: no
     # downstream consumer keys on any other ct_method value via this
     # set.
-    pmle = getattr(flex_data, "process_min_load_eff", None)
-    if pmle is not None and pmle.height > 0 and "p" in pmle.columns:
-        pdf = _in_name_order(pmle, "p")
-        pdf["method"] = "min_load_efficiency"
-        s.process__ct_method = pd.MultiIndex.from_frame(
-            pdf, names=["process", "method"],
-        )
-    else:
-        s.process__ct_method = empty_multi_index(["process", "method"])
+    s.process__ct_method = _in_name_order(members_of(getattr(flex_data, "process_min_load_eff", None), process="p")).with_columns(
+        method=pl.lit("min_load_efficiency"))
 
     # method_1var_per_way — flextool's 1var-per-way method names.
-    s.method_1var_per_way = pd.Index(
-        ["method_1way_1var_off", "method_1way_1var_LP",
-         "method_1way_1var_MIP", "method_2way_1var_off",
-         "method_2way_1var_LP", "method_2way_1var_MIP"],
-        name="method",
-    )
+    s.method_1var_per_way = pl.DataFrame({"method": [
+        "method_1way_1var_off", "method_1way_1var_LP",
+        "method_1way_1var_MIP", "method_2way_1var_off",
+        "method_2way_1var_LP", "method_2way_1var_MIP"]})
 
-    # process__node__profile__profile_method — DataFrame from FlexData
-    # process_profile_upper / lower / fixed.
-    pieces: list[pd.DataFrame] = []
-    for fld, method in (
-        (flex_data.process_profile_upper, "upper_limit"),
-        (flex_data.process_profile_lower, "lower_limit"),
-        (flex_data.process_profile_fixed, "equality"),
-    ):
-        if fld is not None and fld.height > 0:
-            pdf = fld.to_pandas().copy()
-            cols = pdf.columns.tolist()
-            # canonical: (p, source, sink, f) → (process, node, profile, method)
-            if "f" in cols:
-                pdf = pdf.rename(columns={"p": "process", "f": "profile"})
-                # node = sink (output) by convention
-                if "sink" in pdf.columns:
-                    pdf["node"] = pdf["sink"]
-                elif "source" in pdf.columns:
-                    pdf["node"] = pdf["source"]
-                else:
-                    pdf["node"] = ""
-                pdf["profile_method"] = method
-                pieces.append(pdf[["process", "node", "profile", "profile_method"]])
-    if pieces:
-        all_df = pd.concat(pieces, ignore_index=True)
-        s.process__node__profile__profile_method = pd.MultiIndex.from_frame(
-            all_df,
-            names=["process", "node", "profile", "profile_method"],
-        )
-    else:
-        s.process__node__profile__profile_method = empty_multi_index(
-            ["process", "node", "profile", "profile_method"]
-        )
+    # process__node__profile__profile_method — from FlexData
+    # process_profile_upper / lower / fixed; the node is the sink (output) by convention.
+    s.process__node__profile__profile_method = pl.concat([
+        members_of(profiles, process="p", node="sink", profile="f").with_columns(profile_method=pl.lit(method))
+        for profiles, method in ((flex_data.process_profile_upper, "upper_limit"), (flex_data.process_profile_lower, "lower_limit"),
+                                 (flex_data.process_profile_fixed, "equality"))])
 
     # ─── Node-related sets ────────────────────────────────────────────────
     node_types = _node_types(flex_data)
-    s.node_state = pd.Index(
-        [n for n, t in node_types.items() if t == "storage"], name="node",
-    )
+
+    def nodes_of(*types: str) -> pl.DataFrame:
+        return pl.DataFrame({"node": [n for n, t in node_types.items() if t in types]}, schema={"node": pl.String})
+
+    s.node_state = nodes_of("storage")
     s.storage_state_node, s.storage_internal, s.storage_flow = _storage_sets(
         flex_data, s.node_state, s.process_connection)
-    tie = getattr(flex_data, "storage_tie", None)
     # (process, node) of the flow processes invested together with a built-in storage's state node.
-    s.storage_tie = (pd.MultiIndex.from_tuples(sorted((str(p), str(n)) for p, n in tie.select("p", "n").iter_rows()),
-                                               names=["process", "node"])
-                     if tie is not None and tie.height else pd.MultiIndex.from_arrays([[], []], names=["process", "node"]))
+    s.storage_tie = members_of(getattr(flex_data, "storage_tie", None), process="p", node="n").sort("process", "node")
     conversion = getattr(flex_data, "storage_unit_conversion", None)
     # {storage: unit_conversion} of the storages that give one (node units per storage unit).
     s.storage_conversion = ({str(st): float(c) for st, c in conversion.select("storage", "value").iter_rows()}
                             if conversion is not None and conversion.height else {})
-    s.node_balance = pd.Index(
-        [n for n, t in node_types.items() if t in ("balance", "storage")],
-        name="node",
-    )
-    s.node_balance_period = pd.Index(
-        [n for n, t in node_types.items() if t == "balance_within_period"],
-        name="node",
-    )
+    s.node_balance = nodes_of("balance", "storage")
+    s.node_balance_period = nodes_of("balance_within_period")
     # node_self_discharge — nodes with non-zero self-discharge.
-    if (flex_data.p_state_self_discharge is not None
-            and flex_data.p_state_self_discharge.frame.height > 0):
-        s.node_self_discharge = pd.Index(
-            _in_name_order(flex_data.p_state_self_discharge.frame.filter(pl.col("value") != 0.0), "n")["n"].tolist(),
-            name="node",
-        )
-    else:
-        s.node_self_discharge = pd.Index([], name="node", dtype="object")
+    loss = flex_data.p_state_self_discharge
+    s.node_self_discharge = _in_name_order(members_of(None if loss is None else loss.frame.filter(pl.col("value") != 0.0), node="n"))
 
     # node__storage_binding_method — (node, method).
     #
@@ -672,7 +397,6 @@ def read_sets(
     #
     # ``bind_intraperiod_blocks`` nodes are balanced by nodeBalanceBlock_eq
     # and have their own outputs; they are not listed here.
-    binding_pieces: list[tuple[str, str]] = []
     bind_projections: tuple[tuple[str, str], ...] = (
         ("storage_bind_within_solve", "bind_within_solve"),
         ("storage_bind_forward_only", "bind_forward_only"),
@@ -685,29 +409,12 @@ def read_sets(
         ("storage_bind_within_period_blended_weights",
          "bind_within_period_blended_weights"),
     )
-    for attr_name, method_string in bind_projections:
-        frame = getattr(flex_data, attr_name, None)
-        if frame is not None and frame.height > 0:
-            for n in frame["n"].to_list():
-                binding_pieces.append((n, method_string))
-    if binding_pieces:
-        s.node__storage_binding_method = pd.MultiIndex.from_tuples(
-            binding_pieces, names=["node", "method"],
-        )
-    else:
-        s.node__storage_binding_method = empty_multi_index(["node", "method"])
+    s.node__storage_binding_method = pl.concat([
+        members_of(getattr(flex_data, field, None), node="n").with_columns(method=pl.lit(method)) for field, method in bind_projections])
 
-    s.node__inflow_method = empty_multi_index(["node", "method"])
+    s.node__inflow_method = _none("node", "method")
     # The node parameter storage_nested_method (the same in every solve; the storage usage output).
-    nsm = getattr(flex_data, "node__storage_nested_method", None)
-    if nsm is not None and nsm.height > 0 and {"node", "method"}.issubset(nsm.columns):
-        s.node__storage_nested_method = pd.MultiIndex.from_frame(
-            nsm.select(pl.col("node").cast(pl.Utf8), pl.col("method").cast(pl.Utf8))
-            .unique(maintain_order=True).to_pandas(),
-            names=["node", "method"],
-        )
-    else:
-        s.node__storage_nested_method = empty_multi_index(["node", "method"])
+    s.node__storage_nested_method = members_of(getattr(flex_data, "node__storage_nested_method", None), node="node", method="method").unique(maintain_order=True)
 
     # process_source / process_sink — (process, source) / (process, sink).
     #
@@ -720,33 +427,11 @@ def read_sets(
     # cannot be projected directly.  Use the pre-computed canonical fields
     # (populated in preprocess/flex_data/ from the raw entity tables) when available; fall
     # back to a pss-based derivation that filters out process-as-node arcs.
-    if (flex_data.process_source_canonical is not None
-            and flex_data.process_source_canonical.height > 0):
-        s.process_source = pd.MultiIndex.from_frame(
-            _in_name_order(flex_data.process_source_canonical, *flex_data.process_source_canonical.columns),
-            names=["process", "source"],
-        )
-    elif (flex_data.process_source_sink is not None
-            and flex_data.process_source_sink.height > 0):
-        arcs = flex_data.process_source_sink.select(pl.col("p", "source").cast(pl.Utf8))
-        src_df = _in_name_order(arcs.filter(pl.col("source") != pl.col("p")), "p", "source")
-        s.process_source = pd.MultiIndex.from_frame(src_df, names=["process", "source"])
-    else:
-        s.process_source = empty_multi_index(["process", "source"])
-
-    if (flex_data.process_sink_canonical is not None
-            and flex_data.process_sink_canonical.height > 0):
-        s.process_sink = pd.MultiIndex.from_frame(
-            _in_name_order(flex_data.process_sink_canonical, *flex_data.process_sink_canonical.columns),
-            names=["process", "sink"],
-        )
-    elif (flex_data.process_source_sink is not None
-            and flex_data.process_source_sink.height > 0):
-        arcs = flex_data.process_source_sink.select(pl.col("p", "sink").cast(pl.Utf8))
-        snk_df = _in_name_order(arcs.filter(pl.col("sink") != pl.col("p")), "p", "sink")
-        s.process_sink = pd.MultiIndex.from_frame(snk_df, names=["process", "sink"])
-    else:
-        s.process_sink = empty_multi_index(["process", "sink"])
+    for name, canonical, side in (("process_source", flex_data.process_source_canonical, "source"),
+                                  ("process_sink", flex_data.process_sink_canonical, "sink")):
+        given = canonical is not None and canonical.height > 0
+        ends = members_of(canonical, process="p", **{side: side}) if given else arcs.filter(pl.col(side) != pl.col("process")).select("process", side)
+        setattr(s, name, _in_name_order(ends))
 
     # ─── Commodity-related sets ───────────────────────────────────────────
     # Recover the sets that the legacy CSV path obtained from
@@ -769,9 +454,7 @@ def read_sets(
     )
     # Commodities priced on a ladder (price_ladder_annual / price_ladder_cumulative) — calc_costs excludes
     # them from the flat commodity_price term and prices them from v_trade instead (#57).
-    s.commodity_with_ladder = _index_or_empty(
-        getattr(flex_data, "commodity_with_ladder", None), dim="c", name="commodity",
-    )
+    s.commodity_with_ladder = members_of(getattr(flex_data, "commodity_with_ladder", None), commodity="c")
     # ``_physical_co2_emission_pieces`` recovers (process, commodity, node)
     # rows for every co2_content commodity consumed, even when no group
     # prices or caps it — ``_CO2_EMISSION_FLOW_ATTRS`` alone is empty in
@@ -786,26 +469,13 @@ def read_sets(
     s.process__commodity__node_co2_removal = _process_commodity_node_from_flex(
         flex_data, attrs=_CO2_REMOVAL_FLOW_ATTRS, extra_pieces=_reverse_flow_pieces(flex_data, _CO2_EMISSION_FLOW_ATTRS),
     )
-    s.group_co2_price = pd.Index([], name="group", dtype="object")
-    s.group_co2_limit = pd.Index([], name="group", dtype="object")
-    if (flex_data.p_co2_price is not None
-            and flex_data.p_co2_price.frame.height > 0):
-        s.group_co2_price = pd.Index(
-            _in_name_order(flex_data.p_co2_price.frame, "g")["g"].tolist(),
-            name="group",
-        )
+    s.group_co2_price = _in_name_order(members_of(None if flex_data.p_co2_price is None else flex_data.p_co2_price.frame, group="g"))
     # Groups limited by either the annual cap (``co2_max_annual``) or the
     # cumulative cap (``co2_max_cumulative``).  Both feed the group-level
     # CO2 attribution; omitting the cumulative cap dropped ``co2_method = cumulative``
     # groups from the group CO2 reports.
-    _limit_groups: list = []
-    for _cap in (flex_data.group_co2_max_annual, flex_data.group_co2_max_cumulative):
-        if _cap is not None and _cap.height > 0:
-            _gcol = _cap.columns[0]
-            _limit_groups += _in_name_order(_cap, _gcol)[_gcol].tolist()
-    if _limit_groups:
-        s.group_co2_limit = pd.Index(
-            list(dict.fromkeys(_limit_groups)), name="group")
+    s.group_co2_limit = pl.concat([_in_name_order(members_of(capped, group="g")) for capped in (flex_data.group_co2_max_annual, flex_data.group_co2_max_cumulative)]
+                                  ).unique(maintain_order=True)
 
     # d_leaf — (period, leaf) scenario-tree membership (Q16, #52/#58): a
     # pre-reveal trunk period belongs to every leaf that shares it; a
@@ -814,123 +484,56 @@ def read_sets(
     # outputs to report per scenario path instead of pooling every leaf's
     # periods into one number (the output-side analogue of c18c's
     # ``co2_max_cumulative_path`` cap fix).
-    s.d_leaf = _multi_index_or_empty(
-        flex_data.d_leaf, dims=("d", "leaf"), names=("period", "leaf"),
-    )
+    s.d_leaf = members_of(flex_data.d_leaf, period="d", leaf="leaf")
 
     # ─── Group-related sets ───────────────────────────────────────────────
-    s.groupInertia = _index_or_empty(flex_data.groupInertia, dim="g", name="group")
-    s.groupCapacityMargin = _index_or_empty(
-        flex_data.groupCapacityMargin, dim="g", name="group",
-    )
+    s.groupInertia = members_of(flex_data.groupInertia, group="g")
+    s.groupCapacityMargin = members_of(flex_data.groupCapacityMargin, group="g")
+    s.group_node = members_of(flex_data.group_node, group="g", node="n")
 
-    # Aggregator / dispatch group sets — empty by default; populated
-    # when nodeGroupDispatch features are configured.  No FlexData
-    # field carries these directly today.
-    s.nodeGroupDispatch = pd.Index([], name="group", dtype="object")
-    s.flowAggregator = pd.Index([], name="group", dtype="object")
-    s.nodeGroupIndicators = pd.Index([], name="group", dtype="object")
-    s.flowGroupIndicators = pd.Index([], name="group", dtype="object")
-    s.nodeGroupDispatch__connection_Not_in_aggregate = empty_multi_index(
-        ["group", "connection"]
-    )
-    s.nodeGroupDispatch__process__unit__to_node_Not_in_aggregate = empty_multi_index(
-        ["group", "process", "unit", "node"]
-    )
-    s.nodeGroupDispatch__process__node__to_unit_Not_in_aggregate = empty_multi_index(
-        ["group", "process", "node", "unit"]
-    )
-    s.nodeGroupDispatch__process__connection__to_node_Not_in_aggregate = empty_multi_index(
-        ["group", "process", "connection", "node"]
-    )
-    s.nodeGroupDispatch__process__node__to_connection_Not_in_aggregate = empty_multi_index(
-        ["group", "process", "node", "connection"]
-    )
-    s.nodeGroupDispatch__processGroup_Unit_to_group = empty_multi_index(
-        ["group", "group_aggregate"]
-    )
-    s.nodeGroupDispatch__processGroup__process__unit__to_node = empty_multi_index(
-        ["group", "group_aggregate", "process", "unit", "node"]
-    )
-    s.nodeGroupDispatch__processGroup_Group_to_unit = empty_multi_index(
-        ["group", "group_aggregate"]
-    )
-    s.nodeGroupDispatch__processGroup__process__node__to_unit = empty_multi_index(
-        ["group", "group_aggregate", "process", "node", "unit"]
-    )
-    s.nodeGroupDispatch__processGroup_Connection = empty_multi_index(
-        ["group", "group_aggregate"]
-    )
-    s.nodeGroupDispatch__processGroup__process__connection__to_node = empty_multi_index(
-        ["group", "group_aggregate", "process", "connection", "node"]
-    )
-    s.nodeGroupDispatch__processGroup__process__node__to_connection = empty_multi_index(
-        ["group", "group_aggregate", "process", "node", "connection"]
-    )
-    s.nodeGroupDispatch__process_fully_inside = empty_multi_index(
-        ["group", "process"]
-    )
-
-    # group_node — (group, node) from group_node FlexData field.
-    if (flex_data.group_node is not None
-            and flex_data.group_node.height > 0):
-        cols = flex_data.group_node.columns
-        s.group_node = pd.MultiIndex.from_frame(
-            flex_data.group_node.to_pandas(),
-            names=[long_dim(c) for c in cols],
-        )
-    else:
-        s.group_node = empty_multi_index(["group", "node"])
-    s.group_process = empty_multi_index(["group", "process"])
-    s.group_process_node = empty_multi_index(["group", "process", "node"])
+    # No FlexData field carries these; ``write_outputs._backfill_group_indicator_sets`` fills those that the model has.
+    for name, levels in _GROUP_SETS.items():
+        setattr(s, name, _none(*levels))
 
     # upDown — flextool's known up/down set.
-    s.upDown = pd.Index(["up", "down"], name="updown")
+    s.upDown = pl.DataFrame({"updown": ["up", "down"]})
 
     # ─── DC power flow sets ───────────────────────────────────────────────
-    s.node_dc_power_flow = _index_or_empty(
-        flex_data.node_dc_power_flow, dim="n", name="node",
-    )
-    s.connection_dc_power_flow = _index_or_empty(
-        flex_data.connection_dc_power_flow, dim="p", name="connection",
-    )
+    s.node_dc_power_flow = members_of(flex_data.node_dc_power_flow, node="n")
+    s.connection_dc_power_flow = members_of(flex_data.connection_dc_power_flow, connection="p")
 
     return s
 
 
-# ---------------------------------------------------------------------------
-# Multi-solve wrapper
-# ---------------------------------------------------------------------------
-
-
-def _multi_index_has_solve(obj) -> bool:
-    if isinstance(obj, pd.MultiIndex):
-        return "solve" in (obj.names or ())
-    return False
-
-
-def with_static_attrs(ns: SimpleNamespace, static_ns: SimpleNamespace, solve_keyed) -> SimpleNamespace:
-    """``ns`` with every attribute that is not solve-keyed (``solve_keyed(value)`` False) taken from ``static_ns``.
-
-    The static sets / parameters of a sub-solve whose ``reduce_*_detail_method`` reduced its data come from its
-    pre-transform data (``preprocess._reduce_detail.output_static_view``), the solve-keyed ones from the reduced
-    data, so a reduced last solve does not erase the tables of earlier full solves."""
-    out = SimpleNamespace()
-    for attr, value in vars(ns).items():
-        setattr(out, attr, value if solve_keyed(value) or not hasattr(static_ns, attr)
-                else getattr(static_ns, attr))
-    return out
+#: The levels of the sets of groups and of the arcs of the dispatch groups.
+_GROUP_SETS: dict[str, tuple[str, ...]] = {
+    "nodeGroupDispatch": ("group",),
+    "flowAggregator": ("group",),
+    "nodeGroupIndicators": ("group",),
+    "flowGroupIndicators": ("group",),
+    "group_process": ("group", "process"),
+    "group_process_node": ("group", "process", "node"),
+    "nodeGroupDispatch__connection_Not_in_aggregate": ("group", "connection"),
+    "nodeGroupDispatch__process__unit__to_node_Not_in_aggregate": ("group", "process", "unit", "node"),
+    "nodeGroupDispatch__process__node__to_unit_Not_in_aggregate": ("group", "process", "node", "unit"),
+    "nodeGroupDispatch__process__connection__to_node_Not_in_aggregate": ("group", "process", "connection", "node"),
+    "nodeGroupDispatch__process__node__to_connection_Not_in_aggregate": ("group", "process", "node", "connection"),
+    "nodeGroupDispatch__processGroup_Unit_to_group": ("group", "group_aggregate"),
+    "nodeGroupDispatch__processGroup__process__unit__to_node": ("group", "group_aggregate", "process", "unit", "node"),
+    "nodeGroupDispatch__processGroup_Group_to_unit": ("group", "group_aggregate"),
+    "nodeGroupDispatch__processGroup__process__node__to_unit": ("group", "group_aggregate", "process", "node", "unit"),
+    "nodeGroupDispatch__processGroup_Connection": ("group", "group_aggregate"),
+    "nodeGroupDispatch__processGroup__process__connection__to_node": ("group", "group_aggregate", "process", "connection", "node"),
+    "nodeGroupDispatch__processGroup__process__node__to_connection": ("group", "group_aggregate", "process", "node", "connection"),
+    "nodeGroupDispatch__process_fully_inside": ("group", "process"),
+}
 
 
 def read_sets_static(flex_data: "FlexData", solution, *, solve_name: str = "solve") -> SimpleNamespace:
     """:func:`read_sets` of ``flex_data``, with the static sets of its output static view when the cascade reduced
-    its detail (:func:`with_static_attrs`); the plain :func:`read_sets` otherwise."""
+    its detail (:func:`.persist_realized_slice.with_static_attrs`); the plain :func:`read_sets` otherwise."""
     from flextool.engine.preprocess._reduce_detail import static_data
 
     ns = read_sets(flex_data, solution, solve_name=solve_name)
     view = static_data(flex_data)
-    if view is flex_data:
-        return ns
-    return with_static_attrs(ns, read_sets(view, solution, solve_name=solve_name), _multi_index_has_solve)
-
-
+    return ns if view is flex_data else with_static_attrs(ns, read_sets(view, solution, solve_name=solve_name))

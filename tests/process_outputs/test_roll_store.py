@@ -10,7 +10,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
-from tests._support.result_frames import read_lean_parquet
+from tests._support.result_frames import Frames, Rolls, given_all, read_lean_parquet
 from flextool.process_outputs import roll_store
 from flextool.process_outputs.persist_realized_slice import over_all_solves
 from flextool.process_outputs.roll_store import STORE_FILE, RollStore, RollStoreError, StoredRolls
@@ -64,7 +64,7 @@ def _as_an_ordinary_run(monkeypatch) -> None:
 def test_a_column_that_a_roll_lacks_is_zero_in_a_variable_and_empty_in_a_parameter(tmp_path) -> None:
     _two_rolls(tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == [STORE_FILE]
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     assert rolls.solves == ["r1", "r2"]
     rows = [("r1", "p", "t1"), ("r1", "p", "t2"), ("r2", "p", "t3")]
     variable, parameter = rolls.table("v_x"), rolls.table("cost")
@@ -82,6 +82,15 @@ def test_a_column_that_a_roll_lacks_is_zero_in_a_variable_and_empty_in_a_paramet
     assert rolls.table("v_other") is None
 
 
+def test_a_missing_label_of_a_set_is_an_empty_text(tmp_path) -> None:
+    """The first step of a solve has no step before it."""
+    store = RollStore(tmp_path)
+    block = store.begin("r1")
+    block.set("dtt", pl.DataFrame({"period": ["p", "p"], "time": ["t1", "t2"], "t_previous": [None, "t1"]}))
+    store.finish(block)
+    assert StoredRolls(tmp_path).table("dtt").rows.rows() == [("r1", "p", "t1", ""), ("r1", "p", "t2", "t1")]
+
+
 def test_a_roll_without_a_row_adds_no_column_of_a_parameter(tmp_path) -> None:
     """A dispatch roll has the investment tables with all entities and no row: they are no columns of the whole."""
     store = RollStore(tmp_path)
@@ -90,7 +99,7 @@ def test_a_roll_without_a_row_adds_no_column_of_a_parameter(tmp_path) -> None:
         _slice(block, "cost", _frame(_rows(solve, *times), columns))
         block.variable("v_x", _frame(_rows(solve, *times), columns))
         store.finish(block)
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     assert list(rolls.table("cost").columns) == [A]
     assert list(rolls.table("v_x").columns) == [B, A]
 
@@ -102,7 +111,7 @@ def test_several_column_levels_and_whole_numbers_as_names(tmp_path) -> None:
     block = store.begin("s")
     _slice(block, "ladder_price", pd.DataFrame([[20.0, 30.0]], index=_rows("s", "t1"), columns=columns))
     store.finish(block)
-    table = StoredRolls(tmp_path).table("ladder_price")
+    table = Rolls(tmp_path).table("ladder_price")
     assert list(table.columns) == [("gas", 1), ("gas", 2)] and list(table.columns.names) == ["commodity", "tier"]
     assert table.iloc[0].to_list() == [20.0, 30.0]
 
@@ -121,7 +130,7 @@ def test_a_table_written_again_for_a_solve_takes_the_place_of_the_first(tmp_path
     block = store.begin("r1")
     block.variable("v_x", _frame(_rows("r1", "t1"), {A: [9.0]}))
     store.finish(block)
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     assert rolls.solves == ["r1", "r2"]
     assert rolls.table("v_x")[A].to_dict() == {("r1", "p", "t1"): 9.0, ("r2", "p", "t3"): 5.0}
 
@@ -132,11 +141,13 @@ def test_the_set_and_parameters_of_all_solves_take_the_place_of_the_last_ones(tm
     last = SimpleNamespace(cost=_frame(last_rows, {A: [5.0, 6.0]}), dt=last_rows, not_written=last_rows,
                            node=pd.Index(["n"], name="node"),
                            hours=pd.Series([1.0, 1.0], index=last_rows, name="value"))
-    out = over_all_solves(last, StoredRolls(tmp_path))
+    last = given_all(last)
+    found = over_all_solves(last, StoredRolls(tmp_path))
+    out = Frames(found)
     assert out.cost[A].to_list() == [2.0, 0.0, 5.0]
     assert out.dt.get_level_values("time").to_list() == ["t1", "t2", "t3"]
-    assert out.hours.name == "value" and len(out.hours) == 3
-    assert out.node is last.node and out.not_written is last_rows
+    assert found.hours.is_total and len(out.hours) == 3
+    assert found.node is last.node and found.not_written is last.not_written
 
 
 def test_a_file_that_is_cut_off_names_the_block_and_the_way_to_look_inside(tmp_path) -> None:
@@ -211,7 +222,7 @@ def test_a_write_that_is_tried_again_replaces_what_the_first_try_left(tmp_path, 
     real = roll_store.retry_sharing
     monkeypatch.setattr(roll_store, "retry_sharing", lambda op: (op(), real(op))[1])
     _two_rolls(tmp_path)
-    assert StoredRolls(tmp_path).table("v_x")[A].to_list() == [2.0, 0.0, 5.0]
+    assert Rolls(tmp_path).table("v_x")[A].to_list() == [2.0, 0.0, 5.0]
 
 
 def test_a_large_table_goes_to_the_file_in_small_batches(tmp_path, monkeypatch) -> None:
@@ -231,7 +242,7 @@ def test_a_large_table_goes_to_the_file_in_small_batches(tmp_path, monkeypatch) 
     block.variable("v_long", _frame(_rows("r3", *(f"u{i}" for i in range(12))), {A: range(12), B: range(12)}))
     store.finish(block)
     assert max(sizes) == 12 and sorted(set(sizes[:-2])) == [8] and sizes[-2:] == [12, 12]
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     table = rolls.table("v_x")
     assert list(table.columns) == ["c0", "c1", "c2", "c3", "c4"]
     assert table["c3"].to_list() == [30.0, 31.0, 32.0, 33.0] * 2
@@ -271,7 +282,7 @@ def test_a_table_that_differs_between_the_solves_is_an_error(tmp_path, first, se
         _slice(block, "cost", table)
         store.finish(block)
     with pytest.raises(RollStoreError, match=f"the table 'cost' with different {what}"):
-        StoredRolls(tmp_path).table("cost")
+        Rolls(tmp_path).table("cost")
 
 
 @pytest.mark.parametrize("empty", [pd.DataFrame(index=_rows("r1", "t1")), pd.DataFrame(index=_rows("r1"))])
@@ -281,7 +292,7 @@ def test_an_empty_table_does_not_set_the_form(tmp_path, empty) -> None:
         block = store.begin(solve)
         _slice(block, "cost", table)
         store.finish(block)
-    table = StoredRolls(tmp_path).table("cost")
+    table = Rolls(tmp_path).table("cost")
     assert table.columns.equals(_MULTI) and list(table.columns.names) == ["process", "node"]
     assert table.iloc[-1].to_list() == [4.0] and len(table) == 1 + len(empty)
 

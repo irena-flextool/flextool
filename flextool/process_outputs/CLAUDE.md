@@ -4,7 +4,7 @@
   columns as polars frames, the values beside them; an empty cell is null, never NaN.  `write_outputs` puts it in the order
   of the run and writes every file from it.  The calculations (`calc_*`) and the output functions (`out_*`) get `par`, `s`, `v`, `r` from
   `post_process_results`: a parameter, variable or result is a `ResultTable` (a series: a total), a set a polars frame of its labels.
-  Only `read_*` and `drop_levels` are still in pandas; `_pandas_bridge.py` turns what they give into tables and gets no new user.
+  They are so from `read_*` on: a column level of whole numbers (a tier) is text too.
   - **A new table:** the engine hands `RollBlock.report` a long polars frame; an `out_*` function returns
     `[(ResultTable.from_long(report, rows=["period", "time"], columns=["node"], value="value", name=NAME), NAME)]`.  Then
     `ALL_OUTPUTS`, `OUTPUT_DIMS` / `OUTPUT_TRANSFORM`, `_output_descriptions`, a field of `TimeSeriesResults`

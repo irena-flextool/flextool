@@ -16,7 +16,7 @@ import pytest
 
 from flextool.process_outputs import calc_slacks
 from flextool.process_outputs.reduced_cells import ReducedCells
-from tests._support.result_frames import frame, given, table
+from tests._support.result_frames import frame, given, labels, table
 
 STEPS = pd.MultiIndex.from_tuples([("p1", f"t{i}") for i in range(1, 5)], names=["period", "time"])
 COLS = pd.MultiIndex.from_tuples([("u1", "r", "up", "n")], names=["process", "reserve", "updown", "node"])
@@ -55,6 +55,6 @@ def test_a_step_without_a_weight_raises() -> None:
 def test_steps_of_a_solve_without_reserves_are_left_out() -> None:
     """t3, t4 belong to a solve that left reserves out (the reader fills them with 0): the average is over t1, t2,
     10 MW, not (10 + 10 + 0 + 0) / 4 = 5 MW."""
-    cells = ReducedCells(steps={"reserves": STEPS[2:]}, solves={"reserves": {"s2"}})
+    cells = ReducedCells(steps={"reserves": labels(STEPS[2:])}, solves={"reserves": {"s2"}})
     avg = reserve_period_average(_reserve([10.0, 10.0, 0.0, 0.0]), _par([1.0] * 4), cells)
     assert avg.loc["p1", COLS[0]] == pytest.approx(10.0, rel=1e-12)

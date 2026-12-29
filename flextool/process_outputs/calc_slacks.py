@@ -18,7 +18,7 @@ def reserve_period_average(reserves: ResultTable, par, reduced_cells=None) -> Re
     if reserves.is_empty:
         return reserves.sum_rows(["period"])
     if reduced_cells:
-        reserves = reserves.emptied(pl.Series(reduced_cells.step_mask("reserves", reserves.rows)))
+        reserves = reserves.emptied(reduced_cells.step_mask("reserves", reserves.rows))
     weight = realized_timestep_weight(par, reserves.rows, what="Reserve results")
     return weighted_period_average(reserves, weight, par.step_duration)
 

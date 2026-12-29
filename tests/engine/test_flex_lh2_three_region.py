@@ -111,7 +111,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
 
     # Every node node_prices_dt_e will request has a dual column.
     s = read_sets(data, sol, solve_name=solve)
-    price_nodes = s.node_balance.difference(s.node_state)
+    price_nodes = set(s.node_balance["node"]) - set(s.node_state["node"])
     assert set(price_nodes) <= cols, (
         f"node_prices nodes without a dual column: "
         f"{sorted(set(price_nodes) - cols)}"

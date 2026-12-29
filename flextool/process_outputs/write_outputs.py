@@ -1,12 +1,10 @@
 import logging
 import os
 import time
-import warnings
 from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend; must precede any pyplot import
-import pandas as pd
 import polars as pl
 from flextool import project_paths
 from flextool import run_record
@@ -17,7 +15,6 @@ from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_lab
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
-from flextool.process_outputs._pandas_bridge import Tables
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.spinedb_replay import LAST_SOLVE_TABLE, build_replay_s, last_solve_note, last_solve_with_steps
@@ -218,11 +215,9 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
             continue
         if df_pl.is_empty() or df_pl.width == 0:
             continue
-        col0 = df_pl.columns[0]
-        vals = df_pl.select(col0).to_series().drop_nulls().to_list()
-        if not vals:
-            continue
-        setattr(s, attr, pd.Index(vals, name='group'))
+        groups = df_pl.select(pl.nth(0).cast(pl.String).alias("group")).drop_nulls()
+        if groups.height:
+            setattr(s, attr, groups)
 
     # --- flowGroup membership (group_process_node) ---------------------------
     # ``read_sets`` hardcodes ``s.group_process_node`` empty (no FlexData
@@ -234,22 +229,17 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     # correct tolerant behaviour for a group-less model.
     gpn_pl = _provider_get(provider, "input/flowGroup__process__node")
     if gpn_pl is not None and not gpn_pl.is_empty() and gpn_pl.width >= 3:
-        gpn = gpn_pl.to_pandas()
-        gpn.columns = ['group', 'process', 'node']
-        s.group_process_node = pd.MultiIndex.from_frame(
-            gpn[['group', 'process', 'node']], names=['group', 'process', 'node'])
+        s.group_process_node = gpn_pl.select(pl.nth(i).cast(pl.String).alias(level) for i, level in enumerate(('group', 'process', 'node')))
 
     # --- group membership of units and connections (group_process) ----------
     # ``read_sets`` leaves ``s.group_process`` empty (no FlexData field carries it); the Provider key
     # ``input/group__process`` (group__unit ∪ group__connection) is the membership the input_sets table reports.
     gp_pl = _provider_get(provider, "input/group__process")
     if gp_pl is not None and not gp_pl.is_empty() and gp_pl.width >= 2:
-        gp = gp_pl.select(pl.all().cast(pl.Utf8)).to_pandas().iloc[:, :2]
-        gp.columns = ['group', 'process']
-        s.group_process = pd.MultiIndex.from_frame(gp, names=['group', 'process'])
+        s.group_process = gp_pl.select(pl.nth(i).cast(pl.String).alias(level) for i, level in enumerate(('group', 'process')))
 
     # --- 12 nodeGroupDispatch__* arc-union sets (from solve_data/) -----------
-    # Each entry: (attr-on-s, filename, csv→multi-index column map).
+    # Each entry: (attr-on-s, filename, csv column → level map).
     # The column map is ``[(csv_col, level_name), ...]`` — same CSV column may
     # appear under multiple level names (e.g. ``unit`` populates both
     # ``process`` and ``unit`` in the unit-aggregator sets where process==unit).
@@ -316,18 +306,12 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
         df_pl = _provider_get(provider, f"solve_data/{stem}")
         if df_pl is None or df_pl.is_empty():
             continue
-        df = df_pl.to_pandas()
         # Skip if frame is missing any required source column.
-        csv_cols = [c for c, _ in col_map]
-        if not all(c in df.columns for c in csv_cols):
-            continue
-        level_names = [lvl for _, lvl in col_map]
-        arrays = [df[c].tolist() for c, _ in col_map]
-        mi = pd.MultiIndex.from_arrays(arrays, names=level_names)
-        setattr(s, attr, mi)
+        if all(c in df_pl.columns for c, _ in col_map):
+            setattr(s, attr, df_pl.select(pl.col(c).cast(pl.String).alias(level) for c, level in col_map))
 
 
-def _group_entity_invest(provider) -> pd.DataFrame:
+def _group_entity_invest(provider) -> pl.DataFrame:
     """``{(g, e) in group_entity : g in group_invest}`` — the GMPL definition (``flextool.mod``
     l.5194-5198), read from the sub-solve's :class:`FlexDataProvider` snapshot.
 
@@ -339,7 +323,7 @@ def _group_entity_invest(provider) -> pd.DataFrame:
     either side gives an empty ``(group, entity)`` frame.
     """
     from flextool.engine.preprocess._provider_io import _provider_get
-    empty = pd.DataFrame(columns=["group", "entity"])
+    empty = pl.DataFrame(schema={"group": pl.String, "entity": pl.String})
     ge = _provider_get(provider, "solve_data/group_entity")
     if ge is None or ge.is_empty() or ge.width < 2:
         return empty
@@ -350,10 +334,7 @@ def _group_entity_invest(provider) -> pd.DataFrame:
         pl.col("group").cast(pl.Utf8), pl.col("entity").cast(pl.Utf8),
     )
     gi = gi.rename({gi.columns[0]: "group"}).with_columns(pl.col("group").cast(pl.Utf8))
-    joined = ge.join(gi.select("group"), on="group", how="semi")
-    if joined.is_empty():
-        return empty
-    return joined.select(["group", "entity"]).to_pandas()
+    return ge.join(gi.select("group"), on="group", how="semi", maintain_order="left").select("group", "entity")
 
 
 def _rp_block_first(flex_data) -> "pl.DataFrame | None":
@@ -631,7 +612,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         f"plot_rows={plot_rows}, output_location={output_location}"
     )
 
-    warnings.filterwarnings('ignore', category=pd.errors.PerformanceWarning)
     start = time.perf_counter()
 
     # Load output configuration from YAML or create from single_result
@@ -731,12 +711,12 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # a dispatch and such a Benders solve gave the results: only the tables of INVESTMENT_ONLY_OUTPUTS.
         from flextool.process_outputs._no_dispatch_periods import read_benders_periods
         benders_periods = read_benders_periods(rolls)
-        no_dispatch = bool(benders_periods) and len(s.dt_realize_dispatch) == 0
+        no_dispatch = bool(benders_periods) and s.dt_realize_dispatch.height == 0
         if no_dispatch:
             output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
         # The node units and the nodes each result column carries; empty when every node is MWh.  Every
         # renderer of this call gets it in memory; only replays read it from _unit_context.json.
-        unit_ctx = unit_context_from(Tables(s), Tables(par), flex_data_provider)
+        unit_ctx = unit_context_from(s, par, flex_data_provider)
 
         # The steps and periods of solves that left a feature out (reduce_*_detail_method), from the solve-keyed
         # sets before post-processing drops the solve level: their cells of that feature stay empty.
@@ -837,7 +817,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                     col_meta = {k: v.as_dict() for k, v in derived.items()}
                 table_row_units = row_units(name, table.row_labels, table.column_labels, unit_ctx)
             # An investment table's solve label is not in its frame: keep it in the footer for a replay (#210).
-            solves_of_periods = (period_solve_labels(None, getattr(s, 'solve_invest_period', None), table=name)
+            solves_of_periods = (period_solve_labels(None, s.solve_invest_period.rows(), table=name)
                                  if name in INVESTMENT_PERIOD_TABLES
                                  else last_solve_note(results, solve_name or scenario_name) if name == LAST_SOLVE_TABLE else None)
             write_result_table(table.under('scenario', scenario_name), f'{parquet_dir}/{name}.parquet',

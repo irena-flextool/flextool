@@ -58,9 +58,9 @@ def apply_no_dispatch_periods(results: dict[str, ResultTable], s, benders_period
     table (:data:`DISPATCH_SET_PREFIXES`, a ``time`` level: input tables per step too) are left out; with other
     realized periods but no dispatch period, a dispatch-only table without a row is not written.  A run without
     such Benders periods keeps every table, empty ones too."""
-    dispatch = set(s.dt_realize_dispatch.get_level_values("period")) if len(s.dt_realize_dispatch) else set()
+    dispatch = set(s.dt_realize_dispatch["period"])
     no_dispatch = set(benders_periods) - dispatch
-    realized = {str(d) for d in s.d_realize_invest} | {str(d) for d in s.d_realized_period}
+    realized = set(s.d_realize_invest["period"]) | set(s.d_realized_period["period"])
     if not no_dispatch:
         return results
     benders_only = not dispatch and realized <= no_dispatch

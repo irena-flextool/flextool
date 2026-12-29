@@ -107,7 +107,7 @@ def _results(tmp_path_factory, alt: str, entities: list, values: list, n_steps: 
     """``(par, s, r)`` of the solved case, read and post-processed as the output writer does."""
     from flextool.process_outputs.roll_store import StoredRolls
     from flextool.process_outputs.write_outputs import _read_outputs
-    from tests._support.result_frames import post_processed
+    from tests._support.result_frames import Frames, post_processed
 
     steps, work, _ = _solve(tmp_path_factory, alt, entities, values, n_steps, **kwargs)
     last = next(reversed(steps.values()))
@@ -115,7 +115,7 @@ def _results(tmp_path_factory, alt: str, entities: list, values: list, n_steps: 
         par, s, v = _read_outputs(StoredRolls(work / "output_raw"), flex_data=last.flex_data, solution=last.solution,
                                   solve_name=last.solve_name, flex_data_provider=last.flex_data_provider)
         r = post_processed(par, s, v)
-    return par, s, r
+    return Frames(par), Frames(s), r
 
 
 def _rows(frame: pd.DataFrame, entity: str) -> pd.DataFrame:

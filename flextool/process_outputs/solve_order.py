@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 import polars as pl
 
-from flextool.process_outputs._pandas_bridge import index_labels
 from flextool.result_table import ResultTable
 
 
@@ -91,15 +90,14 @@ class SolveLabels:
     investments (:func:`period_solve_labels`)."""
 
     steps: pl.DataFrame
-    periods: "Collection[tuple[str, str]] | None"
-    investments: "Collection[tuple[str, str]] | None"
+    periods: Collection[tuple[str, str]]
+    investments: Collection[tuple[str, str]]
 
     @classmethod
     def of(cls, s) -> SolveLabels:
         """Those of the sets *s*; of a step that several solves realized, the last one."""
-        steps = index_labels(s.solve_period_time).select("period", "time", "solve").unique(subset=["period", "time"], keep="last")
-        periods, investments = (None if pairs is None else list(pairs) for pairs in (s.solve_period, getattr(s, "solve_invest_period", None)))
-        return cls(steps, periods, investments)
+        steps = s.solve_period_time.select("period", "time", "solve").unique(subset=["period", "time"], keep="last")
+        return cls(steps, s.solve_period.rows(), s.solve_invest_period.rows())
 
     def added_to(self, table: ResultTable, name: str) -> ResultTable:
         """The table *table* of the output *name* with its ``solve`` level (:func:`with_solves`)."""

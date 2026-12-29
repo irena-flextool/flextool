@@ -200,9 +200,9 @@ class _LeftOut:
     def __init__(self, s, nx: _Next, procs: pl.Series):
         cells = getattr(s, "reduced_cells", None)
         self._width = len(procs)
-        self._whole = cells.step_mask("online", nx.next) if cells else np.zeros(nx.rows.height, dtype=bool)
+        self._whole = cells.step_mask("online", nx.next).to_numpy() if cells else np.zeros(nx.rows.height, dtype=bool)
         # One mask per marker of a process left without online variables (the markers, not the data).
-        self._one = [((procs == key[1]).arg_true().to_numpy(), cells.step_mask(key, nx.next)) for key in (cells.steps if cells else ())
+        self._one = [((procs == key[1]).arg_true().to_numpy(), cells.step_mask(key, nx.next).to_numpy()) for key in (cells.steps if cells else ())
                      if isinstance(key, tuple) and key[0] == "online"]
 
     def of(self, places: np.ndarray) -> np.ndarray:

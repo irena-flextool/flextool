@@ -4,15 +4,15 @@
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Sequence
 
-import pandas as pd
+import polars as pl
 
-from flextool.process_outputs.read_highs_solution import empty_variable_frame
+from flextool.result_table import ResultTable
 
 if TYPE_CHECKING:
     from flextool.process_outputs.roll_store import StoredRolls
 
 
-def read_variables(rolls: "StoredRolls", *, group_entity_invest: pd.DataFrame, dispatch_required: bool = True):
+def read_variables(rolls: "StoredRolls", *, group_entity_invest: pl.DataFrame, dispatch_required: bool = True):
     """Read all variable outputs into a :class:`SimpleNamespace`.
 
     Raises ``FileNotFoundError`` when no solve of *rolls* has flows (unless not *dispatch_required*).
@@ -27,28 +27,16 @@ def read_variables(rolls: "StoredRolls", *, group_entity_invest: pd.DataFrame, d
         raise FileNotFoundError(f"no results of a solve in {rolls.path}")
     v = SimpleNamespace(group_entity_invest=group_entity_invest)
 
-    def _read(
-        name: str,
-        col_names: Sequence[str],
-        *,
-        has_period: bool = True,
-        has_time: bool = True,
-        zero_fill: bool = True,
-    ) -> pd.DataFrame:
+    def _read(name: str, col_names: Sequence[str], *, has_period: bool = True, has_time: bool = True, zero_fill: bool = True) -> ResultTable:
         # No rounding: that belongs only at the final user-facing CSV write.  Prices keep their empty cells (a step the
         # objective does not weigh has no price): ``zero_fill=False``.
-        frame = rolls.table(name, empty_cells=not zero_fill)
-        if frame is None:
-            # The writer was never called for this variable: a typed empty frame, so that the calculations still see
-            # the expected ``columns.name`` / row-index ``names``.
-            return empty_variable_frame(
-                solve_name="", col_names=col_names,
-                has_period=has_period, has_time=has_time,
-            )
-        # A one-level MultiIndex of columns becomes a plain Index: ``DataFrame.mul(..., level=0)`` treats them differently.
-        if isinstance(frame.columns, pd.MultiIndex) and frame.columns.nlevels == 1:
-            frame.columns = frame.columns.get_level_values(0)
-        return frame
+        table = rolls.table(name, empty_cells=not zero_fill)
+        if table is None:
+            # The writer was never called for this variable: no row and no column, but the levels that the calculations ask for.
+            levels = ["solve", *["period"] * has_period, *["time"] * (has_period and has_time)]
+            table = ResultTable(pl.DataFrame(schema=dict.fromkeys(levels, pl.String)),
+                                pl.DataFrame(schema=dict.fromkeys(col_names, pl.String)), pl.DataFrame(), name)
+        return table
 
     v.obj = _read("v_obj", ("objective",), has_period=False, has_time=False)
     v.flow = _read("v_flow", ("process", "source", "sink"))

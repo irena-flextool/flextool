@@ -565,7 +565,7 @@ Solution extraction (in-memory, from polar_high.Solution):
                                  column duals of the solve.
 
 Post-processing (parquet-backed calculations):
-  drop_levels.py                 Strip 'solve' level from time-indexed objects (pandas; from here on every table is a ResultTable).
+  drop_levels.py                 Strip 'solve' level from time-indexed objects.
   calc_capacity_flows.py         Capacity, online status, flow_dt, ramps.
   calc_connections.py            Connection flows and losses.
   calc_storage_vre.py            Storage state changes and VRE potential.
@@ -590,10 +590,9 @@ Output formatting:
                                  storage), hiding of built-in storages' internal entities.
   out_costs.py                   Cost summary, CO2, generic outputs.
   out_ancillary.py               Connection, reserve, inertia, slack, dual.
-  write_outputs.py               ALL_OUTPUTS list + orchestrator.  Every result is a ResultTable from here on.
+  write_outputs.py               ALL_OUTPUTS list + orchestrator.
   _run_order.py                  Periods and steps of the tables in the order of the run.
   _csv_tables.py                 The CSV file of a table.
-  _pandas_bridge.py              pandas -> ResultTable, for what drop_levels.py and the read_* modules give.
   _excel_writer.py               The result workbooks of a scenario and of a comparison.
   write_spinedb.py               The results database; spinedb_replay.py: its sets, from the parquet files alone.
 ```

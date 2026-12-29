@@ -435,16 +435,16 @@ def test_reduced_cells_rules() -> None:
     import pandas as pd
 
     from flextool.process_outputs.reduced_cells import mask_reduced_cells, reduced_cells_of
-    from tests._support.result_frames import frame, frames, tables
+    from tests._support.result_frames import frame, frames, given, tables
 
     dt = pd.MultiIndex.from_tuples([("a", "p1", "t1"), ("a", "p1", "t2"), ("b", "p1", "t2"), ("b", "p2", "t3"),
                                     ("b", "p3", "t4"), ("a", "p3", "t5")], names=["solve", "period", "time"])
     dp = pd.MultiIndex.from_tuples([("a", "p1"), ("b", "p1"), ("b", "p2"), ("b", "p3"), ("a", "p3")],
                                    names=["solve", "period"])
     from types import SimpleNamespace
-    cells = reduced_cells_of(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp),
-                             {"b": frozenset({"online"})})
-    assert {f: set(x) for f, x in cells.steps.items()} == {
+    sets = given(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp))
+    cells = reduced_cells_of(sets, {"b": frozenset({"online"})})
+    assert {f: set(x.rows()) for f, x in cells.steps.items()} == {
         "online": {("p1", "t2"), ("p2", "t3"), ("p3", "t4")}}
     assert {f: set(x) for f, x in cells.periods.items()} == {"online": {"p2"}}
     step_idx = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2"), ("p2", "t3"), ("p3", "t4"), ("p3", "t5")],
@@ -460,7 +460,7 @@ def test_reduced_cells_rules() -> None:
     assert np.isnan(results["unit_online_average_d_e"]["g1"].to_numpy()).tolist() == [False, True, False]
     assert results["process_reserve_upDown_node_dt_eppe"]["g1"].tolist() == [5.0] * 5
     untouched = tables({"unit_online_dt_e": pd.DataFrame({"g1": [1.0]}, index=step_idx[:1])})
-    mask_reduced_cells(untouched, reduced_cells_of(SimpleNamespace(dt_realize_dispatch=dt, d_realized_period=dp), {}))
+    mask_reduced_cells(untouched, reduced_cells_of(sets, {}))
     assert frame(untouched["unit_online_dt_e"])["g1"].tolist() == [1.0]
 
 

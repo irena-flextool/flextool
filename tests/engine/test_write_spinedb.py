@@ -36,6 +36,10 @@ from tests._support.result_frames import table, tables
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
 
+def _members(rows: list, *levels: str) -> pl.DataFrame:
+    return pl.DataFrame(rows, schema=dict.fromkeys(levels, pl.String), orient="row")
+
+
 class StubS:
     """Minimal faithful stand-in for the engine ``s`` (sets) namespace.
 
@@ -46,18 +50,15 @@ class StubS:
 
     def __init__(self):
         # One solve "s1" with one period "p2020" and two timesteps.
-        self.solve_period_time = pd.MultiIndex.from_tuples(
-            [("s1", "p2020", "t01"), ("s1", "p2020", "t02")],
-            names=["solve", "period", "time"],
-        )
-        self.solve_period = pd.MultiIndex.from_tuples(
-            [("s1", "p2020")], names=["solve", "period"],
-        )
-        self.process_unit = pd.Index(["u1"], name="process")
-        self.process_connection = pd.Index(["c1"], name="process")
+        self.solve_period_time = _members([("s1", "p2020", "t01"), ("s1", "p2020", "t02")], "solve", "period", "time")
+        self.solve_period = _members([("s1", "p2020")], "solve", "period")
+        self.solve_invest_period = _members([], "solve", "period")
+        self.process_unit = _members([("u1",)], "process")
+        self.process_connection = _members([("c1",)], "process")
+        self.storage_flow = _members([], "storage", "process")
         # connection topology: c1 connects n1 (left) and n2 (right)
-        self.process_source = pd.MultiIndex.from_tuples([("c1", "n1")], names=["process", "source"])
-        self.process_sink = pd.MultiIndex.from_tuples([("c1", "n2")], names=["process", "sink"])
+        self.process_source = _members([("c1", "n1")], "process", "source")
+        self.process_sink = _members([("c1", "n2")], "process", "sink")
 
 
 def _dt_index():
@@ -460,8 +461,8 @@ def test_replay_connection_ends_are_the_leftward_and_rightward_nodes():
         "connection_rightward_dt_eee": _conn_dir_df(("cBi", "battery")),
     }
     s = build_replay_s(tables(results))
-    assert list(s.process_source) == [("cBi", "west")]
-    assert list(s.process_sink) == [("cBi", "battery")]
+    assert s.process_source.rows() == [("cBi", "west")]
+    assert s.process_sink.rows() == [("cBi", "battery")]
 
 
 # ---------------------------------------------------------------------------
@@ -562,9 +563,8 @@ class _TwoSolves(StubS):
 
     def __init__(self):
         super().__init__()
-        self.solve_period_time = pd.MultiIndex.from_tuples(
-            [("r0", "p10", "t1"), ("r1", "p10", "t2"), ("r1", "p5", "t1"), ("r0", "p5", "t2")], names=["solve", "period", "time"])
-        self.solve_period = pd.MultiIndex.from_tuples([("r0", "p10"), ("r1", "p10"), ("r1", "p5"), ("r0", "p5")], names=["solve", "period"])
+        self.solve_period_time = _members([("r0", "p10", "t1"), ("r1", "p10", "t2"), ("r1", "p5", "t1"), ("r0", "p5", "t2")], "solve", "period", "time")
+        self.solve_period = _members([("r0", "p10"), ("r1", "p10"), ("r1", "p5"), ("r0", "p5")], "solve", "period")
 
 
 def _plain(value):

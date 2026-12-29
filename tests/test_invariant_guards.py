@@ -546,7 +546,10 @@ _ON_POLARS = ("flextool/plot_outputs", "flextool/scenario_comparison", "flextool
               *(f"flextool/process_outputs/{name}.py" for name in ("_annualize", "_run_order", "_solve_summary", "_solver_noise", "_unit_context", "calc_capacity_flows",
                                                                     "calc_connections", "calc_costs", "calc_group_flows", "calc_piecewise",
                                                                     "calc_ramp_envelope", "calc_slacks", "calc_storage_vre", "out_ancillary", "out_capacity", "out_costs", "out_fees",
-                                                                    "out_flowgroup", "out_flows", "out_group", "out_market", "out_node", "out_storage")))
+                                                                    "out_flowgroup", "out_flows", "out_group", "out_market", "out_node", "out_storage",
+                                                                    "_no_dispatch_periods", "_solve_parameters", "_solve_sets", "_solve_tables", "drop_levels",
+                                                                    "persist_realized_slice", "process_results", "read_parameters", "read_sets", "read_variables",
+                                                                    "reduced_cells", "solve_order", "spinedb_replay", "write_outputs", "write_spinedb")))
 
 
 def test_the_parts_on_polars_do_not_import_pandas():

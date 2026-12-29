@@ -33,7 +33,7 @@ import struct
 import uuid
 import zlib
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from pathlib import Path
 from typing import BinaryIO
@@ -45,8 +45,8 @@ import pyarrow as pa
 
 from flextool._atomic_write import retry_sharing
 from flextool.lean_parquet import write_result_table
-from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.process_outputs._solve_tables import Cells, SolveTable
+from flextool.result_table import TOTAL, ResultTable
 
 STORE_FILE = "rolls.arrows"
 ORDER_FILE = "_solve_order.txt"
@@ -111,10 +111,6 @@ def _as_text(values: Sequence, where: str) -> tuple[list, str]:
     if len(kinds) > 1:
         raise TypeError(f"{where}: names of the types {sorted(kinds)}")
     return out, kinds.pop() if kinds else _NO_TYPE
-
-
-def _from_text(values: Sequence, kind: str) -> list:
-    return [None if v is None else int(v) for v in values] if kind == "int" else list(values)
 
 
 class RollBlock:
@@ -336,9 +332,12 @@ class RollStore:
             table = rolls.table(name, empty_cells=True)
             if table is None:
                 continue
-            if isinstance(table, pd.Index):
-                table = pd.DataFrame({_SET_MARKER: range(len(table))}, index=table)
-            write_result_table(from_pandas(table.to_frame() if isinstance(table, pd.Series) else table), path)
+            if table.is_set:
+                numbers = pl.Series(range(table.rows.height), dtype=pl.Float64)
+                table = replace(ResultTable.total(table.rows, numbers), columns=pl.DataFrame({TOTAL: [_SET_MARKER]}))
+            elif table.is_total:
+                table = replace(table, columns=pl.DataFrame({TOTAL: ["value"]}))
+            write_result_table(table, path)
         if not block.position:
             return
         order = self.folder / ORDER_FILE
@@ -449,6 +448,7 @@ class StoredRolls:
         self._reports: dict[str, dict[str, pl.DataFrame]] = {}
         self._matrices: "dict[str, np.ndarray] | None" = None
         self._known: dict[tuple[str, int], tuple[pa.Array, list]] = {}
+        self._rows: dict[tuple, pl.DataFrame] = {}
         self._run: "str | None" = None
         self._blocks = 0
         if end == start:
@@ -585,22 +585,19 @@ class StoredRolls:
                         self._matrices[name][columns, at:at + height] = block
                 del values, numbers
 
-    def table(self, name: str, *, empty_cells: bool = False) -> "pd.DataFrame | pd.Series | pd.MultiIndex | None":
-        """The table *name* over all its solves, None when no solve has it.  Its rows are in solve order, its columns in
-        the order they first appear.  A cell that a solve lacks is 0 in a variable (empty with *empty_cells*) and empty
-        in a parameter."""
+    def table(self, name: str, *, empty_cells: bool = False) -> "ResultTable | None":
+        """The table *name* over all its solves, None when no solve has it; a series is a total, a set a table without columns.  Its
+        rows are in solve order, its columns in the order they first appear.  A cell that a solve lacks is 0 in a variable
+        (empty with *empty_cells*) and empty in a parameter.  Tables with the same rows share the frame of their labels."""
         if name not in self._tables:
             return None
         if self._matrices is None:
             self._read_values()
         shape = self._shapes[name]
-        levels = [_from_text([text for part in self._kept_parts(name) if part.height for text in part.axis[i][2]], kind)
-                  for i, (_, kind, _) in enumerate(shape.axis)]
-        names = [n for n, _, _ in shape.axis]
-        index = pd.MultiIndex.from_arrays(levels, names=names) if len(names) > 1 else pd.Index(levels[0], name=names[0])
+        rows = self._row_labels(name, [level for level, _, _ in shape.axis])
         form = shape.form.removesuffix(_MULTI)
         if form == SET:
-            return index
+            return ResultTable.set_of(rows, name)
         matrix = self._matrices.pop(name, None)
         if matrix is None:
             raise RollStoreError(f"the table {name!r} has been handed out already")
@@ -608,12 +605,20 @@ class StoredRolls:
             for column in matrix:
                 np.nan_to_num(column, copy=False, nan=0.0, posinf=np.inf, neginf=-np.inf)
         if form == SERIES:
-            return pd.Series(matrix[0], index=index, name=self._columns[name][0][0])
-        keys = [_from_text(texts, kind) for texts, kind in zip(zip(*self._columns[name]), shape.types)]
-        keys = keys or [[] for _ in shape.levels]
-        columns = (pd.MultiIndex.from_arrays(keys, names=shape.levels) if shape.form.endswith(_MULTI)
-                   else pd.Index(keys[0], name=shape.levels[0]))
-        return pd.DataFrame(matrix.T, index=index, columns=columns, copy=False)
+            return ResultTable.total(rows, pl.Series(matrix[0], dtype=pl.Float64), name)
+        keys = list(zip(*self._columns[name])) or [()] * len(shape.levels)
+        columns = pl.DataFrame({level or "": pl.Series(texts, dtype=pl.String) for level, texts in zip(shape.levels, keys, strict=True)})
+        return ResultTable.of_matrix(rows, columns, matrix, name)
+
+    def _row_labels(self, name: str, levels: list[str]) -> pl.DataFrame:
+        """The labels of the rows of the table *name*, a missing one (a step without a step before it) as "".  The same frame for each
+        table whose parts have the same axes."""
+        axes = [part.axis for part in self._kept_parts(name) if part.height]
+        key = (*levels, *map(id, axes))
+        if key not in self._rows:
+            self._rows[key] = pl.DataFrame({level: pl.Series([text for axis in axes for text in axis[i][2]], dtype=pl.String).fill_null("")
+                                            for i, level in enumerate(levels)})
+        return self._rows[key]
 
     def reports(self, name: str) -> list[pl.DataFrame]:
         """The report *name* of each solve that has it, in solve order."""

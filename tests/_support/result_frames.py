@@ -19,13 +19,77 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from flextool.plot_outputs import long_table as _plots
-from flextool.process_outputs._pandas_bridge import Tables
-from flextool.process_outputs._pandas_bridge import from_pandas as table
-from flextool.process_outputs._pandas_bridge import index_labels as labels
+from flextool.process_outputs.roll_store import StoredRolls
 from flextool.result_table import ResultTable
 
-__all__ = ["calculated", "frame", "frames", "given", "labels", "members", "on_frames", "output_frames", "plot_table", "plot_tables", "post_processed", "read_lean_parquet", "table",
-           "tables", "write_lean_parquet"]
+__all__ = ["Frames", "Rolls", "calculated", "frame", "frames", "given", "given_all", "labels", "members", "on_frames", "output_frames", "plot_table", "plot_tables", "post_processed", "read_lean_parquet", "table",
+           "tables", "with_types", "write_lean_parquet"]
+
+
+def labels(index: "pd.Index | pl.DataFrame") -> pl.DataFrame:
+    """The labels of *index* (a frame of labels as it is) as text, one column per level; a missing label is "", and so is the
+    name of a level without one.  A level name used twice raises ``ValueError``."""
+    if isinstance(index, pl.DataFrame):
+        return index
+    names = [str(n) if n is not None else "" for n in index.names]
+    if len(set(names)) != len(names):
+        raise ValueError(f"a result table with two levels of the same name: {names}")
+    if isinstance(index, pd.MultiIndex):
+        parts = list(zip(index.levels, index.codes, strict=True))
+    else:
+        codes, distinct = pd.factorize(index)
+        parts = [(distinct, codes)]
+    texts = {}
+    for name, (distinct, codes) in zip(names, parts, strict=True):
+        known = pl.Series([str(label) for label in distinct.tolist()], dtype=pl.String)
+        places = pl.Series(codes, dtype=pl.Int64)
+        texts[name] = (known.gather(places.replace(-1, None)).fill_null("") if (codes < 0).any() and len(known)
+                       else known.gather(places) if len(known) else pl.Series([""] * len(codes), dtype=pl.String))
+    return pl.DataFrame(texts)
+
+
+def table(result: "pd.DataFrame | pd.Series | pd.Index | ResultTable", name: str = "") -> ResultTable:
+    """The result table *result*, called *name*: a frame (one with a text in a cell is a text table), a Series (a total per row) or
+    an Index (a set)."""
+    if isinstance(result, ResultTable):
+        return result
+    if isinstance(result, pd.Index):
+        return ResultTable.set_of(labels(result), name)
+    if isinstance(result, pd.Series):
+        return ResultTable.total(labels(result.index), pl.Series(result.to_numpy(dtype=float)), name)
+    if any(isinstance(cell, str) for i, kind in enumerate(result.dtypes) if not pd.api.types.is_numeric_dtype(kind) for cell in result.iloc[:, i]):
+        cells = {f"c{i}": pl.Series([None if pd.isna(cell) else cell for cell in result.iloc[:, i]], dtype=pl.String) for i in range(result.shape[1])}
+        return ResultTable(labels(result.index), labels(result.columns), pl.DataFrame(cells), name)
+    matrix = np.ascontiguousarray(result.to_numpy(dtype=float).T)
+    return ResultTable.of_matrix(labels(result.index), labels(result.columns), matrix, name)
+
+
+class Tables:
+    """The attributes of the namespace *source* (``par``, ``s`` or ``v``) as the calculations and the output functions take them, each made when
+    it is first asked for: a pandas table or series is a :class:`ResultTable`, a set the polars frame of its labels, a
+    frame without named levels (a long list: entity, line, value) a polars frame.  Anything else is as it is."""
+
+    def __init__(self, source) -> None:
+        self._source = source
+
+    def __dir__(self) -> list[str]:
+        return sorted({*dir(self._source), *vars(self)})
+
+    def __getattr__(self, name: str):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        value = _as_polars(getattr(self._source, name), name)
+        setattr(self, name, value)
+        return value
+
+
+def _as_polars(value, name: str):
+    if isinstance(value, pd.Index):
+        return labels(value)
+    if isinstance(value, pd.DataFrame) and value.shape[1] and value.columns.names == [None] and value.index.names == [None]:
+        return pl.DataFrame([pl.Series(c, value[c].to_numpy() if pd.api.types.is_numeric_dtype(value[c]) else value[c].astype(str).tolist())
+                             for c in value.columns])
+    return table(value, name) if isinstance(value, (pd.DataFrame, pd.Series)) else value
 
 
 def given(namespace: "SimpleNamespace | None") -> Tables:
@@ -67,6 +131,26 @@ class Frames:
         value = _as_pandas(getattr(self._source, name))
         setattr(self, name, value)
         return value
+
+
+def with_types(result: ResultTable, kinds: "list[str]") -> "pd.DataFrame | pd.Series | pd.Index":
+    """:func:`frame` of *result*, the column levels of the type ``int`` in *kinds* as whole numbers and a total named "value": what the solves
+    wrote of a parameter."""
+    found = frame(result)
+    if isinstance(found, pd.Series):
+        return found.rename("value")
+    if isinstance(found, pd.DataFrame) and "int" in kinds and found.shape[1]:
+        levels = [[int(x) if kind == "int" else x for x in found.columns.get_level_values(i)] for i, kind in enumerate(kinds)]
+        found.columns = pd.MultiIndex.from_arrays(levels, names=found.columns.names) if len(levels) > 1 else pd.Index(levels[0], name=found.columns.name)
+    return found
+
+
+class Rolls(StoredRolls):
+    """The stored results of a run, its tables as pandas frames."""
+
+    def table(self, name: str, **options) -> "pd.DataFrame | pd.Series | pd.Index | None":
+        found = super().table(name, **options)
+        return None if found is None else with_types(found, self._shapes[name].types)
 
 
 def _as_pandas(value):

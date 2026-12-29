@@ -42,6 +42,7 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 ``sum_rows``           over the rows with the same labels: steps to periods
 ``column_sums``        over all rows: a total with the labels of the columns as its rows
 ``max_columns``, ``min_columns``, ``max_rows``  the largest (smallest) value of them
+``first_rows``         the first value of them
 ``average_rows``       their weighted average, over the cells that have a value
 ``on_rows``            the same columns on other rows
 ``beside``             tables on the same rows side by side
@@ -262,10 +263,11 @@ class ResultTable:
 
     # -- choosing rows and columns ---------------------------------------------------------------------------------
 
-    def at_rows(self, places: "pl.Series | np.ndarray", labels: "pl.DataFrame | None" = None) -> ResultTable:
+    def at_rows(self, places: "pl.Series | np.ndarray | Sequence[int]", labels: "pl.DataFrame | None" = None) -> ResultTable:
         """The rows at *places*, in that order.  With *labels* they get these labels, and a null of *places* is an empty row: the value of
         another step (the one before) or of the period of each step, by :func:`places_of`."""
         places = pl.Series(places)
+        places = places.cast(pl.UInt32) if places.dtype == pl.Null else places
         if labels is not None:
             values = self.values.select(pl.all().gather(places)) if self.values.width and self.rows.height else self.values.clear(labels.height)
             return ResultTable(labels, self.columns, values, self.name)
@@ -453,6 +455,10 @@ class ResultTable:
         """The largest of the rows with the same labels of the levels *by*, in the order first seen; of empty cells only: empty."""
         return self._over_rows(by, pl.col(self.values.columns).max())
 
+    def first_rows(self, by: Sequence[str]) -> ResultTable:
+        """The first value that is not empty of the rows with the same labels of the levels *by*, in the order first seen."""
+        return self._over_rows(by, pl.col(self.values.columns).drop_nulls().first())
+
     def _over_rows(self, by: Sequence[str], over: pl.Expr) -> ResultTable:
         self._calculates()
         if not by:
@@ -631,6 +637,16 @@ def places_of(wanted: pl.DataFrame, labels: pl.DataFrame) -> pl.Series:
     return places
 
 
+def one_per(labels: pl.DataFrame, by: Sequence[str], *, keep: 'Literal["first", "last"]') -> pl.DataFrame:
+    """The rows of *labels*, of those that are the same in the columns *by* the first or the last, in their order."""
+    return labels[_one_per(labels.select(by), keep)]
+
+
+def _one_per(labels: pl.DataFrame, keep: 'Literal["first", "last"]') -> pl.Series:
+    """The place of the first or the last of each row of *labels*, in order."""
+    return labels.with_row_index(_LEFT).unique(labels.columns, keep=keep)[_LEFT].sort()
+
+
 def labels_of_both(first: pl.DataFrame, second: pl.DataFrame) -> pl.DataFrame:
     """The labels of two frames with the same levels, each once: in their order when one of them is empty or both are the same, else
     sorted by name."""
@@ -691,4 +707,4 @@ def _gathered(values: pl.DataFrame, places: pl.Series, missing: Missing) -> pl.D
     return out
 
 
-__all__ = ["AxisLabels", "MissingLabels", "Missing", "ResultTable", "TextTable", "TOTAL", "label_texts", "labels_of_both", "places_of"]
+__all__ = ["AxisLabels", "MissingLabels", "Missing", "ResultTable", "TextTable", "TOTAL", "label_texts", "labels_of_both", "one_per", "places_of"]

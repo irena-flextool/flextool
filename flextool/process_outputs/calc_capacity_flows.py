@@ -7,6 +7,7 @@ import polars as pl
 
 from flextool.process_outputs._annualize import period_energy
 from flextool.process_outputs._solver_noise import capacity_floor, step_thresholds
+from flextool.process_outputs.drop_levels import of_last_solve
 from flextool.result_table import ResultTable, places_of
 
 #: Sink label of the start-up draws when they join the flows of a node (calc_costs): a draw is not an arc.
@@ -27,7 +28,7 @@ def _known_where_left_out(units: ResultTable, s) -> ResultTable:
     cells = getattr(s, "reduced_cells", None)
     if not cells:
         return units
-    none_online = pl.Series(cells.step_mask("online", units.rows)).replace_strict({True: 0.0, False: None}, return_dtype=pl.Float64)
+    none_online = cells.step_mask("online", units.rows).replace_strict({True: 0.0, False: None}, return_dtype=pl.Float64)
     return units.plus(_repeated(ResultTable.total(units.rows, none_online), units.columns), missing=0)
 
 
@@ -91,15 +92,6 @@ def flows_with_startup(r, flows: ResultTable, *, floor: bool = False) -> ResultT
     return flows.beside(draw.on_rows(flows.rows, missing="empty").with_levels(process="process", source="node", sink=pl.lit(STARTUP_SINK)))
 
 
-def _of_last_solve(table: ResultTable) -> ResultTable:
-    """*table* without its row level ``solve``; of several solves that have a row the last."""
-    if "solve" not in table.rows.columns:
-        return table
-    rows = table.rows.drop("solve")
-    last = rows.with_row_index("__row").unique(rows.columns, keep="last", maintain_order=True)["__row"]
-    return replace(table, rows=rows).at_rows(last.sort())
-
-
 def _flows(par, s, v, r, thresholds: ResultTable) -> tuple[ResultTable, ResultTable]:
     """``(flows, their floors)`` in MW, a column per arc of ``s.process_source_sink_alwaysProcess``::
 
@@ -127,7 +119,7 @@ def _flows(par, s, v, r, thresholds: ResultTable) -> tuple[ResultTable, ResultTa
     order = flow.columns
     floor = _repeated(_family(thresholds, "v_flow"), flow.columns).times_column(sizes)
 
-    back = _of_last_solve(v.flow_back).on_rows(steps, missing="empty").pick(flow.columns, missing="skip").times_column(sizes)
+    back = of_last_solve(v.flow_back).on_rows(steps, missing="empty").pick(flow.columns, missing="skip").times_column(sizes)
     if back.columns.height:
         floor = floor.plus(_repeated(_family(thresholds, "v_flow_back"), back.columns).times_column(sizes), missing=0)
         one_way = order.join(back.columns, on=order.columns, how="anti", maintain_order="left")
@@ -156,7 +148,7 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
     # entity_all_capacity: read directly from model output (existing + cumulative invest - divest)
     # The model tracks which investments apply to which periods (the cohort table),
     # handling both single-solve and multi-solve scenarios; of several solves with a period the last.
-    capacity = _of_last_solve(par.entity_all_capacity).with_levels(process=pl.nth(0))
+    capacity = of_last_solve(par.entity_all_capacity).with_levels(process=pl.nth(0))
     # The floor of each capacity (its investment decisions' noise, _solver_noise) for the differences built on it;
     # the capacity (existing + invested − retired + extended) is itself 0 within it.
     r.capacity_floor_d = capacity_floor(v, capacity, par.entity_unitsize, s.node)

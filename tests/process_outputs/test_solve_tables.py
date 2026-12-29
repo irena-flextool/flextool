@@ -16,8 +16,9 @@ import pytest
 from polar_high import Param
 
 from flextool.process_outputs._solve_parameters import _variable_cost
-from flextool.process_outputs._solve_tables import PERIOD, STEP, SolveTable, cells_of, to_pandas
-from flextool.process_outputs.roll_store import RollStore, StoredRolls
+from flextool.process_outputs._solve_tables import PERIOD, STEP, Cells, SolveTable, cells_of, result_table
+from flextool.process_outputs.roll_store import RollStore
+from tests._support.result_frames import Rolls, with_types
 
 # The solve's time order: p2 before p10, t9 before t10 (as text: p10 < p2, t10 < t9).
 DT = pl.DataFrame({"d": ["p2", "p2", "p10"], "t": ["t9", "t10", "t9"]})
@@ -26,6 +27,10 @@ UNIT = (("p", "process"),)
 
 def _long(rows: list[tuple]) -> pl.DataFrame:
     return pl.DataFrame(rows, schema=["d", "t", "p", "value"], orient="row")
+
+
+def to_pandas(table: SolveTable, cells: Cells, solve: str) -> "pd.DataFrame | pd.Series":
+    return with_types(result_table(table, cells, solve), cells.kinds)
 
 
 def _wide(table: SolveTable, kept: "pl.DataFrame | None" = None) -> "pd.DataFrame | pd.Series":
@@ -92,7 +97,7 @@ def test_the_realized_part_has_the_columns_of_the_whole_solve(tmp_path):
     for table in tables:
         block.parameter(table, cells[table.name])
     store.finish(block)
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     steps = [("s", "p2", "t9"), ("s", "p2", "t10")]
     for out in (to_pandas(tables[0], cells["x"], "s"), rolls.table("x")):
         assert list(out.index) == steps and list(out.columns) == ["u", "v"]
@@ -136,7 +141,7 @@ def test_a_series_without_a_value_in_any_solve_is_empty(tmp_path, files):
         block = store.begin(solve)
         block.parameter(table, cells_of([table], DT, {"x": DT.select("d")})["x"])
         store.finish(block)
-    out = StoredRolls(tmp_path, written_by=store).table("x")
+    out = Rolls(tmp_path, written_by=store).table("x")
     assert isinstance(out, pd.Series) and out.empty and out.name == "value" and list(out.index.names) == ["solve", "period"]
 
 
