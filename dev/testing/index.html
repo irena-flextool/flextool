@@ -3902,6 +3902,11 @@ A test that calls <code>run_chain_from_db</code> itself, and the goldens, always
 files. At night CI writes the files of every run
 (<code>FLEXTOOL_TEST_RESULT_FILES=all</code>), to see that the writers take every model of
 the tests; the folder still raises. <code>tests/_support/result_files.py</code> does it.</p>
+<p><strong>Results as pandas tables.</strong> Tests may use pandas and pyarrow (the <code>dev</code> extra); the program may not.
+<code>tests/_support/result_frames.py</code> turns a pandas table into the <code>ResultTable</code> that a function of the program takes and back
+(<code>table</code>, <code>frame</code>), and reads and writes result files as pandas (<code>read_lean_parquet</code>, <code>write_lean_parquet</code>).
+<code>tests/test_run_without_pandas.py</code> runs commands of FlexTool with both libraries blocked
+(<code>python -m tests._support.without_pandas flextool.cli.&lt;command&gt; ...</code>).</p>
 <h2 id="adding-a-new-test">Adding a new test</h2>
 <ul>
 <li><strong>Engine unit test.</strong> Drop a <code>test_*.py</code> file into

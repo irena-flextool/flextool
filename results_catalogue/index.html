@@ -6932,7 +6932,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <h2 id="capacity-factors">Capacity factors</h2>
 <p>See <a href="../results/#capacity-factors">Capacity factors</a> in Model outputs.</p>
 <h3 id="connection_cf_d_e"><code>connection_cf_d_e</code></h3>
-<p>Capacity factor of each connection in each period: the absolute flow in either direction divided by the connection capacity and the period's hours.</p>
+<p>Capacity factor of each connection in each period: the absolute flow in either direction, scaled to a full year, divided by the connection capacity and 8760 hours.</p>
 <ul>
 <li>Files: <code>connection_cf_d_e.parquet</code>, <code>connection_cf__d.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>connection</code></li>
@@ -6940,7 +6940,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Results database: <code>connection__node__node</code> entity <code>cf</code> parameter</li>
 </ul>
 <h3 id="unit_inputs_cf_d_ee"><code>unit_inputs_cf_d_ee</code></h3>
-<p>Capacity factor of each unit's input flow in each period: the period's flow divided by the unit capacity and the period's hours.</p>
+<p>Capacity factor of each unit's input flow in each period: the flow of the period scaled to a full year, divided by the unit capacity and 8760 hours.</p>
 <ul>
 <li>Files: <code>unit_inputs_cf_d_ee.parquet</code>, <code>unit_cf__inputNode__d.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>unit</code>, <code>source</code></li>
@@ -6948,7 +6948,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Results database: <code>unit__node</code> entity <code>cf</code> parameter</li>
 </ul>
 <h3 id="unit_outputs_cf_d_ee"><code>unit_outputs_cf_d_ee</code></h3>
-<p>Capacity factor of each unit's output flow in each period: the period's flow divided by the unit capacity and the period's hours.</p>
+<p>Capacity factor of each unit's output flow in each period: the flow of the period scaled to a full year, divided by the unit capacity and 8760 hours.</p>
 <ul>
 <li>Files: <code>unit_outputs_cf_d_ee.parquet</code>, <code>unit_cf__outputNode__d.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>unit</code>, <code>sink</code></li>
@@ -7029,7 +7029,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <h2 id="unit-online-and-startup">Unit online and startup</h2>
 <p>See <a href="../results/#unit-online-and-startup">Unit online and startup</a> in Model outputs.</p>
 <h3 id="unit_online_average_d_e"><code>unit_online_average_d_e</code></h3>
-<p>Average number of units online of each unit with online variables over the period, weighted by step duration.</p>
+<p>Average number of units online of each unit with online variables over the period, weighted by step duration and timestep weight.</p>
 <ul>
 <li>Files: <code>unit_online_average_d_e.parquet</code>, <code>unit_online__d_average.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>process</code></li>
@@ -7075,7 +7075,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <h2 id="connection-online-and-startup">Connection online and startup</h2>
 <p>See <a href="../results/#connection-online-and-startup">Connection online and startup</a> in Model outputs.</p>
 <h3 id="connection_online_average_d_e"><code>connection_online_average_d_e</code></h3>
-<p>Average number of units online of each connection with a startup method over the period, weighted by step duration.</p>
+<p>Average number of units online of each connection with a startup method over the period, weighted by step duration and timestep weight.</p>
 <ul>
 <li>Files: <code>connection_online_average_d_e.parquet</code>, <code>connection_online__d_average.csv</code></li>
 <li>Rows: <code>period</code>; column levels: <code>process</code></li>

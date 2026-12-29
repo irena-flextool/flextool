@@ -2112,8 +2112,11 @@ documented variable that is no longer read.</p>
 │                                    key (&lt;source&gt;|&lt;scenario&gt;), an input source's
 │                                    identity (its project-relative path) and a run's
 │                                    Output-info record.
+├── result_table.py                The one form of a result table (labels as
+│                                    polars frames beside the values) and its
+│                                    calculations.
 └── lean_parquet.py                Writer and reader of every result table's
-                                     parquet (compact index metadata).
+                                     parquet (polars only; reads older files too).
 
 Top-level modules that run before `import flextool` (py-modules):
   flextool_run_supervisor.py (flextool-run), flextool_assistant_entry.py
@@ -2396,7 +2399,15 @@ Spine DB the engine consumes.</p>
 <tbody>
 <tr>
 <td><code>read_tabular_with_specification.py</code> (<code>TabularReader</code>)</td>
-<td>JSON-spec-driven reader for Excel / ODS / CSV.</td>
+<td>JSON-spec-driven reader for Excel / ODS / CSV: a sheet as a table in the layout of the template; its contents to the database.</td>
+</tr>
+<tr>
+<td><code>sheet_mapping.py</code> (<code>extract</code>)</td>
+<td>What one mapping of the specification takes out of such a table.</td>
+</tr>
+<tr>
+<td><code>cell_workbook.py</code></td>
+<td>A workbook opened for its cells, or for its sheets as tables (plain Python lists).</td>
 </tr>
 <tr>
 <td><code>read_self_describing_excel.py</code></td>
@@ -2423,8 +2434,8 @@ Spine DB the engine consumes.</p>
 <td>Old FlexTool data → Spine DB (<code>import_old_flextool_xlsm</code>, sensitivities, import report).</td>
 </tr>
 <tr>
-<td><code>import_old_excel_input.json</code> / <code>import_excel_input.json</code></td>
-<td>Excel import specifications.</td>
+<td><code>import_old_excel_input.json</code></td>
+<td>The import specification of FlexTool 3.x workbooks and CSV folders.</td>
 </tr>
 </tbody>
 </table>
@@ -2449,7 +2460,7 @@ Post-processing (parquet-backed calculations):
   _solve_sets.py                 The sets that vary by solve, in the same way.
   _solve_tables.py               Places the cells of those parameters (polars frames -&gt; matrices).
   persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
-  solve_order.py                 Solve labels of the per-period tables.
+  solve_order.py                 The solve of each row of a table.
 
 Output formatting:
   out_capacity.py                Unit / connection / node capacity tables.
@@ -2461,7 +2472,10 @@ Output formatting:
   out_costs.py                   Cost summary, CO2, generic outputs.
   out_ancillary.py               Connection, reserve, inertia, slack, dual.
   write_outputs.py               ALL_OUTPUTS list + orchestrator.
-  to_spine_db.py                 Result DataFrames → Spine output DB.
+  _run_order.py                  Periods and steps of the tables in the order of the run.
+  _csv_tables.py                 The CSV file of a table.
+  _excel_writer.py               The result workbooks of a scenario and of a comparison.
+  write_spinedb.py               The results database; spinedb_replay.py: its sets, from the parquet files alone.
 </code></pre></div>
 <p>The cascade produces <code>output_parquet/&lt;scenario&gt;/</code>. CSV / Excel / plot
 renderers all consume those parquets — no separate solver-output
@@ -2492,7 +2506,7 @@ saves precomputed <em>plot plans</em> (a JSON + parquet pair per plot and file m
 </tr>
 <tr>
 <td><code>long_table.py</code>, <code>dimension_rules.py</code>, <code>ordering.py</code></td>
-<td>A result as a long table (<code>read_wide_table</code> from its parquet file; the pandas results of a run through <code>process_outputs/_plot_frames.py</code>), the plot's rules applied to it, the one order of the labels.</td>
+<td>A result as the plots read it: labels of the rows and columns, and a matrix (<code>PlotTable</code>, made by <code>plot_table</code> of a <code>ResultTable</code>: <code>read_wide_table</code> from its parquet file, <code>plot_tables</code> for those of a run); the plot's rules applied to it; the one order of the labels.</td>
 </tr>
 <tr>
 <td><code>plot_lines.py</code></td>
@@ -2529,8 +2543,8 @@ saves precomputed <em>plot plans</em> (a JSON + parquet pair per plot and file m
 <li><strong>One producer.</strong> A plot is planned once (<code>compute_all_plot_plans</code>); the image files and the viewer both draw that
   plan (<code>build_figure_from_plan</code>), so they show the same. The viewer computes a plan itself (<code>compute_live_plan</code>, the
   same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.</li>
-<li><strong>Polars inside.</strong> The package does not import pandas (guard test). A table comes in from its parquet file or
-  through <code>process_outputs/_plot_frames.py</code>; an empty cell is null all the way, never 0.</li>
+<li><strong>Polars inside.</strong> A table comes in as a <code>ResultTable</code>,
+  from its parquet file or from the run; an empty cell is null (NaN in a matrix) all the way, never 0.</li>
 <li><strong>Order.</strong> <code>ordering.py</code> alone orders labels: those listed in <code>plot_settings.yaml</code> (or <code>subplot_order</code>) first; then
   periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
   alphabetically without regard to case, numbers as numbers. Planners and renderers never sort.</li>
@@ -2564,7 +2578,7 @@ renders comparison plots.</p>
 <tbody>
 <tr>
 <td><code>data_models.py</code></td>
-<td><code>TimeSeriesResults</code>, <code>DispatchMappings</code>.</td>
+<td><code>TimeSeriesResults</code>: a <code>ResultTable</code> per result, the scenario as the first column level. <code>DispatchMappings</code>: the sets that say what a dispatch plot stacks. <code>DISPATCH_TABLES</code>: the tables that the dispatch and ramp plots read, and the only ones read for them.</td>
 </tr>
 <tr>
 <td><code>db_reader.py</code></td>
@@ -2572,11 +2586,11 @@ renders comparison plots.</p>
 </tr>
 <tr>
 <td><code>plan_union.py</code></td>
-<td>The comparison form of a plot configuration; the scenarios' tables side by side (<code>union_raw_data</code>) on the merged rows (<code>RowMerges</code>) for the plots.</td>
+<td>The comparison form of a plot configuration; the scenarios' tables side by side (<code>side_by_side</code>) on the merged rows (<code>RowMerges</code>), for the comparison's files and (<code>union_raw_data</code>) for the plots.</td>
 </tr>
 <tr>
 <td><code>step_frames.py</code></td>
-<td>Timeline gaps and drawn data of the pandas frames of the dispatch and ramp plots.</td>
+<td>Time window, timeline gaps and drawn data of the tables of the dispatch and ramp plots.</td>
 </tr>
 <tr>
 <td><code>dispatch_mappings.py</code></td>
@@ -2588,7 +2602,11 @@ renders comparison plots.</p>
 </tr>
 <tr>
 <td><code>dispatch_data.py</code> / <code>dispatch_plots.py</code></td>
-<td>Per-scenario dispatch DataFrame prep and stacked-area rendering.</td>
+<td>What the dispatch plot of a nodeGroup or node stacks (a <code>ResultTable</code>) with its demand line, and the stacked-area rendering.</td>
+</tr>
+<tr>
+<td><code>ramp_plots.py</code></td>
+<td>Ramp envelope and ramp frequency plots.</td>
 </tr>
 <tr>
 <td><code>constants.py</code></td>
@@ -2682,7 +2700,7 @@ check_tree.py                    CheckTreeController.
 hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
 dialogs/                         Add / project / plot / file-picker dialogs.
 dialogs/_modal_base.py           ModalBase + ModalGrab: the shared modal base (deferred grab, shield).
-dialogs/message_box.py           The one FlexTool box: tell / ask / name_list (no native messagebox).
+dialogs/message_box.py           The one FlexTool box: tell / ask / ask_with_option / name_list (no native messagebox).
 dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml; written only
                                  after an edit); _discovery (mixin) seeds entities on open, on a worker
                                  thread, from the mapping files; _color_picker the colour dialog.
@@ -2991,12 +3009,12 @@ CSVs exist only as a debugging aid.</p>
 <code>env_check.py</code> by path, so <code>_owner.py</code> stays stdlib-only with no relative imports.</p>
 <p><strong>Whether a folder's results may be offered</strong> is one pure rule, <code>run_record.results_usable(status)</code> (with
 <code>unusable_reason</code> / <code>unusable_code</code>): no record (a folder from before run records) → usable; otherwise only
-<code>succeeded</code> with <code>parquet_state == "written"</code> and <code>outputs.results_format</code> at least <code>run_record.RESULTS_FORMAT</code>
+<code>succeeded</code> with <code>parquet_state == "written"</code> and <code>outputs.results_format</code> at least <code>run_record.OLDEST_READABLE_FORMAT</code>
 (stamped whenever <code>parquet_state</code> becomes <code>written</code>; a record without it is format 1, every release before 4.8.0;
 code <code>earlier_version</code>, "FlexTool cannot plot results from an earlier FlexTool version" naming both versions).
-Bump <code>RESULTS_FORMAT</code> (and add its first release to <code>RESULTS_FORMAT_RELEASES</code>) when result tables change so that
-older results cannot be plotted; never for a change readers take in their stride. Every consumer calls it and none
-restates it:</p>
+Bump <code>RESULTS_FORMAT</code> (and add its first release to <code>RESULTS_FORMAT_RELEASES</code>) when an earlier FlexTool would read the
+new result files wrongly (it then warns), and <code>OLDEST_READABLE_FORMAT</code> when this one can no longer read older results
+rightly; neither for a change readers take in their stride. Every consumer calls it and none restates it:</p>
 <ul>
 <li>the GUI executed list (<code>ExecutedScenarioManager.scan_executed</code> → <code>ExecutedScenarioInfo.status</code> /
   <code>run_state</code> / <code>checkable</code>): a row that is not usable shows its state in the check column (✗ / … / –) with a
@@ -3304,6 +3322,10 @@ existing entries.</p>
 <li><strong>Multi-format I/O at the edges only.</strong> Inputs (Excel / ODS / CSV / old
   <code>.xlsm</code> / MATPOWER) convert to Spine DB; outputs render from parquets.
   The engine itself is single-source / single-sink.</li>
+<li><strong>polars, numpy and plain Python; no pandas, no pyarrow.</strong> Results are <code>ResultTable</code>s, engine data polars frames,
+  the sheets of a workbook rows of cells. spinedb-api installs both libraries, FlexTool requires neither: a static guard
+  finds their use (<code>tests/test_invariant_guards.py</code>), and <code>tests/test_run_without_pandas.py</code> runs the program where they
+  cannot be imported.</li>
 <li><strong>Verify hooks instead of conventions.</strong> CI verifies that schemas,
   canonical DBs, and test fixtures stay in sync — drift is a failed
   workflow, not a code-review catch.</li>

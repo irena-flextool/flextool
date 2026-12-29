@@ -1429,6 +1429,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#result-files-in-a-python-script" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result files in a Python script
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#costs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3042,6 +3053,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#result-files-in-a-python-script" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Result files in a Python script
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#costs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3444,7 +3466,8 @@
 </tbody>
 </table>
 <p><code>output_parquet/&lt;scenario&gt;/timeline_breaks.parquet</code> (columns <code>period</code>, <code>time</code>) lists the realized steps at which time-series plots start a new line, so a plot leaves a gap there instead of drawing a straight line across it: the step after a gap in the timeline, the start of every representative period (also when two representative periods are adjacent on the timeline, since they represent different base periods), and the first step of a period that does not continue the previous one (also a later year that reuses the same timeset). Rolling windows that follow each other on the timeline, and periods that continue the previous one, are drawn as one line. The file is written also when there are no breaks. Results saved before this file had the <code>period</code> and <code>time</code> columns are drawn without gaps until the scenario is run again. In scenario comparison plots the scenarios share one time axis, so a break of any selected scenario cuts every scenario's line at that step.</p>
-<p>In the per-period tables (<code>…__d</code>) the <code>solve</code> column names the last complete solve that realized the period's dispatch; a rolling solve is named without its roll number (<code>dispatch_fullYear_roll</code>, not <code>dispatch_fullYear_roll_roll_17</code>). The capacity tables (<code>unit_capacity__d</code>, <code>connection_capacity__d</code>, <code>storage_capacity__d</code>) the investment marginal values (<code>…_invest_marginal__d</code>) and the capacity-margin shortfall (<code>group</code> <code>slack_capacity_margin</code>) name the solve that realized the period's investments instead, for example the investment solve of an investment → dispatch chain. The per-step tables (<code>…__dt</code>) name the solve or roll that realized each step. Results saved before this version label the capacity tables with the dispatch solve until the scenario is run again.</p>
+<p>In the CSV files, the <code>solve</code> column of the per-period tables (<code>…__d</code>) names the last complete solve that realized the period's dispatch; a rolling solve is named without its roll number (<code>dispatch_fullYear_roll</code>, not <code>dispatch_fullYear_roll_roll_17</code>). The capacity tables (<code>unit_capacity__d</code>, <code>connection_capacity__d</code>, <code>storage_capacity__d</code>) the investment marginal values (<code>…_invest_marginal__d</code>) and the capacity-margin shortfall (<code>group</code> <code>slack_capacity_margin</code>) name the solve that realized the period's investments instead, for example the investment solve of an investment → dispatch chain. The per-step tables (<code>…__dt</code>) name the solve or roll that realized each step. The sheets of the Excel workbooks do not get this column; only tables that have the solve in themselves show it there: the prices of the nodes and reserves per time step, the capacity margins, the market stages and the storage plans. In the results database the solve is the first index of a value over periods (below the category, where it has one). Results saved before this version label the capacity tables with the dispatch solve until the scenario is run again.</p>
+<p>A result table that is too large for a sheet of Excel (1,048,576 rows, 16,384 columns) is left out of the workbook, and the run's log names it; the parquet and CSV files have it in full.</p>
 <p>Excel limits a sheet name to 31 characters. The longer table names get short sheet names (for example <code>unit_curtailment__outputNode__dt</code> is the sheet <code>unit_VRE_curtailment__dt</code> and <code>process__reserve__upDown__node__dt</code> is <code>process__reserve__node__dt</code>; the full list is <code>SHEET_NAMES</code> in <code>flextool/process_outputs/_sheet_names.py</code>); a longer name of your own is shortened in front of its <code>__d</code> / <code>__dt</code> suffix. The CSV and parquet file names keep the table names.</p>
 <p>Every result table, with its parquet and CSV file names, its index and column levels, the unit of each column and its name in the results database, is listed in the <a href="../results_catalogue/">Results catalogue</a>, generated from the code. Below, a result is named by its results-database parameter (<code>class</code> entity <code>parameter</code>) where it is written to the results database, else by its table name.</p>
 <p>The Excel workbooks hold names (entities, scenarios, alternatives) as text: a name that starts with <code>=</code> stays that text and never becomes a formula or a link. The CSV files hold the names exactly as they are, for the programs that read them. A spreadsheet program that opens a CSV file can take a name that starts with <code>=</code>, <code>+</code>, <code>-</code> or <code>@</code> for a formula; open the CSV files of a model from someone else as data (an import that sets the columns to text), or use the Excel workbook.</p>
@@ -3456,6 +3479,7 @@
 <ul>
 <li><a href="#results-of-an-earlier-flextool">Results of an earlier FlexTool</a></li>
 <li><a href="#units-in-the-files">Units in the files</a></li>
+<li><a href="#result-files-in-a-python-script">Result files in a Python script</a></li>
 <li><a href="#costs">Costs</a></li>
 <li><a href="#cost-by-entity">Cost by entity</a></li>
 <li><a href="#prices">Prices</a></li>
@@ -3479,11 +3503,10 @@
 <li><a href="#plotted-data-as-csv">Plotted data as CSV</a></li>
 </ul>
 <h2 id="results-of-an-earlier-flextool">Results of an earlier FlexTool</h2>
-<p>FlexTool plots, compares and reads (in the AI assistant) only results written in its own results format. The run
-status file of a result folder (<code>_run_status.json</code>) records the format as <code>outputs.results_format</code>; FlexTool 4.8.0
-writes format 2, and results of earlier versions (which record none) are format 1. The format changes only when the
-result tables change, so a patch release reads the results of the release before it. Results of an earlier format
-are refused with "FlexTool cannot plot results from an earlier FlexTool version", naming the FlexTool that wrote
+<p>FlexTool plots, compares and reads (in the AI assistant) the results of FlexTool 4.8.0 and later. The run
+status file of a result folder (<code>_run_status.json</code>) records the results format as <code>outputs.results_format</code>: 3 since
+FlexTool 4.8.4, 2 for 4.8.0-4.8.3, and results of earlier versions (which record none) are format 1. Results of format
+1 are refused with "FlexTool cannot plot results from an earlier FlexTool version", naming the FlexTool that wrote
 them and this one: in the FlexTool window their row cannot be checked for plots or comparison (the tooltip says
 why), <code>flextool-write-outputs --read-parquet-dir</code> and <code>flextool-scenario-results</code> stop with that error, and the AI
 assistant does not read them. Run the scenario again to get results this FlexTool can use. A result folder without
@@ -3533,6 +3556,33 @@ in another unit each subplot gets the unit of its nodes; a plot that sums, stack
 units says <code>Mixed units of measure!</code>, and lines of several units list them (<code>MWh/h; m3/h</code>). The dispatch plots'
 y-axis is <code>m3/h</code> for a water node and <code>MWh/h</code> by default. A label without tokens in your own <code>plot_settings.yaml</code>
 (or in a copy of the old default settings) is shown as written and does not follow the nodes.</p>
+<h2 id="result-files-in-a-python-script">Result files in a Python script</h2>
+<p>A parquet file has a column per column of the result table, named by its labels, for example <code>('my_scenario', 'coal_plant', 'west')</code> (a table with one row of headings: <code>my_scenario</code>), and after them the row labels (<code>period</code>, <code>time</code>) as columns of their own. The names of the headings are in the metadata of the file. Without FlexTool, a script rebuilds the row and column headings of any result table like this (pandas reads parquet files with pyarrow, so both are there):</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">ast</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">pyarrow.parquet</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pq</span>
+
+<span class="n">path</span> <span class="o">=</span> <span class="s2">"output_parquet/my_scenario/unit_outputNode_dt_ee.parquet"</span>
+<span class="n">df</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_parquet</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+<span class="n">headings</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">pq</span><span class="o">.</span><span class="n">read_metadata</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">metadata</span><span class="p">[</span><span class="sa">b</span><span class="s2">"flextool"</span><span class="p">])</span>
+<span class="n">rows</span> <span class="o">=</span> <span class="n">headings</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"idx"</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">))</span>              <span class="c1"># a set of names (group_node) has row labels only</span>
+<span class="n">df</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="o">-</span> <span class="nb">len</span><span class="p">(</span><span class="n">rows</span><span class="p">):]))</span><span class="o">.</span><span class="n">rename_axis</span><span class="p">(</span><span class="n">rows</span><span class="p">)</span>
+<span class="k">if</span> <span class="s2">"col"</span> <span class="ow">in</span> <span class="n">headings</span><span class="p">:</span>
+    <span class="n">df</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">MultiIndex</span><span class="o">.</span><span class="n">from_tuples</span><span class="p">([</span><span class="n">ast</span><span class="o">.</span><span class="n">literal_eval</span><span class="p">(</span><span class="n">column</span><span class="p">)</span> <span class="k">for</span> <span class="n">column</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">],</span> <span class="n">names</span><span class="o">=</span><span class="n">headings</span><span class="p">[</span><span class="s2">"col"</span><span class="p">])</span>
+<span class="k">else</span><span class="p">:</span>
+    <span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="n">headings</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"col_name"</span><span class="p">)</span>
+</code></pre></div>
+<p><code>read_lean_parquet</code> of FlexTool does this. It returns FlexTool's own table (<code>flextool.result_table.ResultTable</code>), which has the row labels, the column labels and the values as three polars tables: <code>rows</code>, <code>columns</code> and <code>values</code>. As a pandas table:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">flextool.lean_parquet</span><span class="w"> </span><span class="kn">import</span> <span class="n">read_lean_parquet</span>
+
+<span class="n">table</span> <span class="o">=</span> <span class="n">read_lean_parquet</span><span class="p">(</span><span class="s2">"output_parquet/my_scenario/unit_outputNode_dt_ee.parquet"</span><span class="p">)</span>
+<span class="n">df</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">values</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">rows</span><span class="o">.</span><span class="n">height</span><span class="p">,</span> <span class="n">table</span><span class="o">.</span><span class="n">columns</span><span class="o">.</span><span class="n">height</span><span class="p">),</span>
+                  <span class="n">index</span><span class="o">=</span><span class="n">pd</span><span class="o">.</span><span class="n">MultiIndex</span><span class="o">.</span><span class="n">from_tuples</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">rows</span><span class="o">.</span><span class="n">rows</span><span class="p">(),</span> <span class="n">names</span><span class="o">=</span><span class="n">table</span><span class="o">.</span><span class="n">rows</span><span class="o">.</span><span class="n">columns</span><span class="p">),</span>
+                  <span class="n">columns</span><span class="o">=</span><span class="n">pd</span><span class="o">.</span><span class="n">MultiIndex</span><span class="o">.</span><span class="n">from_tuples</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">columns</span><span class="o">.</span><span class="n">rows</span><span class="p">(),</span> <span class="n">names</span><span class="o">=</span><span class="n">table</span><span class="o">.</span><span class="n">columns</span><span class="o">.</span><span class="n">columns</span><span class="p">))</span>
+</code></pre></div>
+<p>(A set of names has row labels only: <code>table.rows</code>.)</p>
 <h2 id="costs">Costs</h2>
 <ul>
 <li>
@@ -3706,6 +3756,11 @@ solve that realizes the period.</p>
 <p>By construction these tables are purely additive collapses of the same per-entity intermediates the system summary uses, so <strong>summing any category over all entities reproduces the system summary</strong>: the <code>unit</code> + <code>connection</code> + <code>node</code> + <code>storage</code> + <code>group</code> contributions for a given category and period add up to the matching <code>cost_annualized</code> / <code>cost_discounted_total</code> category value (<code>annualized_costs_d_p</code> / <code>costs_discounted_d_p</code> in the parquet store). The compliance fees (<em>user constraint fee</em>, <em>user constraint period fee</em>, <em>instant flow fee</em>, <em>cumulative flow fee</em>, <em>profile fee</em>, <em>CO2 fee</em>) are the exception: they are in the system tables only, and per user constraint, flow group, profile or group in their own fee tables (see <a href="#compliance-fees">Compliance fees</a>).</p>
 <p>These are period-level tables only — there are no per-timestep per-entity cost tables.</p>
 <h2 id="prices">Prices</h2>
+<p>A solve with integer variables (<code>startup_method</code> <em>integer</em>, a connection or storage method with <em>mip</em>, …) has no prices. Its cells are empty in
+every table of prices and marginal values (node, reserve and CO2 prices, the price of the capacity margin, <code>invest_marginal</code>), also when other solves
+of the run have prices, and the run log names the solve. A CO2 price averaged over rolls is that of the rolls with a price. A solve that leaves
+out all its integers (<code>reduce_unit_detail_method</code> <em>integers</em>, see <a href="../how_to/solve_sequences/">Solve sequences</a>) has prices.
+To get prices of a model with integers, run the solve without them (for example <code>startup_method</code> <em>linear</em>). FlexTool 4.8.3 and earlier wrote 0 for these prices.</p>
 <ul>
 <li><code>node</code> entity <code>price_t</code> parameter — [CUR/MWh] the cost of one more MWh of demand at that node and time step (the dual of the node's energy balance; positive when more demand would cost more), for every node that maintains an energy balance in each time step (a <code>balance_within_period</code> node has its price in <code>price_period</code>). It is in the price base of the cost inputs: the discount factor of the period and the years it represents are removed, and it is not weighted by the timestep weight (<code>timeset_weights</code>, representative-period weights) or by the branch probability — in a stochastic solve each forecast branch reports its own price, not its probability-weighted contribution (the cost outputs per step are probability-weighted, so price × flow is not the branch's cost row). A step that the objective does not weigh (e.g. a step that <code>timeset_weights</code> leaves out) has no price (empty). A node of a group with a coarser <code>new_stepduration</code> (and a <code>bind_intraperiod_blocks</code> storage node) has one balance per coarse step (per timeset block); its price is that balance's dual, the same at every time step of the coarse step when the steps have the same weight. Within a coarse step the energy may be moved freely between time steps, so for such a node the hour at which a slack (or any flow that only the coarse balance limits) is reported is one of several equally good choices; with a time-varying penalty the solver picks the cheapest hour. For a storage node the price is the value of stored energy.</li>
 <li><code>node</code> entity <code>price_period</code> parameter (table <code>node_prices_d_e</code>) — [CUR/MWh] for each <code>balance_within_period</code> node, the cost of one more MWh of demand in the period (the dual of the node's period balance), per solve and period; the table and the parameter are written only when the model has such nodes. It is in the same price base as <code>price_t</code> (the discount factor of the period and the years it represents removed, not weighted by the branch probability). Like <code>price_t</code> it is not weighted by the timestep weight (the period balance adds up the steps' energy weighted by <code>timeset_weights</code>). In a rolling solve each roll balances the node over its own window, so each roll reports its own price for the periods it realizes. There is no per-step price for these nodes: the energy may be moved freely between the steps of the period.</li>
@@ -3715,8 +3770,8 @@ solve that realizes the period.</p>
 </ul>
 <h2 id="energy-flows">Energy flows</h2>
 <ul>
-<li><code>unit__node</code> entity <code>flow_annualized</code> parameter — [MWh] cumulative flow from the node (if node is input) or to the node (if node is output), annualized to a full year</li>
-<li><code>unit__node</code> entity <code>flow_t</code> parameter — [MW] flow at each timestep</li>
+<li><code>unit__node</code> entity <code>flow_annualized</code> parameter — [MWh] cumulative flow from the node (if node is input) or to the node (if node is output), annualized to a full year; the input includes the start-up input. A unit that takes from and gives to the same node has one value there: what it gives less what it takes</li>
+<li><code>unit__node</code> entity <code>flow_t</code> parameter — [MW] flow at each timestep, to the node positive, from the node negative; for a unit with an input and an output at the same node what it gives less what it takes (the parquet and CSV tables have the two apart, as for <code>flow_annualized</code>, <code>ramp_t</code> and <code>cf</code>)</li>
 <li><code>connection__node__node</code> entity <code>flow_annualized</code> parameter — [MWh] annualized cumulative flow through the connection (left-to-right is positive)</li>
 <li><code>connection__node__node</code> entity <code>flow_t</code> parameter — [MW] flow through the connection at each timestep</li>
 <li>table <code>connection_losses_d_eee</code> (not in the results database) — [MWh] annualized losses on the connection</li>
@@ -3731,8 +3786,8 @@ solve that realizes the period.</p>
 </ul>
 <h2 id="capacity-factors">Capacity factors</h2>
 <ul>
-<li><code>unit__node</code> entity <code>cf</code> parameter — [per unit] average capacity factor of the flow: time-average of flow [MWh/h] divided by the unit's capacity [MW], which is on its output side; so the input cf of a unit at full load is 1/<code>efficiency</code>. One table per direction (<code>unit_cf__inputNode</code>, <code>unit_cf__outputNode</code>).</li>
-<li><code>connection__node__node</code> entity <code>cf</code> parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization), divided by connection capacity</li>
+<li><code>unit__node</code> entity <code>cf</code> parameter — [per unit] average capacity factor of the flow: the energy of a full year (<code>flow_annualized</code>, so with the timestep weights) divided by the unit's capacity [MW] and 8760 h. The capacity is on the unit's output side; so the input cf of a unit at full load is 1/<code>efficiency</code>. The input cf includes the start-up input of a <em>startup_and_input</em> arc, as <code>flow_annualized</code> does; a node that the unit takes from only at start-ups (<em>startup_only</em>) has no cf. For a unit with its input and its output at the same node, <code>cf</code> in the results database is that of the output, while <code>flow_t</code> and <code>flow_annualized</code> are the output less the input. One table per direction (<code>unit_cf__inputNode</code>, <code>unit_cf__outputNode</code>).</li>
+<li><code>connection__node__node</code> entity <code>cf</code> parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization): its energy of a full year, with the timestep weights, divided by the connection capacity and 8760 h</li>
 </ul>
 <h2 id="energy-balance-in-nodes">Energy balance in nodes</h2>
 <ul>
@@ -3805,7 +3860,7 @@ an earlier FlexTool are not plotted at all (see <a href="#results-of-an-earlier-
 <h2 id="unit-online-and-startup">Unit online and startup</h2>
 <ul>
 <li><code>unit</code> entity <code>online_t</code> parameter — [count] number of units online at each timestep</li>
-<li><code>unit</code> entity <code>online_average</code> parameter — [count] average online status over the period (weighted by step duration)</li>
+<li><code>unit</code> entity <code>online_average</code> parameter — [count] average online status over the period, each time step weighted by its duration and its timestep weight (<code>timeset_weights</code>, representative-period weights)</li>
 <li><code>unit</code> entity <code>startup_cumulative</code> parameter — [count] startups during the period scaled to a full year (weighted by <code>rp_cost_weight</code> to handle representative periods correctly)</li>
 <li><code>unit__node</code> entity <code>startup_energy_t</code> parameter — [MWh] energy that the unit's start-ups take from the node in each timestep (<code>unit__inputNode</code> <code>startup_input_method</code> <em>startup_and_input</em> or <em>startup_only</em>: <code>startup_energy</code> × MW started)</li>
 <li><code>unit__node</code> entity <code>startup_energy_annualized</code> parameter — [MWh] the same summed over the period and scaled to a full year. The start-up input is also in the unit's input flow from the node (<code>flow_t</code>, <code>flow_annualized</code>), the commodity cost, the CO2 emissions and the node balance; a <em>startup_only</em> arc has no other flow</li>
@@ -3814,7 +3869,7 @@ an earlier FlexTool are not plotted at all (see <a href="#results-of-an-earlier-
 <p>Only for connections with a <code>startup_method</code>:</p>
 <ul>
 <li><code>connection</code> entity <code>online_t</code> parameter — [count] units of the connection online at each timestep</li>
-<li><code>connection</code> entity <code>online_average</code> parameter — [count] average online status over the period (weighted by step duration)</li>
+<li><code>connection</code> entity <code>online_average</code> parameter — [count] average online status over the period, each time step weighted by its duration and its timestep weight (<code>timeset_weights</code>, representative-period weights)</li>
 <li><code>connection</code> entity <code>startup_cumulative</code> parameter — [count] startups during the period scaled to a full year (as for units)</li>
 </ul>
 <h2 id="unit-curtailment-and-vre-potential">Unit curtailment and VRE potential</h2>
@@ -3930,6 +3985,10 @@ data (a cohort table); they cover the periods of the capacity tables.</p>
 <li><code>group__co2_plan__period__t.csv</code> (table <code>group_co2_plan_dt_gp</code>, not in the results database, no default plot: "Extras CO2 plan of an upper solve" in group 9) — [t] for the groups with <code>co2_max_nested_method</code> <em>cap_from_upper_level</em>, per solve, period and time step: <code>planned</code> (in the solve that hands the plan: its CO2 from the start of the period to the end of each step), <code>realised</code> (in each roll that follows the plan: the realised CO2 of the period up to each realised step, earlier rolls included), <code>limit</code> (what the roll may have emitted in the period by its horizon end, at that step, mostly a look-ahead step) and <code>limit_cumulative</code> (the same for <code>co2_max_cumulative</code>, in tonnes times <code>years_represented</code> / period share, at the roll's last step).</li>
 </ul>
 <h2 id="reserves">Reserves</h2>
+<p>A built-in storage is listed among the units and connections by its name. Where a unit or connection of the scenario has the same name, the storage
+is <code>&lt;name&gt; (storage)</code> (with one more " (storage)" when that name is taken too) in the tables <code>process_reserve_upDown_node_dt_eppe</code>, <code>process_reserve_average_d_eppe</code> and <code>nodeGroup_reserve_provider_dt_eegee</code>,
+and in the lists of the flow group members; the results database keeps them apart by their classes. The names are chosen for each run on its own: when
+only one of two compared scenarios has both a storage and a unit of one name, the comparison can show the storage of the other scenario and that unit in one column.</p>
 <ul>
 <li><code>unit__reserve__upDown__node</code>, <code>connection__reserve__upDown__node</code> and <code>storage__reserve__upDown</code> (a built-in storage, at its node) <code>reservation_t</code> parameter — [MW] reserve provision at each timestep</li>
 <li><code>unit__reserve__upDown__node</code>, <code>connection__reserve__upDown__node</code> and <code>storage__reserve__upDown</code> <code>reservation_average</code> parameter — [MW] the time-step-weighted average MW over the period's realized steps: Σ_t w·Δt·MW / Σ_t w·Δt with <code>w</code> the time-step weight (representative periods weigh by the base periods they stand for). The steps of a solve that left reserves out (<code>reduce_system_detail_method</code>) are left out of both sums, not counted as 0 MW. This table does not multiply by <code>reliability</code>; the group tables below do.</li>
@@ -3950,7 +4009,7 @@ data (a cohort table); they cover the periods of the capacity tables.</p>
 <ul>
 <li><code>group</code> entity <code>inertia_t</code> parameter — [MWs] total inertia in the group of nodes at each timestep</li>
 <li><code>group</code> entity <code>inertia_largest_flow_t</code> parameter — [MW] largest individual flow coming into the group of nodes with <code>has_inertia</code></li>
-<li><code>group</code> entity <code>inertia_unit_node_t</code> parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing <code>(unit, node)</code></li>
+<li><code>group</code> entity <code>inertia_unit_node_t</code> parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing <code>(unit, node)</code>; a unit with an <code>inertia_constant</code> on both its input and its output at the node has the sum of the two</li>
 </ul>
 <h2 id="ramps">Ramps</h2>
 <p>A ramp is how much a unit's flow changed from the previous time step: the flow at this step minus the flow at
@@ -3980,6 +4039,7 @@ and output of every unit, whether or not the unit has ramp limits.</p>
 </tr>
 </tbody>
 </table>
+<p>A unit with an input and an output at the same node has one <code>ramp_t</code> in the results database: the change of what it gives less what it takes.</p>
 <p>In a rolling solve, the first step of a window is compared with the last realized step of the previous window. No
 column is a sum of the others. The room the system has to ramp is in the <a href="#ramp-envelope">ramp envelope</a> below.</p>
 <p><strong>From MW per step to the ramp speed.</strong> <code>ramp_speed_up</code> and <code>ramp_speed_down</code> are a share of capacity per minute

@@ -1437,6 +1437,16 @@ place in the input sources: the database is <strong>moved</strong> to the projec
 <code>converted</code> folder, so nothing is lost, but it is no longer listed. To keep
 the database as the input source and get a workbook beside it, use the
 <a href="#from-the-terminal">terminal export</a> instead.</p>
+<p>Tick <strong>Only needed sheets and parameters</strong> in the question for a short
+workbook: the sheets without data rows and the parameter columns without
+values are left out (<code>--omit-empty-sheets</code> and <code>--omit-empty-columns</code>
+<a href="#from-the-terminal">below</a>). A sheet that only names entities stays, as
+the model needs them. The import gives the same database as that of the full
+workbook. Leave it unticked when you want to fill in sheets that are empty now.</p>
+<p>To get back a sheet that was left out, <strong>Convert</strong> the workbook to a database
+and that back to Excel with the box unticked. You can also add the sheet by hand,
+under its usual name and with its usual heading rows (copy them from a full
+workbook): the import reads it, and <strong>Update to current version</strong> keeps it.</p>
 <h3 id="an-empty-template-from-the-flextool-gui">An empty template, from the FlexTool GUI</h3>
 <p>In the <strong>Add input source</strong> dialog, choose <strong>Add empty FlexTool input
 Excel</strong>. This makes a new, empty workbook from FlexTool's template; it does
@@ -1492,6 +1502,10 @@ Spine time series that repeats or ignores the year, which FlexTool cannot read, 
 <tr>
 <td><code>--include-advanced</code></td>
 <td>Include advanced sheets (solve sequences, periods available, stochastic data) even when empty.</td>
+</tr>
+<tr>
+<td><code>--omit-empty-sheets</code></td>
+<td>Leave out the sheets that have no data rows, advanced ones included, for a shorter workbook of an existing model. A row that only names an entity is a data row, so the import gives the same database. The <code>navigate</code>, <code>scenario</code> and <code>alternative</code> sheets always stay, and so do those listed for a selected group in <code>always_include_with_groups</code>. To get back a sheet that was left out, import the workbook and export the database without the flag, or add the sheet by hand with its usual heading rows.</td>
 </tr>
 <tr>
 <td><code>--omit-empty-columns</code></td>
@@ -1577,7 +1591,9 @@ parameter that has only a ladder sheet (the commodity price ladders; remove it i
   entity takes one header row per dimension.
 - The description row shows the unit of each parameter, the bracket its description starts with (<code>[MW]</code>,
   <code>[choice]</code>). The full description is in the note (comment) on that cell and on the parameter name: hover over
-  either to read it. The parameter reference right of the data shows each description in full, formatted.</p>
+  either to read it. The parameter reference right of the data, a white box, shows each description in full, formatted:
+  each line on a row of its own (a line of more than 120 characters goes on in the next rows), so the rows of the data keep
+  their normal height.</p>
 </li>
 <li>
 <p>Sheets whose parameter group was not selected at export time are simply
@@ -1591,7 +1607,7 @@ parameter that has only a ladder sheet (the commodity price ladders; remove it i
   data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
   that the data or the <code>scenario</code> sheet names is added also when it is not listed there. A workbook of an
   earlier FlexTool has no such sheet and still imports.</li>
-<li>A <code>navigate</code> sheet acts as an index/table of contents and the schema
+<li>A <code>navigate</code> sheet names every sheet of the workbook with a link to it, and the schema
   version is recorded there as well. The importer skips <code>navigate</code> and
   <code>version</code> on read.</li>
 <li>Tab colours mirror the navigate groups configured in

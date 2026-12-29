@@ -3230,7 +3230,7 @@ where <code>|r| ≤ Σ |c_i| · floor_i</code>; a parameter operand has floor 0.
 the realizing-solve dedup each step carries the floors of the roll that realized it.  <code>calc_capacity_flows</code>
 builds <code>r.flow_floor_dt</code> beside <code>r.flow_dt</code> and <code>r.capacity_floor_d</code> beside <code>r.entity_all_capacity</code>; the
 differences (curtailment, connection net flows and losses, CO2 net flow, ramps, group net flows, storage losses,
-ramp-envelope rooms, retirements, cohort capacity, the capacity-margin binding step) snap with <code>snap_within</code>.  A
+ramp-envelope rooms, retirements, cohort capacity, the capacity-margin binding step) snap with <code>ResultTable.zero_within</code>, or <code>snap_within</code> where they are arrays.  A
 Benders solve with <code>--benders-final-solve off</code> writes the floors of the solves its investments come from
 (<code>merge_floors</code>: per family the largest threshold of the master and the regions; <code>BendersResult.
 invest_noise_floors</code>) as <code>v_noise_floor_d</code> of its investment periods, and its cohort capacity snaps within them.</p>
