@@ -52,6 +52,7 @@ from spinedb_api.parameter_value import Map
 
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
+from flextool.process_outputs.out_storage import storage_named
 from flextool.process_outputs.solve_order import SolveLabels, period_solve_labels
 from flextool.result_table import ResultTable
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
@@ -1077,9 +1078,9 @@ def _iter_columns(table: ResultTable, spec: dict[str, Any], sets: _Sets) -> Iter
                 yield place, byname, None, "unit__reserve__upDown__node"
             elif process in sets.connections:
                 yield place, byname, None, "connection__reserve__upDown__node"
-            elif process in sets.storages:  # a built-in storage, its parts summed under its name (out_storage); its
-                # node is its storage__node node, so the class names none
-                yield place, byname[:3], None, "storage__reserve__upDown"
+            elif (storage := storage_named(process)) in sets.storages:  # a built-in storage, its parts summed under its
+                # name (out_storage); its node is its storage__node node, so the class names none
+                yield place, (storage, *byname[1:3]), None, "storage__reserve__upDown"
             else:
                 logger.debug("spinedb: reserve process '%s' neither unit, "
                              "connection nor storage — skipped", process)

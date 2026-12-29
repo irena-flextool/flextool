@@ -20,6 +20,7 @@ from pathlib import Path
 
 import polars as pl
 
+from flextool.process_outputs.out_storage import storage_named
 from flextool.result_table import ResultTable
 from flextool.scenario_comparison.constants import (
     LINE_COLUMNS,
@@ -118,12 +119,8 @@ class _ScenarioTables:
         return ResultTable.total(self.steps, -self.total(inflows)) if inflows else None
 
 
-def _connection_series_at_node(tables: _ScenarioTables, process: str, node: str, storages: bool = False) -> pl.Series | None:
+def _connection_series_at_node(tables: _ScenarioTables, process: str, node: str) -> pl.Series | None:
     """Signed net connection flow at *node*, from the correct ward table.
-
-    With *storages*, also a built-in storage in a flow group, which is listed under its own name (the results name its
-    internal connection by it): its net flow at *node* is the column ``(storage, node)`` of ``storage_node_flow_dt_ee``,
-    with the connection's signs (discharge into the node positive).
 
     ``connection_leftward`` / ``connection_rightward`` are keyed by the
     connection's left / right end node respectively (see
@@ -138,7 +135,7 @@ def _connection_series_at_node(tables: _ScenarioTables, process: str, node: str,
     A self-loop connection (same node on both ends) is not a valid topology;
     it would resolve to the left table only.
     """
-    names = ('connection_leftward_dt_eee', 'connection_rightward_dt_eee', *(('storage_node_flow_dt_ee',) if storages else ()))
+    names = ('connection_leftward_dt_eee', 'connection_rightward_dt_eee')
     return next((tables[name][process, node] for name in names if (process, node) in tables[name]), None)
 
 
@@ -557,8 +554,12 @@ def prepare_dispatch_data(
     in_aggregate: set[tuple] = set()
     for band in bands_of['processGroup_Connection']:
         pairs = dict.fromkeys((process, node) for listed in by_direction for of, process, node in listed if of == band)
-        in_aggregate.update(pairs)
-        flows = [_connection_series_at_node(tables, process, node, storages=True) for process, node in pairs]
+        flows = [_connection_series_at_node(tables, *pair) for pair in pairs]
+        # A pair without a connection is a built-in storage, which the results list by its name: its net flow at the node has the signs of a
+        # connection (discharge into the node positive).
+        stored = [(storage_named(process), node) for (process, node), flow in zip(pairs, flows, strict=True) if flow is None]
+        in_aggregate.update(stored)
+        flows += [tables['storage_node_flow_dt_ee'].get(pair) for pair in stored]
         # The band's net flow into the group, as its import and export (the PNG plot's wording).
         _add_split(columns, tables.total(flow for flow in flows if flow is not None), f"{band} import", f"{band} export")
 

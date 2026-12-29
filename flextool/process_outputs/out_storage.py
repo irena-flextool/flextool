@@ -52,6 +52,23 @@ def storage_of_entity(s) -> dict[str, str]:
     return {**storage_of_node(s), **dict(storage_flows(s).select("process", "storage").iter_rows())}
 
 
+#: After the name of a built-in storage among units and connections, where a unit or connection of the run has the same name.
+_IS_STORAGE = " (storage)"
+
+
+def names_among_processes(s) -> dict[str, str]:
+    """``{internal connection: name}``, how a table or set that lists built-in storages among the units and connections names each: by
+    the storage, with :data:`_IS_STORAGE` after it where a unit or connection has that name (allowed: ``_validators/_names.py``)."""
+    flows = storage_flows(s)
+    taken = {*s.process_unit["process"], *s.process_connection["process"]} if flows.height else ()
+    return {process: storage + _IS_STORAGE if storage in taken else storage for storage, process in flows.select("storage", "process").iter_rows()}
+
+
+def storage_named(name: str) -> str:
+    """The storage that is called *name* among the units and connections (:func:`names_among_processes`)."""
+    return name.removesuffix(_IS_STORAGE)
+
+
 def unit_conversions(s) -> dict[str, float]:
     """``{storage: unit_conversion}`` (node units per storage unit; 1 for a storage without one, and for every
     ``node_is_the_storage`` storage, which is in its node's unit): the model's state-side amounts of a storage are
@@ -84,9 +101,9 @@ def by_storage(table: ResultTable, s, level: str = "node") -> ResultTable:
 
 
 def processes_by_storage(table: ResultTable, s) -> ResultTable:
-    """*table* with the internal connections of its column level ``process`` named by their storage, those of one storage summed; the level
-    keeps its name, so the storage is one provider among the units and connections (the process reserve tables)."""
-    names = dict(storage_flows(s).select("process", "storage").iter_rows())
+    """*table* with the internal connections of its column level ``process`` named by their storage (:func:`names_among_processes`), those of
+    one storage summed; the level keeps its name, so the storage is one provider among the units and connections (the process reserve tables)."""
+    names = names_among_processes(s)
     if "process" not in table.columns.columns or not table.columns["process"].is_in(list(names)).any():
         return table
     renamed = replace(table, columns=table.columns.with_columns(pl.col("process").replace(names)))
@@ -250,12 +267,12 @@ def hide_internal_entities(results: dict[str, ResultTable], s) -> None:
     """Drop, in place, the rows and columns of the result tables, and the members of the sets, whose
     entity levels (:data:`ENTITY_LEVELS`, by level name) hold an internal entity of a built-in storage
     (``s.storage_internal``).  The ``storage_*`` tables and :data:`ENGINE_NAMED_TABLES` are not filtered; the sets of
-    :data:`STORAGE_NAMED_SETS` name the internal connection by its storage first."""
+    :data:`STORAGE_NAMED_SETS` name the internal connection by its storage first (:func:`names_among_processes`)."""
     internal = getattr(s, "storage_internal", None)
     if internal is None or not internal.height:
         return
     internal = set(internal["entity"])
-    names = dict(storage_flows(s).select("process", "storage").iter_rows())
+    names = names_among_processes(s)
     for name in STORAGE_NAMED_SETS & results.keys():
         results[name] = _storage_named(results[name], names)
     for name, table in list(results.items()):

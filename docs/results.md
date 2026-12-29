@@ -558,6 +558,10 @@ data (a cohort table); they cover the periods of the capacity tables.
 
 ## Reserves
 
+A built-in storage is listed among the units and connections by its name. Where a unit or connection of the scenario has the same name, the storage
+is `<name> (storage)` in the tables `process_reserve_upDown_node_dt_eppe`, `process_reserve_average_d_eppe` and `nodeGroup_reserve_provider_dt_eegee`,
+and in the lists of the flow group members; the results database keeps them apart by their classes.
+
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` (a built-in storage, at its node) `reservation_t` parameter — [MW] reserve provision at each timestep
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` `reservation_average` parameter — [MW] the time-step-weighted average MW over the period's realized steps: Σ_t w·Δt·MW / Σ_t w·Δt with `w` the time-step weight (representative periods weigh by the base periods they stand for). The steps of a solve that left reserves out (`reduce_system_detail_method`) are left out of both sums, not counted as 0 MW. This table does not multiply by `reliability`; the group tables below do.
 - `group__reserve__upDown` entity `requirement_t` parameter — the reserve requirement of each reserve, direction and group at each time step (`reserve__upDown__group__dt`, table `nodeGroup_reserve_dt_eegp`), from the group's requirement constraints evaluated at the solution, by quantity [MW]:

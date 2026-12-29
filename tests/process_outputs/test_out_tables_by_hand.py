@@ -65,7 +65,7 @@ def _built_in(**more) -> SimpleNamespace:
     """The sets of built-in storages S and T at node elec, with a signed-flow connection each: S's runs from its state node to elec, T's
     from elec to its state node.  One unit of S is 2 MWh."""
     return SimpleNamespace(
-        dt_realize_dispatch=STEPS,
+        dt_realize_dispatch=STEPS, process_unit=members([], "process"), process_connection=members(["S|flow", "T|flow"], "process"),
         storage_state_node=members([("S", "S|state"), ("T", "T|state")], "storage", "node"),
         storage_flow=members([("S", "S|flow"), ("T", "T|flow")], "storage", "process"),
         storage_conversion={"S": 2.0},
@@ -431,7 +431,8 @@ def test_reserves_of_a_built_in_storage_with_two_processes() -> None:
     """The charging and the discharging unit of S are one provider: 1 + 2; a step where only one has a value counts it, one without any is empty."""
     held = dt({("in", "r", "up", "elec"): [1.0, None, None], ("u", "r", "up", "elec"): [9.0] * 3, ("out", "r", "up", "elec"): [2.0, 5.0, None]},
               "process", "reserve", "updown", "node")
-    s = SimpleNamespace(storage_flow=members([("S", "in"), ("S", "out")], "storage", "process"))
+    s = SimpleNamespace(storage_flow=members([("S", "in"), ("S", "out")], "storage", "process"), process_unit=members(["in", "u", "out"], "process"),
+                        process_connection=members([], "process"))
     r = SimpleNamespace(reserves_dt=held, reserves_d=held.iloc[:2].droplevel("time").iloc[:1])
     v = SimpleNamespace(dual_reserve_balance=dt({}, "reserve"))
     table = output_frames(reserves, None, s, v, r)["process_reserve_upDown_node_dt_eppe"]

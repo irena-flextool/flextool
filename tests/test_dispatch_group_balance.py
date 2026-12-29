@@ -130,6 +130,29 @@ def test_a_built_in_storage_is_not_taken_as_a_storage_node():
     assert _stack(df) == pytest.approx([6.0, 6.0])
 
 
+@pytest.mark.parametrize("banded, bands", [
+    (("link", "link (storage)"), {"links import": [8.0, 1.0]}),
+    (("link",), {"links import": [3.0, 5.0], "link discharge": [5.0, 0.0], "link charge": [0.0, -4.0]}),
+    (("link (storage)",), {"links import": [5.0, 0.0], "links export": [0.0, -4.0], "link import": [3.0, 5.0]})])
+def test_a_storage_and_a_connection_of_one_name_in_a_flow_group(banded, bands):
+    """The connection link brings 3 and 5 MW to node west, the storage link gives 5 and takes 4: the band *links* has the flows of its members, and the
+    other is drawn by itself."""
+    res = TimeSeriesResults()
+    res.connection_leftward_dt_eee = _frame({("link", "west"): [3.0, 5.0]}, ["process", "node"])
+    res.storage_node_flow_dt_ee = _frame({("link", "west"): [5.0, -4.0]}, ["storage", "node"])
+    res.node_inflow__dt = _frame({("west",): [-8.0, -1.0]}, ["node"])
+    m = DispatchMappings()
+    m.dispatch_groups = _rows([{"group": GROUP}])
+    m.group_node = _rows([{"group": GROUP, "node": "west"}])
+    m.processGroup_Connection = _rows([{"group": GROUP, "group_aggregate": "links"}])
+    m.processGroup_connection_to_node_members = _rows(
+        [{"group": GROUP, "group_aggregate": "links", "process": name, "connection": name, "node": "west"} for name in banded])
+    if "link" not in banded:
+        m.not_in_aggregate_connection_to_node = _rows([{"group": GROUP, "process": "link", "connection": "link", "node": "west"}])
+    df, _ = prepare_dispatch_data(res, m, SCEN, GROUP)
+    assert {name: values.tolist() for name, values in df.items()} == bands
+
+
 def test_an_error_in_the_data_raises():
     """A dispatch-preparation error is an error, not an empty plot: the group-node table without its node
     column."""

@@ -62,6 +62,12 @@
 - **Solver noise in the flows of a unit with a negative capacity is set to 0**, as for other units: where such a unit is netted with others
   (flow aggregates of a dispatch group, CO2, ramps), a difference within the tolerance of the solver was shown as a tiny value instead
   of 0.  Affected: models with a negative `existing`, since 4.8.0.
+- **The reserves of a storage and a unit (or connection) with the same name are no longer added into one column.**  Affected: models where a built-in storage that provides reserve has the
+  name of a unit or connection, since 4.8.0.  In the tables of the reserves held (`process__reserve__upDown__node__dt`, `..._d_average`) and of the providers of a group
+  (`reserve__group__provider__dt`) the storage is now `<name> (storage)`; its reserve was counted to the unit, also in the results database.  In the dispatch plots a storage
+  with the name of a connection in the same flow group was left out, and is now in the group.  Reserve requirements, shortfalls and costs were right.
+- **The reserves of the built-in storages are also in a results database that is written again from the parquet files**
+  (`flextool-write-outputs --write-methods spinedb`), as in that of the run.  They were missing there since 4.8.0.
 - **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
   too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
   of one that only just did not fit were left out without a word.

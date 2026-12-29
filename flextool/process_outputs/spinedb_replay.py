@@ -14,6 +14,7 @@ bundle with NO re-solve (and without ``output_raw`` or the input DB).
   names.
 * ``s.process_source`` / ``s.process_sink`` — ``(process, node)`` pairs, the first and second node of each
   connection, which form the ``connection__node__node`` bynames.
+* ``s.storage_flow`` — the names of the built-in storages.
 
 All structures are rebuilt purely from the ``results`` dict (pure function,
 no randomness) and sorted canonically for cross-process determinism.
@@ -77,7 +78,7 @@ def build_replay_s(results: dict[str, ResultTable], invest_labels: "dict[str, st
     -------
     types.SimpleNamespace
         Object exposing ``solve_period_time``, ``solve_period``, ``solve_invest_period``,
-        ``process_unit``, ``process_connection``, ``process_source`` and ``process_sink``
+        ``process_unit``, ``process_connection``, ``process_source``, ``process_sink`` and ``storage_flow``
         as ``write_spinedb`` takes them.
     """
     steps = _realized_steps(results)
@@ -90,7 +91,8 @@ def build_replay_s(results: dict[str, ResultTable], invest_labels: "dict[str, st
         process_connection=_members([(p,) for p in _collect_process_names(results, _CONNECTION_PREFIX)], "process"),
         process_source=_members(process_source, "process", "source"),
         process_sink=_members(process_sink, "process", "sink"),
-        storage_flow=_members([], "storage", "process"),
+        # Only the names of the built-in storages are asked for (the class of their reserves).
+        storage_flow=_members([(storage, "") for storage in _built_in_storages(results)], "storage", "process"),
     )
 
 
@@ -141,6 +143,12 @@ def _collect_process_names(results: dict[str, ResultTable], prefix: str) -> list
         elif not table.is_set and not table.is_total:
             names.update(table.columns.to_series(0).to_list())
     return sorted(names)
+
+
+def _built_in_storages(results: dict[str, ResultTable]) -> list[str]:
+    """The built-in storages, which are those with a flow table."""
+    flows = results.get("storage_flow_dt_ep")
+    return [] if flows is None else flows.columns["storage"].unique(maintain_order=True).to_list()
 
 
 # ---------------------------------------------------------------------------
