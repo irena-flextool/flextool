@@ -135,7 +135,10 @@ def record_run(url: str, scenario: str, folder: Path) -> Recorder:
     from flextool.engine.model.core import _build
 
     folder.mkdir()
-    recorder = Recorder(Mask({"<work>": folder, "<input>": folder.parent, "<flextool>": REPO}))
+    from flextool.user_dirs import user_config_dir
+
+    recorder = Recorder(Mask({"<work>": folder, "<input>": folder.parent, "<flextool>": REPO,
+                              "<user>": user_config_dir().parent}))
     options = folder / "solver_config"
     options.mkdir()
     shutil.copy(TESTS_DIR / "highs.opt", options / "highs.opt")

@@ -119,8 +119,8 @@
    ["flowGroup__storage", ["to_west_node", "nits_a"]],
    ["storage__profile", ["nits_a", "shape"]],
    ["storage__profile", ["only_discharges", "shape"]],
-   ["node", "name_taken_state"],
-   ["connection", "name_taken_flow"]], "entity_alternatives": [
+   ["connection", "name_taken|flow"],
+   ["node", "name_taken|state"]], "entity_alternatives": [
    ["storage", ["two_nodes"], "storage_errors", true],
    ["storage", ["on_commodity"], "storage_errors", true],
    ["storage", ["no_sizes"], "storage_errors", true],
@@ -137,7 +137,7 @@
    ["storage", ["nits_flow"], "storage_errors", true],
    ["storage", ["nits_unit"], "storage_errors", true],
    ["storage", ["only_discharges"], "storage_errors", true],
-   ["node", ["name_taken_state"], "storage_errors", true]], "rows": [
+   ["node", ["name_taken|state"], "storage_errors", true]], "rows": [
    ["storage", "two_nodes", "storage_method", "round_trip_simultaneous_allowed"],
    ["storage", "two_nodes", "unit_size_energy", 5],
    ["storage", "two_nodes", "unit_size_flow", 1],
@@ -646,6 +646,7 @@
    ["storage", "only_charge", "unit_size_energy", 5],
    ["storage", "only_charge", "unit_size_flow", 1],
    ["storage", "only_charge", "other_operational_cost", 2],
+   ["storage", "only_charge", "unit_conversion", 2],
    ["connection", "kg_line", "existing", 5],
    ["connection", "no_ends", "existing", 5],
    ["connection", "better", "existing", 5],
@@ -1002,5 +1003,53 @@
   "entities": [["node", "stray"], ["group__node", ["add_stochastics", "stray"]]],
   "entity_alternatives": [["node", ["stray"], "forecast_of_a_commodity_node", true]], "rows": [
    ["node", "stray", "penalty_up", {"type": "map", "value": {"index_type": "str", "index_name": "branch", "data": [["realized", {"type": "map", "index_type": "str", "index_name": "analysis_time", "data": [["t0001", {"type": "map", "index_type": "str", "index_name": "time", "steps": "t0001..t0048", "data": 900.0}]]}], ["upper", {"type": "map", "index_type": "str", "index_name": "analysis_time", "data": [["t0001", {"type": "map", "index_type": "str", "index_name": "time", "steps": "t0001..t0048", "data": 800.0}]]}], ["mid", {"type": "map", "index_type": "str", "index_name": "analysis_time", "data": [["t0001", {"type": "map", "index_type": "str", "index_name": "time", "steps": "t0001..t0048", "data": 750.0}]]}], ["lower", {"type": "map", "index_type": "str", "index_name": "analysis_time", "data": [["t0001", {"type": "map", "index_type": "str", "index_name": "time", "steps": "t0001..t0048", "data": 700.0}]]}]]}}],
-   ["node", "stray", "node_type", "commodity"]]}
+   ["node", "stray", "node_type", "commodity"]]},
+ {"name": "market_design_errors", "from": "written for the message gate: stages that are no stages",
+  "base": "tests.json", "chain": ["init", "west", "coal", "market_design_errors"],
+  "entities": [["solve", "market"], ["solve", "inner"], ["solve", "single"], ["solve", "late"]], "rows": [
+   ["model", "flexTool", "solves", {"type": "array", "value": {"value_type": "str", "data": ["market"]}}],
+   ["solve", "market", "solve_mode", "market_design"],
+   ["solve", "market", "contains_solves", {"type": "array", "value": {"value_type": "str", "data": ["inner"]}}],
+   ["solve", "market", "market_stages", {"type": "array", "value": {"value_type": "str", "data": ["market", "single", "late"]}}],
+   ["solve", "market", "period_timeset", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", "2day"]]}}],
+   ["solve", "market", "realized_periods", {"type": "array", "value": {"value_type": "str", "data": ["p2020"]}}],
+   ["solve", "inner", "period_timeset", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", "2day"]]}}],
+   ["solve", "single", "solve_mode", "single_solve"],
+   ["solve", "single", "period_timeset", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", "2day"]]}}],
+   ["solve", "single", "lead_time", -2],
+   ["solve", "late", "period_timeset", {"type": "map", "value": {"index_type": "str", "index_name": "period", "data": [["p2020", "2day"]]}}],
+   ["solve", "late", "realized_periods", {"type": "array", "value": {"value_type": "str", "data": ["p2020"]}}],
+   ["solve", "late", "rolling_solve_jump", 2],
+   ["solve", "late", "rolling_solve_horizon", 4],
+   ["solve", "late", "decision_offset", -1]]},
+ {"name": "branching_of_a_dispatch_solve",
+  "from": "written for the message gate: invest_solve_branching_method on a solve without investments",
+  "base": "tests.json", "chain": ["init", "west", "coal", "branching_of_a_dispatch_solve"],
+  "rows": [["solve", "y2020_2day_dispatch", "invest_solve_branching_method", "investments_at_reveal_period"]]},
+ {"name": "branching_without_forecasts",
+  "from": "written for the message gate: invest_solve_branching_method on a solve without forecasts",
+  "base": "tests.json", "chain": ["init", "west", "coal", "branching_without_forecasts"], "rows": [
+   ["solve", "y2020_2day_dispatch", "invest_solve_branching_method", "investments_at_reveal_period"],
+   ["solve", "y2020_2day_dispatch", "invest_periods", {"type": "array", "value": {"value_type": "str", "data": ["p2020"]}}]]},
+ {"name": "ladder_level_names",
+  "from": "written for the message gate: a three-level price ladder whose first level is no period",
+  "base": "tests.json", "chain": ["init", "west", "coal", "ladder_level_names"], "rows": [
+   ["commodity", "coal", "price_method", "price_ladder_annual"],
+   ["commodity", "coal", "price_ladder_annual", {"type": "map", "value": {"index_type": "str", "index_name": "region", "data": [["p2020", {"type": "map", "index_type": "str", "index_name": "tier", "data": [["1", {"type": "map", "index_type": "str", "index_name": "facet", "data": [["price", 5.0], ["quantity", 10.0]]}]]}]]}}]]},
+ {"name": "curve_level_names", "from": "written for the message gate: part-load curves with names of other axes",
+  "base": "tests.json", "chain": ["init", "west", "coal", "curve_level_names"],
+  "entity_alternatives": [["unit", ["coal_chp"], "curve_level_names", true]], "rows": [
+   ["unit", "coal_plant", "conversion_method", "piecewise_linear"],
+   ["unit", "coal_chp", "conversion_method", "piecewise_linear"],
+   ["unit", "coal_plant", "piecewise_linear_efficiency", {"type": "map", "value": {"index_type": "str", "index_name": "time", "data": [["0.5", 0.4], ["1", 0.35]]}}],
+   ["unit", "coal_chp", "piecewise_linear_efficiency", {"type": "map", "value": {"index_type": "str", "index_name": "region", "data": [["p2020", {"type": "map", "index_type": "str", "data": [["0.5", 0.4], ["1", 0.35]]}]]}}]]},
+ {"name": "piecewise_inertia",
+  "from": "written for the message gate: inertia counted from the input of a piecewise unit without online units",
+  "base": "tests.json", "chain": ["init", "west", "coal", "piecewise_inertia"],
+  "entities": [["group__node", ["electricity", "coal_market"]]], "rows": [
+   ["unit", "coal_plant", "conversion_method", "piecewise_linear"],
+   ["unit", "coal_plant", "piecewise_linear_efficiency", {"type": "map", "value": {"index_type": "str", "index_name": "load_share", "data": [["0.5", 0.4], ["1", 0.35]]}}],
+   ["group", "electricity", "has_inertia", "yes"],
+   ["group", "electricity", "inertia_limit", 5],
+   ["unit__inputNode", ["coal_plant", "coal_market"], "inertia_constant", 3]]}
 ]

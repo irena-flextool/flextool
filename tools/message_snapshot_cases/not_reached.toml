@@ -72,6 +72,10 @@ sites = [
 ]
 
 [[group]]
+reason = "the solve configuration gives a solve without a period_timeset one, or stops the run"
+sites = ["flextool/engine/input/_active_time.py::get_active_time"]
+
+[[group]]
 reason = "without model.solves the period_timeset of no solve is read, so another check of the same function stops the run"
 sites = ["flextool/engine/input/_timeline.py::TimelineConfig.create_assumptive_parts"]
 
