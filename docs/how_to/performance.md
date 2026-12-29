@@ -55,7 +55,7 @@ An investment solve that chooses among new AC lines in whole units (`capacity_in
 - **Few periods and time steps** in the solve that invests: representative periods, with a dispatch solve after it for the whole year.
 - **A `solver_mip_gap` no smaller than needed.** It is relative to the whole cost: 0.1 % of a large system can be more than one line costs, and then the choice of that line is open.
 - **Limits that say what is possible.** A limit (such as `invest_max_total`) on each *linear* line and `is_DC` connection beside the candidates, and a `virtual_unitsize` of a whole circuit. The solve is faster when it knows how much each line can carry at most.
-- **Only lines as outages** in the investment solve (`n_1_outage_method` *lines*, or an outage list of its own). The outages of units and storages have all their rows from the first solve, each with every node that holds reserve. On the IEEE 118-node network with 10 candidates and a day of time steps, five units as outages made the solve about five times slower.
+- **Only lines as outages** in the investment solve (`n_1_outage_method` *lines*, or an outage list of its own). The outages of units and storages have all their rows from the first solve, each with every node that holds reserve. On the IEEE 118-node network with 10 candidates and a day of time steps, five units as outages made the solve five to seven times slower.
 - **N-1 security in the dispatch solve only**, when the investment solve with it takes too long ([New lines](../reference/groups.md#n-1-security)).
 
 ## How to use Benders decomposition (spatial)
