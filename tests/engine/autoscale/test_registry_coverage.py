@@ -250,6 +250,8 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # ``online_fix_eq_{linear,integer}`` (resolver strips the UC suffix to
     # the registered ``online_fix_eq`` base).
     "online_fix_eq_linear", "online_fix_eq_integer",
+    # capacity in whole units — _whole_units.py FAMILIES
+    "wholeInvest_p", "wholeDivest_p", "wholeDivest_built_p", "wholeExtend_p",
     # Slice D per-path total caps — model/core/_invest.py ``_eq_invest_total_caps``
     # and _cumulative_invest.py ``_eq_group_divest_total`` pass the
     # constraint name as a variable (legacy vs ``…_path``), so the
