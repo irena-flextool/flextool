@@ -60,10 +60,10 @@ def write_constant_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> list[str]:
+) -> tuple[bool, list[str]]:
     """Write a constant-layout sheet in the v2 self-describing format.
 
-    Returns the parameters whose column holds no value on the sheet.
+    Returns whether the sheet has data rows, and the parameters whose column holds no value on it.
 
     Layout:
         Row 1: navigate | (empty) | description | desc/param descriptions...
@@ -255,7 +255,7 @@ def write_constant_sheet_v2(
     )
     _outline_parameter_groups(ws, spec, db_contents, {c: p for p, c in param_col_map.items()}, def_row)
 
-    return _params_without_values(data_rows, param_col_map)
+    return bool(data_rows), _params_without_values(data_rows, param_col_map)
 
 
 def _collect_constant_rows_v2(
@@ -472,8 +472,8 @@ def write_link_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> None:
-    """Write a link-only (relationship) sheet in the v2 self-describing format.
+) -> bool:
+    """Write a link-only (relationship) sheet in the v2 self-describing format; returns whether it has data rows.
 
     Layout:
         Row 1: navigate
@@ -507,7 +507,7 @@ def write_link_sheet_v2(
         format_link_sheet_v2(ws)
         add_navigate_link(ws)
         finish_link_sheet(ws, n_cols)
-        return
+        return False
 
     activity: dict[tuple, list[tuple[str, bool]]] = {}
     if spec.has_entity_alternative:
@@ -548,4 +548,4 @@ def write_link_sheet_v2(
         dv.errorTitle = "Entity existence"
         dv.sqref = f"{letter}3:{letter}{len(rows) + 500}"
         ws.add_data_validation(dv)
-
+    return bool(rows)

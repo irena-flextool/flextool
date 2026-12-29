@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from flextool.process_inputs.read_self_describing_excel import NAVIGATE_VERSION_CELL, NAVIGATE_VERSION_LABEL
+from flextool.process_inputs.read_self_describing_excel import (
+    EXPORT_FLAG_PREFIX, EXPORT_FLAGS, NAVIGATE_VERSION_CELL, NAVIGATE_VERSION_LABEL,
+)
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
 from flextool.update_flextool import FLEXTOOL_DB_VERSION as CURRENT_FLEXTOOL_DB_VERSION
@@ -48,10 +50,13 @@ class ExcelFormatInfo:
     #: The database extensions of a self-describing workbook of data version 88 or later (its
     #: ``flextool_extension:<name>`` rows; none: core only); ``None``: the workbook predates the list (every extension).
     extensions: frozenset[str] | None = None
+    #: The flags of the export that left empty sheets or columns out of a self-describing workbook (of ``EXPORT_FLAGS``,
+    #: from its ``flextool_export:<flag>`` rows).
+    export_flags: tuple[str, ...] = ()
 
 
-#: Where an exported workbook keeps the database's metadata rows (the behaviour-change markers and the installed
-#: extensions): ``(sheet, name column, first row)``, the value in the next column.
+#: Where an exported workbook keeps its metadata rows (the behaviour-change markers and the installed extensions of the
+#: database, and the export flags): ``(sheet, name column, first row)``, the value in the next column.
 _METADATA_CELLS = (("navigate", NAVIGATE_VERSION_CELL[1], NAVIGATE_VERSION_CELL[0] + 1), ("version", 1, 2))
 
 
@@ -89,6 +94,11 @@ def _workbook_extensions(wb, version: int | None) -> frozenset[str] | None:
     if version is None or version < FIRST_VERSION:
         return None
     return frozenset(name[len(METADATA_PREFIX):] for name, _value in workbook_metadata_rows(wb, METADATA_PREFIX))
+
+
+def _workbook_export_flags(wb) -> tuple[str, ...]:
+    names = {name for name, _value in workbook_metadata_rows(wb, EXPORT_FLAG_PREFIX)}
+    return tuple(flag for flag in EXPORT_FLAGS if EXPORT_FLAG_PREFIX + flag in names)
 
 
 def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
@@ -162,7 +172,8 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
                     "Detected SELF_DESCRIBING v2 format (version %s): %s",
                     version, file_path.name,
                 )
-                return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version, _workbook_extensions(wb, version))
+                return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version, _workbook_extensions(wb, version),
+                                       _workbook_export_flags(wb))
 
         # --- Check for old 2.x .xlsm (has 'master' sheet) ---
         if "master" in sheet_names_lower:

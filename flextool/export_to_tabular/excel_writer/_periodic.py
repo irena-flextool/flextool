@@ -60,8 +60,8 @@ def write_nested_periodic_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> None:
-    """Write a nested-periodic-layout sheet in v2 self-describing format.
+) -> bool:
+    """Write a nested-periodic-layout sheet in v2 self-describing format; returns whether it has data rows.
 
     Layout (solve_period_period):
         Row 1: navigate | | | | description | data type | ...
@@ -188,6 +188,7 @@ def write_nested_periodic_sheet_v2(
         ws, def_row=def_row, def_col=def_col, last_data_col=last_data_col_nested,
         notes=_param_notes(spec, db_contents, {def_col + 1 + i: p for i, p in enumerate(nested_params)}),
     )
+    return bool(data_rows)
 
 
 _time_structure_classes: set[str] = set()
@@ -233,10 +234,10 @@ def write_periodic_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> list[str]:
+) -> tuple[bool, list[str]]:
     """Write a periodic-layout sheet in the v2 self-describing format.
 
-    Returns the parameters whose column holds no value on the sheet.
+    Returns whether the sheet has data rows, and the parameters whose column holds no value on it.
 
     Layout:
         Row 1: navigate | | | description | param descriptions...
@@ -452,4 +453,4 @@ def write_periodic_sheet_v2(
         _add_data_validation(ws, [], def_col, len(entity_cols), spec, db_contents,
                              max_data_rows=max(len(data_rows), 1) + 3, data_start_row=data_start_row)
 
-    return _params_without_values(data_rows, param_col_map)
+    return bool(data_rows), _params_without_values(data_rows, param_col_map)

@@ -56,6 +56,13 @@ place in the input sources: the database is **moved** to the project's
 the database as the input source and get a workbook beside it, use the
 [terminal export](#from-the-terminal) instead.
 
+Tick **Only needed sheets and parameters** in the question for a short
+workbook: the sheets without data rows and the parameter columns without
+values are left out (`--omit-empty-sheets` and `--omit-empty-columns`
+[below](#from-the-terminal)). A sheet that only names entities stays, as
+the model needs them. The import gives the same database as that of the full
+workbook. Leave it unticked when you want to fill in sheets that are empty now.
+
 ### An empty template, from the FlexTool GUI
 
 In the **Add input source** dialog, choose **Add empty FlexTool input
@@ -107,6 +114,7 @@ Useful flags:
 |------|--------|
 | `--groups timeline,model,solve_basics,basics` | Restrict to the listed parameter groups (same semantics as the GUI picker). Sheets that lose all their columns are dropped, unless listed in `always_include_with_groups` in `export_settings.yaml`. |
 | `--include-advanced` | Include advanced sheets (solve sequences, periods available, stochastic data) even when empty. |
+| `--omit-empty-sheets` | Leave out the sheets that have no data rows, advanced ones included, for a shorter workbook of an existing model. A row that only names an entity is a data row, so the import gives the same database. The `navigate`, `scenario` and `alternative` sheets always stay, and so do those listed for a selected group in `always_include_with_groups`. To get a missing sheet, import the workbook and export the database without the flag. |
 | `--omit-empty-columns` | Leave out the parameter columns that have no value on their sheet, for a narrower workbook of an existing model. The reference list to the right of each sheet still names every parameter: to add one, insert a column before the blank column and type its name in the parameter row and its data type in the data type row. A sheet with no values at all keeps its columns. |
 | `--units-row` | Show only each parameter's unit (MW, CUR/MWh, `-` for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled `unit`, instead of the description bracket (`[MW]`, `[choice]`). The full description is in the notes as without it. |
 
@@ -199,7 +207,7 @@ A few practical notes:
   data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
   that the data or the `scenario` sheet names is added also when it is not listed there. A workbook of an
   earlier FlexTool has no such sheet and still imports.
-- A `navigate` sheet acts as an index/table of contents and the schema
+- A `navigate` sheet names every sheet of the workbook with a link to it, and the schema
   version is recorded there as well. The importer skips `navigate` and
   `version` on read.
 - Tab colours mirror the navigate groups configured in
