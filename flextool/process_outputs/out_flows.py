@@ -111,7 +111,9 @@ def unit_VRE_curtailment_and_potential(par, s, v, r, debug):
         return table.pick(named).with_levels(unit="process", sink=node)
 
     flow, flow_floor = of_arcs(r.flow_dt, "sink"), of_arcs(r.flow_floor_dt, "sink")
-    potential_dt, potential_floor = of_arcs(r.potentialVREgen_dt, "node"), of_arcs(r.potentialVREgen_floor_dt, "node")
+    # The potential is there for every step of a single solve, the flows for the realized ones.
+    steps = r.flow_dt.rows
+    potential_dt, potential_floor = (of_arcs(table, "node").on_rows(steps, missing="empty") for table in (r.potentialVREgen_dt, r.potentialVREgen_floor_dt))
     # Within the floors of the flow and the potential (its capacity's) the curtailment is 0 (_solver_noise).
     curtail_dt = potential_dt.minus(flow).zero_within(flow_floor.plus(potential_floor))
     # Numerator and denominator share every factor, so the share of a period is the ratio of the sample sums.

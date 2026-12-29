@@ -11,7 +11,7 @@ import json
 import re
 
 from lp_snapshot_fixtures import PATCHES, Fixture, _fixture_by_name
-from lp_snapshot_fixtures._common import CANONICAL_PREFIX, REPO
+from lp_snapshot_fixtures._common import CANONICAL_PREFIX, REPO, _overlay
 
 _TESTS = "tests/fixtures/tests.json"
 _HOWTO = CANONICAL_PREFIX + "howto_"
@@ -80,6 +80,17 @@ def _flat_dims(classes: dict, cls: str) -> list[str]:
 RELABEL_PATCH = "plot_relabel"
 PATCHES[RELABEL_PATCH] = relabel
 
+
+def look_ahead_periods(data: dict) -> dict:
+    """The scenario ``look_ahead_periods``: ``test_a_lot`` with only the first two of its four periods realized, in one solve.  Such a
+    run reads its parameters for all steps of the solve, and its variables for the realized ones."""
+    first_two = {"type": "array", "value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}
+    return _overlay(data, name="look_ahead_periods", base="test_a_lot", values=[["solve", "y2020_2035_5week", "realized_periods", first_two]])
+
+
+LOOK_AHEAD_PATCH = "plot_look_ahead_periods"
+PATCHES[LOOK_AHEAD_PATCH] = look_ahead_periods
+
 # ---------------------------------------------------------------------------
 # The fixture set
 # ---------------------------------------------------------------------------
@@ -94,6 +105,7 @@ _OWN = {f.name: f for f in (
     Fixture("relabelled", _TESTS, "test_a_lot", RELABEL_PATCH),
     Fixture("relabelled_two_days", _TESTS, "network_coal_wind", RELABEL_PATCH),
     Fixture("relabelled_multi_year", _TESTS, "multi_year", RELABEL_PATCH),
+    Fixture("look_ahead_periods", _TESTS, "look_ahead_periods", LOOK_AHEAD_PATCH),
 )}
 
 #: The default set, single scenarios.

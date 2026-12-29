@@ -35,13 +35,16 @@ from lp_snapshot import own_engine_path, own_tree_env  # noqa: E402  (puts this 
 
 #: Fixtures whose tables cover the result code: the first fifteen have rows in every table that some fixture of
 #: ``lp_snapshot`` fills (148); the others add rolls inside rolls, forecasts, features a solve left out, online units, and
-#: (``plot_snapshot``'s fixture) periods and steps whose order in the run is not that of their names.
+#: (``plot_snapshot``'s fixture) periods and steps whose order in the run is not that of their names.  The last four have steps or periods
+#: that no solve realizes: two single solves with look-ahead periods (the parameters then have every step of the solve, the variables the
+#: realized ones), rolls that look ahead within a period (cut to the realized steps in both) and a stochastic solve with forecasts.
 FIXTURES: tuple[str, ...] = (
     "storage_ties", "test_a_lot", "market_fixes", "dc_opf_test", "capacity_margin", "lh2_three_region_rp_invest", "profile_fees_soft",
     "co2_period_rolling", "network_coal_wind_reserve_n_1", "user_constraint_capacity_fees", "user_constraint_senses",
     "coarse_nonsync_internal_dc", "co2_cap_minload", "chp_misc", "nested_follow_quantity",
     "nested_rolling_storage_uc", "stochastic_1_week_rolling_wind", "reduce_online_w2", "uc_midhorizon_input", "conn_online_regular",
     "relabelled_multi_year",
+    "wind_battery_invest", "look_ahead_periods", "ramp_rolling", "rp_stoch_midhorizon",
 )
 #: Benders solves without a result of their final solve, by their name in ``tests/engine/test_benders_final_solve.RUNS``: a run
 #: with investments only, and one after a solve with a dispatch.

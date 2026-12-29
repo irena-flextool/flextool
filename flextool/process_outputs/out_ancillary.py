@@ -31,6 +31,7 @@ def connection_wards(par, s, v, r, debug):
 def connection_cf(par, s, v, r, debug):
     """Connection capacity factors for periods"""
     energy = r.connection_dt.absolute().times(par.step_duration).sum_rows(["period"])
+    energy = energy.on_rows(periods_of(energy, par.step_duration), missing=0)     # a look-ahead period: 0, as for the units
     return capacity_factor(energy, par, r).with_levels(connection="process"), 'connection_cf_d_e'
 
 

@@ -12,11 +12,11 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from flextool.process_outputs.out_ancillary import co2_duals, co2_plan, inertia_results, reserves
+from flextool.process_outputs.out_ancillary import connection_cf, co2_duals, co2_plan, inertia_results, reserves
 from flextool.process_outputs.out_capacity import storage_capacity, unit_capacity
 from flextool.process_outputs.out_costs import CO2, cost_breakdown_by_entity, cost_summaries, generic
 from flextool.process_outputs.out_fees import co2_fees, constraint_fees, flowgroup_fees, profile_fees
-from flextool.process_outputs.out_flows import unit_inputNode, unit_online_and_startup, unit_startup_energy
+from flextool.process_outputs.out_flows import unit_inputNode, unit_online_and_startup, unit_startup_energy, unit_VRE_curtailment_and_potential
 from flextool.process_outputs.out_group import nodeGroup_flows
 from flextool.process_outputs.out_market import market_results
 from flextool.process_outputs.out_node import node_additional_results, node_summary
@@ -545,3 +545,39 @@ def test_averages_over_the_hours_of_a_period_leave_the_step_weights_out() -> Non
     assert list(tables["unit_online_dt_e"].columns) == ["u"]
     assert by_period(tables["unit_online_average_d_e"], "u") == approx({"p10": 5.0 / 4380.0, "p5": 0.0, "p7": EMPTY})
     assert by_period(tables["unit_startup_d_e"], "u") == approx({"p10": 8.0, "p5": 0.0, "p7": EMPTY})
+
+
+def _look_ahead() -> tuple[pd.MultiIndex, SimpleNamespace]:
+    """The steps of a single solve and its parameters: it realizes :data:`STEPS` and sees a step of 4 h in p7 ahead of them."""
+    steps = STEPS.append(pd.MultiIndex.from_tuples([("p7", "t1")], names=STEPS.names))
+    par = parameters()
+    par.step_duration, par.timestep_weight = pd.Series([2.0, 1.0, 1.0, 4.0], index=steps), pd.Series([1.0, 3.0, 1.0, 1.0], index=steps)
+    return steps, par
+
+
+def test_curtailment_of_a_solve_that_looks_ahead() -> None:
+    """The potential has the look-ahead step, the flow does not.  Curtailed: 10 - 8, 20 - 20, 30 - 25 MW at the realized steps, 2 x 2 / 0.5 = 8 and
+    5 / 0.25 = 20 MWh a year; the potential (10 x 2 + 20 x 3) / 0.5 = 160 and 30 / 0.25 = 120 MWh.  Nothing in p7."""
+    steps, par = _look_ahead()
+    s = SimpleNamespace(process_VRE=members(["pv"], "process"), process_sink=members([("pv", "n")], "process", "sink"))
+    potential = dt({("pv", "n"): [10, 20, 30, 40]}, "process", "node", rows=steps)
+    flow = dt({("pv", "pv", "n"): [8, 20, 25]}, "process", "source", "sink")
+    r = SimpleNamespace(flow_dt=flow, flow_floor_dt=flow * 0.0, potentialVREgen_dt=potential, potentialVREgen_floor_dt=potential * 0.0)
+    tables = output_frames(unit_VRE_curtailment_and_potential, par, s, None, r)
+    pv = ("pv", "n")
+    for name, expected in (("unit_curtailment_outputNode_dt_ee", [2, 0, 5]), ("unit_VRE_potential_outputNode_dt_ee", [10, 20, 30]),
+                           ("unit_curtailment_share_outputNode_dt_ee", [0.2, 0, 5 / 30])):
+        assert list(tables[name].index) == list(STEPS) and values(tables[name], pv) == pytest.approx(expected), name
+    for name, expected in (("unit_curtailment_outputNode_d_ee", {"p10": 8, "p5": 20, "p7": 0}),
+                           ("unit_VRE_potential_outputNode_d_ee", {"p10": 160, "p5": 120, "p7": 0}),
+                           ("unit_curtailment_share_outputNode_d_ee", {"p10": 0.05, "p5": 1 / 6, "p7": 0})):
+        assert by_period(tables[name], pv) == approx(expected), name
+
+
+def test_capacity_factor_of_a_connection_in_a_solve_that_looks_ahead() -> None:
+    """|10| x 2 + |-20| x 1 = 40 MWh of 100 MW in 0.5 of a year, 30 MWh in 0.25; 0 in the look-ahead period p7, as for the units."""
+    _, par = _look_ahead()
+    r = SimpleNamespace(connection_dt=dt({"c": [10, -20, 30]}, "process"),
+                        entity_all_capacity=pd.DataFrame({"c": [100.0, 100.0, 100.0]}, index=PERIODS).rename_axis("process", axis=1))
+    factor = output_frames(connection_cf, par, None, None, r)["connection_cf_d_e"]
+    assert by_period(factor, "c") == approx({"p10": 40 / 100 / 4380, "p5": 30 / 100 / 2190, "p7": 0})
