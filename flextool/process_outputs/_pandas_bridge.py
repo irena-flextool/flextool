@@ -45,8 +45,7 @@ def from_pandas(table: "pd.DataFrame | pd.Series | pd.Index | ResultTable", name
         return ResultTable.set_of(index_labels(table), name)
     if isinstance(table, pd.Series):
         return ResultTable.total(index_labels(table.index), pl.Series(table.to_numpy(dtype=float)), name)
-    if any(isinstance(cell, str) for i in range(table.shape[1]) if not pd.api.types.is_numeric_dtype(table.dtypes.iloc[i])
-           for cell in table.iloc[:, i]):
+    if any(isinstance(cell, str) for i, kind in enumerate(table.dtypes) if not pd.api.types.is_numeric_dtype(kind) for cell in table.iloc[:, i]):
         cells = {f"c{i}": pl.Series([None if pd.isna(cell) else cell for cell in table.iloc[:, i]], dtype=pl.String) for i in range(table.shape[1])}
         return ResultTable(index_labels(table.index), index_labels(table.columns), pl.DataFrame(cells), name)
     matrix = np.ascontiguousarray(table.to_numpy(dtype=float).T)
@@ -76,6 +75,13 @@ def _as_polars(value, name: str):
         return pl.DataFrame([pl.Series(c, value[c].to_numpy() if pd.api.types.is_numeric_dtype(value[c]) else value[c].astype(str).tolist())
                              for c in value.columns])
     return from_pandas(value, name) if isinstance(value, (pd.DataFrame, pd.Series)) else value
+
+
+def as_series(total: ResultTable) -> pd.Series:
+    """A cost line of ``out_fees`` or ``out_market`` as ``calc_costs`` adds it."""
+    levels = [total.rows[level].to_list() for level in total.rows.columns]
+    index = pd.Index(levels[0], name=total.rows.columns[0]) if len(levels) == 1 else pd.MultiIndex.from_arrays(levels, names=total.rows.columns)
+    return pd.Series(total.values["c0"].to_numpy(), index=index)
 
 
 def annualize_dt_to_d(
@@ -147,99 +153,3 @@ def weighted_period_average(frame: pd.DataFrame, weight: pd.Series, step_duratio
     den = present.mul(w_dt, axis=0).groupby(level='period', sort=False).sum()
     num = frame.mul(w_dt, axis=0).groupby(level='period', sort=False).sum(min_count=1)
     return num / den.where(den != 0)
-
-
-# -- the storages in pandas: for out_costs, out_capacity, out_ancillary, _unit_context -----------------------------------
-
-def storage_of_node(s) -> dict[str, str]:
-    """``{state node: storage}`` of the storages of the run."""
-    pairs = s.storage_state_node
-    return dict(zip(pairs.get_level_values("node"), pairs.get_level_values("storage")))
-
-
-
-def storage_flows(s) -> pd.MultiIndex:
-    """``(storage, process)`` of the built-in storages' internal connections (empty without one)."""
-    flows = getattr(s, "storage_flow", None)
-    return flows if flows is not None else pd.MultiIndex.from_arrays([[], []], names=["storage", "process"])
-
-
-
-def storage_of_entity(s) -> dict[str, str]:
-    """``{state node or internal connection: storage}``: the engine entities whose results a storage reports."""
-    flows = storage_flows(s)
-    return {**storage_of_node(s), **dict(zip(flows.get_level_values("process"), flows.get_level_values("storage")))}
-
-
-
-def unit_conversions(s) -> dict[str, float]:
-    """``{storage: unit_conversion}`` (node units per storage unit; 1 for a storage without one, and for every
-    ``node_is_the_storage`` storage, which is in its node's unit): the model's state-side amounts of a storage are
-    this many times its own units (a built-in storage's state node is in its node's unit)."""
-    given = getattr(s, "storage_conversion", None) or {}
-    return {storage: float(given.get(storage, 1.0)) for storage in storage_of_node(s).values()}
-
-
-
-def to_storage_unit(frame, s, *, axis: str = "columns", level: str = "storage", inverse: bool = False):
-    """*frame* with each storage's values (its *level* on the *axis*, ``columns`` or ``index``) in the storage's
-    unit: divided by its :func:`unit_conversions` factor (multiplied with *inverse*: a value per state-side unit).
-    Unchanged when no storage converts."""
-    factors = {storage: k for storage, k in unit_conversions(s).items() if k != 1.0}
-    if not factors:
-        return frame
-    index = frame.columns if axis == "columns" else frame.index
-    labels = index.get_level_values(level) if isinstance(index, pd.MultiIndex) else index
-    k = np.array([factors.get(str(x), 1.0) for x in labels])
-    return frame.mul(k, axis=1 if axis == "columns" else 0) if inverse else \
-        frame.div(k, axis=1 if axis == "columns" else 0)
-
-
-
-def by_storage(index: pd.Index, s, level: "str | int" = "node") -> pd.Index:
-    """*index* with its *level* (state nodes or internal connections; a name or a position) re-keyed to their
-    storages, named ``storage``."""
-    names = storage_of_entity(s)
-    if isinstance(index, pd.MultiIndex):
-        position = level if isinstance(level, int) else index.names.index(level)
-        arrays = [index.get_level_values(i) for i in range(index.nlevels)]
-        arrays[position] = pd.Index([names.get(str(n), n) for n in arrays[position]], dtype=object)
-        out_names = list(index.names)
-        out_names[position] = "storage"
-        return pd.MultiIndex.from_arrays(arrays, names=out_names)
-    return pd.Index([names.get(str(n), n) for n in index], name="storage", dtype=object)
-
-
-
-def processes_by_storage(frame: pd.DataFrame, s, level: str = "process") -> pd.DataFrame:
-    """*frame* with the internal connections of its column *level* re-keyed to their storage; the level keeps its
-    name, so the storage is one provider among the units and connections (the process reserve tables).
-    *frame* itself when it has no internal process."""
-    names = {p: storage for storage, p in storage_flows(s)}
-    if frame is None or frame.empty or not names or level not in frame.columns.names:
-        return frame
-    position = frame.columns.names.index(level)
-    labels = frame.columns.get_level_values(position)
-    if not any(str(x) in names for x in labels):
-        return frame
-    out = frame.copy()
-    out.columns = pd.MultiIndex.from_tuples(
-        [tuple(names.get(str(x), x) if i == position else x for i, x in enumerate(c)) for c in frame.columns],
-        names=frame.columns.names)
-    return out.T.groupby(level=list(range(out.columns.nlevels)), sort=False).sum(min_count=1).T
-
-
-
-def _ends(s) -> tuple[dict[str, str], dict[str, str]]:
-    """``({connection: first node}, {connection: second node})`` (``s.process_source`` / ``process_sink``)."""
-    return (dict(zip(s.process_source.get_level_values(0), s.process_source.get_level_values(1))),
-            dict(zip(s.process_sink.get_level_values(0), s.process_sink.get_level_values(1))))
-
-
-
-def built_in_storage_nodes(s) -> dict[str, str]:
-    """``{storage: the node it charges from and discharges to}`` of the built-in storages (the other end of its
-    internal connection than its state node)."""
-    state = {storage: node for node, storage in storage_of_node(s).items()}
-    first, second = _ends(s)
-    return {storage: second[p] if first[p] == state[storage] else first[p] for storage, p in storage_flows(s)}

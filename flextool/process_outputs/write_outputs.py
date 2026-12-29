@@ -17,7 +17,7 @@ from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_lab
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
-from flextool.process_outputs._pandas_bridge import Tables, from_pandas, index_labels
+from flextool.process_outputs._pandas_bridge import Tables, index_labels
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.spinedb_replay import LAST_SOLVE_TABLE, build_replay_s, last_solve_note, last_solve_with_steps
@@ -113,10 +113,6 @@ from flextool.process_outputs._solve_summary import (
 #: Whether the sheets of a scenario's workbook have the column ``solve`` that a run's CSV files have (#1172).  The results
 #: database names the solve of every value either way.
 SOLVE_COLUMN_IN_WORKBOOK = False
-
-
-#: The modules whose output functions still take pandas tables.
-_STILL_PANDAS = frozenset({"out_ancillary", "out_capacity", "out_costs", "out_fees", "out_market"})
 
 
 def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> str:
@@ -756,7 +752,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
         # The node units and the nodes each result column carries; empty when every node is MWh.  Every
         # renderer of this call gets it in memory; only replays read it from _unit_context.json.
-        unit_ctx = unit_context_from(s, par, flex_data_provider)
+        unit_ctx = unit_context_from(Tables(s), Tables(par), flex_data_provider)
 
         # The steps and periods of solves that left a feature out (reduce_*_detail_method), from the solve-keyed
         # sets before post-processing drops the solve level: their cells of that feature stay empty.
@@ -769,8 +765,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         from flextool.process_outputs.calc_piecewise import warn_piecewise_excess
         warn_piecewise_excess(par, s, unit_ctx.node_units)
         start = log_time("Post-processed outputs", start, timing_recorder)
+        # The parameters, sets, variables and results as the output functions take them: result tables and frames of labels.
+        given = [Tables(namespace) for namespace in (par, s, v, r)]
         try:
-            summary_text = summary_solve_text(par, s, v, r, investment_only=no_dispatch)
+            summary_text = summary_solve_text(*given, investment_only=no_dispatch)
         except Exception as exc:  # noqa: BLE001 - the console summary must not fail a run that writes no CSV
             logging.warning("The solve summary could not be built: %s", exc)
 
@@ -787,11 +785,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
         all_results: dict[str, ResultTable] = {}
         investment_tables: set[str] = set()
-        order = RunOrder(s)
-        # The parameters, sets, variables and results as the output functions take them: result tables and frames of labels.
-        given = [Tables(namespace) for namespace in (par, s, v, r)]
+        order = RunOrder(given[1])
         for func in output_funcs:
-            func_results = func(*((par, s, v, r) if func.__module__.rpartition(".")[2] in _STILL_PANDAS else given), debug)
+            func_results = func(*given, debug)
             if not func_results:
                 continue
 
@@ -801,7 +797,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
             for result, table_name in func_results:
                 # Period rows in the run's order, not by name (``p5`` before ``p10``); a zero is written without a sign.
-                all_results[table_name] = order.sorted(from_pandas(result, table_name)).without_negative_zero()
+                all_results[table_name] = order.sorted(result).without_negative_zero()
                 if func in INVESTMENT_ONLY_OUTPUTS:
                     investment_tables.add(table_name)
 
@@ -930,7 +926,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # A run writes summary_solve.csv whatever the write methods (the CSV tables below write it with them).
     if 'csv' not in write_methods and not read_parquet_dir:
         os.makedirs(csv_dir, exist_ok=True)
-        write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
+        write_summary_csv(*given, csv_dir, text=summary_text)
 
     # The solve of each row: per step the solve (or roll) that realized it, per period the last complete solve that realized the
     # period; the investment tables name the solve that realized its investments (#210).  A replay of the parquet results
@@ -969,7 +965,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             if os.path.isfile(os.path.join(csv_dir, SUMMARY_SOLVE_CSV)):
                 unit_rows.append(summary_solve_row())   # the run's summary, kept above
         else:
-            write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
+            write_summary_csv(*given, csv_dir, text=summary_text)
             unit_rows.append(summary_solve_row())
 
         rename_raw = settings.get('rename', {})

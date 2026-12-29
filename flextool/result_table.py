@@ -40,6 +40,8 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 ``plus``, ``minus``    cell by cell with a table of the same rows and the same column levels
 ``sum_columns``        over the columns with the same labels of the levels *by*
 ``sum_rows``           over the rows with the same labels: steps to periods
+``column_sums``        over all rows: a total with the labels of the columns as its rows
+``max_columns``, ``max_rows``  the largest value of them
 ``average_rows``       their weighted average, over the cells that have a value
 ``on_rows``            the same columns on other rows
 ``beside``             tables on the same rows side by side
@@ -62,7 +64,7 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 Any other value is an error, also where nothing is missing.
 
 An *empty cell* of a partner that is there is not a missing partner: it makes the product, ratio, sum or difference empty.
-Sums over rows or columns skip empty cells, and a sum of empty cells only is 0.
+Sums over rows or columns skip empty cells, and a sum of empty cells only is 0, or empty with ``nothing="empty"``.
 """
 from __future__ import annotations
 
@@ -381,28 +383,53 @@ class ResultTable:
         """As :meth:`plus`, less *other*."""
         return self._combined(other, missing, -1.0)
 
-    def sum_columns(self, by: Sequence[str], *, sort: bool = False) -> ResultTable:
+    def sum_columns(self, by: Sequence[str], *, sort: bool = False, nothing: 'Literal["empty", 0]' = 0) -> ResultTable:
         """The sums of the columns with the same labels of the levels *by*, in the order first seen, or with *sort* by name (a level that
-        holds only whole numbers, such as a tier: by number).  Without a level in *by*: a total, the sum over all columns."""
+        holds only whole numbers, such as a tier: by number).  Without a level in *by*: a total, the sum over all columns.
+        *nothing*: what the sum of empty cells only is."""
+        _check("nothing", nothing, ("empty", 0))
+        return self._over_columns(by, lambda cells: pl.sum_horizontal(cells) if nothing == 0 else
+                                  pl.when(pl.any_horizontal(c.is_not_null() for c in cells)).then(pl.sum_horizontal(cells)), 0.0 if nothing == 0 else None, sort)
+
+    def max_columns(self, by: Sequence[str]) -> ResultTable:
+        """The largest of the columns with the same labels of the levels *by*, in the order first seen; of empty cells only: empty."""
+        return self._over_columns(by, pl.max_horizontal, None, False)
+
+    def _over_columns(self, by: Sequence[str], over, of_no_column: "float | None", sort: bool) -> ResultTable:
         self._calculates()
         if not by:
-            cells = [f"c{i}" for i in range(self.values.width)]
-            return ResultTable.total(self.rows, self.values.select(pl.sum_horizontal(cells)).to_series() if cells
-                                     else pl.repeat(0.0, self.rows.height, eager=True), self.name)
+            cells = [pl.col(c) for c in self.values.columns]
+            return ResultTable.total(self.rows, self.values.select(over(cells)).to_series() if cells
+                                     else pl.repeat(of_no_column, self.rows.height, dtype=pl.Float64, eager=True), self.name)
         groups = (self.columns.with_row_index("__place").group_by(by, maintain_order=True).agg("__place"))
         groups = groups.sort([_sort_key(groups[level]) for level in by]) if sort else groups
-        sums = self.values.select(pl.sum_horizontal(f"c{p}" for p in places).alias(f"c{i}")
-                                  for i, places in enumerate(groups["__place"].to_list()))
-        return ResultTable(self.rows, groups.select(by), sums, self.name)
+        cells = self.values.select(over([pl.col(f"c{p}") for p in places]).alias(f"c{i}") for i, places in enumerate(groups["__place"].to_list()))
+        return ResultTable(self.rows, groups.select(by), cells, self.name)
 
-    def sum_rows(self, by: Sequence[str]) -> ResultTable:
-        """The sums of the rows with the same labels of the levels *by* (at least one), in the order first seen."""
+    def sum_rows(self, by: Sequence[str], *, nothing: 'Literal["empty", 0]' = 0) -> ResultTable:
+        """The sums of the rows with the same labels of the levels *by* (at least one), in the order first seen.  *nothing*: what the sum of
+        empty cells only is."""
+        _check("nothing", nothing, ("empty", 0))
+        cells = pl.col(self.values.columns)
+        return self._over_rows(by, cells.sum() if nothing == 0 else pl.when(cells.is_not_null().any()).then(cells.sum()))
+
+    def max_rows(self, by: Sequence[str]) -> ResultTable:
+        """The largest of the rows with the same labels of the levels *by*, in the order first seen; of empty cells only: empty."""
+        return self._over_rows(by, pl.col(self.values.columns).max())
+
+    def _over_rows(self, by: Sequence[str], over: pl.Expr) -> ResultTable:
         self._calculates()
         if not by:
             raise ValueError(f"{self._what()}: a sum over all rows has no row level")
         labelled = pl.concat([self.rows.select(pl.col(level).alias(f"__{level}") for level in by), self._as_high(self.values)], how="horizontal")
-        sums = labelled.group_by([f"__{level}" for level in by], maintain_order=True).agg(pl.col(self.values.columns).sum())
-        return ResultTable(sums.select(pl.col(f"__{level}").alias(level) for level in by), self.columns, sums.select(self.values.columns), self.name)
+        cells = labelled.group_by([f"__{level}" for level in by], maintain_order=True).agg(over)
+        return ResultTable(cells.select(pl.col(f"__{level}").alias(level) for level in by), self.columns, cells.select(self.values.columns), self.name)
+
+    def column_sums(self) -> ResultTable:
+        """The sum of each column over all rows, as a total whose rows are the labels of the columns."""
+        self._calculates()
+        sums = self.values.sum().row(0) if self.values.width else ()
+        return ResultTable.total(self.columns, pl.Series(sums, dtype=pl.Float64), self.name)
 
     def average_rows(self, by: Sequence[str], weight: ResultTable) -> ResultTable:
         """The averages of the rows with the same labels of the levels *by*, each row with its number in the total *weight* (same rows).

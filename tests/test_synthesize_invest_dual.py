@@ -32,7 +32,12 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from flextool.process_outputs.out_ancillary import _synthesize_invest_dual
+from flextool.process_outputs import out_ancillary
+from tests._support.result_frames import frame, given
+
+
+def _synthesize_invest_dual(v, par, s=None) -> pd.DataFrame:
+    return frame(out_ancillary._synthesize_invest_dual(given(v), given(par), given(s)))
 
 
 def _empty_entity(periods):

@@ -56,7 +56,7 @@ def flowGroup_indicators(par, s, v, r, debug):
         parts = [t.with_levels(group="group").on_rows(steps, missing=0) for t in parts]
         return parts[0].beside(*parts[1:]).sum_columns(["group"]).pick(groups, missing=0)
 
-    net = of_groups(r.flow_dt.pick(into), r.flow_dt.pick(out).scaled(-1.0), from_conn, to_conn.scaled(-1.0))
+    net = of_groups(r.flow_dt.pick(into)).minus(of_groups(r.flow_dt.pick(out))).plus(of_groups(from_conn)).minus(of_groups(to_conn))
     # A flow with both ends in the group counts once here.
     magnitude = of_groups(*(t.absolute() for t in (r.flow_dt.pick(pl.concat([into, out]).unique(maintain_order=True)), from_conn, to_conn)))
     cumulative = annualized(magnitude, par, power=True).on_rows(s.d_realized_period, missing=0)

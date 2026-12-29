@@ -1,18 +1,34 @@
-import pandas as pd
+"""The capacity of the units, connections and storages by period, and by cohort."""
+from __future__ import annotations
 
-from flextool.process_outputs._solver_noise import snap_within_expr
+import polars as pl
+
 from flextool.process_outputs._run_order import run_periods
-from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
-from flextool.process_outputs._pandas_bridge import (
-    by_storage,
-    storage_flows,
-    storage_of_node,
-    to_storage_unit,
-)
+from flextool.process_outputs._solver_noise import snap_within_expr
+from flextool.process_outputs.out_storage import by_storage, storage_flows, storage_of_node, to_storage_unit
+from flextool.result_table import ResultTable
+
+#: The columns of the capacity tables.
+CAPACITY_PARAMETERS = ("existing", "invested", "in_construction", "divested", "total")
 
 
-def _invest_columns(par, s, v, entities) -> tuple[pd.Series, pd.Series]:
-    """``(invested, in_construction)`` in MW (MWh for storage) by ``(entity, period)`` for ``entities``.
+def _long(table: ResultTable) -> pl.DataFrame:
+    """The cells of a period table of entities: ``[period, entity, value]``."""
+    return table.with_levels(entity=pl.nth(0)).stacked("entity").factors()
+
+
+def _decided(decision: ResultTable, eligible: pl.DataFrame, par) -> pl.DataFrame:
+    """``[entity, period, value]``: the capacity (MW; MWh for storage) of each decision *decision* (units, rows period) of the
+    ``(entity, period)`` pairs *eligible*.  A pair that the solves never realized has no decision."""
+    if decision.is_empty:
+        return pl.DataFrame(schema={"entity": pl.String, "period": pl.String, "value": pl.Float64})
+    sizes = par.entity_unitsize.factors()
+    return (eligible.join(_long(decision), on=["entity", "period"], maintain_order="left").join(sizes, on="entity", how="left", suffix="_of_a_unit")
+            .select("entity", "period", pl.col("value") * pl.col("value_of_a_unit")))
+
+
+def _invested(par, s, r) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """``(invested, in construction)`` (``[entity, period, value]``, MW; MWh for storage).
 
     ``invested`` is the capacity that comes online in the period, ``in_construction`` the capacity decided but
     not yet operating.  Both are sums of the realized investment decisions ``v_invest[e, period_invest]`` ×
@@ -20,170 +36,71 @@ def _invest_columns(par, s, v, entities) -> tuple[pd.Series, pd.Series]:
     (``(entity, period_invest, period)``).  Without a construction lead time those sets are empty: a decision
     comes online in its own period and nothing is in construction.  Over combined solves the decisions are the
     unioned realized ``v_invest``, each counted once.  Inside a stochastic fan the decision is the one the costs
-    report (:func:`calc_costs._invest_with_fan`): under ``investments_after_reveal_period`` the reveal period's
+    report (``r.invest_with_fan``): under ``investments_after_reveal_period`` the reveal period's
     investment is on its forecast copies, tied to one value, and is reported at the period label.  A cell
     without a decision is empty.
     """
-    empty = pd.Series(dtype=float)
-    invest = _invest_with_fan(v)
-    if invest.empty or len(invest.columns) == 0:
-        return empty, empty
-    ed = s.ed_invest[s.ed_invest.get_level_values('entity').isin(entities)]
-    # Restrict to (entity, period) pairs that have a v_invest value in the
-    # solve: s.ed_invest is the full possible-pairs union, so a never-
-    # realized pair (e.g. (e, p2025) when only p2020 is realized in the
-    # current solve) would raise a KeyError.
-    unstacked = invest.unstack()
-    ed = ed.intersection(unstacked.index)
-    decision = unstacked[ed] * par.entity_unitsize[ed.get_level_values('entity').unique()]
-    commission = s.edd_invest_commission
-    if len(commission) == 0:
-        return decision, empty
-    decided = decision.rename('value').rename_axis(['entity', 'period_invest']).reset_index()
-
-    def _by_period(sets: pd.MultiIndex) -> pd.Series:
-        rows = sets[sets.get_level_values('entity').isin(entities)].to_frame(index=False)
-        if rows.empty:
-            return empty
-        joined = rows.merge(decided, on=['entity', 'period_invest'], how='inner')
-        return joined.groupby(['entity', 'period'], sort=False)['value'].sum(min_count=1)
-
-    return _by_period(commission), _by_period(s.edd_invest_in_construction)
+    decided = _decided(r.invest_with_fan, s.ed_invest, par)
+    if not s.edd_invest_commission.height:
+        return decided, decided.clear()
+    decided = decided.drop_nulls("value").rename({"period": "period_invest"})
+    return tuple(sets.join(decided, on=["entity", "period_invest"]).group_by("entity", "period").agg(pl.col("value").sum())
+                 for sets in (s.edd_invest_commission, s.edd_invest_in_construction))
 
 
-def _realized_divest(v) -> pd.DataFrame:
-    """The retirement decisions of existing capacity the costs report (rows: period, columns: entity):
-    ``v_divest`` plus, inside a stochastic fan, the branch-weighted ``v_divest_fan`` at the period label
-    (:func:`calc_costs._with_fan`; see :func:`_invest_columns`)."""
-    return _with_fan(v.divest, v.divest_fan)
+def _divested(par, s, v, r) -> pl.DataFrame:
+    """The capacity retired in each period (``[entity, period, value]``): of the existing capacity (``r.divest_with_fan``: inside a stochastic
+    fan the branch-weighted decision at the period label) and of the model-built one (``v.divest_built``,
+    read_highs_solution.write_v_divest_built)."""
+    parts = [_decided(r.divest_with_fan, s.ed_divest, par)]
+    if not v.divest_built.is_empty:
+        parts.append(_long(v.divest_built.times_column(par.entity_unitsize.factors(entity="entity"))).select("entity", "period", "value"))
+    return pl.concat(parts).drop_nulls("value").group_by("entity", "period").agg(pl.col("value").sum())
 
 
-def _with_built_divested(divested: pd.Series, par, v, members, names) -> pd.Series:
-    """``divested`` ((entity, period) MW of the existing capacity retired in the period) plus the model-built
-    capacity of ``members`` retired then (``v.divest_built`` × unitsize, read_highs_solution.write_v_divest_built),
-    on the index level ``names`` of the capacity table; ``divested`` unchanged without built retirements of these
-    entities."""
-    built = v.divest_built
-    cols = [e for e in built.columns if e in set(members)] if not built.empty else []
-    if not cols:
-        return divested
-    mw = built[cols].mul(par.entity_unitsize[cols]).unstack()
-    mw.index = mw.index.set_names(list(names))
-    if divested.empty:
-        return mw
-    return divested.add(mw, fill_value=0.0)
+def _capacity(par, s, v, r, entities: pl.DataFrame, level: str) -> ResultTable:
+    """``(<level>, period)`` × :data:`CAPACITY_PARAMETERS` of *entities* in every period of the run; empty where there is no decision.
+
+    ``existing`` is the capacity before any decision (``par.entity_pre_existing``), not ``entity_all_existing``: that has the
+    investments of the solves before, which are the ``invested`` of their period; the retirements are its ``divested``;
+    ``total`` has them all."""
+    entities = entities.select(pl.nth(0).alias("entity"))
+    invested, in_construction = _invested(par, s, r)
+    parts = {"existing": _long(par.entity_pre_existing.pick(entities)), "invested": invested, "in_construction": in_construction,
+             "divested": _divested(par, s, v, r), "total": _long(r.entity_all_capacity.with_levels(entity="process").pick(entities))}
+    cells = pl.concat([part.select("entity", "period", "value", pl.lit(name).alias("parameter")) for name, part in parts.items()])
+    rows = entities.join(pl.DataFrame({"period": run_periods(s)}, schema={"period": pl.String}), how="cross", maintain_order="left_right")
+    # A decision for a period that no solve realizes (a commissioning after the run) and those of other classes have no row here.
+    return ResultTable.from_long(cells.rename({"entity": level}), rows=[level, "period"], columns=["parameter"], all_rows=rows.rename({"entity": level}),
+                                 all_columns=pl.DataFrame({"parameter": CAPACITY_PARAMETERS}), outside="skip")
 
 
 def unit_capacity(par, s, v, r, debug):
     """Unit capacity by period"""
-    return _process_capacity(par, s, v, r, list(s.process_unit), 'unit'), 'unit_capacity_ed_p'
+    return _capacity(par, s, v, r, s.process_unit, "unit"), "unit_capacity_ed_p"
 
 
 def connection_capacity(par, s, v, r, debug):
     """Connection capacity by period"""
-    return _process_capacity(par, s, v, r, list(s.process_connection), 'connection'), 'connection_capacity_ed_p'
+    return _capacity(par, s, v, r, s.process_connection, "connection"), "connection_capacity_ed_p"
 
 
 def storage_flow_capacity(par, s, v, r, debug):
     """Flow capacity of each built-in storage by period (MW): the capacity of its internal connection, keyed by the
     storage (:func:`flextool.process_outputs.out_storage.by_storage`)."""
     flows = storage_flows(s)
-    if len(flows) == 0:
+    if not flows.height:
         return []
-    results = _process_capacity(par, s, v, r, list(flows.get_level_values("process")), 'process')
-    results.index = by_storage(results.index, s, level=0)
+    table = by_storage(_capacity(par, s, v, r, flows.select("process"), "process"), s, "process")
+    table = table.at_rows(table.rows.select(pl.arg_sort_by("storage", maintain_order=True)).to_series())
     # The connection is in its node's unit in the model; unit_size_flow is in the storage's.
-    return [(to_storage_unit(results, s, axis="index").sort_index(), 'storage_flow_capacity_ed_p')]
-
-
-def _process_capacity(par, s, v, r, processes: list, level: str) -> pd.DataFrame:
-    """``(<level>, period)`` × existing, invested, in_construction, divested, total of the units or connections
-    *processes*."""
-
-    periods = run_periods(s)
-
-    # Create base dataframe with all combinations (process, period order)
-    index = pd.MultiIndex.from_product([processes, periods], names=[level, 'period'])
-    results = pd.DataFrame(index=index)
-    results.columns.name = 'parameter'
-
-    # Existing capacity.  Uses ``par.entity_pre_existing`` (the static
-    # pre-invest baseline), NOT ``entity_all_existing`` (the cumulative
-    # chain-sum).  On a multi-solve handoff (e.g. an invest solve feeding
-    # a dispatch solve) the handoff folds the prior solve's ``v_invest``
-    # into ``entity_all_existing``; reading that here would misreport
-    # newly invested capacity under "existing" in the dispatch solve.  The
-    # invested capacity is reported in the ``invested`` column (this
-    # solve's / roll's ``v_invest``) and the ``total`` column carries the
-    # cumulative sum; ``existing`` stays at the original baseline, before
-    # retirements (also those of earlier solves): they are the
-    # ``divested`` column of their period.
-    results['existing'] = par.entity_pre_existing[processes].unstack()
-
-    # Capacity coming online (invested) and in construction
-    results['invested'], results['in_construction'] = _invest_columns(par, s, v, processes)
-
-    # Divested capacity - default to empty, overwrite if data exists
-    results['divested'] = pd.Series(dtype=float)
-    divest = _realized_divest(v)
-    if not divest.empty and len(divest.columns) > 0:
-        ed_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(processes)]
-        unstacked_divest = divest.unstack()
-        ed_divest = ed_divest.intersection(unstacked_divest.index)
-        divested = ed_divest.get_level_values('entity').unique()
-        results['divested'] = unstacked_divest[ed_divest] * par.entity_unitsize[divested]
-    results['divested'] = _with_built_divested(results['divested'], par, v, processes, results.index.names)
-
-    # Total capacity
-    results['total'] = r.entity_all_capacity[processes].unstack()
-    return results[['existing', 'invested', 'in_construction', 'divested', 'total']]
+    return [(to_storage_unit(table, s), "storage_flow_capacity_ed_p")]
 
 
 def storage_capacity(par, s, v, r, debug):
     """Energy capacity of each storage by period (MWh): its state node's capacity, keyed by the storage
     (:func:`flextool.process_outputs.out_storage.by_storage`)."""
-
-    periods = run_periods(s)
-    nodes = list(s.node_state)
-
-    # Create base dataframe with all combinations (node, period order)
-    index = pd.MultiIndex.from_product([nodes, periods], names=['node', 'period'])
-    results = pd.DataFrame(index=index)
-    results.columns.name = 'parameter'
-
-    # Existing capacity - filter to node_state only.  Uses
-    # ``entity_pre_existing`` (pre-invest baseline); see unit_capacity
-    # above for why carried-forward invest must not land here.
-    if nodes:
-        existing = par.entity_pre_existing[nodes].unstack()
-        results['existing'] = existing
-    else:
-        results['existing'] = pd.Series(dtype=float)
-
-    # Capacity coming online (invested) and in construction
-    results['invested'], results['in_construction'] = _invest_columns(par, s, v, s.node)
-
-    # Divested capacity - default to empty, overwrite if data exists
-    results['divested'] = pd.Series(dtype=float)
-    divest = _realized_divest(v)
-    if not divest.empty and len(divest.columns) > 0:
-        ed_node_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(s.node)]
-        unstacked_divest = divest.unstack()
-        ed_node_divest = ed_node_divest.intersection(unstacked_divest.index)
-        node_divest = ed_node_divest.get_level_values('entity').unique()
-        results['divested'] = unstacked_divest[ed_node_divest] * par.entity_unitsize[node_divest]  # was: v.invest, results['invested']
-    results['divested'] = _with_built_divested(results['divested'], par, v, s.node, results.index.names)
-
-    # Total capacity - filter to node_state only
-    if nodes:
-        results['total'] = r.entity_all_capacity[nodes].unstack()
-    else:
-        results['total'] = pd.Series(dtype=float)
-
-    results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
-    # The first level is the state node (its name may be lost to the column assignments above).
-    results.index = by_storage(results.index, s, level=0)
-    return to_storage_unit(results, s, axis="index"), 'storage_capacity_ed_p'
+    return to_storage_unit(by_storage(_capacity(par, s, v, r, s.node_state, "node"), s), s), "storage_capacity_ed_p"
 
 
 #: The columns of the retirement tables: the capacity leaving service at the start of a period, by cause.
@@ -208,8 +125,6 @@ def retirement_causes(cohorts, periods: list[str], floor=None):
     ``existing`` is no cause.  The first realized period has no end of life.  ``floor`` ``[e, d, floor]``: the noise
     floor of each capacity (``r.capacity_floor_d``); a fall or an end of life within the floors of the capacities it
     is the difference of is 0 (_solver_noise; floor 0 without a row)."""
-    import polars as pl
-
     rows = cohorts.filter(pl.col("d").is_in(periods))
     if rows.height == 0:
         return pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, **{c: pl.Float64 for c in RETIREMENT_CAUSES}})
@@ -265,41 +180,26 @@ def cohort_capacity(par, s, v, r, debug):
       (:func:`retirement_causes`).
 
     Over the periods of the capacity tables; none without a cohort table."""
-    import polars as pl
-
     frame = getattr(v, 'cohort_capacity', None)
     if frame is None or frame.height == 0:
         return []
     periods = run_periods(s)
     rows = frame.filter(pl.col("d").is_in(periods))
     capacity_floor = getattr(r, 'capacity_floor_d', None)
-    floor = None
-    if capacity_floor is not None and not capacity_floor.empty:
-        long = capacity_floor.rename_axis(index='d', columns='e').stack().rename('floor').reset_index()
-        floor = pl.DataFrame({"e": long["e"].astype(str).tolist(), "d": long["d"].astype(str).tolist(),
-                              "floor": long["floor"].astype(float).tolist()})
+    floor = (None if capacity_floor is None or capacity_floor.is_empty
+             else _long(capacity_floor).select(e="entity", d="period", floor="value"))
     causes = retirement_causes(frame, periods, floor)
     results = []
-    storages = storage_of_node(s)
     for name, members in _CLASSES:
-        entities = [str(e) for e in getattr(s, members)]
+        entity = pl.col("e").is_in(getattr(s, members).to_series().to_list())
         # A storage's capacity is its state node's, under the storage's name.
-        names = pl.col("e").replace(storages) if name == "storage" else pl.col("e")
-        cap = (rows.filter(pl.col("e").is_in(entities))
-                   .select(names.alias(name), "cohort", "kind", pl.col("d_on").alias("period_online"),
-                           pl.col("d_eol").fill_null("").alias("period_end_of_life"), pl.col("d").alias("period"),
-                           "capacity")
-                   .to_pandas())
-        cap = cap.set_index([name, *_COHORT_ROWS])
-        cap.columns.name = 'parameter'
-        if name == "storage":
-            cap = to_storage_unit(cap, s, axis="index")
-        results.append((cap, f'{name}_cohort_capacity_ed_p'))
-        gone = (causes.filter(pl.col("e").is_in(entities)).with_columns(names.alias("e"))
-                      .rename({"e": name, "d": "period"}).to_pandas())
-        gone = gone.set_index([name, 'period'])
-        gone.columns.name = 'cause'
-        if name == "storage":
-            gone = to_storage_unit(gone, s, axis="index")
-        results.append((gone, f'{name}_retirement_ed_p'))
+        names = pl.col("e").replace(storage_of_node(s)) if name == "storage" else pl.col("e")
+        cap = rows.filter(entity).select(names.alias(name), "cohort", "kind", pl.col("d_on").alias("period_online"),
+                                         pl.col("d_eol").fill_null("").alias("period_end_of_life"), pl.col("d").alias("period"), "capacity")
+        gone = causes.filter(entity).select(names.alias(name), pl.col("d").alias("period"), *RETIREMENT_CAUSES)
+        tables = ((cap, [name, *_COHORT_ROWS], ["capacity"], "parameter", f"{name}_cohort_capacity_ed_p"),
+                  (gone, [name, "period"], RETIREMENT_CAUSES, "cause", f"{name}_retirement_ed_p"))
+        for table, levels, columns, level, key in tables:
+            table = ResultTable(table.select(levels), pl.DataFrame({level: columns}), table.select(columns))
+            results.append((to_storage_unit(table, s) if name == "storage" else table, key))
     return results

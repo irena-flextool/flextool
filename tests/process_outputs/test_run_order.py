@@ -9,11 +9,12 @@ import polars as pl
 
 from flextool.process_outputs._run_order import RunOrder
 from flextool.result_table import ResultTable
+from tests._support.result_frames import given
 
 #: The run realizes p10 (t9, t10), then p5 (t10, t9: another timeset); p7 is an investment period only, solved between them.
-ORDER = RunOrder(SimpleNamespace(
+ORDER = RunOrder(given(SimpleNamespace(
     d_realize_dispatch_or_invest=pd.Index(["p10", "p7", "p5"], name="period"),
-    dt_realize_dispatch=pd.MultiIndex.from_tuples([("p10", "t9"), ("p10", "t10"), ("p5", "t10"), ("p5", "t9")], names=["period", "time"])))
+    dt_realize_dispatch=pd.MultiIndex.from_tuples([("p10", "t9"), ("p10", "t10"), ("p5", "t10"), ("p5", "t9")], names=["period", "time"]))))
 
 
 def _table(levels: list[str], rows: list[tuple]) -> ResultTable:

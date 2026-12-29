@@ -1,6 +1,6 @@
 import pandas as pd
 
-from flextool.process_outputs._pandas_bridge import annualize_dt_to_d
+from flextool.process_outputs._pandas_bridge import Tables, annualize_dt_to_d, as_series, index_labels
 from flextool.process_outputs._solver_noise import snap_within
 from flextool.process_outputs.calc_capacity_flows import flows_by_direction, flows_with_startup
 
@@ -156,16 +156,6 @@ def lines_by_period(lines: pd.DataFrame, entities=None, *, by_cause: bool = Fals
     out = lines.groupby(['period', 'line'], sort=False)['value'].sum().unstack('line')
     out = out.reindex(columns=names, fill_value=0.0).fillna(0.0)
     out.index.name = 'period'
-    out.columns.name = 'category'
-    return out
-
-
-def lines_by_entity(lines: pd.DataFrame, entities) -> pd.DataFrame:
-    """The cost lines of ``entities``: rows (period, entity), columns the lines of a cost table
-    (:data:`TABLE_LINES`) (CUR)."""
-    lines, names = _named(lines[lines['entity'].isin(list(entities))], False)
-    out = lines.pivot_table(index=['period', 'entity'], columns='line', values='value', aggfunc='sum')
-    out = out.reindex(columns=names, fill_value=0.0).fillna(0.0)
     out.columns.name = 'category'
     return out
 
@@ -539,6 +529,8 @@ def compute_costs(par, s, v, r) -> None:
     # The investment-type costs by cost line, each in the period its event is reported in (cost_lines), discounted
     # from the start of the run; the fixed costs in each period they are paid.
     r.cost_lines = cost_lines(par, s, v)
+    # The decisions behind them (units of the entity), which the capacity tables report too.
+    r.invest_with_fan, r.divest_with_fan = _invest_with_fan(v), _with_fan(v.divest, v.divest_fan)
     # The fixed cost of existing capacity: the user's existing capacity aged over its lifetime, in every period of
     # the run.  The capacity carried from earlier solves and the retirements are in the fixed costs of the capacity
     # in service (fixed_costs_in_service), so neither is charged here (a single solve: the same as
@@ -568,8 +560,9 @@ def compute_costs(par, s, v, r) -> None:
     # The last-resort slacks of the fixes of a market design's stages (out_market): only in a run that used one.
     from flextool.process_outputs.out_market import fix_slack_cost_lines
 
-    for line in fix_slack_cost_lines(v, s.dt_realize_dispatch).values():
-        r.costPenalty_dt = r.costPenalty_dt.add(line, fill_value=0.0)
+    steps = index_labels(s.dt_realize_dispatch)
+    for line in fix_slack_cost_lines(v, steps).values():
+        r.costPenalty_dt = r.costPenalty_dt.add(as_series(line), fill_value=0.0)
 
     r.cost_process_other_operational_cost_d = r.cost_process_other_operational_cost_dt.groupby('period').sum()
 
@@ -586,14 +579,14 @@ def compute_costs(par, s, v, r) -> None:
     # year's fee discounted like operations.  Not a slack penalty, but part of the total cost.
     from flextool.process_outputs.out_fees import fee_cost_lines
 
-    fee_dt, fee_period = fee_cost_lines(v, par, s.dt_realize_dispatch)
+    fee_dt, fee_period = fee_cost_lines(v, Tables(par), steps)
     r.costFee_d = pd.Series(dtype=float)
     for line in fee_dt.values():
-        r.costFee_d = r.costFee_d.add(line.groupby(level='period').sum()
+        r.costFee_d = r.costFee_d.add(as_series(line).groupby(level='period').sum()
                                       .mul(par.inflation_factor_operations_yearly, axis=0)
                                       .div(par.complete_period_share_of_year, axis=0).dropna(), fill_value=0)
     for line in fee_period.values():
-        r.costFee_d = r.costFee_d.add(line.mul(par.inflation_factor_operations_yearly).dropna(), fill_value=0)
+        r.costFee_d = r.costFee_d.add(as_series(line).mul(par.inflation_factor_operations_yearly).dropna(), fill_value=0)
     if len(r.costFee_d):
         r.costOper_and_penalty_d = r.costOper_and_penalty_d.add(r.costFee_d, fill_value=0)
 

@@ -13,18 +13,15 @@ from flextool.result_table import ResultTable
 def run_periods(s: SimpleNamespace) -> list[str]:
     """The periods of the capacity, retirement and cost tables (``s.d_realize_dispatch_or_invest``) in the run's order: each
     solve's periods in solve order (``_solve_sets._solve_period_order``), solves in run order, first appearance."""
-    periods = s.d_realize_dispatch_or_invest
-    return list(dict.fromkeys(map(str, periods.get_level_values("period"))))
+    return s.d_realize_dispatch_or_invest["period"].unique(maintain_order=True).to_list()
 
 
 class RunOrder:
-    """The order of the run whose sets are *s* (after ``drop_levels``)."""
+    """The order of the run whose sets are *s* (after ``drop_levels``; frames of labels)."""
 
     def __init__(self, s: SimpleNamespace) -> None:
         self._periods = run_periods(s)
-        steps = s.dt_realize_dispatch
-        self._steps = pl.DataFrame({level: [str(v) for v in steps.get_level_values(level)] for level in ("period", "time")},
-                                   schema={"period": pl.String, "time": pl.String}).with_row_index("__step")
+        self._steps = s.dt_realize_dispatch.select("period", "time").with_row_index("__step")
 
     def periods(self, periods: Iterable[str]) -> list[str]:
         """*periods* in the run's order; one that the run does not have after them, by name."""

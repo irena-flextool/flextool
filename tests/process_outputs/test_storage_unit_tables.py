@@ -180,17 +180,18 @@ def test_investment_dual_per_storage_unit(monkeypatch) -> None:
     import pandas as pd
 
     from flextool.process_outputs import out_ancillary
+    from tests._support.result_frames import output_frames, table
 
     period = pd.Index(["p2020"], name="period")
-    monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: pd.DataFrame(
-        {"R|state": [2.0], "P|state": [2.0]}, index=period).rename_axis("entity", axis=1))
+    monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: table(pd.DataFrame(
+        {"R|state": [2.0], "P|state": [2.0]}, index=period).rename_axis("entity", axis=1)))
     s = SimpleNamespace(
-        process_unit=[], process_connection=["R|flow", "P|flow"], node_state=["R|state", "P|state"],
+        process_unit=pd.Index([], name="process"), process_connection=pd.Index(["R|flow", "P|flow"], name="process"),
+        node_state=pd.Index(["R|state", "P|state"], name="node"),
         storage_state_node=pd.MultiIndex.from_tuples([("R", "R|state"), ("P", "P|state")], names=["storage", "node"]),
         storage_flow=pd.MultiIndex.from_tuples([("R", "R|flow"), ("P", "P|flow")], names=["storage", "process"]),
-        process_sink=pd.MultiIndex.from_tuples([("R|flow", "R|state"), ("P|flow", "P|state")]),
         storage_conversion={"R": C4})
-    tables = dict((name, frame) for frame, name in out_ancillary.investment_duals(None, s, None, None, False))
+    tables = output_frames(out_ancillary.investment_duals, None, s, None, None)
     duals = tables["dual_invest_effective_storage_d_e"]
     assert float(duals["R"].iloc[0]) == pytest.approx(2.0 * C4)
     assert float(duals["P"].iloc[0]) == pytest.approx(2.0)
@@ -203,21 +204,22 @@ def test_investment_dual_of_a_tied_storage_counts_its_flow(monkeypatch) -> None:
     import pandas as pd
 
     from flextool.process_outputs import out_ancillary
+    from tests._support.result_frames import output_frames, table
 
     period = pd.Index(["p2020"], name="period")
     values = {"R|state": [-1.0], "R|flow": [-4.0], "P|state": [-1.0], "P|flow": [-4.0]}
     s = SimpleNamespace(
-        process_unit=[], process_connection=["R|flow", "P|flow"], node_state=["R|state", "P|state"],
+        process_unit=pd.Index([], name="process"), process_connection=pd.Index(["R|flow", "P|flow"], name="process"),
+        node_state=pd.Index(["R|state", "P|state"], name="node"),
         storage_state_node=pd.MultiIndex.from_tuples([("R", "R|state"), ("P", "P|state")], names=["storage", "node"]),
         storage_flow=pd.MultiIndex.from_tuples([("R", "R|flow"), ("P", "P|flow")], names=["storage", "process"]),
-        process_sink=pd.MultiIndex.from_tuples([("R|flow", "R|state"), ("P|flow", "P|state")]),
         storage_tie=pd.MultiIndex.from_tuples([("R|flow", "R|state")], names=["process", "node"]),
         storage_conversion={})
     par = SimpleNamespace(entity_unitsize=pd.Series({"R|state": 100.0, "R|flow": 22.5, "P|state": 100.0,
-                                                      "P|flow": 22.5}))
-    monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: pd.DataFrame(
-        values, index=period).rename_axis("entity", axis=1))
-    tables = dict((name, frame) for frame, name in out_ancillary.investment_duals(par, s, None, None, False))
+                                                      "P|flow": 22.5}).rename_axis("entity"))
+    monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: table(pd.DataFrame(
+        values, index=period).rename_axis("entity", axis=1)))
+    tables = output_frames(out_ancillary.investment_duals, par, s, None, None)
     duals = tables["dual_invest_effective_storage_d_e"]
     assert float(duals["R"].iloc[0]) == pytest.approx(-1.9)
     assert float(duals["P"].iloc[0]) == pytest.approx(-1.0)

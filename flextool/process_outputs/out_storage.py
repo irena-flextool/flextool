@@ -83,6 +83,16 @@ def by_storage(table: ResultTable, s, level: str = "node") -> ResultTable:
     return replace(table, **{side: labels})
 
 
+def processes_by_storage(table: ResultTable, s) -> ResultTable:
+    """*table* with the internal connections of its column level ``process`` named by their storage, those of one storage summed; the level
+    keeps its name, so the storage is one provider among the units and connections (the process reserve tables)."""
+    names = dict(storage_flows(s).select("process", "storage").iter_rows())
+    if "process" not in table.columns.columns or not table.columns["process"].is_in(list(names)).any():
+        return table
+    renamed = replace(table, columns=table.columns.with_columns(pl.col("process").replace(names)))
+    return renamed.sum_columns(table.columns.columns, nothing="empty")
+
+
 def _unit_sizes(par) -> pl.DataFrame:
     return par.entity_unitsize.factors(node="entity")
 
