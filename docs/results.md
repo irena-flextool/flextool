@@ -743,14 +743,14 @@ network in that period: they have no values, and the solve is not known to be N-
     - *overload* — [MW] the largest flow above the rating after an outage, 0 when the line stays within its rating after all of them.
 - `n_1_worst_outage_dt_e` — each time step × (connection, parameter): the names of the outages. *outage* is the one of the loading and
   *overload_outage* the one of the overload, empty without an overload. The name is that of the line or `is_DC` connection that fails, with
-  `__all_circuits` when all its circuits or units fail together (`circuits_fail_together`). A unit, a storage or an `is_DC` connection
+  `__all_circuits` when all its circuits or units fail together (`large_failure_method` *whole_flow* with `virtual_unitsize`). Of a line with *whole_flow* the outage of one circuit is there for the line itself only: the loading of the other lines is the one after the outage of all circuits. A unit, a storage or an `is_DC` connection
   that leaves the network, and a line with a `large_failure_ratio` that splits it, has the reserve that replaces its power behind its name, *coal (primary up)*, and also the node or the reserve
   group where it has several; a storage with the name of a unit or connection is called *coal (storage) (primary up)*, with *(storage)* as in the [reserve tables](#reserves). It is no outage in a time step in which it loses nothing, as a storage that charges.
 - `n_1_loading_d_e` — each period × (connection, parameter): *loading_max* [-], the largest loading; *overload_hours* [h/a], the hours a
   year with an overload; *overload_energy* [MWh/a], the overload that the model paid `penalty_n_1_overload` for, summed over the period
   and scaled to a full year. The energy times the penalty is the *N-1 overload penalty* of the costs.
 - `n_1_worst_outage_d_e` — each period × (connection, parameter): the *outage* behind the largest loading, its *time* step, and in
-  *outage_kind* what fails: *line*, *circuit* (one circuit of the line), *all_circuits*, *link* (an `is_DC` connection), *link_unit* (one of its
+  *outage_kind* what fails: *line*, *circuit* (one circuit of the line; all of it where only one is in service), *all_circuits*, *link* (an `is_DC` connection), *link_unit* (one of its
   circuits), *link_all_units*, *unit* or *storage* (the part of it that its `large_failure_method` lets fail). *overload_outage*, *overload_outage_kind* and *overload_time* are the same for the largest overload of the period.
 - `n_1_lost_dt_e` and `n_1_lost_d_e` — [MW] each time step, and the largest of each period, × outage: the power lost by an outage that
   splits the network: the flow of what fails, less what reserve replaces on the side that received it. Reserve replaces it only where the line has a

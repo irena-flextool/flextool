@@ -5,10 +5,12 @@
 ### Improvements
 - **N-1 security of a DC power-flow network**: with the new `transfer_method` *dc_power_flow_n_1* of a group, the flows after the
   loss of any one line stay within the lines' ratings, without a change of the dispatch.
-  - An outage is one line, one circuit of a line with `virtual_unitsize`, or an `is_DC` connection inside the network.  With
-    `circuits_fail_together` on a connection all its circuits can fail at once.
+  - An outage is one line or an `is_DC` connection inside the network.  Of a connection with several circuits (`virtual_unitsize`) all fail at once, and
+    the circuits that are left when one fails are checked too.  With `large_failure_method` *equal_circuit_share* one circuit fails.  The large_failure
+    reserve counts the same loss.
   - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability`.  The outage of
-    the last one is the outage of the line.  The large_failure reserve counts the same circuits with `large_failure_method` *equal_circuit_share*.
+    the last one is the outage of the line.
+  - `n_1_outage_method` *lines* of the group leaves the units, the storages and the `is_DC` connections that leave the network out of the outages.
   - Units, storages (while they discharge) and `is_DC` connections that leave the network are outages too, when a large_failure reserve
     covers them: the reserve that replaces their power must fit through the lines.  Who deploys the reserve after an outage is chosen
     freely, which is optimistic against droop.  A day of the IEEE 118-node network with ten units
