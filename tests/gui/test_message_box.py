@@ -107,6 +107,30 @@ def test_ask_returns_the_answer_of_the_button_invoked_by_name(host, name, expect
     assert seen["transient"] == str(host)
 
 
+@pytest.mark.parametrize(("ticks", "button", "expected"), [
+    (0, "convert", ("convert", False)), (1, "convert", ("convert", True)), (2, "convert", ("convert", False)),
+    (1, "cancel", (None, True))])
+def test_a_question_with_an_option_tells_whether_it_was_ticked(host, ticks, button, expected) -> None:
+    errors: list[BaseException] = []
+    seen: dict[str, object] = {}
+
+    def press(box: MessageBox) -> None:
+        option = box.body.nametowidget("option")
+        seen["text"], seen["on"] = str(option.cget("text")), option.instate(["selected"])
+        box.update()
+        seen["above"] = option.winfo_y() < box.body.nametowidget("buttons").winfo_y()
+        for _ in range(ticks):
+            option.invoke()
+        _button(box, button).invoke()
+
+    _when_open(host, press, errors)
+    answer = message_box.ask_with_option(host, "Convert to Excel?", "A text.", option="Only needed sheets",
+                                         buttons=(("Convert", "convert"), ("Cancel", None)))
+    assert not errors, errors
+    assert answer == expected
+    assert seen == {"text": "Only needed sheets", "on": False, "above": True}     # off at first
+
+
 def test_escape_and_window_button_give_none(host) -> None:
     errors: list[BaseException] = []
     _when_open(host, lambda box: key(box, "<Escape>"), errors)

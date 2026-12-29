@@ -31,6 +31,13 @@
   descriptions, and a description of several lines made its row, and the data on it, several lines high.  Now each line of a description
   is on a row of its own, in a white box with a thin line between the parameters.  A workbook that you have keeps its high rows until it
   is exported again; the import reads both.
+- **An input workbook with only the sheets and parameters that the model needs.**  Tick **Only needed sheets and parameters** when you
+  **Convert** a database to Excel, or export with the new `--omit-empty-sheets` (and `--omit-empty-columns`, which there was before): the
+  sheets without data rows are left out, 56 of 106 for the examples of FlexTool.  Sheets that only name entities stay, so the import
+  gives the same database.  **Update to current version** keeps this form of a workbook; one that was shortened in another way gets all
+  sheets, as before.
+- **The navigate sheet of an exported workbook has no gaps.**  Rows and groups without a sheet in the workbook take no room, and the sheets
+  that were missing from it (such as `connection_node_node` and `storage_profile_t`) are listed last.
 - **FlexTool 3.x workbooks are imported in about half the time** (3 s instead of 5 s for a large model).
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
   4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).  The raw

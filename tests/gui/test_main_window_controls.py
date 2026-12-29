@@ -23,6 +23,7 @@ from tkinter import simpledialog
 import pytest
 
 from flextool.gui.db_editor_integration import DbEditorManager
+from flextool.gui.dialogs.message_box import MessageBox
 from flextool.gui.execution_manager import ExecutionManager
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON, MainWindow, _outputs
 from flextool.gui.settings_io import load_project_settings
@@ -138,6 +139,23 @@ def test_convert_makes_a_workbook_of_the_database(main, monkeypatch: pytest.Monk
     pump(main, lambda: sorted(main.input_sources_tree.get_children()) == ["ghost:1", "input_sources/model.xlsx"],
          timeout=20)
     assert (tmp_path / "projects" / "P" / "converted" / "model.sqlite").is_file()
+
+
+def test_convert_with_only_the_needed_sheets(main, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """The check box of the question is off at first; ticked, the command leaves out empty sheets and columns."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(ExecutionManager, "stream_child", lambda self, _job, cmd, **_kw: commands.append(cmd) or 1)
+
+    def tick_and_convert(box) -> None:
+        option = box.nametowidget(f"{box.body}.option")
+        assert str(option.cget("text")) == "Only needed sheets and parameters" and not option.instate(["selected"])
+        press(option)
+        press(box.nametowidget(f"{box.body}.buttons.convert"))
+
+    with in_dialog(main, MessageBox, tick_and_convert):
+        _by_button("convert_source_btn")(main)
+    pump(main, lambda: bool(commands), timeout=20)
+    assert commands[0][-3:] == ["--units-row", "--omit-empty-sheets", "--omit-empty-columns"]
 
 
 @pytest.mark.parametrize("way", [_by_button("delete_source_btn"), _by_menu("Delete")], ids=["button", "menu"])
