@@ -16,6 +16,7 @@ two are compared with each other in more kinds of models: every rating as before
 """
 from __future__ import annotations
 
+import copy
 import random
 
 import highspy
@@ -23,9 +24,11 @@ import numpy as np
 import polars as pl
 import pytest
 
+from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.model._n_1_security import candidates
+from flextool.engine.output._n_1_report import line_report
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8, write_run_outputs
-from tests.model._n_1_db import ROLLING, SOLVE, names
+from tests.model._n_1_db import ROLLING, SOLVE, names, rating_rows
 
 pytestmark = pytest.mark.solver
 
@@ -303,7 +306,7 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
 
 @pytest.mark.parametrize("kind", ["ratio_1", "coarse", "invest", "rolls", "integers"])
 @pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
-def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, kind, save_memory) -> None:
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, capsys, kind, save_memory) -> None:
     """The violated outages alone give the cost of all of them (guards ``_n_1_rounds`` and ``_n_1_check``, which only one side uses), with
     HiGHS in this process and, as with ``--save-memory``, in one of its own."""
     seeds = {"coarse": range(30, 42), "integers": (3, 4)}.get(kind, range(20, 26))
@@ -335,3 +338,12 @@ def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, kind, save_
     assert cost["violated_constraints"] == pytest.approx(cost["all_constraints"], rel=1e-7)
     assert all(r is None for r in rows["all_constraints"])
     assert all(0 < 2 * r.height < rows_of_all(step) for r, step in zip(rows["violated_constraints"], steps.values()))
+    # The console says "secure" only without an overload in the report, and counts the rows that the LP has.
+    said = [line.split(": ", 1)[1] for line in capsys.readouterr().out.splitlines() if line.startswith("N-1 security of solve")]
+    for step, line in zip(steps.values(), said, strict=True):
+        d = step.flex_data
+        over = line_report(d, step.solution, Steps(d, None))["overload"].max()
+        assert line.startswith("N-1 secure") == (over == 0.0) and (over == 0.0 or f"up to {over:.4g} MW" in line)
+        whole = copy.copy(d)
+        whole.n_1_rows = None
+        assert f"({rating_rows(d)} of {rating_rows(whole)} rows)" in line

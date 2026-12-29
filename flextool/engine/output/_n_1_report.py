@@ -20,8 +20,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import polars as pl
 
-from flextool.engine.model._n_1_flows import ARC, Steps, arc_flows, flows_after_outages, named
-from flextool.engine.model._n_1_security import injection_plan
+from flextool.engine.model._n_1_flows import ARC, TOLERANCE, OutageFlows, Steps, arc_flows, checked_pairs, flows_after_outages, named
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
@@ -34,25 +33,41 @@ if TYPE_CHECKING:
 
 LINE_PREFIX = "n_1_line"
 LOST_PREFIX = "n_1_lost"
-#: An outage takes the place of an earlier one by name only when the line is fuller after it, or further above its rating, by more
-#: than this (a share of the rating; MW on a line without rating), and an overload is more than this: a line that is exactly full, and
-#: equal outages, differ by the rounding of the solver.
-TIE = 1e-6
 
 
-def _checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
-    """``(p, o, d, c, own, factor, share)`` of ``n_1_pair``, one pair per line and case for the outages that change nothing, and every pair
-    of the outages that take power from the network (whether they change something depends on the solution)."""
-    unchanged = dict(own=1.0, factor=0.0, share=1.0)
-    parts = [] if d.n_1_pair is None else [named(d.n_1_pair, "p", "o", "d", "c", "own", "factor", "share")]
-    if d.n_1_unaffected is not None:
-        parts.append(named(d.n_1_unaffected, "p", "o", "d", "c").with_columns(**unchanged))
-    injection = injection_plan(d)
-    if injection is not None:
-        in_service = named(d.n_1_transfer, "p", "d", "c").unique()
-        parts.append(named(d.n_1_injection_line, "o", "p").join(injection.steps.select("o", "d", "c").unique(), on="o")
-                     .join(in_service, on=["p", "d", "c"]).select("p", "o", "d", "c").with_columns(**unchanged))
-    return pl.concat(parts) if parts else None
+class _Overloads:
+    """The largest overload of each line and step over the outages that :meth:`add` gets, in the order of their names::
+
+        mw       = max_o (|flow_after| − rating_after)    MW  ``[line, step]``, 0 where no outage is more than the tolerance above the rating
+        outage   the row of the outage that causes it, −1 without one
+    """
+
+    def __init__(self, flows: OutageFlows) -> None:
+        self._rating, self._tolerance = flows.rating, flows.tolerance
+        self.mw, self.outage = np.zeros(flows.rating.shape), np.full(flows.rating.shape, -1, dtype=np.int64)
+
+    def add(self, outage: int, at: tuple[np.ndarray, np.ndarray], after: np.ndarray, share: np.ndarray) -> None:
+        above = np.abs(after) - share * self._rating[at]
+        more = above > self.mw[at] + self._tolerance[at]
+        line, step = np.nonzero(more)
+        cells = at[0][line, 0], at[1][0, step]
+        self.mw[cells], self.outage[cells] = above[more], outage
+
+
+def largest_overload(d: "FlexData", sol: "Solution") -> "tuple[float, str, str] | None":
+    """The largest *overload* of :func:`line_report` in all steps of the solve, realized or not: ``(MW, line, outage)``; None when no line is
+    above its rating after any outage in any step."""
+    pairs = checked_pairs(d)
+    flows = None if pairs is None else flows_after_outages(d, sol, Steps(d, None), pairs)
+    if flows is None:
+        return None
+    overloads = _Overloads(flows)
+    for block in flows:
+        overloads.add(*block)
+    line, step = np.unravel_index(int(overloads.mw.argmax()), overloads.mw.shape)
+    if overloads.outage[line, step] < 0:
+        return None
+    return float(overloads.mw[line, step]), flows.lines["p"][int(line)], flows.outages["o"][int(overloads.outage[line, step])]
 
 
 def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
@@ -63,37 +78,35 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
                        that takes power from the network with the reserve that replaces it in the solution (``_n_1_flows``)
         rating_after = share[l,o] · R_l                       MW, R_l as in the rows of the model
 
-    of the outage o with the largest |flow_after| / rating_after (|flow_after| where the rating is 0), and
+    of the outage o with the largest |flow_after| / rating_after (over the scale of the line where the rating is 0), and
 
         overload     = max_o (|flow_after| − rating_after)    MW, at least 0; its outage is empty where it is 0
         priced       = vq_n_1_overload_forward + _back        MW, what the model priced
         cost         = priced · penalty_n_1_overload[g(l)] · hours      CUR, g(l) the group of the line
 
-    Of equal outages the first by name.  A line has no row in a step without a checked outage, and none at all with an unlimited
+    An outage takes the place of an earlier one by name only when the line is fuller after it, or further above its rating, by more than the
+    tolerance of ``_n_1_flows``, and an overload is more than that: a line that is exactly full, and equal outages, differ by the rounding of
+    the solver.  A line has no row in a step without a checked outage, and none at all with an unlimited
     capacity.  ``hours`` are those the step counts for: its duration times its weight."""
-    pairs = _checked_pairs(d)
+    pairs = checked_pairs(d)
     if pairs is None or steps.frame.height == 0:
         return None
     flows = flows_after_outages(d, sol, steps, pairs)
     if flows is None:
         return None
     lines, outages, rating = flows.lines, flows.outages, flows.rating
-    limit = np.where(rating > 0.0, rating, 1.0)
     worst = np.full(rating.shape, -1.0)
     flow_after, share_left = np.zeros(rating.shape), np.ones(rating.shape)
     after_outage = np.full(rating.shape, -1, dtype=np.int64)
-    overload, over_outage = np.zeros(rating.shape), np.full(rating.shape, -1, dtype=np.int64)
+    overloads = _Overloads(flows)
     # In the order of the names, so that the first of equal outages stays.
     for outage, at, after, share in flows:
-        loading = np.abs(after) / (share * limit[at])
-        fuller = loading > worst[at] + TIE
+        loading = np.abs(after) / (share * flows.scale[at])
+        fuller = loading > worst[at] + TOLERANCE
         for whole, new in ((worst, loading), (flow_after, after), (share_left, np.broadcast_to(share, after.shape)),
                            (after_outage, np.full(after.shape, outage))):
             whole[at] = np.where(fuller, new, whole[at])
-        above = np.abs(after) - share * rating[at]
-        more = above > overload[at] + TIE * limit[at]
-        overload[at] = np.where(more, above, overload[at])
-        over_outage[at] = np.where(more, outage, over_outage[at])
+        overloads.add(outage, at, after, share)
 
     line, step = np.nonzero((after_outage >= 0) & np.isfinite(rating))
     if len(line) == 0:
@@ -106,13 +119,13 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
                            lines, per=("d",))
     kinds = outages.join(named(d.n_1_outage, "o", "kind"), on="o", how="left", maintain_order="left")
     at = (line, step)
-    over = pl.Series(over_outage[at])
+    over = pl.Series(overloads.outage[at])
     over = over.set(over < 0, None)
     return pl.DataFrame({
         "period": steps.frame["d"][step], "time": steps.frame["t"][step], "connection": lines["p"][line],
         "flow_after": flow_after[at], "rating_after": (share_left * rating)[at],
         "outage": kinds["o"][after_outage[at]], "outage_kind": kinds["kind"][after_outage[at]],
-        "overload": overload[at], "overload_outage": kinds["o"].gather(over), "overload_outage_kind": kinds["kind"].gather(over),
+        "overload": overloads.mw[at], "overload_outage": kinds["o"].gather(over), "overload_outage_kind": kinds["kind"].gather(over),
         "priced": priced[at], "hours": hours[step], "cost": (priced * price)[at] * hours[step].to_numpy()})
 
 

@@ -22,6 +22,8 @@
   - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
     of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  A solve chooses this
     itself above 100 000 rows; `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
+    Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
+    N-1 secure, by the same rule as the result tables.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
   The upgrade renames the values of a database.  An Excel workbook that an earlier FlexTool exported can still be imported.
 - **Leaving DC power flow out of a solve has a parameter of its own**, `solve.reduce_network_detail_method` (*none*,

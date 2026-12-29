@@ -4,7 +4,7 @@ Equal reactances of 0.1 p.u. at base 100 give a susceptance of 1000.  gA at A co
 tests."""
 from __future__ import annotations
 
-from tests.engine._unit_db import b64
+from tests.engine._unit_db import b64, build, cstr_over
 
 SOLVE = "y2020_2day_dispatch"
 STEPS = ("t0001", "t0002")
@@ -57,3 +57,10 @@ def double_line(*, together: bool = False, **kwargs) -> tuple[list, list]:
 def group_of(name: str, *connections: str, **values) -> tuple[list, list]:
     return ([["group", name, None]] + [["group__connection", [name, c], None] for c in connections],
             [["group", name, k, b64(v)] for k, v in values.items()])
+
+
+def rating_rows(d) -> int:
+    """The rows of the outages of lines and links in the LP of the data *d*, one per coarse step where they are averaged over it."""
+    problem = build(d)
+    found = [cstr_over(problem, f"n_1_rating_{side}{coarse}") for side in ("forward", "back") for coarse in ("", "_coarse")]
+    return sum(rows.height for rows in found if rows is not None)

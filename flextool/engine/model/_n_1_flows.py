@@ -16,7 +16,7 @@ import polars as pl
 
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.model._n_1_injection import CELL, InjectionPlan, shifts
-from flextool.engine.model._n_1_security import line_rates
+from flextool.engine.model._n_1_security import injection_plan, line_rates
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
 from flextool.engine.output._reserve_report import one_unit_lost
@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
 
 ARC = ("p", "source", "sink")
+#: A flow after an outage is above the rating of the line when it is more than this share of the rating above it: the noise of a solver.
+#: The one limit for the rows that a solve is repeated with, for the tables and for the statement that a solve is N-1 secure.
+TOLERANCE = 1e-6
 #: What fails brings nothing in a step where it loses less than this, MW: the noise of a solver.
 NO_LOSS = 1e-5
 
@@ -86,16 +89,25 @@ class OutageFlows:
                  outage that takes power from the network f_l + Σ_n (± (Φ[l,n] − Φ[l,u])) · deployed[o,n], NaN in the steps where
                  what fails brings nothing: no outage there
         share    share[l,o], one column: the rating after this outage is ``share · rating[at]``
+
+    ``scale`` ``[line, step]``, MW: the rating that differences are measured against (:func:`rating_scale`), also of a line that may carry
+    nothing.  ``tolerance`` = :data:`TOLERANCE` · scale.
     """
 
     lines: pl.DataFrame
     outages: pl.DataFrame
     rating: np.ndarray
+    scale: np.ndarray
     steps: Steps
     pairs: pl.DataFrame
     before: np.ndarray
     lost: np.ndarray
     deployed: "dict[int, _Deployed]"
+
+    @property
+    def tolerance(self) -> np.ndarray:
+        """``[line, step]`` MW, a new array at each call."""
+        return TOLERANCE * self.scale
 
     def __iter__(self) -> "Iterator[tuple[int, tuple[np.ndarray, np.ndarray], np.ndarray, np.ndarray]]":
         for (period, outage, case), pair in self.pairs.group_by("d", "outage", "c", maintain_order=True):
@@ -138,8 +150,6 @@ def _deployments(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataF
 
     The flows of the first are within the limits of the rows, also when they are scaled down: they lie between the flows before the outage and
     those of the variables.  The lines on which the second have an effect have no row because no deployment of the loss can overload them."""
-    from flextool.engine.model._n_1_security import injection_plan
-
     found = injection_plan(d)
     if found is None:
         return {}
@@ -224,6 +234,32 @@ def _losses(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame)
     return {o: (of_loss[i], of_short[group[tuple(key)]]) for i, (o, *key) in enumerate(outages.select("o", *keys).iter_rows())}
 
 
+def checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
+    """Every pair that N-1 security checks, for :func:`flows_after_outages`: ``(p, o, d, c, own, factor, share)`` of ``n_1_pair``, one pair
+    per line and case for the outages that change nothing, and every pair of the outages that take power from the network (whether they
+    change something depends on the solution)."""
+    unchanged = dict(own=1.0, factor=0.0, share=1.0)
+    parts = [] if d.n_1_pair is None else [named(d.n_1_pair, "p", "o", "d", "c", "own", "factor", "share")]
+    if d.n_1_unaffected is not None:
+        parts.append(named(d.n_1_unaffected, "p", "o", "d", "c").with_columns(**unchanged))
+    injection = injection_plan(d)
+    if injection is not None:
+        in_service = named(d.n_1_transfer, "p", "d", "c").unique()
+        parts.append(named(d.n_1_injection_line, "o", "p").join(injection.steps.select("o", "d", "c").unique(), on="o")
+                     .join(in_service, on=["p", "d", "c"]).select("p", "o", "d", "c").with_columns(**unchanged))
+    return pl.concat(parts) if parts else None
+
+
+def rating_scale(rating: np.ndarray, network: np.ndarray) -> np.ndarray:
+    """``[line, step]``: the *rating*; where it is 0 the largest one (of a line with a limit) in the *network* ``[line]`` in the step, and 1 MW
+    where that is 0 too."""
+    limited = np.where(np.isfinite(rating), rating, 0.0)
+    largest = np.zeros_like(rating)
+    for one in np.unique(network):
+        largest[network == one] = limited[network == one].max(axis=0)
+    return np.where(rating > 0.0, rating, np.where(largest > 0.0, largest, 1.0))
+
+
 def flows_after_outages(d: "FlexData", sol: "Solution", steps: Steps, pairs: pl.DataFrame) -> "OutageFlows | None":
     """The flows after the outages of *pairs* ``(p, o, d, c, own, factor, share)`` (:func:`named`; the columns of
     ``n_1_pair``; own 1 and factor 0 for the outages that take power from the network, which this function knows by their name) in the *steps*;
@@ -251,6 +287,8 @@ def flows_after_outages(d: "FlexData", sol: "Solution", steps: Steps, pairs: pl.
     with np.errstate(invalid="ignore"):         # an unlimited capacity in a step of rate 0
         rating = steps.grid(line_rates(d, lines), lines, "rate") * steps.grid(capacity, lines, per=("d",))
     rating = np.where(rating < NO_CAPACITY, 0.0, rating)
+    network = (lines.join(named(d.n_1_line_group, "p", "g").sort("p", "g").unique("p", keep="first"), on="p", how="left", maintain_order="left")
+               ["g"].fill_null("").rank("dense").to_numpy())
     pairs = (pairs.join(lines.with_row_index("line"), on="p").join(outages.with_row_index("outage"), on="o")
              .sort("d", "outage", "c", "line"))
-    return OutageFlows(lines, outages, rating, steps, pairs, before, lost, _deployments(d, sol, steps, outages, lines))
+    return OutageFlows(lines, outages, rating, rating_scale(rating, network), steps, pairs, before, lost, _deployments(d, sol, steps, outages, lines))

@@ -17,19 +17,24 @@ as well: 453 000."""
 from __future__ import annotations
 
 import gc
+import re
 import weakref
 
+import numpy as np
 import polars as pl
 import pytest
 
 from flextool.engine import run_chain_from_db
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.model._n_1_check import N1Check
+from flextool.engine.model._n_1_flows import Steps, rating_scale
+from flextool.engine.output._n_1_report import line_report
 from flextool.engine.solve._orchestration import _cascade, _n_1_rounds
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
 from flextool.run_record import RunRecorder, set_active, set_log_only_sink
 from flextool.run_warnings import tally
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, unitsize, utf8
-from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, dc_model, names, triangle
+from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, dc_model, names, rating_rows, triangle
 
 pytestmark = pytest.mark.solver
 
@@ -85,6 +90,12 @@ def _case_v2(*extra) -> tuple[list, list]:
     return dc_model(lines, 180.0, units={"gA": 20.0, "gB": 50.0, "gC": 30.0}, extra=extra)
 
 
+def _statement(capsys) -> str:
+    """What the console says at the end of the last sub-solve."""
+    start = "N-1 security of solve "
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith(start)][-1].split(": ", 1)[1]
+
+
 def _ratios(costs: list[float]) -> list[float]:
     return [cost / costs[0] for cost in costs]
 
@@ -99,7 +110,7 @@ def test_one_round(tmp_path_factory, monkeypatch, solves, capsys, save_memory) -
     assert {line for line, _outage in solves[1][0]} == {"ab", "ac", "cb"}
     assert _ratios(solves.costs) == pytest.approx([1.0, 6000.0 / 4500.0], rel=1e-6)
     assert _mw(step, "gA") == dict.fromkeys(STEPS, 100.0) and _mw(step, "gB") == dict.fromkeys(STEPS, 80.0)
-    assert f"N-1 security of solve {SOLVE}: N-1 secure after 2 solves (12 of 24 rows)" in capsys.readouterr().out
+    assert _statement(capsys) == "N-1 secure after 2 solves (12 of 24 rows)"
 
 
 def test_an_outage_that_only_the_new_dispatch_does_not_survive(tmp_path_factory, solves) -> None:
@@ -114,8 +125,42 @@ def test_an_overload_that_is_cheaper_than_avoiding_it(tmp_path_factory, solves, 
     [step] = _run(tmp_path_factory, "rounds_v3", triangle(units={"gA": 20.0}, extra=extra))
     assert _ratios(solves.costs) == pytest.approx([1.0, 453.0 / 303.0], rel=1e-6)
     assert _mw(step, "gA") == dict.fromkeys(STEPS, 150.0)
-    shown = capsys.readouterr().out
-    assert "not N-1 secure after 2 solves" in shown and ": N-1 secure" not in shown
+    # Two rows a line, one of each outage: all three lines have 50 MW too much.
+    assert _statement(capsys) == "not N-1 secure after 2 solves (12 of 24 rows): up to 50 MW above the rating on ab after ac"
+
+
+def test_an_overload_in_one_hour_of_a_coarse_step(tmp_path_factory, capsys) -> None:
+    """ab and ab2 of 85 MW between A and B, which balance over two hours; ad-db beside them, out of service in the first.  Demand 100 at B.  With f on
+    each of the two, ad-db carries f/2 in the second hour: 4 f + f/2 = 200, f = 44.44.  With ab2 out ab carries 2 f = 88.89 in the first hour, 3.889 too
+    much, and 5/3 f = 74.07 in the second.  Their mean, 81.48, is within the rating: no row is broken, but the network is not secure."""
+    small, big = {"existing": 85.0, "reactance": 0.1}, {"existing": 1000.0, "reactance": 0.1}
+    [step] = _run(tmp_path_factory, "rounds_one_hour", dc_model(
+        {"ab": ("A", "B", small), "ab2": ("A", "B", small), "ad": ("A", "D", big),
+         "db": ("D", "B", {**big, "availability": by_index("time", dict(zip(STEPS, (0.0, 1.0))))})},
+        100.0, units={"gA": 20.0}, extra=[VIOLATED, ["group", "two", "new_stepduration", b64(2.0)]],
+        entities=[["group", "two", None], ["group__node", ["two", "A"], None], ["group__node", ["two", "B"], None]]))
+    report = line_report(step.flex_data, step.solution, Steps(step.flex_data, None))
+    assert report.filter(pl.col("overload") > 0.0).select("connection", "time", "overload").rows() == [
+        (line, "t0001", pytest.approx(200.0 / 4.5 * 2.0 - 85.0, abs=1e-4)) for line in ("ab", "ab2")]
+    assert re.fullmatch(r"not N-1 secure after 1 solve \(0 of \d+ rows\): up to 3\.889 MW above the rating on (ab after ab2|ab2 after ab)",
+                        _statement(capsys))
+
+
+def test_the_tolerance_goes_by_the_rating(tmp_path_factory, capsys) -> None:
+    """Case A in GW: lines of 0.1 and a demand of 0.100009, of which gA may give 0.1: 2 + 50 x 0.000009 = 2.00045.  Without the rows 2.00018."""
+    lines = {name: (a, b, {"existing": 0.1, "reactance": 0.1}) for name, a, b in (("ab", "A", "B"), ("ac", "A", "C"), ("cb", "C", "B"))}
+    for how in ("all_constraints", "violated_constraints"):
+        [step] = _run(tmp_path_factory, f"rounds_gw_{how}", dc_model(lines, 0.100009, extra=[method(how)]))
+        assert step.obj / 8760.0 == pytest.approx(2.00045, rel=1e-6), how
+        assert line_report(step.flex_data, step.solution, Steps(step.flex_data, None))["overload"].max() == 0.0
+    assert _statement(capsys).startswith("N-1 secure after 2 solves")
+
+
+def test_the_tolerance_of_a_line_without_rating() -> None:
+    """The largest rating of its network in the step takes the place of a rating of 0 (a line that the solve retires), not that of a line without a
+    limit; 1 MW in a network where no line may carry anything."""
+    rating = np.array([[0.0, 50.0], [100.0, 0.0], [np.inf, np.inf], [0.0, 7.0]])
+    assert rating_scale(rating, np.array([1, 1, 1, 2])).tolist() == [[100.0, 50.0], [100.0, 50.0], [np.inf, np.inf], [1.0, 7.0]]
 
 
 def test_the_run_stops_when_the_rounds_do_not_end(tmp_path_factory, monkeypatch) -> None:
@@ -159,6 +204,26 @@ def test_a_first_guess_has_a_limit(tmp_path_factory, monkeypatch, solves) -> Non
     assert solves[0][0] == [("ac", "ab")]
 
 
+def test_a_first_guess_takes_no_more_memory_than_its_rows(tmp_path_factory, monkeypatch) -> None:
+    """Of 6 pairs in 48 hours, 96 rows each, a guess of one, and one of all with room for one: no table of more than those 48 cells."""
+    ents, vals = triangle(extra=[method("all_constraints")])
+    vals = [[*v[:3], by_index("period", {"t0001": 48.0})] if v[2] == "timeset_duration" else v for v in vals]
+    [step] = _run(tmp_path_factory, "rounds_guess_memory", (ents, vals))
+    check, real, heights = N1Check(step.flex_data), pl.DataFrame.join, []
+    pairs = step.flex_data.n_1_pair.select(pl.col("p", "o").cast(pl.Utf8), steps=pl.lit(1)).filter(pl.col("p") != pl.col("o"))
+    one = pairs.filter((pl.col("p") == "ab") & (pl.col("o") == "ac"))
+
+    def join(self, *args, **kwargs):
+        out = real(self, *args, **kwargs)
+        heights.append(out.height)
+        return out
+
+    monkeypatch.setattr(pl.DataFrame, "join", join)
+    for guess, limit in ((one, 100_000), (pairs, 100)):
+        assert len(check.rows_of_pairs(guess, limit)) == 48
+    assert max(heights) == 48
+
+
 @pytest.mark.parametrize("how, limit, in_rounds", [("automatic", 23, True), ("automatic", 24, False), ("all_constraints", 0, False)])
 def test_automatic_goes_by_the_number_of_rows(tmp_path_factory, monkeypatch, solves, how, limit, in_rounds) -> None:
     """3 lines, 2 other outages each, 2 steps, 2 directions: 24 rows."""
@@ -179,15 +244,8 @@ def test_the_lines_are_reinforced(tmp_path_factory, solves) -> None:
     assert built == {line: pytest.approx(50.0, abs=1e-3) for line in lines} and len(solves) == 2
 
 
-@pytest.mark.parametrize("how", ["all_constraints", "violated_constraints"])
-def test_coarse_steps_of_two_lengths(tmp_path_factory, how) -> None:
-    """ab and ab2 (30 MW) between A and B, which balance over 4 hours; ac and cb over C, which balances over 2.  Demand 20 at B, at C 160 in the
-    first two hours and 0 in the others; gA alone.  With f on ab and on ab2 and c the demand at C, ac carries (f + c)/2 and cb (f - c)/2, so
-    2.5 f = 20 + 80/2: f = 24.
-    With ab2 out ab carries 5/3 f = 40, 10 too much, in a row over 4 hours.  With ac out it carries 1.25 f + c/4 = 70 and 30, 40 and 0 too
-    much, in rows over 2 hours.  So the overload is 40 in the first two hours and 0 in the others, whose mean, 20, covers the row over 4 hours.
-    The same on ab2.  Of ab the first solve adds the row of ac in the first two hours and that of ab2.
-    100 MW at 20 CUR/MWh, and 2 lines with 20 MW on average at 1000."""
+def _two_lengths(how: str) -> tuple[list, list]:
+    """The model of :func:`test_coarse_steps_of_two_lengths`."""
     big = {"existing": 1000.0, "reactance": 0.1}
     small = {"existing": 30.0, "reactance": 0.1}
     hours = [f"t{i:04d}" for i in range(1, 5)]
@@ -197,9 +255,39 @@ def test_coarse_steps_of_two_lengths(tmp_path_factory, how) -> None:
                                  ["node", "C", "inflow", by_index("time", dict(zip(hours, (-160.0, -160.0, 0.0, 0.0))))]],
                           entities=[["group", "four", None], ["group", "two", None], ["group__node", ["four", "A"], None],
                                     ["group__node", ["four", "B"], None], ["group__node", ["two", "C"], None]])
-    vals = [[*v[:3], by_index("period", {"t0001": 4.0})] if v[2] == "timeset_duration" else v for v in vals]
-    [step] = _run(tmp_path_factory, f"rounds_two_lengths_{how}", (ents, vals))
+    return ents, [[*v[:3], by_index("period", {"t0001": 4.0})] if v[2] == "timeset_duration" else v for v in vals]
+
+
+@pytest.mark.parametrize("how", ["all_constraints", "violated_constraints"])
+def test_coarse_steps_of_two_lengths(tmp_path_factory, how) -> None:
+    """ab and ab2 (30 MW) between A and B, which balance over 4 hours; ac and cb over C, which balances over 2.  Demand 20 at B, at C 160 in the
+    first two hours and 0 in the others; gA alone.  With f on ab and on ab2 and c the demand at C, ac carries (f + c)/2 and cb (f - c)/2, so
+    2.5 f = 20 + 80/2: f = 24.
+    With ab2 out ab carries 5/3 f = 40, 10 too much, in a row over 4 hours.  With ac out it carries 1.25 f + c/4 = 70 and 30, 40 and 0 too
+    much, in rows over 2 hours.  So the overload is 40 in the first two hours and 0 in the others, whose mean, 20, covers the row over 4 hours.
+    The same on ab2.  Of ab the first solve adds the row of ac in the first two hours and that of ab2.
+    100 MW at 20 CUR/MWh, and 2 lines with 20 MW on average at 1000."""
+    [step] = _run(tmp_path_factory, f"rounds_two_lengths_{how}", _two_lengths(how))
     assert step.obj / 8760.0 == pytest.approx(100.0 * 20.0 + 2 * 20.0 * 1000.0, rel=1e-6)
+
+
+@pytest.mark.parametrize("limit, in_rounds", [(43, True), (44, False)])
+def test_a_coarse_step_with_one_row_counts_once(tmp_path_factory, monkeypatch, solves, capsys, limit, in_rounds) -> None:
+    """The model above: ab after ab2 and ab2 after ab have one row for the 4 hours, the 10 other pairs one for each 2 hours: 22, in 2 directions."""
+    monkeypatch.setattr(_n_1_rounds, "AUTOMATIC_ROWS", limit)
+    log: list[str] = []
+    set_log_only_sink(log.append)
+    try:
+        [step] = _run(tmp_path_factory, f"rounds_count_{limit}", _two_lengths("automatic"))
+    finally:
+        set_log_only_sink(None)
+    written = rating_rows(step.flex_data)
+    assert [pairs is not None for pairs, _steps, _cost in solves] == ([True] * len(solves) if in_rounds else [False])
+    if in_rounds:
+        assert 0 < written < 44 and f"({written} of 44 rows)" in _statement(capsys)
+        assert ", 44 rows" in log[0] and f": {written} rows, " in [line for line in log if line.startswith("N-1 security of solve")][-1]
+    else:
+        assert written == 44 and any("4 lines x 4 outages x 4 steps, 44 rows" in line for line in log)
 
 
 def test_the_messages_are_those_of_the_last_solve(tmp_path_factory, monkeypatch, capsys, coded_log) -> None:

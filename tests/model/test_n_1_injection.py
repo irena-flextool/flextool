@@ -395,6 +395,17 @@ def test_an_overload_after_the_outage_of_a_unit(tmp_path_factory, coded_log) -> 
     assert "10 MW on ab after U (fast up)" in line
 
 
+@pytest.mark.parametrize("last_resort, said", [(True, "N-1 secure after 1 solve (0 of 24 rows)"), (
+    False, "not N-1 secure after 1 solve (0 of 24 rows): up to 10 MW above the rating on ab after U (fast up)")])
+def test_repeated_solves_say_whether_the_reserve_fits(tmp_path_factory, capsys, last_resort, said) -> None:
+    """No line has a flow before an outage, so no outage of a line does anything; the reserve that replaces U is in the first solve."""
+    url, scenario = make_db(tmp_path_factory, alt=f"inj_said_{int(last_resort)}", base_chain=["init"], **dict(zip(
+        ("entities", "values"), _town(last_resort=last_resort).rows(["solve", SOLVE, "n_1_solve_method", b64("violated_constraints")]))))
+    run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp("inj_said"))
+    [line] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("N-1 security of solve")]
+    assert line == f"N-1 security of solve {SOLVE}: {said}"
+
+
 def test_a_line_without_rows_shows_a_deployment_of_the_reserve(tmp_path_factory) -> None:
     """With ratings after an outage of 3 times the capacity no line can be too full: no row, and the reserve that replaces the 100 MW of U is
     shared in proportion to what the providers hold.  Whatever that is, ab and ac bring 100 MW together."""

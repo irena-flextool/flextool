@@ -180,9 +180,10 @@ def add_variables(b: "_Build") -> None:
     injection_rows = b.n_1_injection_rows if b.n_1_injection_rows is not None else rows.clear()
     if rows.height + injection_rows.height == 0:
         return
-    b.n_1_rows = rows
+    b.n_1_rows, b.n_1_partition = rows, _partition(d, rows)
     if d.n_1_rows is None:      # a solve with chosen rows says how many it has itself
-        size = dict(rows=2 * (rows.height + injection_rows.height), lines=pl.concat([rows["p"], injection_rows["p"]]).n_unique(),
+        size = dict(rows=2 * (_rows_in_the_lp(rows, b.n_1_partition) + injection_rows.height),
+                    lines=pl.concat([rows["p"], injection_rows["p"]]).n_unique(),
                     outages=rows["o"].n_unique() + injection_rows["o"].n_unique(), steps=d.dt.height)
         write_log_only("N-1 security of solve {solve}: {lines} lines x {outages} outages x {steps} steps, {rows} rows (two "
                        "directions, without the rows that cannot matter)".format(solve=b.solve_name, **size))
@@ -194,7 +195,6 @@ def add_variables(b: "_Build") -> None:
                        f"links that leave the network ({injection_rows['o'].n_unique()}), with {deployed} variables for the reserve that replaces "
                        "their power")
     index = pl.concat([rows.select("p", "d", "t"), injection_rows.select("p", "d", "t")]).unique().sort("p", "d", "t")
-    b.n_1_partition = _partition(d, rows)
 
     # ─── VAR. ─── vq_n_1_overload_forward / vq_n_1_overload_back ─────────────
     # ─────────────────────────────────────────────────────────────────────────
@@ -223,6 +223,14 @@ def _partition(d: "FlexData", rows: pl.DataFrame) -> "pl.DataFrame | None":
                          keys.join(failing, on="o").select("p", "o", kind=pl.lit("p"), e="e")]).sort("p", "o", "kind", "e")
     steps = coarse_row_partition(d, "n_1_rating", members)
     return steps.with_columns(pl.col(c).cast(rows.schema[c]) for c in ("p", "o", "d", "t")) if steps.height > 0 else None
+
+
+def _rows_in_the_lp(rows: pl.DataFrame, part: "pl.DataFrame | None") -> int:
+    """How many rows of one direction the *rows* are: one for a coarse step of *part* (:func:`_partition`) that they have all steps of."""
+    if part is None:
+        return rows.height
+    steps = _coarse_flows.covered_steps(rows, part)
+    return rows.height - steps.height + steps.select("p", "o", "d", "b_first").n_unique()
 
 
 def coarse_classes(d: "FlexData", pairs: pl.DataFrame) -> "tuple[pl.DataFrame, pl.DataFrame]":
