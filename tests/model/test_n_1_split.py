@@ -31,7 +31,7 @@ from flextool.engine.output._n_1_report import largest_overload, largest_uncover
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.db_utils import named_apart
 from tests.engine._unit_db import RunCache, b64, build, cstr_over
-from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index
+from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, names
 from tests.model.test_n_1_injection import LINK, Model, _benders, _mw, _outages, _with_providers
 
 pytestmark = pytest.mark.solver
@@ -246,3 +246,14 @@ def test_a_solve_without_reserves_only_reports_what_is_lost(tmp_path_factory) ->
     assert _mw(step, "gA") == _by_step(80.0)
     lost = lost_report(step.flex_data, step.solution, Steps(step.flex_data, None)).filter(pl.col("outage") == "ab")
     assert lost["lost"].to_list() == [pytest.approx(80.0, abs=1e-4)] * 2
+
+
+def test_a_splitting_line_that_the_solve_builds_more_of(tmp_path_factory) -> None:
+    """two_providers with 40 MW of ab, which can grow at little cost: f = 50 as with 100 MW, so 10 MW are built.  With 2.4 times the capacity after an
+    outage cb takes d_C = 80 − 20 = 60 ≤ 72: f = 80.  Its rows stay: the 40 MW that ab has would clear them (1 · 40 ≤ 1.4 · 30), but it can grow."""
+    built = {"existing": 40.0, "invest_method": "invest_no_limit", "invest_cost": 0.001, "lifetime_technical": 20.0, "discount_rate": 5.0}
+    periods = [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
+    step = _solve(tmp_path_factory, "split_invest", _three(30.0, b=0.2, ab=built), *periods)
+    assert _mw(step, "gA") == _by_step(50.0)
+    wide = _solve(tmp_path_factory, "split_invest_wide", _three(30.0, b=0.2, ab=built, post_outage_rating_ratio=2.4), *periods)
+    assert _mw(wide, "gA") == _by_step(80.0) and cstr_over(build(wide.flex_data), "n_1_injection_rating_forward").height == 2
