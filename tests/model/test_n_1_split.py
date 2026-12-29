@@ -31,8 +31,8 @@ from flextool.engine.output._n_1_report import largest_overload, largest_uncover
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.db_utils import named_apart
 from tests.engine._unit_db import RunCache, b64, build, cstr_over
-from tests.model._n_1_db import ROLLING, STEPS, by_index
-from tests.model.test_n_1_injection import LINK, Model, _mw, _outages, _with_providers
+from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index
+from tests.model.test_n_1_injection import LINK, Model, _benders, _mw, _outages, _with_providers
 
 pytestmark = pytest.mark.solver
 
@@ -233,3 +233,16 @@ def test_the_ratio_of_a_line_that_is_not_listed_asks_for_reserve_anywhere(tmp_pa
     assert _mw(step, "gA") == _by_step(80.0) and _outages(step) == []
 
 
+
+
+def test_in_one_region_of_a_benders_solve(tmp_path_factory) -> None:
+    [step] = _benders(tmp_path_factory, "split_benders", _three(30.0, b=0.2), region_A="ABC")
+    output = _mw(step, "gA")
+    assert step.is_benders and list(output.values()) == pytest.approx([50.0] * 48, abs=1e-3)
+
+
+def test_a_solve_without_reserves_only_reports_what_is_lost(tmp_path_factory) -> None:
+    step = _solve(tmp_path_factory, "split_no_reserves", _three(30.0, b=0.2), ["solve", SOLVE, "reduce_system_detail_method", b64("reserves")])
+    assert _mw(step, "gA") == _by_step(80.0)
+    lost = lost_report(step.flex_data, step.solution, Steps(step.flex_data, None)).filter(pl.col("outage") == "ab")
+    assert lost["lost"].to_list() == [pytest.approx(80.0, abs=1e-4)] * 2

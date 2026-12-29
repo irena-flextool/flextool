@@ -8,8 +8,8 @@ exactly what is replaced.  It is written from the rules in ``docs/reference/grou
 dispatch, the reserve shortfalls and the overloads.
 
 The networks are trees of 4 to 6 nodes with one or two lines more, so that most have several lines that split them, with lines of one or two circuits (that
-may fail together) and lines out of service in a step.  Every node's own unit holds upward and downward reserve; each line has a ratio at none, one or both ends, upward or
-downward, and some hold upward reserve themselves, which replaces nothing."""
+may fail together) and lines out of service in a step.  Every node's own unit holds upward and downward reserve, and one of them can fail; each line has a ratio at none, one
+or both ends, upward or downward, and some hold upward reserve themselves, which replaces nothing."""
 from __future__ import annotations
 
 import random
@@ -35,7 +35,7 @@ INF = highspy.kHighsInf
 
 
 def _network(seed: int, *, coarse: bool = False) -> dict:
-    """As that of ``test_n_1_random_networks``, with ``share`` and ``reliability`` of the reserve of each node's unit, and of each line ``need``
+    """As that of ``test_n_1_random_networks``, with the node ``fails`` whose unit is an outage, ``share`` and ``reliability`` of the reserve of each node's unit, and of each line ``need``
     ``{(node, direction): ratio}`` and ``holds``: the node where it can hold upward reserve, or None."""
     rng = random.Random(seed)
     nodes = [f"s{seed}n{i}" for i in range(rng.randint(4, 6))]
@@ -50,7 +50,7 @@ def _network(seed: int, *, coarse: bool = False) -> dict:
             "together": circuits == 2 and rng.random() < 0.6, "ratio": rng.choice((1.0, round(rng.uniform(1.0, 1.6), 2))),
             "available": {t: 0.0 if rng.random() < 0.08 else round(rng.uniform(0.7, 1.0), 2) for t in STEPS},
             "need": need, "holds": ends[0] if (ends[0], "up") in need and rng.random() < 0.3 else None}
-    return {"nodes": nodes, "lines": lines, "coarse": set(nodes) if coarse else set(), "name": f"s{seed}",
+    return {"nodes": nodes, "lines": lines, "fails": rng.choice(nodes), "coarse": set(nodes) if coarse else set(), "name": f"s{seed}",
             "share": {n: {ud: round(rng.uniform(0.1, 0.8), 2) for ud in ("up", "down")} for n in nodes},
             "reliability": {n: round(rng.uniform(0.7, 1.0), 2) for n in nodes},
             "cost": {n: round(rng.uniform(10.0, 90.0), 2) for n in nodes},
@@ -72,7 +72,8 @@ def _model(networks: list[dict], method: str) -> tuple[list, list]:
         for n in net["nodes"]:
             add("group__node", [group, n])
             for ud in ("up", "down"):
-                add(UNIT, ["fast", ud, f"{n}u", n], max_share=net["share"][n][ud], reliability=net["reliability"][n])
+                add(UNIT, ["fast", ud, f"{n}u", n], max_share=net["share"][n][ud], reliability=net["reliability"][n],
+                    **({"large_failure_ratio": 1.0} if ud == "up" and n == net["fails"] else {}))
         for ud in ("up", "down"):
             add(GROUP, ["fast", ud, group], reserve_method="large_failure_only", penalty_reserve=SHORT)
         for name, line in net["lines"].items():
@@ -139,6 +140,24 @@ def _least_cost(net: dict, step: str) -> tuple[float, float, float]:
         """The sign of the flow of the line that brings power to its end n."""
         return 1.0 if lines[name]["ends"][1] == n else -1.0
 
+    def replace(u: str, ud: str, left: list[str], loses: dict[int, float], gone: dict[int, float], without: str = "") -> None:
+        """Reserve of the nodes that the lines *left* join to u, but not of the node *without*, replaces what is lost at u: *loses*, or 0 where that is negative.  What is
+        not replaced stays unserved (or unused) at u.  *gone*: the flow of a line that fails, which u has no more beside the dispatch."""
+        side = [n for n in net["nodes"] if _joined(n, u, [lines[other]["ends"] for other in left])]
+        sign = 1.0 if ud == "up" else -1.0
+        change: dict[str, dict[int, float]] = {u: {}}
+        deployed = {n: column(0.0, 0.0, INF) for n in side if n != without}
+        for n, c in deployed.items():
+            row(-INF, 0.0, {c: 1.0, held[n, ud]: -net["reliability"][n]})
+            change[n] = {c: sign}
+        replaced, lost = column(0.0, 0.0, INF), column(0.0, 0.0, INF)
+        row(0.0, INF, {lost: 1.0, **{c: -x for c, x in loses.items()}})
+        row(0.0, 0.0, {**dict.fromkeys(deployed.values(), 1.0), replaced: -1.0})
+        row(0.0, INF, {replaced: 1.0, short[ud]: 1.0, lost: -1.0})
+        row(-INF, 0.0, {replaced: 1.0, lost: -1.0})
+        change[u] |= {replaced: -sign, **gone}
+        power_flow(side, None, 0.0, False, change)
+
     of_line = {}
     for name, line in lines.items():
         if line["holds"] is not None:       # as far as its flow to that end can grow
@@ -156,22 +175,8 @@ def _least_cost(net: dict, step: str) -> tuple[float, float, float]:
                     enough |= {c: 1.0 - part if other == name else 1.0 for other, c in of_line.items()}
                 row(0.0, INF, enough)
                 continue
-            side = [n for n in net["nodes"] if _joined(n, u, [x["ends"] for other, x in lines.items() if other != name])]
-            change: dict[str, dict[int, float]] = {}
-            deployed = {}
-            for n in side:
-                deployed[n] = column(0.0, 0.0, INF)
-                row(-INF, 0.0, {deployed[n]: 1.0, held[n, ud]: -net["reliability"][n]})
-                change[n] = {deployed[n]: sign}
-            # The part loses the whole flow; what is not replaced stays unserved (or unused) at u.
-            replaced = column(0.0, 0.0, INF)
-            lost = column(0.0, 0.0, INF)
-            row(0.0, INF, {lost: 1.0, flow[name]: -loses})
-            row(0.0, 0.0, {**dict.fromkeys(deployed.values(), 1.0), replaced: -1.0})
-            row(0.0, INF, {replaced: 1.0, short[ud]: 1.0, lost: -1.0})
-            row(-INF, 0.0, {replaced: 1.0, lost: -1.0})
-            change[u] |= {replaced: -sign, flow[name]: into(name, u)}
-            power_flow(side, None, 0.0, False, change)
+            replace(u, ud, [other for other in lines if other != name], {flow[name]: loses}, {flow[name]: into(name, u)})
+    replace(net["fails"], "up", list(lines), {unit[net["fails"]]: 1.0}, {}, without=net["fails"])
     h.run()
     assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
     x = h.getSolution().col_value

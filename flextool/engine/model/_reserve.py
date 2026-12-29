@@ -926,10 +926,12 @@ def add_constraints(b: "_Build") -> None:
     #   + up:   Σ_{(f,n,k) ∈ twoway1var_arcs, (f,r,ud,n) ∈ lfr_g} v_flow_back[f,n,k,d,t] · unitsize[f] · σ[f,d,t]
     #               · ratio[f,r,ud,n]
     #     down: Σ_{(f,s,n) ∈ twoway1var_arcs, (f,r,ud,n) ∈ lfr_g} v_flow_back[f,s,n,d,t] · unitsize[f] · ratio[f,r,ud,n]
-    #   n       = the units of f available in the step, of which one fails; 1 without virtual_unitsize (_failure)
+    #   n       = the units of f available in the step, of which one fails; 1 without virtual_unitsize, and for a line
+    #             in the steps where the outage of all its circuits splits an N-1 secure network (_failure)
     #   pruna_g = the providers of the reserve_sum above, per group
     #   v_n_1_replaced[r,ud,g,f,d,t] in place of v_reserve_total where it exists: N-1 security of a DC power-flow network, in which
-    #             only the reserve counts that the lines can carry to the node of f (_n_1_injection)
+    #             only the reserve counts that the lines can carry to the node of f; of a line that splits the network that of the side
+    #             which loses its power (_n_1_injection)
     #   lfr_g   = process_reserve_upDown_node_large_failure_ratio with n ∈ group g,
     #             (r,ud,g) ∈ reserve_upDown_group_method_n_1 with ud = up / down
     #   fail_g  = (r,ud,g,f): f in lfr_g with a flow (v_flow or v_flow_back) into (up) / out of (down) a node of g

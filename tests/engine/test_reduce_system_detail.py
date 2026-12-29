@@ -230,7 +230,7 @@ def test_field_lists_cover_the_system_fields(tmp_path_factory) -> None:
     patterns = {"reserves": r"reserve|prundt", "inertia": r"inertia", "non_synchronous": r"nonsync|non_sync",
                 "dc_power_flow": r"dc_|_dc|angle|suscept|reactance"}
     # The N-1 security of the DC power flow goes with it, or alone.
-    patterns["n_1"] = r"n_1_(?!value)(pair|case|outage|line|rows|overload|unaffected|split|injection|area|transfer)|post_outage"
+    patterns["n_1"] = r"n_1_(?!value)(pair|case|outage|line|rows|overload|unaffected|split|injection|area|transfer|side)|post_outage"
     fields = {**SYSTEM_FIELDS, "dc_power_flow": DC_FIELDS, "n_1": NETWORK_FIELDS["n_1"]}
     assert set(NETWORK_FIELDS["dc_power_flow"]) == {*DC_FIELDS, *NETWORK_FIELDS["n_1"]}
     names = {f.name for f in dataclasses.fields(FlexData)}
