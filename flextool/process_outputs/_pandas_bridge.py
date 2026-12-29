@@ -60,6 +60,9 @@ class Tables:
     def __init__(self, source) -> None:
         self._source = source
 
+    def __dir__(self) -> list[str]:
+        return sorted({*dir(self._source), *vars(self)})
+
     def __getattr__(self, name: str):
         if name.startswith("__"):
             raise AttributeError(name)

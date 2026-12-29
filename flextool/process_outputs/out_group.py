@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Literal
 
 import polars as pl
 
@@ -10,20 +11,21 @@ from flextool.process_outputs.out_storage import storage_group_flows
 from flextool.result_table import ResultTable
 
 
-def _nodes_with_inflow(s) -> pl.DataFrame:
+def nodes_with_inflow(s) -> pl.DataFrame:
     """The members ``(group, node)`` of the node groups that have an inflow method (not 'no_inflow')."""
     methods = getattr(s, "node__inflow_method", None)
     members = s.group_node.unique(maintain_order=True)
     return members if methods is None else members.join(methods.filter(pl.col("method") == "no_inflow"), on="node", how="anti", maintain_order="left")
 
 
-def _by_group(table: ResultTable, members: pl.DataFrame, groups: pl.DataFrame, steps: pl.DataFrame, side: str = "node") -> ResultTable:
-    """*table* on the realized *steps*, its columns summed over the nodes (its level *side*) that *members* ``(group, node)`` gives each of
-    *groups*; 0 for a group without such a column and at a step the table lacks."""
+def by_group(table: ResultTable, members: pl.DataFrame, groups: pl.DataFrame, steps: pl.DataFrame, side: str = "node", *,
+             missing: 'Literal["empty", 0]' = 0, spread: bool = False) -> ResultTable:
+    """*table* on the realized *steps* (*missing*: a step it lacks), its columns summed over the nodes (its level *side*) that *members*
+    ``(group, node)`` gives each of *groups*; 0 for a group without such a column.  *spread*: as in ``ResultTable.sum_columns``."""
     if not table.columns.height:
         table = ResultTable.of_matrix(steps, pl.DataFrame(schema={side: pl.String}), [])
     of = members.join(groups, on="group", how="semi", maintain_order="left").rename({"node": side})
-    return table.pick(of, missing="skip").sum_columns(["group"]).pick(groups, missing=0).on_rows(steps, missing=0)
+    return table.pick(of, missing="skip").on_rows(steps, missing=missing).sum_columns(["group"], spread=spread).pick(groups, missing=0)
 
 
 def _vre_flows(s, r) -> ResultTable:
@@ -92,10 +94,10 @@ def nodeGroup_indicators(par, s, v, r, debug):
     members = s.group_node.unique(maintain_order=True)
 
     def of_groups(table: ResultTable, of: pl.DataFrame = members, side: str = "node") -> ResultTable:
-        return _by_group(table, of, groups, steps, side)
+        return by_group(table, of, groups, steps, side)
 
     # Flows, potentials and slacks are MW at the step: times the step duration they are MWh/step, as the inflow is.
-    inflow = of_groups(par.node_inflow, _nodes_with_inflow(s)).scaled(-1.0)
+    inflow = of_groups(par.node_inflow, nodes_with_inflow(s)).scaled(-1.0)
     vre_flows = _vre_flows(s, r)
     vre = of_groups(vre_flows, side="sink").times(duration)
     # The curtailment is taken on the arcs that have a potential (VRE arcs with an upper_limit profile into a member node), as in
@@ -147,14 +149,14 @@ def nodeGroup_VRE_share(par, s, v, r, debug):
     energy over the total inflow, ``Σ_d y[d]·vre[d]/share[d] ÷
     Σ_d y[d]·inflow[d]/share[d]`` (equals '2.' of ``nodeGroup_g_p``).
     """
-    with_inflow = _nodes_with_inflow(s)
+    with_inflow = nodes_with_inflow(s)
     groups, steps = s.nodeGroupIndicators.join(with_inflow, on="group", how="semi", maintain_order="left"), s.dt_realize_dispatch
     if not groups.height or not steps.height:
         none = ResultTable.of_matrix(steps.clear(), groups, [[]] * groups.height)
         return [(none, 'nodeGroup_VRE_share_dt_g')]
     # Inflow (demand) of the group's nodes, positive for demand, and the VRE generation into them [MWh/step]
-    inflow = _by_group(par.node_inflow, with_inflow, groups, steps).scaled(-1.0)
-    vre = _by_group(_vre_flows(s, r), s.group_node.unique(maintain_order=True), groups, steps, "sink").times(par.step_duration)
+    inflow = by_group(par.node_inflow, with_inflow, groups, steps).scaled(-1.0)
+    vre = by_group(_vre_flows(s, r), s.group_node.unique(maintain_order=True), groups, steps, "sink").times(par.step_duration)
     weight = realized_timestep_weight(par, steps, what='Node group results')
     vre_d, inflow_d = (t.times(weight).sum_rows(["period"]) for t in (vre, inflow))
     return [(_share(vre, inflow), 'nodeGroup_VRE_share_dt_g'), (_share(vre_d, inflow_d), 'nodeGroup_VRE_share_d_g'),
@@ -163,11 +165,11 @@ def nodeGroup_VRE_share(par, s, v, r, debug):
 
 def nodeGroup_total_inflow(par, s, v, r, debug):
     """Total inflow (par.node_inflow) summed over nodes in each group: MWh per step, MWh a year per period."""
-    with_inflow = _nodes_with_inflow(s)
+    with_inflow = nodes_with_inflow(s)
     groups = s.nodeGroupIndicators.join(with_inflow, on="group", how="semi", maintain_order="left")
     if not groups.height or not s.dt_realize_dispatch.height:
         return []
-    inflow_dt = _by_group(par.node_inflow, with_inflow, groups, s.dt_realize_dispatch)
+    inflow_dt = by_group(par.node_inflow, with_inflow, groups, s.dt_realize_dispatch)
     return [(inflow_dt, 'nodeGroup_flows_dt_g'), (annualized(inflow_dt, par, power=False), 'nodeGroup_flows_d_g')]
 
 
@@ -203,7 +205,6 @@ def nodeGroup_flows(par, s, v, r, debug):
         table = getattr(r, name)
         if not table.columns.height:
             continue
-        table = table.with_levels(**{level or "group": level for level in table.columns.columns})      # the slacks name no level
         table = table.with_levels(group="group", type=pl.lit(kind), item=item)
         if table.columns.is_duplicated().any():          # a process at several nodes of the group, the losses of several processes
             table = table.sum_columns(["group", "type", "item"])

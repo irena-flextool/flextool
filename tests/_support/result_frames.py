@@ -24,7 +24,7 @@ from flextool.process_outputs._pandas_bridge import from_pandas as table
 from flextool.process_outputs._pandas_bridge import index_labels as labels
 from flextool.result_table import ResultTable
 
-__all__ = ["frame", "frames", "given", "labels", "members", "on_frames", "output_frames", "plot_table", "plot_tables", "read_lean_parquet", "table",
+__all__ = ["calculated", "frame", "frames", "given", "labels", "members", "on_frames", "output_frames", "plot_table", "plot_tables", "post_processed", "read_lean_parquet", "table",
            "tables", "write_lean_parquet"]
 
 
@@ -45,6 +45,48 @@ def on_frames(function):
 def output_frames(function, par, s, v, r, debug: bool = False) -> dict[str, "pd.DataFrame | pd.Series | pd.Index"]:
     """``{table: frame}`` of the output function *function* on namespaces of pandas frames."""
     return {name: result for result, name in on_frames(function)(par, s, v, r, debug)}
+
+
+def calculated(function, par, s, v, r) -> SimpleNamespace:
+    """*r* with what the ``calc_*`` function *function* adds to it, on namespaces of pandas frames, as pandas frames.  What it adds to *s* is
+    there too."""
+    inputs, results = [given(namespace) for namespace in (par, s, v)], SimpleNamespace(**vars(given_all(r)))
+    before = set(vars(results))
+    function(*inputs, results)
+    return SimpleNamespace(**vars(r), **{name: frame(value) if isinstance(value, ResultTable) else value
+                                         for name, value in vars(results).items() if name not in before})
+
+
+class Frames:
+    """The namespace *source* of result tables and frames of labels as pandas frames and indexes, each made when it is read."""
+
+    def __init__(self, source) -> None:
+        self._source = source
+
+    def __getattr__(self, name: str):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        value = getattr(self._source, name)
+        if isinstance(value, ResultTable):
+            value = frame(value)
+        elif isinstance(value, pl.DataFrame):       # labels, or a long list with numbers
+            labels_only = set(value.dtypes) <= {pl.String}
+            value = _index(value) if labels_only else pd.DataFrame({c: value[c].to_list() for c in value.columns})
+        setattr(self, name, value)
+        return value
+
+
+def post_processed(par, s, v) -> Frames:
+    """The results ``r`` that ``post_process_results`` calculates, as pandas frames."""
+    from flextool.process_outputs.process_results import post_process_results
+
+    return Frames(post_process_results(par, s, v)[3])
+
+
+def given_all(namespace: SimpleNamespace) -> SimpleNamespace:
+    """The namespace *namespace* with every attribute as :func:`given` gives it."""
+    read = given(namespace)
+    return SimpleNamespace(**{name: getattr(read, name) for name in vars(namespace)})
 
 
 def tables(results: dict) -> dict[str, ResultTable]:

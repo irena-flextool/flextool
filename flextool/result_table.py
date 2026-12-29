@@ -52,6 +52,7 @@ entities, periods or steps.  Functions return a new table and leave rows and col
 ``scaled``, ``clipped``  each cell times a number; no cell below or above a number
 ``zero_within``        0 where a cell is within the floor of another table (solver noise)
 ``filled``, ``emptied``  a number in the empty cells; some cells made empty
+``numbers``            the numbers as an array, for a calculation that is numpy; its rows and columns by :func:`places_of`
 =====================  ===============================================================================================
 
 **What a missing partner means** has to be said wherever one can be missing, with ``missing=``:
@@ -236,6 +237,19 @@ class ResultTable:
             raise ValueError(f"{self._what()} has more than one number per row")
         return self.rows.rename({level: name for name, level in levels.items()}).with_columns(self.values["c0"].alias("value"))
 
+    def numbers(self, rows: "pl.Series | None" = None, columns: "pl.Series | None" = None) -> np.ndarray:
+        """The numbers as an array rows x columns (each column in one piece), an empty cell NaN.  *rows*, *columns*: only the places
+        that :func:`places_of` found, in its order; NaN where it found none."""
+        self._calculates()
+        places = range(self.values.width) if columns is None else columns.to_list()
+        height = self.rows.height if rows is None else len(rows)
+        known = [i for i, place in enumerate(places) if place is not None]
+        out = np.full((height, len(places)), np.nan, order="F")
+        if known and height and self.rows.height:
+            cells = self.values.select(pl.col(f"c{places[i]}").alias(f"c{i}") for i in known)
+            out[:, known] = (cells if rows is None else cells.select(pl.all().gather(rows))).to_numpy()
+        return out
+
     # -- choosing rows and columns ---------------------------------------------------------------------------------
 
     def at_rows(self, places: "pl.Series | np.ndarray") -> ResultTable:
@@ -383,11 +397,13 @@ class ResultTable:
         """As :meth:`plus`, less *other*."""
         return self._combined(other, missing, -1.0)
 
-    def sum_columns(self, by: Sequence[str], *, sort: bool = False, nothing: 'Literal["empty", 0]' = 0) -> ResultTable:
+    def sum_columns(self, by: Sequence[str], *, sort: bool = False, nothing: 'Literal["empty", 0]' = 0, spread: bool = False) -> ResultTable:
         """The sums of the columns with the same labels of the levels *by*, in the order first seen, or with *sort* by name (a level that
         holds only whole numbers, such as a tier: by number).  Without a level in *by*: a total, the sum over all columns.
-        *nothing*: what the sum of empty cells only is."""
+        *nothing*: what the sum of empty cells only is.  With *spread* an empty cell is not skipped but makes its sum empty."""
         _check("nothing", nothing, ("empty", 0))
+        if spread:
+            return self._over_columns(by, lambda cells: pl.sum_horizontal(cells, ignore_nulls=False), 0.0, sort)
         return self._over_columns(by, lambda cells: pl.sum_horizontal(cells) if nothing == 0 else
                                   pl.when(pl.any_horizontal(c.is_not_null() for c in cells)).then(pl.sum_horizontal(cells)), 0.0 if nothing == 0 else None, sort)
 
@@ -534,7 +550,7 @@ class ResultTable:
         """For each row of *wanted* its place in *labels* (the same levels), null where it has none."""
         other = other or self._what()
         self._refuse_repeated(labels, other)
-        places = wanted.join(labels.with_row_index(_RIGHT), on=wanted.columns, how="left", maintain_order="left")[_RIGHT]
+        places = places_of(wanted, labels)
         if missing == "error" and places.null_count():
             raise MissingLabels(f"{other} has no {side} {_shown(wanted, places.is_null().arg_true()[0])}")
         return places
@@ -582,6 +598,23 @@ class ResultTable:
         cells += [cell(nothing, pl.col(f"pc{p}")) for p in only_other]
         return ResultTable(self.rows, pl.concat([self.columns, columns[only_other]]),
                            both.select(c.alias(f"c{i}") for i, c in enumerate(cells)), self.name)
+
+
+def places_of(wanted: pl.DataFrame, labels: pl.DataFrame) -> pl.Series:
+    """For each row of *wanted* its place in *labels* (the same levels, each row once), null where it has none."""
+    places = wanted.join(labels.with_row_index(_RIGHT), on=wanted.columns, how="left", maintain_order="left")[_RIGHT]
+    if len(places) != wanted.height:
+        twice = labels.filter(labels.is_duplicated())
+        raise ValueError(f"the label {_shown(twice, 0)} is there more than once")
+    return places
+
+
+def labels_of_both(first: pl.DataFrame, second: pl.DataFrame) -> pl.DataFrame:
+    """The labels of two frames with the same levels, each once: in their order when one of them is empty or both are the same, else
+    sorted by name."""
+    if not second.height or first.equals(second):
+        return first
+    return second if not first.height else pl.concat([first, second]).unique().sort(first.columns)
 
 
 def _numbered(width: int) -> list[str]:
@@ -636,4 +669,4 @@ def _gathered(values: pl.DataFrame, places: pl.Series, missing: Missing) -> pl.D
     return out
 
 
-__all__ = ["AxisLabels", "MissingLabels", "Missing", "ResultTable", "TextTable", "TOTAL", "label_texts"]
+__all__ = ["AxisLabels", "MissingLabels", "Missing", "ResultTable", "TextTable", "TOTAL", "label_texts", "labels_of_both", "places_of"]

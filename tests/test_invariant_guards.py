@@ -543,8 +543,9 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
 #: The parts of the program that work on polars only; the other modules of ``process_outputs`` are converted one by one.
 _ON_POLARS = ("flextool/plot_outputs", "flextool/scenario_comparison", "flextool/calibrate", "flextool/assistant", "flextool/gui",
               "flextool/lean_parquet.py", "flextool/result_table.py",
-              *(f"flextool/process_outputs/{name}.py" for name in ("_annualize", "_run_order", "_solve_summary", "_unit_context", "out_ancillary", "out_capacity",
-                                                                    "out_costs", "out_fees", "out_flowgroup", "out_flows", "out_group", "out_market", "out_node", "out_storage")))
+              *(f"flextool/process_outputs/{name}.py" for name in ("_annualize", "_run_order", "_solve_summary", "_unit_context", "calc_group_flows",
+                                                                    "calc_ramp_envelope", "out_ancillary", "out_capacity", "out_costs", "out_fees",
+                                                                    "out_flowgroup", "out_flows", "out_group", "out_market", "out_node", "out_storage")))
 
 
 def test_the_parts_on_polars_do_not_import_pandas():

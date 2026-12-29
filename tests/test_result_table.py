@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
@@ -12,7 +13,7 @@ from flextool.lean_parquet import read_lean_parquet, write_result_table
 from flextool.process_outputs._csv_tables import write_table_csv
 from flextool.process_outputs._pandas_bridge import from_pandas
 from flextool.process_outputs.solve_order import with_solves
-from flextool.result_table import MissingLabels, ResultTable, TextTable
+from flextool.result_table import MissingLabels, ResultTable, TextTable, labels_of_both, places_of
 
 # Three steps of 2 h: p10 comes before p5 in the run.  u1 and u2 give to the node n, u3 (without any value) to m.
 STEPS = pl.DataFrame({"period": ["p10", "p10", "p5"], "time": ["t1", "t2", "t1"]})
@@ -209,6 +210,32 @@ def test_other_rows_and_choices():
     assert cells(some.emptied(pl.Series([None, True])))[("u1", "n")] == [2.0, None]
     beside = some.beside(some.where(columns=pl.col("unit") == "u1"))
     assert beside.columns["unit"].to_list() == ["u1", "u3", "u1"]
+
+
+def test_numbers_at_the_places_of_labels():
+    """u1 = 2, empty, 4 and u2 = 0, 0, 1 at the steps (p5, t1), one that the table lacks, one without a label, (p10, t2)."""
+    wanted = pl.DataFrame({"period": ["p5", "p7", None, "p10"], "time": ["t1", "t1", "t1", "t2"]})
+    rows = places_of(wanted, STEPS)
+    assert rows.to_list() == [2, None, None, 1]
+    columns = places_of(pl.DataFrame({"unit": ["u2", "u9", "u1"], "node": ["n", "n", "n"]}), UNITS)
+    nan = float("nan")
+    np.testing.assert_array_equal(FLOW.numbers(rows, columns), [[1, nan, 4], [nan] * 3, [nan] * 3, [0, nan, nan]])
+    assert FLOW.numbers().shape == (3, 3) and FLOW.numbers(columns=columns[:0]).shape == (3, 0) and FLOW.numbers(rows[:0]).shape == (0, 3)
+    with pytest.raises(ValueError, match="unit 'u1' is there more than once"):
+        places_of(UNITS.select("unit"), pl.DataFrame({"unit": ["u1", "u1"]}))
+
+
+def test_the_labels_of_two_frames():
+    def both(first: list, second: list) -> list:
+        return labels_of_both(*(pl.DataFrame({"node": labels}, schema={"node": pl.String}) for labels in (first, second)))["node"].to_list()
+
+    assert both(["c", "a"], []) == both([], ["c", "a"]) == both(["c", "a"], ["c", "a"]) == ["c", "a"]
+    assert both(["c", "a"], ["b", "c"]) == ["a", "b", "c"]
+
+
+def test_a_sum_that_an_empty_cell_makes_empty():
+    assert cells(FLOW.sum_columns(["node"], spread=True)) == {"n": [2.0, None, 5.0], "m": [None] * 3}
+    assert cells(ResultTable(STEPS, UNITS[:0], pl.DataFrame()).sum_columns([], spread=True)) == {"": [0.0] * 3}
 
 
 def test_from_long_keeps_the_order_and_leaves_missing_cells_empty():

@@ -17,7 +17,7 @@ from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_lab
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
-from flextool.process_outputs._pandas_bridge import Tables, index_labels
+from flextool.process_outputs._pandas_bridge import Tables
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.spinedb_replay import LAST_SOLVE_TABLE, build_replay_s, last_solve_note, last_solve_with_steps
@@ -420,15 +420,10 @@ def log_time(log_string, start, timing_recorder=None):
 
 
 def print_namespace_structure(namespaces, output_file):
-    """Write the structure of each ``(name, namespace)`` of *namespaces* (its frames, series and indexes: type, shape,
-    index, a few columns or values, dtypes) to *output_file* (the ``debug`` dump of :func:`write_outputs`)."""
-    import pandas as pd
-
-    def format_list(items, max_n=3):
-        items_list = list(items)
-        if len(items_list) <= max_n:
-            return items_list
-        return items_list[:max_n] + [f'... ({len(items_list)} total)']
+    """Write the structure of each ``(name, namespace)`` of *namespaces* (its result tables and frames of labels: size, levels and a few
+    columns or rows) to *output_file* (the ``debug`` dump of :func:`write_outputs`)."""
+    def first(items: list, count: int = 3) -> list:
+        return items if len(items) <= count else [*items[:count], f"... ({len(items)} total)"]
 
     with open(output_file, 'w', encoding='utf-8') as f:
         for name, namespace in namespaces:
@@ -437,22 +432,11 @@ def print_namespace_structure(namespaces, output_file):
                     continue
                 obj = getattr(namespace, attr_name)
                 print(f"\n{name}.{attr_name}", file=f)
-                if isinstance(obj, pd.DataFrame):
-                    print("Type: DataFrame", file=f)
-                    print(f"Shape: {obj.shape}", file=f)
-                    print(f"Index: {obj.index.names if hasattr(obj.index, 'names') else 'default'}", file=f)
-                    print(f"Columns: {format_list(obj.columns)}", file=f)
-                    print(f"Dtypes:\n{obj.dtypes}", file=f)
-                elif isinstance(obj, pd.Series):
-                    print("Type: Series", file=f)
-                    print(f"Shape: {obj.shape}", file=f)
-                    print(f"Index: {obj.index.name or 'default'}", file=f)
-                    print(f"Dtype: {obj.dtype}", file=f)
-                elif isinstance(obj, pd.Index):
-                    print("Type: Index", file=f)
-                    print(f"Name: {obj.name}", file=f)
-                    print(f"Values: {format_list(obj)}", file=f)
-                    print(f"Dtype: {obj.dtype}", file=f)
+                if isinstance(obj, ResultTable):
+                    print(f"Type: result table\nSize: {obj.rows.height} x {obj.values.width}\nRows: {obj.rows.columns}", file=f)
+                    print(f"Columns: {obj.columns.columns} {first(list(obj.column_labels))}", file=f)
+                elif isinstance(obj, pl.DataFrame):
+                    print(f"Type: frame\nSize: {obj.height} x {obj.width}\nLevels: {obj.columns}\nFirst: {first(obj.head(4).rows())}", file=f)
 
 
 # List of all output functions
@@ -760,13 +744,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         s.reduced_cells = reduced_cells_of(s, read_reduced_markers(rolls))
 
         # Pre-process results to be closer to what needed for output writing
-        r = post_process_results(par, s, v)
+        given = post_process_results(par, s, v)
         # W5: input burnt above the part-load curve of a multi-line piecewise_linear unit (realized steps).
         from flextool.process_outputs.calc_piecewise import warn_piecewise_excess
         warn_piecewise_excess(par, s, unit_ctx.node_units)
         start = log_time("Post-processed outputs", start, timing_recorder)
-        # The parameters, sets, variables and results as the output functions take them: result tables and frames of labels.
-        given = [Tables(namespace) for namespace in (par, s, v, r)]
         try:
             summary_text = summary_solve_text(*given, investment_only=no_dispatch)
         except Exception as exc:  # noqa: BLE001 - the console summary must not fail a run that writes no CSV
@@ -776,7 +758,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # representative-block starts, periods that do not continue the previous one).
         from flextool.process_outputs._timeline_breaks import timeline_breaks
         break_index = timeline_breaks(
-            index_labels(s.dt_realize_dispatch), index_labels(s.ramp_link),
+            given[1].dt_realize_dispatch, given[1].ramp_link,
             block_first=_rp_block_first(flex_data), scenario=scenario_name)
 
         # Call the final processing functions for each category of outputs
@@ -889,7 +871,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # beside the scenario's parquets (after their cleanup).
     if debug and not read_parquet_dir:
         os.makedirs(parquet_dir, exist_ok=True)
-        print_namespace_structure((('r', r), ('s', s), ('v', v), ('par', par)),
+        print_namespace_structure(zip(("r", "s", "v", "par"), (given[3], given[1], given[2], given[0]), strict=True),
                                   os.path.join(parquet_dir, 'namespace_structure.txt'))
         start = log_time("Wrote debugging files", start, timing_recorder)
 

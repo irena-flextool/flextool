@@ -56,10 +56,9 @@ from flextool.process_outputs.out_costs import (  # noqa: E402
     cost_breakdown_by_entity,
     cost_summaries,
 )
-from flextool.process_outputs.process_results import post_process_results  # noqa: E402
 from flextool.process_outputs.roll_store import StoredRolls  # noqa: E402
 from flextool.process_outputs.write_outputs import _read_outputs  # noqa: E402
-from tests._support.result_frames import output_frames  # noqa: E402
+from tests._support.result_frames import output_frames, post_processed  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +102,7 @@ def _build_namespaces(scenario: str, test_db_url: str, workdir: Path):
         # must be stated by an explicit Provider, not a missing one).
         flex_data_provider=provider,
     )
-    r = post_process_results(par, s, v)
+    r = post_processed(par, s, v)
     return par, s, v, r
 
 

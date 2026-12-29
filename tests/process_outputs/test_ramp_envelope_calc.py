@@ -15,6 +15,7 @@ import pytest
 
 from flextool.process_outputs.calc_capacity_flows import STEP_FAMILIES
 from flextool.process_outputs.calc_ramp_envelope import BANDS, _Next, compute_ramp_envelope
+from tests._support.result_frames import calculated, labels
 
 UP = ("units_up", "storage_up", "vre_up", "connections_up")
 DOWN = ("units_down", "storage_down", "vre_down", "connections_down")
@@ -239,9 +240,7 @@ class Frames:
 
 
 def _envelope(frames: Frames) -> SimpleNamespace:
-    par, s, v, r = frames.build()
-    compute_ramp_envelope(par, s, v, r)
-    return r
+    return calculated(compute_ramp_envelope, *frames.build())
 
 
 def _assert_row(table: pd.DataFrame, entity: str, row, expected: dict) -> None:
@@ -434,7 +433,7 @@ def test_carried_link_is_not_an_in_period_link() -> None:
     rows = _mi([("p", "t1"), ("p", "t2"), ("p", "t3"), ("q", "t4")], ["period", "time"])
     names = ["period", "time", "period_previous", "time_previous"]
     link = _mi([("p", "t2", "p", "t1"), ("p", "t3", "p", "t2"), ("q", "t4", "p", "t3")], names)
-    nx = _Next(rows, link, _mi([("p", "t3", "p", "t2")], names))
+    nx = _Next(*map(labels, (rows, link, _mi([("p", "t3", "p", "t2")], names))))
     assert nx.has.tolist() == [True, True, True, False]
     assert nx.in_period.tolist() == [True, False, False, False]
 
