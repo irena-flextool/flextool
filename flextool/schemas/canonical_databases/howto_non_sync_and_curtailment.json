@@ -699,7 +699,7 @@
         "str"
       ],
       "capacity_integrality_methods",
-      "[choice] Whether the capacity that a solve decides for the connection comes in whole units.\n- `linear` (default): **any** capacity within the limits.\n- `integer`: the solve builds, retires and extends **whole units** of `virtual_unitsize`, which must be above 0.\n- A partial unit in `existing` **stays** until its lifetime ends.\n- At present a solve with such a decision is an **integer problem**: slower, and without prices.",
+      "[choice] Whether the capacity that a solve decides for the connection comes in whole units.\n- `linear` (default): **any** capacity within the limits.\n- `integer`: the solve builds, retires and extends **whole units** of `virtual_unitsize`, which must be above 0.\n- A partial unit in `existing` **stays** until its lifetime ends.\n- `integer`: an AC line **without capacity** leaves the network, and a new AC line is **one unit** at most.\n- At present a solve with such a decision is an **integer problem**: slower, and without prices.",
       "investment"
     ],
     [

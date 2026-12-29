@@ -112,6 +112,7 @@ _INTEGRALITY_TEXT = (
     "- `linear` (default): **any** capacity within the limits.\n"
     "- `integer`: the solve builds, retires and extends **whole units** of `virtual_unitsize`, which must be above 0.\n"
     "- A partial unit in `existing` **stays** until its lifetime ends.\n"
+    "- `integer`: an AC line **without capacity** leaves the network, and a new AC line is **one unit** at most.\n"
     "- At present a solve with such a decision is an **integer problem**: slower, and without prices.")
 #: The definition that version 91 removes.
 V91_UNUSED = ("group", "candidate_precapacity_to_avoid_big_m")
