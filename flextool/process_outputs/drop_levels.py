@@ -211,7 +211,7 @@ def _drop_unrealized_forecast_periods(par: SimpleNamespace, s: SimpleNamespace, 
     realized timeline unless the solve realizes them (``s.d_realize_dispatch_or_invest``), yet the
     parameters, sets and dual variables of the solve carry rows for them.  Normal outputs hold realized
     rows only, so those rows go here, before any calculation, from every table of ``par`` and ``v`` with a row level ``period`` and
-    every set of ``s`` with such a level.  The reports of ``v`` (long frames) are of realized rows already.
+    every set of ``s`` with such a level.  The reports of ``v`` (long frames) are cut by the functions that read them.
     No-op for a solve without forecasts.
     """
     drop = list(set(s.forecast_period["period"]) - set(s.d_realize_dispatch_or_invest["period"]) - set(s.d_realized_period["period"]))
