@@ -30,6 +30,8 @@ FlexData fields:
   after it depend on who deploys (``model/_n_1_injection.py``).
 * ``n_1_side`` ``(o, n, d, c)``: of each line (or link inside the network) p of ``n_1_injection`` the cases in which its outage splits the
   network, with the nodes n of the part that the node of the outage is then in.  In the other cases o is no outage.
+* ``n_1_side_open`` ``(o, n, d, c)``: the nodes n beyond that part that new lines may join to it, but to the other side as well: it is not known on which side
+  they are.  None without any.
 * ``n_1_injection_line`` ``(o, p)``: the monitored lines p of these outages.
 * ``n_1_area`` ``(n, d, c, area, base)``: the connected part of the network that each node is in before an outage, with every line that the solve may
   have (*area*, a number) and without the new ones (*base*, its first node); without a line in service each is one of its own.
@@ -535,12 +537,12 @@ def _injections(flex_data: FlexData, provider) -> pl.DataFrame:
 
 
 def _sides(net: _Network, splits: list[tuple[str, str, int, list[tuple[str, str]]]], base: dict[tuple[str, int], frozenset[str]],
-           in_case: dict[tuple[str, int], frozenset[str]]) -> dict[tuple[str, str, int], frozenset[str]]:
-    """``{(outage, period, case): the nodes on its side}`` of the lines and links whose outage splits the network of the lines *base*, *splits* ``(line, period, case,
+           in_case: dict[tuple[str, int], frozenset[str]]) -> dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]]:
+    """``{(outage, period, case): (the nodes on its side, those that may be on it)}`` of the lines and links whose outage splits the network of the lines *base*, *splits* ``(line, period, case,
     [(outage, its node u)])``.
 
     The side is what the lines of the base network still join to u, and the parts that new lines (the others *in_case*) can join to it and to nothing that they can join
-    to the other end.  A part that they can join to both ends is on neither side: what it brings is not known."""
+    to the other end.  A part that they can join to both ends may be on it: what it brings is not known."""
     out = {}
     for p, d, c, outages in splits:
         left = network_of(net.nodes, [(s, k) for name, s, k, _b in net.topology(base[d, c]).lines if name != p])
@@ -551,19 +553,24 @@ def _sides(net: _Network, splits: list[tuple[str, str, int, list[tuple[str, str]
             beyond = network_of(tuple(sorted(set(left.values()))), [(a, b) for a, b in new if left[u] not in (a, b)])
             mine = {left[u], *(x for pair in new for x in pair if left[u] in pair)}
             joined = {beyond[a] for a in mine - {left[u]}} - {beyond[left[other]]}
-            out[o, d, c] = frozenset(n for n in net.nodes if left[n] == left[u] or beyond[left[n]] in joined)
+            side = frozenset(n for n in net.nodes if left[n] == left[u] or beyond[left[n]] in joined)
+            of_any = network_of(tuple(sorted(set(left.values()))), new)
+            out[o, d, c] = side, frozenset(n for n in net.nodes if of_any[left[n]] == of_any[left[u]]) - side
     return out
 
 
-def _set_sides(flex_data: FlexData, sides: dict[tuple[str, str, int], frozenset[str]]) -> None:
-    flex_data.n_1_side = pl.DataFrame([(o, n, d, c) for (o, d, c), side in sorted(sides.items()) for n in sorted(side)], schema=_SIDE, orient="row") if sides else None
+def _set_sides(flex_data: FlexData, sides: dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]]) -> None:
+    for i, name in enumerate(("n_1_side", "n_1_side_open")):
+        rows = [(o, n, d, c) for (o, d, c), of_outage in sorted(sides.items(), key=lambda x: x[0]) for n in sorted(of_outage[i])]
+        setattr(flex_data, name, pl.DataFrame(rows, schema=_SIDE, orient="row") if rows else None)
 
 
-def _add_injections(flex_data: FlexData, blocks: dict, injections: pl.DataFrame, sides: dict[tuple[str, str, int], frozenset[str]]) -> None:
+def _add_injections(flex_data: FlexData, blocks: dict, injections: pl.DataFrame,
+                    sides: dict[tuple[str, str, int], tuple[frozenset[str], frozenset[str]]]) -> None:
     """The switched lines in the network of each of the *injections*, in the *blocks* of the cases, with the nodes that hold reserve for it or have free capacity."""
     providers: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
     if flex_data.reserve_upDown_group is not None and flex_data.process_reserve_upDown_node_active is not None and flex_data.group_node is not None:
-        for p, r, ud, n, g in keys_utf8(_reserve._providers_by_group(flex_data, _reserve._group_nodes(flex_data)), ["p", "r", "ud", "n", "g"]).iter_rows():
+        for p, r, ud, n, g in keys_utf8(_reserve.providers_of_failures(flex_data), ["p", "r", "ud", "n", "g"]).iter_rows():
             providers.setdefault((r, ud, g), []).append((p, n))
     free: dict[tuple[str, str], set[str]] = {}
     if flex_data.reserve_free_line is not None:
@@ -572,7 +579,7 @@ def _add_injections(flex_data: FlexData, blocks: dict, injections: pl.DataFrame,
     rows = injections.select("outage", "process", "node", "reserve", "updown", "reserve_group", "splits").unique().sort("outage").rows()
     for (d, c), block in blocks.items():
         for o, p, u, r, ud, g, splits in rows:
-            side = sides.get((o, d, c))
+            side = sides.get((o, d, c), (None, None))[0]
             if splits and side is None:
                 continue
             nodes = {n for q, n in providers.get((r, ud, g), ()) if q != p} | (free.get((p, u), set()) if splits else set())

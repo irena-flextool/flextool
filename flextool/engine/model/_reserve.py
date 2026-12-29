@@ -477,6 +477,14 @@ def _providers_by_group(d, gn: pl.DataFrame) -> pl.DataFrame:
             .select("p", "r", "ud", "n", "g"))
 
 
+def providers_of_failures(d) -> pl.DataFrame:
+    """The rows ``(p, r, ud, n, g)`` of :func:`_providers_by_group` whose reserve can replace power that a failure takes from a DC power-flow network with N-1
+    security: all but the AC lines of the network.  A line makes no power, it brings it from its other node, and what it has free is in the flows after the outage.  An ``is_DC``
+    connection can, where its other node is in no part of the network that lines can join to that of the failure (``_n_1_injection._replacing``)."""
+    providers, lines = _providers_by_group(d, _group_nodes(d)), getattr(d, "dc_line_period", None)
+    return providers if lines is None else providers.join(lines.select("p").unique(), on="p", how="anti", maintain_order="left")
+
+
 def _n_1_failing(d, gn: pl.DataFrame) -> "dict[str, dict[str, pl.DataFrame]]":
     """Failing processes of the n-1 groups, per direction ``ud``.
 

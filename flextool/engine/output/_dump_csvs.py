@@ -266,6 +266,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "n_1_area": ("solve_data", "n_1_area.csv", {"n": "node", "d": "period", "c": "case"}),
     "n_1_transfer": ("solve_data", "n_1_transfer.csv", {"p": "process", "n": "node", "d": "period", "c": "case"}),
     "n_1_side": ("solve_data", "n_1_side.csv", {"o": "outage", "n": "node", "d": "period", "c": "case"}),
+    "n_1_side_open": ("solve_data", "n_1_side_open.csv", {"o": "outage", "n": "node", "d": "period", "c": "case"}),
     "n_1_switched": ("solve_data", "n_1_switched.csv", {"p": "process", "o": "outage", "d": "period", "c": "case"}),
     "n_1_switched_factor": ("solve_data", "n_1_switched_factor.csv", {"p": "process", "o": "outage", "p_switched": "switched_process", "d": "period", "c": "case"}),
     "n_1_switched_pair": ("solve_data", "n_1_switched_pair.csv", {"p": "process", "o": "outage", "d": "period", "c": "case"}),
