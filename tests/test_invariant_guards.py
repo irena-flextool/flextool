@@ -31,8 +31,7 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
   upgrade that starts at the current version, a comparison with the newest version number, a skip where a file of the
   repository is missing, and an absent constraint under a name that no constraint of the model has.
-* pandas or pyarrow in the plots, the comparison, the window, the assistant and the calibration: they work on polars, from
-  the result tables of a run or of a file (``flextool.result_table``).
+* pandas or pyarrow in the program, which works on polars and requires neither (``pyproject.toml``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
 """
@@ -540,24 +539,53 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "the engine too.")
 
 
-#: The parts of the program that work on polars only; the other modules of ``process_outputs`` are converted one by one.
-_ON_POLARS = ("flextool/plot_outputs", "flextool/process_outputs", "flextool/scenario_comparison", "flextool/calibrate", "flextool/assistant",
-              "flextool/gui", "flextool/lean_parquet.py", "flextool/result_table.py")
+#: pandas and pyarrow, and what of polars needs one of them (its conversions, and the readers and writers that use them).
+_NOT_OURS = ("pandas", "pyarrow")
+_POLARS_WITH_THEM = frozenset({"to_pandas", "from_pandas", "to_arrow", "from_arrow", "use_pyarrow", "pyarrow_options", "from_dataframe",
+                               "write_database", "scan_pyarrow_dataset", "read_delta", "scan_delta", "write_delta"})
+_MAY_USE_THEM = re.compile("|".join(sorted({*_NOT_OURS, *_POLARS_WITH_THEM})))
 
 
-def test_the_parts_on_polars_do_not_import_pandas():
-    """Checks the import statements, also those inside functions.  It does not prove that pandas stays unloaded: a module they
-    import may still import it."""
+def _uses_of_pandas(tree: ast.Module) -> list[tuple[int, str]]:
+    """(line, what) of each import of pandas or pyarrow, also inside a function or by name, and of each name of
+    :data:`_POLARS_WITH_THEM`.  Comments and other texts may name them."""
     hits = []
-    for path in _tracked_python(*_ON_POLARS):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
-                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
-            if any(name.split(".")[0] in ("pandas", "pyarrow") for name in names):
-                hits.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or "", *(alias.name for alias in node.names if alias.name in _POLARS_WITH_THEM)]
+        elif isinstance(node, ast.Call) and (getattr(node.func, "attr", None) or getattr(node.func, "id", None)) in ("import_module", "__import__"):
+            names = [arg.value for arg in node.args[:1] if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+        elif isinstance(node, ast.Attribute):
+            names = [node.attr]
+        elif isinstance(node, ast.keyword):
+            names = [node.arg or ""]
+        else:
+            continue
+        hits += [(node.lineno, name) for name in names if name.split(".")[0] in _NOT_OURS or name in _POLARS_WITH_THEM]
+    return hits
+
+
+def test_the_program_does_not_use_pandas_or_pyarrow():
+    """``test_run_without_pandas`` runs the program without them: that finds a table of theirs used without an import."""
+    hits = []
+    for path in _tracked_python("flextool", "flextool_run_supervisor.py", "flextool_assistant_entry.py", "update_flextool.py"):
+        text = path.read_text(encoding="utf-8")
+        if _MAY_USE_THEM.search(text):
+            hits += [f"{path.relative_to(ROOT).as_posix()}:{line} {name}" for line, name in _uses_of_pandas(ast.parse(text))]
     assert not hits, (
-        f"pandas or pyarrow imported at {hits}.  These parts work on polars: read a result with "
-        "lean_parquet.read_lean_parquet, which gives a ResultTable (flextool/result_table.py).")
+        f"pandas or pyarrow used at {hits}.  FlexTool requires neither: a table is a polars frame or a ResultTable "
+        "(flextool/result_table.py, read from a file with lean_parquet.read_lean_parquet), a sheet a list of rows "
+        "(process_inputs/cell_workbook.py).")
+
+
+@pytest.mark.parametrize("line", [
+    "import pandas as pd", "def f():\n    from pandas import DataFrame", "import pyarrow.parquet as pq", "pd = importlib.import_module('pandas')",
+    "pa = __import__('pyarrow')", "frame.to_pandas()", "pl.from_pandas(x)", "from polars import from_arrow", "a = t.to_arrow()",
+    "pl.read_parquet(p, use_pyarrow=True)", "frame.write_database('t', url)"])
+def test_the_pandas_check_finds(line):
+    assert _uses_of_pandas(ast.parse(line))
 
 
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
