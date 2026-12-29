@@ -308,6 +308,28 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
     return _reserve_market.requirement_over(d, pl.concat(rows)) if rows else None
 
 
+def one_unit_lost(d, sol) -> "pl.DataFrame | None":
+    """``(r, ud, g, f, n, d, t, value)`` MW: what one failing unit of f loses at node n, × large_failure_ratio, as the n-1 requirement of
+    (r, ud, g) counts it (:func:`reserve_requirement_rows`, without the reserve that the unit held): the largest of its rows, or one full
+    unit where that is less, by the part of the flow of f that is at n.  None without such a requirement."""
+    rows = reserve_requirement_rows(d, sol)
+    rows = rows.filter(pl.col("method") == "n_1") if rows is not None else None
+    if not _has_rows(rows):
+        return None
+    keys = [*_GROUP_STEP, "f"]
+    full = pl.when(pl.col("full") > 0.0).then(pl.col("full"))
+    lost = rows.group_by(keys).agg(__lost=pl.min_horizontal(pl.col("need"), full).max())
+    flows = _flows_at_nodes(d, sol, rows["f"].unique().to_list())
+    ratio = _frame_u8(d.p_process_reserve_upDown_node_large_failure_ratio_value.frame).select("p", "r", "ud", "n", pl.col("value").alias("__ratio"))
+    at_node = []
+    for ud, part in _n_1_failing(d, _group_nodes(d)).items():
+        at_node.append(_frame_u8(part["lfr_g"].select("p", "r", "ud", "n", "g")).join(ratio, on=["p", "r", "ud", "n"])
+                       .join(flows.filter(pl.col("kind") == ("into" if ud == "up" else "drawn")), on=["p", "n"])
+                       .select("r", "ud", "g", "n", "d", "t", f="p", value=pl.col("value") * pl.col("__ratio")))
+    return (pl.concat(at_node).with_columns(__all=pl.col("value").sum().over(keys)).filter(pl.col("__all") > 0.0).join(lost, on=keys)
+            .select("r", "ud", "g", "f", "n", "d", "t", value=pl.col("__lost") * pl.col("value") / pl.col("__all")))
+
+
 def _exact_rule(d, sol, fail: pl.DataFrame, full: "pl.DataFrame | None") -> pl.DataFrame:
     """The n-1 rows *fail* with ``full``, ``beside`` and ``full_fails`` (:func:`reserve_requirement_rows`) from *full*
     (``_failure.full_unit``); null in a solve that relaxes integers, where the linear rule holds."""
@@ -325,6 +347,20 @@ def _exact_rule(d, sol, fail: pl.DataFrame, full: "pl.DataFrame | None") -> pl.D
     return (fail.join(cells, on=keys, how="left").join(processes, on=["r", "ud", "g", "f"], how="left")
             .with_columns(pl.when(alone).then(0.0).otherwise(pl.col(c)).alias(c) for c in ("full", "beside", "full_fails"))
             .drop("__exact"))
+
+
+def _deliverable(req: pl.DataFrame, d, sol, short: pl.DataFrame) -> pl.DataFrame:
+    """*req* with ``provided`` of the n-1 rows whose reserve must reach the node of the outage through the lines of a DC power-flow network
+    (``model._n_1_injection``): v_n_1_replaced in place of all that the group holds, in the steps with a shortfall (*short* ``(…, __short,
+    __scale)``).  Without one more could reach it than the variable, which has no cost, says."""
+    replaced = _sol_values(sol, d, "v_n_1_replaced")
+    if replaced is None:
+        return req
+    above = pl.col("__short") > REPORT_TOLERANCE * pl.max_horizontal(pl.lit(1.0), pl.col("__scale"))
+    return (req.join(replaced.rename({"p_fail": "f", "value": "__reaches"}), on=[*_GROUP_STEP, "f"], how="left")
+            .join(short, on=_GROUP_STEP, how="left")
+            .with_columns(provided=pl.when(above).then(pl.min_horizontal("provided", "__reaches")).otherwise(pl.col("provided")))
+            .drop("__reaches", "__short", "__scale"))
 
 
 def _one_full_unit(req: pl.DataFrame) -> pl.DataFrame:
@@ -368,7 +404,8 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
         counted_k  = reserve_sum (Σ_{providers of g} v_reserve · unitsize · reliability) for the timeseries and
                      dynamic rows; reserve_sum − own_share · own_f for an n-1 row of f (the own reserve of the unit
                      that fails does not count; own_share 0 where need_k holds it).
-                     From v_reserve, not v_reserve_total, which is only bounded above by reserve_sum.
+                     From v_reserve, not v_reserve_total, which is only bounded above by reserve_sum.  Where the lines of a DC
+                     power-flow network cannot bring all of it to what fails, what they can (:func:`_deliverable`).
         binding row = argmax_k (need_k − counted_k), the first of equal ones in the order timeseries, dynamic,
                      n-1 (f by name)
 
@@ -417,8 +454,17 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     provided = prov_sorted.group_by(_GROUP_STEP, maintain_order=True).agg(pl.col("value").sum().alias("provided"))
     own = (prov_sorted.group_by("r", "ud", "g", "p", "d", "t", maintain_order=True)
            .agg(pl.col("value").sum().alias("__own")).rename({"p": "f"}))
+    # The shortfall the LP priced, vq_reserve · scale (0 where the group step has no scale: no vq term).
+    short = pl.DataFrame(schema={**dict.fromkeys(_GROUP_STEP, pl.Utf8), "__short": pl.Float64, "__scale": pl.Float64})
+    vq = _sol_values(sol, d, "vq_reserve")
+    scale = _param_on_dt(reserve_shortfall_scale(d), d, _GROUP_STEP, "__scale")
+    if scale is not None:
+        short = scale if vq is None else scale.join(vq.select(*_GROUP_STEP, pl.col("value").alias("__vq")), on=_GROUP_STEP, how="left")
+        short = short.select(*_GROUP_STEP, (pl.col("__vq").fill_null(0.0) * pl.col("__scale")).alias("__short") if vq is not None
+                             else pl.lit(0.0).alias("__short"), "__scale")
     req = (req.join(provided, on=_GROUP_STEP, how="left")
            .join(own, on=[*_GROUP_STEP, "f"], how="left")
+           .pipe(_deliverable, d, sol, short)
            .with_columns(__m=pl.col("method").replace_strict({m: i for i, m in enumerate(REQUIREMENT_METHODS)},
                                                              return_dtype=pl.Int32))
            .pipe(_one_full_unit))
@@ -428,8 +474,8 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
                .unique(_GROUP_STEP, keep="first", maintain_order=True)
                .select(*_GROUP_STEP, pl.col("need").alias("requirement"), "counted", "deficit",
                        pl.col("method").alias("binding_method"),
-                       pl.when(pl.col("method") == "n_1").then(pl.col("f")).alias("binding_process"),
-                       pl.col("provided").fill_null(0.0).alias("provided")))
+                       pl.when(pl.col("method") == "n_1").then(pl.col("f")).alias("binding_process"))
+               .join(provided, on=_GROUP_STEP, how="left").with_columns(pl.col("provided").fill_null(0.0)))
     per_method = [req.filter(pl.col("method") == m).select(*_GROUP_STEP, pl.col("need").alias(f"requirement_{m}"))
                   for m in ("timeseries", "dynamic")]
     largest = (req.filter(pl.col("method") == "n_1")
@@ -440,16 +486,10 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     for frame in (*per_method, largest, req.group_by(_GROUP_STEP).agg(pl.col("deficit_lp").max())):
         out = out.join(frame, on=_GROUP_STEP, how="left")
 
-    # The shortfall the LP priced, vq_reserve · scale (0 where the group step has no scale: no vq term).
-    vq = _sol_values(sol, d, "vq_reserve")
-    scale = _param_on_dt(reserve_shortfall_scale(d), d, _GROUP_STEP, "__scale")
-    out = (out.join(vq.select(*_GROUP_STEP, pl.col("value").alias("__vq")), on=_GROUP_STEP, how="left")
-           if vq is not None else out.with_columns(__vq=pl.lit(None, dtype=pl.Float64)))
-    out = (out.join(scale, on=_GROUP_STEP, how="left") if scale is not None
-           else out.with_columns(__scale=pl.lit(None, dtype=pl.Float64)))
+    out = out.join(short, on=_GROUP_STEP, how="left")
     pen = _frame_u8(reserve_penalty(d).frame).select("r", "ud", "g", pl.col("value").alias("__pen"))
     out = (out.join(pen, on=["r", "ud", "g"], how="left")
-           .with_columns(shortfall=pl.col("__vq").fill_null(0.0) * pl.col("__scale").fill_null(0.0) + 0.0,
+           .with_columns(shortfall=pl.col("__short").fill_null(0.0) + 0.0,
                          __tol=REPORT_TOLERANCE * pl.max_horizontal(pl.lit(1.0), pl.col("__scale").fill_null(1.0))))
     uncovered = pl.col("deficit").clip(lower_bound=0.0)
     in_the_lp = pl.col("deficit_lp").clip(lower_bound=0.0)

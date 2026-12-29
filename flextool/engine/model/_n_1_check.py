@@ -169,13 +169,14 @@ class N1Check:
         """Check the *solution* of *d*, solved with the rows *written*.  To add are, per line, direction and step, the row with the
         largest excess, or with *every* all violated rows; of a coarse row all its steps."""
         flows = flows_after_outages(d, solution, self._steps, self._pairs)
-        overload = [None if values is None else self._steps.grid(values, flows.lines) for values in (
-            var_values(solution, d, f"vq_n_1_overload_{side}") for side in ("forward", "back"))]
+        priced = [var_values(solution, d, f"vq_n_1_overload_{side}") for side in ("forward", "back")]
+        overload = [None if values is None else self._steps.grid(values, flows.lines) for values in priced]
         shape = (2, self.lines, self.steps)         # per direction
         largest, cause = np.zeros(shape), np.full(shape, -1, dtype=np.int32)
         near = np.zeros((self.lines, self.outages), dtype=np.int64)
         all_violated: list[np.ndarray] = []
-        violated_rows, overloaded = 0, False
+        # What is paid for can also follow from an outage that is not checked here (_n_1_injection): its rows are always there.
+        violated_rows, overloaded = 0, any(values is not None and (values["value"] > ABSOLUTE_TOLERANCE).any() for values in priced)
         for outage, at, after, limit, coarse in self._blocks(flows):
             signed = np.stack([after, -after]) - limit
             if self._class is None and np.isnan(signed).any():

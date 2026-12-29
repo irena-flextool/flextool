@@ -21,6 +21,7 @@ import numpy as np
 import polars as pl
 
 from flextool.engine.model._n_1_flows import ARC, Steps, arc_flows, flows_after_outages, named
+from flextool.engine.model._n_1_security import injection_plan
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
@@ -40,10 +41,17 @@ TIE = 1e-6
 
 
 def _checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
-    """``(p, o, d, c, own, factor, share)`` of ``n_1_pair``, and one pair per line and case for the outages that change nothing."""
+    """``(p, o, d, c, own, factor, share)`` of ``n_1_pair``, one pair per line and case for the outages that change nothing, and every pair
+    of the outages that take power from the network (whether they change something depends on the solution)."""
+    unchanged = dict(own=1.0, factor=0.0, share=1.0)
     parts = [] if d.n_1_pair is None else [named(d.n_1_pair, "p", "o", "d", "c", "own", "factor", "share")]
     if d.n_1_unaffected is not None:
-        parts.append(named(d.n_1_unaffected, "p", "o", "d", "c").with_columns(own=1.0, factor=0.0, share=1.0))
+        parts.append(named(d.n_1_unaffected, "p", "o", "d", "c").with_columns(**unchanged))
+    injection = injection_plan(d)
+    if injection is not None:
+        in_service = named(d.n_1_transfer, "p", "d", "c").unique()
+        parts.append(named(d.n_1_injection_line, "o", "p").join(injection.steps.select("o", "d", "c").unique(), on="o")
+                     .join(in_service, on=["p", "d", "c"]).select("p", "o", "d", "c").with_columns(**unchanged))
     return pl.concat(parts) if parts else None
 
 
@@ -51,7 +59,8 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
     """The rows of ``n_1_line`` ``(period, time, connection, flow_after, rating_after, outage, outage_kind, overload,
     overload_outage, overload_outage_kind, priced, hours, cost)``:
 
-        flow_after   = own[l,o] · f_l + factor[l,o] · f_o     MW, first to second node, with the flows f before the outage
+        flow_after   = own[l,o] · f_l + factor[l,o] · f_o     MW, first to second node, with the flows f before the outage; after an outage
+                       that takes power from the network with the reserve that replaces it in the solution (``_n_1_flows``)
         rating_after = share[l,o] · R_l                       MW, R_l as in the rows of the model
 
     of the outage o with the largest |flow_after| / rating_after (|flow_after| where the rating is 0), and

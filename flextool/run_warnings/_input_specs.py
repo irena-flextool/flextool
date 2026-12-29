@@ -446,7 +446,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
        "was possible or because it was cheaper. The warning names the largest overload, with its line and its outage. The "
        "results have each line's loading, overload and worst outages (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
-       "**How to fix:** give the model more to choose from (units that can run elsewhere, investments in the lines), correct a "
+       "The outage of a unit or a storage has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
+       "**How to fix:** give the model more to choose from (units that can run elsewhere, reserve at other nodes, investments in the lines), correct a "
        "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` if the overload was only cheaper."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
