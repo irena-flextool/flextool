@@ -316,7 +316,9 @@ non-synchronous share), `_cumulative_invest` (investment floors and
 group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_n_1_security` (the flows after each outage; its
 `rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
-`candidates`; `_n_1_flows` gives the flows after each outage from a solution, `_n_1_check` the rows that a
+`candidates`), `_n_1_injection` (outages of units, storages and links that leave the network: the
+hypothetical deployment of the reserve; `blocks_to_write` alone decides which outages and steps get one;
+`_n_1_flows` gives the flows after each outage from a solution, `_n_1_check` the rows that a
 solution breaks), `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).

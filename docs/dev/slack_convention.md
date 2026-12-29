@@ -72,7 +72,7 @@ dimension).
 | `vq_inertia`         | `(g, d, t)` for `g` in `groupInertia` | `pdtGroup_inertia_limit[g, d, t]` | `<= 1` |
 | `vq_non_synchronous` | `(g, d, t)` for `g` in `groupNonSync` | 1 (MW) | none |
 | `vq_capacity_margin` | `(g, d)` for `g` in `groupCapacityMargin` — no t | 1 (MW) | none |
-| `vq_n_1_overload_{forward,back}` | `(p, d, t)` for the protected lines `p` with a row in `rows_to_write` (`model/_n_1_security.py`) | 1 (MW) | none |
+| `vq_n_1_overload_{forward,back}` | `(p, d, t)` for the protected lines `p` with a row in `rows_to_write` (`model/_n_1_security.py`) or in `InjectionPlan.rows` (`model/_n_1_injection.py`) | 1 (MW) | none |
 
 ## Output CSV convention
 

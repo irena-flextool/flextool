@@ -297,6 +297,14 @@ node of g (× unitsize × reliability) plus the group's shared
 `vq_reserve · scale`; RHS: `p_fail`'s failing flows × unitsize × ratio. The
 shared slack prices the largest deficit once (.mod parity).
 
+In a `dc_power_flow_n_1` network the reserve must also reach the node of
+`p_fail` (`_n_1_injection.py`). There `v_n_1_replaced[r, ud, g, p_fail, d, t]`
+takes the place of `v_reserve_total` in the row of `p_fail`, and
+`n_1_replacement` limits it to what the providers in the network can deploy
+through the lines. The loss and the shortfall stay in this one row: with a
+second row for the same loss the dual could be on either of them, and the
+reserve price reads only this family.
+
 How much fails is decided in `_failure.py`: one of the `n = max(1,
 availability · p_process_existing_count)` units of a process in
 `process_reserve_failing_unit` (a `large_failure_ratio` and a

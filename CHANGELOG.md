@@ -8,6 +8,10 @@
   loss of any one line stay within the lines' ratings, without a change of the dispatch.
   - An outage is one line, one circuit of a line with `virtual_unitsize`, or an `is_DC` connection inside the network.  With
     `circuits_fail_together` on a connection all its circuits can fail at once.
+  - Units, storages (while they discharge) and `is_DC` connections that leave the network are outages too, when a large_failure reserve
+    covers them: the reserve that replaces their power must fit through the lines.  Who deploys the reserve after an outage is chosen
+    freely, which is optimistic against droop.  A day of the IEEE 118-node network with ten units
+    as outages takes 4 seconds in the solver.
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
   - Investments can raise the capacity of the lines for it.  New lines cannot be planned with it yet.
