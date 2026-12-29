@@ -1,126 +1,95 @@
-## Unreleased (4.8.4)
+## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
+
+Data version 90, as in 4.8.2 and 4.8.3: databases of these need no upgrade.  Costs, energies, investments and dispatch do not
+change, except after a new import of a FlexTool 3.x input whose steps or periods were in the wrong order (the first fix).
 
 ### Improvements
-- **Writing the results of a run takes less time**, most of all as CSV files: a run of one full year of dispatch with CSV files
-  takes 11 s instead of 16 s, and the results of a model with 110 unit flows over 14,280 time steps are written in 6 s instead of 33 s (without
-  CSV files in 5 s instead of 16 s).  The results do not change but for the points under Fixes.  In the CSV files the last of the eight
-  digits can differ by one.
-- **Excel workbooks and the results database are written much faster.**  For one full year of dispatch the results are written in 8 s
-  instead of 17 s with a workbook and in 3 s instead of 20 s with the results database; for a model with 14,280 time steps in 12 s instead of
-  24 s, and in 4 s instead of 23 s.  Their contents do not change but for the points under Fixes, such as the column `solve` of the workbook.
-- **The parquet files in `output_parquet/` take half the space.**  `pandas.read_parquet` gives the same columns, order and values as
-  before.  Two types no longer depend on the data: a column of numbers is always `float64` (some columns of `nodeGroup_gdt_p` were
-  `int64` when they held only zeros), and a label column of a table without rows is text.  FlexTool's own
-  notes in the file (units, names of the levels) are now in the metadata of the file only, no longer in its Arrow schema: a script
-  that reads them finds them in `pyarrow.parquet.ParquetFile(path).metadata.metadata`.
-- **A scenario comparison takes less memory and time.**  For four scenarios with 8,760 and 14,280 time steps the tables are read and
-  joined in 1.9 s instead of 3.4 s, and the comparison takes at most 0.9 GB instead of 1.2 GB (with a workbook 1.7 GB instead of
-  2.1 GB).  Tables, workbook and plots do not change.  The dispatch view of the result viewer opens faster too: it reads only the
-  tables it draws.
-- **The plots of a run and of a comparison are prepared faster and with less memory**, most of all in models with many entities.  For a
-  model with 110 unit flows over 14,280 time steps a run prepares its plots in 1.6 s instead of 6.3 s and needs at most 1.3 GB
-  instead of 2.0 GB while it writes its results.  In the result viewer the largest plot of a comparison of four scenarios is ready
-  to draw in 0.07 s instead of 0.3 s.  The plots do not change.
-- **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table**
-  (`flextool.result_table.ResultTable`) instead of a pandas table.  "Result files in a Python script" in the documentation of the
-  results has the lines that make a pandas table of it, and those that do it with pandas alone.
-- **FlexTool no longer requires pandas**, and it starts a run a little faster without it.  Your scripts still find pandas as long as
-  `spinedb-api` is installed, which requires it (FlexTool installs `spinedb-api`).  The developer installation `.[dev]` has pandas and
-  pyarrow for the tests.
-- **The rows of an exported input workbook have the normal height.**  Right of the data each parameter sheet lists its parameters with their
-  descriptions, and a description of several lines made its row, and the data on it, several lines high.  Now each line of a description
-  is on a row of its own, in a white box with a thin line between the parameters.  A workbook that you have keeps its high rows until it
-  is exported again; the import reads both.
-- **An input workbook with only the sheets and parameters that the model needs.**  Tick **Only needed sheets and parameters** when you
-  **Convert** a database to Excel, or export with the new `--omit-empty-sheets` (and `--omit-empty-columns`, which there was before): the
-  sheets without data rows are left out, 56 of 106 for the examples of FlexTool.  Sheets that only name entities stay, so the import
-  gives the same database.  **Update to current version** keeps this form of a workbook; one that was shortened in another way gets all
-  sheets, as before.
-- **The navigate sheet of an exported workbook has no gaps.**  Rows and groups without a sheet in the workbook take no room, and the sheets
-  that were missing from it (such as `connection_node_node` and `storage_profile_t`) are listed last.
-- **FlexTool 3.x workbooks are imported in about half the time** (3 s instead of 5 s for a large model).
+- **The results of a run are written faster and with less memory**, most of all as CSV files, Excel workbooks and into the results database.  A run of
+  one full year of dispatch with CSV files takes 11 s instead of 16 s, and its results are written in 8 s instead of 17 s as a workbook and
+  in 3 s instead of 20 s into the database.  For a model with 110 unit flows over 14,280 time steps, the results are written in 6 s instead of
+  33 s with CSV files, 12 s instead of 24 s as a workbook and 4 s instead of 23 s into the database.  The contents are the same but for the
+  points under Fixes; in the CSV files the last of the eight digits can differ by one.
+- **Plots, scenario comparisons and the result viewer are faster.**  The larger of these models prepares its plots in 1.6 s instead of 6.3 s.  A
+  comparison of four large scenarios reads its tables in 1.9 s instead of 3.4 s and needs 0.9 GB of memory instead of 1.2 GB.
+- **A shorter input workbook, with only the sheets and parameters that the model uses.**  Tick **Only needed sheets and parameters** when
+  you **Convert** a database to Excel, or export with the new `--omit-empty-sheets` together with `--omit-empty-columns`.  The FlexTool
+  examples then have 50 sheets instead of 106.  The import gives the same database, and **Update to current version** keeps the short form.
+- **Exported input workbooks are easier to read.**  The rows of the data have the normal height: each line of a parameter description,
+  right of the data, is on a row of its own.  The `navigate` sheet has no gaps and lists every sheet of the workbook.  Export a workbook
+  again to get this; the import reads the old form too.
+- **The parquet files in `output_parquet/` take half the space.**  `pandas.read_parquet` gives the same columns, order and values.  A
+  column of numbers is now always `float64`.  A script that reads the names of the headings from the file finds them in the metadata of
+  the file, no longer in its Arrow schema.
 - **Results of FlexTool 4.8.0-4.8.3 are read as before**, alone and in a comparison with new ones.  The other way round, FlexTool
-  4.8.0-4.8.3 warns that results of 4.8.4 were written by a later FlexTool and does not show them rightly (results format 3).  The raw
-  results of a run (`output_raw/rolls.arrows`) of 4.8.3 are read too; 4.8.3 says of those of 4.8.4 that they are of another version.
+  4.8.0-4.8.3 warns that results of 4.8.4 are of a later version and does not show them rightly.
+- **FlexTool no longer requires pandas.**  Your scripts still find it, because `spinedb-api`, which FlexTool installs, requires it.
+- **`read_lean_parquet`, for scripts that read result files with FlexTool's own code, returns FlexTool's own table** instead of a pandas
+  table.  The section "Result files in a Python script" of the results page in the documentation has the lines that make a pandas table of
+  it, and those that read a result file with pandas alone.
+- **FlexTool 3.x workbooks are imported in about half the time.**
 
 ### Fixes
-- **The sheets of an Excel result workbook no longer depend on whether CSV files are written too.**  Until now they had a column
-  `solve` when the run wrote CSV files as well, and none without.  Now this column is never added in Excel; only the tables that have
-  the solve in themselves keep it (prices of nodes and reserves per time step, capacity margins, market stages, storage plans).
-  After a run that writes both, look up the solve of a period or time step in the CSV files.  The results database names the
-  solve of each value as before.
-- **The results database can be written again from the parquet files of a model with DC power flow.**  `flextool-write-outputs
-  --write-methods spinedb` stopped with an internal error (`'Index' object has no attribute 'index'`) when a connection of the model
-  was in a DC power flow network, and wrote no database.  The run itself wrote it rightly.  This was so in
-  4.8.1 to 4.8.3.
-- **A unit that feeds two nodes of the same `print_dispatch` group no longer stops the writing of the results.**  A CHP unit whose
-  power and heat nodes were both in the group, with its fuel node outside, ended the run with `Cannot set a DataFrame with multiple
-  columns to the single column` after the solve, and no results were written.  Now the unit is one participant of the group, with the
-  sum of its flows to the nodes (or from them).  This was so since 4.0.0.
-- **A period without a start-up cost, or a solve that leaves the ramps out, no longer stops the writing of the results.**  When every
-  `startup_cost` was 0 in one of the periods of a solve and not in the others, the run ended with `KeyError: "['p2025'] not in index"`
-  (the name of the period) after the solve, and no results were written; so did a run with a `ramp_cost` in which one of the solves leaves
-  the ramps out (`reduce_unit_detail_method`).  Now nothing is charged there.  The first was so since 4.0.0, the second since 4.4.0.
-- **Constant flows in a dispatch plot are stacked in the order of their names.**  Rounding noise decided their order, so it could differ
-  between scenarios and between the plot and the list of colours.  The order of flows that vary does not change.
-- **Yearly capacity factors and the average number of units online use the weights of the time steps**, as the annual energy does.
-  Affected: models with representative periods or with unequal `timeset_weights`, since 4.0.0.  The tables `unit_cf__outputNode__d`,
-  `unit_cf__inputNode__d`, `connection_cf__d`, `unit_online__d_average` and `connection_online__d_average`, with their plots, the parameters `cf` and
-  `online_average` of the results database, comparisons and the AI assistant, counted each time step by its length only.  Now the capacity factor of a unit is
-  exactly its annual energy / (capacity × 8760 h), and that of a connection the energy in both directions over the same.  Example: 0.460 instead of 0.329 in a small model with representative periods, and at
-  most 0.08 of difference in a large one.  Costs, energies and investments were right and do not change.
-  In all models the capacity factor of a unit's input now also counts the start-up input of `startup_input_method` *startup_and_input*, as the annual input does.
-- **The reported inertia of a unit with an `inertia_constant` on both its input and its output at the same node is the sum of the two.**  Affected:
-  models with such a unit or connection in a group with `has_inertia` (rare), since 4.0.0.  The tables `group_inertia__dt` and
-  `group__unit__node_inertia__dt` (`inertia_t` and `inertia_unit_node_t` in the results database) had only the constant of the output side, so they showed too
-  little.  Dispatch, investments, slacks and costs do not change.
-- **The plot *Violation of capacity margin* of a run with one group shows the name of the group.**  Affected: models with a capacity margin.  The level of the groups had no name in the table
-  `nodeGroup_slack_capacity_margin_d_g`; now it is `group`, as in the other tables.  The values do not change, and results of
-  earlier versions are read as before.
-- **Solver noise in the flows of a unit with a negative capacity is set to 0**, as for other units: where such a unit is netted with others
-  (flow aggregates of a dispatch group, CO2, ramps), a difference within the tolerance of the solver was shown as a tiny value instead
-  of 0.  Affected: models with a negative `existing`, since 4.8.0.
-- **The reserves of a storage and a unit (or connection) with the same name are no longer added into one column.**  Affected: models where a built-in storage that provides reserve has the
-  name of a unit or connection, since 4.8.0.  In the tables of the reserves held (`process__reserve__upDown__node__dt`, `..._d_average`) and of the providers of a group
-  (`reserve__group__provider__dt`) the storage is now `<name> (storage)`
-  (or, where something has that name too, with one more " (storage)"); its reserve was counted to the unit, also in the results database.  In the dispatch plots a storage
-  with the name of a connection in the same flow group was left out, and is now in the group.  Reserve requirements, shortfalls and costs were right.
-- **The reserves of the built-in storages are also in a results database that is written again from the parquet files**
-  (`flextool-write-outputs --write-methods spinedb`), as in that of the run.  They were missing there since 4.8.0.
-- **The prices and marginal values of a solve with integer variables are empty instead of 0.**  Such a solve has no shadow prices, but the results showed 0: node, reserve and CO2 prices and the
-  marginal value of investments, in every file, plot and comparison and to the AI assistant, in all versions.  Affected: solves with `startup_method` *integer*, *exclusive_mip* and other methods with
-  *mip*.  Other solves of the run keep their prices, and a CO2 price averaged over the solves of a period no longer counts a solve without prices as 0.  The run log names each solve without prices.
-  Integers that a solve leaves out (`reduce_unit_detail_method` *integers*) do not count: it has prices.  Dispatch, investments and costs do not change.
-- **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
-  too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
-  of one that only just did not fit were left out without a word.
-- **A name with a control character no longer makes a workbook that Excel has to repair** (a node, unit or other name in the header of
-  a table with one header row).
-- **A run with a unit that takes from and gives to the same node writes its results database.**  It stopped with "attempting to import more than one parameter_value" and wrote no database.  This was so in
-  4.8.3.  In the database `flow_t` and `flow_annualized` of such a unit are what it gives to the node less what it takes, `ramp_t` is the change of that, and `cf` is that of the output.  The other files
-  have the input and the output apart, as before.
-- **A disk that is full while results are written as parquet, CSV or Excel files is named as such, with the file.**  Until now the run ended with "File out of specification" or without the name of the file.
-- **An error while the results database is written leaves the earlier results of the scenario in it.**  They were deleted first, so a
-  full disk or a locked file in the middle lost them.
-- **The discounted costs of a solve (`cost_discounted_solve`) stand under the right solve when the results database is written again
-  from the parquet files** of a run that ends with a Benders solve without its final solve (`--benders-final-solve off`) after a
-  dispatch: the solve of the dispatch was named instead.  The run has to be repeated with this version once.
-- **The import of FlexTool 3.x workbooks and CSV folders puts time steps and periods in the right order.**  Both were sorted as text, so
-  the steps t1, t2, ... t12 became t1, t10, t11, t12, t2, and the period p10 came before p2: the model solved the hours or the years in
-  the wrong order.  Now time steps keep the order of the sheet, and the periods of a solve ascend with their numbers as numbers.
-  Steps such as t0001 and periods such as p2030 were in the right order.  The names of the periods have to hold ascending numbers for this:
-  when the periods of a solve do not ascend in the sheet, a warning names the order that the model takes; if it is not the order in time,
-  rename the periods.  Steps that do not ascend give a warning too.  This was so in 3.17.0 to 4.8.3: import a workbook or CSV folder with steps such as
-  t1 or periods such as p2 again.
-- **The import of FlexTool 3.x workbooks and CSV folders stops less often and names what it leaves out.**  Periods, time steps and names
-  may be numbers (`2025`); until now a number as a period stopped the import with `Unknown index type "int"`.  An empty column between the
-  scenarios and an empty row among the optional outputs are skipped.  A date or a text in a column of numbers is left out with a warning
-  that names sheet, row and column; before, a date stopped the import in some columns.  A value in a row without a period or
-  time step is left out with a warning too; it became the value of a period named `nan`.  A CSV row that a comma without quotation marks
-  has shifted (`5,5`) is still refused, now with its line and the likely cause.
-- **Numbers in the CSV files of a FlexTool 3.x input are stored as numbers in every column.**  The block lengths of the timesets, some
-  parameters of `connection_p` and the profiles from the 48th on were stored as text.  Results do not change.
+Results that change:
 
+- **The import of FlexTool 3.x workbooks and CSV folders puts time steps and periods in the right order.**  Both were sorted as text (t1,
+  t10, t11, t2; p10 before p2), so the model solved the hours or the years in the wrong order.
+  - Affected: inputs with steps such as t1 or periods such as p2, imported with 3.17.0 to 4.8.3.  Steps such as t0001 and periods such as
+    p2030 were in the right order.  Import the affected inputs again and run their scenarios again.
+  - Time steps now keep the order of the sheet, and periods ascend by the number in their name.  A warning says when the sheet has another
+    order; if the order that the warning names is not that of time, rename the periods.
+- **Prices and marginal values of a solve with integer variables are empty instead of 0.**  Such a solve has no prices.
+  - Affected: node, reserve and CO2 prices and the marginal value of investments in all versions, in solves with `startup_method` *integer*,
+    *exclusive_mip* and other methods with *mip*.  The run log names each solve without prices.
+  - Other solves of the run keep their prices.  A CO2 price averaged over the solves of a period no longer counts a solve without prices as 0.
+  - For prices, run the solve without integers, for example with `startup_method` *linear*.
+- **Yearly capacity factors and the average number of units online use the weights of the time steps**, as the annual energy does.
+  - Affected: models with representative periods or unequal `timeset_weights`, since 4.0.0, in all result files, plots and comparisons.  For
+    example 0.460 instead of 0.329 in a small model with representative periods; at most 0.08 of difference in a large one.
+  - In all models, the capacity factor of a unit's input now also counts the start-up input of `startup_input_method`
+    *startup_and_input*, as the annual input does.
+- **The reported inertia of a unit with an `inertia_constant` on both its input and its output at the same node is the sum of the two.**  It
+  counted the output only, since 4.0.0.  Affected: groups with `has_inertia` that have such a unit or connection (rare).  The
+  dispatch was right.
+- **The reserves of a built-in storage are no longer added to those of a unit or connection with the same name.**  Affected: the reserves held
+  and the providers of a group, since 4.8.0.  The storage is now shown as `<name> (storage)`.  Dispatch plots no longer leave out a storage that has
+  the name of a connection in the same flow group.  Reserve requirements, shortfalls and costs were right.
+- **An Excel result workbook has the same sheets whether or not CSV files are written too.**  With CSV files, its tables had an extra column
+  `solve`.  Now only the tables that need it have it, such as node prices per time step and market stages.  For the solve of
+  another value, see the CSV files.  The results database names the solve as before.
+- **Tiny values from the tolerance of the solver are shown as 0 also for units with a negative `existing`.**  This was so for other units
+  already; since 4.8.0.
+
+Runs that ended without results:
+
+- **A unit that feeds two nodes of the same `print_dispatch` group no longer stops the writing of the results.**  Since 4.0.0 a CHP unit with
+  its power and heat nodes in the group and its fuel node outside ended the run with `Cannot set a DataFrame with multiple columns to the
+  single column`.  Now the group shows the unit once, with the sum of its flows.
+- **A period without a start-up cost no longer stops the writing of the results.**  Since 4.0.0 a run ended with, for example, `KeyError:
+  "['p2025'] not in index"` when every `startup_cost` was 0 in one period of a solve and not in the others.  Since 4.4.0 so did a run with a
+  `ramp_cost` where one of the solves leaves the ramps out (`reduce_unit_detail_method`).
+- **A unit that takes from and gives to the same node no longer stops the writing of the results database**, as it did in 4.8.3
+  ("attempting to import more than one parameter_value").  The database has the net flow of such a unit; the other files have its input and
+  output apart, as before.
+- **A result table that is too large for an Excel sheet is left out of the workbook, and the log names it.**  Before, it stopped the writing of
+  the workbook and the results database, or lost its last rows without a message.
+- **An error while the results database is written leaves the earlier results of the scenario in it.**  Before, a full disk or a locked file
+  could lose them.
+- **A full disk is named as the cause, with the file**, when results are written as parquet, CSV or Excel files.
+
+Other fixes:
+
+- **The results database can be written again from the parquet files** (`flextool-write-outputs --write-methods spinedb`) in more cases:
+  - With DC power flow in the model it no longer stops with `'Index' object has no attribute 'index'` (4.8.1 to 4.8.3).
+  - The reserves of the built-in storages are in it; they were missing since 4.8.0.
+  - The discounted costs stand under the right solve when the run ended with a Benders solve and `--benders-final-solve off`.  Run such a
+    scenario again first.
+- **The import of FlexTool 3.x workbooks and CSV folders stops less often and names what it leaves out.**  Periods, time steps and names may be
+  numbers (`2025`), and an empty column between the scenarios or an empty row among the optional outputs is skipped.  A date or a text in a column of
+  numbers, and a value in a row without a period or time step, are left out with a warning.  A CSV row with too many cells, for example from a
+  decimal comma (`5,5`), is refused with its line and the likely cause.
+- **Constant flows in a dispatch plot are stacked in the order of their names**, so the order no longer differs between scenarios.
+- **The plot *Violation of capacity margin* of a run with one group shows the name of the group.**
+- **A name with a control character no longer makes a result workbook that Excel has to repair.**
 
 ## Release 4.8.3 (28.12.2026) — rolling runs write their results much faster; wrong results fixed in inflow scaling, `timeset_weights` of rolling and coarse-step solves, maps without an index name and forecasts on timesets with gaps (data version 90)
 
