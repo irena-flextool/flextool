@@ -113,6 +113,9 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
       the reduced cost is ≥0, so negate → NEGATIVE (unprofitable to build).
     - (d) interior, binds nothing → 0.
 
+    A period whose investments a solve without duals decides (integer variables, :mod:`._no_duals`) is empty; a period-less dual of such a solve
+    counts as 0, as that of a solve that lacks the limit.
+
     SOLVE-ONLY BROADCAST (``drop_levels.py``): ``dual_maxInvest_total``,
     ``dual_minInvest_total``, and their group counterparts
     ``dual_maxInvestGroup_total`` / ``dual_minInvestGroup_total`` — the rows
@@ -137,8 +140,13 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
     parts: list[pl.DataFrame] = []
     orders: list[list[str]] = []                # the entities of each part, for the order of the columns
 
+    unknown: set[str] = set()                   # the periods whose investments a solve without duals decides: its rows are empty (_no_duals)
+
     def long(dual: ResultTable) -> pl.DataFrame:
-        return dual.with_levels(entity=pl.nth(0)).stacked("entity").factors()
+        values = dual.with_levels(entity=pl.nth(0)).stacked("entity").factors()
+        if "period" in values.columns:
+            unknown.update(values.filter(pl.col("value").is_null())["period"])
+        return values
 
     def add(part: pl.DataFrame, order: "list[list[str]] | None" = None) -> None:
         if part.height:
@@ -170,7 +178,7 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
             continue
         values = long(dual)
         if "period" not in values.columns:
-            values = on_periods(values.select("entity", "value"))
+            values = on_periods(values.select("entity", "value").drop_nulls())
         elif dual is v.dual_maxInvest_units:
             values = _per_unit_size(values, sizes)
         add(values)
@@ -183,7 +191,7 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
             continue
         values = members.join(long(dual).rename({"entity": "group"}), on="group", maintain_order="right")
         if "period" not in values.columns:
-            values = on_periods(values.select("group", "entity", "value"))
+            values = on_periods(values.select("group", "entity", "value").drop_nulls())
         add(values, values.group_by("group", maintain_order=True).agg(pl.col("entity").unique(maintain_order=True))["entity"].to_list())
 
     # Not built: the reduced cost of the v_invest column, per v_invest unit.
@@ -200,8 +208,9 @@ def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
     together = together.with_columns(pl.Series("value", together["value"].to_numpy() / -1000.0))
     # The columns in the order of the parts when all have the same, else by name.
     order = orders[0] if all(o == orders[0] for o in orders) else sorted(set().union(*orders))
-    return ResultTable.from_long(together, rows=["period"], columns=["entity"], all_columns=pl.DataFrame({"entity": order}),
-                                 name="effective investment dual").filled(0.0)
+    combined = ResultTable.from_long(together, rows=["period"], columns=["entity"], all_columns=pl.DataFrame({"entity": order}),
+                                     name="effective investment dual").filled(0.0)
+    return combined.emptied(combined.rows["period"].is_in(list(unknown)))
 
 
 def _per_unit_size(values: pl.DataFrame, sizes: pl.DataFrame) -> pl.DataFrame:

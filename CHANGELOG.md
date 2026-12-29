@@ -68,6 +68,10 @@
   with the name of a connection in the same flow group was left out, and is now in the group.  Reserve requirements, shortfalls and costs were right.
 - **The reserves of the built-in storages are also in a results database that is written again from the parquet files**
   (`flextool-write-outputs --write-methods spinedb`), as in that of the run.  They were missing there since 4.8.0.
+- **The prices and marginal values of a solve with integer variables are empty instead of 0.**  Such a solve has no shadow prices, but the results showed 0: node, reserve and CO2 prices and the
+  marginal value of investments, in every file, plot and comparison and to the AI assistant, in all versions.  Affected: solves with `startup_method` *integer*, *exclusive_mip* and other methods with
+  *mip*.  Other solves of the run keep their prices, and a CO2 price averaged over the solves of a period no longer counts a solve without prices as 0.  The run log names each solve without prices.
+  Integers that a solve leaves out (`reduce_unit_detail_method` *integers*) do not count: it has prices.  Dispatch, investments and costs do not change.
 - **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
   too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
   of one that only just did not fit were left out without a word.

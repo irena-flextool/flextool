@@ -15,6 +15,7 @@ from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_lab
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._no_duals import log_solves_without_duals
 from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.spinedb_replay import LAST_SOLVE_TABLE, build_replay_s, last_solve_note, last_solve_with_steps
@@ -706,6 +707,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             flex_data_provider=flex_data_provider,
             dispatch_required=not last_solve_investment_only,
         )
+        log_solves_without_duals(rolls)
         start = log_time("Read flextool outputs", start, timing_recorder)
         # The periods of Benders solves without their final solve result (their markers).  No solve of the run has
         # a dispatch and such a Benders solve gave the results: only the tables of INVESTMENT_ONLY_OUTPUTS.

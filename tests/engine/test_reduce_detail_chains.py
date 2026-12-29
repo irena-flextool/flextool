@@ -376,7 +376,7 @@ def test_left_out_cells_are_empty_after_a_full_solve(tmp_path_factory) -> None:
     limit of 50 on group electricity and a non-synchronous limit of 0.8 with g1 non-synchronous: the online,
     start-up, reserve, inertia and non-synchronous tables keep sA's values and leave sB's cells empty, per step and
     per period.  sA: 1 unit online, 0 start-ups (its first step links to its last, units.md, and 1 unit is online
-    throughout); 10 MW of reserve, 0 reserve shortfall and a reserve price of 0 (50 MW of online headroom); largest
+    throughout); 10 MW of reserve, 0 reserve shortfall; no reserve price either, as its units online are whole numbers (a MIP has no prices); largest
     flow 50 MW, inertia 2 s · 100 MW online = 200 MWs (all of it g1's) and 0 inertia shortfall; non-synchronous
     shortfall 50 − 0.8 · 50 = 10 MW per step, per period 10 MW · 2 h · 8760 h / 2 h = 87600 MWh.  Fuel of the min_load_efficiency unit in p2025 is output / 0.5 = 100 MW (125 MW in p2020)."""
     steps, wf, scen = _run(tmp_path_factory, "rdc_cells",
@@ -391,7 +391,7 @@ def test_left_out_cells_are_empty_after_a_full_solve(tmp_path_factory) -> None:
     _assert_cells(out, "slack__reserve__upDown__group__dt.csv", "rsv", "sA", "sB", 0.0)
     _assert_cells(out, "group_inertia_largest_flow__dt.csv", "electricity", "sA", "sB", 50.0)
     _assert_cells(out, "slack__inertia_group__dt.csv", "electricity", "sA", "sB", 0.0)
-    _assert_cells(out, "reserve_price__upDown__group__dt.csv", "rsv", "sA", "sB", 0.0)
+    assert _raw(out, "reserve_price__upDown__group__dt.csv", "rsv") == dict.fromkeys(DT["sA"] + DT["sB"], "")
     _assert_cells(out, "slack__reserve__upDown__group__d.csv", "rsv", "sA", "sB", 0.0, per_period=True)
     _assert_cells(out, "slack__inertia_group__d.csv", "electricity", "sA", "sB", 0.0, per_period=True)
     _assert_cells(out, "group_inertia__dt.csv", "electricity", "sA", "sB", 200.0)

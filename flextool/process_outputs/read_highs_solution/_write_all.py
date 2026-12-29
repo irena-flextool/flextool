@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
     from flextool.process_outputs.roll_store import RollBlock
 
+from flextool.process_outputs._no_duals import dual_block
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
     write_variable,
@@ -62,13 +63,18 @@ def write_all_variables(
     for the derived results.
     ``realized_shares``: the solve's realized part of each ladder purchase (``_handoff_commodity.ladder_realized_shares``)
     for the ``realized_part`` specs; None writes them whole.
+
+    The duals (the specs of the sources ``row_dual`` and ``col_dual``, the custom writers ``v_dual_*``) of a solve that has none are empty cells
+    (:mod:`flextool.process_outputs._no_duals`).
     """
     specs = specs if specs is not None else VARIABLE_SPECS
+    with_duals = custom_writers is None or any(spec.source != "col_value" for spec in specs)
+    duals = dual_block(sol, block) if with_duals else block
     for spec in specs:
         write_variable(
             sol, spec,
             solve_name=solve_name,
-            block=block,
+            block=block if spec.source == "col_value" else duals,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             flex_data=flex_data,
@@ -88,26 +94,26 @@ def write_all_variables(
             scale_the_objective=scale_the_objective,
         )),
         ("v_dual_invest_{unit,connection,node}", lambda: write_v_dual_invest_by_class(
-            sol, solve_name=solve_name, block=block,
+            sol, solve_name=solve_name, block=duals,
             provider=provider,
             realized_periods_csv=realized_periods_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
         ("v_dual_co2_max_cumulative", lambda: write_v_dual_co2_max_cumulative(
-            sol, solve_name=solve_name, block=block,
+            sol, solve_name=solve_name, block=duals,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
         ("v_dual_node_balance", lambda: write_v_dual_node_balance(
-            sol, solve_name=solve_name, block=block,
+            sol, solve_name=solve_name, block=duals,
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
             provider=provider,
         )),
         ("v_dual_node_balance_period", lambda: period_node_prices.write_v_dual_node_balance_period(
-            sol, solve_name=solve_name, block=block,
+            sol, solve_name=solve_name, block=duals,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
         )),
@@ -152,7 +158,7 @@ def write_all_variables(
             realized_dispatch_csv=realized_dispatch_csv, realized_periods_csv=realized_periods_csv,
             provider=provider) if noise_floors is not None else None),
         ("v_dual_reserve_balance", lambda: write_v_dual_reserve_balance(
-            sol, solve_name=solve_name, block=block,
+            sol, solve_name=solve_name, block=duals,
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,

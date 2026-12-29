@@ -64,7 +64,7 @@ def test_a_failed_variable_writer_stops_write_all_variables(monkeypatch):
     monkeypatch.setattr(_write_all, "write_variable", _raise)
     with pytest.raises(_Injected):
         _write_all.write_all_variables(mock.MagicMock(), solve_name="s", block=mock.MagicMock(),
-                                       specs=[SimpleNamespace(name="v_flow", output_name=None)])
+                                       specs=[SimpleNamespace(name="v_flow", output_name=None, source="col_value")])
 
 
 # ---------------------------------------------------------------------------

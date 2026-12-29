@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Sequence
 
 import polars as pl
 
+from flextool.process_outputs._no_duals import solves_without_duals
 from flextool.result_table import ResultTable
 
 if TYPE_CHECKING:
@@ -26,6 +27,7 @@ def read_variables(rolls: "StoredRolls", *, group_entity_invest: pl.DataFrame, d
     if dispatch_required and not rolls.solves_with("v_flow"):
         raise FileNotFoundError(f"no results of a solve in {rolls.path}")
     v = SimpleNamespace(group_entity_invest=group_entity_invest)
+    without_duals = solves_without_duals(rolls)
 
     def _read(name: str, col_names: Sequence[str], *, has_period: bool = True, has_time: bool = True, zero_fill: bool = True) -> ResultTable:
         # No rounding: that belongs only at the final user-facing CSV write.  Prices keep their empty cells (a step the
@@ -36,7 +38,8 @@ def read_variables(rolls: "StoredRolls", *, group_entity_invest: pl.DataFrame, d
             levels = ["solve", *["period"] * has_period, *["time"] * (has_period and has_time)]
             table = ResultTable(pl.DataFrame(schema=dict.fromkeys(levels, pl.String)),
                                 pl.DataFrame(schema=dict.fromkeys(col_names, pl.String)), pl.DataFrame(), name)
-        return table
+        # The duals of a solve that has none are not known, also where it lacks a column that another solve has.
+        return table.emptied(table.rows["solve"].is_in(without_duals)) if name.startswith("v_dual") else table
 
     v.obj = _read("v_obj", ("objective",), has_period=False, has_time=False)
     v.flow = _read("v_flow", ("process", "source", "sink"))
