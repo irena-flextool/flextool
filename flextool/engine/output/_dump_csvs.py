@@ -259,6 +259,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "n_1_injection_line": ("solve_data", "n_1_injection_line.csv", {"o": "outage", "p": "process"}),
     "n_1_area": ("solve_data", "n_1_area.csv", {"n": "node", "d": "period", "c": "case"}),
     "n_1_transfer": ("solve_data", "n_1_transfer.csv", {"p": "process", "n": "node", "d": "period", "c": "case"}),
+    "n_1_side": ("solve_data", "n_1_side.csv", {"o": "outage", "n": "node", "d": "period", "c": "case"}),
     "n_1_unaffected": ("solve_data", "n_1_unaffected.csv", {"p": "process", "d": "period", "c": "case", "o": "outage"}),
     "n_1_split": ("solve_data", "n_1_split.csv", {"o": "outage", "p": "process", "d": "period", "c": "case"}),
     "n_1_outage": ("solve_data", "n_1_outage.csv", {"o": "outage"}),

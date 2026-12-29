@@ -61,10 +61,13 @@ def _value(v):
 
 
 class Model:
-    """The entities and values of a small DC power-flow model with a reserve group ``area``."""
+    """The entities and values of a small DC power-flow model with a reserve group ``area``.  *lines* ``{name: (first and second node, {parameter:
+    value})}`` in the place of the triangle ab, ac, cb."""
 
     def __init__(self, *, method: str = "dc_power_flow_n_1", ab=40.0, ac=60.0, cb=50.0, demand=None, ud: str = "up",
-                 reserves: tuple[str, ...] = ("fast",), **line) -> None:
+                 reserves: tuple[str, ...] = ("fast",), lines: "dict[str, tuple[str, dict]] | None" = None, **line) -> None:
+        if lines is None:
+            lines = {"ab": ("AB", {"existing": ab}), "ac": ("AC", {"existing": ac}), "cb": ("CB", {"existing": cb})}
         self.ud, self.reserves = ud, reserves
         self.entities: list = [["group", "net", None], ["group", "area", None]]
         self.values: list = [["group", "net", "transfer_method", b64(method)],
@@ -72,12 +75,12 @@ class Model:
         for r in reserves:
             self.add("reserve", r)
             self.add(GROUP, [r, ud, "area"], reserve_method="large_failure_only", penalty_reserve=5000.0)
-        for n in "ABC":
+        for n in sorted({n for ends, _values in lines.values() for n in ends}):
             self.node(n, network=True)
         for n, mw in ({"A": 100.0} if demand is None else demand).items():
             self.values.append(["node", n, "inflow", _value(mw if isinstance(mw, list) else -mw)])
-        for name, ends, mw in (("ab", "AB", ab), ("ac", "AC", ac), ("cb", "CB", cb)):
-            self.link(name, ends[0], ends[1], existing=mw, reactance=0.1, **line)
+        for name, (ends, values) in lines.items():
+            self.link(name, *ends, **{"reactance": 0.1, **line, **values})
 
     def add(self, cls: str, name, **values) -> "Model":
         self.entities.append([cls, name, None])

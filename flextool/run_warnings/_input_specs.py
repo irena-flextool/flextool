@@ -433,12 +433,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`n_1_monitored_lines`), or list the outages that matter (`group__connection` of the `dc_power_flow_n_1` group). A "
        "`post_outage_rating_ratio` above 1 also leaves out rows that cannot matter.",
        severity=NOTE),
-    _w("W-0410", "outage splits the DC power-flow network; it is not checked",
+    _w("W-0410", "outage splits the DC power-flow network; nothing is required after it",
        "N-1 outage that splits the network", _DC,
        "No other line joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
-       "`dc_power_flow_n_1` group in two. N-1 security does not check the lines after this outage. The results have the power "
-       "that it loses (`n_1_lost_dt_e`, `n_1_lost_d_e`).\n\n"
-       "**How to fix:** nothing, when a part of the network has one supply line on purpose. Otherwise add the second line.",
+       "`dc_power_flow_n_1` group in two. N-1 security requires nothing after this outage, because the line has no "
+       "`large_failure_ratio`. The results have the power that it loses (`n_1_lost_dt_e`, `n_1_lost_d_e`).\n\n"
+       "**How to fix:** nothing, when the loss is accepted. If a part of the network must replace the power with its own reserve, give the line a "
+       "`large_failure_ratio` at its node there (`reserve__upDown__connection__node`), in a reserve group with a large_failure `reserve_method`. "
+       "Otherwise add the second line.",
        severity=NOTE),
     _w("W-0411", "solve '{solve}' is not N-1 secure: {found}",
        "Network is not N-1 secure", _DC,

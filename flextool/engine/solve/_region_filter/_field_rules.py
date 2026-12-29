@@ -85,7 +85,7 @@ _BY_NODE: tuple[str, ...] = (
     "p_node_profile_fee_below_quantity", "p_node_availability", "group_node",
     "p_positive_inflow", "p_negative_inflow", "p_inflow_unmargined", "pdtNodeInflow_per_step",
     "node_dc_power_flow", "node_reference_angle", "cnd_ladder", "cndi_ladder", "cndi_ladder_ann", "cndi_ladder_cum",
-    "n_1_area",
+    "n_1_area", "n_1_side",
 )
 
 _BY_PROCESS: tuple[str, ...] = (

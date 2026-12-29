@@ -8,7 +8,8 @@ nodes of the group, ``own`` = Σ reserve · reliability that it holds itself for
 
 ``existing_count`` holds the investments of earlier solves, not those of this one: the plant then fails as the units that it has before
 the solve, and a new plant as a whole.  Nor does it hold what a life extension decided in this solve keeps: such a plant fails as a new one
-from the end of its lifetime.  n is 1 without ``virtual_unitsize`` (``process_reserve_failing_unit``): the process fails whole.
+from the end of its lifetime.  n is 1 without ``virtual_unitsize`` (``process_reserve_failing_unit``): the process fails whole.  So does a line
+of an N-1 secure DC power-flow network in the steps where the outage of all its circuits splits the network (:func:`_split_lines`).
 On the coarse step of a coarse process, whose flow is one mean, ``availability`` is its mean too, as in its capacity rows.
 
 **The linear rule** (every process but the next)::
@@ -62,13 +63,15 @@ _PDT = ["p", "d", "t"]
 
 def _units(d) -> "pl.LazyFrame | None":
     """``(p, d, t, built, available, value)`` (Utf8 keys) of the processes that fail by one unit: the units built before the solve, the
-    ``availability`` (of a coarse step its mean) and value = built · available; None without rows."""
+    ``availability`` (of a coarse step its mean) and value = built · available; None without rows.  Without the cells of :func:`_split_lines`."""
     members, count = getattr(d, "process_reserve_failing_unit", None), getattr(d, "p_process_existing_count", None)
     if not _has_rows(members) or count is None:
         return None
     members = keys_utf8(members, ["p"])
     units = (keys_utf8(promote_param_to_dt(count, d.dt).select(*_PDT, pl.col("value").alias("built")), _PDT)
              .join(members.lazy(), on="p", how="semi"))
+    if (whole := _split_lines(d)) is not None:
+        units = units.join(whole.lazy(), on=_PDT, how="anti")
     if getattr(d, "p_process_availability", None) is None:
         return units.with_columns(available=pl.lit(1.0), value=pl.col("built"))
     available = keys_utf8(_availability_factor(d, members).frame.lazy().select(*_PDT, pl.col("value").alias("__av")), _PDT)
@@ -80,6 +83,17 @@ def _units(d) -> "pl.LazyFrame | None":
                      .select(*_PDT, pl.when(pl.col("b_first").is_null()).then(pl.col("__av")).otherwise(mean).alias("__av")))
     return (units.join(available, on=_PDT, how="left").with_columns(available=pl.col("__av").fill_null(1.0)).drop("__av")
             .with_columns(value=pl.col("built") * pl.col("available")))
+
+
+def _split_lines(d) -> "pl.DataFrame | None":
+    """``(p, d, t)`` (Utf8 keys): the lines whose outage splits the network in the step and has to be replaced (``FlexData.n_1_side``): all circuits in
+    service fail at once.  Not the links, of which one unit fails.  None without any."""
+    if not _has_rows(getattr(d, "n_1_side", None)):
+        return None
+    lines = d.n_1_injection.join(d.n_1_outage.filter(pl.col("kind").is_in(["line", "circuit", "all_circuits"])), on="o", how="semi").select("o", "p")
+    cases = d.n_1_side.select("o", "d", "c").unique().join(lines, on="o").select("p", "d", "c").unique()
+    cells = keys_utf8(cases, ["p", "d"]).join(keys_utf8(d.n_1_case, ["d", "t"]), on=["d", "c"]).select(_PDT)
+    return cells if cells.height > 0 else None
 
 
 def _units_available(d) -> "pl.DataFrame | None":

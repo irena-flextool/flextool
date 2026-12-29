@@ -4,8 +4,8 @@
 can be hundreds of millions of values) to what it needs without ever holding it: arrays of line × step only.  The reader
 chooses the pairs (line, outage) and the steps.
 
-After an outage that takes power from the network (``FlexData.n_1_injection``) the reserve that replaces it flows as well.  Which
-providers deploy it is what the solution chose (:func:`_replacements`), which also says how much of the loss nothing replaces
+After an outage that takes power from the network (``FlexData.n_1_injection``), or a line that splits it from the side of the line's node, the
+reserve that replaces it flows as well.  Which providers deploy it is what the solution chose (:func:`_replacements`), which also says how much of the loss nothing replaces
 (:func:`uncovered_losses`)."""
 from __future__ import annotations
 
@@ -55,6 +55,12 @@ class Steps:
         self.frame = steps.with_row_index("step")
         self.of_case: dict[tuple[str, int], np.ndarray] = {
             key: group["step"].to_numpy() for key, group in self.frame.group_by("d", "c", maintain_order=True)}
+
+    def at(self, cells: pl.DataFrame) -> np.ndarray:
+        """``[step]``: whether the step is one of *cells* ``(d, t)``."""
+        out = np.zeros(self.frame.height, dtype=bool)
+        out[self.frame.join(cells.select("d", "t"), on=["d", "t"], how="semi")["step"].to_numpy()] = True
+        return out
 
     def grid(self, frame: "pl.DataFrame | None", labels: pl.DataFrame, value: str = "value", per: tuple[str, ...] = ("d", "t")) -> np.ndarray:
         """``[label, step]``: the *value* of *frame* (the columns of *labels*, and *per*: ``d``, ``t``, or ``d`` alone for a value per
@@ -198,6 +204,7 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
     for row in outages.iter_rows(named=True):
         name, group, process = row["o"], (row["r"], row["ud"], row["g"]), row["p_fail"]
         lost, need, left_share = fails[name]
+        lost = np.where(steps.at(found.steps.filter(pl.col("o") == name)), lost, 0.0)      # a line where it does not split the network
         there = found.providers.filter(pl.col("o") == name).select("d", "c", "p", "n")
         nodes = there.select("n").unique().sort("n")
         if nodes.height == 0:
@@ -270,6 +277,20 @@ def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFr
     return pl.concat(parts).select("o", "r", "ud", "g", "f", "d", "t", "need", "uncovered") if parts else None
 
 
+def replaced_after_split(d: "FlexData", sol: "Solution", steps: Steps) -> dict[str, np.ndarray]:
+    """``{line: [step]}`` MW: of the lines (and links inside the network) whose outage splits the network, the most that the reserve of one upward
+    requirement replaces on the side that the line brought power to; 0 in the steps where nothing is lost there."""
+    found = injection_plan(d)
+    if found is None or d.n_1_side is None:
+        return {}
+    outages = found.outages.filter(pl.col("ud") == "up").join(d.n_1_side, on="o", how="semi", maintain_order="left")
+    out: dict[str, np.ndarray] = {}
+    for line, replaced in zip(outages["p_fail"], _replacements(d, sol, steps, found, outages)):
+        mw = np.nan_to_num(replaced.mw).sum(axis=0)
+        out[line] = np.maximum(out.get(line, 0.0), mw)
+    return out
+
+
 def _factors(d: "FlexData", there: pl.DataFrame, outage: pl.DataFrame, nodes: pl.DataFrame, lines: pl.DataFrame) -> dict[tuple[str, int], np.ndarray]:
     """``{(period, case): [line, node]}``: the factors of one *outage* at the *nodes* where it has providers *there* ``(d, c, p, n)``."""
     cells = there.select("d", "c", "n").unique().with_columns(o=pl.lit(outage["o"][0]))
@@ -318,7 +339,7 @@ def _shortfalls(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFr
 def checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
     """Every pair that N-1 security checks, for :func:`flows_after_outages`: ``(p, o, d, c, own, factor, share)`` of ``n_1_pair``, one pair
     per line and case for the outages that change nothing, and every pair of the outages that take power from the network (whether they
-    change something depends on the solution)."""
+    change something depends on the solution), of a line that splits it only with the lines on the side of the outage."""
     unchanged = dict(own=1.0, factor=0.0, share=1.0)
     parts = [] if d.n_1_pair is None else [named(d.n_1_pair, "p", "o", "d", "c", "own", "factor", "share")]
     if d.n_1_unaffected is not None:
@@ -326,8 +347,15 @@ def checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
     injection = injection_plan(d)
     if injection is not None:
         in_service = named(d.n_1_transfer, "p", "d", "c").unique()
-        parts.append(named(d.n_1_injection_line, "o", "p").join(injection.steps.select("o", "d", "c").unique(), on="o")
-                     .join(in_service, on=["p", "d", "c"]).select("p", "o", "d", "c").with_columns(**unchanged))
+        pairs = (named(d.n_1_injection_line, "o", "p").join(injection.steps.select("o", "d", "c").unique(), on="o")
+                 .join(in_service, on=["p", "d", "c"]).select("p", "o", "d", "c"))
+        if d.n_1_side is not None:
+            ends = named(dc_arcs_frame(d), "p", "source", "sink").unpivot(index="p", value_name="n").select("p", "n")
+            side = named(d.n_1_side, "o", "n", "d", "c")
+            # The line that fails has one end on the side.
+            on_side = pairs.join(ends, on="p").join(side, on=["o", "n", "d", "c"], how="semi").group_by(pairs.columns).len().filter(pl.col("len") == 2)
+            pairs = pl.concat([pairs.join(side, on="o", how="anti"), on_side.select(pairs.columns)])
+        parts.append(pairs.with_columns(**unchanged))
     return pl.concat(parts) if parts else None
 
 

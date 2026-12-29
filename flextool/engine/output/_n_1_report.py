@@ -6,11 +6,12 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 
 * ``n_1_line``: per protected line and step the outage after which it is fullest, with the flow and the rating after it; the largest
   overload in MW, with the outage that causes it, which can be another one; and what the model priced;
-* ``n_1_uncovered``: per step and outage of a unit, a storage or a link that leaves the network the part of its loss that no reserve covers;
-* ``n_1_lost``: per step and outage that splits the network the power that is lost.
+* ``n_1_uncovered``: per step and outage that reserve has to replace (of a unit, a storage, a link that leaves the network, a line that splits it
+  and has a ``large_failure_ratio``) the part of its loss that no reserve covers;
+* ``n_1_lost``: per step and outage that splits the network the power that is lost and not replaced.
 
 A solve is N-1 secure when it has no overload and no uncovered loss (:func:`largest_overload`, :func:`largest_uncovered`).  The lost
-power of an outage that splits the network does not count.
+power of an outage that splits the network does not count where nothing has to replace it.
 
 Loading and overload are those of the worst of *all* outages that N-1 security checks, not of the rows of the model: rows that cannot
 bind are not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import polars as pl
 
-from flextool.engine.model._n_1_flows import ARC, TOLERANCE, OutageFlows, Steps, arc_flows, checked_pairs, flows_after_outages, named, uncovered_losses
+from flextool.engine.model._n_1_flows import ARC, TOLERANCE, OutageFlows, Steps, arc_flows, checked_pairs, flows_after_outages, named, replaced_after_split, uncovered_losses
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
@@ -151,19 +152,23 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
 
 def lost_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
     """The rows of ``n_1_lost`` ``(period, time, outage, lost)`` [MW]: the flow of what fails, of each outage in the steps where it
-    splits the network.  Nothing replaces it on the side that received it."""
+    splits the network, less what reserve replaces on the side that received it (``_n_1_flows.replaced_after_split``)."""
     if d.n_1_split is None or steps.frame.height == 0:
         return None
     split = named(d.n_1_split, "o", *ARC, "sign", "share", "d", "c").join(steps.frame.select("d", "c").unique(), on=["d", "c"], how="semi")
     if split.height == 0:
         return None
     arcs = split.select(ARC).unique().sort(ARC)
-    on_arc = arc_flows(d, sol, steps, arcs)
+    on_arc, replaced = arc_flows(d, sol, steps, arcs), replaced_after_split(d, sol, steps)
+    # The reserve covers one unit of a link, not all of them.
+    all_units = set(d.n_1_outage.filter(pl.col("kind") == "link_all_units")["o"].to_list())
     parts = []
     for (outage, period, case), rows in (split.join(arcs.with_row_index("arc"), on=ARC)
                                          .sort("o", "d", "c", "arc").group_by("o", "d", "c", maintain_order=True)):
         at = steps.of_case[period, case]
         lost = np.abs((rows["sign"] * rows["share"]).to_numpy() @ on_arc[np.ix_(rows["arc"].to_numpy(), at)])
+        if outage not in all_units and (process := rows["p"][0]) in replaced:
+            lost = np.maximum(lost - replaced[process][at], 0.0)
         parts.append(pl.DataFrame({"period": steps.frame["d"][at], "time": steps.frame["t"][at], "lost": lost})
                      .select("period", "time", pl.lit(outage).alias("outage"), "lost"))
     return pl.concat(parts)

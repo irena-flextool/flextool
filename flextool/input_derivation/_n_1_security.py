@@ -4,9 +4,10 @@ A group with ``transfer_method`` *dc_power_flow_n_1* has an outage list and moni
 
 * ``input/n_1_monitored``  ``group, process``          the lines whose flow after an outage is limited
 * ``input/n_1_outage``     ``group, process, kind``    the outages of lines and of ``is_DC`` connections inside the network (:data:`KINDS`)
-* ``input/n_1_injection``  ``group, process, outage, kind, node, reserve, updown, reserve_group``    the outages that take power from
-  the network at a node or stop taking it: units, storages and ``is_DC`` connections that leave the network.  One per large-failure
-  reserve requirement that has to replace the power; ``outage`` is its name (:func:`_outage_names`)
+* ``input/n_1_injection``  ``group, process, outage, kind, node, reserve, updown, reserve_group, splits``    the outages that take power from
+  the network at a node or stop taking it: units, storages and ``is_DC`` connections that leave the network; and (*splits*) the lines and
+  links of ``input/n_1_outage`` with a ``large_failure_ratio`` at the node, for the time steps in which their outage splits the network.
+  One per large-failure reserve requirement that has to replace the power; ``outage`` is its name (:func:`_outage_names`)
 
 The factors that connect the two depend on the lines in service, so they are made per solve
 (``engine/preprocess/flex_data/_n_1_security.py``).
@@ -247,7 +248,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     of_connections = _large_failures(backend, "connection", net.group_nodes, storages)
     of_storages = [f for f in of_connections if f.process in storages and f.updown == "up"]     # the discharge, never the charging
     outages: list[tuple[str, str, str]] = []
-    injections: list[tuple[str, str, _Failure]] = []
+    injections: list[tuple[str, str, _Failure, bool]] = []
     for g in net.n_1_groups:
         nodes = net.group_nodes.get(g, set())
         ends_of = {c: {n for ends in net.endpoints.get(c, ()) for n in ends} for c in net.dc_links}
@@ -277,7 +278,11 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         else:
             failing = lines_of[g] | ({f.process for f in of_connections} & inside)
         errors += _several_nodes(g, {f.process for f in failures[UNIT]}, unit_nodes, network)
-        injections += [(g, LINK_UNIT if kind == LINK and f.process in with_units else kind, f) for kind, found in failures.items() for f in found]
+        injections += [(g, LINK_UNIT if kind == LINK and f.process in with_units else kind, f, False) for kind, found in failures.items() for f in found]
+        for f in of_connections:
+            if f.process in failing and f.node in nodes:
+                kinds = (LINK, LINK_UNIT, LINK_UNIT) if f.process in net.dc_links else (LINE, CIRCUIT, ALL_CIRCUITS)
+                injections.append((g, kinds[(f.process in with_units) + (f.process in with_units & together)], f, True))
         for c in sorted(failing):
             whole, unit, all_units = ((LINK, LINK_UNIT, LINK_ALL_UNITS) if c in net.dc_links
                                       else (LINE, CIRCUIT, ALL_CIRCUITS))
@@ -286,7 +291,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
                 outages.append((g, c, all_units))
 
     errors += _check_values(backend, monitored)
-    names = _outage_names(sorted({f for _g, _kind, f in injections}))
+    names = _outage_names(sorted({f for _g, _kind, f, _splits in injections}))
     errors += _same_name([*names.values(), *{c for _g, c, _kind in outages}])
     if errors:
         raise FlexToolConfigError("\n\n".join(errors))
@@ -296,8 +301,9 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     provider.put("input/n_1_outage", pl.DataFrame(
         outages, schema={"group": pl.Utf8, "process": pl.Utf8, "kind": pl.Utf8}, orient="row"))
     provider.put("input/n_1_injection", pl.DataFrame(
-        [(g, f.process, names[f], kind, f.node, f.reserve, f.updown, f.group) for g, kind, f in injections],
-        schema=dict.fromkeys(("group", "process", "outage", "kind", "node", "reserve", "updown", "reserve_group"), pl.Utf8), orient="row"))
+        [(g, f.process, names[f], kind, f.node, f.reserve, f.updown, f.group, splits) for g, kind, f, splits in injections],
+        schema={**dict.fromkeys(("group", "process", "outage", "kind", "node", "reserve", "updown", "reserve_group"), pl.Utf8), "splits": pl.Boolean},
+        orient="row"))
 
 
 __all__ = ["ALL_CIRCUITS", "CIRCUIT", "DcNetworkInput", "KINDS", "LINE", "LINK", "LINK_ALL_UNITS", "LINK_UNIT", "STORAGE", "UNIT",

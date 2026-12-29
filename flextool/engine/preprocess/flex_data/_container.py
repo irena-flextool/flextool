@@ -833,12 +833,14 @@ class FlexData:
     # them.  None after the load: a solve that is repeated with more rows sets it (model._n_1_check.N1Check.rows), on a
     # ``copy.copy`` of the data, which keeps the attributes for the outputs that are no fields.
     n_1_rows: pl.DataFrame | None = None                         # (p, o, d, t)
-    # Outages that take power from the network at a node n (a unit, a storage, a link that leaves it), replaced by the reserve of
-    # (r, ud, g); their monitored lines p, the connected part of the network of each node, and Φ, the share of an injection at n on line p.
+    # Outages that take power from the network at a node n (a unit, a storage, a link that leaves it, a line whose outage splits it), replaced
+    # by the reserve of (r, ud, g); their monitored lines p, the connected part of the network of each node, Φ, the share of an injection
+    # at n on line p, and of the lines the nodes on the side of the node after the split.
     n_1_injection: pl.DataFrame | None = None                    # (o, p, n, r, ud, g)
     n_1_injection_line: pl.DataFrame | None = None               # (o, p)
     n_1_area: pl.DataFrame | None = None                         # (n, d, c, area)
     n_1_transfer: pl.DataFrame | None = None                     # (p, n, d, c, value)
+    n_1_side: pl.DataFrame | None = None                         # (o, n, d, c)
     # For the results only: an outage without effect per line, the outages that split the network, what each outage is.
     n_1_unaffected: pl.DataFrame | None = None                   # (p, d, c, o)
     n_1_split: pl.DataFrame | None = None                        # (o, p, source, sink, sign, share, d, c)

@@ -321,8 +321,8 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                              "in each time step (text).",
     "n_1_worst_outage_d_e": "The outages behind the largest loading and the largest overload of each protected line in the period: "
                             "name, what fails and the time step (text).",
-    "n_1_lost_dt_e": "Power lost by each outage that splits the DC power-flow network, in each time step.",
-    "n_1_lost_d_e": "Largest power lost by each outage that splits the DC power-flow network in the period's time steps.",
+    "n_1_lost_dt_e": "Power lost by each outage that splits the DC power-flow network, less what reserve replaces, in each time step.",
+    "n_1_lost_d_e": "Largest power lost by each outage that splits the DC power-flow network, less what reserve replaces, in the period's time steps.",
     # Membership sets
     "group_node": "Membership set: the nodes of each group.",
     "group_process": "Membership set: the units and connections of each group.",
