@@ -803,8 +803,9 @@ value — a target, bound or cutoff, or an absolute gap — is written in the
 currency of the model's cost data (not the million currency of the cost
 outputs). The solver works on a
 scaled objective: the cost times the solve's `scale_the_objective` (default
-1e-6) and, for HiGHS, times `2^user_objective_scale` (set by the autoscaler, or
-by you). FlexTool scales these options by the same factors before the solver
+1e-6) and, for HiGHS, times `2^user_objective_scale` and `2^user_bound_scale` (set
+by the autoscaler, or by you). Without `mip_abs_gap` HiGHS stops at 1e-6 of the
+objective before its own two scales, 1 in unscaled currency by default. FlexTool scales these options by the same factors before the solver
 gets them, in every solve path: in-process HiGHS, `--save-memory` and the
 commercial solvers' option files. The `Solver args` line shows the value the
 solver gets and, in parentheses, the value you wrote, for example

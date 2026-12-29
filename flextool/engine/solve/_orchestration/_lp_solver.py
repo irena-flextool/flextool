@@ -353,8 +353,9 @@ class LpSolver:
         _phase_prof("solve_start")
         started = time.perf_counter()
         try:
-            sol = (self._warm_problem.solve(pre_run_check=scaling.recheck) if s.reuse
-                   else self._solve_once(pb, s, commercial, scaling.recheck, keep_basis=not (relaxed or fixed or first)))
+            before_run = _objective_options.before_highs_runs(pb, scaling.recheck) if s.solver.name == "highs" else None
+            sol = (self._warm_problem.solve(pre_run_check=before_run) if s.reuse
+                   else self._solve_once(pb, s, commercial, before_run, keep_basis=not (relaxed or fixed or first)))
         except (SolveOutcomeError, FlexToolSolveOutcomeError) as exc:
             if not (relaxed or fixed or first):
                 raise
@@ -579,7 +580,7 @@ class LpSolver:
                                         translated=_objective_options.echo_values(translated))
 
     def _solve_once(self, pb: "Problem", s: SolveSettings, commercial: "list | None",
-                    recheck: "_AutoscaleRollRecheck | None", *, keep_basis: bool):
+                    before_run: "Callable[..., Any] | None", *, keep_basis: bool):
         """The solution of an LP that nothing reuses: HiGHS in this process or, with --save-memory, in a child; a commercial
         program.  *keep_basis* False: neither takes nor leaves a basis for ``--warm-start``, which goes by names."""
         from flextool.engine.solve._solver_dispatch import run_one_solve
@@ -591,7 +592,7 @@ class LpSolver:
         return run_one_solve(
             pb, s.solver, logger=self.run_state.logger, save_memory=s.save_memory, solve_name=s.solve_name,
             work_folder=paths.work_folder, run_options=run_options, solver_config_dir=paths.solver_config_dir,
-            commercial_options=commercial, solver_option_files=paths.solver_option_files, pre_run_check=recheck)
+            commercial_options=commercial, solver_option_files=paths.solver_option_files, pre_run_check=before_run)
 
     # --- the basis cache (--warm-start) -----------------------------------
     # Keyed on the exact set of names, so a roll starts only from the same roll of an earlier run, never from the previous

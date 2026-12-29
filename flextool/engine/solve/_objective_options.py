@@ -7,19 +7,24 @@ Gurobi ``MIPGapAbs``).  The user writes them in unscaled currency, the units
 of the model's cost data.  The solver compares them with the objective it
 works on: the cost multiplied by ``scale_the_objective`` (``build_flextool``
 declares it with ``Problem.set_objective_scale``) and, for HiGHS, by
-``2**user_objective_scale`` (autoscale Layer 3, or the user's own value).
+``2**user_objective_scale`` and ``2**user_bound_scale`` (autoscale Layer 3, or
+the user's own values): limits that are ``2**N`` times as large make every
+cost ``2**N`` times as large too.
 
 polar-high owns the mapping and the list of options
-(:mod:`polar_high.objective_options`); in-process HiGHS solves translate
-inside polar-high.  This module wires the paths polar-high cannot see: the
-option files of the ``--save-memory`` HiGHS child and of the commercial
-CLIs (:func:`translate_for_solver`), the ``Solver args`` echo
-(:func:`echo_values`) and the Benders check (:func:`check_benders_options`).
+(:mod:`polar_high.objective_options`), but knows only the first of the two
+scales of HiGHS, and in-process it translates by itself.  This module puts
+the second one in: in the option files of the ``--save-memory`` HiGHS child
+and of the commercial CLIs and in the ``Solver args`` echo
+(:func:`translate_for_solver`, :func:`echo_values`), and right before HiGHS
+runs, wherever it does, when the last word on the bound scale is said
+(:func:`before_highs_runs`).  :func:`check_benders_options` is the Benders check.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from polar_high import objective_options as _api
@@ -31,6 +36,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 #: Units the user writes these options in (named in the echo and messages).
 USER_UNITS = "unscaled currency"
+
+#: ``mip_abs_gap`` of HiGHS where nobody sets it: of the objective that it gets, before its own scales.
+HIGHS_ABSOLUTE_GAP = 1e-6
 
 
 def set_objective_scale(problem: "Problem", factor: float) -> None:
@@ -75,9 +83,9 @@ def translate_for_solver(
 
     *io*: ``"mps"`` for a solver that reads :meth:`Problem.write_mps`'s file
     (``--save-memory`` HiGHS, the commercial CLIs), ``"direct"`` for one that
-    gets the model from polar-high (in-process HiGHS: polar-high translates
-    itself, call this only for the echo).  For HiGHS the factor
-    ``2**user_objective_scale`` comes from *options* itself (the dict that
+    gets the model from polar-high (in-process HiGHS: call this only for the
+    echo, see :func:`before_highs_runs`).  For HiGHS the factors
+    ``2**user_objective_scale`` and ``2**user_bound_scale`` come from *options* itself (the dict that
     is applied) or, when *options* is ``None``, from the options stored on
     *problem*; *factor_from_problem* reads it from *problem* even when
     *options* is given (the echo, whose dict leaves out the engine and
@@ -90,7 +98,47 @@ def translate_for_solver(
         return options, []
     n_options = options if (solver == "highs" and isinstance(options, Mapping) and not factor_from_problem) else None
     transform = problem.objective_transform(solver, io, n_options)
+    if solver == "highs":
+        transform = _with_bound_scale(transform, problem._solver_options if n_options is None else n_options)
     return _api.translate_objective_options(solver, options, transform)
+
+
+def _exponent(options: Mapping | None, name: str) -> int:
+    """The power of two *name* in *options*, 0 without it.  HiGHS itself refuses a value that is no number."""
+    try:
+        return int(float((options or {}).get(name, 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _with_bound_scale(transform: Any, options: Mapping | None) -> Any:
+    return replace(transform, solver_factor=transform.solver_factor * 2.0 ** _exponent(options, "user_bound_scale"))
+
+
+def before_highs_runs(
+    problem: "Problem", recheck: "Callable[[Any, Any], Mapping[str, Any] | None] | None" = None,
+) -> "Callable[[Any, Any], dict[str, Any]] | None":
+    """The ``pre_run_check`` of a HiGHS solve of *problem*, in this process or in the child of ``--save-memory``: *recheck*, which can change the bound scale,
+    and then the objective-valued options as HiGHS compares them with that scale.  So is the absolute gap that HiGHS uses where nobody sets one: with the two
+    scales at -15 together it would end a search 33 000 times as far from the best as without.  *recheck* itself where there is nothing to say."""
+    from flextool.engine.solve._solver_dispatch import problem_is_mip
+
+    stored = dict(problem._solver_options or {})
+    levels = {name: stored[name] for name in objective_valued("highs", stored)}
+    gap = problem_is_mip(problem._vars) and "mip_abs_gap" not in levels
+    if not (levels or gap) or (recheck is None and not _exponent(stored, "user_bound_scale") and not _exponent(stored, "user_objective_scale")):
+        return recheck
+
+    def before(ranges: Any, highs: Any) -> dict[str, Any]:
+        found = dict((recheck(ranges, highs) if recheck is not None else None) or {})
+        options = {**stored, **found}
+        transform = _with_bound_scale(problem.objective_transform("highs", "direct", options), options)
+        found.update(_api.translate_objective_options("highs", levels, transform)[0])
+        if gap and transform.solver_factor != 1.0:
+            found["mip_abs_gap"] = HIGHS_ABSOLUTE_GAP * transform.solver_factor
+        return found
+
+    return before
 
 
 def echo_values(records: Iterable) -> dict[str, str]:
@@ -138,7 +186,9 @@ def check_benders_options(
 
 
 __all__ = [
+    "HIGHS_ABSOLUTE_GAP",
     "USER_UNITS",
+    "before_highs_runs",
     "check_benders_options",
     "echo_values",
     "objective_option_kind",

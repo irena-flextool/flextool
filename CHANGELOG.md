@@ -81,6 +81,12 @@
   and runs with `--save-memory` do not change.
 
 ### Fixes
+- **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
+  scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
+  unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.
+  - The options `objective_target`, `objective_bound` and `mip_abs_gap` have the value that the user wrote also with `user_bound_scale`.
+  - Affected: solves with integer variables where `user_bound_scale` or `user_objective_scale` is below 0 (in `solve_data/autoscale_<solve>.yaml`)
+    and the total cost is small.  A solve can take longer and cost less than before.
 - **A solve can retire all of the capacity that exists, also with `cumulative_max_capacity`.**  Since 3.8.0 a unit, storage or connection with
   `invest_method` *cumulative_limits* could retire, of its `existing` capacity and in one period, only as much as may stay in service.
   Existing 130 MW with a maximum of 25 MW had no solution: 105 MW must go and only 25 MW could.
