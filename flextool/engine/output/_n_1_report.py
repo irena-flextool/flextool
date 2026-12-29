@@ -11,7 +11,7 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 Loading and overload are those of the worst of *all* outages that N-1 security checks, not of the rows of the model: rows that cannot
 bind are not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.
 They come from the flows, not from the slack of the model, which is one for the two directions of a line and free within a coarse step.
-The product line × outage × step is folded outage by outage to the worst ones; nothing here holds it as a whole.
+The flows after the outages come one outage at a time (:mod:`flextool.engine.model._n_1_flows`) and are folded to the worst ones.
 """
 from __future__ import annotations
 
@@ -20,14 +20,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 import polars as pl
 
-from flextool.engine.model._dc_power_flow import dc_arcs_frame
-from flextool.engine.model._n_1_flows import _ARC, _Steps, _arc_flows, _named
-from flextool.engine.model._n_1_security import line_rates
+from flextool.engine.model._n_1_flows import ARC, Steps, arc_flows, flows_after_outages, named
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
-from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY
-from flextool.process_outputs._derived_params import entity_capacity_long
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -45,13 +41,13 @@ TIE = 1e-6
 
 def _checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
     """``(p, o, d, c, own, factor, share)`` of ``n_1_pair``, and one pair per line and case for the outages that change nothing."""
-    parts = [] if d.n_1_pair is None else [_named(d.n_1_pair, "p", "o", "d", "c", "own", "factor", "share")]
+    parts = [] if d.n_1_pair is None else [named(d.n_1_pair, "p", "o", "d", "c", "own", "factor", "share")]
     if d.n_1_unaffected is not None:
-        parts.append(_named(d.n_1_unaffected, "p", "o", "d", "c").with_columns(own=1.0, factor=0.0, share=1.0))
+        parts.append(named(d.n_1_unaffected, "p", "o", "d", "c").with_columns(own=1.0, factor=0.0, share=1.0))
     return pl.concat(parts) if parts else None
 
 
-def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame | None":
+def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
     """The rows of ``n_1_line`` ``(period, time, connection, flow_after, rating_after, outage, outage_kind, overload,
     overload_outage, overload_outage_kind, priced, hours, cost)``:
 
@@ -69,41 +65,17 @@ def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame 
     pairs = _checked_pairs(d)
     if pairs is None or steps.frame.height == 0:
         return None
-    pairs = pairs.join(steps.frame.select("d", "c").unique(), on=["d", "c"], how="semi")
-    lines = pairs.select("p").unique().sort("p")
-    outages = pairs.select("o").unique().sort("o")
-    if lines.height == 0:
+    flows = flows_after_outages(d, sol, steps, pairs)
+    if flows is None:
         return None
-    line_arcs = _named(dc_arcs_frame(d), *_ARC).join(lines, on="p", how="semi")
-    failing = (pl.DataFrame(schema={"o": pl.Utf8, **dict.fromkeys(_ARC, pl.Utf8), "sign": pl.Float64}) if d.n_1_outage_arc is None
-               else _named(d.n_1_outage_arc, "o", *_ARC, "sign").join(outages, on="o", how="semi"))
-    arcs = pl.concat([line_arcs, failing.select(_ARC)]).unique().sort(_ARC)
-    on_arc = _arc_flows(d, sol, steps, arcs)
-    place = arcs.with_row_index("arc")
-    before = np.zeros((lines.height, steps.frame.height))
-    for line, arc in line_arcs.join(place, on=_ARC).join(lines.with_row_index("line"), on="p").select("line", "arc").iter_rows():
-        before[line] += on_arc[arc]
-    lost = np.zeros((outages.height, steps.frame.height))
-    for outage, arc, sign in (failing.join(place, on=_ARC).join(outages.with_row_index("outage"), on="o")
-                              .select("outage", "arc", "sign").iter_rows()):
-        lost[outage] += sign * on_arc[arc]
-
-    capacity = entity_capacity_long(d, sol).select(p="e", d="d", value="total")
-    with np.errstate(invalid="ignore"):         # an unlimited capacity in a step of rate 0
-        rating = steps.grid(line_rates(d, lines), lines, "rate") * steps.grid(capacity, lines, per=("d",))
-    rating = np.where(rating < NO_CAPACITY, 0.0, rating)
+    lines, outages, rating = flows.lines, flows.outages, flows.rating
     limit = np.where(rating > 0.0, rating, 1.0)
-    worst = np.full(before.shape, -1.0)
-    flow_after, share_left = np.zeros(before.shape), np.ones(before.shape)
-    after_outage = np.full(before.shape, -1, dtype=np.int64)
-    overload, over_outage = np.zeros(before.shape), np.full(before.shape, -1, dtype=np.int64)
+    worst = np.full(rating.shape, -1.0)
+    flow_after, share_left = np.zeros(rating.shape), np.ones(rating.shape)
+    after_outage = np.full(rating.shape, -1, dtype=np.int64)
+    overload, over_outage = np.zeros(rating.shape), np.full(rating.shape, -1, dtype=np.int64)
     # In the order of the names, so that the first of equal outages stays.
-    pairs = (pairs.join(lines.with_row_index("line"), on="p").join(outages.with_row_index("outage"), on="o")
-             .sort("d", "c", "outage", "line"))
-    for (period, case, outage), pair in pairs.group_by("d", "c", "outage", maintain_order=True):
-        at = np.ix_(pair["line"].to_numpy(), steps.of_case[period, case])
-        share = pair["share"].to_numpy()[:, None]
-        after = pair["own"].to_numpy()[:, None] * before[at] + pair["factor"].to_numpy()[:, None] * lost[outage, at[1]]
+    for outage, at, after, share in flows:
         loading = np.abs(after) / (share * limit[at])
         fuller = loading > worst[at] + TIE
         for whole, new in ((worst, loading), (flow_after, after), (share_left, np.broadcast_to(share, after.shape)),
@@ -121,9 +93,9 @@ def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame 
     hours = steps.frame.select("d", "t").join(step_hours(d), on=["d", "t"], how="left", maintain_order="left")["hours"]
     price = np.zeros(rating.shape)
     if d.n_1_line_group is not None and d.pdGroup_penalty_n_1_overload is not None:
-        price = steps.grid(_named(d.n_1_line_group, "p", "g").join(_named(d.pdGroup_penalty_n_1_overload.frame, "g", "d", "value"), on="g"),
+        price = steps.grid(named(d.n_1_line_group, "p", "g").join(named(d.pdGroup_penalty_n_1_overload.frame, "g", "d", "value"), on="g"),
                            lines, per=("d",))
-    kinds = outages.join(_named(d.n_1_outage, "o", "kind"), on="o", how="left", maintain_order="left")
+    kinds = outages.join(named(d.n_1_outage, "o", "kind"), on="o", how="left", maintain_order="left")
     at = (line, step)
     over = pl.Series(over_outage[at])
     over = over.set(over < 0, None)
@@ -135,18 +107,18 @@ def line_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame 
         "priced": priced[at], "hours": hours[step], "cost": (priced * price)[at] * hours[step].to_numpy()})
 
 
-def lost_report(d: "FlexData", sol: "Solution", steps: _Steps) -> "pl.DataFrame | None":
+def lost_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
     """The rows of ``n_1_lost`` ``(period, time, outage, lost)`` [MW]: the flow of what fails, of each outage in the steps where it
     splits the network.  Nothing replaces it on the side that received it."""
     if d.n_1_split is None or steps.frame.height == 0:
         return None
-    split = _named(d.n_1_split, "o", *_ARC, "sign", "share", "d", "c").join(steps.frame.select("d", "c").unique(), on=["d", "c"], how="semi")
+    split = named(d.n_1_split, "o", *ARC, "sign", "share", "d", "c").join(steps.frame.select("d", "c").unique(), on=["d", "c"], how="semi")
     if split.height == 0:
         return None
-    arcs = split.select(_ARC).unique().sort(_ARC)
-    on_arc = _arc_flows(d, sol, steps, arcs)
+    arcs = split.select(ARC).unique().sort(ARC)
+    on_arc = arc_flows(d, sol, steps, arcs)
     parts = []
-    for (outage, period, case), rows in (split.join(arcs.with_row_index("arc"), on=_ARC)
+    for (outage, period, case), rows in (split.join(arcs.with_row_index("arc"), on=ARC)
                                          .sort("o", "d", "c", "arc").group_by("o", "d", "c", maintain_order=True)):
         at = steps.of_case[period, case]
         lost = np.abs((rows["sign"] * rows["share"]).to_numpy() @ on_arc[np.ix_(rows["arc"].to_numpy(), at)])
@@ -159,7 +131,7 @@ def write_n_1_report(sol: "Solution", d: "FlexData", *, block: "RollBlock", solv
     """Write the two reports (module docstring) with a leading ``solve``; nothing of a solve without N-1 security."""
     if sol is None or d is None or d.n_1_case is None:
         return
-    steps = _Steps(d, _realized_steps(d, provider))
+    steps = Steps(d, _realized_steps(d, provider))
     for prefix, report in ((LINE_PREFIX, line_report(d, sol, steps)), (LOST_PREFIX, lost_report(d, sol, steps))):
         if report is not None:
             block.report(prefix, report.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), pl.all()))
