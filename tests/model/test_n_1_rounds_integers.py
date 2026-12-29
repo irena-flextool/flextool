@@ -1,5 +1,5 @@
 """N-1 security of a model with integers, solved in rounds: cheap solves without the integers, to a first solution or with the integers fixed find
-the rows, and the problem itself is solved as few times as possible (``engine/solve/_orchestration/_n_1_rounds.py``).
+the rows, and the problem itself is solved as few times as possible (``engine/solve/_orchestration/_repeated_solves.py``).
 
 Hand values, CUR per hour.  **V2 with units that are on or off.**  The network of ``test_n_1_rounds.py``: ab and cb 200 MW, ac 50, equal reactances; gA 20,
 gB 50 and gC 30 CUR/MWh; 80 MW at B.  gC is one unit of 100 MW, off or at 60 to 100 MW.  A, B and C the outputs.
@@ -19,7 +19,7 @@ import polars as pl
 import pytest
 
 from flextool.engine import run_chain_from_db
-from flextool.engine.solve._orchestration import _lp_solver, _n_1_rounds
+from flextool.engine.solve._orchestration import _lp_solver, _n_1_rounds, _repeated_solves
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
 from flextool.engine.solve._solver_dispatch import problem_is_mip
 from flextool.engine.solve._subprocess_solve import SolveOutcomeError
@@ -147,7 +147,7 @@ def test_a_relaxation_without_a_solution_is_no_end(tmp_path_factory, monkeypatch
 
 
 def test_the_first_phase_has_an_end(tmp_path_factory, monkeypatch, solves) -> None:
-    monkeypatch.setattr(_n_1_rounds, "MAX_CHEAP", 1)
+    monkeypatch.setattr(_repeated_solves, "MAX_CHEAP", 1)
     [step] = _run(tmp_path_factory, "integers_one", _model())
     # What the last relaxation breaks is written all the same.
     assert [(kind, pairs) for kind, pairs, _cost in solves] == [("relaxed", []), ("full", [AB]), ("fixed", [AB, CB]), ("full", [AB, CB])]
@@ -207,7 +207,7 @@ def test_a_solve_that_stops_at_a_limit_is_checked_and_says_both(tmp_path_factory
     assert [kind for kind, *_rest in solves] == ["relaxed", "relaxed", "full", "fixed"]
     assert _outputs(step)["gC"] == 60.0
     assert _said(capsys)[-1].startswith("not N-1 secure after 4 solves ")
-    assert "Stopped at its time limit.  It broke 2 N-1 rows that were left out: its integers were kept and the rest was solved again, at most" in caplog.text
+    assert "Stopped at its time limit.  It broke 2 rows that were left out: its integers were kept and the rest was solved again, at most" in caplog.text
 
 
 def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, monkeypatch) -> None:
@@ -238,7 +238,14 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
         fixed = variant(fixed_integers=integers)
         found["fixed"] = fixed.fixed, fixed.solution.obj, _lp_solver.integer_values(fixed.solution)
         found["integers"] = integers
-        found["started"] = variant(start_integers=integers).solution.obj
+        found["started"] = variant(start=integers).solution.obj
+        # A bound of 1 % below: within the gap of 0 only the best is; within one of 2 % the start itself, at once.
+        real_options = _lp_solver._solve_highs_options
+        with monkeypatch.context() as patch:
+            patch.setattr(_lp_solver, "_solve_highs_options", lambda *args, **kwargs: {**real_options(*args, **kwargs), "mip_rel_gap": 0.02})
+            low = 0.99 * (best.solution.obj - best.solution.obj_offset)
+            stopped = variant(start=integers, lower_bound=low)
+            found["stopped"] = stopped.acceptance, stopped.bound.gap_of(stopped.solution), stopped.bound.lowest >= low, stopped.partial
         return best
 
     monkeypatch.setattr(LpSolver, "solve", solve)
@@ -249,6 +256,8 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
     assert relaxed[2:4] == best[2:4] and relaxed[1] < best[1] * (1.0 - 1e-6)
     assert relaxed[4] is None and best[4].asked == 0.0 and best[4].lowest == pytest.approx(best[1], rel=1e-6)
     assert found["fixed"][1] == pytest.approx(best[1], rel=1e-7) and found["started"] == pytest.approx(best[1], rel=1e-7)
+    acceptance, gap, higher, partial = found["stopped"]
+    assert (acceptance.accepted, acceptance.model_status, acceptance.limit_stopped) == (True, "kOptimal", False) and gap <= 0.02 and higher and not partial
     assert all(frame.equals(found["fixed"][2][name]) for name, frame in found["integers"].items())
 
 

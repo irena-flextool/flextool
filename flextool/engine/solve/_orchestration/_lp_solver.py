@@ -73,6 +73,8 @@ from flextool.engine.solve._orchestration._memory import (
 #: What a relaxation has of its own among the HiGHS options.  A user's choice of the LP solver is not for it, as a MIP ignores ``solver``.  The simplex takes about
 #: twice as long on a network with outages, and can break down on a line that is built in part (big-M rows).
 _RELAXED_OPTIONS = {"solver": "ipm", "run_crossover": "on"}
+#: The options of a user that end a search at a cost: what is proven then says nothing of the lowest cost.
+_COST_STOPS = {"objective_bound", "objective_target"}
 _FIRST_OPTIONS = {"mip_max_improving_sols": 1}
 #: ``mip_rel_gap`` of HiGHS where nobody sets it.
 _HIGHS_GAP = 1e-4
@@ -109,8 +111,13 @@ class SolveSettings:
     relax_integers: bool = False
     #: ``{variable: values}`` (:func:`integer_values`): every integer variable is fixed to its value there (``SolveOutcome.fixed``).
     fixed_integers: "dict[str, pl.DataFrame] | None" = None
-    #: The same of a solution to start the search from (HiGHS in this process; others start from nothing).  It has no effect on what the solver accepts.
-    start_integers: "dict[str, pl.DataFrame] | None" = None
+    #: ``{variable: values}``, by the names of the columns and in the model's own units: a solution to start the search of a problem with integers from, of whatever
+    #: earlier LP (HiGHS in this process; others start from nothing).  Only a hint, it never changes what is accepted: names that the LP does not have are left out,
+    #: and for what has no value HiGHS solves the LP with the given integers.  The integers alone are enough.
+    start: "dict[str, pl.DataFrame] | None" = None
+    #: No solution costs less, in the units of :class:`CostBound`: the caller vouches for it, as for one that an earlier solve proved of a problem that has fewer
+    #: rows and is otherwise the same.  HiGHS may then stop at a solution within the gap of the user that it would otherwise still have to prove.
+    lower_bound: "float | None" = None
     #: Stop at the first solution with whole numbers that is found, however far from the best (``SolveOutcome.first``; HiGHS only).
     first_solution: bool = False
 
@@ -122,6 +129,11 @@ class CostBound:
 
     lowest: float
     asked: float
+
+    @property
+    def highest(self) -> float:
+        """The highest cost within the gap that was asked for."""
+        return self.lowest / (1.0 - self.asked if self.lowest > 0.0 else 1.0 + self.asked) if self.asked < 1.0 else math.inf
 
     def gap_of(self, solution) -> float:
         """The relative gap of a *solution*, also of another solve that has this problem's cost, as HiGHS counts it."""
@@ -286,7 +298,7 @@ class LpSolver:
         A rejected solution is returned like an accepted one.  Raises what stops the solve before it has a solution: the
         scaling guard, an option the solver refuses, a solver that ends without a solution file, no memory left."""
         fixed = s.fixed_integers is not None
-        if s.reuse and (s.pinned_investments is not None or fixed or s.first_solution or s.start_integers is not None):
+        if s.reuse and (s.pinned_investments is not None or fixed or s.first_solution or s.start or s.lower_bound is not None):
             s = replace(s, reuse=False)
         highs_options = _solve_highs_options(self.run_state, s.solve_name,
                                              baseline=_baseline_highs_options(scaling_mode=s.scaling.mode))
@@ -308,10 +320,13 @@ class LpSolver:
             relaxed = s.relax_integers and _relax(pb)
             if fixed:
                 _fix(pb, s.fixed_integers)
-            if s.start_integers is not None:
-                pb.seed_primal(_by_column_name(s.start_integers), frame="scaled")       # no integer column is scaled
+            if s.start:
+                pb.seed_primal(_by_column_name(s.start), frame="user")
             first = s.first_solution and s.solver.name == "highs" and problem_is_mip(pb._vars)
             own = _RELAXED_OPTIONS if relaxed else _FIRST_OPTIONS if first else {}
+            if s.lower_bound is not None and s.solver.name == "highs" and problem_is_mip(pb._vars) and not _COST_STOPS & highs_options.keys():
+                bound = CostBound(s.lower_bound, float(highs_options.get("mip_rel_gap", _HIGHS_GAP)))
+                own = {**own, "objective_target": (bound.highest + pb._obj_offset) / s.objective_scale}
             pb.set_solver_options({**highs_options, **own})
             mark = _no_marks if s.reuse else _rss_marks()
             scaling = self._scale(pb, s, mark)
@@ -383,9 +398,11 @@ class LpSolver:
         # case is accepted, genuine failures are not, and the message says only what the diagnostics show.
         acceptance = classify_acceptance(sol, ranges_post=scaling.ranges_post, solve_name=s.solve_name,
                                          highs_options=highs_options if s.solver.name == "highs" else None)
+        if "objective_target" in own and acceptance.accepted and acceptance.model_status == "kObjectiveTarget":
+            acceptance = Acceptance(True, False, f"solve for {s.solve_name} has a solution within the gap that was asked for", None, model_status="kOptimal")
         first = first and acceptance.model_status != "kOptimal"
         return SolveOutcome(data, sol, acceptance, reused, highs_options, row_keys, started, ended, scaling.print_line, relaxed, fixed, first,
-                            None if fixed or s.solver.name != "highs" else _cost_bound(sol, highs_options))
+                            None if fixed or s.solver.name != "highs" else _cost_bound(sol, highs_options, s.lower_bound))
 
     def _checkpoint(self, s: SolveSettings, stage: str, label: str) -> None:
         if s.memory_recorder is not None:
@@ -662,16 +679,17 @@ def _by_column_name(values: "dict[str, pl.DataFrame]") -> dict[str, float]:
     return out
 
 
-def _cost_bound(sol, highs_options: dict) -> "CostBound | None":
-    """The bound that HiGHS proved for a problem with free integers, None without one or with an option that cuts the search off at a cost."""
-    if not problem_is_mip(sol._vars) or {"objective_bound", "objective_target"} & highs_options.keys():
+def _cost_bound(sol, highs_options: dict, known: "float | None") -> "CostBound | None":
+    """The bound that HiGHS proved for a problem with free integers, or the one *known* before where that is higher; None without one or with an option that cuts the
+    search off at a cost."""
+    if not problem_is_mip(sol._vars) or _COST_STOPS & highs_options.keys():
         return None
     diagnostics = sol.solve_diagnostics()
     gap = getattr(sol, "shim_mip_gap", None) if diagnostics is None else diagnostics.mip_gap
-    if gap is None or not math.isfinite(gap):
-        return None
     cost = sol.obj - sol.obj_offset
-    return CostBound(cost - gap * abs(cost), float(highs_options.get("mip_rel_gap", _HIGHS_GAP)))
+    proved = [] if gap is None or not math.isfinite(gap) else [cost - gap * abs(cost)]
+    lowest = max(proved + ([] if known is None else [known]), default=None)
+    return None if lowest is None else CostBound(lowest, float(highs_options.get("mip_rel_gap", _HIGHS_GAP)))
 
 
 def _attach_ranges(sol, ranges: "_AutoscaleRangeReport | None") -> None:
