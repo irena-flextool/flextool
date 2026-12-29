@@ -1300,9 +1300,7 @@ def _drive_cascade(
                 solve_name=complete_solve_name, base_name=base_solve_name,
                 roll_label=_roll_label(complete_solve_name, _roll_idx),
                 solver=_active_solver_cfg, scaling=_scaling_cfg, objective_scale=effective_obj_scale,
-                # The final solve of a Benders solve is built cold (its pinned bounds are no reuse of a WarmProblem).
-                reuse=(warm and not _warm_disabled_by_solver and not _warm_disabled_by_save_memory
-                       and _bfinal is None),
+                reuse=warm and not _warm_disabled_by_solver and not _warm_disabled_by_save_memory,
                 save_memory=_save_memory, keep_row_keys=_horizon_on,
                 pinned_investments=_bfinal.invest_solution_vars if _bfinal is not None else None,
                 memory_recorder=_memrec_local if _emit_phase else None,

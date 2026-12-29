@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable
 
 from flextool import run_warnings
@@ -77,7 +77,8 @@ class SolveSettings:
     save_memory: bool
     #: Give the keys of the rows with the outcome (``SolveOutcome.row_keys``).
     keep_row_keys: bool = False
-    #: ``{variable: values}``: the investment decisions of this LP are fixed to them.
+    #: ``{variable: values}``: the investment decisions of this LP are fixed to them.  Such an LP is neither kept nor a reuse of
+    #: the kept one (whatever ``reuse`` says): its bounds are in neither the data nor the options, which reuse compares.
     pinned_investments: "dict | None" = None
     #: Gets the memory checkpoints of the build and the solve; None: no checkpoint for this sub-solve.
     memory_recorder: Any = None
@@ -219,6 +220,8 @@ class LpSolver:
 
         A rejected solution is returned like an accepted one.  Raises what stops the solve before it has a solution: the
         scaling guard, an option the solver refuses, a solver that ends without a solution file, no memory left."""
+        if s.pinned_investments is not None and s.reuse:
+            s = replace(s, reuse=False)
         highs_options = _solve_highs_options(self.run_state, s.solve_name,
                                              baseline=_baseline_highs_options(scaling_mode=s.scaling.mode))
         # A reused LP keeps the options, autoscale mode and objective scale of its build, so a solve with other settings

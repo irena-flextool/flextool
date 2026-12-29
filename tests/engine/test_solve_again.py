@@ -1,4 +1,4 @@
-"""One sub-solve solved several times with other data (``engine/solve/_orchestration/_lp_solver.py``) and the N-1 rows that a solve
+"""One sub-solve solved several times with other data or settings (``engine/solve/_orchestration/_lp_solver.py``) and the N-1 rows that a solve
 is given (``FlexData.n_1_rows``).
 
 Hand values: the triangle of ``tests/model/test_n_1_security.py`` (ab, ac and cb 100 MW each, equal reactances, 180 MW at B, gA 20 and
@@ -7,6 +7,7 @@ After an outage of ab the other way round carries all of P ≤ 100: with that ro
 from __future__ import annotations
 
 import copy
+import dataclasses
 
 import polars as pl
 import pytest
@@ -16,7 +17,7 @@ from flextool.engine.model._n_1_security import candidates, overload_cells, rows
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
 from tests.engine._unit_db import b64, build, cstr_over, make_db, unitsize, utf8
-from tests.model._n_1_db import STEPS, triangle
+from tests.model._n_1_db import SOLVE, STEPS, names, triangle
 
 pytestmark = pytest.mark.solver
 
@@ -44,15 +45,16 @@ def _ga(step) -> dict[str, float]:
     return {t: round(v * size, 4) for t, v in rows.select("t", "value").iter_rows()}
 
 
-def _run(tmp_path_factory, alt: str, monkeypatch, solve_again, extra=()):
-    """The run of the triangle with *solve_again* ``(solve, data)`` in the place of the solve; ``solve(data)`` is one solve."""
-    entities, values = triangle(extra=extra)
+def _run(tmp_path_factory, alt: str, monkeypatch, solve_again, extra=(), **network):
+    """The run of the triangle with *solve_again* ``(solve, data)`` in the place of the solve; ``solve(data, **settings)`` is one
+    solve, with *settings* changed in its ``SolveSettings``."""
+    entities, values = triangle(extra=extra, **network)
     url, scenario = make_db(tmp_path_factory, alt=alt, entities=entities, values=values, base_chain=["init"])
     real, outcomes = LpSolver.solve, []
 
     def solving(self, data, settings):
-        def solve(data):
-            outcomes.append(real(self, data, settings))
+        def solve(data, **changed):
+            outcomes.append(real(self, data, dataclasses.replace(settings, **changed)))
             return outcomes[-1]
         return solve_again(solve, data)
 
@@ -101,6 +103,31 @@ def test_a_rejected_solve_is_an_outcome_and_the_next_one_counts(tmp_path_factory
 def test_the_same_data_again_reuses_the_lp(tmp_path_factory, monkeypatch) -> None:
     _step, outcomes = _run(tmp_path_factory, "again_same", monkeypatch, lambda solve, data: (solve(data), solve(data))[1])
     assert [o.reused for o in outcomes] == [False, True]
+
+
+@pytest.mark.parametrize("pinned_first", [False, True], ids=["free_then_pinned", "pinned_then_free"])
+def test_fixed_investments_do_not_reach_another_solve(tmp_path_factory, monkeypatch, pinned_first) -> None:
+    """Demand 150 and gA only: after an outage each line carries all 150, so the free solve builds 50 MW on each of the three lines.
+    Fixed at 0 it builds nothing.  Same data and options otherwise, in either order."""
+    lines = ("ab", "ac", "cb")
+    extra = [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
+    for line in lines:
+        extra += [["connection", line, "invest_method", b64("invest_no_limit")], ["connection", line, "invest_cost", b64(100.0)],
+                  ["connection", line, "lifetime_technical", b64(20.0)]]
+    order = [pinned_first, not pinned_first]
+
+    def again(solve, data):
+        columns = utf8(data.pd_invest_set).select("p", "d")
+        nothing = {"v_invest_p": columns.with_columns(value=pl.lit(0.0))}
+        for pinned in order:
+            last = solve(data, pinned_investments=nothing if pinned else None)
+        return last
+
+    step, outcomes = _run(tmp_path_factory, f"again_pinned_{int(pinned_first)}", monkeypatch, again, extra=extra, demand=150.0,
+                          units={"gA": 20.0})
+    size = unitsize(step, "ab")
+    built = [{p: v * size for p, v in utf8(o.solution.value("v_invest_p")).select("p", "value").iter_rows()} for o in outcomes]
+    assert built == [dict.fromkeys(lines, pytest.approx(0.0 if pinned else 50.0, abs=1e-3)) for pinned in order]
 
 
 def test_the_rows_given_are_the_rows_written(tmp_path_factory, monkeypatch) -> None:
