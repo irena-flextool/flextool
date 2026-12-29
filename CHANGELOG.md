@@ -96,15 +96,17 @@
   dispatch: the solve of the dispatch was named instead.  The run has to be repeated with this version once.
 - **The import of FlexTool 3.x workbooks and CSV folders puts time steps and periods in the right order.**  Both were sorted as text, so
   the steps t1, t2, ... t12 became t1, t10, t11, t12, t2, and the period p10 came before p2: the model solved the hours or the years in
-  the wrong order.  Now time steps keep the order of the sheet, and the periods of a solve are ascending with their numbers as numbers.
-  Steps such as t0001 and periods such as p2030 were in the right order.  A warning tells when the periods of a solve stand in another
-  order in the sheet, or when the steps do not ascend.  This was so in 3.17.0 to 4.8.3: import a workbook or CSV folder with steps such as
+  the wrong order.  Now time steps keep the order of the sheet, and the periods of a solve ascend with their numbers as numbers.
+  Steps such as t0001 and periods such as p2030 were in the right order.  The names of the periods have to hold ascending numbers for this:
+  when the periods of a solve do not ascend in the sheet, a warning names the order that the model takes; if it is not the order in time,
+  rename the periods.  Steps that do not ascend give a warning too.  This was so in 3.17.0 to 4.8.3: import a workbook or CSV folder with steps such as
   t1 or periods such as p2 again.
 - **The import of FlexTool 3.x workbooks and CSV folders stops less often and names what it leaves out.**  Periods, time steps and names
   may be numbers (`2025`); until now a number as a period stopped the import with `Unknown index type "int"`.  An empty column between the
   scenarios and an empty row among the optional outputs are skipped.  A date or a text in a column of numbers is left out with a warning
   that names sheet, row and column; before, a date stopped the import in some columns.  A value in a row without a period or
-  time step is left out with a warning too; it became the value of a period named `nan`.
+  time step is left out with a warning too; it became the value of a period named `nan`.  A CSV row that a comma without quotation marks
+  has shifted (`5,5`) is still refused, now with its line and the likely cause.
 - **Numbers in the CSV files of a FlexTool 3.x input are stored as numbers in every column.**  The block lengths of the timesets, some
   parameters of `connection_p` and the profiles from the 48th on were stored as text.  Results do not change.
 

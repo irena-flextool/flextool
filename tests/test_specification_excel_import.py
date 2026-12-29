@@ -532,15 +532,35 @@ def test_periods_are_ascending_with_their_numbers_as_numbers(tmp_path, capsys):
     for key, values in ((("solve", "s1", "period_timeset", "Base"), ["ts1"] * 3), (("solve", "s1", "years_represented", "Base"), [2, 3, 1]),
                         (("commodity", "gas", "price", "Base"), [2, 3, 1])):
         assert (list(v[key].indexes), list(v[key].values)) == (["p2", "p5", "p10"], values), key
-    warnings = [line for line in capsys.readouterr().err.splitlines() if "ascending" in line]
-    assert warnings == ["  Warning: Sheet 'solve_period': the periods of s1 (alternative Base) are not in ascending order; the model takes "
-                        "them in the order p2, p5, p10."]
+    warnings = [line for line in capsys.readouterr().err.splitlines() if "ascend" in line]
+    assert warnings == ["  Warning: Sheet 'solve_period': the periods of s1 (alternative Base) do not ascend by their names; the model takes "
+                        "them in the order p2, p5, p10. If this is not the order in time, rename the periods so that they ascend."]
     assert reader.warning_count == 1
 
 
-def test_periods_in_order_give_no_warning(tmp_path):
-    reader = _import(_solve_periods(tmp_path / "periods.xlsx", ["p2", "p5", "p10"]), tmp_path / "periods.sqlite")
+@pytest.mark.parametrize("periods", [
+    ["p2", "p5", "p10"], ["p2030.25", "p2030.5", "p2030.75"], [2030.25, 2030.5, 2030.75],
+    ["2020-24", "2025-29", "2030-39"], ["base", "Future", "later"], [-1, 0, 1]])
+def test_periods_in_order_are_kept_without_a_warning(tmp_path, periods):
+    reader = _import(_solve_periods(tmp_path / "periods.xlsx", periods), tmp_path / "periods.sqlite")
+    v = _values(tmp_path / "periods.sqlite")
+    assert list(v[("solve", "s1", "period_timeset", "Base")].indexes) == [str(period) for period in periods]
     assert (reader.error_count, reader.warning_count) == (0, 0)
+
+
+@pytest.mark.parametrize("periods, order", [
+    # Ascending with 8, 9, 10 and 5, 25, 75 as whole numbers: the order of the sheet is kept, and named.
+    (["2025.8", "2025.9", "2025.10"], "2025.8, 2025.9, 2025.10"), ([2030.5, 2030.25, 2030.75], "2030.5, 2030.25, 2030.75"),
+    ([2030.75, 2030.25, 2030.5], "2030.25, 2030.5, 2030.75"), (["p2030.75", "p2030.5", "p2030.25"], "p2030.25, p2030.5, p2030.75"),
+    (["2040-49", "2020-39", "2020-2029"], "2020-39, 2020-2029, 2040-49"),       # the same start: as in the sheet
+    (["2025-02-03", "2025-01-15"], "2025-01-15, 2025-02-03"), (["y10a", "y2a", "y1a"], "y1a, y2a, y10a")])
+def test_periods_out_of_order_are_put_in_the_order_of_time(tmp_path, capsys, periods, order):
+    reader = _import(_solve_periods(tmp_path / "periods.xlsx", periods), tmp_path / "periods.sqlite")
+    v = _values(tmp_path / "periods.sqlite")
+    assert list(v[("solve", "s1", "period_timeset", "Base")].indexes) == order.split(", ")
+    assert (f"the model takes them in the order {order}. If this is not the order in time, rename the periods so that they ascend."
+            in capsys.readouterr().err)
+    assert (reader.error_count, reader.warning_count) == (0, 1)
 
 
 @pytest.mark.parametrize("steps, warned", [
@@ -599,7 +619,7 @@ def test_empty_cells_at_the_end_of_a_csv_row_are_no_fault(tmp_path, capsys):
         tmp_path / "csv", "node_p.csv", _NODE_P + "Base,n0,p1,5\n,,,,,,,,,,\n\nBase,n1,p1,1971000,-600,1,1,,,\n")
     assert values[("node", "n0", "annual_flow", "Base")].values[0] == 5.0
     assert values[("node", "n1", "peak_inflow", "Base")].values[0] == -600.0
-    assert "node_p.csv, line 6: more commas than in the heading row" in capsys.readouterr().err
+    assert "node_p.csv, line 6: more cells than the heading row; those beyond it are not imported" in capsys.readouterr().err
     assert (reader.error_count, reader.warning_count, error) == (0, 1, "")
 
 
@@ -621,3 +641,47 @@ def test_numbers_of_a_csv_file_are_numbers_in_every_column(tmp_path):
     assert _as_dict(v[("connection", "c1", "fixed_cost", "Base")]) == {"p1": 5.0, "p2": 6.5}
     assert _as_dict(v[("connection", "c1", "invest_cost", "Base")]) == {"p1": 5.0, "p2": 6.0}
     assert _as_dict(v[("timeset", "day", "timeset_duration", "Base")]) == {"t0001": 24.0}
+
+
+@pytest.mark.parametrize("lines, warned", [
+    # a comma at the end of every line but the heading; 150,200 are two whole numbers side by side
+    (["navigate,,,,,,,", "alternative,node,period,annual_flow,peak_inflow,penalty_down,penalty_up", "Base,n1,p1,150,200,,,"], True),
+    # notes beside the data, without a heading: also a column with values but no header
+    (["navigate,,,,,,,my note", "alternative,node,period,annual_flow,peak_inflow,penalty_down,penalty_up", "Base,n1,p1,150,200,,,my note"], True),
+    # the same with a cell for it in the heading row: a column with values but no header
+    (["navigate,,,,,,,", "alternative,node,period,annual_flow,peak_inflow,penalty_down,penalty_up,", "Base,n1,p1,150,200,,,my note"], False)])
+def test_a_csv_row_no_wider_than_the_first_line_is_read(tmp_path, capsys, lines, warned):
+    """4.8.3 read these files: it compared the rows with the first line."""
+    reader, values, error = _csv_import(tmp_path / "csv", "node_p.csv", "\n".join(lines) + "\n")
+    assert _as_dict(values[("node", "n1", "annual_flow", "Base")]) == {"p1": 150.0}
+    assert _as_dict(values[("node", "n1", "peak_inflow", "Base")]) == {"p1": 200.0}
+    assert ("node_p.csv, line 3: more cells than the heading row" in capsys.readouterr().err) == warned
+    assert (reader.error_count, reader.warning_count, error) == (0, 1 + ("my note" in lines[2] and warned), "")
+
+
+def test_a_quotation_mark_that_is_not_closed_refuses_the_file(tmp_path, capsys):
+    """The rest of the file would be one cell and its rows lost.  A mark inside a name (24" pipe) is a part of it."""
+    rows = "Base,n1,p1,150,,,\nBase,{},p1,250,,,\nBase,n3,p1,350,,,\n"
+    reader, values, _error = _csv_import(tmp_path / "open", "node_p.csv", _NODE_P + rows.format('"n2'))
+    assert "node_p.csv, line 5: unexpected end of data. A quotation mark that is not closed is the likely cause" in capsys.readouterr().out
+    assert reader.error_count == 1 and not [key for key in values if key[0] == "node"]
+    reader, values, error = _csv_import(tmp_path / "inside", "node_p.csv", _NODE_P + rows.format('24" pipe'))
+    assert _as_dict(values[("node", '24" pipe', "annual_flow", "Base")]) == {"p1": 250.0}
+    assert _as_dict(values[("node", "n3", "annual_flow", "Base")]) == {"p1": 350.0} and error == ""
+
+
+def test_many_columns_with_texts_are_named_in_one_warning(tmp_path, capsys):
+    """A row of units below the names of 40 profiles; a cell with a blank only is an empty cell."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    ws = wb.create_sheet("profile_t")
+    for row in ([None, "alternative"] + ["Base"] * 40, ["time", "profile"] + [f"P{i}" for i in range(40)], [None, None] + ["MW"] * 40,
+                ["t1", None] + [0.5] * 40, ["t2", None] + [" "] * 40):
+        ws.append(row)
+    wb.save(tmp_path / "units.xlsx")
+    reader = _import(tmp_path / "units.xlsx", tmp_path / "units.sqlite")
+    printed = capsys.readouterr().err
+    assert "Sheet 'profile_t', column 'Base, P0': 'MW' in row 3: not a number" in printed
+    assert "Sheet 'profile_t': cells that are not numbers are left out in 35 more column(s) too: 'Base, P5', " in printed
+    assert (reader.error_count, reader.warning_count) == (0, 6)
+    assert _as_dict(_values(tmp_path / "units.sqlite")[("profile", "P39", "profile", "Base")]) == {"t1": 0.5}

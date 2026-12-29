@@ -251,7 +251,8 @@ def _cells(sheet: _MappedSheet, columns: list[int], column_types: dict[str, str]
             read = [None if cell is None else str(cell) for cell in read]
         elif column_type != "float" or not all(isinstance(cell, bool) for cell in read):
             wanted = [_number(cell) if column_type == "float" else _undated(cell) for cell in read]
-            left_out = [(row.number, cell) for row, cell, kept in zip(sheet.rows, read, wanted) if kept is None and cell is not None]
+            left_out = [(row.number, cell) for row, cell, kept in zip(sheet.rows, read, wanted)
+                        if kept is None and cell is not None and str(cell).strip()]
             if left_out:
                 out.not_numbers.append((sheet.column_name(column), left_out))
             read = wanted
