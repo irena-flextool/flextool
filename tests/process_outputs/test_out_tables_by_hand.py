@@ -532,22 +532,25 @@ def test_storage_capacity_in_its_own_unit() -> None:
     assert values(table, "existing") == [4.0, 4.0] and values(table, "total") == [4.0, 4.0] and values(table, "invested") == [EMPTY, EMPTY]
 
 
-# ---------------------------------------------------------------------------
-# what the tables report today where the model counts otherwise
-
-def test_an_inertia_at_both_sides_of_a_process_at_one_node_is_that_of_its_sink() -> None:
-    """Process r takes 10 MW from elec (3 s) and gives 20 MW to it (5 s).  The table has the sink's 20 x 5 = 100 MWs; the inertia constraint of the model adds the
-    source's 30."""
+def test_inertia_at_both_sides_of_a_process_at_one_node() -> None:
+    """Process r takes 10 MW from elec (3 s) and gives 20 MW to it (5 s): 30 + 100 = 130 MWs, as in the inertia constraint of the model.  Unit o has online
+    variables, 2 units of 10 MW, and 1 s and 4 s at elec: 2 x 10 x 5 = 100 MWs; and 2 s at the node work of the same group: 40."""
+    arcs = [("r", "elec", "r"), ("r", "r", "elec"), ("o", "elec", "o"), ("o", "o", "elec"), ("o", "o", "work")]
+    at_source, at_sink = members([("r", "elec"), ("o", "elec")], "process", "source"), members([("r", "elec"), ("o", "elec"), ("o", "work")], "process", "sink")
     s = SimpleNamespace(
-        dt_realize_dispatch=STEPS, process_source_sink_alwaysProcess=members([("r", "elec", "r"), ("r", "r", "elec")], "process", "source", "sink"),
-        process_online=members([], "process"), process_sink=members([("r", "elec")], "process", "sink"),
-        groupInertia=members(["a"], "group"), group_node=members([("a", "elec")], "group", "node"))
+        dt_realize_dispatch=STEPS, process_source_sink_alwaysProcess=members(arcs, "process", "source", "sink"),
+        process_online=members(["o"], "process"), process_sink=at_sink,
+        groupInertia=members(["a"], "group"), group_node=members([("a", "elec"), ("a", "work")], "group", "node"))
     row = pd.Index(["inertia_constant"], name="param")
-    par = SimpleNamespace(entity_unitsize=pd.Series({"r": 1.0}).rename_axis("entity"),
-                          process_source=pd.DataFrame([[3.0]], index=row, columns=members([("r", "elec")], "process", "source")),
-                          process_sink=pd.DataFrame([[5.0]], index=row, columns=members([("r", "elec")], "process", "sink")))
-    r = SimpleNamespace(process_online_dt=dt({}, "process"), flow_dt=dt({("r", "elec", "r"): [10.0] * 3, ("r", "r", "elec"): [20.0] * 3}, "process", "source", "sink"))
-    assert values(output_frames(inertia_results, par, s, None, r)["nodeGroup_inertia_dt_g"], "a") == [100.0] * 3
+    par = SimpleNamespace(entity_unitsize=pd.Series({"r": 1.0, "o": 10.0}).rename_axis("entity"),
+                          process_source=pd.DataFrame([[3.0, 1.0]], index=row, columns=at_source), process_sink=pd.DataFrame([[5.0, 4.0, 2.0]], index=row, columns=at_sink))
+    flows = {arc: [10.0] * 3 for arc in arcs} | {("r", "r", "elec"): [20.0] * 3}
+    r = SimpleNamespace(process_online_dt=dt({"o": [2.0] * 3}, "process"), flow_dt=dt(flows, "process", "source", "sink"))
+    tables = output_frames(inertia_results, par, s, None, r)
+    by_unit = tables["nodeGroup_unit_node_inertia_dt_gee"]
+    assert {c: values(by_unit, c) for c in by_unit.columns} == {
+        ("a", "r", "elec"): [130.0] * 3, ("a", "o", "elec"): [100.0] * 3, ("a", "o", "work"): [40.0] * 3}
+    assert values(tables["nodeGroup_inertia_dt_g"], "a") == [270.0] * 3
 
 
 def test_yearly_averages_count_the_weights_of_the_steps() -> None:

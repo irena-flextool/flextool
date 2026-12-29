@@ -52,6 +52,10 @@
   `online_average` of the results database, comparisons and the AI assistant, counted each time step by its length only.  Now a capacity factor is
   exactly the annual energy / (capacity × 8760 h).  Example: 0.460 instead of 0.329 in a small model with representative periods, and at
   most 0.08 of difference in a large one.  Costs, energies and investments were right and do not change.
+- **The reported inertia of a unit with an `inertia_constant` on both its input and its output at the same node is the sum of the two.**  Affected:
+  models with such a unit or connection in a group with `has_inertia` (rare), since 4.0.0.  The tables `group_inertia__dt` and
+  `group__unit__node_inertia__dt` (`inertia_t` and `inertia_unit_node_t` in the results database) had only the constant of the output side, so they showed too
+  little.  The optimisation always counted both, so dispatch, investments, slacks and costs do not change.
 - **A result table that is too large for a sheet of Excel is left out of the workbook, and the log names it.**  Before, a table with
   too many rows or columns stopped the run's outputs, so neither the workbook nor the results database was written, and the last rows
   of one that only just did not fit were left out without a word.

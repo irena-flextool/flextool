@@ -264,13 +264,11 @@ def _inertia_at(side: str, constants: ResultTable, par, s, r) -> list[ResultTabl
 
 def inertia_results(par, s, v, r, debug):
     """Inertia results for groups and individual entities"""
-    # When a process has an inertia at its source and at its sink at the same node, that at the sink is reported.
     at_source = _inertia_at("source", par.process_source, par, s, r)
     at_sink = _inertia_at("sink", par.process_sink, par, s, r)
     parts = [part.on_rows(s.dt_realize_dispatch, missing="empty") for part in at_source + at_sink]
-    at_source, at_sink = parts[0].beside(parts[1]), parts[2].beside(parts[3])
-    of_both = pl.concat([at_source.columns, at_sink.columns]).unique(maintain_order=True)
-    by_unit = at_source.pick(at_source.columns.join(at_sink.columns, on=["process", "node"], how="anti")).beside(at_sink).pick(of_both)
+    # A process with an inertia at its source and at its sink at the same node has both there, as in inertia_constraint.
+    by_unit = parts[0].beside(parts[1]).plus(parts[2].beside(parts[3]), missing=0)
     # A group has the (process, node) whose node is in it (as in inertia_constraint: the arcs whose inertia side node is in g).
     members = s.groupInertia.join(s.group_node.unique(maintain_order=True), on="group", maintain_order="left_right")
     in_group = by_unit.columns.with_row_index("__place").join(members, on="node").join(s.groupInertia.with_row_index("__group"), on="group").sort("__group", "__place")

@@ -576,7 +576,7 @@ A step whose solve left reserves out has empty cells in these tables. A reserve 
 
 - `group` entity `inertia_t` parameter — [MWs] total inertia in the group of nodes at each timestep
 - `group` entity `inertia_largest_flow_t` parameter — [MW] largest individual flow coming into the group of nodes with `has_inertia`
-- `group` entity `inertia_unit_node_t` parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing `(unit, node)`
+- `group` entity `inertia_unit_node_t` parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing `(unit, node)`; a unit with an `inertia_constant` on both its input and its output at the node has the sum of the two, as in the inertia constraint
 
 ## Ramps
 
