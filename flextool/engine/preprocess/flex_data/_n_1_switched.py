@@ -62,8 +62,9 @@ import polars as pl
 from flextool.engine.model._dc_power_flow import ANGLE_BOUND
 from flextool.engine.preprocess._line_graph import bridges, network_of
 from flextool.engine.preprocess.flex_data._container import FlexData
-from flextool.engine.preprocess.flex_data._dc_network import angle_differences, most_power
+from flextool.engine.preprocess.flex_data._dc_network import angle_differences
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, transfer_factors
+from flextool.engine.preprocess.flex_data._node_power import most_power
 
 #: MW: a change of a flow below this is the rounding of 0.
 _NOTHING = 1e-7

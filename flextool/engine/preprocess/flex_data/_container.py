@@ -855,6 +855,7 @@ class FlexData:
     n_1_area: pl.DataFrame | None = None                         # (n, d, c, area, base)
     n_1_transfer: pl.DataFrame | None = None                     # (p, n, d, c, value)
     n_1_side: pl.DataFrame | None = None                         # (o, n, d, c)
+    n_1_side_open: pl.DataFrame | None = None                    # (o, n, d, c)
     # With lines in whole units that the solve can bring into the network or out of it (flex_data._n_1_switched): the flow of such a line p after
     # outage o, how flows depend on the change of the transfer q, by how much at most, the areas that a new line joins; and the lines in service
     # and what is checked, for the network that the solve built.

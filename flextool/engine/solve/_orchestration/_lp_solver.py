@@ -4,6 +4,7 @@ units and judge it.  :class:`LpSolver` does it on the path that keeps the LP for
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import time
@@ -11,9 +12,14 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable
 
+import numpy as np
+import polars as pl
+
 from flextool import run_warnings
 from flextool.engine.solve._acceptance import (
+    Acceptance,
     classify_acceptance,
+    diagnostics_of,
 )
 from flextool.engine.solve import _objective_options
 from flextool.engine.input._solve_state import RunnerState
@@ -31,8 +37,9 @@ if TYPE_CHECKING:
     from polar_high.autoscale import ScalingConfig
 
     from flextool.engine.input._solver_settings import SolverConfig
-    from flextool.engine.solve._acceptance import Acceptance
 
+from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError, problem_is_mip
+from flextool.engine.solve._subprocess_solve import SolveOutcomeError
 from flextool.engine.solve._orchestration._highs_options import (
     _baseline_highs_options,
     _basis_cache_active,
@@ -41,6 +48,7 @@ from flextool.engine.solve._orchestration._highs_options import (
     _highs_echo_translations,
     _log_cold_rebuild,
     _print_solver_args,
+    _run_options_or_env,
     _solve_highs_options,
 )
 from flextool.engine.solve._orchestration._autoscale_hooks import (
@@ -61,6 +69,18 @@ from flextool.engine.solve._orchestration._autoscale_hooks import (
 from flextool.engine.solve._orchestration._memory import (
     _phase_prof,
 )
+
+
+#: What a relaxation has of its own among the HiGHS options.  A user's choice of the LP solver is not for it, as a MIP ignores ``solver``.  The simplex takes about
+#: twice as long on a network with outages, and can break down on a line that is built in part (big-M rows).
+_RELAXED_OPTIONS = {"solver": "ipm", "run_crossover": "on"}
+#: The options of a user that end a search at a cost: what is proven then says nothing of the lowest cost.
+_COST_STOPS = {"objective_bound", "objective_target"}
+_FIRST_OPTIONS = {"mip_max_improving_sols": 1}
+#: ``mip_rel_gap`` of HiGHS where nobody sets it.
+_HIGHS_GAP = 1e-4
+#: Of a cost, in a comparison of two: the rounding.
+_ROUNDING = 1e-9
 
 
 def _nothing() -> None:
@@ -90,6 +110,41 @@ class SolveSettings:
     #: Do not print the scaling line of the console, but give it with the outcome (``SolveOutcome.print_scaling_line``): of a
     #: sub-solve that is solved several times only the last LP has one.
     hold_scaling_line: bool = False
+    #: Solve the relaxation: the same LP with every integer variable continuous but for those of the names *keep_integers* (``SolveOutcome.relaxed``).
+    relax_integers: bool = False
+    keep_integers: tuple[str, ...] = ()
+    #: ``{variable: values}`` (:func:`integer_values`): every variable that is (still) integer is fixed to its value there (``SolveOutcome.fixed``).
+    fixed_integers: "dict[str, pl.DataFrame] | None" = None
+    #: ``{variable: values}``, by the names of the columns and in the model's own units: a solution to start the search of a problem with integers from, of whatever
+    #: earlier LP (HiGHS in this process; others start from nothing).  Only a hint, it never changes what is accepted: names that the LP does not have are left out,
+    #: and for what has no value HiGHS solves the LP with the given integers.  The integers alone are enough.
+    start: "dict[str, pl.DataFrame] | None" = None
+    #: Stop at the first solution with whole numbers that is found, however far from the best (``SolveOutcome.first``; HiGHS only).
+    first_solution: bool = False
+
+
+def cost_of(solution) -> float:
+    """What a *solution* costs in the units of :class:`CostBound`: ``Solution.obj`` without its constant, which HiGHS does not know."""
+    return solution.obj - solution.obj_offset
+
+
+@dataclass(frozen=True)
+class CostBound:
+    """What HiGHS proved of a problem with integers: no solution costs less than ``lowest`` (:func:`cost_of`), read from the relative gap that HiGHS gives, which no scale changes.
+    The search may end at the relative gap ``asked`` to it (``solver_mip_gap``) or at the difference ``asked_absolute`` (``mip_abs_gap``)."""
+
+    lowest: float
+    asked: float
+    asked_absolute: float = 0.0
+
+    def gap_of(self, cost: float) -> float:
+        """The relative gap of a *cost*, also of a solution of another solve that has this problem's costs, as HiGHS counts it."""
+        above = max(cost - self.lowest, 0.0)
+        return above / abs(cost) if cost else math.inf if above else 0.0
+
+    def within(self, cost: float) -> bool:
+        """Whether that is the gap that was asked for, or less."""
+        return cost - self.lowest <= max(self.asked * abs(cost), self.asked_absolute) + _ROUNDING * abs(cost)
 
 
 @dataclass(frozen=True)
@@ -98,6 +153,11 @@ class SolveOutcome:
 
     ``data``: what the LP was built from; the outputs and the handoff of the solution read this one.  ``started`` / ``ended``:
     ``time.perf_counter`` around the solver.  ``highs_options``: those the LP was built with.
+    ``relaxed``: the model has integers and was solved without them, or some of them (``SolveSettings.relax_integers``): no solution of the model.  ``fixed``: with its
+    integers fixed (``SolveSettings.fixed_integers``): a solution, maybe not the best.  In both cases the solution is None where the solver ended without one,
+    which raises for any other solve.  ``first``: stopped at its first solution (``SolveSettings.first_solution``), unless the solver
+    proved that this is within the gap asked for: then it is a solve like any other.
+    ``bound``: only of a HiGHS solve with free integers.
     """
 
     data: Any
@@ -110,6 +170,15 @@ class SolveOutcome:
     ended: float
     #: Prints the scaling line that was held back (``SolveSettings.hold_scaling_line``), once per base solve; else nothing.
     print_scaling_line: "Callable[[], None]" = _nothing
+    relaxed: bool = False
+    fixed: bool = False
+    first: bool = False
+    bound: "CostBound | None" = None
+
+    @property
+    def partial(self) -> bool:
+        """Not a solve of the model with everything it can decide, to the end."""
+        return self.relaxed or self.fixed or self.first
 
 
 @dataclass
@@ -233,7 +302,8 @@ class LpSolver:
 
         A rejected solution is returned like an accepted one.  Raises what stops the solve before it has a solution: the
         scaling guard, an option the solver refuses, a solver that ends without a solution file, no memory left."""
-        if s.pinned_investments is not None and s.reuse:
+        fixed = s.fixed_integers is not None
+        if s.reuse and (s.pinned_investments is not None or fixed or s.first_solution or s.start):
             s = replace(s, reuse=False)
         highs_options = _solve_highs_options(self.run_state, s.solve_name,
                                              baseline=_baseline_highs_options(scaling_mode=s.scaling.mode))
@@ -244,6 +314,7 @@ class LpSolver:
         fingerprint = self._fingerprint_of(data) if s.reuse else None
         reused = s.reuse and self._can_reuse(data, s, fingerprint, solver_key)
         basis_key = commercial = None
+        relaxed, first, own = False, False, {}
         if reused:
             pb, scaling = self._warm_problem.problem, self._kept_scaling
         else:
@@ -251,7 +322,14 @@ class LpSolver:
             self.release()
             self._before_new_lp(s.solve_name)
             pb = self._build(data, s)
-            pb.set_solver_options(highs_options)
+            relaxed = s.relax_integers and _relax(pb, s.keep_integers)
+            if fixed:
+                _fix(pb, s.fixed_integers)
+            if s.start:
+                pb.seed_primal(_by_column_name(s.start), frame="user")
+            first = s.first_solution and s.solver.name == "highs" and problem_is_mip(pb._vars)
+            own = {**(_RELAXED_OPTIONS if relaxed else {}), **(_FIRST_OPTIONS if first else {})}
+            pb.set_solver_options({**highs_options, **own})
             mark = _no_marks if s.reuse else _rss_marks()
             scaling = self._scale(pb, s, mark)
             # Before the guard, which judges a commercial solve at that solver's own feasibility tolerance.
@@ -262,21 +340,28 @@ class LpSolver:
             if s.reuse:
                 # A reuse has no Layer 3 decision, guard outcome or recheck of its own.
                 self._kept_scaling = _Scaling(scaling.layer2_plan, None, scaling.ranges_pre, None)
-                basis_key = self._load_basis(pb, s)
+                # The problem with its integers has the same names, and would take the basis of the relaxation for its own.
+                basis_key = None if relaxed else self._load_basis(pb, s)
 
         # A blank line separates the solver's banner (and the grey solver output of the GUI) from the rows above.  The coded
         # warnings gathered so far print before it.
         run_warnings.flush()
         print("", flush=True)
         # Printed, not logged: the GUI's ``execution_window`` parses these markers.
-        _print_solver_args(self._solver_args_line(pb, s, commercial))
+        _print_solver_args(self._solver_args_line(pb, s, commercial, own))
         # Before the solve: a cold one releases the rows of the Problem.
         row_keys = pb.cstr_index() if s.keep_row_keys else None
         _phase_prof("solve_start")
         started = time.perf_counter()
         try:
-            sol = (self._warm_problem.solve(pre_run_check=scaling.recheck) if s.reuse
-                   else self._solve_once(pb, s, commercial, scaling.recheck))
+            before_run = _objective_options.before_highs_runs(pb, scaling.recheck) if s.solver.name == "highs" else None
+            sol = (self._warm_problem.solve(pre_run_check=before_run) if s.reuse
+                   else self._solve_once(pb, s, commercial, before_run, keep_basis=not (relaxed or fixed or first)))
+        except (SolveOutcomeError, FlexToolSolveOutcomeError) as exc:
+            if not (relaxed or fixed or first):
+                raise
+            return SolveOutcome(data, None, Acceptance(False, False, str(exc), None), False, highs_options, row_keys, started,
+                                time.perf_counter(), scaling.print_line, relaxed, fixed, first)
         except BaseException:
             # The recheck or the solve after it stopped: the YAML gets this LP's own verdict.
             _autoscale_report_recheck_stop(
@@ -299,7 +384,8 @@ class LpSolver:
         if s.reuse:
             if basis_key and sol.optimal:
                 self._save_basis(sol, basis_key, s)
-            self._prior_data, self._prior_fp, self._prior_solver_key = data, fingerprint, solver_key
+            # A relaxation is never used again: the next solve can be the same LP with its integers.
+            self._prior_data, self._prior_fp, self._prior_solver_key = (None, None, None) if relaxed else (data, fingerprint, solver_key)
 
         # Layer 1 (detect): the four coefficient ranges and the trigger, per solve in ``autoscale_<solve>.yaml``.
         _phase_prof("layer1emit_start")
@@ -314,8 +400,11 @@ class LpSolver:
         # HiGHS refuses to certify (status Unknown), because postsolve left the dual objective slightly inconsistent.  That
         # case is accepted, genuine failures are not, and the message says only what the diagnostics show.
         acceptance = classify_acceptance(sol, ranges_post=scaling.ranges_post, solve_name=s.solve_name,
-                                         highs_options=highs_options if s.solver.name == "highs" else None)
-        return SolveOutcome(data, sol, acceptance, reused, highs_options, row_keys, started, ended, scaling.print_line)
+                                         highs_options=highs_options if s.solver.name == "highs" else None,
+                                         rules_of_user=not (relaxed or first))
+        first = first and acceptance.model_status != "kOptimal"
+        return SolveOutcome(data, sol, acceptance, reused, highs_options, row_keys, started, ended, scaling.print_line, relaxed, fixed, first,
+                            None if fixed or s.solver.name != "highs" else _cost_bound(sol, highs_options, s.objective_scale))
 
     def _checkpoint(self, s: SolveSettings, stage: str, label: str) -> None:
         if s.memory_recorder is not None:
@@ -334,6 +423,8 @@ class LpSolver:
         from flextool.engine.solve._warm import _apply_warm_updates, _IncompatibleUpdate
 
         if self._warm_problem is None or self._prior_data is None or self._prior_fp != fingerprint:
+            return False
+        if s.relax_integers and _to_relax(self._warm_problem.problem, s.keep_integers):
             return False
         if self._prior_solver_key != solver_key:
             self.run_state.logger.debug(
@@ -381,7 +472,8 @@ class LpSolver:
         which stays the same over the rolls of a solve) and replayed on later LPs of that shape, without the walk over all
         coefficients that made a memory peak per roll.  ``FLEXTOOL_DISABLE_AUTOSCALE_CACHE=1`` decides anew each time."""
         logger, name = self.state.logger, s.solve_name
-        key = None if _autoscale_disable_cache() else _autoscale_lp_shape_signature(pb, s.base_name)
+        # Fixed integers are other bounds in an LP of the same shape: it decides for itself.
+        key = None if _autoscale_disable_cache() else (_autoscale_lp_shape_signature(pb, s.base_name), s.fixed_integers is not None)
         entry = self._autoscale_shape_cache.get(key) if key is not None else None
         _phase_prof("autoscale_l2_start")
         if entry is not None:
@@ -459,7 +551,6 @@ class LpSolver:
         from flextool.engine.solve._solver_dispatch import (
             _PARAM_MAP,
             commercial_opt_file_layer,
-            problem_is_mip,
             resolve_commercial_options,
         )
 
@@ -474,13 +565,13 @@ class LpSolver:
             run_options=self.run_options, solve_name=s.solve_name, logger=self.run_state.logger,
             is_mip=problem_is_mip(getattr(pb, "_vars", None)))
 
-    def _solver_args_line(self, pb: "Problem", s: SolveSettings, commercial: "list | None") -> "str | None":
+    def _solver_args_line(self, pb: "Problem", s: SolveSettings, commercial: "list | None", own: dict) -> "str | None":
         """The echo of the options the solver gets, so that a run can be repeated from its log alone: all layers merged
         (``highs.opt`` < ``solver_mip_gap`` < ``solver_arguments`` < flags), without FlexTool's own determinism and scale
-        keys.  A commercial solver's are in its own names; values in currency are shown as given and as the solver gets
+        keys; *own*: those of this kind of solve.  A commercial solver's are in its own names; values in currency are shown as given and as the solver gets
         them, scaled when the option file is written."""
         if s.solver.name == "highs":
-            touched = _solve_highs_options(self.run_state, s.solve_name, baseline=None)
+            touched = _solve_highs_options(self.run_state, s.solve_name, baseline=None) | own
             first = self.run_state.solve.solver_settings.arguments.get(s.solve_name, {})
             return _format_solver_args_line(touched, prefer_first=list(first or {}),
                                             translated=_highs_echo_translations(pb, touched))
@@ -491,16 +582,19 @@ class LpSolver:
                                         translated=_objective_options.echo_values(translated))
 
     def _solve_once(self, pb: "Problem", s: SolveSettings, commercial: "list | None",
-                    recheck: "_AutoscaleRollRecheck | None"):
+                    before_run: "Callable[..., Any] | None", *, keep_basis: bool):
         """The solution of an LP that nothing reuses: HiGHS in this process or, with --save-memory, in a child; a commercial
-        program."""
+        program.  *keep_basis* False: neither takes nor leaves a basis for ``--warm-start``, which goes by names."""
         from flextool.engine.solve._solver_dispatch import run_one_solve
 
-        paths = self.run_state.paths
+        paths, run_options = self.run_state.paths, self.run_options
+        if not keep_basis:
+            options = _run_options_or_env(run_options)
+            run_options = replace(options, resolved={**options.resolved, "warm_start": replace(options.get("warm_start"), value=False)})
         return run_one_solve(
             pb, s.solver, logger=self.run_state.logger, save_memory=s.save_memory, solve_name=s.solve_name,
-            work_folder=paths.work_folder, run_options=self.run_options, solver_config_dir=paths.solver_config_dir,
-            commercial_options=commercial, solver_option_files=paths.solver_option_files, pre_run_check=recheck)
+            work_folder=paths.work_folder, run_options=run_options, solver_config_dir=paths.solver_config_dir,
+            commercial_options=commercial, solver_option_files=paths.solver_option_files, pre_run_check=before_run)
 
     # --- the basis cache (--warm-start) -----------------------------------
     # Keyed on the exact set of names, so a roll starts only from the same roll of an earlier run, never from the previous
@@ -550,6 +644,63 @@ class LpSolver:
         self.state.logger.debug("in-process warm-basis not %s (%s)", step, exc)
         # Coded: ``state.logger`` is at ERROR in a cascade.  One line per complete solve.
         run_warnings.warn_grouped("W-0550", solve=s.solve_name, step=step, effect=effect, details=f"in '{s.solve_name}': {exc}")
+
+
+def _to_relax(pb: "Problem", keep: tuple[str, ...]) -> list:
+    """The integer variables of an LP but those of the names *keep*."""
+    return [v for name, v in pb._vars.items() if v.integer and v.frame.height > 0 and name not in keep]
+
+
+def _relax(pb: "Problem", keep: tuple[str, ...]) -> bool:
+    """Make them continuous in a new LP; whether it had any.  Before the scaling, which leaves integer columns as they are."""
+    integers = _to_relax(pb, keep)
+    for v in integers:
+        v.integer = False
+    return bool(integers)
+
+
+def integer_values(solution) -> "dict[str, pl.DataFrame]":
+    """``{variable: values}`` of the integer variables of a *solution*, as whole numbers; empty without any."""
+    return {name: solution.value(name).with_columns(pl.col("value").round()) for name, v in solution._vars.items() if v.integer and v.frame.height > 0}
+
+
+def _fix(pb: "Problem", values: "dict[str, pl.DataFrame]") -> None:
+    """Fix every integer variable of a new LP to its value (:func:`integer_values`).  They stay integer, so the solution is one of the same kind of problem."""
+    for name, v in pb._vars.items():
+        if not v.integer or v.frame.height == 0:
+            continue
+        if name not in values:
+            raise ValueError(f"there are no values to fix the integers of {name} to")
+        keys = list(v.dims)
+        fixed = v.frame.select(keys).join(values[name], on=keys, how="left", maintain_order="left")["value"].to_numpy()
+        if len(fixed) != v.frame.height or np.isnan(fixed).any():
+            raise ValueError(f"the values of {name} are not those of its columns")
+        v.lower = np.clip(fixed, v.col_lower(), v.col_upper()).astype(np.float64)       # a tolerance of the solver
+        v.upper = v.lower.copy()
+    pb._canonical_dirty = True          # as in _benders_final.pin_invest_decisions
+
+
+def _by_column_name(values: "dict[str, pl.DataFrame]") -> dict[str, float]:
+    """``{column: value}``, the columns named as in the LP."""
+    out: dict[str, float] = {}
+    for name, frame in values.items():
+        keys = [c for c in frame.columns if c != "value"]
+        columns = frame.select(pl.format("{}[{}]", pl.lit(name), pl.concat_str(pl.col(keys).cast(pl.String), separator=",")) if keys else pl.lit(name))
+        out.update(zip(columns.to_series().to_list(), frame["value"].to_list()))
+    return out
+
+
+def _cost_bound(sol, highs_options: dict, objective_scale: float) -> "CostBound | None":
+    """The bound that HiGHS proved for a problem with free integers; None without one or with an option that cuts the search off at a cost."""
+    if not problem_is_mip(sol._vars) or _COST_STOPS & highs_options.keys():
+        return None
+    diagnostics = diagnostics_of(sol)
+    gap = getattr(sol, "shim_mip_gap", None) if diagnostics is None else diagnostics.mip_gap
+    if gap is None or not math.isfinite(gap):
+        return None
+    cost = cost_of(sol)
+    absolute = float(highs_options["mip_abs_gap"]) * objective_scale if "mip_abs_gap" in highs_options else _objective_options.HIGHS_ABSOLUTE_GAP
+    return CostBound(cost - gap * abs(cost), float(highs_options.get("mip_rel_gap", _HIGHS_GAP)), absolute)
 
 
 def _attach_ranges(sol, ranges: "_AutoscaleRangeReport | None") -> None:

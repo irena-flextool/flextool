@@ -12,7 +12,8 @@ the requirement and X = the largest x + own of one full subunit, what fails take
     full_subunit_when_online   F = X · min(1, a · N) · z                   z = 1 where a subunit is online
     exact_subunit              F = min(x + own, X)                         with a binary of its own
 
-    N = the subunits there before the solve decides (p_process_existing_count), a = availability      (_line_capacity.units_in_service)
+    N = the subunits there before the solve decides (p_process_existing_count), a = availability, in n at most 1      (_line_capacity.units_in_service);
+        of a line or link in whole units that the solve can retire, in n the fewest that it can leave (:func:`_units`)
 
 A subunit is one unit of ``virtual_unitsize``; of a connection it is a circuit, of a built-in storage one of its ``number_of_existing_storages``.
 On the coarse step of a coarse process, whose flow is one mean, ``availability`` is its mean too, as in its capacity rows.
@@ -61,7 +62,7 @@ from flextool.engine.input._axis_enums import keys_utf8, utf8_select
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._common import _availability_factor, _connection_procs, _has_rows, _var_view
 from flextool.engine.preprocess._reserve_methods import EQUAL_SHARE_METHODS, EXACT_SUBUNIT, FULL_SUBUNIT_ALWAYS, FULL_SUBUNIT_WHEN_ONLINE
-from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, TOO_MANY_UNITS, line_capacity, units_in_service
+from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, TOO_MANY_UNITS, fewest_units, line_capacity, units_in_service
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -112,10 +113,19 @@ def has_caps(d) -> bool:
 
 
 def _units(d, *methods: str) -> "pl.LazyFrame | None":
-    """``units_in_service`` ``(p, d, t, built, available, value)`` of the processes of *methods* (:func:`methods_in_use`); None without rows."""
+    """``units_in_service`` ``(p, d, t, built, available, value)`` of the processes of *methods* (:func:`methods_in_use`); None without rows.
+
+    Of a line or link in whole units that this solve decides on: the fewest circuits or poles that it can leave, at least 1, as in the N-1 outages
+    (``flex_data/_n_1_security``).  The loss of one of more is a smaller share, so the requirement holds for every number that the solve keeps."""
     use = methods_in_use(d)
     members = [p for method in methods for p in use.get(method, ())]
-    return units_in_service(d, pl.DataFrame({"p": members}, schema={"p": pl.Utf8})) if members else None
+    units = units_in_service(d, pl.DataFrame({"p": members}, schema={"p": pl.Utf8})) if members else None
+    fewest = None if units is None or getattr(d, "process_whole_units", None) is None else fewest_units(d, set(members))
+    if fewest is None:
+        return units
+    left = pl.min_horizontal("built", pl.max_horizontal("left", pl.lit(1.0)))
+    return (units.join(fewest.lazy(), on=["p", "d"], how="left")
+            .with_columns(value=pl.when(pl.col("left").is_null()).then(pl.col("value")).otherwise(left * pl.col("available").clip(upper_bound=1.0))).drop("left"))
 
 
 def failing_share(d) -> "Param | None":
@@ -199,8 +209,9 @@ def exact_subunit(d, fail_g: pl.DataFrame, lfr_g: pl.DataFrame, providers: pl.Da
     units = units_in_service(d, pl.DataFrame({"p": members}, schema={"p": pl.Utf8})) if members else None
     if units is None:
         return None
-    n = pl.when(pl.col("value") > ONE_UNIT).then(pl.col("value")).otherwise(1.0)
-    units = _with_draw(d, units.collect()).with_columns(value=n).with_columns(
+    # At an availability above 1 the flow of the subunits is above that of their number.
+    n = pl.when(pl.col("value") > ONE_UNIT).then(pl.col("built") * pl.col("available")).otherwise(1.0)
+    units = _with_draw(d, units.filter(pl.col("built") > ONE_UNIT).collect()).with_columns(value=n).with_columns(
         drawn=pl.when(pl.col("draws") > pl.col("available")).then(pl.max_horizontal("value", pl.col("built") * pl.col("draws"))).otherwise(pl.col("value")))
     units = units.filter((pl.col("value") > 1.0) | (pl.col("drawn") > 1.0 + 1e-9)).sort(_PDT)
     if units.height == 0:

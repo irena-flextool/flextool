@@ -659,6 +659,7 @@ class RunRecorder:
                 "benders": None,
                 "reduced": None,
                 "times_solved": None,
+                "times_solved_in_full": None,
                 "log_anchor": log_anchor,
             }
             solves = self._status["solves"]
@@ -686,12 +687,14 @@ class RunRecorder:
             self._write()
 
     @_flushing
-    def solve_repeated(self, solves: int) -> None:
+    def solve_repeated(self, solves: int, in_full: int) -> None:
         """The running solve was solved *solves* times, each time with more N-1 rows (``solve.n_1_solve_method``): ``times_solved``,
-        None of a solve that is solved once by its method."""
+        None of a solve that is solved once by its method.  *in_full* of them (``times_solved_in_full``) were of the problem itself: all of an LP; the others of
+        a problem with integers were without these or with fixed ones, to find most of the rows."""
         with self._lock:
             if self._current is not None:
                 self._current["times_solved"] = int(solves)
+                self._current["times_solved_in_full"] = int(in_full)
                 self._write()
 
     @_flushing

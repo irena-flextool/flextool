@@ -19,9 +19,12 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param, Sum, Where
 
+from flextool import run_warnings
 from flextool.engine.input._axis_enums import join_aligned
 from flextool.engine.model import _dc_power_flow, _n_1_injection
 from flextool.engine.model._common import _has_rows, _var_view, net_flow
+from flextool.engine.preprocess.flex_data._node_power import TOO_MUCH_LOST, most_power
+from flextool.input_derivation._n_1_security import LINK, LINK_ALL_UNITS, LINK_UNIT
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -64,6 +67,21 @@ def _cells(b: "_Build") -> pl.DataFrame:
     return join_aligned(blocks, _table(b).select(keys), on=["o", "d", "c"]).select("p", "o", "d", "t", "c").sort("p", "o", "d", "t")
 
 
+def _warn_of_losses_without_limit(b: "_Build") -> None:
+    """W-0418: a plant or a link whose failure can take so much power away that the bounds of the switched lines after it say little."""
+    plan, links = b.n_1_injection, None if b.d.n_1_switched is None else b.d.n_1_outage.filter(pl.col("kind").is_in([LINK, LINK_UNIT, LINK_ALL_UNITS]))
+    parts = []
+    if plan is not None and plan.switched.height > 0:
+        parts.append(plan.outages.join(plan.switched, on="o", how="semi").join(plan.units, on="o").select(p="p_fail", mw="value"))
+    if _has_rows(links):
+        parts.append(most_power(b.d, links.select("p").unique()).select("p", mw="most"))
+    if not parts:
+        return
+    most = dict(pl.concat(parts).filter(pl.col("mw") >= TOO_MUCH_LOST).group_by("p").agg(pl.col("mw").max()).sort("p").iter_rows())
+    if most:
+        run_warnings.warn("W-0418", sorted(most), per_run=True, details={p: f"up to {mw:.3g} MW" for p, mw in most.items()})
+
+
 def add_variables(b: "_Build") -> None:
     """The variables of the blocks that ``b.n_1_rows`` need."""
     d = b.d
@@ -73,6 +91,7 @@ def add_variables(b: "_Build") -> None:
     if cells.height == 0:
         return
     b.n_1_switched_cells = cells
+    _warn_of_losses_without_limit(b)
 
     # ─── VAR. ─── v_n_1_switched_flow ────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────

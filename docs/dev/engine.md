@@ -317,8 +317,8 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_n_1_security` (the flows after each outage; its
 `rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
 `candidates`), `_n_1_injection` (outages of units, storages and links that leave the network: the
-hypothetical deployment of the reserve; `blocks_to_write` alone decides which outages and steps get one; its `plan` also makes the table of the switched lines after these
-outages, because their bounds need the largest loss, which is known on the build only;
+hypothetical deployment of the reserve; `_replacing` alone says who can provide it, for the rows, the reports and the verdict; `blocks_to_write` alone decides which outages and steps get one; its `plan` also makes the table of the switched lines after these
+outages, because their bounds need the largest loss, which is known on the build only and is never more than what can leave the node (`flex_data/_node_power.py`);
 `_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring), `_n_1_check` the rows that a
 solution breaks), `_free_capacity` (new lines in whole units beside a line that splits the network: their free
 capacity in its reserve requirement, with N-1 security or without it), `_exact` (direction switch of `exclusive_mip` connections),
@@ -1051,8 +1051,9 @@ The loop that drives them is the `solve/_orchestration/` package: `_entry`
 (`run_chain_from_db`, `run_orchestration`), `_cascade` (`_drive_cascade` and its
 per-sub-solve `_run_one`: load, solve, outputs, handoff), `_lp_solver` (`LpSolver.solve(data, settings)`: build or
 warm reuse, scale, solve, unscale, accept or reject; it can be called again for the same sub-solve with other data),
-`_n_1_rounds` (`solve_until_done`, the driver that repeats a solve with other data until a `Rounds` object is content, and
-`N1Rounds`, which adds the violated N-1 rows: `solve.n_1_solve_method`),
+`_repeated_solves` (`solve_until_done`, the driver that solves a problem without a part of its rows, again until its solution breaks
+none of them; for a problem with integers its module text says which solves relax them, stop at the first solution, fix them or
+start from them), `_n_1_rounds` (`N1Rounds`, the rows of N-1 security for it: `solve.n_1_solve_method`),
 `_highs_options` (the HiGHS option set of a sub-solve), `_autoscale_hooks` (the
 autoscale steps around a solve), `_guards` (solve-chain guards and the realization
 solves of stochastic solves), `_steps` (`OrchestrationStep`) and `_memory` (the

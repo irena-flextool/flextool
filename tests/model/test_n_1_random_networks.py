@@ -385,22 +385,22 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
                for net in networks for name, line in net["lines"].items())
 
 
-@pytest.mark.parametrize("kind", ["ratio_1", "coarse", "invest", "rolls", "integers"])
+@pytest.mark.parametrize("kind", ["ratio_1", "coarse", "invest", "rolls", "integers", "integers_coarse", "integers_rolls"])
 @pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
 def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, capsys, kind, save_memory) -> None:
     """The violated outages alone give the cost of all of them (guards ``_n_1_rounds`` and ``_n_1_check``, which only one side uses), with
     HiGHS in this process and, as with ``--save-memory``, in one of its own."""
-    seeds = {"coarse": range(30, 42), "integers": (3, 4)}.get(kind, range(20, 26))
-    networks = [_network(seed, ratio=None if kind == "rolls" else 1.0, coarse=kind == "coarse") for seed in seeds]
+    seeds = {"coarse": range(30, 42), "integers": (3, 4), "integers_coarse": (30, 31), "integers_rolls": (20, 21)}.get(kind, range(20, 26))
+    networks = [_network(seed, ratio=None if "rolls" in kind else 1.0, coarse="coarse" in kind) for seed in seeds]
     extra: list = []
     if kind == "invest":
         extra = [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
         extra += [["connection", line, name, b64(value)] for net in networks for line in net["lines"] for name, value in (
             ("invest_method", "invest_no_limit"), ("invest_cost", 1.0), ("lifetime_technical", 20.0), ("discount_rate", 5.0))]
-    elif kind == "rolls":
-        extra = ROLLING
-    elif kind == "integers":
-        extra = [["solve", SOLVE, "solver_mip_gap", b64(0.0)]]
+    elif "rolls" in kind:
+        extra = list(ROLLING)
+    if "integers" in kind:
+        extra += [["solve", SOLVE, "solver_mip_gap", b64(0.0)]]
         for net in networks:
             for n, size in net["size"].items():
                 extra += [["unit", f"{n}u", name, b64(value)] for name, value in (
@@ -415,7 +415,7 @@ def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, capsys, kin
                                       warm=not save_memory)
         cost[method] = sum(step.obj for step in steps.values())
         rows[method] = [step.flex_data.n_1_rows for step in steps.values()]
-        assert len(steps) == (2 if kind == "rolls" else 1)
+        assert len(steps) == (2 if "rolls" in kind else 1)
     assert cost["violated_constraints"] == pytest.approx(cost["all_constraints"], rel=1e-7)
     assert all(r is None for r in rows["all_constraints"])
     assert all(0 < 2 * r.height < rows_of_all(step) for r, step in zip(rows["violated_constraints"], steps.values()))
@@ -427,4 +427,4 @@ def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, capsys, kin
         assert line.startswith("N-1 secure") == (over == 0.0) and (over == 0.0 or f"up to {over:.4g} MW" in line)
         whole = copy.copy(d)
         whole.n_1_rows = None
-        assert f"({rating_rows(d)} of {rating_rows(whole)} rows)" in line
+        assert f"{rating_rows(d)} of {rating_rows(whole)} rows" in line

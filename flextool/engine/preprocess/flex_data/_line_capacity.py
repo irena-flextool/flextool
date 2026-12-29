@@ -129,7 +129,7 @@ def units_in_service(d: FlexData, members: pl.DataFrame) -> "pl.LazyFrame | None
                     and what is past its lifetime (p_process_existing_count).  Of a line or link without any, the units it had
                     (p_connection_former_count, :func:`former_count`)
         available   ``availability`` of the step; of a coarse step its mean
-        value       built · available
+        value       built · min(1, available): at an availability above 1 each unit can carry more, there are no more units
 
     max(1, value) units are in service, and one of them fails (at a value up to :data:`ONE_UNIT` all that there is).  None without rows."""
     count = getattr(d, "p_process_existing_count", None)
@@ -157,7 +157,7 @@ def units_in_service(d: FlexData, members: pl.DataFrame) -> "pl.LazyFrame | None
         units = (units.join(weights, on=_PDT, how="left").sort(*_PDT)
                  .with_columns(available=pl.when(pl.col("b_first").is_null()).then(pl.col("available")).otherwise(mean))
                  .drop("b_first", "w"))
-    return units.with_columns(value=pl.col("built") * pl.col("available"))
+    return units.with_columns(value=pl.col("built") * pl.col("available").clip(upper_bound=1.0))
 
 
 def fewest_units(d: FlexData, procs: set[str]) -> "pl.DataFrame | None":
@@ -171,19 +171,49 @@ def fewest_units(d: FlexData, procs: set[str]) -> "pl.DataFrame | None":
         pl.when(pl.col("mw") > 0.0).then(pl.col("shrinks")).otherwise(pl.col("built") | pl.col("extended")))
     if there.height == 0:
         return None
-
-    def most_retired(param: "Param | None", members: "pl.DataFrame | None") -> pl.DataFrame:
-        """``(p, mw)`` of the *members* that have the limit."""
-        if param is None or members is None:
-            return pl.DataFrame(schema={"p": pl.Utf8, "mw": pl.Float64})
-        rows = keys_utf8(param.frame, ["e"]).join(keys_utf8(members.select("e").unique(), ["e"]), on="e", how="semi")
-        return rows.group_by(p="e").agg(mw=pl.col("value").sum())
-
     size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
-    limits = pl.concat([most_retired(d.e_divest_max_total, d.e_divest_total), most_retired(d.ed_divest_max_period, d.ed_divest_period_set)])
-    return (there.join(size, on="p").join(limits.group_by("p").agg(most=pl.col("mw").min()), on="p", how="left")
+    return (there.join(size, on="p").join(_most_retired(d), on="p", how="left")
             .select("p", "d", left=pl.max_horizontal(pl.lit(0.0), pl.col("mw") / pl.col("size") - pl.when(pl.col("most").is_finite()).then(
                 (pl.col("most") / pl.col("size") + 1e-9).floor()).otherwise(pl.col("mw") / pl.col("size")))))
+
+
+def positive_values(param: "Param | None", rows: "pl.DataFrame | None") -> pl.DataFrame:
+    """``(p, d, least)`` (Utf8 keys): the values above 0 of *param* ``(e, d)`` on the *rows* ``(e, d)``."""
+    if param is None or rows is None:
+        return pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "least": pl.Float64})
+    keys = ["e", "d"]
+    return (keys_utf8(param.frame, keys).filter(pl.col("value") > 0.0).join(keys_utf8(rows.select(keys).unique(), keys), on=keys, how="semi")
+            .select(p="e", d="d", least="value"))
+
+
+def _most_retired(d: FlexData) -> pl.DataFrame:
+    """``(p, most)`` (p Utf8), MW: what the solve can retire of each connection at most, by its own ``retire_max_total`` and ``retire_max_period`` of all periods
+    together.  No row without a limit."""
+    limits = []
+    for param, members in ((d.e_divest_max_total, d.e_divest_total), (d.ed_divest_max_period, d.ed_divest_period_set)):
+        if param is not None and members is not None:
+            rows = keys_utf8(param.frame, ["e"]).join(keys_utf8(members.select("e").unique(), ["e"]), on="e", how="semi")
+            limits.append(rows.group_by(p="e").agg(most=pl.col("value").sum()))
+    return pl.concat([pl.DataFrame(schema={"p": pl.Utf8, "most": pl.Float64}), *limits]).group_by("p").agg(pl.col("most").min())
+
+
+def can_be_gone(d: FlexData, procs: set[str]) -> dict[str, set[str]]:
+    """``{period: those of the *procs* that the solve may leave without capacity there}``: a line that only this solve can give capacity, and one that it can retire
+    completely within the line's own limits (``retire_max_total``, ``retire_max_period``, ``cumulative_min_capacity``).  Of a line in whole units, complete is without its
+    last unit (``dc_line_switched`` says the same of it)."""
+    lines = (line_capacity(d, pl.DataFrame({"p": sorted(procs)}, schema={"p": pl.Utf8})).join(_most_retired(d), on="p", how="left")
+             .join(positive_values(d.ed_cumulative_min_capacity, d.ed_invest_cumulative), on=["p", "d"], how="anti"))
+    whole, switched = utf8_select(d.process_whole_units, ("p",)), utf8_select(d.dc_line_switched, ("p", "d"))
+    all_retired = pl.col("shrinks") & (pl.col("mw") - pl.col("most").fill_null(float("inf")) < NO_CAPACITY)
+    gone = lines.filter((pl.col("mw") <= 0.0) | all_retired).select("p", "d")
+    if whole is not None:
+        gone = gone.join(whole, on="p", how="anti")
+    if switched is not None:
+        gone = pl.concat([gone, switched.filter(pl.col("p").is_in(sorted(procs)))])
+    out: dict[str, set[str]] = {}
+    for p, period in gone.iter_rows():
+        out.setdefault(period, set()).add(p)
+    return out
 
 
 def _on_steps(param: "Param | None", procs: pl.DataFrame, d: FlexData, default: float) -> pl.DataFrame:
@@ -214,4 +244,4 @@ def line_rates(d: FlexData, procs: pl.DataFrame, ratio: "Param | None") -> pl.Da
         for c in ("available", "rate")).select(out.columns)
 
 
-__all__ = ["NO_CAPACITY", "ONE_UNIT", "fewest_units", "former_count", "from_zero", "in_network", "line_capacity", "line_rates", "most_capacity", "units_in_service"]
+__all__ = ["NO_CAPACITY", "ONE_UNIT", "can_be_gone", "fewest_units", "former_count", "from_zero", "in_network", "line_capacity", "line_rates", "most_capacity", "positive_values", "units_in_service"]

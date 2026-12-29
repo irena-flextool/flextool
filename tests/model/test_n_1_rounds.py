@@ -1,5 +1,5 @@
 """N-1 security solved in rounds, each with the outages that the last solution did not survive (``solve.n_1_solve_method``
-*violated_constraints*; ``engine/solve/_orchestration/_n_1_rounds.py``, ``engine/model/_n_1_check.py``).
+*violated_constraints*; ``engine/solve/_orchestration/_repeated_solves.py`` and ``_n_1_rounds.py``, ``engine/model/_n_1_check.py``).
 
 Hand values, CUR per hour.  Equal reactances; an output x at one corner of a triangle taken at another goes 2/3 over the line between them and
 1/3 the other way round.
@@ -29,7 +29,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._n_1_check import N1Check
 from flextool.engine.model._n_1_flows import Steps, rating_scale
 from flextool.engine.output._n_1_report import line_report
-from flextool.engine.solve._orchestration import _cascade, _n_1_rounds
+from flextool.engine.solve._orchestration import _cascade, _n_1_rounds, _repeated_solves
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
 from flextool.run_record import RunRecorder, set_active, set_log_only_sink
 from flextool.run_warnings import tally
@@ -164,7 +164,7 @@ def test_the_tolerance_of_a_line_without_rating() -> None:
 
 
 def test_the_run_stops_when_the_rounds_do_not_end(tmp_path_factory, monkeypatch) -> None:
-    monkeypatch.setattr(_n_1_rounds, "MAX_SOLVES", 2)
+    monkeypatch.setattr(_repeated_solves, "MAX_SOLVES", 2)
     written = []
     from flextool.engine.output import _writer
     real = _writer.write_outputs_for_solve

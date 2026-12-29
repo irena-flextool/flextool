@@ -43,6 +43,9 @@ TOLERANCE = 1e-6
 NO_LOSS = 1e-5
 #: A reserve requirement has a shortfall when it is more than this share of the largest requirement (at least of 1 MW).
 SHORTFALL = 1e-6
+#: Where a requirement has no shortfall, a part of a loss that nothing can replace counts when it is more than this share of the largest requirement (at least of 100 MW):
+#: the requirement row holds up to the noise of a solver, so more says that the reserve cannot come.
+NOT_COVERED = 1e-5
 #: ``v_line_in_service`` further than this from 0 and 1: a line that relaxed integers built in part.  The noise of an integer solution is far below.
 IN_PART = 1e-3
 
@@ -230,7 +233,7 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
     if outages.height == 0:
         return
     held_mw = held_reserve(d, sol)
-    short = _shortfalls(d, sol, steps, outages)
+    noise = _noise(d, sol, steps, outages)
     fails = _what_fails(d, sol, steps, outages, held_mw)
     held, total = _held(steps, outages, held_mw)
     none = np.zeros(steps.frame.height)
@@ -264,12 +267,12 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
         left = left_share * own
         # What must come from others: at u, or all that the requirement asks for where it does not say where.
         asked = need - own if (*group, process) in at_u else lost - left
-        incomplete = short[group] & (lost > NO_LOSS) & (variable.sum(axis=0) + direct.sum(axis=0) < asked - NO_LOSS)
+        incomplete = (lost > NO_LOSS) & (variable.sum(axis=0) + direct.sum(axis=0) < asked - noise[group])
         if incomplete.any() and chosen is not None:
             _deploy_the_most(d, sol, steps, found, row, nodes, incomplete, behind, asked - direct.sum(axis=0), variable)
         come = variable.sum(axis=0) + direct.sum(axis=0)
         missing = np.maximum(asked - come, need - total[group])
-        uncovered = np.where(short[group] & (lost > NO_LOSS) & (missing > NO_LOSS), missing, 0.0)
+        uncovered = np.where((lost > NO_LOSS) & (missing > noise[group]), missing, 0.0)
         needed = np.maximum(lost, 0.0)
         deployed = variable.sum(axis=0)
         variable = variable * np.divide(needed, deployed, out=np.ones_like(deployed), where=deployed > needed)
@@ -300,16 +303,15 @@ def _deploy_the_most(d: "FlexData", sol: "Solution", steps: Steps, found: Inject
 def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
     """``(o, r, ud, g, f, d, t, need, uncovered)`` MW: the outages of units, storages, links that leave the network and lines that split it, with the steps in
     which reserve does not cover them: of *need*, the loss and the reserve that fails with it, the part *uncovered* has nothing that can
-    come to the node of the outage.  None without any.  With lines in whole units: in the network that the solve built, and :func:`_uncovered_in_the_model`."""
+    come to the node of the outage.  None without any.  Every outage and step is looked at, also without a shortfall: who can provide reserve is said by the rule of the
+    rows (``_n_1_injection._replacing``) for the network that was built.  With lines in whole units: in the network that the solve built, and :func:`_uncovered_in_the_model`."""
     d = as_built(d, sol)
     in_the_model = _uncovered_in_the_model(d, sol, steps)
     found = injection_plan(d)
     if found is None:
         return in_the_model
-    short = [key for key, steps_short in _shortfalls(d, sol, steps, found.outages).items() if steps_short.any()]
-    outages = found.outages.filter(pl.concat_list("r", "ud", "g").is_in([list(key) for key in short])) if short else found.outages.clear()
     parts = []
-    for row, replaced in zip(outages.iter_rows(named=True), _replacements(d, sol, steps, found, outages)):
+    for row, replaced in zip(found.outages.iter_rows(named=True), _replacements(d, sol, steps, found, found.outages)):
         at = np.flatnonzero(replaced.uncovered)
         if len(at) > 0:
             parts.append(steps.frame[at].select("d", "t").with_columns(
@@ -333,9 +335,9 @@ def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps) -> "pl
     left = model.steps if built is None else model.steps.join(built.steps, on=keys, how="anti", maintain_order="left")
     left = left.join(steps.frame.select("d", "t"), on=["d", "t"], how="semi", maintain_order="left")
     outages = model.outages.join(left, on="o", how="semi", maintain_order="left")
-    short = _shortfalls(d, sol, steps, outages) if outages.height > 0 else {}
-    if not any(steps_short.any() for steps_short in short.values()):
+    if outages.height == 0:
         return None
+    noise = _noise(d, sol, steps, outages)
     held_mw = held_reserve(d, sol)
     fails, total = _what_fails(d, sol, steps, outages, held_mw), _held(steps, outages, held_mw)[1]
     label = outages.select("r", "ud", "g", "p_fail")
@@ -348,7 +350,7 @@ def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps) -> "pl
         lost, need, _left = fails[row["o"]]
         group = row["r"], row["ud"], row["g"]
         missing = need - np.where(in_a_block[i] > 0.0, counted[i], total[group] + beside[i])
-        at = np.flatnonzero(short[group] & steps.at(left.filter(pl.col("o") == row["o"])) & (lost > NO_LOSS) & (missing > NO_LOSS))
+        at = np.flatnonzero(steps.at(left.filter(pl.col("o") == row["o"])) & (lost > NO_LOSS) & (missing > noise[group]))
         if len(at) > 0:
             parts.append(steps.frame[at].select("d", "t").with_columns(
                 *(pl.lit(row[c]).alias(name) for name, c in (("o", "o"), ("r", "r"), ("ud", "ud"), ("g", "g"), ("f", "p_fail"))),
@@ -405,16 +407,19 @@ def _what_fails(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFr
     return {o: tuple(value[i] for value in values) for i, o in enumerate(outages["o"])}
 
 
-def _shortfalls(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame) -> "dict[tuple, np.ndarray]":
-    """``{(r, ud, g): [step]}``: whether the requirement has a shortfall, of those of the *outages*."""
+def _noise(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame) -> "dict[tuple, np.ndarray]":
+    """``{(r, ud, g): [step]}`` MW, of the requirements of the *outages*: what is missing for a loss counts above this.  :data:`NO_LOSS` where the requirement has a
+    shortfall, else the noise of its row (:data:`NOT_COVERED`)."""
     keys = ["r", "ud", "g"]
     groups = outages.select(keys).unique().sort(keys)
-    short = np.zeros((groups.height, steps.frame.height), dtype=bool)
+    short, largest = np.zeros((groups.height, steps.frame.height), dtype=bool), np.zeros((groups.height, steps.frame.height))
     scale, slack = reserve_shortfall_scale(d), var_values(sol, d, "vq_reserve")
-    if scale is not None and slack is not None:
+    if scale is not None:
         largest = steps.grid(scale.frame, groups)
+    if slack is not None:
         short = steps.grid(slack, groups) * largest > SHORTFALL * np.maximum(largest, 1.0)
-    return {key: short[i] for i, key in enumerate(groups.iter_rows())}
+    noise = np.where(short, NO_LOSS, NOT_COVERED * np.maximum(largest, 100.0))
+    return {key: noise[i] for i, key in enumerate(groups.iter_rows())}
 
 
 def checked_pairs(d: "FlexData") -> "pl.DataFrame | None":

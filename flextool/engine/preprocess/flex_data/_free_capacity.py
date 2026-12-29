@@ -8,7 +8,7 @@ counts, one that this solve can build or that an earlier solve built: the requir
 What the two sides are is judged without all such lines: those that the user gave, in service in the step.  q counts where
 
 * k fails as a whole (``_failure.failing_share``) and is the only one that joins its two nodes, and
-* lines that this solve cannot take out of service join one end of q to u and the other to the other node of k.  Else q may lead nowhere: to a third area, or to
+* lines that this solve cannot leave without capacity (``_line_capacity.can_be_gone``, *linear* or in whole units) join one end of q to u and the other to the other node of k.  Else q may lead nowhere: to a third area, or to
   nodes that are cut off when an old line is retired.  Then all of the reserve is asked for, the safe side.
 
 FlexData fields (None without such a line):
@@ -28,7 +28,7 @@ from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._dc_network import lines_in_service, without_existing
-from flextool.engine.preprocess.flex_data._line_capacity import line_rates
+from flextool.engine.preprocess.flex_data._line_capacity import can_be_gone, line_rates
 from flextool.engine.preprocess.params._direct._process import p_post_outage_rating_ratio_from_source
 
 _LINE = {"p_fail": pl.Utf8, "n": pl.Utf8, "p": pl.Utf8, "node": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8}
@@ -51,10 +51,7 @@ def apply_free_capacity(flex_data: FlexData, source) -> None:
         return
     share = failing_share(d)
     in_part = set() if share is None else set(keys_utf8(share.frame, ["p", "d", "t"]).select("p", "d", "t").iter_rows())
-    can_go: dict[str, set[str]] = {}
-    if d.dc_line_switched is not None:
-        for p, period in utf8_select(d.dc_line_switched, ("p", "d")).iter_rows():
-            can_go.setdefault(period, set()).add(p)
+    can_go = can_be_gone(d, _frame_values(lines, "p"))
     found: dict[tuple[str, frozenset[str]], list[tuple[str, str, str, str]]] = {}
     rows = []
     for (period, t), in_service in lines_in_service(d, utf8_select(lines, ("p", "d")), [d.dc_line_out]).items():

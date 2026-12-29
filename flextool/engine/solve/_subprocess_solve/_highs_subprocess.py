@@ -943,10 +943,8 @@ def _solve_highs_subprocess(
         sol.shim_solver = "highs"
         # Whether the solve ended at a vertex (a valid basis) or inside (interior point without crossover).
         sol.shim_basis_valid = sol_facts.get("basis_valid")
-        # The gap HiGHS stopped at, named in the limit warning.
-        sol.shim_mip_gap = (
-            _read_highs_mip_gap(gap_path) if sol.shim_status in LIMIT_SHIM_STATUSES else None
-        )
+        # The gap HiGHS stopped at, named in the limit warning; also of an optimal end (``_lp_solver.CostBound``).
+        sol.shim_mip_gap = _read_highs_mip_gap(gap_path)
         return sol
     finally:
         if cleanup:

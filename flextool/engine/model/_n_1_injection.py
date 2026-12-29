@@ -27,9 +27,9 @@ from polar_high import Param, Sum, Where
 from flextool.engine.input._axis_enums import keys_utf8, utf8_select
 from flextool.engine.model import _dc_power_flow, _failure, _free_capacity, _reserve, _reserve_market
 from flextool.engine.model._common import _has_rows, _var_view
-from flextool.engine.preprocess.flex_data._dc_network import most_power
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
 from flextool.engine.preprocess.flex_data._n_1_switched import counted_in
+from flextool.engine.preprocess.flex_data._node_power import most_power
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -49,8 +49,7 @@ class InjectionPlan:
     outages: pl.DataFrame
     #: ``(o, d, t, c)``: the outages in the steps of the solve with the case of each (:func:`blocks_to_write`).
     steps: pl.DataFrame
-    #: ``(o, d, c, p, n)``: the providers that can replace the power: in the network of u after the outage (:func:`_within_reach`), and not by
-    #: taking it from another node there.
+    #: ``(o, d, c, p, n)``: the providers that can replace the power (:func:`_replacing`).
     providers: pl.DataFrame
     #: ``(o, d, c, p, n)``: the new lines p that count with their free capacity into the side of the outage at its node n; none is in ``providers``.
     free: pl.DataFrame
@@ -106,6 +105,20 @@ def _within_reach(d: "FlexData", cells: pl.DataFrame, nodes: list[str]) -> pl.Da
     return pl.concat([there.select(*CELL, "n"), split.filter(pl.col("n").is_in(nodes)).join(cells, on=CELL, how="semi").select(*CELL, "n")])
 
 
+def _replacing(d: "FlexData", everyone: pl.DataFrame, reach: pl.DataFrame) -> pl.DataFrame:
+    """``(o, d, c, p, n)``: who can provide reserve for each failure, of *everyone* ``(o, p, n)`` that holds some; the one place that says it, for the rows, the
+    results and whether a solve is N-1 secure.  *reach*: :func:`_within_reach`, of the nodes n and of the other nodes of these processes.
+
+    A provider is in the network of u after the outage (*reach*).  It is no AC line of the network (``_reserve.providers_of_failures``), and it does not take the power from a node
+    that a line can join to u then, a new one included: it would move power, and replace none.  Which side a new line joins such a node to does not matter
+    (``FlexData.n_1_side_open``)."""
+    ends = _other_ends(d).join(everyone, on=["p", "n"], how="semi")
+    may_join = reach if d.n_1_side_open is None else pl.concat([reach.select(_AT_NODE), keys_utf8(d.n_1_side_open, ["o", "n", "d"]).select(_AT_NODE)])
+    inside = everyone.join(keys_utf8(_reserve.providers_of_failures(d).select("p", "n").unique(), ["p", "n"]), on=["p", "n"], how="semi").join(reach, on=["o", "n"])
+    moves = inside.join(ends, on=["p", "n"]).join(may_join.rename({"n": "m"}), on=[*CELL, "m"], how="semi")
+    return inside.join(moves, on=[*CELL, "p", "n"], how="anti").select(*CELL, "p", "n")
+
+
 def plan(d: "FlexData", limits, of_model: "InjectionPlan | None" = None) -> "InjectionPlan | None":
     """The injection outages of the solve; None without any.  *limits*: ``(p)`` → ``_n_1_security.line_limits``.  *of_model*: d is the data of the network that a solution
     built (``_n_1_flows.as_built``) and this the plan that it was solved with, whose variables it has; an outage in a network of which nothing is known is left out."""
@@ -133,13 +146,9 @@ def plan(d: "FlexData", limits, of_model: "InjectionPlan | None" = None) -> "Inj
     ends = _other_ends(d).join(everyone, on=["p", "n"], how="semi")
     reach = _within_reach(d, cells, pl.concat([everyone["n"], ends["m"], free["n"]]).unique().to_list())
     free = free.join(reach, on=_AT_NODE, how="semi")
-    # The reserve that a line with free capacity holds is a part of it.
-    inside = everyone.join(reach, on=["o", "n"]).join(free, on=[*CELL, "p"], how="anti")
+    inside = _replacing(d, everyone, reach)
     if of_model is not None:
         inside = inside.join(of_model.providers, on=[*CELL, "p", "n"], how="semi")
-    # A process that would take the power from another node of the network moves it, and replaces none.
-    inside = (inside.join(inside.join(ends, on=["p", "n"]).join(reach.rename({"n": "m"}), on=[*CELL, "m"], how="semi"),
-                          on=[*CELL, "p", "n"], how="anti").select(*CELL, "p", "n"))
     counted = cells.select(CELL).join(everyone.group_by("o").agg(all=pl.len()), on="o").join(
         inside.group_by(CELL).agg(near=pl.len()), on=CELL, how="left")
     short = counted.filter(pl.col("near").fill_null(0) < pl.col("all")).select(CELL)

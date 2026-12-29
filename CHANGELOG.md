@@ -9,7 +9,7 @@
     list of the group; note W-0417 names the others.  Of a connection with several circuits (`virtual_unitsize`) all fail at once, and
     the circuits that are left when one fails are checked too.  With `large_failure_method` *equal_circuit_share* one circuit fails.  The large_failure
     reserve counts the same loss.
-  - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability`.  The outage of
+  - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability` (at most 1).  The outage of
     the last one is the outage of the line.
   - `n_1_outage_method` *lines* of the group leaves the units, the storages and the `is_DC` connections that leave the network out of the outages.
     Every line stays, and so do the `is_DC` connections inside the network with a `large_failure_ratio`.
@@ -19,7 +19,9 @@
     as outages takes 4 seconds in the solver.
   - The outage of a line that cuts the network in two loses the power of the line; the results show how much.  Where the line has a
     `large_failure_ratio`, the side of that end must replace it with reserve of its own, which must fit through the lines there.
-    Reserve on the other side of the cut does not count.
+    Reserve on the other side of the cut does not count, and neither does reserve that a line of the network holds itself.
+  - A plant or link without an investment limit can lose at most what can leave its node.  Warning W-0418 names one where that has no limit either, beside lines
+    in whole units.
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
   - Where a solve can retire circuits of a line in whole units, the outage of one circuit is checked for the fewest of which more than one is in service, also with
@@ -34,7 +36,9 @@
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
   - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
     of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  A solve chooses this
-    itself above 100 000 rows; `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
+    itself above 100 000 rows (10 000 with integers); `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
+    With integers (start-ups, lines in whole units) most of the repeats are cheap solves that only look for the outages that matter: a day of the same network
+    with integer start-ups takes under three minutes at a gap of 0.2 %.
     Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
     N-1 secure, by the same rule as the result tables, for all the time steps that it plans, also those of its look-ahead.
 - **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
@@ -80,6 +84,12 @@
   reading shows every message it changes.
 
 ### Fixes
+- **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
+  scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
+  unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.
+  - The options `objective_target`, `objective_bound` and `mip_abs_gap` have the value that the user wrote also with `user_bound_scale`.
+  - Affected: solves with integer variables where `user_bound_scale` or `user_objective_scale` is below 0 (in `solve_data/autoscale_<solve>.yaml`)
+    and the total cost is small.  A solve can take longer and cost less than before.
 - **A solve can retire all of the capacity that exists, also with `cumulative_max_capacity`.**  Since 3.8.0 a unit, storage or connection with
   `invest_method` *cumulative_limits* could retire, of its `existing` capacity and in one period, only as much as may stay in service.
   Existing 130 MW with a maximum of 25 MW had no solution: 105 MW must go and only 25 MW could.

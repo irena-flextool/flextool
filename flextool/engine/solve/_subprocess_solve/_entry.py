@@ -91,7 +91,7 @@ def solve_via_subprocess(
     # Objective targets, bounds, cutoffs and absolute gaps are written in
     # unscaled currency; the solver reads them against the objective of the
     # MPS file (``scale_the_objective`` × the cost, without the objective
-    # constant, and for HiGHS × ``2**user_objective_scale`` of these options).
+    # constant, and for HiGHS × ``2**(user_objective_scale + user_bound_scale)`` of these options).
     # Mapped here, once, before the option file is written; the child and the
     # CLIs apply the file as it is.
     if solver_name == "highs" or solver_name in _SCRIPTS:
