@@ -47,6 +47,7 @@ _INVEST_NAMES = (
     "maxDivest_var_bound", "maxDivest_var_bound_n",
     "maxInvest_var_bound", "maxInvest_var_bound_n",
     "maxRetired_existing_n", "maxRetired_existing_p",
+    "wholeDivest_p", "wholeDivest_built_p", "wholeExtend_p", "wholeInvest_p",
     "non_anticipativity_divest_built_n", "non_anticipativity_divest_built_p",
     "non_anticipativity_divest_n", "non_anticipativity_divest_p",
     "non_anticipativity_invest_n", "non_anticipativity_invest_p",

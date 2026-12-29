@@ -408,11 +408,15 @@ class FlexData:
     # the forecasts only these are tied (model._non_anticipativity.na_role "market").  None for every other solve.
     na_market_ties: pl.DataFrame | None = None
     # True when the solve's reduce_unit_detail_method relaxes integers (preprocess._reduce_detail): v_online_integer
-    # and v_exact_forward are then declared continuous.  False (default): integer as authored.
+    # and v_exact_forward are then declared continuous, and capacity comes in any size (model/_whole_units.py).  False
+    # (default): integer as authored.
     relax_integrality: bool = False
     # Connections with the ``exact`` transfer method (internal method_2way_2var_MIP_exclude, override-aware):
     # their direction switch v_exact_forward (model/_exact.py).
     process_exact: pl.DataFrame | None = None                 # set: (p,)
+    # The processes whose capacity decisions are whole units (connection.capacity_integrality_method integer;
+    # model/_whole_units.py), whether or not this solve decides any and whether or not it relaxes integers.
+    process_whole_units: pl.DataFrame | None = None           # set: (p,)
     process_minload: pl.DataFrame | None = None              # set: (p,)
     process_min_load_eff: pl.DataFrame | None = None  # (p,) where ct_method=min_load_efficiency (+ single-line piecewise_linear units with an intercept)
     # piecewise_linear units with two or more lines in some period (params/_piecewise.py, the load boundary):

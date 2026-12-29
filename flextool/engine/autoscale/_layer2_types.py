@@ -141,6 +141,11 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_exact.py add_variables: the direction switch of an exact connection (binary, a
     # direction, not a capacity: no unitsize multiplier).
     "v_exact_forward": VarFamily(QuantityType.DIMENSIONLESS),
+    # flextool/engine/model/_whole_units.py add_constraints: the whole units of each capacity decision (integer).
+    "v_invest_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_divest_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_divest_built_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
+    "v_extend_whole_p": VarFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py add_variables
     "v_startup_integer": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
     # flextool/engine/model/_online.py add_variables
@@ -394,6 +399,11 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "maxInvest_var_bound_n": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/core/_invest.py _eq_invest_max_units
     "maxDivest_var_bound_n": CstrFamily(QuantityType.DIMENSIONLESS),
+    # flextool/engine/model/_whole_units.py add_constraints: units of the decision = its whole units
+    "wholeInvest_p": CstrFamily(QuantityType.DIMENSIONLESS),
+    "wholeDivest_p": CstrFamily(QuantityType.DIMENSIONLESS),
+    "wholeDivest_built_p": CstrFamily(QuantityType.DIMENSIONLESS),
+    "wholeExtend_p": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/core/_invest.py _eq_invest_period_caps
     "maxInvest_entity_period_p": CstrFamily(QuantityType.POWER),
     # flextool/engine/model/core/_invest.py _eq_invest_period_caps

@@ -288,6 +288,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "method of a unit, they also give the reason. When the value list `minimum_time_methods` has no "
        "`min_uptime`, an old database upgrade overwrote it, and values that were `min_uptime` now read `none`.\n\n"
        "**How to fix:** set `minimum_time_method` to `both`, `min_uptime` or `min_downtime`, or remove the time."),
+    _w("W-0232", "limit of a {cls} is below one whole unit",
+       "Capacity limit below one whole unit", _VALUES,
+       "The capacity that a solve decides for the entity comes in whole units (`capacity_integrality_method` *integer*), "
+       "and one of its own maxima is below one `virtual_unitsize` in every period. So no unit can ever be built "
+       "(`invest_max_period`, `invest_max_total`), retired (`retire_max_period`, `retire_max_total`) or be in service "
+       "(`cumulative_max_capacity`). The debug log names the limit and the sizes.\n\n"
+       "**How to fix:** raise the limit to at least one unit, give a smaller `virtual_unitsize`, or use *linear*."),
 
     # -- nodes, profiles, time and period keys (W-03xx) -------------------------------------------------------
     _w("W-0300", "node has no units or connections; only slack can meet its inflow",

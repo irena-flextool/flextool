@@ -36,6 +36,7 @@ Modules, by topic:
 - ``_constraint_keys``: keys of the user-constraint coefficients that name no constraint.
 - ``_limits``: limits that a method or switch needs and the scenario does not give, and the group limits with their
   switches (:data:`GROUP_LIMITS`).
+- ``_whole_units``: capacity decided in whole units (``capacity_integrality_method``): the unit size and the limits.
 - ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
 
 The validators keep no module state.  ``input_derivation.run`` calls them in its own order, in stages whose errors
@@ -84,6 +85,8 @@ from flextool.input_derivation._validators._processes import (
     validate_zero_conversion_coeff,
     warn_existing_not_whole_units as warn_existing_not_whole_units,
 )
+from flextool.input_derivation._validators._whole_units import WHOLE_UNIT_CLASSES as WHOLE_UNIT_CLASSES
+from flextool.input_derivation._validators._whole_units import validate_whole_units, whole_unit_entities
 from flextool.input_derivation._validators._sanity import (
     storages_with_values as storages_with_values,
     validate_basic_sanity,
@@ -118,6 +121,8 @@ __all__ = [
     "database_time_facts",
     "DatabaseTimeFacts",
     "validate_profile_links",
+    "validate_whole_units",
+    "whole_unit_entities",
     "validate_zero_conversion_coeff",
     "validate_basic_sanity",
     "warn_profiles_as_percent",

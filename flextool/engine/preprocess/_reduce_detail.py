@@ -15,7 +15,8 @@ Unit detail (``reduce_unit_detail_method``; the parts each value takes are in :d
 * ``integers`` — ``relax_integrality`` (``v_online_integer`` continuous, same names and rows) and ``process_exact``
   cleared: an ``exact`` connection behaves as ``regular`` (both directions keep their own flow and losses, only the
   direction binary and its two rows go; an ``exclusive_mip`` built-in storage, whose connection is ``exclusive_mip``,
-  behaves as ``simultaneous_allowed``).
+  behaves as ``simultaneous_allowed``).  Capacity decisions in whole units (``capacity_integrality_method`` *integer*)
+  come in any size.
 * ``ramps`` — ramp limits and ramp costs: the four ramp-limit sets, the ramp speeds, the ramp-cost set and its
   ``p_ramp_cost_arc``, and the carried roll-end flow (``p_roll_continue_flow`` and its duration; nothing reads it
   without them).  ``dt_ramp_link`` / ``dt_online_wrap`` / ``dt_ramp_carry`` stay: online_change and the minimum
@@ -106,6 +107,7 @@ from flextool.engine.input._solve_config import (
     REDUCE_NETWORK_DETAIL_METHODS, REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.model import _whole_units
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
@@ -220,7 +222,7 @@ class ReduceReport:
     ``removed``: feature -> sorted names of the entities (processes, or user constraints for
     ``user_constraints``) it was left out for; only features with something left out appear.  Keys:
     ``integer_online`` (units / connections with startup_method integer now continuous),
-    ``exact`` (exact connections now regular), ``ramp_limits``, ``ramp_costs``, ``min_load``,
+    ``exact`` (exact connections now regular), ``whole_units`` (capacity decisions of *integer* connections now in any size), ``ramp_limits``, ``ramp_costs``, ``min_load``,
     ``min_share_of_min_load``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
     with the online variables), ``online_unused`` (online variables without a use left out under ``integers*``),
     ``min_load_efficiency`` (run at their full-load efficiency: every one under ``online*``, those more efficient
@@ -646,6 +648,10 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         if exact:
             removed["exact"] = sorted(exact)
             new["process_exact"] = None
+        whole = _whole_units.deciding(d)
+        if whole:
+            removed["whole_units"] = sorted(whole)
+            new["relax_integrality"] = True
     if "ramps" in parts:
         limits = set().union(*(_names(getattr(d, f"process_source_sink_ramp_limit_{k}"))
                                for k in ("sink_up", "sink_down", "source_up", "source_down")))
@@ -834,6 +840,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "integer_online": "integer units online made continuous for {}",
     "online_unused": "online variables left out (nothing in this solve uses them) for {}",
     "exact": "exclusive_mip connections behave as regular for {}",
+    "whole_units": "capacity decided in any size, not in whole units, for {}",
     "ramp_limits": "ramp limits left out for {}",
     "ramp_costs": "ramp costs left out for {}",
     "min_load": "min load left out for {}",
@@ -849,7 +856,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "n_1": "N-1 security left out for {}",
     "dc_power_flow": "DC power flow left out: lossless transport limited by capacity for {}",
 }
-_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs",
+_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "whole_units", "ramp_limits", "ramp_costs",
               "min_load", "min_share_of_min_load", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
 _SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous")
 _NETWORK_KEYS = ("n_1", "dc_power_flow")

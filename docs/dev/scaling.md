@@ -267,6 +267,7 @@ solver itself accepts as feasible.
 |---|---|
 | vertex (simplex, interior point with crossover, MIP) | `\|x\| ≤ floor → 0` (k = 1) |
 | interior (IPX / HiPO / PDLP without crossover; a commercial barrier with crossover off) | at its bound by its reduced cost → the bound; else `\|x\| ≤ 100 · floor → 0` |
+| capacity decided in whole units (`model/_whole_units.py`) | the value of its integer column |
 | integer column | the nearest integer within the integrality tolerance (`mip_feasibility_tolerance`, …) |
 
 The method: in-process HiGHS from the solve facts (no valid basis = interior); `--save-memory` HiGHS from the basis

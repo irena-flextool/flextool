@@ -83,7 +83,9 @@ from flextool.engine.preprocess.flex_data._load_features import (
     _load_user_constraints,
     _load_varcost,
 )
-from flextool.engine.preprocess.flex_data._load_ramp_online import _load_online, _load_ramp, _read_process_exact
+from flextool.engine.preprocess.flex_data._load_ramp_online import (
+    _load_online, _load_ramp, _read_process_exact, _read_process_whole_units,
+)
 from flextool.engine.preprocess.flex_data._load_storage import _load_storage
 from flextool.engine.preprocess.flex_data._load_windows import (
     _load_roll_closes,
@@ -454,6 +456,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         online = _load_online(inp, sd, dt, proc["pss"], source=db_reader,
                               provider=provider)
         online["process_exact"] = _read_process_exact(inp, provider=provider)
+        online["process_whole_units"] = _read_process_whole_units(provider=provider)
         ramp = _load_ramp(inp, sd, proc["pss"], dt=dt, provider=provider)
         # The online carry lands on the ramp's seam roots: one adjacency for ramp, min up / down and online.
         if online.get("p_roll_continue_online") is not None and ramp.get("dt_ramp_carry") is not None:

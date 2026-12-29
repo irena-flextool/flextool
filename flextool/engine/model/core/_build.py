@@ -15,6 +15,7 @@ from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
 from flextool.engine.model import _storage_ties
 from flextool.engine.model import _unit_floors
+from flextool.engine.model import _whole_units
 from flextool.engine.preprocess._step_relations import check_step_relations
 from flextool.engine.solve import _objective_options
 from flextool.engine.model.core._context import _Build
@@ -139,6 +140,7 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         _eq_retired_existing,
         _retire_built.add_constraints,
         _extend.add_constraints,
+        _whole_units.add_constraints,
         _storage_ties.add_constraints,
         _eq_conversion,
         _eq_conversion_piecewise,

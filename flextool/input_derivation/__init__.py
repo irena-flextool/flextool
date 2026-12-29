@@ -218,9 +218,13 @@ def run(
         validate_profile_links,
         validate_zero_conversion_coeff,
         validate_basic_sanity,
+        validate_whole_units,
+        whole_unit_entities,
+        WHOLE_UNIT_CLASSES,
         warn_profiles_as_percent,
         value_alternatives,
     )
+    from flextool.engine.preprocess._provider_keys import INPUT_PROCESS_WHOLE_UNITS
     from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
     from flextool.input_derivation._process_method import derive_process_method, write_startup_classes
     from flextool.input_derivation._commodity_ladder import (
@@ -298,6 +302,7 @@ def run(
             lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
             lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
             lambda: validate_basic_sanity(backend),
+            lambda: validate_whole_units(backend),
             lambda: validate_zero_conversion_coeff(db),
             lambda: warn_inactive_storages(db, whole_db.get("storages")),
         ))
@@ -320,6 +325,9 @@ def run(
                     backend, kwargs, frame, key_cols=key_cols, param_col=param_col, drop_keys=drop_keys,
                     timesteps=timesteps)
             provider.put(_provider_key(spec["filename"]), frame)
+        provider.put(INPUT_PROCESS_WHOLE_UNITS, pl.DataFrame(
+            {"process": [e for cls in WHOLE_UNIT_CLASSES for e in whole_unit_entities(backend, cls)]},
+            schema={"process": pl.Utf8}))
         # The startup classes (no_startup / linear / binary) in place of the startup_method members.
         write_startup_classes(provider)
         warn_profiles_as_percent(backend)

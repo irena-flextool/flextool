@@ -6,7 +6,7 @@ from __future__ import annotations
 import polars as pl
 
 from flextool.engine.preprocess.flex_data import FlexData
-from flextool.engine.model import _dc_power_flow
+from flextool.engine.model import _dc_power_flow, _whole_units
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 from flextool.engine.solve._region_filter._regions import _logger, process_regions
@@ -113,6 +113,18 @@ def _validate_master_units(data: FlexData, units: "frozenset[str] | set[str]", r
             "master, and the region subproblems see only their flows, so these cannot be split: "
             + "; ".join(f"{p} ({', '.join(why)})" for p, why in sorted(problems.items()))
             + ".  Or put all nodes of the unit in one region, or write one user constraint per region.")
+
+
+def _validate_whole_units(data: FlexData) -> None:
+    """Raise when the solve decides capacity in whole units (``capacity_integrality_method`` *integer*): the cuts need the duals
+    of the regions, which a mixed-integer region has not, and the master's optimum as the lower bound comes from an LP that is
+    solved again in each round."""
+    names = sorted(_whole_units.deciding(data))
+    if names and not data.relax_integrality:
+        raise FlexToolConfigError(
+            f"Benders decomposition cannot decide capacity in whole units (capacity_integrality_method integer): "
+            f"{', '.join(names)}.  Use linear, or reduce_unit_detail_method integers in this solve (any capacity), or solve "
+            "the model without Benders decomposition.")
 
 
 def _validate_startup_nodes(data: FlexData, region_nodes: dict[str, set[str]],

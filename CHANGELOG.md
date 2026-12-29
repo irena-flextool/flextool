@@ -28,6 +28,15 @@
     itself above 100 000 rows; `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
     Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
     N-1 secure, by the same rule as the result tables.
+- **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
+  the capacity that a solve decides comes in whole units of `virtual_unitsize`: one or two circuits, not 1.4.  It works for DC links,
+  plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
+  - The limits stay in MW.  Limits that allow no whole number of units are an input error; a maximum below one unit gives a warning.
+  - A partial unit in `existing` stays until its lifetime ends.
+  - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
+    whole units out of a solve.  Not available with Benders decomposition.
+- The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had
+  a value.
 - **DC power flow is now called `dc_power_flow_n_0`** in the `transfer_method` of a group (before: `dc_power_flow_with_angles`).
   The upgrade renames the values of a database.  An Excel workbook that an earlier FlexTool exported can still be imported.
 - **Leaving DC power flow out of a solve has a parameter of its own**, `solve.reduce_network_detail_method` (*none*,

@@ -182,6 +182,7 @@ INPUT_NODE_REFERENCE_ORDER = "input/node_reference_order"
 INPUT_P_CONNECTION_SUSCEPTANCE = "input/p_connection_susceptance"
 INPUT_PERIODS_AVAILABLE = "input/periods_available"
 INPUT_PROCESS_METHOD = "input/process_method"
+INPUT_PROCESS_WHOLE_UNITS = "input/process_whole_units"
 
 
 # ---------------------------------------------------------------------------

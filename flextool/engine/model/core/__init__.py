@@ -32,6 +32,8 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
                                        model-built cohort c retired in d, retired so far     [_retire_built]
   v_extend_{p,n}[p|n,c,d], v_extended_{p,n}[p|n,d]
                                        cohort c kept beyond its end of life from d, extended in service [_extend]
+  v_{invest,divest}_whole_p[p,d], v_{divest_built,extend}_whole_p[p,c,d]
+                                       whole units of such a decision, integer               [_whole_units]
   v_reserve[p,r,ud,n,d,t]              reserve held by p for n; × unitsize = MW               [_reserve]
   vq_reserve[r,ud,g,d,t]               reserve shortfall, fraction of the requirement scale   [_reserve]
   v_reserve_total[r,ud,g,d,t]          total reserve of a group with n-1 rows, MW             [_reserve]
@@ -82,6 +84,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
   Investment          max{Invest,Divest}_var_bound[_n], _entity_period_{p,n}, _entity_total[_path][_n];
                       maxRetired_existing_{p,n}; divestedBuilt_{p,n}, maxDivest_cohort_{p,n} [_retire_built];
                       extendedCapacity_{p,n}, maxExtend_cohort_{p,n} [_extend];
+                      whole{Invest,Divest,Divest_built,Extend}_p (capacity in whole units) [_whole_units];
                       storage{Invest,Divest,DivestBuilt,Extend}Tie (built-in storages) [_storage_ties]
   Conversion          conversion_indirect (delayed inputs from [_delay]); conversion_piecewise (part-load curves of
                       piecewise_linear units); minInputShare

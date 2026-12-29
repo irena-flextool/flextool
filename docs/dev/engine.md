@@ -320,6 +320,7 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 hypothetical deployment of the reserve; `blocks_to_write` alone decides which outages and steps get one;
 `_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring), `_n_1_check` the rows that a
 solution breaks), `_exact` (direction switch of `exclusive_mip` connections),
+`_whole_units` (the capacity decisions of the processes in `process_whole_units` as whole units),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
 Small helpers shared by these live in `_common`. A term that asks what a process takes from or gives to a
@@ -394,7 +395,7 @@ off by clearing their switch fields before the build ([Solve-level detail reduct
 ramp-cost set, `*min_limits` the min-load and min-time sets, `reserves` the `has_reserve` gate, `inertia` /
 `non_synchronous` the group sets behind `has_inertia` / `has_non_sync`, `n_1` (network) the N-1 fields, and `dc_power_flow` (network) those and the DC sets.
 `integers*` keeps the online flags and sets `relax_integrality`, which `_online` and `_exact` read as
-`integer=not d.relax_integrality`. The capacity margin is never cleared.
+`integer=not d.relax_integrality`, and with which `_whole_units` adds nothing. The capacity margin is never cleared.
 
 **Dense axes.** `_prepare` also declares FlexTool's dense trailing axes,
 `m.declare_dense_axes(("d", "t"))` — `(period, timestep)`. polar-high then
@@ -519,6 +520,10 @@ For a unit, connection or storage node `e` in period `d`:
     `y[d] < y_eol(x)` of the extension cohort `x = extend:<d′>:<c>`).  It is a capacity term, never an
     investment: the investment limits and `constraint_invested_capacity_coeff` do not count it.  A cohort
     extends at most what it has in service at its end of life (`maxExtend_cohort`), once;
+  - with `capacity_integrality_method` *integer* (`process_whole_units`) each decision column of the process (`v_invest`,
+    `v_divest`, `v_divest_built`, `v_extend`) equals an integer column of its own (`model/_whole_units.py`, `wholeInvest_p`
+    and the like).  So `cap` less the fractional part of `existing` is a whole number, but not the other way round: the
+    decisions of a period could add up to whole units without being whole;
   - `cap[e,d] = existing[e,d] + invested[e,d] − retired[e,d]`.
 - `existing_mw[e,d]` (`p_entity_all_existing`, MW or MWh; the `existing` of
   `cap` is `existing_mw / unitsize`) — the capacity a solve starts from, from
