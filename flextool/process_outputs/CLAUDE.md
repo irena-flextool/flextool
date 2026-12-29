@@ -24,6 +24,9 @@
   - Prove a change that should not change results with `tools/result_snapshot.py`.
   - **Text tables** go through every writer; a results-database parameter of one is a line in `SPINEDB_OUTPUT_SPEC` as any other.
   - Code that creates millions of objects (cells, map values) runs under `common_utils.garbage.no_cycle_collection`.
+- **A solve with integers has no duals:** a writer of duals in `write_all_variables` gets the block `duals`, never `block`, and its variable is named `v_dual_*`
+  (`_no_duals.py`): its cells are then empty, never 0.
+- **A yearly value counts the time step weights** (`_annualize.annualized`): energy, capacity factors, averages of units online.
 - **Vectorized, set-based calculations.** Build the frame of the column labels first (a join of the table's `columns` with the sets), then
   `pick` them and use one operation of `ResultTable`.  No Python loops over entities, periods or time steps; the only accepted loop is over
   the small fixed list of named cost categories.  Output units come from `_output_meta`.
