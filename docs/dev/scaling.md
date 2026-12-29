@@ -220,7 +220,11 @@ judged on the coefficient's own, unscaled value):
 - **Matrix and right-hand side** — `model.small_number_threshold`
   (default `1e-4`; polar-high `Problem.coef_zero_threshold`). A
   constraint coefficient or RHS term with `|value| < threshold`
-  becomes 0. It does not apply to the objective.
+  becomes 0. It does not apply to the objective. The value lost is the coefficient times the largest value of its variable, so a variable that can be
+  far above 1 is counted in a unit of its size: `v_flow` in units of the plant or line, and in N-1 security `v_n_1_switched_flow` and
+  `v_n_1_deployed` in a power of two from the most that they can be, so that no term of more than the threshold in MW is lost. A row
+  n_1_rating_* whose factor of the failing line's flow would be lost although the flow is large is multiplied by a power of two
+  (`_n_1_security.multiple_of_rows`).
 - **Tiny cost coefficients (objective)** — polar-high
   `Problem.obj_coef_zero_rel_threshold`, which FlexTool sets to
   `OBJ_COEF_ZERO_REL_THRESHOLD = 1e-14` (`flextool/engine/model/core/_context.py`,

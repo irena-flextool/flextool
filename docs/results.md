@@ -729,7 +729,8 @@ circuits is a loading of 1.43 and an overload of 85 MW. Of equally bad outages t
 
 Where the solve decides on AC lines in whole units (`capacity_integrality_method` *integer*), the tables are those of the network that it built. A line that is not
 there has no values and is no outage. An overload can then follow an outage that the solve did not check, and it is not priced:
-one that a new line keeps from splitting the network. A period in which relaxed integers build such a line in part has no values.
+one that a new line keeps from splitting the network. Where relaxed integers build such a line in part, nothing is known about the lines of its
+network in that period: they have no values, and the solve is not known to be N-1 secure. What the solve paid for their overloads is still in *overload_energy* and in the costs.
 
 - `n_1_loading_dt_e` — each time step × (connection, parameter):
     - *loading* — [-] the largest of the flows after an outage divided by the rating after it. Above 1 the network is not N-1 secure; at most 1 is not enough for it (see above).
@@ -767,7 +768,7 @@ A period can be shared by two solves, one of which leaves N-1 security out (`red
 not checked. They are empty in the tables per time step, and in the tables per period they do not count as hours with an overload. So 0
 *overload_hours* then says nothing about them.
 
-A solve that is not N-1 secure gives one warning in the run log (W-0411), with the number of lines and time steps and the largest overload,
+A solve that is not N-1 secure, or not known to be, gives one warning in the run log (W-0411), with the number of lines and time steps and the largest overload,
 its line and its outage, and with the number of outages that reserve does not cover and the largest part, in MW, that is missing. The power
 lost by an outage that splits the network gives none where the line has no `large_failure_ratio`; with one, the part that reserve does not cover counts as that of a unit does. An overload also has the cost line *N-1 overload penalty* in the [cost tables](#costs). The cells of a solve that leaves N-1 security out (`reduce_network_detail_method`) are empty.
 
