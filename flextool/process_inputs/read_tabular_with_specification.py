@@ -11,13 +11,13 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from spinedb_api import Array, Map, from_database, to_database
+from spinedb_api import Array, Map, SpineDBAPIError, from_database, to_database
 from spinedb_api.parameter_value import IndexedValue
 
 from flextool.process_inputs.cell_workbook import Table, TableWorkbook, as_table
-from flextool.process_inputs.sheet_mapping import Extracted, extract
+from flextool.process_inputs.sheet_mapping import AS_READ, OTHER_COLUMNS, Extracted, extract
 
 # Backward-compatible remapping for parameter *names* that older
 # specification-format Excel sheets still carry in their header row but that
@@ -529,13 +529,12 @@ class TabularReader:
                         errors.append(f"Failed to set is_active (entity_alternative) for (class, alternative, entity): {col_name[0]}, {col_name[2]}, {col_name[3]} based on table.mapping {table_name}.{mapping_name}.\n    {e}")
                     continue
 
-                value, type_ = to_database(raw_value)
-                self._write_parameter_value(db_map, col_name, value, type_, 'a constant',
+                self._write_parameter_value(db_map, col_name, lambda: raw_value, 'a constant',
                                             table_name, mapping_name, errors, overrides)
 
             elif value_type == 'array':
-                value, type_ = to_database(Array(values=[cell for _index, cell in cells], index_name=index_name))
-                self._write_parameter_value(db_map, col_name, value, type_, 'an array',
+                values = [cell for _index, cell in cells]
+                self._write_parameter_value(db_map, col_name, lambda: Array(values, index_name=index_name), 'an array',
                                             table_name, mapping_name, errors, overrides)
 
             elif value_type == 'map':
@@ -566,8 +565,7 @@ class TabularReader:
                         values = [present[p] for p in indexes]
                 if index_name == 'period':
                     self.period_keys_seen.update(dict.fromkeys(indexes))
-                value, type_ = to_database(Map(indexes=indexes, values=values, index_name=index_name))
-                self._write_parameter_value(db_map, col_name, value, type_, 'a map',
+                self._write_parameter_value(db_map, col_name, lambda: Map(indexes, values, index_name=index_name), 'a map',
                                             table_name, mapping_name, errors, overrides)
 
         # Report errors as warnings — individual cells that can't be imported
@@ -611,10 +609,10 @@ class TabularReader:
             return None
         return parsed
 
-    def _write_parameter_value(self, db_map, col_name: Tuple, value, type_, kind: str,
+    def _write_parameter_value(self, db_map, col_name: Tuple, make: Callable[[], Any], kind: str,
                                table_name: str, mapping_name: str, errors: list,
                                overrides: Dict[Tuple, int]) -> None:
-        """Add one parameter value; settle a collision with a value an earlier sheet wrote.
+        """Add the parameter value that *make* gives; settle a collision with a value an earlier sheet wrote.
 
         The template lets a parameter be given as a constant ('_c' sheet) and
         as a period or time series ('_p' / '_t' sheet); the series overrides
@@ -624,6 +622,11 @@ class TabularReader:
         """
         what = (f"{col_name[0]}, {col_name[1]}, {col_name[2]}, {col_name[3]} "
                 f"based on table.mapping {table_name}.{mapping_name}")
+        try:
+            value, type_ = to_database(make())
+        except (SpineDBAPIError, TypeError) as e:   # a date, or an array of numbers and text
+            errors.append(f"The database cannot hold {kind} for (class, parameter, alternative, entity): {what}.\n    {e}")
+            return
         try:
             db_map.add_parameter_value(
                 entity_class_name=col_name[0],
@@ -697,8 +700,7 @@ class TabularReader:
         return workbook.table(physical_sheet), self.get_table_column_types(sheet_name)
 
     def read_csv_file(self, csv_file_path: str) -> Tuple[Table, Dict[str, str]]:
-        """Read the CSV file of a table of the specification; returns what :meth:`read_excel_sheet` does.  Every cell of
-        a CSV file is text."""
+        """Read the CSV file of a table of the specification; returns what :meth:`read_excel_sheet` does."""
         file_path = Path(csv_file_path)
         filename = file_path.name
 
@@ -709,7 +711,8 @@ class TabularReader:
 
         with open(file_path, encoding='utf-8-sig', newline='') as f:
             rows = [row for row in csv.reader(f) if row]
-        return as_table(rows), self.get_table_column_types(filename)
+        # Every cell of a CSV file is text, so the columns that the spec does not type need a type here.
+        return as_table(rows), {**self.get_table_column_types(filename), OTHER_COLUMNS: AS_READ}
 
     # ==================== Spine DB Processing Methods ====================
 

@@ -84,6 +84,17 @@
 - **The discounted costs of a solve (`cost_discounted_solve`) stand under the right solve when the results database is written again
   from the parquet files** of a run that ends with a Benders solve without its final solve (`--benders-final-solve off`) after a
   dispatch: the solve of the dispatch was named instead.  The run has to be repeated with this version once.
+- **The import of a FlexTool 3.x workbook keeps the time steps and periods of a sheet in their order.**  They were sorted as text, so
+  the timeline of a workbook with the steps t1, t2, ... t12 became t1, t10, t11, t12, t2, and the hours of the model were in the wrong
+  order.  Steps such as t0001 and periods such as p2030 were not affected.  This was so in 4.0.0 to 4.8.3: import such a workbook again.
+- **The import of FlexTool 3.x workbooks and CSV folders stops less often and names what it leaves out.**  Periods, time steps and names
+  may be numbers (`2025`); until now a number as a period stopped the import with `Unknown index type "int"`.  An empty column between the
+  scenarios and an empty row among the optional outputs are skipped.  A date where the model needs a number is listed as an error with
+  its sheet, and the rest is imported.  A value in a row without a period or time step is left out with a warning; before, it became the
+  value of a period named `nan`.
+- **Numbers in the CSV files of a FlexTool 3.x input are numbers in every column.**  In columns that the import did not expect, such as
+  `fixed_cost`, `lifetime` and `other_operational_cost` of `connection_p` or the time series from the 48th profile on, they were imported
+  as text.  Workbooks were not affected.  This was so in 4.0.0 to 4.8.3.
 
 
 ## Release 4.8.3 (28.12.2026) — rolling runs write their results much faster; wrong results fixed in inflow scaling, `timeset_weights` of rolling and coarse-step solves, maps without an index name and forecasts on timesets with gaps (data version 90)

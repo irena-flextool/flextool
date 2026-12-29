@@ -24,6 +24,11 @@ from flextool.process_inputs.cell_workbook import Table
 #: Map types that a mapping can have several rules of.  An empty cell in their header row does not leave the column out.
 _LISTED = frozenset({"Element", "Dimension", "IndexName", "ParameterValueIndex"})
 
+#: The key in the column types for every column that the specification does not type, and the type of such a column in a file
+#: whose cells are all text (CSV): the cells that read as numbers are numbers, as in a spreadsheet.
+OTHER_COLUMNS = "other"
+AS_READ = "as read"
+
 #: A number in a text cell: group 1 when it is a whole one.
 _NUMBER = re.compile(r"\s*(?:([+-]?\d+)|[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[+-]?inf(?:inity)?)\s*", re.ASCII | re.IGNORECASE)
 
@@ -109,13 +114,13 @@ class _MappedSheet:
         places = self.places.get(map_type)
         if not places or places[0] < 0:
             return None
-        return [row[places[0]] for row in self.rows]
+        return [_label(row[places[0]]) for row in self.rows]
 
     def of_columns(self, map_type: str, columns: list[int]) -> list:
         """The label of each of *columns*: from the header row, else the hidden value."""
         if self.in_header(map_type):
             header = self.header(self.places[map_type][0])
-            return [header[column] for column in columns]
+            return [_label(header[column]) for column in columns]
         return [self.hidden(map_type)] * len(columns)
 
     @property
@@ -126,13 +131,18 @@ class _MappedSheet:
     def entities_of_rows(self) -> list[tuple] | None:
         if not self.names or self.names[0] < 0:
             return None
-        return [tuple(row[position] for position in self.names) for row in self.rows]
+        return [tuple(_label(row[position]) for position in self.names) for row in self.rows]
 
     def entities_of_columns(self, columns: list[int]) -> list[tuple]:
         if not self.names:
             return [(self.hidden("Entity"),)] * len(columns)
         headers = [self.header(position) for position in self.names]
-        return [tuple(header[column] for header in headers) for column in columns]
+        return [tuple(_label(header[column]) for header in headers) for column in columns]
+
+
+def _label(cell: Any) -> str | None:
+    """A label is text, also when the spreadsheet has a number (a period ``2025``) or a date in its cell."""
+    return cell if cell is None or isinstance(cell, str) else str(cell)
 
 
 def _matches(pattern: str, cell: Any) -> bool:
@@ -141,7 +151,7 @@ def _matches(pattern: str, cell: Any) -> bool:
 
 def extract(table: Table, mapping: dict[str, Any], column_types: dict[str, str]) -> Extracted:
     """What *mapping* takes out of *table*, whose columns the specification types with *column_types* (``"float"`` or
-    ``"string"`` by position; the cells of other columns stay as they are)."""
+    ``"string"`` by position; the cells of other columns stay as they are, or have the type :data:`OTHER_COLUMNS`)."""
     sheet = _MappedSheet(table, mapping)
     out = Extracted()
     if "Scenario" in sheet.rules:
@@ -149,7 +159,7 @@ def extract(table: Table, mapping: dict[str, Any], column_types: dict[str, str])
         scenarios = sheet.of_columns("Scenario", sheet.columns)
         if "ScenarioAlternative" in sheet.rules:
             out.scenario_alternatives = [
-                (scenario, [row[column] for row in table[-position:] if row[column] is not None])
+                (scenario, [_label(row[column]) for row in table[-position:] if row[column] is not None])
                 for scenario, column in zip(scenarios, sheet.columns)]
         else:
             out.scenarios = scenarios
@@ -165,7 +175,7 @@ def _entities(sheet: _MappedSheet, out: Extracted) -> None:
     entity_class = sheet.hidden("EntityClass")
     for element, dimension in zip(sheet.rules.get("Element", ()), sheet.rules.get("Dimension", ())):
         if element.get("import_entities"):
-            out.entities += [(dimension["value"], (row[element["position"]],)) for row in sheet.rows]
+            out.entities += [(dimension["value"], (_label(row[element["position"]]),)) for row in sheet.rows]
     entities = sheet.entities_of_rows()
     if entities is None:
         # An entity that the mapping names itself is there without a column of values too.
@@ -178,8 +188,7 @@ def _entities(sheet: _MappedSheet, out: Extracted) -> None:
 
 
 def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -> None:
-    """The parameter values.  Those whose names stand in the rows are ordered by their index, others keep the order of
-    the sheet."""
+    """The parameter values.  A map or array has the order of the sheet: that of a timeline is the order of its time steps."""
     out.value_type = sheet.hidden("ParameterValueType") or "constant"
     out.index_name = "IndexName_0" if sheet.in_header("IndexName") else sheet.hidden("IndexName")
     # One column has all values when the parameter is not in the header.
@@ -195,10 +204,9 @@ def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -
     column_parameters = sheet.of_columns("ParameterDefinition", columns)
     column_index = sheet.of_columns("IndexName", columns) if sheet.in_header("IndexName") else None
     names = [labels for labels in (entities, alternatives, parameters) if labels is not None]
-    row_order = range(len(sheet.rows)) if index is None or not names else _order(index)
-    out.index_labels = [label for label in dict.fromkeys(index[row] for row in row_order) if label is not None] if index else []
+    out.index_labels = [label for label in dict.fromkeys(index or ()) if label is not None]
 
-    cells = _cells(sheet, columns, {} if value_places else column_types, out)
+    cells = _cells(sheet, columns, column_types, out)
     if value_places:
         _one_type_of_numbers(cells, [True], [list(zip(*names))], [index] if index else [])
     else:
@@ -210,8 +218,8 @@ def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -
     for at, read in enumerate(cells):
         if column_index is None:
             by_key = {}         # each column is a parameter; else the columns together are one
-        for row in row_order:
-            if read[row] is None:
+        for row, cell in enumerate(read):
+            if cell is None:
                 continue
             key = (entity_class, column_parameters[at] if parameters is None else parameters[row],
                    column_alternatives[at] if alternatives is None else alternatives[row],
@@ -219,7 +227,7 @@ def _values(sheet: _MappedSheet, column_types: dict[str, str], out: Extracted) -
             if key not in by_key:
                 by_key[key] = []
                 out.values.append((key, by_key[key]))
-            by_key[key].append((index[row] if index is not None else column_index[at] if column_index else None, read[row]))
+            by_key[key].append((index[row] if index is not None else column_index[at] if column_index else None, cell))
 
 
 def _cells(sheet: _MappedSheet, columns: list[int], column_types: dict[str, str], out: Extracted) -> list[list]:
@@ -228,9 +236,12 @@ def _cells(sheet: _MappedSheet, columns: list[int], column_types: dict[str, str]
     cells = []
     for column in columns:
         read = [row[column] for row in sheet.rows]
-        column_type = column_types.get(str(column))
+        column_type = column_types.get(str(column), column_types.get(OTHER_COLUMNS))
         if column_type == "string":
-            read = [None if cell is None else str(cell) for cell in read]
+            read = [_label(cell) for cell in read]
+        elif column_type == AS_READ:
+            numbers = [_number(cell) for cell in read]
+            read = [cell if number is None else number for cell, number in zip(read, numbers)]
         elif column_type == "float" and not all(isinstance(cell, bool) for cell in read):
             numbers = [_number(cell) for cell in read]
             not_numbers = [cell for cell, number in zip(read, numbers) if number is None and cell is not None]
@@ -266,14 +277,3 @@ def _number(cell: Any) -> int | float | None:
     if match is None:
         return None
     return int(cell) if match[1] else float(cell)
-
-
-def _order(labels: list) -> list[int]:
-    """The places of *labels* in their order; labels of mixed types in the order of their first appearance."""
-    try:
-        return sorted(range(len(labels)), key=lambda at: (labels[at] is None, labels[at] if labels[at] is not None else 0))
-    except TypeError:
-        first: dict[Any, int] = {}
-        for label in labels:
-            first.setdefault(label, len(first))
-        return sorted(range(len(labels)), key=lambda at: first[labels[at]])

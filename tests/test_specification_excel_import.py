@@ -22,6 +22,8 @@ Covered behaviours:
 """
 from __future__ import annotations
 
+import csv
+import datetime
 import json
 from pathlib import Path
 
@@ -429,3 +431,70 @@ def test_an_empty_column_between_the_scenarios_is_no_scenario(tmp_path):
     with open_database_mapping(f"sqlite:///{tmp_path / 'scenarios.sqlite'}") as m:
         found = {(sa["scenario_name"], sa["rank"]): sa["alternative_name"] for sa in m.find_scenario_alternatives()}
     assert list(found.values()) == ["Base", "wind", "Base", "coal"] and {key[0] for key in found} == {"s1", "s2"}
+
+
+def test_periods_and_names_given_as_numbers_are_text(tmp_path):
+    """Until 4.8.3 a number as a period stopped the import: ``Unknown index type "int"``."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    _write_column_sheet(wb, "solve_period", _current_columns("solve_period"), [
+        dict(alternative="Base", solve="s1", period=p, period_timeset="ts1", years_represented=5, realize_dispatch="yes") for p in (2025, 2030)])
+    _write_column_sheet(wb, "node_c", _current_columns("node_c"), [dict(alternative="Base", node=7, has_balance="yes")])
+    _write_column_sheet(wb, "node_p", _current_columns("node_p"), [dict(alternative="Base", node=7, period=p, fixed_cost=c)
+                                                                    for p, c in ((2025, 3), (2030, 4))])
+    wb.save(tmp_path / "numbers.xlsx")
+    reader = _import(tmp_path / "numbers.xlsx", tmp_path / "numbers.sqlite")
+    v = _values(tmp_path / "numbers.sqlite")
+    assert _as_dict(v[("node", "7", "fixed_cost", "Base")]) == {"2025": 3.0, "2030": 4.0}
+    assert list(v[("solve", "s1", "realized_periods", "Base")].values) == ["2025", "2030"]
+    assert _as_dict(v[("solve", "s1", "period_timeset", "Base")]) == {"2025": "ts1", "2030": "ts1"}
+    assert (reader.error_count, reader.warning_count) == (0, 0)
+
+
+def test_time_steps_and_periods_keep_the_order_of_the_sheet(tmp_path):
+    """The order of a timeline is that of its map.  Until 4.8.3 it was sorted as text: t1, t10, t2."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    steps = [f"t{i}" for i in range(1, 13)]
+    _write_column_sheet(wb, "timeline", _current_columns("timeline"), [
+        dict(alternative="Base", timeline="year", timestep_name=step, timestep_duration=1) for step in steps])
+    _write_column_sheet(wb, "solve_period", _current_columns("solve_period"), [
+        dict(alternative="Base", solve="s1", period=p, period_timeset="ts1") for p in ("p2", "p10")])
+    wb.save(tmp_path / "order.xlsx")
+    _import(tmp_path / "order.xlsx", tmp_path / "order.sqlite")
+    v = _values(tmp_path / "order.sqlite")
+    assert list(v[("timeline", "year", "timestep_duration", "Base")].indexes) == steps
+    assert list(v[("solve", "s1", "period_timeset", "Base")].indexes) == ["p2", "p10"]
+
+
+def test_a_date_as_a_value_is_an_error_and_the_rest_is_imported(tmp_path, capsys):
+    """Until 4.8.3 the import stopped at it ("Object of type datetime is not JSON serializable") without naming the value."""
+    from flextool.process_inputs.write_to_input_db import IncompleteImport
+
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    _write_column_sheet(wb, "optional_outputs", _current_columns("optional_outputs"), [])
+    _write_column_sheet(wb, "node_c", [*_current_columns("node_c"), "comment_date"], [
+        dict(alternative="Base", node="n1", inflow=-10, comment_date=datetime.datetime(2025, 1, 2))])
+    wb.save(tmp_path / "date.xlsx")
+    with pytest.raises(IncompleteImport, match=r"Import finished with 1 error"):
+        _import(tmp_path / "date.xlsx", tmp_path / "date.sqlite")
+    assert _values(tmp_path / "date.sqlite")[("node", "n1", "inflow", "Base")] == -10.0
+    printed = capsys.readouterr().err
+    assert "The database cannot hold a constant for (class, parameter, alternative, entity): node, comment_date, Base, ('n1',)" in printed
+
+
+def test_numbers_of_a_csv_file_are_numbers_in_every_column(tmp_path):
+    """``fixed_cost`` of ``connection_p`` has no type in the specification: until 4.8.3 it was imported as the text "5"."""
+    folder = tmp_path / "csv"
+    folder.mkdir()
+    headers = _current_columns("connection_p")
+    with open(folder / "connection_p.csv", "w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows([["navigate"], headers, *([("" if cell is None else cell) for cell in _row(headers, **values)] for values in (
+            dict(alternative="Base", connection="c1", period="p1", invest_cost=5, fixed_cost=5),
+            dict(alternative="Base", connection="c1", period="p2", invest_cost=6, fixed_cost=6.5)))])
+    initialize_database(str(_V25_TEMPLATE), str(tmp_path / "csv.sqlite"))
+    write_to_flextool_input_db(str(folder), TabularReader(str(_SPEC)), f"sqlite:///{tmp_path / 'csv.sqlite'}", "csv")
+    v = _values(tmp_path / "csv.sqlite")
+    assert _as_dict(v[("connection", "c1", "fixed_cost", "Base")]) == {"p1": 5.0, "p2": 6.5}
+    assert _as_dict(v[("connection", "c1", "invest_cost", "Base")]) == {"p1": 5.0, "p2": 6.0}
