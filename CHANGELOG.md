@@ -103,8 +103,9 @@
     Also a dispatch solve after an investment solve that did not build a new line.  Run these scenarios again.
   - Now the line is not part of the network in these periods and time steps.  A part of the network that has no line to the rest in a
     period gets a reference node of its own.
-  - Nothing changes yet where the solve itself decides that a line has no capacity: a new line that it does not build, or a line
-    that it retires completely, still holds the angles equal in that solve.  The advice to give a new line a small
+  - Nothing changes where the solve itself decides that a line has no capacity: a new line that it does not build, or a line
+    that it retires completely, still holds the angles equal in that solve, unless its capacity comes in whole units
+    (`capacity_integrality_method` *integer*, above).  The advice to give a new line a small
     `existing` capacity is gone; it did not help.
 
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
