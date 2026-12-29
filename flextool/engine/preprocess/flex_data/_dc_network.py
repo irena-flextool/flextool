@@ -157,7 +157,7 @@ def apply_switched_lines(flex_data: FlexData, source, provider=None) -> None:
     left = fewest_units(d, set(whole))
     left = pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "left": pl.Float64}) if left is None else left
     least = _positive(d.ed_cumulative_min_capacity, d.ed_invest_cumulative)
-    given = set(_per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0).select(pl.col("e").cast(pl.Utf8)).collect()["e"].to_list())
+    new = without_existing(source, set(whole))
     size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
     units = pl.col("mw") / pl.col("size")
     all_can_go = (pl.col("shrinks") & ((units - units.round()).abs() <= _WHOLE) & (pl.col("left").fill_null(0.0) < 1.0 - _WHOLE)
@@ -165,7 +165,7 @@ def apply_switched_lines(flex_data: FlexData, source, provider=None) -> None:
     more = pl.col("built") | pl.col("extended")
     capacity = (line_capacity(d, pl.DataFrame({"p": whole}, schema={"p": pl.Utf8})).join(size, on="p", how="left")
                 .join(left, on=["p", "d"], how="left").join(least, on=["p", "d"], how="left")
-                .with_columns(new=~pl.col("p").is_in(sorted(given)), switched=pl.when(pl.col("mw") > 0.0).then(all_can_go).otherwise(more),
+                .with_columns(new=pl.col("p").is_in(sorted(new)), switched=pl.when(pl.col("mw") > 0.0).then(all_can_go).otherwise(more),
                               one=pl.max_horizontal(pl.lit(1.0), units)))
     one_unit = capacity.filter(pl.col("new") & more)
     if one_unit.height:
@@ -177,6 +177,12 @@ def apply_switched_lines(flex_data: FlexData, source, provider=None) -> None:
     d.p_dc_line_most_units = Param(("p", "d"), most.select("p", "d", value=pl.when("new").then(pl.col("one")).otherwise(pl.col("most"))))
     d.dc_line_switched = switched.select("p", "d", new=(pl.col("mw") <= 0.0) & ~pl.col("extended"))
     d.p_dc_line_big_m = _switched_bounds(d, switched.select("p", "d"), most_power(d, lines.select("p").unique()))
+
+
+def without_existing(source, lines: set[str]) -> set[str]:
+    """Those of the *lines* to which the user gives no ``existing`` in any period: new lines, also when an earlier solve built them."""
+    given = _per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0).select(pl.col("e").cast(pl.Utf8)).collect()["e"]
+    return lines - set(given.to_list())
 
 
 def _positive(param: "Param | None", rows: "pl.DataFrame | None") -> pl.DataFrame:
@@ -340,4 +346,4 @@ def angle_differences(nodes: list[str], sure: dict[str, tuple[str, str, float]],
 
 
 __all__ = ["angle_differences", "apply_dc_line_outages", "apply_dc_network", "apply_switched_lines", "lines_in_service", "most_power", "steps_out",
-           "susceptances"]
+           "susceptances", "without_existing"]

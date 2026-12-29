@@ -852,7 +852,7 @@ class FlexData:
     # at n on line p, and of the lines the nodes on the side of the node after the split.
     n_1_injection: pl.DataFrame | None = None                    # (o, p, n, r, ud, g)
     n_1_injection_line: pl.DataFrame | None = None               # (o, p)
-    n_1_area: pl.DataFrame | None = None                         # (n, d, c, area)
+    n_1_area: pl.DataFrame | None = None                         # (n, d, c, area, base)
     n_1_transfer: pl.DataFrame | None = None                     # (p, n, d, c, value)
     n_1_side: pl.DataFrame | None = None                         # (o, n, d, c)
     # With lines in whole units that the solve can bring into the network or out of it (flex_data._n_1_switched): the flow of such a line p after
@@ -863,6 +863,9 @@ class FlexData:
     n_1_switched_pair: pl.DataFrame | None = None                # (p, o, d, c, most)
     n_1_switched_block: pl.DataFrame | None = None               # (o, d, c)
     n_1_switched_area: pl.DataFrame | None = None                # (p, n, d, c, value)
+    # The same lines after the outages that reserve replaces, whose largest loss the model knows, and the effect on them of what is deployed at a node.
+    n_1_switched_injection: pl.DataFrame | None = None           # (p, o, d, c, new, most, big_m, per_lost, apart)
+    n_1_switched_deployed: pl.DataFrame | None = None            # (p, o, n, d, c, flow, angle)
     n_1_in_service: pl.DataFrame | None = None                   # (p, d, c, units, whole, covered)
     n_1_listed_line: pl.DataFrame | None = None                  # (g, p)
     n_1_listed_outage: pl.DataFrame | None = None                # (g, p, kind, name_of_all)
@@ -874,6 +877,10 @@ class FlexData:
     n_1_outage: pl.DataFrame | None = None                       # (o, p, kind)
     p_post_outage_rating_ratio: Param | None = None              # (p[, d][, t])
     pdGroup_penalty_n_1_overload: Param | None = None            # (g, d)
+    # New lines in whole units beside a line or link p_fail that alone joins two parts of the network: line p, which ends at `node` on the side of the node n of p_fail,
+    # counts with its free capacity beside the reserve for p_fail, and what it carries after an outage per unit of capacity (flex_data._free_capacity).
+    reserve_free_line: pl.DataFrame | None = None                # (p_fail, n, p, node, d, t)
+    p_reserve_free_rate: Param | None = None                     # (p, d, t)
     p_connection_susceptance: Param | None = None                # (p,)
     # Forward-direction (p, source, sink) mirror of process_source_toSink,
     # used to dedupe DC PF arcs.  process_source_sink doubles up 2-way

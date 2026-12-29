@@ -50,6 +50,7 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, in
                                        units of the largest loss                              [_n_1_injection]
   v_n_1_replaced[r,ud,g,p_fail,d,t]    reserve that counts for the failure of a process, MW   [_n_1_injection]
+  v_free_capacity[r,ud,g,p_fail,d,t]   what new lines beside a failing one take over, MW      [_free_capacity]
   v_n_1_switched_flow[p,o,d,t]         change of the transfer of a line in whole units after
                                        outage o, in units of the most that it can be         [_n_1_switched]
   v_n_1_area_angle[n,o,d,t]            shift of the angles of an area after outage o, radians [_n_1_switched]
@@ -113,7 +114,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]
   Feature modules     capacityMargin, inertia_constraint, non_sync_constraint + slack penalties [_group_slack];
-                      reserveBalance_*, reserve_failure_{share,full}_*, reserve_failure_any_online, reserve_total_upper, reserve_process_*,
+                      reserve_free_capacity [_free_capacity], reserveBalance_*, reserve_failure_{share,full}_*, reserve_failure_any_online, reserve_total_upper, reserve_process_*,
                       reserve_storage_*
                       + shortfall penalty [_reserve];
                       connection_reserve_* [_reserve_connection];

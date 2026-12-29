@@ -3,6 +3,7 @@
 from flextool.engine.model import _commodity_ladder
 from flextool.engine.model import _cumulative_invest
 from flextool.engine.model import _dc_power_flow
+from flextool.engine.model import _free_capacity
 from flextool.engine.model import _n_1_security
 from flextool.engine.model import _exact
 from flextool.engine.model import _group_slack
@@ -181,6 +182,7 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         _group_slack.add_constraints,
         _group_slack.objective_terms,
         _n_1_security.objective_terms,
+        _free_capacity.add_constraints,  # new lines beside one that splits the network
         _reserve.add_constraints,
         _reserve.objective_terms,
         _reserve_market.add_constraints,  # market-stage reserve awards

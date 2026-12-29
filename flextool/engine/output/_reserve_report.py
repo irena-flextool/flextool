@@ -340,6 +340,49 @@ def held_reserve(d, sol) -> pl.DataFrame:
             .select(columns).sort(*_GROUP_STEP, "p", "n"))
 
 
+def free_capacity(d, sol) -> "pl.DataFrame | None":
+    """``(r, ud, g, f, d, t, value)`` MW, Utf8 keys: what new lines in whole units beside the failing line f can take over of its flow, which counts beside the reserve in
+    the requirement row of f: the right side of the row reserve_free_capacity (``model._free_capacity``), the smaller one of a line with a ratio at both ends in the
+    group.  None without such lines."""
+    from flextool.process_outputs._derived_params import entity_capacity_long
+
+    lines = getattr(d, "reserve_free_line", None)
+    parts = _n_1_failing(d, _group_nodes(d)) if _has_rows(lines) else {}
+    if not parts:
+        return None
+    ratio = _frame_u8(d.p_process_reserve_upDown_node_large_failure_ratio_value.frame).select("p", "r", "ud", "n", pl.col("value").alias("__ratio"))
+    lfr = pl.concat([_frame_u8(part["lfr_g"].select("p", "r", "ud", "n", "g")) for part in parts.values()]).join(ratio, on=["p", "r", "ud", "n"]).rename({"p": "f"})
+    cells = lines.rename({"p_fail": "f"}).join(lfr.drop("__ratio"), on=["f", "n"])
+    if cells.height == 0:
+        return None
+    flows = _flows_at_nodes(d, sol, pl.concat([cells["p"], cells["f"]]).unique().to_list())
+    signed = flows.with_columns(pl.when(pl.col("kind") == "into").then(pl.col("value")).otherwise(-pl.col("value")))
+    into = signed.group_by("p", "n", "d", "t").agg(__into=pl.col("value").sum())
+    capacity = entity_capacity_long(d, sol).select("d", p="e", __mw="total")
+    down = pl.col("ud") == "down"
+    held = held_reserve(d, sol).select("r", "ud", "g", "p", "d", "t", node="n", __held="value")
+    of_line = (cells.join(_frame_u8(d.p_reserve_free_rate.frame).rename({"value": "__rate"}), on=["p", "d", "t"]).join(capacity, on=["p", "d"], how="left")
+               .join(into.rename({"n": "node"}), on=["p", "node", "d", "t"], how="left").join(held, on=["r", "ud", "g", "p", "node", "d", "t"], how="left")
+               .with_columns(pl.col("__mw", "__into", "__held").fill_null(0.0))
+               .with_columns(value=pl.col("__rate") * pl.col("__mw") - pl.when(down).then(-pl.col("__into")).otherwise(pl.col("__into")) - pl.col("__held")))
+    free = of_line.sort(*_GROUP_STEP, "f", "n", "p").group_by(*_GROUP_STEP, "f", "n", maintain_order=True).agg(pl.col("value").sum())
+    lost = (lfr.join(flows.rename({"p": "f"}), on=["f", "n"]).filter(pl.col("kind") == pl.when(down).then(pl.lit("drawn")).otherwise(pl.lit("into")))
+            .select(*_GROUP_STEP, "f", "__ratio", "value", __other="n"))
+    elsewhere = (free.select(*_GROUP_STEP, "f", "n").join(lost, on=[*_GROUP_STEP, "f"]).filter(pl.col("__other") != pl.col("n"))
+                 .group_by(*_GROUP_STEP, "f", "n").agg(__away=(pl.col("value") * pl.col("__ratio")).sum()))
+    return (free.join(elsewhere, on=[*_GROUP_STEP, "f", "n"], how="left").with_columns(pl.col("value") + pl.col("__away").fill_null(0.0))
+            .group_by(*_GROUP_STEP, "f").agg(pl.col("value").min().clip(lower_bound=0.0)).sort(*_GROUP_STEP, "f"))
+
+
+def _with_free_capacity(req: pl.DataFrame, d, sol) -> pl.DataFrame:
+    """*req* with ``provided`` of the n-1 rows of a line that splits the network, and what the new lines beside it have free (:func:`free_capacity`)."""
+    free = free_capacity(d, sol)
+    if free is None:
+        return req
+    beside = pl.when(pl.col("method") == "n_1").then(pl.col("__free").fill_null(0.0)).otherwise(0.0)
+    return req.join(free.rename({"value": "__free"}), on=[*_GROUP_STEP, "f"], how="left").with_columns(pl.col("provided").fill_null(0.0) + beside).drop("__free")
+
+
 def _own_reserve(held: pl.DataFrame) -> pl.DataFrame:
     """``(r, ud, g, f, d, t, __own)``: what each process f holds itself for a group, of *held* (:func:`held_reserve`)."""
     return (held.group_by("r", "ud", "g", "p", "d", "t", maintain_order=True).agg(pl.col("value").sum().alias("__own")).rename({"p": "f"}))
@@ -427,8 +470,11 @@ def _deliverable(req: pl.DataFrame, d, sol) -> pl.DataFrame:
     if missing is None:
         return req
     keys = [*_GROUP_STEP, "f"]
-    reaches = missing.group_by(keys).agg(__reaches=(pl.col("need") - pl.col("uncovered")).min())
-    return (req.join(reaches, on=keys, how="left").with_columns(provided=pl.min_horizontal("provided", "__reaches")).drop("__reaches"))
+    reaches = missing.group_by(keys).agg(__reaches=(pl.col("need") - pl.col("uncovered")).min(), __missing=pl.col("uncovered").max())
+    # The loss there is the net flow of a connection.  A line that carries power both ways at once has a larger need here, as in the LP row, and as much more counts for it.
+    by_flow = pl.col("need") + pl.col("own_share").fill_null(0.0) * pl.col("__own").fill_null(0.0) - pl.col("__missing")
+    return (req.join(reaches, on=keys, how="left")
+            .with_columns(provided=pl.min_horizontal("provided", pl.when(pl.col("full").is_null()).then(by_flow).otherwise(pl.col("__reaches")))).drop("__reaches", "__missing"))
 
 
 def _one_full_unit(req: pl.DataFrame) -> pl.DataFrame:
@@ -474,6 +520,7 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
                      that fails does not count; own_share 0 where need_k holds it).
                      From v_reserve, not v_reserve_total, which is only bounded above by reserve_sum.  Of a failure that is not
                      covered because the reserve cannot reach it through the lines of a DC power-flow network, what can (:func:`_deliverable`).
+                     Of a line that splits the network with the free capacity of the new lines beside it (:func:`free_capacity`)
         binding row = argmax_k (need_k − counted_k), the first of equal ones in the order timeseries, dynamic,
                      n-1 (f by name)
 
@@ -516,6 +563,7 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
                              else pl.lit(0.0).alias("__short"), "__scale")
     req = (req.join(provided, on=_GROUP_STEP, how="left")
            .join(own, on=[*_GROUP_STEP, "f"], how="left")
+           .pipe(_with_free_capacity, d, sol)
            .pipe(_deliverable, d, sol)
            .with_columns(__m=pl.col("method").replace_strict({m: i for i, m in enumerate(REQUIREMENT_METHODS)},
                                                              return_dtype=pl.Int32))

@@ -411,18 +411,6 @@ def test_a_linear_new_line_is_refused_with_both_ways_out(tmp_path_factory) -> No
         _step(tmp_path_factory, _ac(NEW, 180.0, {**TRIANGLE, "c2": ("A", "B", linear)}, x=1000.0, method=N_1))
 
 
-def test_outages_that_reserve_replaces_are_refused(tmp_path_factory) -> None:
-    """gA fails and gB has reserve for it, in the network of a line that the solve decides."""
-    ents, vals = _ac(NEW, 180.0, TRIANGLE, x=1000.0, method=N_1)
-    ents += [["reserve", "fast", None], ["group", "res", None], ["group__node", ["res", "B"], None], ["group__node", ["res", "A"], None],
-             ["reserve__upDown__group", ["fast", "up", "res"], None],
-             ["reserve__upDown__unit__node", ["fast", "up", "gA", "A"], None], ["reserve__upDown__unit__node", ["fast", "up", "gB", "B"], None]]
-    vals += [["reserve__upDown__group", ["fast", "up", "res"], "reserve_method", b64("large_failure_only")],
-             ["reserve__upDown__unit__node", ["fast", "up", "gA", "A"], "large_failure_ratio", b64(1.0)]]
-    with pytest.raises(FlexToolConfigError, match=r"cannot yet.*link.*gA"):
-        _step(tmp_path_factory, (ents, vals))
-
-
 def test_the_warning_of_an_insecure_solve_and_its_tables(tmp_path_factory, coded_log) -> None:
     """The two new lines to a new area: W-0411 names the 50 MW on A-C that the solve did not ask to avoid."""
     from tests.engine._unit_db import write_run_outputs

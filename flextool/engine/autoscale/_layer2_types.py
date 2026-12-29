@@ -242,6 +242,8 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # deployments are counted in units of the largest loss, their coefficient (InjectionPlan.units).
     "v_n_1_deployed": VarFamily(QuantityType.DIMENSIONLESS),
     "v_n_1_replaced": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_free_capacity.py add_variables: what new lines beside a failing one can take over, MW.
+    "v_free_capacity": VarFamily(QuantityType.POWER),
     # flextool/engine/model/_n_1_switched.py add_variables: change of the transfer of a line in whole units after an outage, in units
     # of the most that it can be, its coefficient (n_1_switched), and of the voltage angles of an area, radians as v_angle.
     "v_n_1_switched_flow": VarFamily(QuantityType.DIMENSIONLESS),
@@ -730,6 +732,8 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "n_1_deployment_limit": CstrFamily(QuantityType.POWER),
     "n_1_replacement": CstrFamily(QuantityType.POWER),
     "n_1_replaced_upper": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_free_capacity.py add_constraints
+    "reserve_free_capacity": CstrFamily(QuantityType.POWER),
 
     # ── Reserve.
     # flextool/engine/model/_reserve.py add_constraints

@@ -17,7 +17,17 @@ share of a transfer between the nodes of q that flows on l in the base network w
 A new line can join two *areas*, parts that the base network does not connect: after an outage the angles of an area shift by one more unknown
 (``v_n_1_area_angle``), but for one area of each network, and the transfers that leave an area add up to 0.
 
-An outage that splits the base network is not here: it splits whatever is built (``n_1_split``), and so does that of a new line between two areas.
+An outage that splits the base network counts as one that splits it whatever is built (``n_1_split``), and so does that of a new line between two areas.
+
+**What reserve replaces.**  After an outage that takes power from the node u (``n_1_injection``) the providers deploy y[n] at the nodes n, and the base network
+carries it to u.  With s = 1, −1 for downward reserve, and Φ the base network's::
+
+    flow of l after o  =  f_l + s · Σ_n (Φ[l,n] − Φ[l,u]) · y[n] + Σ_q φ[l,q] · Δu[q,o]  (− Δu[l,o] where l is old)
+    flow of a new line q after o  =  f_q − Δu[q,o],     and b_q · Δθ_q changes by  s · Σ_n (Φ[q,n] − Φ[q,u]) · y[n] + Σ_q' φ[q,q'] · Δu[q',o] + b_q · the shift of its areas
+    0  =  what the transfers take out of an area + s · (Σ_n y[n] in it − Σ_n y[n] where u is in it)
+
+A line that splits the network and has a ratio at u is one of these outages, of the nodes on the side of u (``n_1_side``), with the switched lines between two of them.
+A new line that leads out of the side keeps its flow, or counts with what it has free (:mod:`._free_capacity`).
 
 FlexData fields (None without a switched line in the network of an outage), c the case of the period:
 
@@ -34,6 +44,10 @@ FlexData fields (None without a switched line in the network of an outage), c th
 * ``n_1_switched_block`` ``(o, d, c)``: the outages that split the network when the solve takes the switched lines beside what fails out of it.  Their unknowns and
   rows are written for their own sake, whichever lines are protected: they keep such lines from going while what is left alone carries power.
 * ``n_1_switched_area`` ``(p, n, d, c, value)``: the areas (their first node by name n) with a shift that a new line p leaves (1) or enters (−1).
+* ``n_1_switched_injection`` ``(p, o, d, c, new, most, big_m, per_lost, apart)``: the switched lines p in the network of an outage o that reserve replaces.  Its largest
+  loss L is known when the model is built (``model/_n_1_injection.py``); then ``most_flow`` = ``most`` + L, ``big_m`` = ``big_m`` + ``per_lost`` · L, and Δu is at most L of a
+  new line and ``per_lost`` · L of an old one, as above.  ``apart``: a provider that only lines join to u that the solve may not have.  The factors of Δu are in ``n_1_switched_factor``.
+* ``n_1_switched_deployed`` ``(p, o, n, d, c, flow, angle)``: s · (Φ[p,n] − Φ[p,u]) of these lines, in the flow of an old line p or in the susceptance · angle difference of a new one.
 * ``n_1_in_service`` ``(p, d, c, units, whole, covered)``, ``n_1_listed_line`` ``(g, p)``, ``n_1_listed_outage`` ``(g, p, kind, name_of_all)``: the lines and links of each case with their number of
   circuits, and what N-1 security checks: for the factors of the network that the solve built (:func:`._n_1_security.apply_built_network`).
 """
@@ -61,6 +75,8 @@ _FACTOR = {"p": pl.Utf8, "o": pl.Utf8, "p_switched": pl.Utf8, "d": pl.Utf8, "c":
 _PAIR = {**_KEYS, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
 _CHANGE = {**_KEYS, "most": pl.Float64}
 _BLOCK = {"o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64}
+_INJECTION = {**_KEYS, "new": pl.Boolean, **dict.fromkeys(("most", "big_m", "per_lost"), pl.Float64), "apart": pl.Boolean}
+_DEPLOYED = {"p": pl.Utf8, "o": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "flow": pl.Float64, "angle": pl.Float64}
 _AREA = {"p": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "value": pl.Float64}
 
 Line = tuple[str, str, str, float]
@@ -86,6 +102,8 @@ class SwitchedLines:
     changes: list[tuple] = field(default_factory=list)
     blocks: list[tuple] = field(default_factory=list)
     areas: list[tuple] = field(default_factory=list)
+    injections: list[tuple] = field(default_factory=list)
+    deployed: list[tuple] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         d = self.flex_data
@@ -99,7 +117,7 @@ class SwitchedLines:
 
     @property
     def outages(self) -> set[str]:
-        """The outages with a switched line in their network."""
+        """The outages of lines and links with a switched line in their network."""
         return {o for _p, o, *_rest in self.lines}
 
     def new_lines(self, period: str, in_service: frozenset[str]) -> frozenset[str]:
@@ -112,12 +130,11 @@ class SwitchedLines:
         return _Case(self, d, c, step, base, new, old, phi) if new or old else None
 
     def set_fields(self) -> None:
-        if not self.lines:
-            return
         d = self.flex_data
         for name, rows, schema in (("n_1_switched", self.lines, _LINE), ("n_1_switched_factor", self.factors, _FACTOR),
-                                   ("n_1_switched_pair", self.changes, _CHANGE), ("n_1_switched_block", self.blocks, _BLOCK), ("n_1_switched_area", self.areas, _AREA)):
-            keys = [column for column, dtype in schema.items() if dtype != pl.Float64]
+                                   ("n_1_switched_pair", self.changes, _CHANGE), ("n_1_switched_block", self.blocks, _BLOCK), ("n_1_switched_area", self.areas, _AREA),
+                                   ("n_1_switched_injection", self.injections, _INJECTION), ("n_1_switched_deployed", self.deployed, _DEPLOYED)):
+            keys = [column for column, dtype in schema.items() if dtype not in (pl.Float64, pl.Boolean)]
             setattr(d, name, pl.DataFrame(rows, schema=schema, orient="row").sort(keys) if rows else None)
 
 
@@ -226,9 +243,7 @@ class _Case:
         into, d, c, names = self.into, self.d, self.c, self.names
         into.lines += [(names[r], name, d, c, own[r], factor[r], angle_own[r], angle_factor[r], most_flow[i], big_m[i], counted_in(moved[i]))
                        for i, r in enumerate(q)]
-        self.used.update(names[r] for r in q)
-        at, by = np.nonzero(self.wanted[:, None] & ((flow != 0.0) | (np.isin(rows, q)[:, None] & (angle != 0.0))))
-        into.factors += [(names[r], name, names[q[i]], d, c, flow[r, i], angle[r, i]) for r, i in zip(at, by)]
+        self._add_factors(name, q, self.wanted, flow, angle)
 
         most = np.minimum(np.abs(factor) * mw + np.abs(flow) @ moved, lost)
         most[np.isin(rows, [*self.switched, *([] if k is None else [k])])] = np.inf
@@ -238,6 +253,55 @@ class _Case:
         into.changes += [(names[r], name, d, c, float(most[r])) for r in np.flatnonzero(depends) if names[r] in into.protected]
         self.done[name] = depends
         return depends
+
+    def _add_factors(self, name: str, q: np.ndarray, wanted: np.ndarray, flow: np.ndarray, angle: np.ndarray) -> None:
+        """The rows of ``n_1_switched_factor`` of the *wanted* ``[line]`` after the outage *name*, from the factors ``[line, switched line]`` of the switched lines *q*."""
+        self.used.update(self.names[r] for r in q)
+        at, by = np.nonzero(wanted[:, None] & ((flow != 0.0) | (np.isin(np.arange(len(self.lines)), q)[:, None] & (angle != 0.0))))
+        self.into.factors += [(self.names[r], name, self.names[q[i]], self.d, self.c, flow[r, i], angle[r, i]) for r, i in zip(at, by)]
+
+    def injection(self, name: str, u: str, sign: float, providers: "set[str]", side: "frozenset[str] | None" = None, line: "str | None" = None) -> None:
+        """Add the outage *name* that takes power from the node *u*; reserve (*sign* −1: downward) or free capacity at the nodes *providers* replaces it.  *side*: the
+        nodes that are joined to u after the outage of the *line* that splits the network; without one all that lines can join to u."""
+        reach = side if side is not None else {n for n in self.into.nodes if self.network[n] == self.network[u]}
+        deploying = sorted(n for n in providers if n in reach and n != u)
+        inside = np.array([a in reach and b in reach and p != line for p, a, b, _b in self.lines], dtype=bool)
+        q = self.switched[inside[self.switched]]
+        if len(q) == 0 or not deploying:
+            return
+        itself = np.arange(len(self.lines))[:, None] == q
+        transfer = self.between[:, q]
+        flow = np.where(self.is_new[:, None], 0.0, transfer) - itself
+        angle = np.where(self.is_new[:, None], transfer, 0.0) + itself
+        for factor in (flow, angle):
+            factor[np.abs(factor) < ZERO] = 0.0
+        self._add_factors(name, q, self.wanted & inside, flow, angle)
+        reactance, apart = self._largest_reactance(u, deploying, q, line)
+        into, d, c = self.into, self.d, self.c
+        into.injections += [(self.names[r], name, d, c, bool(self.is_new[r]), self.most[r], self.big_m[i], self.susceptance[r] * reactance, apart)
+                            for i, r in enumerate(self.switched) if r in set(q.tolist())]
+        at = [self.at[n] for n in deploying]
+        shift = sign * (self.phi[:, at] - self.phi[:, [self.at[u]]])
+        for r in q:
+            for i in np.flatnonzero(np.abs(shift[r]) >= ZERO):
+                value = float(shift[r, i])
+                into.deployed.append((self.names[r], name, deploying[i], d, c, 0.0 if self.is_new[r] else value, value if self.is_new[r] else 0.0))
+
+    def _largest_reactance(self, u: str, nodes: list[str], q: np.ndarray, line: "str | None") -> tuple[float, bool]:
+        """The most that the reactance between u and one of the *nodes* can be with any of the switched lines *q* (:meth:`_reactance`), and whether only these join one of the
+        nodes to u.  Power from several nodes to u changes no angle difference by more than its sum times this."""
+        joined = [n for n in nodes if self.sure_part[n] == self.sure_part[u]]
+        apart = [n for n in nodes if n not in joined]
+        most = 0.0
+        if joined:
+            phi = transfer_factors(self.into.nodes, self.sure, tuple(("", n, u, 1.0) for n in joined))[len(self.sure):]
+            most = max(float(phi[r, self.at[n]] - phi[r, self.at[u]]) for r, n in enumerate(joined))
+        if apart:
+            lines = {self.names[r]: (*self.lines[r][1:3], 1.0 / self.susceptance[r]) for r in q}
+            paths = angle_differences(list(self.into.nodes), {p: (s, k, 1.0 / b) for p, s, k, b in self.sure if p != line},
+                                      {**lines, **{f"\0{n}": (n, u, 0.0) for n in apart}})
+            most = max(most, *(paths[f"\0{n}"] for n in apart))
+        return most, bool(apart)
 
     def _joined_by_sure_lines(self, ends: tuple[str, str], line: "int | None") -> bool:
         """Whether the nodes of what fails stay connected when the solve has none of the switched lines."""

@@ -31,10 +31,10 @@ FlexData fields:
 * ``n_1_side`` ``(o, n, d, c)``: of each line (or link inside the network) p of ``n_1_injection`` the cases in which its outage splits the
   network, with the nodes n of the part that the node of the outage is then in.  In the other cases o is no outage.
 * ``n_1_injection_line`` ``(o, p)``: the monitored lines p of these outages.
-* ``n_1_area`` ``(n, d, c, area)``: the connected part of the network that each node is in before an outage; without a line in service each is
-  one of its own.
-* ``n_1_transfer`` ``(p, n, d, c, value)``: Φ, the share of a power injected at node n that flows on the monitored line p (0 where it has no row);
-  only a difference of two nodes of one area means something.
+* ``n_1_area`` ``(n, d, c, area, base)``: the connected part of the network that each node is in before an outage, with every line that the solve may
+  have (*area*, a number) and without the new ones (*base*, its first node); without a line in service each is one of its own.
+* ``n_1_transfer`` ``(p, n, d, c, value)``: Φ, the share of a power injected at node n that flows on the monitored line p (0 where it has no row), of the
+  network without the new lines; only a difference of two nodes of one *base* means something.
 * ``n_1_line_group`` ``(p, g)``: the group of each monitored line, whose penalty it has.
 * ``n_1_unchecked`` ``(p, d, c)``: only in the data of the network that a solution built (:func:`apply_built_network`): the lines, and the links inside,
   of a network with a line built in part, for which nothing is known.  A reader never takes a missing pair for one without an effect before it has looked here.
@@ -60,7 +60,8 @@ import numpy as np
 import polars as pl
 
 from flextool import run_warnings
-from flextool.engine.input._axis_enums import utf8_select
+from flextool.engine.input._axis_enums import keys_utf8, utf8_select
+from flextool.engine.model import _reserve
 from flextool.engine.preprocess._line_graph import bridges, network_of
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
@@ -78,7 +79,7 @@ _PDT = ["p", "d", "t"]
 _UNAFFECTED = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "o": pl.Utf8}
 _SPLIT = {"o": pl.Utf8, "p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8, "sign": pl.Float64, "share": pl.Float64, "d": pl.Utf8, "c": pl.Int64}
 _SIDE = {"o": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64}
-_AREA = {"n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "area": pl.Int64}
+_AREA = {"n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "area": pl.Int64, "base": pl.Utf8}
 _TRANSFER = {"p": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "value": pl.Float64}
 _IN_SERVICE = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "units": pl.Float64, "whole": pl.Boolean, "covered": pl.Boolean}
 _OUTAGE = {"o": pl.Utf8, "p": pl.Utf8, "kind": pl.Utf8}
@@ -98,7 +99,7 @@ class _Topology:
     network: dict[str, str]                             # {node: the first node of its connected part}
 
 
-def _with_former_count(flex_data: FlexData, provider, source) -> None:
+def apply_former_count(flex_data: FlexData, provider, source) -> None:
     """Set ``p_connection_former_count`` of the lines and links that fail by one circuit, in the N-1 outages or for a large-failure reserve."""
     outages = _provider_get(provider, "input/n_1_outage")
     members = [] if outages is None else outages.filter(pl.col("kind").is_in([CIRCUIT, LINK_UNIT]))["process"].to_list()
@@ -251,6 +252,8 @@ class _Outages:
     what: dict[str, tuple[str, str]]
     #: ``(line, period, case)``: of the outage of one of its circuits only its own row is there (*covered*, module docstring).
     covered: set[tuple[str, str, int]]
+    #: ``{(period, case): the switched lines}`` of the cases that have any.
+    blocks: dict[tuple[str, int], object]
 
 
 def _mixed_steps(flex_data: FlexData, cases: list, steps: pl.DataFrame, links: set[str]) -> set[tuple[str, str, int]]:
@@ -283,6 +286,7 @@ def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, c
     pairs without an effect are in ``pairs`` too, so that one that is missing there is one that nothing was found out about."""
     pairs, split_rows, splits, what_fails, own_row = [], [], [], {}, set()
     name_of_all = dict(outages.select("process", "name_of_all").iter_rows())
+    blocks = {}
     unaffected: dict[tuple[str, str, int], str] = {}
     for d, c, in_service, several in cases:
         new = frozenset() if switched is None else switched.new_lines(d, in_service)
@@ -376,9 +380,9 @@ def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, c
             if block is not None:
                 pairs.append(block.pairs_of_new_lines([p for p in of_group if p in new], names, alone))
         if block is not None:
-            block.close()
+            blocks[d, c] = block
     return _Outages(pl.concat(pairs or [pl.DataFrame(schema=_PAIR)]).unique(subset=["p", "o", "d", "c"], maintain_order=True),
-                    pl.DataFrame([(*at, o) for at, o in sorted(unaffected.items())], schema=_UNAFFECTED, orient="row"), split_rows, splits, what_fails, own_row)
+                    pl.DataFrame([(*at, o) for at, o in sorted(unaffected.items())], schema=_UNAFFECTED, orient="row"), split_rows, splits, what_fails, own_row, blocks)
 
 
 def _outage_frame(what: dict[str, tuple[str, str]]) -> pl.DataFrame:
@@ -403,9 +407,8 @@ def _set_factors(flex_data: FlexData, net: _Network, found: _Outages, others: "s
 
 
 def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
-    """Set the N-1 fields (module docstring) after :func:`._dc_network.apply_dc_network`, without a group with ``transfer_method``
-    *dc_power_flow_n_1* only ``p_connection_former_count``, which the reserve reads too."""
-    _with_former_count(flex_data, provider, source)
+    """Set the N-1 fields (module docstring) after :func:`._dc_network.apply_switched_lines`, :func:`apply_former_count` and
+    :func:`._free_capacity.apply_free_capacity`; nothing without a group with ``transfer_method`` *dc_power_flow_n_1*."""
     monitored = _provider_get(provider, "input/n_1_monitored")
     outages = _provider_get(provider, "input/n_1_outage")
     if monitored is None or outages is None or flex_data.dc_line_period is None:
@@ -423,23 +426,16 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     what_fails = {o: (p, kind) for o, p, kind in injections.filter(~pl.col("splits")).select("outage", "process", "kind").iter_rows()} | found.what
 
     # A splitting line or link with a ratio is an outage for each side that has one.
-    kind_after_split = dict(injections.filter("splits").select("outage", "kind").iter_rows())
+    after_split = {o: (p, kind) for o, p, kind in injections.filter("splits").select("outage", "process", "kind").iter_rows()}
     replaced: dict[tuple[str, str], list[tuple[str, str]]] = {}         # {(group, line): [(outage, its node)]}
     for group, p, outage, n in injections.filter("splits").select("group", "process", "outage", "node").iter_rows():
         replaced.setdefault((group, p), []).append((outage, n))
-    base = {(d, c): in_service - (frozenset() if switched is None else switched.new_lines(d, in_service)) for d, c, in_service, _several in cases}
-    sides: dict[tuple[str, str, int], list[str]] = {}
-    split = set()
-    for group, p, _outage, d, c in found.splits:
-        if (group, p) not in replaced:
-            split.add(p)
-            continue
-        left = network_of(net.nodes, [(s, k) for name, s, k, _b in net.topology(base[d, c]).lines if name != p])
-        for o, u in replaced[group, p]:
-            what_fails[o] = p, kind_after_split[o]
-            sides[o, d, c] = [n for n in net.nodes if left[n] == left[u]]
-    if split:
+    in_case = {(d, c): in_service for d, c, in_service, _several in cases}
+    base = {(d, c): in_service - (frozenset() if switched is None else switched.new_lines(d, in_service)) for (d, c), in_service in in_case.items()}
+    if split := {p for group, p, *_rest in found.splits if (group, p) not in replaced}:
         run_warnings.note("W-0410", sorted(split), per_run=True)
+    sides = _sides(net, [(p, d, c, replaced[group, p]) for group, p, _outage, d, c in found.splits if (group, p) in replaced], base, in_case)
+    what_fails |= {o: after_split[o] for o, _d, _c in sides}
     if unlisted is not None:
         splits_unlisted: dict[str, set[tuple[str, int]]] = {}
         for at in base:
@@ -455,6 +451,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
         p_post_outage_rating_ratio_from_source(source, period_filter=flex_data.dt), flex_data.dt)
     _set_factors(flex_data, net, found, set() if switched is None else switched.outages)
     if switched is not None:
+        _add_injections(flex_data, found.blocks, injections, sides)
         switched.set_fields()
         flex_data.n_1_in_service = pl.DataFrame([(p, d, c, dict(several).get(p, 1.0), (p, d, c) in whole, (p, d, c) in found.covered) for d, c, there, several in cases for p in sorted(there)],
                                                 schema=_IN_SERVICE, orient="row")
@@ -466,9 +463,8 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
             {"outage": "o", "process": "p", "node": "n", "reserve": "r", "updown": "ud", "reserve_group": "g"})
         flex_data.n_1_injection_line = (injections.select("group", pl.col("outage").alias("o")).join(monitored, on="group")
                                         .select("o", pl.col("process").alias("p")).unique().sort("o", "p"))
-        _set_transfers(flex_data, net, base, sorted(set(flex_data.n_1_injection_line["p"].to_list())))
-    if sides:
-        flex_data.n_1_side = pl.DataFrame([(o, n, d, c) for (o, d, c), side in sorted(sides.items()) for n in side], schema=_SIDE, orient="row")
+        _set_transfers(flex_data, net, base, in_case)
+    _set_sides(flex_data, sides)
     # With lines that the solve decides, all of them: the network that it builds can have an outage that this one does not.
     protected = pl.concat([found.pairs.select("p") if switched is None else monitored.select(p="process"), *([flex_data.n_1_injection_line.select("p")] if injections.height > 0 else [])]).unique()
     if protected.height == 0 and injections.height == 0:
@@ -484,6 +480,9 @@ def apply_built_network(flex_data: FlexData, unbuilt: pl.DataFrame, in_part: pl.
     """Give a copy of the data the factors of the network without the lines *unbuilt* ``(p, d)``: that of a solution, in which no line is switched any
     more.  Its cases keep their numbers, what an outage of circuits or poles takes away is what the solve counted, and ``n_1_pair`` has every pair that was looked at.
 
+    The outages that reserve replaces have the sides, the areas and the factors of that network too; a line that no longer splits it, because a new one is there, is none of
+    them, and those in a network with a line built in part have a node without an area.
+
     A network with a line built *in part* ``(p, d)`` has no flows after an outage.  Its lines and the links inside it are left out, and ``n_1_unchecked`` has them:
     a reader that finds no pair of them knows that nothing was checked."""
     listed, lines = (utf8_select(frame, ("g", "p", *others)).rename({"g": "group", "p": "process"}) for frame, others in (
@@ -491,7 +490,7 @@ def apply_built_network(flex_data: FlexData, unbuilt: pl.DataFrame, in_part: pl.
     there = flex_data.n_1_in_service.with_columns(pl.col("p", "d").cast(pl.Utf8)).join(unbuilt, on=["p", "d"], how="anti", maintain_order="left")
     net = _Network(flex_data, listed)
     broken = set(in_part.select("p", "d").iter_rows())
-    cases, unchecked = [], []
+    cases, unchecked, unknown = [], [], {}
     for (d, c), rows in there.group_by("d", "c", maintain_order=True):
         in_service = set(rows["p"].to_list())
         network = network_of(net.nodes, [(s, k) for _p, s, k, _b in net.in_order(in_service)])
@@ -499,14 +498,28 @@ def apply_built_network(flex_data: FlexData, unbuilt: pl.DataFrame, in_part: pl.
         ends = {p: net.lines[p][1:3] if p in net.lines else net.link_ends.get(p) for p in in_service}
         left_out = {p for p, at in ends.items() if at is not None and network[at[0]] == network[at[1]] and network[at[0]] in without_flows}
         unchecked += [(p, d, c) for p in sorted(left_out)]
+        unknown[d, c] = {n for n in net.nodes if network[n] in without_flows}
         cases.append((d, c, frozenset(in_service - left_out), tuple((p, n) for p, n in rows.select("p", "units").iter_rows() if n > ONE_UNIT)))
     whole = frozenset(there.filter("whole").select("p", "d", "c").iter_rows())
     found = _outages_of(net, lines, listed, cases, whole, covered=set(there.filter("covered").select("p", "d", "c").iter_rows()), every=True)
     _set_factors(flex_data, net, found)
+    if flex_data.n_1_injection is not None:
+        in_case = {(d, c): in_service for d, c, in_service, _several in cases}
+        if flex_data.n_1_side is not None:
+            of_lines = flex_data.n_1_injection.filter(pl.col("o").is_in(flex_data.n_1_side["o"].unique().to_list()))
+            named: dict[str, list[tuple[str, str]]] = {}
+            for o, p, u in of_lines.select("o", "p", "n").iter_rows():
+                named.setdefault(p, []).append((o, u))
+            sides = _sides(net, [(p, d, c, named[p]) for p, d, c in sorted({(p, d, c) for _g, p, _o, d, c in found.splits}) if p in named], in_case, in_case)
+            _set_sides(flex_data, sides)
+            nowhere = set(of_lines["o"].to_list()) - {o for o, _d, _c in sides}
+            flex_data.n_1_injection = flex_data.n_1_injection.filter(~pl.col("o").is_in(sorted(nowhere)))
+        _set_transfers(flex_data, net, in_case, in_case, unknown)
     flex_data.n_1_outage = _outage_frame({o: (p, kind) for o, p, kind in utf8_select(flex_data.n_1_outage, ("o", "p", "kind")).iter_rows()} | found.what)
     flex_data.n_1_in_service = there
     flex_data.n_1_unchecked = pl.DataFrame(unchecked, schema=_UNCHECKED, orient="row") if unchecked else None
-    for name in ("dc_line_switched", "n_1_switched", "n_1_switched_factor", "n_1_switched_pair", "n_1_switched_area", "n_1_switched_block"):
+    for name in ("dc_line_switched", "n_1_switched", "n_1_switched_factor", "n_1_switched_pair", "n_1_switched_area", "n_1_switched_block", "n_1_switched_injection",
+                 "n_1_switched_deployed"):
         setattr(flex_data, name, None)
 
 
@@ -518,13 +531,64 @@ def _injections(flex_data: FlexData, provider) -> pl.DataFrame:
     return listed.join(ends, left_on=["process", "node"], right_on=["p", "n"], how="semi", maintain_order="left")
 
 
-def _set_transfers(flex_data: FlexData, net: _Network, base: dict[tuple[str, int], frozenset[str]], at_risk: list[str]) -> None:
-    """``n_1_area`` and ``n_1_transfer`` of the lines *at_risk*: Φ where it is not 0, of the networks *base* of the cases."""
+def _sides(net: _Network, splits: list[tuple[str, str, int, list[tuple[str, str]]]], base: dict[tuple[str, int], frozenset[str]],
+           in_case: dict[tuple[str, int], frozenset[str]]) -> dict[tuple[str, str, int], frozenset[str]]:
+    """``{(outage, period, case): the nodes on its side}`` of the lines and links whose outage splits the network of the lines *base*, *splits* ``(line, period, case,
+    [(outage, its node u)])``.
+
+    The side is what the lines of the base network still join to u, and the parts that new lines (the others *in_case*) can join to it and to nothing that they can join
+    to the other end.  A part that they can join to both ends is on neither side: what it brings is not known."""
+    out = {}
+    for p, d, c, outages in splits:
+        left = network_of(net.nodes, [(s, k) for name, s, k, _b in net.topology(base[d, c]).lines if name != p])
+        new = [(left[s], left[k]) for name, s, k, _b in net.in_order(in_case[d, c] - base[d, c]) if name != p]
+        ends = net.lines[p][1:3] if p in net.lines else net.link_ends[p]
+        for o, u in outages:
+            other = ends[1] if u == ends[0] else ends[0]
+            beyond = network_of(tuple(sorted(set(left.values()))), [(a, b) for a, b in new if left[u] not in (a, b)])
+            mine = {left[u], *(x for pair in new for x in pair if left[u] in pair)}
+            joined = {beyond[a] for a in mine - {left[u]}} - {beyond[left[other]]}
+            out[o, d, c] = frozenset(n for n in net.nodes if left[n] == left[u] or beyond[left[n]] in joined)
+    return out
+
+
+def _set_sides(flex_data: FlexData, sides: dict[tuple[str, str, int], frozenset[str]]) -> None:
+    flex_data.n_1_side = pl.DataFrame([(o, n, d, c) for (o, d, c), side in sorted(sides.items()) for n in sorted(side)], schema=_SIDE, orient="row") if sides else None
+
+
+def _add_injections(flex_data: FlexData, blocks: dict, injections: pl.DataFrame, sides: dict[tuple[str, str, int], frozenset[str]]) -> None:
+    """The switched lines in the network of each of the *injections*, in the *blocks* of the cases, with the nodes that hold reserve for it or have free capacity."""
+    providers: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+    if flex_data.reserve_upDown_group is not None and flex_data.process_reserve_upDown_node_active is not None and flex_data.group_node is not None:
+        for p, r, ud, n, g in keys_utf8(_reserve._providers_by_group(flex_data, _reserve._group_nodes(flex_data)), ["p", "r", "ud", "n", "g"]).iter_rows():
+            providers.setdefault((r, ud, g), []).append((p, n))
+    free: dict[tuple[str, str], set[str]] = {}
+    if flex_data.reserve_free_line is not None:
+        for k, u, node in flex_data.reserve_free_line.select("p_fail", "n", "node").unique().iter_rows():
+            free.setdefault((k, u), set()).add(node)
+    rows = injections.select("outage", "process", "node", "reserve", "updown", "reserve_group", "splits").unique().sort("outage").rows()
+    for (d, c), block in blocks.items():
+        for o, p, u, r, ud, g, splits in rows:
+            side = sides.get((o, d, c))
+            if splits and side is None:
+                continue
+            nodes = {n for q, n in providers.get((r, ud, g), ()) if q != p} | (free.get((p, u), set()) if splits else set())
+            block.injection(o, u, -1.0 if ud == "down" else 1.0, nodes, side, p if splits else None)
+        block.close()
+
+
+def _set_transfers(flex_data: FlexData, net: _Network, base: dict[tuple[str, int], frozenset[str]], in_case: dict[tuple[str, int], frozenset[str]],
+                   unknown: "dict[tuple[str, int], set[str]] | None" = None) -> None:
+    """``n_1_area`` of the lines *in_case*, without the nodes *unknown* ``{(period, case): nodes}``, and ``n_1_transfer`` of the monitored lines of ``n_1_injection_line``: Φ
+    where it is not 0, of the networks *base* of the cases."""
     areas, transfers = [], []
+    at_risk = sorted(set(flex_data.n_1_injection_line["p"].to_list()))
     for (d, c), in_service in base.items():
         of_base = net.topology(in_service)
-        number = {first: a for a, first in enumerate(sorted(set(of_base.network.values())))}
-        areas += [(n, d, c, number[of_base.network[n]]) for n in net.nodes]
+        network = of_base.network if in_case[d, c] == in_service else network_of(net.nodes, [(s, k) for _p, s, k, _b in net.in_order(in_case[d, c])])
+        number = {first: a for a, first in enumerate(sorted(set(network.values())))}
+        out = set() if unknown is None else unknown.get((d, c), set())
+        areas += [(n, d, c, number[network[n]], of_base.network[n]) for n in net.nodes if n not in out]
         names = np.array([name for name, *_rest in of_base.lines], dtype=object)
         rows = np.flatnonzero(np.isin(names, at_risk))
         line, node = np.nonzero(np.abs(of_base.phi[rows]) >= ZERO)
@@ -552,4 +616,4 @@ def _pairs(lines: list[str], outages: list[str], d: str, c: int, columns: list[t
                         schema=_PAIR), without
 
 
-__all__ = ["apply_built_network", "apply_n_1_security"]
+__all__ = ["apply_built_network", "apply_former_count", "apply_n_1_security"]

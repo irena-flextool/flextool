@@ -157,8 +157,8 @@ LARGE_MODULES: dict[str, int] = {
     # One function (native_run_model, the ordered per-roll emits); a phased refactor is planned separately (item 1048).
     "flextool/engine/solve/_run_model/_native_run_model.py": 1589,
     # One topic (the reserve requirements and what their providers can hold); three parts of the n-1 rows are functions of their own now
-    # because N-1 security of the DC power flow (_n_1_injection) counts the same loss.
-    "flextool/engine/model/_reserve.py": 1525,
+    # because N-1 security of the DC power flow (_n_1_injection) counts the same loss, and the largest failure of each process is there because its bounds need it.
+    "flextool/engine/model/_reserve.py": 1595,
     # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),
     # eleven lines over the limit.
     "flextool/process_inputs/read_self_describing_excel.py": 1511,

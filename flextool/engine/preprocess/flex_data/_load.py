@@ -57,7 +57,8 @@ from flextool.engine.preprocess.flex_data._readers import (
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._coarse import _apply_coarse_frames, _apply_coarse_process_frames
 from flextool.engine.preprocess.flex_data._dc_network import apply_dc_line_outages, apply_dc_network, apply_switched_lines
-from flextool.engine.preprocess.flex_data._n_1_security import apply_n_1_security
+from flextool.engine.preprocess.flex_data._free_capacity import apply_free_capacity
+from flextool.engine.preprocess.flex_data._n_1_security import apply_former_count, apply_n_1_security
 from flextool.engine.preprocess.flex_data._load_topology import (
     _load_inflow_unmargined,
     _load_node,
@@ -881,6 +882,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # The steps in which a DC power-flow line is out, and with them the N-1 factors of each step's network.
         apply_dc_line_outages(flex_data)
         apply_switched_lines(flex_data, db_reader, provider)
+        apply_former_count(flex_data, provider, db_reader)
+        apply_free_capacity(flex_data, db_reader)
         apply_n_1_security(flex_data, provider, db_reader)
 
         _warn_fractional_integer_unit_counts(flex_data, db_reader)

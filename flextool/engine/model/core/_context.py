@@ -378,6 +378,7 @@ class _Build:
     n_1_injection_rows: pl.DataFrame | None = None     # (p, o, d, t)
     v_n_1_deployed: Var | None = None
     v_n_1_replaced: Var | None = None
+    v_free_capacity: Var | None = None           # (r, ud, g, p_fail, d, t): what new lines beside a failing one can take over (_free_capacity)
     # Lines in whole units after an outage (_n_1_switched): the cells (p, o, d, t) of its rows, Δu and the shift of the angles of an area.
     n_1_switched_cells: pl.DataFrame | None = None
     v_n_1_switched_flow: Var | None = None

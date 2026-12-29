@@ -186,4 +186,32 @@ def fewest_units(d: FlexData, procs: set[str]) -> "pl.DataFrame | None":
                 (pl.col("most") / pl.col("size") + 1e-9).floor()).otherwise(pl.col("mw") / pl.col("size")))))
 
 
-__all__ = ["NO_CAPACITY", "ONE_UNIT", "fewest_units", "former_count", "from_zero", "in_network", "line_capacity", "most_capacity", "units_in_service"]
+def _on_steps(param: "Param | None", procs: pl.DataFrame, d: FlexData, default: float) -> pl.DataFrame:
+    """``(p, d, t, value)`` (p Utf8) of *param* over *procs* ``(p)`` × dt, *default* where it has no row."""
+    grid = procs.select(pl.col("p").cast(pl.Utf8)).unique().join(d.dt.select("d", "t"), how="cross")
+    if param is None:
+        return grid.with_columns(value=pl.lit(default))
+    rows = promote_param_to_dt(param, d.dt).with_columns(pl.col("p").cast(pl.Utf8)).select("p", "d", "t", "value").collect()
+    return grid.join(rows, on=["p", "d", "t"], how="left").with_columns(pl.col("value").cast(pl.Float64).fill_null(default))
+
+
+def line_rates(d: FlexData, procs: pl.DataFrame, ratio: "Param | None") -> pl.DataFrame:
+    """``(p, d, t, available, rate)`` (p Utf8): ``availability`` and ``availability`` · *ratio* (post_outage_rating_ratio), the capacity and
+    the rating after an outage per unit of capacity.  Those of a coarse process are the means over its coarse step, in every
+    row: its flow is constant over the step, and its capacity holds for that mean (maxFlow_coarse)."""
+    out = (_on_steps(d.p_process_availability, procs, d, 1.0)
+           .join(_on_steps(ratio, procs, d, 1.0), on=["p", "d", "t"], suffix="_r")
+           .select("p", "d", "t", available="value", rate=pl.col("value") * pl.col("value_r")))
+    steps = getattr(d, "process_coarse_step", None)
+    if steps is None or steps.height == 0:
+        return out
+    steps = steps.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "b_first", "t")), pl.col("w").cast(pl.Float64))
+    keyed = out.with_columns(__d=pl.col("d").cast(pl.Utf8), __t=pl.col("t").cast(pl.Utf8))
+    joined = keyed.join(steps.rename({"d": "__d", "t": "__t"}), on=["p", "__d", "__t"], how="left")
+    return joined.with_columns(
+        pl.when(pl.col("w").is_null()).then(pl.col(c)).otherwise(
+            (pl.col(c) * pl.col("w")).sum().over("p", "__d", "b_first")).alias(c)
+        for c in ("available", "rate")).select(out.columns)
+
+
+__all__ = ["NO_CAPACITY", "ONE_UNIT", "fewest_units", "former_count", "from_zero", "in_network", "line_capacity", "line_rates", "most_capacity", "units_in_service"]

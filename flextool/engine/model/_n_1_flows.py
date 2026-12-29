@@ -21,12 +21,12 @@ import polars as pl
 
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.model._n_1_deployment import most_deployed
-from flextool.engine.model._n_1_injection import CELL, InjectionPlan, nothing_elsewhere, shifts
-from flextool.engine.model._n_1_security import injection_plan, line_rates, overload_cells
+from flextool.engine.model._n_1_injection import InjectionPlan, nothing_elsewhere, shifts
+from flextool.engine.model._n_1_security import injection_plan, overload_cells
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
-from flextool.engine.output._reserve_report import held_reserve, failure_losses
-from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY
+from flextool.engine.output._reserve_report import failure_losses, free_capacity, held_reserve
+from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY, line_rates
 from flextool.engine.preprocess.flex_data._n_1_security import apply_built_network
 from flextool.process_outputs._derived_params import entity_capacity_long
 
@@ -52,13 +52,15 @@ def as_built(d: "FlexData", sol: "Solution") -> "FlexData":
     decided on no line in whole units.  The rows of the model have the factors of the network without the new lines, and unknowns for the rest.
 
     A network in which relaxed integers built a line in part has no flows after an outage in the period: its lines are ``n_1_unchecked``, and
-    are never taken for lines that an outage leaves as they were.  ``n_1_rows`` are the lines and steps that the solution
+    are never taken for lines that an outage leaves as they were.  ``n_1_plan_of_model`` is the plan of the outages that reserve replaces, whose variables the solution
+    has: what they deploy was chosen for the network that it built.  ``n_1_rows`` are the lines and steps that the solution
     has an overload for, which is read by them: the rows of the model do not follow from the network that was built."""
     if d.n_1_in_service is None or d.dc_line_switched is None:
         return d
     lines = named(var_values(sol, d, "v_line_in_service"), "p", "d", "value")
     built = copy.copy(d)
     built.n_1_rows = overload_cells(d).with_columns(o=pl.lit(""))
+    built.n_1_plan_of_model = injection_plan(d)
     apply_built_network(built, lines.filter(pl.col("value") < IN_PART).select("p", "d"),
                         lines.filter(pl.col("value").is_between(IN_PART, 1.0 - IN_PART)).select("p", "d"))
     return built
@@ -236,7 +238,6 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
     if chosen is not None:
         chosen = (named(chosen, "o", "n", "d", "t", "value").join(found.units.rename({"value": "unit"}), on=["o", "d"], how="left")
                   .with_columns(pl.col("value") * pl.col("unit")))
-    with_variable = found.factors.select(*CELL, "n").unique()
     at_u = {key for part in found.failing.values() if (rows := nothing_elsewhere(part)) is not None
             for key in rows.select(pl.col("r", "ud", "g", "p_fail").cast(pl.Utf8)).iter_rows()}
     for row in outages.iter_rows(named=True):
@@ -253,7 +254,7 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
         # The providers without a variable, per case.
         direct, behind = np.zeros_like(variable), np.zeros_like(variable)
         place = {n: i for i, n in enumerate(nodes["n"])}
-        free = there.join(with_variable.filter(pl.col("o") == name), on=["d", "c", "n"], how="anti")
+        free = there.join(found.with_variable.filter(pl.col("o") == name), on=["d", "c", "n"], how="anti")
         for part, mw in ((free, direct), (there.join(free, on=there.columns, how="anti"), behind)):
             for period, case, p, n in part.iter_rows():
                 at = steps.of_case.get((period, case), ())
@@ -299,10 +300,12 @@ def _deploy_the_most(d: "FlexData", sol: "Solution", steps: Steps, found: Inject
 def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
     """``(o, r, ud, g, f, d, t, need, uncovered)`` MW: the outages of units, storages, links that leave the network and lines that split it, with the steps in
     which reserve does not cover them: of *need*, the loss and the reserve that fails with it, the part *uncovered* has nothing that can
-    come to the node of the outage.  None without any."""
+    come to the node of the outage.  None without any.  With lines in whole units: in the network that the solve built, and :func:`_uncovered_in_the_model`."""
+    d = as_built(d, sol)
+    in_the_model = _uncovered_in_the_model(d, sol, steps)
     found = injection_plan(d)
     if found is None:
-        return None
+        return in_the_model
     short = [key for key, steps_short in _shortfalls(d, sol, steps, found.outages).items() if steps_short.any()]
     outages = found.outages.filter(pl.concat_list("r", "ud", "g").is_in([list(key) for key in short])) if short else found.outages.clear()
     parts = []
@@ -312,7 +315,45 @@ def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFr
             parts.append(steps.frame[at].select("d", "t").with_columns(
                 *(pl.lit(row[c]).alias(name) for name, c in (("o", "o"), ("r", "r"), ("ud", "ud"), ("g", "g"), ("f", "p_fail"))),
                 need=pl.Series(replaced.need[at]), uncovered=pl.Series(replaced.uncovered[at])))
-    return pl.concat(parts).select("o", "r", "ud", "g", "f", "d", "t", "need", "uncovered") if parts else None
+    parts = [part.select(_UNCOVERED) for part in parts] + ([] if in_the_model is None else [in_the_model])
+    return pl.concat(parts) if parts else None
+
+
+_UNCOVERED = ("o", "r", "ud", "g", "f", "d", "t", "need", "uncovered")
+
+
+def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
+    """The rows of :func:`uncovered_losses` that the network that was built does not say: of a line that splits the network for the model, but not with the new lines that it built,
+    and of the outages in a network with a line built in part.  The reserve that counts for them is what the requirement row has, v_n_1_replaced, or without one the reserve of
+    the group and what the new lines beside the line have free.  Where another failure sets the shortfall the row does not bind, and the part can be more than what is missing: the safe side."""
+    model = getattr(d, "n_1_plan_of_model", None)
+    if model is None:
+        return None
+    built, keys = injection_plan(d), ["o", "d", "t"]
+    left = model.steps if built is None else model.steps.join(built.steps, on=keys, how="anti", maintain_order="left")
+    left = left.join(steps.frame.select("d", "t"), on=["d", "t"], how="semi", maintain_order="left")
+    outages = model.outages.join(left, on="o", how="semi", maintain_order="left")
+    short = _shortfalls(d, sol, steps, outages) if outages.height > 0 else {}
+    if not any(steps_short.any() for steps_short in short.values()):
+        return None
+    held_mw = held_reserve(d, sol)
+    fails, total = _what_fails(d, sol, steps, outages, held_mw), _held(steps, outages, held_mw)[1]
+    label = outages.select("r", "ud", "g", "p_fail")
+    replaced, free = var_values(sol, d, "v_n_1_replaced"), free_capacity(d, sol)
+    in_a_block = np.zeros((label.height, steps.frame.height)) if replaced is None else steps.grid(replaced.with_columns(there=pl.lit(1.0)), label, "there")
+    counted = steps.grid(replaced, label)
+    beside = np.zeros_like(counted) if free is None else steps.grid(free.rename({"f": "p_fail"}), label)
+    parts = []
+    for i, row in enumerate(outages.iter_rows(named=True)):
+        lost, need, _left = fails[row["o"]]
+        group = row["r"], row["ud"], row["g"]
+        missing = need - np.where(in_a_block[i] > 0.0, counted[i], total[group] + beside[i])
+        at = np.flatnonzero(short[group] & steps.at(left.filter(pl.col("o") == row["o"])) & (lost > NO_LOSS) & (missing > NO_LOSS))
+        if len(at) > 0:
+            parts.append(steps.frame[at].select("d", "t").with_columns(
+                *(pl.lit(row[c]).alias(name) for name, c in (("o", "o"), ("r", "r"), ("ud", "ud"), ("g", "g"), ("f", "p_fail"))),
+                need=pl.Series(need[at]), uncovered=pl.Series(missing[at])).select(_UNCOVERED))
+    return pl.concat(parts) if parts else None
 
 
 def replaced_after_split(d: "FlexData", sol: "Solution", steps: Steps) -> dict[str, np.ndarray]:
@@ -421,7 +462,7 @@ def _ratings(d: "FlexData", sol: "Solution", steps: Steps, lines: pl.DataFrame) 
     """``rating`` of :class:`OutageFlows` of the *lines* ``(p)``."""
     capacity = entity_capacity_long(d, sol).select(p="e", d="d", value="total")
     with np.errstate(invalid="ignore"):         # an unlimited capacity in a step of rate 0
-        rating = steps.grid(line_rates(d, lines), lines, "rate") * steps.grid(capacity, lines, per=("d",))
+        rating = steps.grid(line_rates(d, lines, d.p_post_outage_rating_ratio), lines, "rate") * steps.grid(capacity, lines, per=("d",))
     return np.where(rating < NO_CAPACITY, 0.0, rating)
 
 

@@ -23,7 +23,7 @@ import polars as pl
 from polar_high import Param, Sum, Where
 from polar_high.engine import Var
 
-from flextool.engine.input._axis_enums import rename_to_axis, schema_dtype, keys_utf8
+from flextool.engine.input._axis_enums import frame_of, keys_utf8, rename_to_axis, schema_dtype
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.model import _capacity, _coarse_flows, _dc_power_flow, _failure, _reserve_market
 from flextool.engine.model._common import (
@@ -31,6 +31,7 @@ from flextool.engine.model._common import (
 )
 from flextool.engine.model._reserve_connection import _add_connection_reserve_constraints
 from flextool.engine.input._param_shapes import promote_param_to_dt
+from flextool.engine.preprocess.flex_data._dc_network import most_power
 from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT
 
 if TYPE_CHECKING:
@@ -162,7 +163,7 @@ def drop_groups_without_nodes(d) -> None:
 
 
 def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, per_process_max: bool = False,
-                            share: "Param | None" = None, part: "dict | None" = None) -> "pl.LazyFrame | None":
+                            share: "Param | None" = None, part: "dict | None" = None, of_each: bool = False) -> "pl.LazyFrame | None":
     """Largest value of one flow-driven reserve requirement, per ``(r, ud, g, d, t)`` (Utf8 keys).
 
     The requirement Σ v_flow · unitsize · ratio over the arcs whose ``side`` (``"sink"`` or ``"source"``)
@@ -173,7 +174,8 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
     the max over processes (the n-1 requirement: one row per failing process), each × its ``share`` ``(p, d, t)``
     (the part of it that fails, ``_failure.failing_share``; 1 without a row); of *part* (:func:`_n_1_failing`) at most ``most`` of its row in
     ``exact``, and in place of the flow the ``value`` of its row in ``full``, a full subunit; otherwise the sum over
-    all arcs (the dynamic requirement).  On the source side the bound of an arc in process_source_sink_eff is
+    all arcs (the dynamic requirement).  With *of_each* the bound of each process: ``p`` is a key too.  An AC line in whole units carries no more than the units that it can have
+    (``_dc_network.most_power``), also without limits of its own.  On the source side the bound of an arc in process_source_sink_eff is
     multiplied by the full-load draw per unit of flow, ``slope + section`` (:func:`_with_full_load_draw`):
     the requirement counts the flow drawn from the node, ``v_flow · slope + v_online · section``, and
     ``v_online ≤ p_flow_upper``.  None when there is nothing to sum.
@@ -201,6 +203,7 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
     upper = promote_param_to_dt(fu, d.dt)
     upper = keys_utf8(upper.select("p", "source", "sink", "d", "t", "value"), ["p", "source", "sink", "d", "t"])
     us_lf = keys_utf8(us.frame.lazy().select("p", "value"), ["p"]).rename({"value": "__us"})
+    upper = _within_whole_units(d, upper)
     bound = (sel.join(arcs, on=["p", "n"], how="inner")
              .join(upper, on=["p", "source", "sink"], how="inner")
              .join(us_lf, on="p", how="inner")
@@ -236,8 +239,21 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
         if full is not None:
             subunit = keys_utf8(full.lazy().rename({"p_fail": "p"}).select(*keys, "value"), keys)
             by_process = pl.concat([by_process.select(*keys, "value").join(subunit, on=keys, how="anti"), subunit])
+        if of_each:
+            return by_process.select(*keys, "value")
         return (by_process.group_by("r", "ud", "g", "d", "t").agg(pl.col("value").max()))
     return bound.group_by("r", "ud", "g", "d", "t", maintain_order=True).agg(pl.col("value").sum())
+
+
+def _within_whole_units(d, upper: pl.LazyFrame) -> pl.LazyFrame:
+    """*upper* ``(p, source, sink, d, t, value)`` [units of unitsize], with the value of the AC lines whose whole units a row bounds (``line_in_service_max``) at most what these can
+    carry.  Without a limit of its own such a line has ``max_flow_for_unconstrained_variables`` in p_flow_upper."""
+    bounded = [frame for units in (d.p_new_line_one_unit, d.p_dc_line_most_units) if (frame := frame_of(units, nonempty=True)) is not None]
+    if not bounded:
+        return upper
+    lines = pl.concat([keys_utf8(frame.select("p"), ["p"]) for frame in bounded]).unique()
+    most = (most_power(d, lines).join(keys_utf8(d.p_unitsize.frame, ["p"]).select("p", size="value"), on="p").select("p", "d", __most=pl.col("most") / pl.col("size")))
+    return upper.join(most.lazy(), on=["p", "d"], how="left").with_columns(value=pl.min_horizontal("value", "__most")).drop("__most")
 
 
 def _back_arcs(d) -> "pl.DataFrame | None":
@@ -319,6 +335,15 @@ def group_demand_requirement(d) -> "Param | None":
     if frame.height == 0:
         return None
     return Param(tuple(keys), frame)
+
+
+def largest_failures(d) -> pl.DataFrame:
+    """``(r, ud, g, p, d, t, value)`` (Utf8 keys), MW: the most that the failure of each process p can take away in the n-1 requirement of (r, ud, g), its own reserve included: what
+    :func:`reserve_shortfall_scale` takes the largest of."""
+    share, failing = _failure.failing_share(d), _n_1_failing(d, _group_nodes(d))
+    parts = [_flow_requirement_bound(d, d.process_reserve_upDown_node_large_failure_ratio, d.p_process_reserve_upDown_node_large_failure_ratio_value, failing[ud]["n1_rug"], side,
+                                     per_process_max=True, share=share, part=failing[ud], of_each=True) for ud, side in (("up", "sink"), ("down", "source")) if ud in failing]
+    return pl.concat([part.collect() for part in parts if part is not None])
 
 
 def reserve_shortfall_scale(d) -> "Param | None":
@@ -785,6 +810,17 @@ def _counted_reserve(b: "_Build", total: pl.DataFrame, fail_g: pl.DataFrame) -> 
     return terms
 
 
+def _beside_the_failing_line(b: "_Build", fail_g: pl.DataFrame) -> dict:
+    """v_free_capacity in the rows of *fail_g* that have the group's reserve; v_n_1_replaced has it already."""
+    if b.v_free_capacity is None:
+        return {}
+    keys = ["r", "ud", "g", "p_fail", "d", "t"]
+    cells = b.v_free_capacity.frame.select(keys).join(fail_g, on=["r", "ud", "g", "p_fail"], how="semi", maintain_order="left")
+    if b.v_n_1_replaced is not None:
+        cells = cells.join(b.v_n_1_replaced.frame.select(keys), on=keys, how="anti", maintain_order="left")
+    return {"free_capacity": Where(b.v_free_capacity, cells)} if cells.height > 0 else {}
+
+
 def add_constraints(b: "_Build") -> None:
     """Reserve requirements of the node groups, per-process reserve limits and the storage energy rows."""
     if not b.has_reserve:
@@ -967,6 +1003,8 @@ def add_constraints(b: "_Build") -> None:
     #   v_n_1_replaced[r,ud,g,f,d,t] in place of v_reserve_total where it exists: N-1 security of a DC power-flow network, in which
     #             only the reserve counts that the lines can carry to the node of f; of a line that splits the network that of the side
     #             which loses its power (_n_1_injection)
+    #   + v_free_capacity[r,ud,g,f,d,t] beside v_reserve_total where it exists: what new lines in whole units that join the same two sides as the line f
+    #             can take over of its flow (_free_capacity); v_n_1_replaced has it already
     #   lfr_g   = process_reserve_upDown_node_large_failure_ratio with n ∈ group g,
     #             (r,ud,g) ∈ reserve_upDown_group_method_n_1 with ud = up / down
     #   fail_g  = (r,ud,g,f): f in lfr_g with a flow (v_flow or v_flow_back) into (up) / out of (down) a node of g
@@ -1049,6 +1087,7 @@ def add_constraints(b: "_Build") -> None:
                 if total_ud.height > 0:
                     lhs_terms |= _counted_reserve(b, total_ud, fail_g)
                     lhs_terms |= _own_reserve(False)
+            lhs_terms |= _beside_the_failing_line(b, fail_g)
             failure_terms = _failing_flow(False) | _failure.full_subunit_terms(b, part["full"])
             if fail_unit is not None:
                 failure_terms["one_unit"] = Where(b.v_reserve_failure, fail_unit)

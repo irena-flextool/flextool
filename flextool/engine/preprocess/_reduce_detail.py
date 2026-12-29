@@ -191,6 +191,7 @@ RESERVE_FIELDS: tuple[str, ...] = (
     "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
     "p_process_reserve_upDown_node_large_failure_ratio_value",
     "p_process_reserve_upDown_node_increase_reserve_ratio_value", "process_reserve_failure_method", "p_fix_reserve", "reserve_released_dt",
+    "reserve_free_line", "p_reserve_free_rate",
 )
 INERTIA_FIELDS: tuple[str, ...] = (
     "groupInertia", "process_sink_inertia", "process_source_inertia", "pdtGroup_inertia_limit",
@@ -210,7 +211,7 @@ SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
 N_1_FIELDS: tuple[str, ...] = (
     "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_blocks", "n_1_unchecked", "n_1_unaffected", "n_1_split", "n_1_outage",
     "n_1_injection", "n_1_injection_line", "n_1_area", "n_1_transfer", "n_1_side",
-    "n_1_switched", "n_1_switched_factor", "n_1_switched_pair", "n_1_switched_block", "n_1_switched_area", "n_1_in_service", "n_1_listed_line", "n_1_listed_outage",
+    "n_1_switched", "n_1_switched_factor", "n_1_switched_pair", "n_1_switched_block", "n_1_switched_area", "n_1_switched_injection", "n_1_switched_deployed", "n_1_in_service", "n_1_listed_line", "n_1_listed_outage",
     "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
 )
 #: FlexData fields cleared (set to None) by each ``reduce_network_detail_method`` value.
