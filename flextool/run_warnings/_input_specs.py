@@ -493,7 +493,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        severity=NOTE),
     _w("W-0410", "outage splits the DC power-flow network; nothing is required after it",
        "N-1 outage that splits the network", _DC,
-       "No other line joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
+       "No other line that exists joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
        "`dc_power_flow_n_1` group in two. That can be in some time steps only, when `availability` takes the line beside it away or, "
        "with `large_failure_method` *equal_circuit_share*, leaves one of its own circuits in service. A line of several circuits fails whole with *whole_flow* "
        "(default). N-1 security requires nothing after this outage, because the line has no "

@@ -25,8 +25,8 @@
   - Where a solve can retire circuits of a line in whole units, the outage of one circuit is checked for the fewest of which more than one is in service, also with
     an `availability` below 1.
   - Investments can raise the capacity of the lines for it.  New lines, retirements and life extensions can be planned with it when they come in whole units
-    (`connection.capacity_integrality_method` *integer*, below), but not yet beside outages that reserve has to replace.  The results are those of the
-    network that is built.
+    (`connection.capacity_integrality_method` *integer*, below), also for the outages that reserve has to replace: reserve behind a new line counts when
+    the line is built.  The results are those of the network that is built.
   - The results show how full each line is after its worst outage, its largest overload in MW and which outages these are, per time step
     and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, because of
     an overload or because reserve does not cover the loss of a unit, a storage, a link or such a line, or when that is not known, because relaxed integers built a line of it in part.  The
@@ -44,7 +44,8 @@
   - A partial unit in `existing` stays until its lifetime ends.
   - An AC line that the solve does not build, retires completely or does not extend is not part of the network: the power flows as if it did
     not exist.  Until now, and with *linear*, it holds the voltage angles of its two nodes equal, which makes the line look better than it is.
-    A new AC line is one unit at most (note W-0415 where its limits allow more).  Warning W-0405 now names *linear* lines only.
+    A new AC line is one unit at most (note W-0415 where its limits allow more).  Beside a line that splits the network and has a `large_failure_ratio` it
+    counts with its free capacity beside the reserve, with N-1 security or without it, also in the solves after the one that builds it.  Warning W-0405 now names *linear* lines only.
   - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
     whole units out of a solve.  Not available with Benders decomposition.
   - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`

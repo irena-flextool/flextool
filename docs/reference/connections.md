@@ -80,7 +80,7 @@ A solve that decides the capacity of a connection chooses any size: 1.4 circuits
     - *A new line* (without `existing` in any period) is one unit at most, because its `reactance` is that of one unit. This holds in later solves too, and in a solve that leaves the power flow out (`reduce_network_detail_method` *dc_power_flow*). For two circuits, give two connections. A minimum above one unit in a period is an input error, and so is an `invest_min_total` that needs more units than the line can be built one after another. Note W-0415 names the new lines whose limits allow more than one unit.
     - *A line that exists* can be reinforced or partly retired in whole circuits. Its rating changes, its reactance does not. Circuits that can be retired one by one are better given as connections of their own. Use the size of a real circuit as `virtual_unitsize`: warning W-0414 names a line that could have more than 100 000 units, because the solver cannot tell one such unit from none.
     - *With relaxed integers* a line built in part follows the voltage angles only loosely. The cost is still a lower bound.
-    - *[N-1 security](groups.md#n-1-security)* can plan such lines, also new ones.
+    - *[N-1 security](groups.md#n-1-security)* can plan such lines, also new ones, together with the reserve for the outages of units, storages and other lines. A new line beside a line with a `large_failure_ratio` counts with its free capacity beside the reserve.
 
 At present a solve with such a decision is an integer problem (MIP): it is slower, and it has no prices or other marginal values. A dispatch solve after it has them.
 

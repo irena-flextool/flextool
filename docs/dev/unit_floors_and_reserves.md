@@ -311,7 +311,18 @@ what is possible, and a shortfall lets those of every smaller failure be less
 than possible. So the reports compute what can come
 (`_n_1_flows._replacements`; with a shortfall by a linear program per step,
 `_n_1_deployment.most_deployed`), and the failure that is not covered is found
-from that (`uncovered_losses`).
+from that (`uncovered_losses`). There is one exception: a line that splits the
+network of the lines that exist, but not the network that the solve built, and
+an outage in a network with a line built in part. The network that was built
+says nothing about what the model asked for there, so the reports take
+`v_n_1_replaced` (`_uncovered_in_the_model`); the part that is not covered can
+then be too large, never too small.
+
+New AC lines in whole units beside a line that splits the network add
+`v_free_capacity[r, ud, g, p_fail, d, t]` to the row of `p_fail`
+(`_free_capacity.py`; `FlexData.reserve_free_line` says which lines, made in
+`flex_data/_free_capacity.py`). Where the row has `v_n_1_replaced`, the free
+capacity is in `n_1_replacement` instead.
 
 How much fails is decided in `_failure.py` by the `large_failure_method` of
 the process (`FlexData.process_reserve_failure_method`; no row:

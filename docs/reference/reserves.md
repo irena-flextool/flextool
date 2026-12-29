@@ -56,9 +56,11 @@ A plant can have several subunits: generators, boilers or turbines of `virtual_u
 
 ## Reserve that must come through the lines
 
-A large_failure requirement asks only for enough reserve in the group. It does not ask whether the lines can bring it to the place of the failure. In a DC power-flow network with `transfer_method` *dc_power_flow_n_1* that is checked: see [Outages that take power away](groups.md#n-1-security). There only the reserve that can come counts for the failure of a unit, storage or `is_DC` connection, and for the failure of a line that splits the network only the reserve on the side that loses its power ([Outages that split the network](groups.md#n-1-security)). The reserve price then includes the cost of the lines: it is the cost of one more MW at the node of what fails.
+A large_failure requirement asks only for enough reserve in the group. It does not ask whether the lines can bring it to the place of the failure. In a DC power-flow network with `transfer_method` *dc_power_flow_n_1* that is checked: see [Outages that take power away](groups.md#n-1-security). There only the reserve that can come counts for the failure of a unit, storage or `is_DC` connection, and for the failure of a line that splits the network only the reserve on the side that loses its power ([Outages that split the network](groups.md#n-1-security)). In a solve that decides on lines in whole units, reserve behind such a line counts only when the line is there. The reserve price then includes the cost of the lines: it is the cost of one more MW at the node of what fails.
 
 The model tests this with a hypothetical use of the reserve after each outage. No flow in the results changes, and the reserve stays a reservation.
+
+**New lines beside a failing line.** In a DC power-flow network a new AC line in whole units (`capacity_integrality_method` *integer*) that joins the same two sides as a line with a `large_failure_ratio` takes over a part of its flow when that line fails. Its free capacity then counts beside the reserve in the requirement of this failure, with N-1 security or without it, and also in the solves after the one that builds it: see [A new line beside a line that splits the network](groups.md#n-1-security). In the results it is in *counted*, not in *provided*: a requirement of 40 MW can be met with 30 MW of reserve.
 
 ## Reserves in market stages
 
