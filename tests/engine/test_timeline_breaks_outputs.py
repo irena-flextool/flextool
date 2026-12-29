@@ -109,13 +109,13 @@ def runs(tmp_path_factory):
 
 
 def test_file_schema_and_present_when_empty(runs):
-    """Two Utf8 columns ``period`` and ``time``; a single block has no breaks and the file is still written."""
-    import pyarrow as pa
-
+    """Two text columns ``period`` and ``time``; a single block has no breaks and the file is still written.  The type of a text
+    column in parquet is String; pyarrow shows it as the ``large_string`` that polars notes in the file, and pandas gives the
+    same column for that as for ``string``."""
     _, pdir = runs["one_block"]
-    schema = pq.read_schema(pdir / "timeline_breaks.parquet")
+    schema = pq.read_metadata(pdir / "timeline_breaks.parquet").schema
     assert schema.names == ["period", "time"]
-    assert schema.field("period").type == pa.string() and schema.field("time").type == pa.string()
+    assert [schema.column(i).logical_type.type for i in range(2)] == ["STRING", "STRING"]
     assert _breaks(pdir) == set()
 
 
