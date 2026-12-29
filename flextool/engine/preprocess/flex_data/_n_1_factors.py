@@ -15,6 +15,9 @@ An outage of the share ``a`` of the susceptance of line k (one of its n circuits
 
 with the flows f before the outage.  1 − a·φ[k,k] is 0 only when all of k fails and no other path joins its nodes: such an
 outage splits the network (:func:`~flextool.engine.preprocess._line_graph.bridges`, found on the graph) and has no factor.
+
+A line *beside* the network (a new line that may not be built) has a row of Φ too: the flow that its susceptance and the angles of its nodes would
+give, while it carries nothing.
 """
 from __future__ import annotations
 
@@ -29,11 +32,14 @@ ZERO = 1e-9
 
 
 @lru_cache(maxsize=64)
-def transfer_factors(nodes: tuple[str, ...], lines: tuple[tuple[str, str, str, float], ...]) -> np.ndarray:
+def transfer_factors(nodes: tuple[str, ...], lines: tuple[tuple[str, str, str, float], ...],
+                     beside: tuple[tuple[str, str, str, float], ...] = ()) -> np.ndarray:
     """``Φ[line, node]`` of the *lines* ``(name, first node, second node, susceptance)`` in the order given; the
-    reference of each connected network is its first node by name (a difference of two columns does not depend on it)."""
+    reference of each connected network is its first node by name (a difference of two columns does not depend on it).  After them the rows of
+    the lines *beside* the network, susceptance · (angle of the first node − angle of the second); where their nodes are in two networks,
+    each angle is that to the reference of its own."""
     index = {n: i for i, n in enumerate(nodes)}
-    out = np.zeros((len(lines), len(nodes)))
+    out = np.zeros((len(lines) + len(beside), len(nodes)))
     network = network_of(nodes, [(a, b) for _name, a, b, _s in lines])
     members: dict[str, list[int]] = {}
     for n in nodes:
@@ -60,6 +66,13 @@ def transfer_factors(nodes: tuple[str, ...], lines: tuple[tuple[str, str, str, f
                 laplacian[j, i] -= susceptance
         # The matrix is symmetric: Φ = flow · L⁻¹ is the solution of L · Φᵀ = flowᵀ.
         out[np.ix_(at, others)] = np.linalg.solve(laplacian, flow.T).T
+        ends = np.zeros((len(beside), len(others)))
+        for r, (_name, a, b, susceptance) in enumerate(beside):
+            for n, sign in ((a, 1.0), (b, -1.0)):
+                if (i := column.get(index[n])) is not None:
+                    ends[r, i] += sign * susceptance
+        if ends.any():
+            out[np.ix_(range(len(lines), len(out)), others)] = np.linalg.solve(laplacian, ends.T).T
     out.setflags(write=False)
     return out
 

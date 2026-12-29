@@ -252,6 +252,8 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "online_fix_eq_linear", "online_fix_eq_integer",
     # lines in whole units — _dc_power_flow.py _eq_dc_flow
     "dc_flow_switched_max", "dc_flow_switched_max_coarse", "dc_flow_switched_min", "dc_flow_switched_min_coarse",
+    # the same lines after an outage — _n_1_switched.py add_constraints
+    "n_1_switched_in_service_forward", "n_1_switched_in_service_back", "n_1_switched_angle_max", "n_1_switched_angle_min",
     # capacity in whole units — _whole_units.py FAMILIES
     "wholeInvest_p", "wholeDivest_p", "wholeDivest_built_p", "wholeExtend_p",
     # Slice D per-path total caps — model/core/_invest.py ``_eq_invest_total_caps``

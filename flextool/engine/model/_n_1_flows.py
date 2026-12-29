@@ -6,9 +6,13 @@ chooses the pairs (line, outage) and the steps.
 
 After an outage that takes power from the network (``FlexData.n_1_injection``), or a line that splits it from the side of the line's node, the
 reserve that replaces it flows as well.  Which providers deploy it is what the solution chose (:func:`_replacements`), which also says how much of the loss nothing replaces
-(:func:`uncovered_losses`)."""
+(:func:`uncovered_losses`).
+
+The factors are those of the network that the solution has: where the solve decided on lines in whole units, :func:`as_built` gives the data with
+the network that it built."""
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterator
 
@@ -18,11 +22,12 @@ import polars as pl
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.model._n_1_deployment import most_deployed
 from flextool.engine.model._n_1_injection import CELL, InjectionPlan, nothing_elsewhere, shifts
-from flextool.engine.model._n_1_security import injection_plan, line_rates
+from flextool.engine.model._n_1_security import injection_plan, line_rates, overload_cells
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
 from flextool.engine.output._reserve_report import held_reserve, one_unit_fails
 from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY
+from flextool.engine.preprocess.flex_data._n_1_security import apply_built_network
 from flextool.process_outputs._derived_params import entity_capacity_long
 
 if TYPE_CHECKING:
@@ -38,6 +43,24 @@ TOLERANCE = 1e-6
 NO_LOSS = 1e-5
 #: A reserve requirement has a shortfall when it is more than this share of the largest requirement (at least of 1 MW).
 SHORTFALL = 1e-6
+#: ``v_line_in_service`` further than this from 0 and 1: a line that relaxed integers built in part.  The noise of an integer solution is far below.
+IN_PART = 1e-3
+
+
+def as_built(d: "FlexData", sol: "Solution") -> "FlexData":
+    """The data with the factors of the network that the solution has (``preprocess/flex_data/_n_1_security.apply_built_network``); *d* itself where the solve
+    decided on no line in whole units.  The rows of the model have the factors of the network without the new lines, and unknowns for the rest.
+
+    A period in which relaxed integers built a line in part has no flows after an outage: it is left out.  ``n_1_rows`` are the lines and steps that the solution
+    has an overload for, which is read by them: the rows of the model do not follow from the network that was built."""
+    if d.n_1_in_service is None:
+        return d
+    lines = named(var_values(sol, d, "v_line_in_service"), "p", "d", "value")
+    built = copy.copy(d)
+    built.n_1_rows = overload_cells(d).with_columns(o=pl.lit(""))
+    apply_built_network(built, lines.filter(pl.col("value") < 0.5).select("p", "d"),
+                        set(lines.filter(pl.col("value").is_between(IN_PART, 1.0 - IN_PART))["d"].to_list()))
+    return built
 
 
 def named(frame: pl.DataFrame, *columns: str) -> pl.DataFrame:

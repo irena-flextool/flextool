@@ -87,6 +87,8 @@ _AXIS_SYNONYMS: dict[str, str] = {
     # Model-internal: the failing process of an n-1 reserve row
     # (model/_reserve.py reserveBalance_{up,down}_n_1_eq).
     "p_fail": "p",
+    # The line of a Δu in n_1_switched_factor (its row has the line p whose flow it changes).
+    "p_switched": "p",
     "node_1": "n",
     "node_2": "n",
     # Mixed-vocab columns (per axis contract).  source/sink columns

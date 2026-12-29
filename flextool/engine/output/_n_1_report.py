@@ -15,6 +15,8 @@ power of an outage that splits the network does not count where nothing has to r
 
 Loading and overload are those of the worst of *all* outages that N-1 security checks, not of the rows of the model: rows that cannot
 bind are not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.
+Where the solve decided on lines in whole units the outages and the flows are those of the network that it built (``_n_1_flows.as_built``): an outage that
+the solve did not check, because it splits the network without the new lines, counts here when a new line holds the network together.
 They come from the flows, not from the slack of the model, which is one for the two directions of a line and free within a coarse step.
 The flows after the outages come one outage at a time (:mod:`flextool.engine.model._n_1_flows`) and are folded to the worst ones.
 """
@@ -25,7 +27,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import polars as pl
 
-from flextool.engine.model._n_1_flows import ARC, TOLERANCE, OutageFlows, Steps, arc_flows, checked_pairs, flows_after_outages, named, replaced_after_split, uncovered_losses
+from flextool.engine.model._n_1_flows import (
+    ARC, TOLERANCE, OutageFlows, Steps, arc_flows, as_built, checked_pairs, flows_after_outages, named, replaced_after_split, uncovered_losses)
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
@@ -63,6 +66,7 @@ class _Overloads:
 def largest_overload(d: "FlexData", sol: "Solution") -> "tuple[float, str, str] | None":
     """The largest *overload* of :func:`line_report` in all steps of the solve, realized or not: ``(MW, line, outage)``; None when no line is
     above its rating after any outage in any step."""
+    d = as_built(d, sol)
     pairs = checked_pairs(d)
     flows = None if pairs is None else flows_after_outages(d, sol, Steps(d, None), pairs)
     if flows is None:
@@ -109,6 +113,7 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
     tolerance of ``_n_1_flows``, and an overload is more than that: a line that is exactly full, and equal outages, differ by the rounding of
     the solver.  A line has no row in a step without a checked outage, and none at all with an unlimited
     capacity.  ``hours`` are those the step counts for: its duration times its weight."""
+    d = as_built(d, sol)
     pairs = checked_pairs(d)
     if pairs is None or steps.frame.height == 0:
         return None
@@ -153,6 +158,7 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
 def lost_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
     """The rows of ``n_1_lost`` ``(period, time, outage, lost)`` [MW]: the flow of what fails, of each outage in the steps where it
     splits the network, less what reserve replaces on the side that received it (``_n_1_flows.replaced_after_split``)."""
+    d = as_built(d, sol)
     if d.n_1_split is None or steps.frame.height == 0:
         return None
     split = named(d.n_1_split, "o", *ARC, "sign", "share", "d", "c").join(steps.frame.select("d", "c").unique(), on=["d", "c"], how="semi")
@@ -178,6 +184,7 @@ def write_n_1_report(sol: "Solution", d: "FlexData", *, block: "RollBlock", solv
     """Write the reports (module docstring) with a leading ``solve``; nothing of a solve without N-1 security."""
     if sol is None or d is None or d.n_1_case is None:
         return
+    d = as_built(d, sol)
     steps = Steps(d, _realized_steps(d, provider))
     for prefix, report in ((LINE_PREFIX, line_report(d, sol, steps)), (UNCOVERED_PREFIX, uncovered_report(d, sol, steps)),
                            (LOST_PREFIX, lost_report(d, sol, steps))):

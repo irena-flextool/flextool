@@ -473,7 +473,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "Network is not N-1 secure", _DC,
        "The network of a `dc_power_flow_n_1` group does not survive every outage in some realized time steps, for one or both of two reasons.\n\n"
        "*Overload:* a protected line would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
-       "was possible or because it was cheaper. The warning names the largest overload, with its line and its outage. The "
+       "was possible or because it was cheaper. In a solve that builds AC lines in whole units it can also be an outage that the solve did not check, because "
+       "it splits the network without the new lines: a dispatch solve after it checks it. The warning names the largest overload, with its line and its outage. The "
        "results have each line's loading, overload and worst outages (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
        "*Reserve does not cover:* reserve cannot replace all the power of a unit, a storage or an `is_DC` connection that fails, or of a line with a "
        "`large_failure_ratio` whose outage splits the network, because there is not enough of it (after a split: on the side that lost the power) "

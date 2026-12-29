@@ -239,6 +239,10 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_n_1_injection.py add_variables: reserve after the outage of a unit, a storage or a link, MW.
     "v_n_1_deployed": VarFamily(QuantityType.POWER),
     "v_n_1_replaced": VarFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_switched.py add_variables: change of the transfer of a line in whole units after an outage, MW, and of the
+    # voltage angles of an area, radians as v_angle.
+    "v_n_1_switched_flow": VarFamily(QuantityType.POWER),
+    "v_n_1_area_angle": VarFamily(QuantityType.DIMENSIONLESS),
     # ``v_flow_back`` mirrors v_flow on the reverse direction.
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_flow_back": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
@@ -713,6 +717,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "n_1_rating_back_coarse": CstrFamily(QuantityType.POWER),
     "n_1_injection_rating_forward": CstrFamily(QuantityType.POWER),
     "n_1_injection_rating_back": CstrFamily(QuantityType.POWER),
+    # flextool/engine/model/_n_1_switched.py add_constraints
+    "n_1_switched_in_service_forward": CstrFamily(QuantityType.POWER),
+    "n_1_switched_in_service_back": CstrFamily(QuantityType.POWER),
+    "n_1_switched_angle_max": CstrFamily(QuantityType.POWER),
+    "n_1_switched_angle_min": CstrFamily(QuantityType.POWER),
+    "n_1_area_balance": CstrFamily(QuantityType.POWER),
     # flextool/engine/model/_n_1_injection.py add_constraints
     "n_1_deployment_limit": CstrFamily(QuantityType.POWER),
     "n_1_replacement": CstrFamily(QuantityType.POWER),

@@ -1,0 +1,301 @@
+"""N-1 security with lines in whole units against every set of lines that can be built: each set has a power flow of its own after each outage, without
+factors, without the unknowns of ``_n_1_switched`` and without any bound.
+
+The networks have two areas of 2 or 3 nodes.  Lines of an area: *fixed*, *linear* (any size can be retired), *old* (one or two whole units that can be
+retired) and *new* (one whole unit); between the areas *new* and sometimes *old* ones.  Some have a DC link of two poles.  Every line and link is an
+outage; ratings after an outage are 1 to 1.4 times the capacity, an overload has a price, some lines are out in a step (``availability`` 0), and some are not protected.
+
+What N-1 security checks does not depend on what is built (spec N2, section 6): the outage of a line that splits the network of the lines that *exist*, or of a
+new line or a link between two parts of it, is not checked.  A line that is retired leaves no other line as the only way with power on it: the power flow after
+that outage has no solution.
+
+In a third of the networks every node balances over the two steps together: one flow for both, which is the model of one step with the mean of demand and
+availability.  In another third some nodes do; for them the repeated solve is compared with the solve of all rows.
+"""
+from __future__ import annotations
+
+import itertools
+import random
+
+import highspy
+import numpy as np
+import polars as pl
+import pytest
+
+from flextool.engine.model._n_1_flows import Steps
+from flextool.engine.output._n_1_report import line_report, lost_report
+from tests.engine._unit_db import RunCache, b64, utf8
+from tests.model._n_1_db import SOLVE, STEPS, by_index, names
+from tests.model.test_lines_in_service_random import PER_YEAR
+from tests.model.test_n_1_random_networks import _flows, _joined
+
+pytestmark = pytest.mark.solver
+
+_RUNS = RunCache()
+SEEDS = range(18)
+PENALTY = 60.0
+LAST_RESORT = 300.0
+WHOLE = ("new", "old")
+METHODS = pytest.mark.parametrize("method", ["all_constraints", "violated_constraints"])
+
+
+def _network(seed: int) -> dict:
+    rng = random.Random(seed)
+    areas = [[f"r{seed}{side}{i}" for i in range(rng.randint(2, 3))] for side in "ab"]
+    nodes = sum(areas, [])
+    pairs = []
+    for area in areas:
+        pairs += [((area[i], area[i - 1]), rng.choice(("fixed", "fixed", "old"))) for i in range(1, len(area))]
+        pairs += [(tuple(rng.sample(area, 2)), rng.choice(("fixed", "new", "old", "linear"))) for _ in range(rng.randint(1, 2))]
+    pairs += [((rng.choice(areas[0]), rng.choice(areas[1])), kind) for kind in ("new", rng.choice(("new", "old", "fixed")), *(["new"] if rng.random() < 0.3 else []))]
+    lines, whole = {}, 0
+    for i, (ends, kind) in enumerate(pairs):
+        if kind in WHOLE and (whole := whole + 1) > 5:
+            kind = "fixed"
+        units = rng.choice((1, 1, 2)) if kind == "old" else 1
+        lines[f"r{seed}l{i}"] = {
+            "ends": rng.sample(ends, 2), "x": round(rng.uniform(0.05, 0.4), 3), "kind": kind, "units": units, "mw": round(rng.uniform(40.0, 120.0) / units, 1),
+            "rate": round(rng.uniform(1.0, 25.0), 2), "ratio": round(rng.uniform(1.0, 1.4), 2), "protected": rng.random() < 0.8, "link": False,
+            "available": {t: 0.0 if rng.random() < 0.08 else round(rng.uniform(0.7, 1.1), 2) for t in STEPS}}
+    if rng.random() < 0.5:
+        lines[f"r{seed}dc"] = {"ends": rng.sample(nodes, 2), "x": None, "kind": "fixed", "units": 2, "mw": round(rng.uniform(10.0, 40.0), 1), "rate": 1.0, "ratio": 1.0,
+                               "protected": False, "link": True, "available": dict.fromkeys(STEPS, 1.0)}
+    coarse = {0: set(), 1: set(nodes), 2: {n for n in nodes if rng.random() < 0.6}}[seed % 3]
+    return {"nodes": nodes, "lines": lines, "coarse": coarse,
+            "cost": {n: round(rng.uniform(10.0, 90.0), 2) for n in nodes}, "size": {n: round(rng.uniform(80.0, 250.0), 1) for n in nodes},
+            "demand": {n: {t: round(rng.uniform(0.0, 120.0), 1) for t in STEPS} for n in nodes}}
+
+
+def _steps_of(net: dict) -> tuple[str, ...]:
+    return STEPS[:1] if net["coarse"] == set(net["nodes"]) else STEPS
+
+
+def _on_step(net: dict, t: str) -> tuple[dict[str, float], dict[str, float]]:
+    """``({line: availability}, {node: demand})`` in the step, the mean of both where all nodes balance over them."""
+    def at(values: dict[str, float]) -> float:
+        return values[t] if len(_steps_of(net)) == 2 else sum(values.values()) / 2.0
+
+    return {name: at(line["available"]) for name, line in net["lines"].items()}, {n: at(v) for n, v in net["demand"].items()}
+
+
+def _database(networks: list[dict], method: str, extra: list) -> tuple[list, list]:
+    ents: list = [["group", "guard", None]]
+    vals: list = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")], ["group", "guard", "n_1_monitored_lines", b64("yes")],
+                  ["solve", SOLVE, "solver_mip_gap", b64(0.0)], ["solve", SOLVE, "n_1_solve_method", b64(method)], *extra]
+    vals += [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
+    for k, net in enumerate(networks):
+        ents.append(["group", f"g{k}", None])
+        vals += [["group", f"g{k}", "transfer_method", b64("dc_power_flow_n_1")], ["group", f"g{k}", "penalty_n_1_overload", b64(PENALTY)]]
+        if net["coarse"]:
+            ents.append(["group", f"coarse{k}", None])
+            vals.append(["group", f"coarse{k}", "new_stepduration", b64(2.0)])
+        for n in net["nodes"]:
+            ents += [["node", n, None], ["group__node", [f"g{k}", n], None], *([["group__node", [f"coarse{k}", n], None]] if n in net["coarse"] else [])]
+            vals += [["node", n, "node_type", b64("balance")], ["node", n, "penalty_up", b64(1e4)], ["node", n, "penalty_down", b64(1e4)],
+                     ["node", n, "inflow", by_index("time", {t: -v for t, v in net["demand"][n].items()})]]
+            for unit, size, cost in ((f"{n}u", net["size"][n], net["cost"][n]), (f"{n}x", 2000.0, LAST_RESORT)):
+                ents += [["unit", unit, None], ["unit__outputNode", [unit, n], None]]
+                vals += [["unit", unit, "existing", b64(size)], ["unit", unit, "conversion_method", b64("none")],
+                         ["unit__outputNode", [unit, n], "other_operational_cost", b64(cost)]]
+        for name, line in net["lines"].items():
+            ents += [["connection", name, None], ["connection__node__node", [name, *line["ends"]], None], ["group__connection", [f"g{k}", name], None]]
+            ents += [["group__connection", ["guard", name], None]] if line["protected"] else []
+            kind = line["kind"]
+            values = {"virtual_unitsize": line["mw"], "fixed_cost": line["rate"] * PER_YEAR, "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0,
+                      "invest_method": {"fixed": "not_allowed", "new": "invest_no_limit"}.get(kind, "retire_no_limit"),
+                      "capacity_integrality_method": "integer" if kind in WHOLE else "linear"}
+            values |= {"is_DC": "yes"} if line["link"] else {"reactance": line["x"], "post_outage_rating_ratio": line["ratio"]}
+            values |= {} if kind == "new" else {"existing": float(line["units"])}
+            vals += [["connection", name, key, b64(value)] for key, value in values.items()]
+            vals.append(["connection", name, "availability", by_index("time", line["available"])])
+    return ents, vals
+
+
+def _solved(tmp_path_factory, method: str = "all_constraints", extra=()):
+    ents, vals = _database([_network(seed) for seed in SEEDS], method, list(extra))
+    return next(iter(_RUNS.get(tmp_path_factory, alt="lis_n1_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
+
+
+def _share(line: dict, available: float) -> float:
+    """The share of the line that one outage takes away: one of the circuits that are there before the solve decides, all of a new line."""
+    return 1.0 if line["kind"] == "new" else 1.0 / max(1.0, line["units"] * available)
+
+
+def _checked(net: dict, available: dict[str, float]) -> dict[str, float]:
+    """``{outage: share that fails}``: those that leave the network of the lines that exist whole."""
+    ac = {name: line for name, line in net["lines"].items() if not line["link"] and available[name] > 0.0}
+    exist = {name: line["ends"] for name, line in ac.items() if line["kind"] != "new"}
+    out = {}
+    for name, line in {**ac, **{name: line for name, line in net["lines"].items() if line["link"]}}.items():
+        share = _share(line, available[name])
+        if (share < 1.0 and not line["link"]) or _joined(*line["ends"], [ends for other, ends in exist.items() if other != name]):
+            out[name] = share
+    return out
+
+
+def _least_cost(net: dict, units: dict[str, int]) -> float:
+    """The least cost per hour of the network with *units* of its whole lines."""
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    inf = highspy.kHighsInf
+
+    def column(cost: float, low: float, high: float) -> int:
+        h.addCol(cost, low, high, 0, [], [])
+        return h.getNumCol() - 1
+
+    def row(low: float, high: float, terms: dict[int, float]) -> None:
+        h.addRow(low, high, len(terms), list(terms), list(terms.values()))
+
+    size = {name: line["mw"] * (units[name] if name in units else line["units"]) for name, line in net["lines"].items()}
+    capacity = {name: column(line["rate"], 0.0 if line["kind"] == "linear" else size[name], size[name]) for name, line in net["lines"].items()}
+    steps = _steps_of(net)
+    for t in steps:
+        available, demand = _on_step(net, t)
+        there = {name: line for name, line in net["lines"].items() if units.get(name, 1) > 0 and available[name] > 0.0}
+        hours = 1.0 / len(steps)
+        supply = {n: (column(net["cost"][n] * hours, 0.0, net["size"][n]), column(LAST_RESORT * hours, 0.0, 2000.0)) for n in net["nodes"]}
+        overload = {(name, sign): column(PENALTY * hours, 0.0, inf) for name, line in there.items() if line["protected"] for sign in (1.0, -1.0)}
+        link = {name: column(0.0, -inf, inf) for name, line in there.items() if line["link"]}
+        for name, at in link.items():
+            for sign in (1.0, -1.0):
+                row(-inf, 0.0, {at: sign, capacity[name]: -1.0})
+        checked = {name: share for name, share in _checked(net, available).items() if name in there}
+        for failing, share in [(None, 0.0), *checked.items()]:
+            left = {name: 1.0 - share if name == failing else 1.0 for name in there}
+            flow, angle = {name: at for name, at in link.items()}, {n: column(0.0, -inf, inf) for n in net["nodes"]}
+            for name, line in there.items():
+                if line["link"] or left[name] == 0.0:
+                    continue
+                flow[name] = column(0.0, -inf, inf)
+                susceptance = left[name] * 100.0 / line["x"]
+                row(0.0, 0.0, {flow[name]: 1.0, angle[line["ends"][0]]: -susceptance, angle[line["ends"][1]]: susceptance})
+                for sign in (1.0, -1.0):
+                    if failing is None:
+                        row(-inf, 0.0, {flow[name]: sign, capacity[name]: -available[name]})
+                    elif line["protected"]:
+                        row(-inf, 0.0, {flow[name]: sign, overload[name, sign]: -1.0, capacity[name]: -left[name] * available[name] * line["ratio"]})
+            for n in net["nodes"]:
+                terms = dict.fromkeys(supply[n], 1.0)
+                terms |= {at: left[name] * (-1.0 if there[name]["ends"][0] == n else 1.0) for name, at in flow.items() if n in there[name]["ends"] and there[name]["link"]}
+                terms |= {at: -1.0 if there[name]["ends"][0] == n else 1.0 for name, at in flow.items() if n in there[name]["ends"] and not there[name]["link"]}
+                row(demand[n], demand[n], terms)
+    h.run()
+    assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
+    return h.getInfo().objective_function_value
+
+
+def _every_set(net: dict) -> dict[tuple[int, ...], float]:
+    whole = [name for name, line in sorted(net["lines"].items()) if line["kind"] in WHOLE]
+    return {units: _least_cost(net, dict(zip(whole, units))) for units in itertools.product(*(range(net["lines"][name]["units"] + 1) for name in whole))}
+
+
+class _Solution:
+    """What FlexTool decided: MW of the lines, units and overloads."""
+
+    def __init__(self, step) -> None:
+        self.lines = {name: line for seed in SEEDS for name, line in _network(seed)["lines"].items()}
+        size = dict(utf8(step.flex_data.p_unitsize.frame).select("p", "value").iter_rows())
+        units = {name: 0.0 if line["kind"] == "new" else float(line["units"]) for name, line in self.lines.items()}
+        for family, sign in (("v_invest_p", 1.0), ("v_divest_p", -1.0)):
+            for p, v in utf8(step.solution.value(family)).select("p", "value").iter_rows():
+                units[p] += sign * v
+        self.capacity = {name: line["mw"] * units[name] for name, line in self.lines.items()}
+        self.units = units
+        self.flow: dict[tuple[str, str], float] = {}
+        for family, sign in (("v_flow", 1.0), ("v_flow_back", -1.0)):
+            for p, s, k, t, v in utf8(step.solution.value(family)).select("p", "source", "sink", "t", "value").iter_rows():
+                way = -1.0 if p in self.lines and [s, k] != self.lines[p]["ends"] else 1.0
+                self.flow[p, t] = self.flow.get((p, t), 0.0) + sign * way * v * size[p]
+        self.overload: dict[tuple[str, str], float] = {}
+        for side in ("forward", "back"):
+            for p, t, v in utf8(step.solution.value(f"vq_n_1_overload_{side}")).select("p", "t", "value").iter_rows():
+                self.overload[p, t] = self.overload.get((p, t), 0.0) + v
+
+    def cost(self, net: dict) -> float:
+        steps = _steps_of(net)
+        running = sum(self.flow[f"{n}u", t] * net["cost"][n] + self.flow[f"{n}x", t] * LAST_RESORT for n in net["nodes"] for t in steps)
+        return (running + PENALTY * sum(self.overload.get((name, t), 0.0) for name in net["lines"] for t in steps)) / len(steps) + sum(
+            self.capacity[name] * line["rate"] for name, line in net["lines"].items())
+
+
+@METHODS
+def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method) -> None:
+    step = _solved(tmp_path_factory, method)
+    found = _Solution(step)
+    built = left_out = overloaded = 0
+    for seed in SEEDS:
+        if seed % 3 == 2:
+            continue
+        net = _network(seed)
+        cost_of = _every_set(net)
+        whole = {name: round(found.units[name]) for name, line in sorted(net["lines"].items()) if line["kind"] in WHOLE}
+        assert found.cost(net) == pytest.approx(min(cost_of.values()), rel=1e-6), seed
+        assert cost_of[tuple(whole.values())] == pytest.approx(min(cost_of.values()), rel=1e-6), seed
+        built += sum(n > 0 for n in whole.values())
+        left_out += sum(n == 0 for n in whole.values())
+        overloaded += any(found.overload.get((name, t), 0.0) > 1e-3 for name in net["lines"] for t in STEPS)
+    assert built > 8 and left_out > 8 and overloaded > 1, (built, left_out, overloaded)
+
+
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory) -> None:
+    every, some = (_solved(tmp_path_factory, method) for method in ("all_constraints", "violated_constraints"))
+    assert some.obj == pytest.approx(every.obj, rel=1e-7)
+    assert every.flex_data.n_1_rows is None and some.flex_data.n_1_rows.height > 0
+
+
+@METHODS
+def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, method) -> None:
+    """The flows after every outage of the network that is there, by a power flow each, also of those that the solve did not check: loading, overload and lost MW."""
+    step = _solved(tmp_path_factory, method)
+    d, found, steps = step.flex_data, _Solution(step), Steps(step.flex_data, None)
+    report = {(p, t): (abs(flow) / rating, over) for p, t, flow, rating, over in line_report(d, step.solution, steps).select(
+        "connection", "time", "flow_after", "rating_after", "overload").iter_rows() if rating > 1e-3}
+    lost = {(o, t): mw for o, t, mw in lost_report(d, step.solution, steps).select("outage", "time", "lost").iter_rows()}
+    expected, expected_lost = {}, {}
+    for seed in (s for s in SEEDS if s % 3 == 0):
+        net = _network(seed)
+        for t in STEPS:
+            there = {name: {**line, "left": 1.0} for name, line in net["lines"].items() if line["available"][t] > 0.0 and found.capacity[name] > 1e-6 or line["kind"] == "linear" and line["available"][t] > 0.0}
+            ac = {name: line for name, line in there.items() if not line["link"]}
+            injected = np.array([found.flow[f"{n}u", t] + found.flow[f"{n}x", t] - net["demand"][n][t] for n in net["nodes"]])
+            for name, line in there.items():
+                if line["link"]:
+                    for end, sign in zip(line["ends"], (-1.0, 1.0)):
+                        injected[net["nodes"].index(end)] += sign * found.flow[name, t]
+            assert _flows(ac, net["nodes"], injected) == {name: pytest.approx(found.flow[name, t], abs=1e-3) for name in ac}, (seed, t)
+            for failing, line in there.items():
+                share = _share(line, line["available"][t])
+                if (share == 1.0 or line["link"]) and not _joined(*line["ends"], [x["ends"] for name, x in ac.items() if name != failing]):
+                    expected_lost[failing, t] = pytest.approx(share * abs(found.flow[failing, t]), abs=1e-3)
+                    continue
+                after = injected.copy()
+                if line["link"]:
+                    for end, sign in zip(line["ends"], (1.0, -1.0)):
+                        after[net["nodes"].index(end)] += sign * share * found.flow[failing, t]
+                left = {name: {**x, "left": 1.0 - share if name == failing else 1.0} for name, x in ac.items() if name != failing or share < 1.0}
+                for name, mw in _flows(left, net["nodes"], after).items():
+                    rating = left[name]["left"] * found.capacity[name] * left[name]["available"][t] * left[name]["ratio"]
+                    if left[name]["protected"] and rating > 1e-3:
+                        full, over = expected.get((name, t), (0.0, 0.0))
+                        expected[name, t] = max(full, abs(mw) / rating), max(over, abs(mw) - rating)
+    names_there = {name for seed in SEEDS if seed % 3 == 0 for name in _network(seed)["lines"]}
+    assert {k: v for k, v in lost.items() if k[0] in names_there} == expected_lost
+    assert {k: v for k, v in report.items() if k in expected} == {
+        k: (pytest.approx(full, abs=1e-4), pytest.approx(over, abs=2e-3)) for k, (full, over) in expected.items()}
+    assert len(expected) > 30 and len(expected_lost) > 3
+
+
+def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
+    whole, relaxed = _solved(tmp_path_factory), _solved(tmp_path_factory, extra=[["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
+    costs = [[_Solution(step).cost(_network(seed)) for seed in SEEDS if seed % 3 != 2] for step in (relaxed, whole)]
+    assert all(low <= high * (1.0 + 1e-6) for low, high in zip(*costs))
+    assert sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 3
+
+
+def test_the_networks_have_what_they_are_made_for() -> None:
+    """New and retirable lines, of several circuits, between the areas and inside them, a link, steps in which a line is out."""
+    lines = [line for seed in SEEDS for line in _network(seed)["lines"].values()]
+    kinds = pl.Series([line["kind"] for line in lines]).value_counts()
+    assert dict(kinds.iter_rows())["new"] > 20 and dict(kinds.iter_rows())["old"] > 12 and dict(kinds.iter_rows())["linear"] > 3
+    assert sum(line["units"] == 2 and line["kind"] == "old" for line in lines) > 3 and sum(line["link"] for line in lines) > 5
+    assert sum(0.0 in line["available"].values() for line in lines) > 5

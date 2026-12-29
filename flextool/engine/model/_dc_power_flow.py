@@ -278,10 +278,18 @@ def _eq_line_in_service(b: _Build) -> None:
                             **{name: -term for name, term in existing.items()}})
 
 
+def angles_at_ends(b: _Build, arcs: pl.DataFrame) -> tuple:
+    """The angles of the first and the second node of the DC *arcs* ``(p, source, sink)``, radians, open dims (p, source, d, t) and (p, sink, d, t): views of
+    v_angle (same columns) indexed by the arc's source and sink node."""
+    v_angle = b.v_angle
+    return tuple(Where(Var(name=f"{v_angle.name}__as_{side}", dims=(side, "d", "t"), frame=v_angle.frame.rename({"n": side}),
+                           lower=v_angle.lower, upper=v_angle.upper), arcs.select("p", side)) for side in ("source", "sink"))
+
+
 def _eq_dc_flow(b: _Build) -> None:
     """dc_flow_eq, and dc_flow_switched_{max,min} of the switched lines: flow on each DC arc from the angle difference of its end
     nodes."""
-    d, v_flow, v_angle = b.d, b.v_flow, b.v_angle
+    d, v_flow = b.d, b.v_flow
     if v_flow is None or d.p_unitsize is None or d.p_connection_susceptance is None:
         return
     dc_arcs = dc_arcs_frame(d)
@@ -316,13 +324,8 @@ def _eq_dc_flow(b: _Build) -> None:
     flow_signed = Where(v_flow, dc_arcs)
     if b.v_flow_back is not None:
         flow_signed = flow_signed - b.v_flow_back
-    # Views of v_angle (same columns) indexed by the arc's source and sink node.
-    v_angle_src = Var(name=v_angle.name + "__as_source", dims=("source", "d", "t"),
-                      frame=v_angle.frame.rename({"n": "source"}), lower=v_angle.lower, upper=v_angle.upper)
-    v_angle_snk = Var(name=v_angle.name + "__as_sink", dims=("sink", "d", "t"),
-                      frame=v_angle.frame.rename({"n": "sink"}), lower=v_angle.lower, upper=v_angle.upper)
-    angle_diff = (Where(v_angle_src, dc_arcs.select("p", "source"))
-                  - Where(v_angle_snk, dc_arcs.select("p", "sink"))) * d.p_connection_susceptance
+    at_source, at_sink = angles_at_ends(b, dc_arcs)
+    angle_diff = (at_source - at_sink) * d.p_connection_susceptance
     if over.height > 0:
         _coarse_flows.add_row_rule_cstr(
             b, "dc_flow_eq",

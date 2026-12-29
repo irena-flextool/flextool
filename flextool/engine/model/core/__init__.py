@@ -48,6 +48,9 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
                                        flow of line p after an outage above its rating, MW    [_n_1_security]
   v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, MW     [_n_1_injection]
   v_n_1_replaced[r,ud,g,p_fail,d,t]    reserve that counts for the failure of a process, MW   [_n_1_injection]
+  v_n_1_switched_flow[p,o,d,t]         change of the transfer of a line in whole units after
+                                       outage o, MW                                          [_n_1_switched]
+  v_n_1_area_angle[n,o,d,t]            shift of the angles of an area after outage o, radians [_n_1_switched]
   vq_flow_fix[p,source,sink,d,t]       the part of a market stage's flow fix a roll cannot hold (declared with
                                        flow_fix_eq); × unitsize = MW
   vq_reserve_fix[p,r,ud,n,d,t]         the part of a market stage's reserve award a roll cannot hold (declared
@@ -73,7 +76,9 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       dc_reference_angle_eq, dc_flow_eq, dc_flow_switched_{max,min}, line_in_service_{max,min} (lines in whole
                       units) [_dc_power_flow];
                       n_1_rating_{forward,back}, n_1_injection_rating_{forward,back} + overload penalty [_n_1_security];
-                      n_1_deployment_limit, n_1_replacement, n_1_replaced_upper [_n_1_injection]
+                      n_1_deployment_limit, n_1_replacement, n_1_replaced_upper [_n_1_injection];
+                      n_1_switched_in_service_{forward,back}, n_1_switched_angle_{max,min}, n_1_area_balance (lines in whole
+                      units) [_n_1_switched]
                       (the arc-local families of coarse processes — maxFlow, maxOutputSum, conversion_indirect,
                       conversion_piecewise, minInputShare and profile_flow_* — are written once per coarse step as
                       <family>_coarse [_coarse_flows])

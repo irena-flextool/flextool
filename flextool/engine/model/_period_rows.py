@@ -92,6 +92,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "conversion_indirect_coarse", "conversion_piecewise", "conversion_piecewise_coarse", "dc_flow_eq",
     "dc_flow_eq_coarse", "dc_flow_switched_max", "dc_flow_switched_max_coarse", "dc_flow_switched_min", "dc_flow_switched_min_coarse",
     "n_1_rating_forward", "n_1_rating_forward_coarse", "n_1_rating_back", "n_1_rating_back_coarse",
+    "n_1_switched_in_service_forward", "n_1_switched_in_service_back", "n_1_switched_angle_max", "n_1_switched_angle_min", "n_1_area_balance",
     "n_1_injection_rating_forward", "n_1_injection_rating_back", "n_1_deployment_limit", "n_1_replacement", "n_1_replaced_upper",
     "dc_reference_angle_eq", "flow_fix_eq", "inertia_constraint", "inertia_constraint_coarse",
     "ladder_tier_cap_cumulative_roll", "ladder_tier_cap_cumulative_roll_path", "maxCumulative_flow_solve",

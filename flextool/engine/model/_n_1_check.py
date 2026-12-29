@@ -10,6 +10,9 @@ and of a coarse row (n_1_rating_{forward,back}_coarse) its Δt-weighted mean ove
 the tolerance of :mod:`._n_1_flows`, a share of the line's rating.  A row that the solution was solved with is not tested again: what is left
 of it is the solver's own tolerance.  Whether the network is secure is another question, as a mean can hide an overload in a step:
 ``output._n_1_report.largest_overload`` answers it.
+Where the solve decides on lines in whole units, the factors are those of the network that the solution built (``_n_1_flows.as_built``), and one
+more thing is a violation: a retirement that leaves what fails in o as the only way between two parts of the network, while it carries power.
+The unknowns of :mod:`._n_1_switched` have a value for every other left-out row: the flows of that network.
 The flows come from :mod:`._n_1_flows`, one outage at a time, so only arrays of line × step are held."""
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from typing import TYPE_CHECKING, Iterator
 import numpy as np
 import polars as pl
 
-from flextool.engine.model._n_1_flows import OutageFlows, Steps, flows_after_outages, named
+from flextool.engine.model._n_1_flows import ARC, OutageFlows, Steps, arc_flows, as_built, flows_after_outages, named
 from flextool.engine.model._n_1_security import candidates, coarse_classes
 from flextool.engine.output._coarse_flows import var_values
 
@@ -77,6 +80,10 @@ class N1Check:
         self._outages = pairs.select("o").unique().sort("o").with_row_index("outage")
         self._step_labels = d.dt.select("d", "t")
         self._line_dtype = d.n_1_pair.schema["p"]
+        #: With lines in whole units: a candidate ``(p, o, d, c)`` of each outage and case whose row brings the unknowns of the outage into the model.
+        self._with_unknowns = None if d.n_1_switched_pair is None else pairs.select("p", "o", "d", "c").join(
+            named(d.n_1_switched_pair, "p", "o", "d", "c"), on=["p", "o", "d", "c"], how="semi").sort("o", "d", "c", "p").unique(
+                ["o", "d", "c"], keep="first", maintain_order=True)
         self._candidate_cases = (pairs.select("p", "o", "d", "c").join(self._lines, on="p").join(self._outages, on="o")
                                  .select("line", "outage", "d", "c"))
         #: With coarse rows: the class of each ``[line, outage]``, and per class and period its coarse steps.
@@ -188,7 +195,13 @@ class N1Check:
     def of(self, d: "FlexData", solution: "Solution", written: np.ndarray, *, every: bool = False) -> CheckResult:
         """Check the *solution* of *d*, solved with the rows *written*.  To add are, per line, direction and step, the row with the
         largest excess, or with *every* all violated rows; of a coarse row all its steps."""
-        flows = flows_after_outages(d, solution, self._steps, self._pairs)
+        pairs, built = self._pairs, as_built(d, solution)
+        if built is not d:
+            keys = ["p", "o", "d", "c"]
+            factors = [] if built.n_1_pair is None else [named(built.n_1_pair, *keys, "own", "factor", "share")]
+            pairs = (pairs.select(keys).join(pl.concat([pairs.clear(), *factors]), on=keys, how="left", maintain_order="left")
+                     .with_columns(pl.col("own", "share").fill_null(1.0), pl.col("factor").fill_null(0.0)))
+        flows = flows_after_outages(built, solution, self._steps, pairs)
         priced = [var_values(solution, d, f"vq_n_1_overload_{side}") for side in ("forward", "back")]
         overload = [None if values is None else self._steps.grid(values, flows.lines) for values in priced]
         shape = (2, self.lines, self.steps)         # per direction
@@ -235,12 +248,38 @@ class N1Check:
         else:
             _side, line, step = np.nonzero(cause >= 0)
             to_add = self._numbers(line, cause[_side, line, step], step)
+        if built is not d and self._with_unknowns is not None:
+            lone, lost = self._lone_connections(built, solution, written, tolerance)
+            to_add, violated_rows = np.concatenate([to_add, lone]), violated_rows + len(lone)
+            if len(lone) > 0 and (worst_lost := float(lost.max())) > largest.max():
+                place = np.unravel_index(int(lone[int(lost.argmax())]), (self.outages, self.lines, self.steps))
+                largest[0, place[1], place[2]], cause[0, place[1], place[2]] = worst_lost, place[0]
         line, outage = np.nonzero(near)
         at_limit = pl.DataFrame({"p": self._lines["p"].gather(line), "o": self._outages["o"].gather(outage), "steps": near[line, outage]})
         _side, line, step = np.unravel_index(int(largest.argmax()), shape)
         worst = float(largest[_side, line, step])
         return CheckResult(self._whole_coarse_steps(np.unique(to_add)), violated_rows, worst, self._lines["p"][int(line)] if worst else "",
                            self._outages["o"][int(cause[_side, line, step])] if worst else "", at_limit)
+
+    def _lone_connections(self, built: "FlexData", solution: "Solution", written: np.ndarray, tolerance: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The row of :attr:`_with_unknowns` of each outage and step, and the MW that the outage loses, where it splits the network that was *built* but not that of the
+        factors, and loses more than the largest *tolerance* of the step; without those that are *written* already."""
+        split = named(built.n_1_split, "o", *ARC, "sign", "share", "d", "c") if built.n_1_split is not None else None
+        if split is None:
+            return np.empty(0, dtype=np.int64), np.empty(0)
+        split = split.join(self._with_unknowns.join(self._lines, on="p").join(self._outages, on="o").select("o", "d", "c", "line", "outage"), on=["o", "d", "c"])
+        arcs = split.select(ARC).unique().sort(ARC)
+        on_arc, limit = arc_flows(built, solution, self._steps, arcs), tolerance.max(axis=0)
+        rows, values = [np.empty(0, dtype=np.int64)], [np.empty(0)]
+        for (outage, line, period, case), group in split.join(arcs.with_row_index("arc"), on=ARC).group_by("outage", "line", "d", "c", maintain_order=True):
+            at = self._steps.of_case[period, case]
+            lost = np.abs((group["sign"] * group["share"]).to_numpy() @ on_arc[np.ix_(group["arc"].to_numpy(), at)])
+            above = lost > limit[at]
+            rows.append(self._numbers(line, outage, at[above]))
+            values.append(lost[above])
+        numbers, lost = np.concatenate(rows), np.concatenate(values)
+        new = ~np.isin(numbers, written)
+        return numbers[new], lost[new]
 
     def _written_at(self, written: np.ndarray, outage: int, lines: np.ndarray, steps: np.ndarray) -> "np.ndarray | None":
         """``[line, step]``: whether the row of the *outage* is in *written*; None when none is."""

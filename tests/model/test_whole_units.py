@@ -197,29 +197,6 @@ def test_an_ac_line_is_built_whole_or_is_not_there(tmp_path_factory) -> None:
         assert _per_hour(step) == pytest.approx(cost, rel=1e-7)
 
 
-@pytest.mark.parametrize("link", [
-    {"existing": 1.0, "invest_method": "retire_no_limit"},
-    {**ENDS, "existing": 1.0, "invest_method": "invest_no_limit", "life_extension_cost": 1.0, "life_extension_years": 5.0},
-], ids=["retired", "extended"])
-def test_n_1_security_of_a_line_that_can_go_whole_is_refused(tmp_path_factory, link) -> None:
-    """The line A-B beside A-C-B, 100 MW each: any size, or no N-1 security, is accepted.  With relaxed integers the line can be in the
-    network in part, which the factors of the outages do not know either."""
-    beside = {name: (*ends, {"existing": 100.0, "reactance": 0.1}) for name, ends in (("ac", ("A", "C")), ("cb", ("C", "B")))}
-
-    def solve(integer: bool = True, method: str = "dc_power_flow_n_1", **parameters):
-        extra = [["solve", SOLVE, name, b64(value)] for name, value in parameters.items()]
-        return _step(tmp_path_factory, "wu_n_1", _model({**link, "reactance": 0.1}, 0.0, loads={"p2020": 150.0, "p2025": 150.0}, x=1600.0,
-                                                        size=100.0, lines=beside, method=method, integer=integer, extra=extra))
-
-    for relaxed in ({}, {"reduce_unit_detail_method": "integers"}):
-        with pytest.raises(FlexToolConfigError, match="retire, or can extend beyond their lifetime, in whole units: link"):
-            solve(**relaxed)
-    if "life_extension_cost" not in link:       # (an extension has a new line beside it)
-        assert solve(integer=False).solution.optimal
-    for step in (solve(method="dc_power_flow_n_0"), solve(reduce_network_detail_method="n_1")):
-        assert step.solution.optimal
-
-
 def test_n_1_security_of_a_line_that_is_reinforced_whole(tmp_path_factory) -> None:
     """Accepted.  After the outage of A-B, 100 MW fit over A-C-B whatever A-B has: nothing is built, 100 * 20 + 50 * 50 = 4500."""
     link = {"existing": 1.0, "reactance": 0.1, "invest_method": "invest_total", "invest_max_total": 100.0}

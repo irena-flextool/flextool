@@ -158,4 +158,29 @@ def units_in_service(d: FlexData, members: pl.DataFrame) -> "pl.LazyFrame | None
     return units.with_columns(value=pl.col("built") * pl.col("available"))
 
 
-__all__ = ["NO_CAPACITY", "ONE_UNIT", "former_count", "from_zero", "in_network", "line_capacity", "most_capacity", "units_in_service"]
+def fewest_units(d: FlexData, procs: set[str]) -> "pl.DataFrame | None":
+    """``(p, d, fewest)`` (Utf8 keys): of the *procs* in whole units (``process_whole_units``) with units that this solve can retire, the fewest that its
+    own limits of retirement (``retire_max_total``, ``retire_max_period`` of all periods together) let it leave of those that are there, at least 1.  None
+    without any."""
+    whole = utf8_select(d.process_whole_units, ("p",))
+    if whole is None or not procs:
+        return None
+    there = line_capacity(d, whole.filter(pl.col("p").is_in(sorted(procs)))).filter(pl.col("shrinks") & (pl.col("mw") > 0.0))
+    if there.height == 0:
+        return None
+
+    def most_retired(param: "Param | None", members: "pl.DataFrame | None") -> pl.DataFrame:
+        """``(p, mw)`` of the *members* that have the limit."""
+        if param is None or members is None:
+            return pl.DataFrame(schema={"p": pl.Utf8, "mw": pl.Float64})
+        rows = keys_utf8(param.frame, ["e"]).join(keys_utf8(members.select("e").unique(), ["e"]), on="e", how="semi")
+        return rows.group_by(p="e").agg(mw=pl.col("value").sum())
+
+    size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
+    limits = pl.concat([most_retired(d.e_divest_max_total, d.e_divest_total), most_retired(d.ed_divest_max_period, d.ed_divest_period_set)])
+    return (there.join(size, on="p").join(limits.group_by("p").agg(most=pl.col("mw").min()), on="p", how="left")
+            .select("p", "d", fewest=pl.max_horizontal(pl.lit(1.0), pl.col("mw") / pl.col("size") - pl.when(pl.col("most").is_finite()).then(
+                (pl.col("most") / pl.col("size") + 1e-9).floor()).otherwise(pl.col("mw") / pl.col("size")))))
+
+
+__all__ = ["NO_CAPACITY", "ONE_UNIT", "fewest_units", "former_count", "from_zero", "in_network", "line_capacity", "most_capacity", "units_in_service"]

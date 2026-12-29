@@ -377,6 +377,10 @@ class _Build:
     n_1_injection_rows: pl.DataFrame | None = None     # (p, o, d, t)
     v_n_1_deployed: Var | None = None
     v_n_1_replaced: Var | None = None
+    # Lines in whole units after an outage (_n_1_switched): the cells (p, o, d, t) of its rows, Δu and the shift of the angles of an area.
+    n_1_switched_cells: pl.DataFrame | None = None
+    v_n_1_switched_flow: Var | None = None
+    v_n_1_area_angle: Var | None = None
     group_row_steps: dict = field(default_factory=dict)  # row-rule family -> its coarse steps (_group_slack)
     # (side, level) -> the deviation variable of the user constraints' compliance fees (_user_constraints)
     user_cstr_fee_slacks: dict = field(default_factory=dict)

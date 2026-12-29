@@ -3,7 +3,8 @@
 Preventive: the dispatch is not changed after an outage, so the flows after it follow from those before it with fixed factors
 (``FlexData.n_1_pair``, ``preprocess/flex_data/_n_1_security.py``).  After an outage that takes power from the network the reserve that
 replaces it flows too (:mod:`._n_1_injection`, which has the deployments).  Owns the variables vq_n_1_overload_{forward,back} and the
-rows n_1_rating_{forward,back} and n_1_injection_rating_{forward,back}.
+rows n_1_rating_{forward,back} and n_1_injection_rating_{forward,back}.  With lines in whole units that the solve can build or take out of
+service the flows after an outage depend on what is built: :mod:`._n_1_switched` has the unknowns for it and their rows.
 
 :func:`rows_to_write` is the one place that says which rows (line, outage, step) of the outages of lines and links are written: those of ``FlexData.n_1_rows`` when it
 is set, else all that can bind (:func:`candidates`).  :func:`add_constraints` writes the rows of the list it gets and makes no choice
@@ -18,10 +19,10 @@ import polars as pl
 from polar_high import Param, Sum, Where
 
 from flextool import run_warnings
-from flextool.engine.input._axis_enums import join_aligned
+from flextool.engine.input._axis_enums import join_aligned, keys_utf8
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.model import _capacity, _coarse_flows, _n_1_injection
+from flextool.engine.model import _capacity, _coarse_flows, _n_1_injection, _n_1_switched
 from flextool.engine.model._common import _has_rows, _var_view, net_flow
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.preprocess._line_graph import network_of
@@ -106,6 +107,9 @@ def candidates(d: "FlexData") -> pl.DataFrame:
       (both of :func:`line_rates`, as in the rows),
       and ``own ≤ min_t r · share`` for the circuits left of the line itself.  Not with a capacity that this solve can
       raise (o: an investment, a life extension) or lower (p: a retirement).
+
+    Where the flow of p after o depends on the lines in whole units that are there, the most that it changes, whatever is built
+    (``n_1_switched_pair``), takes the place of |factor| · max_t C[o].
     """
     if not has_pairs(d):
         return pl.DataFrame(schema={"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64})
@@ -116,9 +120,14 @@ def candidates(d: "FlexData") -> pl.DataFrame:
     largest = (failing.join(limits, on="p")
                .select("o", "d", largest=pl.when(pl.col("built") | pl.col("extended")).then(float("inf")).otherwise(
                    pl.col("most") * pl.col("mw"))))
+    if getattr(d, "n_1_switched_pair", None) is None:
+        pairs = pairs.with_columns(changes=pl.lit(None, dtype=pl.Float64))
+    else:
+        pairs = pairs.join(keys_utf8(d.n_1_switched_pair, ["p", "d"]).rename({"most": "changes"}), on=["p", "o", "d", "c"], how="left")
     return (pairs.join(limits, on=["p", "d"]).join(largest, on=["o", "d"])
             .filter(pl.col("mw").is_finite())
             .filter(~pl.when(pl.col("shrinks")).then(False)
+                    .when(pl.col("changes").is_not_null()).then(pl.col("changes") <= (pl.col("least") + ZERO) * pl.col("mw"))
                     .when(pl.col("share") != 1.0).then(pl.col("own") <= pl.col("ratio") * pl.col("share") + ZERO)
                     .otherwise(pl.col("factor").abs() * pl.col("largest") <= (pl.col("least") + ZERO) * pl.col("mw")))
             .select("p", "o", "d", "c"))
@@ -141,40 +150,38 @@ def _on_steps_of_cases(d: "FlexData", pairs: pl.DataFrame) -> pl.DataFrame:
             .select(pl.col("p").cast(d.n_1_line_group.schema["p"]), "o", "d", "t").sort("p", "o", "d", "t"))
 
 
-def _refuse_lines_that_come_or_go(d) -> None:
-    """Raise when this solve can build an AC line from zero in the network of a protected line, or can take one out of service in
-    whole units (also with relaxed integers, where the line can be there in part): the factors are those of the lines in service, so they
-    cannot tell a line that may or may not be there."""
+def _refuse_what_is_not_planned(d) -> None:
+    """Raise for two things in the network of a protected line: an AC line of any size (*linear*) that this solve can build from zero, whose row holds the
+    angles of its nodes equal and whose rating is 0 until it is built, so that each outage would overload it; and outages that reserve has to
+    replace beside lines in whole units that the solve can build or take out of service."""
     arcs = dc_arcs_frame(d)
     if arcs is None:
         return
     arcs = arcs.select(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))
-    capacity = line_capacity(d, arcs.select("p"))
-    new = capacity.filter(from_zero())
-    whole = d.process_whole_units["p"].cast(pl.Utf8).to_list() if _has_rows(d.process_whole_units) else []
-    going = capacity.filter(pl.col("p").is_in(whole) & (pl.col("shrinks") | pl.col("extended")))
-    if new.height + going.height == 0:
+    switched = [] if d.dc_line_switched is None else d.dc_line_switched["p"].cast(pl.Utf8).unique().to_list()
+    new = line_capacity(d, arcs.select("p")).filter(from_zero() & ~pl.col("p").is_in(switched))["p"].unique().to_list()
+    if not new and (not switched or not _n_1_injection.has_outages(d)):
         return
     protected = set(d.n_1_line_group["p"].cast(pl.Utf8).to_list())
     nodes = {str(n) for n in d.node_dc_power_flow["n"].to_list()}
     network = network_of(nodes, arcs.select("source", "sink").rows())
-    with_n_1 = {network[s] for p, s, _k in arcs.rows() if p in protected}
-
-    def refused_of(lines: pl.DataFrame) -> list[str]:
-        return sorted({p for p, s, _k in arcs.join(lines, on="p", how="semi").rows() if network[s] in with_n_1})
-
-    if refused := refused_of(going):
-        raise FlexToolConfigError(
-            "N-1 security (transfer_method dc_power_flow_n_1) with lines that this solve can retire, or can extend beyond their lifetime, "
-            f"in whole units: {', '.join(refused)}.  N-1 security cannot yet leave a line out that the solve takes out of service.  Use "
-            "capacity_integrality_method linear, take away the retirement or the life extension, or leave N-1 security out of this solve "
-            "(reduce_network_detail_method n_1).")
-    if refused := refused_of(new):
+    of_line = {p: network[s] for p, s, _k in arcs.rows()}
+    with_n_1 = {of_line[p] for p in protected if p in of_line}
+    if refused := sorted(p for p in new if of_line[p] in with_n_1):
         raise FlexToolConfigError(
             "N-1 security (transfer_method dc_power_flow_n_1) with new lines that this solve can build from zero: "
-            f"{', '.join(refused)}.  N-1 security cannot plan a line that does not exist yet.  Give the line an existing "
-            "capacity (its investments then raise it), take away its invest_method, or leave N-1 security out of this solve "
-            "(reduce_network_detail_method n_1).")
+            f"{', '.join(refused)}.  Two ways out: build them in whole units (capacity_integrality_method integer, with virtual_unitsize), which N-1 security can "
+            "plan; or leave N-1 security out of the solve that invests (its reduce_network_detail_method n_1) and have it in the dispatch solve "
+            "after it.")
+    lines = sorted(p for p in switched if of_line[p] in with_n_1)
+    there = {of_line[p] for p in lines}
+    replaced = d.n_1_injection.select(pl.col("o", "n").cast(pl.Utf8)).unique().sort("o").rows() if lines and _n_1_injection.has_outages(d) else []
+    if refused := [o for o, n in replaced if network.get(n) in there]:
+        raise FlexToolConfigError(
+            "N-1 security (transfer_method dc_power_flow_n_1) cannot yet combine lines that the solve builds, retires or extends in whole units "
+            f"({', '.join(lines)}) with outages that reserve has to replace ({', '.join(refused)}) in one network.  Take these outages out of this solve (list the "
+            "outages of the group: group__connection, group__unit, group__storage), use capacity_integrality_method linear for lines that exist, or leave N-1 security "
+            "out of the solve that invests (its reduce_network_detail_method n_1) and have it in the dispatch solve after it.")
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +193,7 @@ def add_variables(b: "_Build") -> None:
     d = b.d
     if not has_feature(d) or not b.has_proc:
         return
-    _refuse_lines_that_come_or_go(d)
+    _refuse_what_is_not_planned(d)
     rows, b.n_1_injection = rows_to_write(d), injection_plan(d)
     if b.n_1_injection is not None:
         b.n_1_injection_rows = b.n_1_injection.rows().with_columns(
@@ -196,6 +203,7 @@ def add_variables(b: "_Build") -> None:
     if rows.height + injection_rows.height == 0:
         return
     b.n_1_rows, b.n_1_partition = rows, _partition(d, rows)
+    _n_1_switched.add_variables(b)
     if d.n_1_rows is None:      # a solve with chosen rows says how many it has itself
         size = dict(rows=2 * (_rows_in_the_lp(rows, b.n_1_partition) + injection_rows.height),
                     lines=pl.concat([rows["p"], injection_rows["p"]]).n_unique(),
@@ -316,28 +324,35 @@ def _line_steps(rows: pl.DataFrame, part: "pl.DataFrame | None") -> pl.DataFrame
 # Constraints
 
 
-def _coefficient(d, rows: pl.DataFrame, column: str) -> Param:
-    """The *column* of ``n_1_pair`` on the pairs of *rows*: per (p, o, d), or per (p, o, d, t) when the lines in service
-    change within a period."""
+def coefficient(d, rows: pl.DataFrame, column: str, table: "pl.DataFrame | None" = None, other: tuple[str, ...] = ()) -> Param:
+    """The *column* of *table* (default ``n_1_pair``) on the pairs of *rows*: per (p, o, *other*, d), or per (p, o, *other*, d, t) when the lines in
+    service change within a period."""
+    table = d.n_1_pair if table is None else table
+    keys = ("p", "o", *other, "d")
     if int(d.n_1_case["c"].max()) == 0:
-        pairs = join_aligned(d.n_1_pair, rows.select("p", "o", "d").unique(), on=["p", "o", "d"], how="semi")
-        return Param(("p", "o", "d"), pairs.select("p", "o", "d", pl.col(column).alias("value")))
-    cells = join_aligned(join_aligned(rows, d.n_1_case, on=["d", "t"]), d.n_1_pair, on=["p", "o", "d", "c"])
-    return Param(("p", "o", "d", "t"), cells.select("p", "o", "d", "t", pl.col(column).alias("value")))
+        pairs = join_aligned(table, rows.select("p", "o", "d").unique(), on=["p", "o", "d"], how="semi")
+        return Param(keys, pairs.select(*keys, pl.col(column).alias("value")))
+    cells = join_aligned(join_aligned(rows, d.n_1_case, on=["d", "t"]), table, on=["p", "o", "d", "c"])
+    return Param((*keys, "t"), cells.select(*keys, "t", pl.col(column).alias("value")))
 
 
-def _flow_after(b: "_Build", rows: pl.DataFrame, *, injection: bool = False) -> dict:
+def flow_after(b: "_Build", rows: pl.DataFrame, *, injection: bool = False, table: "pl.DataFrame | None" = None) -> dict:
     """The flow of line p after outage o, MW, open dims (p, o, d, t): the terms of the rows' left side.  *injection*: *rows* are those of
-    the outages that take power from the network, after which the reserve that replaces it flows as well."""
+    the outages that take power from the network, after which the reserve that replaces it flows as well.  *table*: the columns ``own`` and ``factor``
+    of its pairs, default ``n_1_pair``."""
     d = b.d
     lines = join_aligned(dc_arcs_frame(d), rows.select("p").unique(), on="p", how="semi")
     before = Where(net_flow(b, lines), lines) * d.p_unitsize
     if injection:
         return {"flow": Sum(before, over=("source", "sink"))} | _n_1_injection.flow_shift(b)
-    terms = {"flow": Sum(before * _coefficient(d, rows, "own"), over=("source", "sink"))}
+    return ({"flow": Sum(before * coefficient(d, rows, "own", table), over=("source", "sink"))}
+            | flow_lost(b, coefficient(d, rows, "factor", table)) | _n_1_switched.flow_shift(b, rows))
 
+
+def flow_lost(b: "_Build", factor: Param) -> dict:
+    """*factor* ``(p, o, d[, t])`` times the flow of what fails in o before the outage, MW, open dims (p, o, d, t)."""
+    d, terms = b.d, {}
     # The flow of what fails, its process and nodes under names of their own.
-    factor = _coefficient(d, rows, "factor")
     moved = factor.frame.filter(pl.col("value") != 0.0)
     if moved.height == 0:
         return terms
@@ -376,6 +391,9 @@ def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, 
     # after an outage, or the overload is priced.  All rows of a line, direction and step share one overload: the one
     # of the worst outage.  Investments raise the rating, not the factors.  A failing line of several circuits loses
     # one of them: the circuits left carry own · f of the line on share of its rating.
+    # With lines in whole units that the solve can bring into the network or out of it (dc_line_switched) the flow after the outage also has
+    #   + Σ_q flow[p,o,q,d] · v_n_1_switched_flow[q,o,d,t]      (_n_1_switched, n_1_switched_factor)
+    # and the factors are those of the network without the new ones.
     # Row rule (coarse steps): n_1_rating_{forward,back}_coarse where the line and what fails are both coarse.
     # ─── EQ. ─── n_1_injection_rating_forward / n_1_injection_rating_back ────
     # ─────────────────────────────────────────────────────────────────────────
@@ -417,9 +435,10 @@ def add_constraints(b: "_Build") -> None:
 
     rows = b.n_1_rows
     if rows.height > 0:
-        _add_rating_rows(b, "n_1_rating", rows, _flow_after(b, rows), _coefficient(b.d, rows, "share"), b.n_1_partition)
+        _add_rating_rows(b, "n_1_rating", rows, flow_after(b, rows), coefficient(b.d, rows, "share"), b.n_1_partition)
+        _n_1_switched.add_constraints(b)
     if b.n_1_injection_rows is not None and b.n_1_injection_rows.height > 0:
-        _add_rating_rows(b, "n_1_injection_rating", b.n_1_injection_rows, _flow_after(b, b.n_1_injection_rows, injection=True), None, None)
+        _add_rating_rows(b, "n_1_injection_rating", b.n_1_injection_rows, flow_after(b, b.n_1_injection_rows, injection=True), None, None)
 
 
 # ---------------------------------------------------------------------------
