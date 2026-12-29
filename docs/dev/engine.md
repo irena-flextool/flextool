@@ -318,7 +318,7 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 `rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
 `candidates`), `_n_1_injection` (outages of units, storages and links that leave the network: the
 hypothetical deployment of the reserve; `blocks_to_write` alone decides which outages and steps get one;
-`_n_1_flows` gives the flows after each outage from a solution, `_n_1_check` the rows that a
+`_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring), `_n_1_check` the rows that a
 solution breaks), `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).

@@ -1,12 +1,16 @@
-"""N-1 security in the results: how full each protected line is after its worst outage, and what the outages that split the network
-lose.
+"""N-1 security in the results: how full each protected line is after its worst outage, which losses the reserve does not cover, and what
+the outages that split the network lose.
 
 At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_for_solve`), while the solution is live,
-:func:`write_n_1_report` writes two reports over the steps that the solve realizes:
+:func:`write_n_1_report` writes three reports over the steps that the solve realizes:
 
 * ``n_1_line``: per protected line and step the outage after which it is fullest, with the flow and the rating after it; the largest
   overload in MW, with the outage that causes it, which can be another one; and what the model priced;
+* ``n_1_uncovered``: per step and outage of a unit, a storage or a link that leaves the network the part of its loss that no reserve covers;
 * ``n_1_lost``: per step and outage that splits the network the power that is lost.
+
+A solve is N-1 secure when it has no overload and no uncovered loss (:func:`largest_overload`, :func:`largest_uncovered`).  The lost
+power of an outage that splits the network does not count.
 
 Loading and overload are those of the worst of *all* outages that N-1 security checks, not of the rows of the model: rows that cannot
 bind are not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.
@@ -20,7 +24,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import polars as pl
 
-from flextool.engine.model._n_1_flows import ARC, TOLERANCE, OutageFlows, Steps, arc_flows, checked_pairs, flows_after_outages, named
+from flextool.engine.model._n_1_flows import ARC, TOLERANCE, OutageFlows, Steps, arc_flows, checked_pairs, flows_after_outages, named, uncovered_losses
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
@@ -33,6 +37,7 @@ if TYPE_CHECKING:
 
 LINE_PREFIX = "n_1_line"
 LOST_PREFIX = "n_1_lost"
+UNCOVERED_PREFIX = "n_1_uncovered"
 
 
 class _Overloads:
@@ -68,6 +73,21 @@ def largest_overload(d: "FlexData", sol: "Solution") -> "tuple[float, str, str] 
     if overloads.outage[line, step] < 0:
         return None
     return float(overloads.mw[line, step]), flows.lines["p"][int(line)], flows.outages["o"][int(overloads.outage[line, step])]
+
+
+def largest_uncovered(d: "FlexData", sol: "Solution") -> "tuple[float, str] | None":
+    """The largest *uncovered* loss of :func:`uncovered_report` in all steps of the solve, realized or not: ``(MW, outage)``; None without one."""
+    report = uncovered_report(d, sol, Steps(d, None))
+    if report is None:
+        return None
+    worst = report.sort("uncovered", "outage", descending=[True, False]).row(0, named=True)
+    return worst["uncovered"], worst["outage"]
+
+
+def uncovered_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
+    """The rows of ``n_1_uncovered`` ``(period, time, outage, uncovered)`` [MW] (``_n_1_flows.uncovered_losses``)."""
+    missing = uncovered_losses(d, sol, steps)
+    return None if missing is None else missing.select(period="d", time="t", outage="o", uncovered="uncovered")
 
 
 def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
@@ -150,10 +170,11 @@ def lost_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
 
 
 def write_n_1_report(sol: "Solution", d: "FlexData", *, block: "RollBlock", solve_name: str, provider=None) -> None:
-    """Write the two reports (module docstring) with a leading ``solve``; nothing of a solve without N-1 security."""
+    """Write the reports (module docstring) with a leading ``solve``; nothing of a solve without N-1 security."""
     if sol is None or d is None or d.n_1_case is None:
         return
     steps = Steps(d, _realized_steps(d, provider))
-    for prefix, report in ((LINE_PREFIX, line_report(d, sol, steps)), (LOST_PREFIX, lost_report(d, sol, steps))):
+    for prefix, report in ((LINE_PREFIX, line_report(d, sol, steps)), (UNCOVERED_PREFIX, uncovered_report(d, sol, steps)),
+                           (LOST_PREFIX, lost_report(d, sol, steps))):
         if report is not None:
             block.report(prefix, report.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), pl.all()))

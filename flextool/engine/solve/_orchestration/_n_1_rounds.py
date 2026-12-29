@@ -21,7 +21,7 @@ from flextool.engine import _behaviour_changes
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._n_1_check import N1Check
 from flextool.engine.model._n_1_security import has_feature, has_pairs
-from flextool.engine.output._n_1_report import largest_overload
+from flextool.engine.output._n_1_report import largest_overload, largest_uncovered
 from flextool.run_record import write_log_only
 
 if TYPE_CHECKING:
@@ -98,7 +98,7 @@ class N1Rounds:
                           f"{found.outage}" if found.violated else "no row left out is violated"))
         if not found.violated:
             self.at_limit = found.at_limit
-            self._say_done(largest_overload(outcome.data, outcome.solution), rows)
+            self._say_done(largest_overload(outcome.data, outcome.solution), largest_uncovered(outcome.data, outcome.solution), rows)
             return None
         if self._solves >= MAX_SOLVES:
             raise FlexToolConfigError(
@@ -114,11 +114,13 @@ class N1Rounds:
         data.n_1_rows = self._check.rows(self._written)
         return data
 
-    def _say_done(self, overload: "tuple[float, str, str] | None", rows: int) -> None:
+    def _say_done(self, overload: "tuple[float, str, str] | None", uncovered: "tuple[float, str] | None", rows: int) -> None:
         solves = f"{self._solves} solve{'' if self._solves == 1 else 's'} ({rows} of {self._check.size} rows)"
-        print(f"N-1 security of solve {self._label}: " + (
-            f"N-1 secure after {solves}" if overload is None else
-            "not N-1 secure after {}: up to {:.4g} MW above the rating on {} after {}".format(solves, *overload)), flush=True)
+        why = [] if overload is None else ["up to {:.4g} MW above the rating on {} after {}".format(*overload)]
+        if uncovered is not None:
+            why.append("up to {:.4g} MW not covered by reserve after {}".format(*uncovered))
+        print(f"N-1 security of solve {self._label}: " + (f"not N-1 secure after {solves}: {'; '.join(why)}" if why else f"N-1 secure after {solves}"),
+              flush=True)
 
 
 def n_1_rounds(data: "FlexData", method: str, label: str, guess: "pl.DataFrame | None") -> "N1Rounds | None":

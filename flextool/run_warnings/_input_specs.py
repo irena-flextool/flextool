@@ -440,15 +440,18 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "that it loses (`n_1_lost_dt_e`, `n_1_lost_d_e`).\n\n"
        "**How to fix:** nothing, when a part of the network has one supply line on purpose. Otherwise add the second line.",
        severity=NOTE),
-    _w("W-0411", "solve '{solve}' is not N-1 secure: {lines} lines, {steps} steps, worst {worst} MW on {line} after {outage}",
+    _w("W-0411", "solve '{solve}' is not N-1 secure: {found}",
        "Network is not N-1 secure", _DC,
-       "The network of a `dc_power_flow_n_1` group does not survive every outage: in some realized time steps a protected line "
-       "would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
+       "The network of a `dc_power_flow_n_1` group does not survive every outage in some realized time steps, for one or both of two reasons.\n\n"
+       "*Overload:* a protected line would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
        "was possible or because it was cheaper. The warning names the largest overload, with its line and its outage. The "
        "results have each line's loading, overload and worst outages (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
+       "*Reserve does not cover:* reserve cannot replace all the power of a unit, a storage or an `is_DC` connection that fails, because there is not enough of it "
+       "or because the lines cannot bring it. The model paid `penalty_reserve`. The warning names the largest part that is missing. The "
+       "results have the requirement and the shortfall of each reserve group (`reserve__upDown__group__dt`).\n\n"
        "The outage of a unit or a storage has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
        "**How to fix:** give the model more to choose from (units that can run elsewhere, reserve at other nodes, investments in the lines), correct a "
-       "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` if the overload was only cheaper."),
+       "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` or `penalty_reserve` if the overload or the shortfall was only cheaper."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "

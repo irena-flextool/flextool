@@ -308,17 +308,53 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
     return _reserve_market.requirement_over(d, pl.concat(rows)) if rows else None
 
 
-def one_unit_lost(d, sol) -> "pl.DataFrame | None":
-    """``(r, ud, g, f, n, d, t, value)`` MW: what one failing unit of f loses at node n, × large_failure_ratio, as the n-1 requirement of
-    (r, ud, g) counts it (:func:`reserve_requirement_rows`, without the reserve that the unit held): the largest of its rows, or one full
-    unit where that is less, by the part of the flow of f that is at n.  None without such a requirement."""
+def held_reserve(d, sol) -> pl.DataFrame:
+    """``(r, ud, g, p, n, d, t, value)`` MW, Utf8 keys: the reserve of each provider of each group as the requirement rows count it, v_reserve ·
+    unitsize · reliability; in a fixed order (the joins leave the row order unspecified)."""
+    columns = ["r", "ud", "g", "p", "n", "d", "t", "value"]
+    providers = _providers_by_group(d, _group_nodes(d))
+    reliability = getattr(d, "p_process_reserve_upDown_node_reliability", None)
+    held = _sol_values(sol, d, "v_reserve")
+    if reliability is None or providers.height == 0 or held is None:
+        return pl.DataFrame(schema={**dict.fromkeys(columns[:-1], pl.Utf8), "value": pl.Float64})
+    size = _frame_u8(d.p_unitsize.frame).select("p", pl.col("value").alias("__us"))
+    counts = _frame_u8(reliability.frame).select("p", "r", "ud", "n", pl.col("value").alias("__rel"))
+    return (_frame_u8(providers).join(held, on=["p", "r", "ud", "n"], how="inner")
+            .join(size, on="p", how="inner").join(counts, on=["p", "r", "ud", "n"], how="inner")
+            .with_columns(value=pl.col("value") * pl.col("__us") * pl.col("__rel"))
+            .select(columns).sort(*_GROUP_STEP, "p", "n"))
+
+
+def _own_reserve(held: pl.DataFrame) -> pl.DataFrame:
+    """``(r, ud, g, f, d, t, __own)``: what each process f holds itself for a group, of *held* (:func:`held_reserve`)."""
+    return (held.group_by("r", "ud", "g", "p", "d", "t", maintain_order=True).agg(pl.col("value").sum().alias("__own")).rename({"p": "f"}))
+
+
+def one_unit_fails(d, sol, held: pl.DataFrame) -> "pl.DataFrame | None":
+    """``(r, ud, g, f, n, d, t, lost, need, own_left)``: what one failing unit of f takes away, as the n-1 requirement of (r, ud, g) counts it
+    (:func:`reserve_requirement_rows`; of two rows of f the one that asks for more), in the steps where f brings something:
+
+        need      = loss + own reserve of the failing unit, at all nodes together                              MW
+        lost      = its loss at node n, × large_failure_ratio: the loss, by the part of the flow of f at n      MW
+        own_left  = the part of the reserve of f (*held*, :func:`held_reserve`) that the units left hold
+
+        linear rule      loss = x / n,  own reserve lost = own / n;   by the units online: a full unit, which holds none
+        exact rule       loss = min(x, max(X, x − (T − X))),  the rest of need (:func:`_one_full_unit`) is own reserve
+
+    None without such a requirement."""
     rows = reserve_requirement_rows(d, sol)
     rows = rows.filter(pl.col("method") == "n_1") if rows is not None else None
     if not _has_rows(rows):
         return None
     keys = [*_GROUP_STEP, "f"]
-    full = pl.when(pl.col("full") > 0.0).then(pl.col("full"))
-    lost = rows.group_by(keys).agg(__lost=pl.min_horizontal(pl.col("need"), full).max())
+    flow, exact = pl.col("need"), pl.col("full").is_not_null()
+    alone = pl.col("full") == 0.0       # one unit: all of it fails
+    loss = pl.when(exact & ~alone).then(pl.min_horizontal(flow, pl.max_horizontal(pl.col("full"), flow - pl.col("beside")))).otherwise(flow)
+    rows = (rows.with_columns(loss=loss).join(_own_reserve(held), on=keys, how="left").with_columns(pl.col("__own").fill_null(0.0), provided=0.0)
+            .pipe(_one_full_unit).with_columns(all=pl.col("need") + pl.col("own_share") * pl.col("__own"))
+            .sort(*keys, "all", descending=[False] * len(keys) + [True]).unique(keys, keep="first", maintain_order=True)
+            .with_columns(own_left=pl.when(pl.col("__own") > 0.0).then(1.0 - ((pl.col("all") - pl.col("loss")) / pl.col("__own")).clip(0.0, 1.0)).otherwise(1.0))
+            .select(*keys, "loss", "own_left", need="all"))
     flows = _flows_at_nodes(d, sol, rows["f"].unique().to_list())
     ratio = _frame_u8(d.p_process_reserve_upDown_node_large_failure_ratio_value.frame).select("p", "r", "ud", "n", pl.col("value").alias("__ratio"))
     at_node = []
@@ -326,8 +362,8 @@ def one_unit_lost(d, sol) -> "pl.DataFrame | None":
         at_node.append(_frame_u8(part["lfr_g"].select("p", "r", "ud", "n", "g")).join(ratio, on=["p", "r", "ud", "n"])
                        .join(flows.filter(pl.col("kind") == ("into" if ud == "up" else "drawn")), on=["p", "n"])
                        .select("r", "ud", "g", "n", "d", "t", f="p", value=pl.col("value") * pl.col("__ratio")))
-    return (pl.concat(at_node).with_columns(__all=pl.col("value").sum().over(keys)).filter(pl.col("__all") > 0.0).join(lost, on=keys)
-            .select("r", "ud", "g", "f", "n", "d", "t", value=pl.col("__lost") * pl.col("value") / pl.col("__all")))
+    return (pl.concat(at_node).with_columns(__all=pl.col("value").sum().over(keys)).filter(pl.col("__all") > 0.0).join(rows, on=keys)
+            .select("r", "ud", "g", "f", "n", "d", "t", "need", "own_left", lost=pl.col("loss") * pl.col("value") / pl.col("__all")))
 
 
 def _exact_rule(d, sol, fail: pl.DataFrame, full: "pl.DataFrame | None") -> pl.DataFrame:
@@ -349,18 +385,17 @@ def _exact_rule(d, sol, fail: pl.DataFrame, full: "pl.DataFrame | None") -> pl.D
             .drop("__exact"))
 
 
-def _deliverable(req: pl.DataFrame, d, sol, short: pl.DataFrame) -> pl.DataFrame:
-    """*req* with ``provided`` of the n-1 rows whose reserve must reach the node of the outage through the lines of a DC power-flow network
-    (``model._n_1_injection``): v_n_1_replaced in place of all that the group holds, in the steps with a shortfall (*short* ``(…, __short,
-    __scale)``).  Without one more could reach it than the variable, which has no cost, says."""
-    replaced = _sol_values(sol, d, "v_n_1_replaced")
-    if replaced is None:
+def _deliverable(req: pl.DataFrame, d, sol) -> pl.DataFrame:
+    """*req* with ``provided`` of the n-1 rows whose failure is not covered because the reserve cannot reach the node of the outage through the
+    lines of a DC power-flow network: only what can (``model._n_1_flows.uncovered_losses``)."""
+    from flextool.engine.model._n_1_flows import Steps, uncovered_losses
+
+    missing = None if getattr(d, "n_1_injection", None) is None else uncovered_losses(d, sol, Steps(d, None))
+    if missing is None:
         return req
-    above = pl.col("__short") > REPORT_TOLERANCE * pl.max_horizontal(pl.lit(1.0), pl.col("__scale"))
-    return (req.join(replaced.rename({"p_fail": "f", "value": "__reaches"}), on=[*_GROUP_STEP, "f"], how="left")
-            .join(short, on=_GROUP_STEP, how="left")
-            .with_columns(provided=pl.when(above).then(pl.min_horizontal("provided", "__reaches")).otherwise(pl.col("provided")))
-            .drop("__reaches", "__short", "__scale"))
+    keys = [*_GROUP_STEP, "f"]
+    reaches = missing.group_by(keys).agg(__reaches=(pl.col("need") - pl.col("uncovered")).min())
+    return (req.join(reaches, on=keys, how="left").with_columns(provided=pl.min_horizontal("provided", "__reaches")).drop("__reaches"))
 
 
 def _one_full_unit(req: pl.DataFrame) -> pl.DataFrame:
@@ -404,8 +439,8 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
         counted_k  = reserve_sum (Σ_{providers of g} v_reserve · unitsize · reliability) for the timeseries and
                      dynamic rows; reserve_sum − own_share · own_f for an n-1 row of f (the own reserve of the unit
                      that fails does not count; own_share 0 where need_k holds it).
-                     From v_reserve, not v_reserve_total, which is only bounded above by reserve_sum.  Where the lines of a DC
-                     power-flow network cannot bring all of it to what fails, what they can (:func:`_deliverable`).
+                     From v_reserve, not v_reserve_total, which is only bounded above by reserve_sum.  Of a failure that is not
+                     covered because the reserve cannot reach it through the lines of a DC power-flow network, what can (:func:`_deliverable`).
         binding row = argmax_k (need_k − counted_k), the first of equal ones in the order timeseries, dynamic,
                      n-1 (f by name)
 
@@ -433,27 +468,11 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     from flextool.engine.preprocess._step_relations import step_position
 
     dt_u = step_position(d.dt).rename({"pos": "__order"})
-    gn = _group_nodes(d)
 
     # The reserve the rows count: each provider's v_reserve · unitsize · reliability.
-    prov_cols = ["r", "ud", "g", "p", "n", "d", "t", "value"]
-    pruna_g = _providers_by_group(d, gn)
-    rel = getattr(d, "p_process_reserve_upDown_node_reliability", None)
-    v_res = _sol_values(sol, d, "v_reserve")
-    if rel is not None and pruna_g.height > 0 and v_res is not None:
-        us = _frame_u8(d.p_unitsize.frame).select("p", pl.col("value").alias("__us"))
-        rel_u = _frame_u8(rel.frame).select("p", "r", "ud", "n", pl.col("value").alias("__rel"))
-        provider = (_frame_u8(pruna_g).join(v_res, on=["p", "r", "ud", "n"], how="inner")
-                    .join(us, on="p", how="inner").join(rel_u, on=["p", "r", "ud", "n"], how="inner")
-                    .with_columns(value=pl.col("value") * pl.col("__us") * pl.col("__rel"))
-                    .select(prov_cols))
-    else:
-        provider = pl.DataFrame(schema={**{c: pl.Utf8 for c in prov_cols[:-1]}, "value": pl.Float64})
-    # Fixed summation order over the providers (the joins leave row order unspecified).
-    prov_sorted = provider.sort(*_GROUP_STEP, "p", "n")
-    provided = prov_sorted.group_by(_GROUP_STEP, maintain_order=True).agg(pl.col("value").sum().alias("provided"))
-    own = (prov_sorted.group_by("r", "ud", "g", "p", "d", "t", maintain_order=True)
-           .agg(pl.col("value").sum().alias("__own")).rename({"p": "f"}))
+    provider = held_reserve(d, sol)
+    provided = provider.group_by(_GROUP_STEP, maintain_order=True).agg(pl.col("value").sum().alias("provided"))
+    own = _own_reserve(provider)
     # The shortfall the LP priced, vq_reserve · scale (0 where the group step has no scale: no vq term).
     short = pl.DataFrame(schema={**dict.fromkeys(_GROUP_STEP, pl.Utf8), "__short": pl.Float64, "__scale": pl.Float64})
     vq = _sol_values(sol, d, "vq_reserve")
@@ -464,7 +483,7 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
                              else pl.lit(0.0).alias("__short"), "__scale")
     req = (req.join(provided, on=_GROUP_STEP, how="left")
            .join(own, on=[*_GROUP_STEP, "f"], how="left")
-           .pipe(_deliverable, d, sol, short)
+           .pipe(_deliverable, d, sol)
            .with_columns(__m=pl.col("method").replace_strict({m: i for i, m in enumerate(REQUIREMENT_METHODS)},
                                                              return_dtype=pl.Int32))
            .pipe(_one_full_unit))

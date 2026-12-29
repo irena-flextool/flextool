@@ -5,7 +5,8 @@ can be hundreds of millions of values) to what it needs without ever holding it:
 chooses the pairs (line, outage) and the steps.
 
 After an outage that takes power from the network (``FlexData.n_1_injection``) the reserve that replaces it flows as well.  Which
-providers deploy it is what the solution chose (:func:`_deployments`)."""
+providers deploy it is what the solution chose (:func:`_replacements`), which also says how much of the loss nothing replaces
+(:func:`uncovered_losses`)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,11 +16,12 @@ import numpy as np
 import polars as pl
 
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
-from flextool.engine.model._n_1_injection import CELL, InjectionPlan, shifts
+from flextool.engine.model._n_1_deployment import most_deployed
+from flextool.engine.model._n_1_injection import CELL, InjectionPlan, nothing_elsewhere, shifts
 from flextool.engine.model._n_1_security import injection_plan, line_rates
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
-from flextool.engine.output._reserve_report import one_unit_lost
+from flextool.engine.output._reserve_report import held_reserve, one_unit_fails
 from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY
 from flextool.process_outputs._derived_params import entity_capacity_long
 
@@ -34,6 +36,8 @@ ARC = ("p", "source", "sink")
 TOLERANCE = 1e-6
 #: What fails brings nothing in a step where it loses less than this, MW: the noise of a solver.
 NO_LOSS = 1e-5
+#: A reserve requirement has a shortfall when it is more than this share of the largest requirement (at least of 1 MW).
+SHORTFALL = 1e-6
 
 
 def named(frame: pl.DataFrame, *columns: str) -> pl.DataFrame:
@@ -86,8 +90,8 @@ class OutageFlows:
         outage   the row of ``outages``
         at       the index of a ``[line, step]`` array for the lines and steps of this block
         after    own[l,o] · f_l + factor[l,o] · f_o     MW, first to second node, with the flows f before the outage; and after an
-                 outage that takes power from the network f_l + Σ_n (± (Φ[l,n] − Φ[l,u])) · deployed[o,n], NaN in the steps where
-                 what fails brings nothing: no outage there
+                 outage that takes power from the network f_l + Σ_n (± (Φ[l,n] − Φ[l,u])) · deployed[o,n] (:func:`_replacements`), NaN in
+                 the steps where what fails brings nothing: no outage there
         share    share[l,o], one column: the rating after this outage is ``share · rating[at]``
 
     ``scale`` ``[line, step]``, MW: the rating that differences are measured against (:func:`rating_scale`), also of a line that may carry
@@ -139,31 +143,61 @@ class _Deployed:
 
 
 def _deployments(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame, lines: pl.DataFrame) -> "dict[int, _Deployed]":
-    """The deployments after the *outages* ``(o)`` that take power from the network, keyed by their row, for the *lines* ``(p)``.
+    """The deployments (:func:`_replacements`) after the *outages* ``(o)`` that take power from the network, keyed by their row, with their
+    effect on the *lines* ``(p)``."""
+    found = injection_plan(d)
+    if found is None:
+        return {}
+    numbered = found.outages.join(outages.with_row_index("outage"), on="o").sort("o")
+    out = {}
+    for row, replaced in zip(numbered["outage"].to_list(), _replacements(d, sol, steps, found, numbered)):
+        name = numbered.filter(pl.col("outage") == row)
+        there = found.providers.join(name.select("o"), on="o", how="semi").select("d", "c", "p", "n")
+        out[row] = _Deployed(replaced.mw, _factors(d, there, name, replaced.nodes, lines))
+    return out
 
-    Per outage and step, with the loss of the solution and R = loss − shortfall, at least 0, what has to come::
 
-        at a node with a variable     v_n_1_deployed[o,n], all of them × R / their sum where that is more than R: a row that does not bind
+@dataclass(frozen=True)
+class _Replaced:
+    """What replaces the power of one outage in each step: ``mw`` ``[node, step]`` at the *nodes* ``(n)``, NaN in a step without a loss; and of
+    ``need`` MW, the loss and the reserve that fails with it, the ``uncovered`` part ``[step]``."""
+
+    nodes: pl.DataFrame
+    mw: np.ndarray
+    need: np.ndarray
+    uncovered: np.ndarray
+
+
+def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: InjectionPlan, outages: pl.DataFrame) -> "Iterator[_Replaced]":
+    """What replaces the power of each of the *outages* (rows of ``InjectionPlan.outages``, in their order).
+
+    Per outage and step, with the loss at u and the reserve that is left of what fails (``_reserve_report.one_unit_fails``)::
+
+        at a node with a variable     v_n_1_deployed[o,n], all of them × R / their sum where that is more than R, the loss: a row that does not bind
                                       leaves the solver free to deploy more than is lost
         the rest of R                 the reserve of the other providers in the network (at the node of the outage, or without effect on a
                                       line with a row) and of the units left of what fails, each in proportion to what it holds
 
+    Where the requirement has a shortfall, only the failure that sets it has variables that say what can come: the shortfall lets those of a
+    smaller failure be less than possible.  So where they are less than the loss, the most that the lines can carry is used
+    (:func:`._n_1_deployment.most_deployed`).  What then is missing is ``uncovered``, as the requirement row counts it.
+
     The flows of the first are within the limits of the rows, also when they are scaled down: they lie between the flows before the outage and
     those of the variables.  The lines on which the second have an effect have no row because no deployment of the loss can overload them."""
-    found = injection_plan(d)
-    if found is None:
-        return {}
-    listed = found.outages.join(outages.with_row_index("outage"), on="o")
-    if listed.height == 0:
-        return {}
-    losses = _losses(d, sol, steps, listed)
-    held = _held(d, sol, steps, found)
+    if outages.height == 0:
+        return
+    held_mw = held_reserve(d, sol)
+    short = _shortfalls(d, sol, steps, outages)
+    fails = _what_fails(d, sol, steps, outages, held_mw)
+    held, total = _held(steps, outages, held_mw)
+    none = np.zeros(steps.frame.height)
     chosen = var_values(sol, d, "v_n_1_deployed")
     with_variable = found.factors.select(*CELL, "n").unique()
-    out = {}
-    for row in listed.sort("o").iter_rows(named=True):
-        name, lost, short = row["o"], *losses[row["o"]]
-        needed = np.maximum(lost - short, 0.0)
+    at_u = {key for part in found.failing.values() if (rows := nothing_elsewhere(d, part)) is not None
+            for key in rows.select(pl.col("r", "ud", "g", "p_fail").cast(pl.Utf8)).iter_rows()}
+    for row in outages.iter_rows(named=True):
+        name, group, process = row["o"], (row["r"], row["ud"], row["g"]), row["p_fail"]
+        lost, need, left_share = fails[name]
         there = found.providers.filter(pl.col("o") == name).select("d", "c", "p", "n")
         nodes = there.select("n").unique().sort("n")
         if nodes.height == 0:
@@ -171,25 +205,69 @@ def _deployments(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataF
         variable = np.zeros((nodes.height, steps.frame.height))
         if chosen is not None:
             variable = np.maximum(steps.grid(chosen.filter(pl.col("o").cast(pl.Utf8) == name), nodes), 0.0)
-        total = variable.sum(axis=0)
-        variable *= np.divide(needed, total, out=np.ones_like(total), where=total > needed)
-        # The providers without a variable, per case, and what is left of the process itself (at the node u: no effect on a line).
-        direct = np.zeros_like(variable)
-        keys = [row[c] for c in ("r", "ud", "g")]
-        for (period, case), group in there.group_by("d", "c", maintain_order=True):
-            free = group.join(with_variable.filter(pl.col("o") == name), on=["d", "c", "n"], how="anti")
-            if (period, case) not in steps.of_case or free.height == 0:
-                continue
-            at = steps.of_case[period, case]
-            for p, n in free.select("p", "n").iter_rows():
-                if (p, *keys[:2], n) in held:
-                    direct[nodes["n"].index_of(n), at] += held[p, *keys[:2], n][at]
-        own = held.get((row["p_fail"], *keys[:2], row["u"]), np.zeros(steps.frame.height))
-        rest, left = needed - variable.sum(axis=0), direct.sum(axis=0) + own
-        direct *= np.minimum(np.divide(rest, left, out=np.zeros_like(rest), where=left > 0.0), 1.0)
-        mw = np.where(lost > NO_LOSS, variable + direct, np.nan)
-        out[row["outage"]] = _Deployed(mw, _factors(d, there, found.outages.filter(pl.col("o") == name), nodes, lines))
-    return out
+        # The providers without a variable, per case.
+        direct, behind = np.zeros_like(variable), np.zeros_like(variable)
+        place = {n: i for i, n in enumerate(nodes["n"])}
+        free = there.join(with_variable.filter(pl.col("o") == name), on=["d", "c", "n"], how="anti")
+        for part, mw in ((free, direct), (there.join(free, on=there.columns, how="anti"), behind)):
+            for period, case, p, n in part.iter_rows():
+                at = steps.of_case.get((period, case), ())
+                if len(at) > 0:
+                    mw[place[n], at] += held.get((*group, p, n), none)[at]
+        own = held.get((*group, process, row["u"]), none)
+        left = left_share * own
+        # What must come from others: at u, or all that the requirement asks for where it does not say where.
+        asked = need - own if (*group, process) in at_u else lost - left
+        incomplete = short[group] & (lost > NO_LOSS) & (variable.sum(axis=0) + direct.sum(axis=0) < asked - NO_LOSS)
+        if incomplete.any() and chosen is not None:
+            _deploy_the_most(d, sol, steps, found, row, nodes, incomplete, behind, asked - direct.sum(axis=0), variable)
+        come = variable.sum(axis=0) + direct.sum(axis=0)
+        missing = np.maximum(asked - come, need - total[group])
+        uncovered = np.where(short[group] & (lost > NO_LOSS) & (missing > NO_LOSS), missing, 0.0)
+        needed = np.maximum(lost, 0.0)
+        deployed = variable.sum(axis=0)
+        variable = variable * np.divide(needed, deployed, out=np.ones_like(deployed), where=deployed > needed)
+        rest, others = needed - variable.sum(axis=0), direct.sum(axis=0) + left
+        direct = direct * np.minimum(np.divide(rest, others, out=np.zeros_like(rest), where=others > 0.0), 1.0)
+        yield _Replaced(nodes, np.where(lost > NO_LOSS, variable + direct, np.nan), need, uncovered)
+
+
+def _deploy_the_most(d: "FlexData", sol: "Solution", steps: Steps, found: InjectionPlan, outage: dict, nodes: pl.DataFrame,
+                     where: np.ndarray, held: np.ndarray, most: np.ndarray, variable: np.ndarray) -> None:
+    """Put into *variable* ``[node, step]``, in the steps *where*, the deployment of the *outage* that replaces the most, up to *most*, of the
+    reserve *held* ``[node, step]`` at the nodes with a variable, within the ratings and the overloads that the solution has."""
+    factors = found.factors.filter(pl.col("o") == outage["o"])
+    lines = factors.select("p").unique().sort("p")
+    before, rating = _line_flows(d, sol, steps, lines), _ratings(d, sol, steps, lines)
+    room = [np.nan_to_num(rating, nan=np.inf) + steps.grid(var_values(sol, d, f"vq_n_1_overload_{side}"), lines) for side in ("forward", "back")]
+    shift = factors.join(lines.with_row_index("line"), on="p").join(nodes.with_row_index("node"), on="n")
+    for (period, case), at in steps.of_case.items():
+        cells = shift.filter((pl.col("d") == period) & (pl.col("c") == case))
+        at = at[where[at]]
+        if cells.height == 0 or len(at) == 0:
+            continue
+        per_mw = np.zeros((lines.height, nodes.height))
+        per_mw[cells["line"].to_numpy(), cells["node"].to_numpy()] = cells["value"].to_numpy()
+        variable[:, at] = most_deployed(per_mw, held[:, at], most[at], room[0][:, at] - before[:, at], room[1][:, at] + before[:, at])
+
+
+def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
+    """``(o, r, ud, g, f, d, t, need, uncovered)`` MW: the outages of units, storages and links that leave the network, with the steps in
+    which reserve does not cover them: of *need*, the loss and the reserve that fails with it, the part *uncovered* has nothing that can
+    come to the node of the outage.  None without any."""
+    found = injection_plan(d)
+    if found is None:
+        return None
+    short = [key for key, steps_short in _shortfalls(d, sol, steps, found.outages).items() if steps_short.any()]
+    outages = found.outages.filter(pl.concat_list("r", "ud", "g").is_in([list(key) for key in short])) if short else found.outages.clear()
+    parts = []
+    for row, replaced in zip(outages.iter_rows(named=True), _replacements(d, sol, steps, found, outages)):
+        at = np.flatnonzero(replaced.uncovered)
+        if len(at) > 0:
+            parts.append(steps.frame[at].select("d", "t").with_columns(
+                *(pl.lit(row[c]).alias(name) for name, c in (("o", "o"), ("r", "r"), ("ud", "ud"), ("g", "g"), ("f", "p_fail"))),
+                need=pl.Series(replaced.need[at]), uncovered=pl.Series(replaced.uncovered[at])))
+    return pl.concat(parts).select("o", "r", "ud", "g", "f", "d", "t", "need", "uncovered") if parts else None
 
 
 def _factors(d: "FlexData", there: pl.DataFrame, outage: pl.DataFrame, nodes: pl.DataFrame, lines: pl.DataFrame) -> dict[tuple[str, int], np.ndarray]:
@@ -203,35 +281,38 @@ def _factors(d: "FlexData", there: pl.DataFrame, outage: pl.DataFrame, nodes: pl
     return out
 
 
-def _held(d: "FlexData", sol: "Solution", steps: Steps, found: InjectionPlan) -> "dict[tuple, np.ndarray]":
-    """``{(p, r, ud, n): [step]}`` MW × reliability of the reserve that the providers of the outages, and what fails in them, hold."""
-    keys = ["p", "r", "ud", "n"]
-    values = var_values(sol, d, "v_reserve")
-    if values is None or d.p_process_reserve_upDown_node_reliability is None:
-        return {}
-    wanted = pl.concat([found.providers.select("o", "p", "n").unique(), found.outages.select("o", p="p_fail", n="u")]).join(
-        found.outages.select("o", "r", "ud"), on="o").select(keys).unique().sort(keys)
-    size = named(d.p_unitsize.frame, "p", "value").rename({"value": "size"})
-    share = named(d.p_process_reserve_upDown_node_reliability.frame, *keys, "value").rename({"value": "share"})
-    mw = (named(values, *keys, "d", "t", "value").join(size, on="p").join(share, on=keys)
-          .with_columns(value=pl.col("value") * pl.col("size") * pl.col("share")))
-    grid = steps.grid(mw, wanted)
-    return {key: grid[i] for i, key in enumerate(wanted.iter_rows())}
-
-
-def _losses(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame) -> "dict[str, tuple[np.ndarray, np.ndarray]]":
-    """``{outage: (lost, short)}`` ``[step]`` MW of the *outages* (``InjectionPlan.outages``): what one failing unit loses at the node of the
-    outage, × large_failure_ratio, as the requirement of the reserve counts it, and the shortfall of that requirement."""
-    lost = one_unit_lost(d, sol)
-    scale, short = reserve_shortfall_scale(d), var_values(sol, d, "vq_reserve")
+def _held(steps: Steps, outages: pl.DataFrame, held: pl.DataFrame) -> "tuple[dict[tuple, np.ndarray], dict[tuple, np.ndarray]]":
+    """``{(r, ud, g, p, n): [step]}`` and ``{(r, ud, g): [step]}`` MW of *held* (``_reserve_report.held_reserve``), of the requirements of the
+    *outages*."""
     keys = ["r", "ud", "g"]
-    if scale is not None and short is not None:
-        short = (named(short, *keys, "d", "t", "value").join(named(scale.frame, *keys, "d", "t", "value"), on=[*keys, "d", "t"], suffix="_scale")
-                 .with_columns(value=pl.col("value") * pl.col("value_scale")))
-    labels = outages.select(*keys, f="p_fail", n="u")
-    of_loss, of_short = steps.grid(lost, labels), steps.grid(short, labels.select(keys).unique().sort(keys))
-    group = {key: i for i, key in enumerate(labels.select(keys).unique().sort(keys).iter_rows())}
-    return {o: (of_loss[i], of_short[group[tuple(key)]]) for i, (o, *key) in enumerate(outages.select("o", *keys).iter_rows())}
+    held = held.join(outages.select(keys).unique(), on=keys, how="semi")
+    wanted = held.select(*keys, "p", "n").unique().sort(*keys, "p", "n")
+    grid = steps.grid(held, wanted)
+    of_group = {key: np.zeros(steps.frame.height) for key in outages.select(keys).unique().iter_rows()}
+    for i, key in enumerate(wanted.select(keys).iter_rows()):
+        of_group[key] += grid[i]
+    return {key: grid[i] for i, key in enumerate(wanted.iter_rows())}, of_group
+
+
+def _what_fails(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame, held: pl.DataFrame
+                ) -> "dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]":
+    """``{outage: (lost, need, own_left)}`` ``[step]`` of ``_reserve_report.one_unit_fails`` at the node of each outage."""
+    fails = one_unit_fails(d, sol, held)
+    labels = outages.select("r", "ud", "g", f="p_fail", n="u")
+    values = [steps.grid(fails, labels, value) for value in ("lost", "need", "own_left")]
+    return {o: tuple(value[i] for value in values) for i, o in enumerate(outages["o"])}
+
+
+def _shortfalls(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame) -> "dict[tuple, np.ndarray]":
+    """``{(r, ud, g): [step]}``: whether the requirement has a shortfall, of those of the *outages*."""
+    keys = ["r", "ud", "g"]
+    groups = outages.select(keys).unique().sort(keys)
+    short = np.zeros((groups.height, steps.frame.height), dtype=bool)
+    scale, slack = reserve_shortfall_scale(d), var_values(sol, d, "vq_reserve")
+    if scale is not None and slack is not None:
+        largest = steps.grid(scale.frame, groups)
+        short = steps.grid(slack, groups) * largest > SHORTFALL * np.maximum(largest, 1.0)
+    return {key: short[i] for i, key in enumerate(groups.iter_rows())}
 
 
 def checked_pairs(d: "FlexData") -> "pl.DataFrame | None":
@@ -260,6 +341,22 @@ def rating_scale(rating: np.ndarray, network: np.ndarray) -> np.ndarray:
     return np.where(rating > 0.0, rating, np.where(largest > 0.0, largest, 1.0))
 
 
+def _line_flows(d: "FlexData", sol: "Solution", steps: Steps, lines: pl.DataFrame) -> np.ndarray:
+    """``[line, step]`` MW of the DC power-flow *lines* ``(p)``, from the first node to the second."""
+    arcs = named(dc_arcs_frame(d), *ARC).join(lines, on="p", how="semi").sort(ARC)
+    out = np.zeros((lines.height, steps.frame.height))
+    np.add.at(out, arcs.join(lines.with_row_index("line"), on="p", how="left", maintain_order="left")["line"].to_numpy(), arc_flows(d, sol, steps, arcs))
+    return out
+
+
+def _ratings(d: "FlexData", sol: "Solution", steps: Steps, lines: pl.DataFrame) -> np.ndarray:
+    """``rating`` of :class:`OutageFlows` of the *lines* ``(p)``."""
+    capacity = entity_capacity_long(d, sol).select(p="e", d="d", value="total")
+    with np.errstate(invalid="ignore"):         # an unlimited capacity in a step of rate 0
+        rating = steps.grid(line_rates(d, lines), lines, "rate") * steps.grid(capacity, lines, per=("d",))
+    return np.where(rating < NO_CAPACITY, 0.0, rating)
+
+
 def flows_after_outages(d: "FlexData", sol: "Solution", steps: Steps, pairs: pl.DataFrame) -> "OutageFlows | None":
     """The flows after the outages of *pairs* ``(p, o, d, c, own, factor, share)`` (:func:`named`; the columns of
     ``n_1_pair``; own 1 and factor 0 for the outages that take power from the network, which this function knows by their name) in the *steps*;
@@ -269,24 +366,16 @@ def flows_after_outages(d: "FlexData", sol: "Solution", steps: Steps, pairs: pl.
     outages = pairs.select("o").unique().sort("o")
     if lines.height == 0:
         return None
-    line_arcs = named(dc_arcs_frame(d), *ARC).join(lines, on="p", how="semi")
     failing = (pl.DataFrame(schema={"o": pl.Utf8, **dict.fromkeys(ARC, pl.Utf8), "sign": pl.Float64}) if d.n_1_outage_arc is None
                else named(d.n_1_outage_arc, "o", *ARC, "sign").join(outages, on="o", how="semi"))
-    arcs = pl.concat([line_arcs, failing.select(ARC)]).unique().sort(ARC)
-    on_arc = arc_flows(d, sol, steps, arcs)
-    place = arcs.with_row_index("arc")
-    before = np.zeros((lines.height, steps.frame.height))
-    for line, arc in line_arcs.join(place, on=ARC).join(lines.with_row_index("line"), on="p").select("line", "arc").iter_rows():
-        before[line] += on_arc[arc]
     lost = np.zeros((outages.height, steps.frame.height))
-    for outage, arc, sign in (failing.join(place, on=ARC).join(outages.with_row_index("outage"), on="o")
-                              .select("outage", "arc", "sign").iter_rows()):
-        lost[outage] += sign * on_arc[arc]
-
-    capacity = entity_capacity_long(d, sol).select(p="e", d="d", value="total")
-    with np.errstate(invalid="ignore"):         # an unlimited capacity in a step of rate 0
-        rating = steps.grid(line_rates(d, lines), lines, "rate") * steps.grid(capacity, lines, per=("d",))
-    rating = np.where(rating < NO_CAPACITY, 0.0, rating)
+    if failing.height > 0:
+        arcs = failing.select(ARC).unique().sort(ARC)
+        on_arc = arc_flows(d, sol, steps, arcs)
+        for outage, arc, sign in (failing.join(arcs.with_row_index("arc"), on=ARC).join(outages.with_row_index("outage"), on="o")
+                                  .select("outage", "arc", "sign").iter_rows()):
+            lost[outage] += sign * on_arc[arc]
+    before, rating = _line_flows(d, sol, steps, lines), _ratings(d, sol, steps, lines)
     network = (lines.join(named(d.n_1_line_group, "p", "g").sort("p", "g").unique("p", keep="first"), on="p", how="left", maintain_order="left")
                ["g"].fill_null("").rank("dense").to_numpy())
     pairs = (pairs.join(lines.with_row_index("line"), on="p").join(outages.with_row_index("outage"), on="o")

@@ -282,6 +282,8 @@ for _key, _cols, _idx, _note in (
                   "hours", "cost"),
      ("solve", "period", "time", "connection"),
      "each protected line after its worst outage per realized step of the solve; only with N-1 security."),
+    ("n_1_uncovered", ("uncovered",), ("solve", "period", "time", "outage"),
+     "loss of a unit, a storage or a link that reserve does not cover, per realized step; only with N-1 security and such a loss."),
     ("n_1_lost", ("lost",), ("solve", "period", "time", "outage"),
      "power lost by each outage that splits the network per realized step; only with N-1 security and such an outage."),
 ):

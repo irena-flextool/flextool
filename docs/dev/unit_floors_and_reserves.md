@@ -303,7 +303,13 @@ takes the place of `v_reserve_total` in the row of `p_fail`, and
 `n_1_replacement` limits it to what the providers in the network can deploy
 through the lines. The loss and the shortfall stay in this one row: with a
 second row for the same loss the dual could be on either of them, and the
-reserve price reads only this family.
+reserve price reads only this family. `v_n_1_replaced` is no result: the
+solver leaves it, and the deployments, anywhere between what the row needs and
+what is possible, and a shortfall lets those of every smaller failure be less
+than possible. So the reports compute what can come
+(`_n_1_flows._replacements`; with a shortfall by a linear program per step,
+`_n_1_deployment.most_deployed`), and the failure that is not covered is found
+from that (`uncovered_losses`).
 
 How much fails is decided in `_failure.py`: one of the `n = max(1,
 availability · p_process_existing_count)` units of a process in

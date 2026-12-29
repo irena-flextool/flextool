@@ -63,17 +63,27 @@ def by_period(report: pl.DataFrame, period_share: ResultTable) -> pl.DataFrame:
             .join(first, on=keys, maintain_order="left").join(over, on=keys, how="left", maintain_order="left"))
 
 
-def warn_overloads(report: pl.DataFrame) -> None:
-    """One warning per solve (the rolls of a rolling solve are one) with an overload in its realized steps, with the largest
-    overload, its line and its outage."""
-    solves = {name: run_warnings.complete_solve(name) for name in report["solve"].unique().to_list()}
-    over = report.filter(pl.col("overload") > 0.0).with_columns(solve=pl.col("solve").replace(solves))
-    for (solve,), rows in over.group_by("solve", maintain_order=True):
-        worst = rows.sort("overload", descending=True, maintain_order=True).row(0, named=True)
-        lines = rows["connection"].unique().sort().to_list()
-        run_warnings.warn_grouped(
-            "W-0411", lines, solve=solve, lines=len(lines), steps=rows.select("period", "time").n_unique(),
-            worst=f"{worst['overload']:.4g}", line=worst["connection"], outage=worst["overload_outage"])
+def warn_not_secure(lines: "pl.DataFrame | None", uncovered: "pl.DataFrame | None") -> None:
+    """One warning per solve (the rolls of a rolling solve are one) that is not N-1 secure in its realized steps: with an overload in the report
+    *lines* (``n_1_line``), of which it names the largest with its line and outage, or a loss that reserve does not cover in the report *uncovered*
+    (``n_1_uncovered``), of which it names the largest."""
+    found: dict[str, list[str]] = {}
+    names: dict[str, list[str]] = {}
+    for report, value, what, text in (
+            (lines, "overload", "connection", "{n} lines, {steps} steps, worst {worst:.4g} MW on {connection} after {overload_outage}"),
+            (uncovered, "uncovered", "outage", "reserve does not cover {n} outage{s}, {steps} steps, worst {worst:.4g} MW after {outage}")):
+        if report is None:
+            continue
+        solves = {name: run_warnings.complete_solve(name) for name in report["solve"].unique().to_list()}
+        over = report.filter(pl.col(value) > 0.0).with_columns(solve=pl.col("solve").replace(solves))
+        for (solve,), rows in over.group_by("solve", maintain_order=True):
+            worst = rows.sort(value, descending=True, maintain_order=True).row(0, named=True)
+            named = rows[what].unique().sort().to_list()
+            names.setdefault(solve, []).extend(named)
+            found.setdefault(solve, []).append(text.format(
+                n=len(named), s="" if len(named) == 1 else "s", steps=rows.select("period", "time").n_unique(), worst=worst[value], **{k: worst[k] for k in worst if k != value}))
+    for solve, texts in found.items():
+        run_warnings.warn_grouped("W-0411", names[solve], solve=solve, found="; ".join(texts))
 
 
 def overload_penalty(v, steps: pl.DataFrame) -> ResultTable:
@@ -102,8 +112,8 @@ def n_1_security(par, s, v, r, debug):
     steps = s.dt_realize_dispatch
     periods = steps.select("period").unique(maintain_order=True)
     lines = getattr(v, "n_1_line", None)
+    warn_not_secure(lines, getattr(v, "n_1_uncovered", None))
     if lines is not None and lines.height > 0:
-        warn_overloads(lines)
         lines = _with_loading(steps.join(lines, on=["period", "time"], how="inner", maintain_order="left_right"))
         period = by_period(lines, par.complete_period_share_of_year)
         results += [

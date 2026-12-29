@@ -39,6 +39,8 @@ import pytest
 
 from flextool.engine import run_chain_from_db
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.model import _n_1_flows
+from flextool.engine.model._n_1_flows import Steps, checked_pairs, flows_after_outages, uncovered_losses
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from flextool.engine.preprocess._reduce_detail import apply_reduce_detail, summary_line
 from flextool.lean_parquet import read_lean_parquet
@@ -325,6 +327,50 @@ def test_a_name_that_two_outages_would_have_is_refused(tmp_path_factory) -> None
         _solve(tmp_path_factory, "inj_same_name", model)
 
 
+def _two_failures(kind: str) -> Model:
+    """*at_one_node*: E at A gives 30 MW of a demand of 130 beside U.  85 can come to A: enough for E, 15 too few for U.
+    *the_smaller*: U gives 80 MW at A and E 60 at C; only R1 at B holds reserve, and cb has 30 MW.  From B to A a third of the power goes over cb (80 / 3),
+    from B to C two thirds: 45 of the 60 MW of E can come.  A requirement of its own group makes R1 hold all of its 100 MW."""
+    if kind == "at_one_node":
+        return _town(last_resort=False, demand={"A": 130.0}).unit("E", "A", 30.0).reserve("E", "A", 0.0, large_failure_ratio=1.0)
+    model = Model(ab=100.0, ac=100.0, cb=30.0, demand={"A": 80.0, "C": 60.0}).unit("R1", "B", 100.0).reserve("R1", "B", 1.0)
+    model.add("group", "all").add("group__node", ["all", "B"]).add(GROUP, ["fast", "up", "all"], reserve_method="timeseries_only", reservation=100.0)
+    model.unit("U", "A", 80.0).reserve("U", "A", 0.0, large_failure_ratio=1.0)
+    return model.unit("E", "C", 60.0).reserve("E", "C", 0.0, large_failure_ratio=1.0)
+
+
+@pytest.mark.parametrize("kind, short, other", [("at_one_node", ("U", 100.0), ("E", 30.0)), ("the_smaller", ("E", 60.0), ("U", 80.0))])
+def test_a_shortfall_belongs_to_the_failure_that_is_not_covered(tmp_path_factory, monkeypatch, kind, short, other) -> None:
+    """The shortfall of 15 MW lets the deployment after the other outage be 15 MW less than what it loses, at the same cost.  Whatever the
+    solver chose, the reports replace the whole of it, and name the failure that has the shortfall."""
+    step = _solve(tmp_path_factory, f"inj_two_{kind}", _two_failures(kind), ["group", "net", "penalty_n_1_overload", b64(20000.0)])
+    of_solver = _n_1_flows.var_values
+
+    def the_least(sol, d, name):
+        frame = of_solver(sol, d, name)
+        if name != "v_n_1_deployed":
+            return frame
+        of_other = pl.col("o") == f"{other[0]} (fast up)"
+        return frame.with_columns(value=pl.when(of_other).then(pl.col("value") * (other[1] - 15.0) / pl.col("value").sum().over("o", "d", "t"))
+                                  .otherwise(pl.col("value")))
+
+    monkeypatch.setattr(_n_1_flows, "var_values", the_least)
+    d, sol = step.flex_data, step.solution
+    summary, _provider, violations = reserve_requirement_report(d, sol)
+    summary = summary.filter(pl.col("node_group") == "area")
+    assert summary["binding_process"].to_list() == [short[0]] * 2 and violations.height == 0
+    for column, mw in (("requirement", short[1]), ("counted", short[1] - 15.0), ("shortfall", 15.0)):
+        assert summary[column].to_list() == [pytest.approx(mw, abs=1e-4)] * 2, column
+    missing = uncovered_losses(d, sol, Steps(d, None))
+    assert missing.select("o", "t").rows() == [(f"{short[0]} (fast up)", t) for t in STEPS]
+    assert missing["uncovered"].to_list() == [pytest.approx(15.0, abs=1e-4)] * 2
+    flows = flows_after_outages(d, sol, Steps(d, None), checked_pairs(d).filter(pl.col("o") == f"{other[0]} (fast up)"))
+    [(_outage, _at, after, _share)] = list(flows)
+    at = {"A": ("ab", "ac"), "C": ("ac", "cb")}["A" if other[0] == "U" or kind == "at_one_node" else "C"]
+    lines = flows.lines["p"].to_list()
+    assert after[[lines.index(line) for line in at]].sum(axis=0) == pytest.approx([-other[1]] * 2, abs=1e-4)
+
+
 def test_coarse_steps(tmp_path_factory) -> None:
     """The network balances over both hours together, 80 and 120 MW of demand are 100: U = 85, one flow for both hours."""
     model = _town(demand={"A": by_index("time", {"t0001": -80.0, "t0002": -120.0})})
@@ -449,15 +495,39 @@ def test_an_overload_after_the_outage_of_a_unit(tmp_path_factory, coded_log) -> 
     assert cells("n_1_loading_dt_e")["ab", "overload"] == _twice(10.0)
     assert cells("n_1_worst_outage_dt_e")["ab", "overload_outage"] == _twice("U (fast up)")
     [line] = [x for x in coded_log().splitlines() if "is not N-1 secure" in x]
-    assert "10 MW on ab after U (fast up)" in line
+    assert "10 MW on ab after U (fast up)" in line and "reserve" not in line
 
 
-@pytest.mark.parametrize("last_resort, said", [(True, "N-1 secure after 1 solve (0 of 24 rows)"), (
-    False, "not N-1 secure after 1 solve (0 of 24 rows): up to 10 MW above the rating on ab after U (fast up)")])
-def test_repeated_solves_say_whether_the_reserve_fits(tmp_path_factory, capsys, last_resort, said) -> None:
-    """No line has a flow before an outage, so no outage of a line does anything; the reserve that replaces U is in the first solve."""
-    url, scenario = make_db(tmp_path_factory, alt=f"inj_said_{int(last_resort)}", base_chain=["init"], **dict(zip(
-        ("entities", "values"), _town(last_resort=last_resort).rows(["solve", SOLVE, "n_1_solve_method", b64("violated_constraints")]))))
+def _asks_for_more(demand: float) -> Model:
+    """The town without L, with a reservation of 500 MW that nobody can hold, beside the requirement for U."""
+    model = _town(last_resort=False, demand={"A": demand})
+    model.values = [v for v in model.values if v[2] != "reserve_method"]
+    model.values += [[GROUP, ["fast", "up", "area"], name, b64(value)] for name, value in (
+        ("reserve_method", "timeseries_and_large_failure"), ("reservation", 500.0))]
+    return model
+
+
+OVERLOAD_10000 = ["group", "net", "penalty_n_1_overload", b64(10000.0)]
+
+
+def test_a_solve_with_a_loss_that_reserve_does_not_cover_is_not_secure(tmp_path_factory, coded_log) -> None:
+    """No line is too full: 15 of the 100 MW of U cannot come."""
+    _steps, cells = _tables(tmp_path_factory, "inj_res_short", _town(last_resort=False), OVERLOAD_10000)
+    assert cells("n_1_loading_dt_e")["ab", "overload"] == _twice(0.0)
+    [line] = [x for x in coded_log().splitlines() if "is not N-1 secure" in x]
+    assert f"solve '{SOLVE}' is not N-1 secure: reserve does not cover 1 outage, 2 steps, worst 15 MW after U (fast up)" in line
+
+
+@pytest.mark.parametrize("case, model, said", [
+    ("fits", _town(), "N-1 secure after 1 solve (0 of 24 rows)"),
+    ("over", _town(last_resort=False), "not N-1 secure after 1 solve (0 of 24 rows): up to 10 MW above the rating on ab after U (fast up)"),
+    ("short", _town(last_resort=False), "not N-1 secure after 1 solve (0 of 24 rows): up to 15 MW not covered by reserve after U (fast up)"),
+    ("another_requirement", _asks_for_more(50.0), "N-1 secure after 1 solve (0 of 24 rows)")])
+def test_repeated_solves_say_whether_the_reserve_fits(tmp_path_factory, capsys, case, model, said) -> None:
+    """No line has a flow before an outage, so no outage of a line does anything; the reserve that replaces U is in the first solve.
+    *another requirement*: a shortfall of the reservation, but all of the 50 MW of U can come."""
+    extra = [["solve", SOLVE, "n_1_solve_method", b64("violated_constraints")]] + ([OVERLOAD_10000] if case == "short" else [])
+    url, scenario = make_db(tmp_path_factory, alt=f"inj_said_{case}", base_chain=["init"], **dict(zip(("entities", "values"), model.rows(*extra))))
     run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp("inj_said"))
     [line] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("N-1 security of solve")]
     assert line == f"N-1 security of solve {SOLVE}: {said}"
@@ -472,6 +542,22 @@ def test_a_line_without_rows_shows_a_deployment_of_the_reserve(tmp_path_factory)
     loading = cells("n_1_loading_dt_e")
     assert [a + b for a, b in zip(loading["ab", "flow_after"], loading["ac", "flow_after"])] == _twice(-100.0)
     assert cells("n_1_worst_outage_dt_e")["ab", "outage"] == _twice("U (fast up)")
+
+
+@pytest.mark.parametrize("units, ab, ac", [(1, -80.0 / 3.0, -70.0 / 3.0), (2, -80.0 / 9.0, -70.0 / 9.0)])
+def test_the_reserve_of_what_fails_replaces_nothing(tmp_path_factory, units, ab, ac) -> None:
+    """A demand of 50 MW, all from U; U holds 50 MW of reserve, R1 30 and R2 20, all for a reservation of 100.  One unit: 30 from B and 20
+    from C come, 2/3 · 30 + 1/3 · 20 over ab.  Two: one loses 25 MW of output and 25 of reserve; of the 25 + 50 left each deploys a third, 10 from B
+    and 20/3 from C."""
+    model = _town(plant={"mw": 100.0} if units == 1 else {"mw": 2.0, "virtual_unitsize": 50.0}, share=1.0, last_resort=False, demand={"A": 50.0},
+                  ab=100.0, ac=100.0, cb=100.0, post_outage_rating_ratio=9.0)
+    mw = {"R1": 30.0, "R2": 20.0}
+    model.values = [v for v in model.values if v[2] != "reserve_method" and not (str(v[1]) in mw and v[2] == "existing")]
+    model.values += [["unit", name, "existing", b64(x)] for name, x in mw.items()] + [
+        [GROUP, ["fast", "up", "area"], "reserve_method", b64("timeseries_and_large_failure")], [GROUP, ["fast", "up", "area"], "reservation", b64(100.0)]]
+    _steps, cells = _tables(tmp_path_factory, f"inj_res_own_{units}", model)
+    loading = cells("n_1_loading_dt_e")
+    assert (loading["ab", "flow_after"], loading["ac", "flow_after"]) == (_twice(ab), _twice(ac))
 
 
 def test_a_charging_storage_is_no_outage(tmp_path_factory) -> None:

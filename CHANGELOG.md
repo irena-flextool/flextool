@@ -16,7 +16,8 @@
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
   - Investments can raise the capacity of the lines for it.  New lines cannot be planned with it yet.
   - The results show how full each line is after its worst outage, its largest overload in MW and which outages these are, per time step
-    and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, and the
+    and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, because of
+    an overload or because reserve does not cover the loss of a unit, a storage or a link.  The
     overload has its own line in the costs, *N-1 overload penalty*.
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
   - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
