@@ -63,6 +63,8 @@
     too low when one subunit runs full beside others that stand still.
   - *exact_subunit* (units) covers the output, but at most one full subunit.  It is meant for a few time steps or very small systems, because it
     makes the solve an integer problem without prices.
+  - A flow with `conversion_flow_coeff` 0 is no part of a full subunit, because its size does not limit the flow.  A `large_failure_ratio` on it needs *whole_flow*
+    or *equal_subunit_share*: with the methods of a full subunit it is an input error.
   - The reserves page of the documentation says which method fits which plant.
 - **Rolling and nested runs with large solves need less memory.**  The solved model and the solution of a roll are freed before the
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the

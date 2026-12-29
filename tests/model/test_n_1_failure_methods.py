@@ -224,3 +224,34 @@ def test_an_outage_list_goes_before_the_method(tmp_path_factory, coded_log) -> N
 def test_one_circuit_needs_its_size(tmp_path_factory) -> None:
     with pytest.raises(FlexToolConfigError, match="E has large_failure_method equal_circuit_share, which needs the size of one circuit.*virtual_unitsize above 0"):
         _solve(tmp_path_factory, "fm_no_size", double_line(), ["connection", "E", "large_failure_method", b64("equal_circuit_share")])
+
+
+# ─── a plant with a flow that its size does not limit ──────────────────────
+
+
+def _with_heat(method: str, share: float, ratio: float, lines: float) -> Model:
+    """The plant of 2 x 50 MW with heat, 20 MW with ``conversion_flow_coeff`` 0, as a second output outside the network, in the reserve group."""
+    plant = {"mw": 2.0, "virtual_unitsize": 50.0, "conversion_method": "constant_efficiency", "efficiency": 0.5, "large_failure_method": method}
+    plant |= {"startup_method": "integer", "startup_cost": 0.0} if method == "full_subunit_when_online" else {}
+    model = _town(plant=plant, ab=lines, ac=lines, cb=100.0).node("heat").add("node", "fuel", node_type="balance", inflow=1000.0, penalty_down=0.0)
+    model.add("unit__inputNode", ["U", "fuel"]).add("unit__outputNode", ["U", "heat"], conversion_flow_coeff=0.0)
+    model.values.append(["node", "heat", "inflow", b64(-20.0)])
+    return model.reserve("U", "heat", share, **({"large_failure_ratio": ratio} if ratio else {}))
+
+
+@pytest.mark.parametrize("method, share, ratio, way, mw, need", [
+    # The heat is no part of a full subunit: as without it, 50 <= 2 x 30.
+    ("full_subunit_always", 0.0, 0.0, 30.0, 100.0, 50.0), ("full_subunit_when_online", 0.0, 0.0, 30.0, 100.0, 50.0), ("exact_subunit", 0.0, 0.0, 30.0, 100.0, 50.0),
+    # Of the reserve held there, 0.1 · 100, one subunit has 5, and all that fails is asked for at the node of the plant: 55 <= 60.
+    ("full_subunit_always", 0.1, 0.0, 30.0, 100.0, 55.0), ("full_subunit_when_online", 0.1, 0.0, 30.0, 100.0, 55.0), ("exact_subunit", 0.1, 0.0, 30.0, 100.0, 55.0),
+    # An equal share of what flows, the heat with its ratio too: U / 2 <= 2 x 20 through the lines, and (80 + 20) / 2 in all.
+    ("equal_subunit_share", 0.0, 0.0, 20.0, 80.0, 40.0), ("equal_subunit_share", 0.0, 1.0, 20.0, 80.0, 50.0),
+    # All of it: U <= 2 x 20, and 40 + 20.
+    ("whole_flow", 0.0, 1.0, 20.0, 40.0, 60.0)])
+def test_a_plant_with_a_flow_without_a_limit(tmp_path_factory, method, share, ratio, way, mw, need) -> None:
+    step = _solve(tmp_path_factory, f"fm_free_{method}_{share}_{ratio}_{way}", _with_heat(method, share, ratio, way), ["solve", SOLVE, "solver_mip_gap", b64(0.0)])
+    _assert_mw(step, L=100.0 - mw)
+    assert _outages(step) == OF_U
+    summary = reserve_requirement_report(step.flex_data, step.solution)[0]
+    assert summary["shortfall"].to_list() == [pytest.approx(0.0, abs=1e-4)] * len(STEPS)
+    assert summary["requirement_n_1"].to_list() == [pytest.approx(need, abs=1e-3)] * len(STEPS)

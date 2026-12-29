@@ -12,10 +12,10 @@ import re
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._co2_methods import CO2_MAX_ANNUAL_METHODS, CO2_MAX_CUMULATIVE_METHODS
-from flextool.engine.preprocess._reserve_methods import WHOLE_FLOW
+from flextool.engine.preprocess._reserve_methods import EQUAL_SHARE_METHODS, WHOLE_FLOW
 from flextool import run_warnings
 from flextool import units_of_measure as uom
-from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR
+from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR, METHOD_INDIRECT
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
     _arc_values,
@@ -33,6 +33,7 @@ from flextool.input_derivation._validators._common import (
     _where,
 )
 from flextool.input_derivation._validators._limits import GROUP_LIMITS
+from flextool.input_derivation._validators._processes import startup_only_arcs
 
 
 def _get_commodity_price_methods(db) -> dict[str, str]:
@@ -730,23 +731,61 @@ def validate_connection_startup(db, provider) -> None:
         raise FlexToolConfigError(DC_ONLINE_MESSAGE.format(names=", ".join(hit)))
 
 
-def validate_large_failure_methods(src) -> None:
-    """Stop the run on a unit or connection with a ``large_failure_ratio`` above 0 and a ``large_failure_method`` that needs the size of one
-    subunit but no ``virtual_unitsize`` above 0, all in one :class:`FlexToolConfigError`.  (A built-in storage always has its
-    ``unit_size_flow``; a *node_is_the_storage* storage has no failure of its own, and the storage view refuses its value.)"""
+def validate_large_failure_methods(src, provider) -> None:
+    """Stop the run, with all errors in one :class:`FlexToolConfigError`, on a ``large_failure_ratio`` above 0 of
+
+    * a unit or connection with a ``large_failure_method`` that needs the size of one subunit but no ``virtual_unitsize`` above 0.  (A built-in
+      storage always has its ``unit_size_flow``; a *node_is_the_storage* storage has no failure of its own, and the storage view refuses its value.)
+    * a unit's flow that the size of the unit does not limit (:func:`_flows_without_limit`), with a method of a full subunit: there is no
+      full subunit of such a flow.  Upward the outputs count, downward the inputs; a ratio on the others has no effect.
+
+    Reads ``input/process_method``."""
     db = getattr(src, "_db", src)
     errors: list[str] = []
     for cls, subunit in (("unit", "subunit"), ("connection", "circuit")):
-        failing = {pv["entity_byname"][2] for pv in db.find_parameter_values(
+        flows = sorted({pv["entity_byname"][1:] for pv in db.find_parameter_values(
             entity_class_name=f"reserve__upDown__{cls}__node", parameter_definition_name="large_failure_ratio")
-            if pv["type"] is not None and any(v > 0.0 for v in _numeric_values(pv["parsed_value"]))}
+            if pv["type"] is not None and any(v > 0.0 for v in _numeric_values(pv["parsed_value"]))})
+        failing = {entity for _ud, entity, _node in flows}
         sizes = _explicit_values(db, cls, "virtual_unitsize")
-        for entity, (method, _default) in sorted(_effective_values(src, cls, "large_failure_method").items()):
-            if method != WHOLE_FLOW and entity in failing and not any(v > 0.0 for v in sizes.get(entity, ())):
+        methods = {entity: method for entity, (method, _default) in sorted(_effective_values(src, cls, "large_failure_method").items())
+                   if method != WHOLE_FLOW and entity in failing}
+        for entity, method in methods.items():
+            if not any(v > 0.0 for v in sizes.get(entity, ())):
                 errors.append(f"{cls} '{entity}' has large_failure_method {method}, which needs the size of one {subunit}: give it a virtual_unitsize "
                               f"above 0 (existing is then a number of {subunit}s), or use {WHOLE_FLOW}.")
+        if cls == "connection":
+            continue
+        free = _flows_without_limit(db, provider)
+        for direction, unit, node in flows:
+            zero = free.get(("unit__outputNode" if direction == "up" else "unit__inputNode", unit, node))
+            if zero is not None and methods.get(unit, WHOLE_FLOW) not in (WHOLE_FLOW, *EQUAL_SHARE_METHODS):
+                errors.append(f"unit '{unit}' has large_failure_method {methods[unit]} and a large_failure_ratio ({direction}) on its flow at node '{node}', which "
+                              f"the size of the unit does not limit, because conversion_flow_coeff is 0 at node '{zero}': a full subunit has no part of such "
+                              f"a flow.  Use {WHOLE_FLOW} for the unit, or leave the ratio out at this node.")
     if errors:
         raise FlexToolConfigError("Reserve for a large failure:\n  " + "\n  ".join(errors))
+
+
+def _flows_without_limit(db, provider) -> dict[tuple[str, str, str], str]:
+    """``{(class of the flow, unit, node): the node with the coefficient}``: the unit flows without a capacity limit, because their ``conversion_flow_coeff`` is
+    0.  In a direct unit an input and an output are one flow variable, so a 0 at either end takes the limit from both."""
+    ends = ("unit__inputNode", "unit__outputNode")
+    only = startup_only_arcs(db)
+    zero = {cls: {arc for arc, values in _arc_values(db, cls, "conversion_flow_coeff").items() if all(v == 0.0 for v in values)} for cls in ends}
+    zero["unit__inputNode"] -= only
+    out = {(cls, *arc): arc[1] for cls in ends for arc in zero[cls]}
+    if not out:
+        return out
+    methods = _process_methods(provider)
+    for cls, other in (ends, ends[::-1]):
+        nodes = _arcs(db, cls)
+        for unit, at in sorted(zero[other]):
+            if methods.get(unit) not in METHOD_INDIRECT:
+                for node in nodes.get(unit, ()):
+                    if (unit, node) not in only or cls == "unit__outputNode":
+                        out.setdefault((cls, unit, node), at)
+    return out
 
 
 def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:

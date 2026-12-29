@@ -304,7 +304,6 @@ def run(
             lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
             lambda: validate_basic_sanity(backend),
             lambda: validate_whole_units(backend),
-            lambda: validate_large_failure_methods(backend),
             lambda: validate_zero_conversion_coeff(db),
             lambda: warn_inactive_storages(db, whole_db.get("storages")),
         ))
@@ -353,6 +352,7 @@ def run(
             lambda: validate_ladder_methods(db, logger),
             lambda: validate_connection_delay(db, logger),
             lambda: validate_connection_startup(db, provider),
+            lambda: validate_large_failure_methods(backend, provider),
             lambda: validate_group_increase_reserve_ratio(db, logger),
             lambda: validate_capacity_margin_groups(db, logger),
             lambda: validate_group_limit_flags(db, logger),

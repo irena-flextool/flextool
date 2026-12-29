@@ -345,6 +345,15 @@ and *exact_subunit* with `relax_integrality`, are *full_subunit_always*.
   X only. There is no z where T ≤ X (the row of a whole plant) or where a
   profile keeps x ≥ X (`certain`: z is the constant 1).
 
+A flow with `conversion_flow_coeff` 0 has `p_flow_upper` =
+`max_flow_for_unconstrained_variables`, which says nothing of a subunit: X has
+no part of it but the reserve that one subunit can hold there, `max_share` ×
+reliability (`_full_flows`, `__free`), and a ratio on it is an input error
+with these methods (`validate_large_failure_methods`). Units that are not
+available hold reserve there too, so T has it of all units built. At
+`availability` 0 the section counts only where a unit can be online
+(`_none_online`).
+
 X has the larger of ratio and reliability, which is too high for a unit that
 can hold the reserve but does not, where reliability > ratio. Both binaries
 are one per coarse step of a coarse process.

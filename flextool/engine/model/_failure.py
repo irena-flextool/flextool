@@ -193,7 +193,8 @@ def exact_subunit(d, fail_g: pl.DataFrame, lfr_g: pl.DataFrame, providers: pl.Da
     ``most`` = X · (1 + the subunits that the solve can build), MW: the most that the rule asks for (its scale), ``certain``: the data
     alone say that one subunit can be full, a lower-limit or fixed profile keeps x at X or more (:func:`_least_output`)::
 
-        T = n · (the outputs of X) + m · (the inputs of X),     m = max(n, N · a_in),  a_in = :func:`_with_draw`"""
+        T = n · (the outputs of X) + m · (the inputs of X),     m = max(n, N · a_in),  a_in = :func:`_with_draw`
+          + (N − n) · (the reserve in X at flows without a limit), which units that are not available hold too"""
     members = sorted(set(methods_in_use(d).get(EXACT_SUBUNIT, ())) & set(keys_utf8(fail_g, _ROW)["p_fail"].to_list()))
     units = units_in_service(d, pl.DataFrame({"p": members}, schema={"p": pl.Utf8})) if members else None
     if units is None:
@@ -208,7 +209,8 @@ def exact_subunit(d, fail_g: pl.DataFrame, lfr_g: pl.DataFrame, providers: pl.Da
     out = (_subunit_loss(d, units, fail_g, lfr_g, providers, side, ratio).join(units, on=_PDT, how="inner")
            .with_columns(full=pl.col("both"))
            .filter((pl.col("full") > 0.0) & ((pl.col("value") > 1.0) | (pl.col("drawn") > 1.0) & (pl.col("inputs") > 0.0)))
-           .with_columns(beside=(pl.col("value") - 1.0) * pl.col("full") + (pl.col("drawn") - pl.col("value")) * pl.col("inputs"),
+           .with_columns(beside=(pl.col("value") - 1.0) * pl.col("full") + (pl.col("drawn") - pl.col("value")) * pl.col("inputs")
+                         + (pl.col("built") - pl.col("value")).clip(lower_bound=0.0) * pl.col("apart"),
                          most=pl.col("full") * (1.0 + (pl.col("most") - pl.col("built")).fill_null(0.0).clip(lower_bound=0.0))))
     least = _least_output(d, _weights(d, lfr_g, fail_g, ratio, "__lost")) if side == "sink" else None
     if least is None:
@@ -230,14 +232,16 @@ def _weights(d, links: pl.DataFrame, fail_g: pl.DataFrame, value: "Param | None"
 
 
 def _subunit_loss(d, units: pl.DataFrame, fail_g: pl.DataFrame, lfr_g: pl.DataFrame, providers: pl.DataFrame, side: str, ratio: Param) -> pl.DataFrame:
-    """``(r, ud, g, p, d, t, outputs, inputs, both, most)`` (Utf8 keys) at the cells ``(p, d, t)`` of *units*: X = ``both`` = ``outputs`` + ``inputs``, MW, the
-    most x + own of one full subunit, by the ends of its arcs, and ``most``: the subunits that can be online in the solve.
+    """``(r, ud, g, p, d, t, outputs, inputs, both, apart, most)`` (Utf8 keys) at the cells ``(p, d, t)`` of *units*: X = ``both`` = ``outputs`` + ``inputs``, MW,
+    the most x + own of one full subunit, by the ends of its arcs, ``apart``: the part of it that is reserve at flows without a limit, and
+    ``most``: the subunits that can be online in the solve.
 
     *fail_g* ``(r, ud, g, p_fail)``, *lfr_g* and *providers* ``(p, r, ud, n, g)`` as in ``_reserve._n_1_failing``.  With *side* (``sink`` for
     up, ``source`` for down) the node of the group that the arc's failing flow is at::
 
         near_a  = unitsize · max(ratio[n], reliability[n]) · full_a       a ∈ N: side of a = n ∈ g
         other_a = unitsize · reliability[n] · full_a                      a ∈ O: other side of a = n ∈ g
+              either = unitsize · reliability[n] · max_share[n] · full_a      a flow that the size of the unit does not limit (conversion_flow_coeff 0)
         X       = Σ_{a ∈ N} near_a + Σ_{a ∈ O} other_a                    a unit
                   max_{a ∈ N} near_a                                      a storage: a subunit charges or discharges, and what it can hold
                                                                           beside a charge is no loss
@@ -247,23 +251,29 @@ def _subunit_loss(d, units: pl.DataFrame, fail_g: pl.DataFrame, lfr_g: pl.DataFr
     the arc that counts most.  Reserve held by an input that takes more is limited per input only (maxInputFlow_online), so it is not
     filled: the inputs then count reliability · full_a each, and the fill adds what a lost flow counts above it.  reliability counts only
     where the process can hold the reserve (``max_share`` above 0).  A weight of max(ratio, reliability) is never too low; it is too high for
-    a unit that could hold reserve but holds none, where reliability > ratio."""
+    a unit that could hold reserve but holds none, where reliability > ratio.  A flow without a limit is no part of a full subunit: only the reserve
+    held there counts, one subunit's share of what reserve_process_* allows, and a ratio on it is an input error
+    (validate_large_failure_methods)."""
     link = ["p", "r", "ud", "n"]
     held = _weights(d, providers, fail_g, d.p_process_reserve_upDown_node_reliability, "__held")
     share = getattr(d, "p_process_reserve_upDown_node_max_share", None)
-    held = held.head(0) if share is None else held.join(
-        keys_utf8(share.frame.lazy().filter(pl.col("value") > 0.0).select(link).collect(), link), on=link, how="semi")
+    held = held.head(0).with_columns(__share=pl.lit(0.0)) if share is None else held.join(
+        keys_utf8(share.frame.lazy().filter(pl.col("value") > 0.0).select(*link, __share="value").collect(), link), on=link, how="inner")
     near = (_weights(d, lfr_g, fail_g, ratio, "__lost").join(held, on=[*link, "g"], how="full", coalesce=True)
-            .with_columns(pl.col("__lost").fill_null(0.0), pl.col("__held").fill_null(0.0))
+            .with_columns(pl.col("__lost", "__held", "__share").fill_null(0.0))
             .with_columns(__weight=pl.max_horizontal("__lost", "__held")))
     other = "source" if side == "sink" else "sink"
     arcs = _full_flows(d, units, side)
     parts = [near.join(arcs.filter(pl.col("at") == side), on=["p", "n"], how="inner"),
              held.with_columns(__weight=pl.col("__held"), __lost=pl.lit(0.0)).join(arcs.filter(pl.col("at") == other), on=["p", "n"], how="inner")]
     cells = ["r", "ud", "g", "p", "d", "t"]
+    if (lost := parts[0].filter(pl.col("__free") & (pl.col("__lost") > 0.0))).height > 0:
+        raise ValueError("a full subunit has no part of a flow with conversion_flow_coeff 0, but it has a large_failure_ratio: "
+                         f"{lost.select('p', 'n').unique().sort('p', 'n').rows()}")
     # Inputs that can take more to hold reserve: reliability · full each, and the fill of what the lost flow counts above it.
     more = (pl.col("__fill") == "in") & (pl.col("at") == side)
-    filled = (pl.concat([p.select(*cells, "n", "__weight", "__held", "__full", "__fill", "__part", "__can", *_ARC[1:], "at") for p in parts])
+    of_limit = pl.when(pl.col("__free")).then(pl.col("__held") * pl.col("__share")).otherwise(pl.col("__weight"))
+    filled = (pl.concat([p.select(*cells, "n", of_limit.alias("__weight"), "__held", "__full", "__free", "__fill", "__part", "__can", *_ARC[1:], "at") for p in parts])
               .with_columns(__each=pl.when(more).then(pl.col("__held") * pl.col("__full")).otherwise(0.0),
                             __rate=pl.when(more).then(pl.col("__weight") - pl.col("__held")).otherwise(pl.col("__weight"))
                             * pl.when(pl.col("__fill") == "").then(pl.col("__full"))
@@ -278,9 +288,10 @@ def _subunit_loss(d, units: pl.DataFrame, fail_g: pl.DataFrame, lfr_g: pl.DataFr
     size = keys_utf8(d.p_unitsize.frame.lazy().select("p", pl.col("value").alias("__us")).collect(), ["p"])
     return (filled.group_by(cells, maintain_order=True)
             .agg(outputs=pl.when(storage.first()).then(pl.col("__mw").filter(pl.col("at") == side).max()).otherwise(pl.col("__mw").filter(~drawn).sum()),
-                 inputs=pl.when(storage.first()).then(0.0).otherwise(pl.col("__mw").filter(drawn).sum()), most=pl.col("__can").max())
-            .join(size, on="p").with_columns(pl.col("outputs").fill_null(0.0) * pl.col("__us"), pl.col("inputs") * pl.col("__us"))
-            .with_columns(both=pl.col("outputs") + pl.col("inputs")).select(*cells, "outputs", "inputs", "both", "most"))
+                 inputs=pl.when(storage.first()).then(0.0).otherwise(pl.col("__mw").filter(drawn).sum()),
+                 apart=pl.col("__mw").filter(pl.col("__free")).sum(), most=pl.col("__can").max())
+            .join(size, on="p").with_columns(pl.col("outputs").fill_null(0.0) * pl.col("__us"), pl.col("inputs", "apart") * pl.col("__us"))
+            .with_columns(both=pl.col("outputs") + pl.col("inputs")).select(*cells, "outputs", "inputs", "both", "apart", "most"))
 
 
 def _with_draw(d, units: pl.DataFrame) -> pl.DataFrame:
@@ -336,9 +347,11 @@ def _none_online(d) -> "pl.DataFrame | None":
 
 
 def _full_flows(d, units: pl.DataFrame, side: str) -> pl.DataFrame:
-    """``(p, source, sink, at, n, d, t, __full, __fill, __part, __can)`` of every arc of the processes at the cells ``(p, d, t)`` of *units*, once
+    """``(p, source, sink, at, n, d, t, __full, __free, __fill, __part, __can)`` of every arc of the processes at the cells ``(p, d, t)`` of *units*, once
     for each end: ``__full`` the largest flow of one unit at the node n of the end *at* (``source`` or ``sink``), per unitsize; ``__can``: the
-    units that can be online in the solve (p_flow_upper).  ``__fill``: the flows that one unit fills together, ``__part`` the part of it that
+    units that can be online in the solve (p_flow_upper).  ``__free``: a flow with ``conversion_flow_coeff`` 0, which the size of the unit does not
+    limit (its p_flow_upper is max_flow_for_unconstrained_variables): ``__full`` is that of a flow with a limit, by which reserve_process_* counts the
+    reserve held there, and it says nothing of the units online.  ``__fill``: the flows that one unit fills together, ``__part`` the part of it that
     ``__full`` takes, together at most 1: ``out``, the outputs of an indirect unit (``maxOutputSum_online``); ``in``, its inputs, whose part is
     ``input_share_max`` of the full-load draw (``conversion_indirect``); "" for the others.  The inputs of a unit with a delay (they arrive at
     several steps), several lines of a part-load curve (it can burn more than the curve asks for) or a negative ``conversion_flow_coeff`` are
@@ -356,19 +369,14 @@ def _full_flows(d, units: pl.DataFrame, side: str) -> pl.DataFrame:
             frame = keys_utf8(param.frame.lazy().select(*keys, pl.col("value").alias("__v")).collect(), keys)
             out = out.join(frame, on=keys, how="left").with_columns(value=pl.col("__v").fill_null(pl.col("value"))).drop("__v")
     upper = keys_utf8(promote_param_to_dt(d.p_flow_upper, d.dt).select(*cells, pl.col("value").alias("__v")), cells).collect()
-    out = (out.join(upper, on=cells, how="left")
-           .with_columns(__can=pl.when(pl.col("value") > 0.0).then(pl.col("__v") / pl.col("value")).otherwise(0.0)))
-    if _has_rows(free):
-        no_limit = keys_utf8(free.select(_ARC), _ARC).unique()
-        out = pl.concat([out.join(no_limit, on=_ARC, how="anti"),
-                         out.join(no_limit, on=_ARC, how="semi").with_columns(value=pl.col("__v"), __can=pl.lit(0.0))])
-    out = out.drop("__v")
 
     def among(frame: "pl.DataFrame | None") -> pl.Expr:
         if not _has_rows(frame):
             return pl.lit(False)
         return pl.struct(_ARC).is_in(keys_utf8(frame.select(_ARC), _ARC).select(pl.struct(_ARC)).to_series().implode())
 
+    out = (out.join(upper, on=cells, how="left").with_columns(__free=among(free))
+           .with_columns(__can=pl.when(~pl.col("__free") & (pl.col("value") > 0.0)).then(pl.col("__v") / pl.col("value")).otherwise(0.0)).drop("__v"))
     summed = pl.when(among(_indirect_sum_arcs(d))).then(pl.lit("out")).otherwise(pl.lit(""))
     drawn = _with_full_load_draw(d, out.lazy()).collect().select(out.columns)
     together = _inputs_together(d)
@@ -501,6 +509,7 @@ def note_methods(b: "_Build", failing: dict) -> None:
     :data:`MANY_HOURS` (:func:`_hours`).  W-0116: those with *full_subunit_when_online* of which more than ``TOO_MANY_UNITS`` subunits can be online: one of
     them is then less of that most than the solver tells from 0, so the yes/no variable can stay 0 while it is online."""
     d = b.d
+    there = {p for part in failing.values() for p in part["fail_g"]["p_fail"].cast(pl.Utf8).to_list()}
     chosen = dict(d.process_reserve_failure_method.select(pl.col("p", "method").cast(pl.Utf8)).iter_rows()) if _has_rows(
         getattr(d, "process_reserve_failure_method", None)) else {}
     always = {p: chosen[p] for p in methods_in_use(d).get(FULL_SUBUNIT_ALWAYS, ()) if p in there and chosen[p] != FULL_SUBUNIT_ALWAYS}
@@ -530,4 +539,3 @@ def _hours(d) -> float:
         return float(steps.unique(["__anchor", "t"]).height)
     length = keys_utf8(d.p_step_duration.frame.lazy().select("d", "t", "value").collect(), ["d", "t"])
     return float(steps.join(length, on=["d", "t"]).group_by("__anchor", "t").agg(pl.col("value").max())["value"].sum())
-    there = {p for part in failing.values() for p in part["fail_g"]["p_fail"].cast(pl.Utf8).to_list()}
