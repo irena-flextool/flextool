@@ -54,11 +54,11 @@ def test_a_self_describing_workbook_saved_as_ods_imports_as_its_xlsx(tmp_path, m
 def test_a_damaged_ods_reports_why_it_cannot_be_read(tmp_path) -> None:
     """The error is calamine's (the only reader of .ods), not openpyxl's "does not support .ods"."""
     from flextool.process_inputs import ExcelFormat, detect_excel_format
-    from flextool.process_inputs.read_tabular_with_specification import open_workbook
+    from flextool.process_inputs.cell_workbook import open_table_workbook
 
     damaged = tmp_path / "damaged.ods"
     damaged.write_bytes(b"not a zip archive")
     with pytest.raises(ValueError, match="cannot be read as an ODS workbook") as caught:
-        open_workbook(damaged)
+        open_table_workbook(damaged)
     assert "openpyxl" not in str(caught.value)
     assert detect_excel_format(damaged).format is ExcelFormat.UNKNOWN

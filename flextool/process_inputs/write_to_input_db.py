@@ -92,8 +92,8 @@ def _open_source(input_path, input_type):
     """The source the tables are read from, as a context manager: the workbook opened once (Excel / ODS), or the
     folder of CSV files."""
     if input_type == 'excel':
-        from flextool.process_inputs.read_tabular_with_specification import open_workbook
-        return open_workbook(input_path)
+        from flextool.process_inputs.cell_workbook import open_table_workbook
+        return open_table_workbook(input_path)
     return contextlib.nullcontext(input_path)
 
 
@@ -101,17 +101,17 @@ def _read_table(tabular_reader, source, table_name, input_type):
     """Read one sheet/CSV table with its columns in the spec's layout (``None`` if absent).  *source*: the open
     workbook (Excel / ODS) or the folder of CSV files (:func:`_open_source`)."""
     if input_type == 'excel':
-        raw_df, column_types = tabular_reader.read_excel_sheet(source, table_name)
+        table, column_types = tabular_reader.read_excel_sheet(source, table_name)
     elif input_type == 'csv':
         csv_file = os.path.join(source, f"{table_name}.csv")
         if not os.path.exists(csv_file):
             return None, {}
-        raw_df, column_types = tabular_reader.read_csv_file(csv_file)
+        table, column_types = tabular_reader.read_csv_file(csv_file)
     else:
         raise ValueError(f"Unknown input_type: {input_type}")
-    if raw_df is not None and not raw_df.empty:
-        raw_df = tabular_reader.normalize_layout(raw_df, table_name)
-    return raw_df, column_types
+    if table:
+        table = tabular_reader.normalize_layout(table, table_name)
+    return table, column_types
 
 
 def _model_periods(tabular_reader, source, input_type) -> list:
@@ -124,22 +124,19 @@ def _model_periods(tabular_reader, source, input_type) -> list:
     saved_warnings = tabular_reader.warning_count
     try:
         with contextlib.redirect_stderr(io.StringIO()):
-            raw_df, _ = _read_table(tabular_reader, source, 'solve_period', input_type)
+            table, _ = _read_table(tabular_reader, source, 'solve_period', input_type)
     except Exception:
         return []
     finally:
         tabular_reader.warning_count = saved_warnings
-    if raw_df is None or raw_df.empty:
-        return []
-    cells = raw_df.iloc[layout['header_row'] + 1:, columns.index('period')].dropna()
-    return list(dict.fromkeys(str(c).strip() for c in cells if str(c).strip()))
+    period = columns.index('period')
+    cells = [str(row[period]).strip() for row in (table or [])[layout['header_row'] + 1:] if row[period] is not None]
+    return [cell for cell in dict.fromkeys(cells) if cell]
 
 
 def _report_unread_sheets(tabular_reader, workbook) -> None:
     """Print one line naming the sheets of the open *workbook* (:func:`_open_source`) with content that no import
     table reads (a user's own sheets are allowed: a notice, not a warning)."""
-    import pandas as pd
-
     from flextool.process_inputs.read_self_describing_excel import unread_sheets_notice
     from flextool.process_inputs.read_tabular_with_specification import (
         _NON_DATA_SHEETS, _SHEET_NAME_ALIASES,
@@ -152,10 +149,8 @@ def _report_unread_sheets(tabular_reader, workbook) -> None:
     for name in workbook.sheet_names:
         if name.lower() in known:
             continue
-        cells = workbook.parse(sheet_name=name, header=None).to_numpy().ravel()
-        # An empty cell reads as NaN (or None); a formula without a stored result (a workbook no spreadsheet
-        # program saved) too.
-        if any(pd.notna(cell) and str(cell).strip() for cell in cells):
+        # A formula without a stored result (a workbook no spreadsheet program saved) reads as an empty cell.
+        if any(cell is not None and str(cell).strip() for row in workbook.table(name) for cell in row):
             unread.append(name)
     if unread:
         print(unread_sheets_notice(unread))
@@ -335,16 +330,16 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                     print("Skipping - no CSV file")
                     continue
                 tables_read += 1    # the source has it (taken back below when the workbook lacks the sheet)
-                raw_df, column_types = _read_table(tabular_reader, source, table_name, input_type)
+                table, column_types = _read_table(tabular_reader, source, table_name, input_type)
 
                 # Skip if sheet not found in the file
-                if raw_df is None:
+                if table is None:
                     tables_read -= 1
                     print(f"Skipping {table_name} - no sheet found")
                     continue
 
                 # Skip if no data (e.g., sheet not selected)
-                if raw_df.empty:
+                if not table:
                     print(f"  Skipping {table_name} - no data")
                     continue
 
@@ -359,22 +354,14 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                 raise ValueError(f"No specification found for sheet {table_name}")
 
             table_options = tabular_reader.get_table_options(table_name)
-            if 'row' in table_options:
-                raw_df = raw_df.iloc[table_options['row']:]
-            if 'column' in table_options:
-                raw_df = raw_df.iloc[:, table_options['column']:]
+            table = [row[table_options.get('column', 0):] for row in table[table_options.get('row', 0):]]
 
             # Process each mapping in the table
-            for mapping_name in mappings.keys():
+            for mapping_name, mapping in mappings.items():
                 print(f"{mapping_name:>25}", end="")
 
-                mapping_info = tabular_reader._parse_mapping(mappings[mapping_name])
-                if not mapping_info:
-                    continue
-
-                # Read data and process the dataframe
                 try:
-                    (data_df, ent_zip_list, ent_act_zip, scen_array, scen_alt_df) = tabular_reader._extract_data(raw_df, mapping_info, table_options, column_types, table_name, mapping_name)
+                    extracted = tabular_reader.extract(table, mapping, table_options, column_types, table_name)
                 except Exception as e:
                     tabular_reader.error_count += 1
                     print(
@@ -383,44 +370,24 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                     )
                     continue  # Continue to next mapping on processing error
 
-                if ent_zip_list:
-                    tabular_reader._add_entities(ent_zip_list, db, table_name, mapping_name)
+                tabular_reader._add_entities(extracted.entities, db, table_name, mapping_name)
 
-                # Add alternatives to the database
-                if data_df is not None:
-                    alt_array = data_df.columns.get_level_values('Alternative').unique().to_list()
-                    tabular_reader._add_alternatives(alt_array, db, table_name, mapping_name)
-
-                # Write re-organised dataframe to database
-                if data_df is not None:
-                #try:
-                    # check_type:
-                    value_type = mapping_info['rules'].get('ParameterValueType')
-                    if value_type:
-                        value_type = value_type['value']
-                    else:
-                        value_type = 'constant'
-                    tabular_reader._add_parameters(data_df, db, table_name, mapping_name, value_type)
+                # The alternatives that the values refer to
+                tabular_reader._add_alternatives([key[2] for key, _cells in extracted.values], db, table_name, mapping_name)
+                if extracted.value_type is not None:
+                    tabular_reader._add_parameters(extracted, db, table_name, mapping_name)
 
                 # Ensure alternatives referenced by entity_alternatives exist
-                if ent_act_zip is not None:
-                    ent_act_list = list(ent_act_zip)
-                    ea_alts = list({alt for _cls, _ent, alt, _act in ent_act_list})
-                    if ea_alts:
-                        tabular_reader._add_alternatives(ea_alts, db, table_name, mapping_name)
-                    tabular_reader._add_entity_alternatives(ent_act_list, db, table_name, mapping_name)
+                tabular_reader._add_alternatives([alt for _cls, _ent, alt, _act in extracted.activities],
+                                                 db, table_name, mapping_name)
+                tabular_reader._add_entity_alternatives(extracted.activities, db, table_name, mapping_name)
 
-                # Add scenarios to the database
-                if scen_array is not None:
-                    for scen in scen_array:
-                        try:
-                            db.add_scenario(name=scen)
-                        except Exception as e:
-                            raise SpineDBAPIError(f'Could not add scenario {scen} to the database: {e}')
-
-                # Add scenario_alternatives to the database
-                if scen_alt_df is not None:
-                    tabular_reader._add_scenario_alternatives(scen_alt_df, db, table_name, mapping_name)
+                for scen in extracted.scenarios:
+                    try:
+                        db.add_scenario(name=scen)
+                    except Exception as e:
+                        raise SpineDBAPIError(f'Could not add scenario {scen} to the database: {e}')
+                tabular_reader._add_scenario_alternatives(extracted.scenario_alternatives, db, table_name, mapping_name)
 
         if not tables_read:
             found_as = "CSV file" if input_type == 'csv' else "sheet"

@@ -1,12 +1,23 @@
-import pandas as pd
-import numpy as np
-import json
-from pathlib import Path
-from typing import Dict, List, Any, Optional, Tuple
-import logging
-from spinedb_api import to_database, Map, Array
+"""The reader of FlexTool 3.x workbooks and CSV folders, driven by the specification ``import_old_excel_input.json``.
 
-from flextool.process_inputs.cell_workbook import is_ods
+A sheet is read as a table (rows of cells, :data:`~flextool.process_inputs.cell_workbook.Table`), brought to the layout of
+the current template (:meth:`TabularReader.normalize_layout`), and each mapping of the specification takes entities,
+parameter values and scenarios out of it (:mod:`flextool.process_inputs.sheet_mapping`).
+"""
+from __future__ import annotations
+
+import csv
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from spinedb_api import Array, Map, from_database, to_database
+from spinedb_api.parameter_value import IndexedValue
+
+from flextool.process_inputs.cell_workbook import Table, TableWorkbook, as_table
+from flextool.process_inputs.sheet_mapping import Extracted, extract
 
 # Backward-compatible remapping for parameter *names* that older
 # specification-format Excel sheets still carry in their header row but that
@@ -118,24 +129,8 @@ _ACTIVE_TRUE = frozenset({"yes", "true", "1", "1.0"})
 _ACTIVE_FALSE = frozenset({"no", "false", "0", "0.0", ""})
 
 
-def open_workbook(path: str | Path) -> pd.ExcelFile:
-    """The workbook *path* (.xlsx or .ods), opened once for all the sheets an import reads (calamine; openpyxl for an
-    .xlsx calamine cannot open; an .ods only calamine reads, so its error is the one reported)."""
-    try:
-        return pd.ExcelFile(path, engine='calamine')
-    except Exception as calamine_exc:
-        if is_ods(path):
-            raise ValueError(f"'{path}' cannot be read as an ODS workbook: {calamine_exc}") from calamine_exc
-        try:
-            return pd.ExcelFile(path, engine='openpyxl')
-        except Exception as exc:
-            raise ValueError(f"'{path}' cannot be read as an Excel or ODS workbook: {exc}") from exc
-
-
 def _parse_activity(value: Any) -> Optional[bool]:
     """Read an entity-alternative activity cell; ``None`` if it is not a yes/no value."""
-    if isinstance(value, np.generic):
-        value = value.item()
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
@@ -148,26 +143,16 @@ def _parse_activity(value: Any) -> Optional[bool]:
     return None
 
 
-def _remap_value(value: Any, parameter_name: Optional[str] = None) -> Any:
-    """Return the remapped value if it is a known old name, else unchanged."""
-    # numpy scalars (e.g. int64 from pandas-pivoted integer cells) are not
-    # JSON-serializable; coerce to a native Python scalar before to_database.
-    if isinstance(value, np.generic):
-        value = value.item()
+def _remap_value(value: Any, parameter_name: str) -> Any:
+    """The current name of a parameter value given under an old one, any other value as it is."""
     if isinstance(value, str):
-        if parameter_name is not None:
-            value = _PARAMETER_VALUE_REMAP.get(parameter_name, {}).get(value, value)
+        return _PARAMETER_VALUE_REMAP.get(parameter_name, {}).get(value, value)
     return value
 
 
 def _header_text(cell: Any) -> Optional[str]:
     """A header cell as stripped text, or ``None`` for an empty cell."""
-    if cell is None or (isinstance(cell, float) and np.isnan(cell)):
-        return None
-    if cell is pd.NA or cell is pd.NaT:
-        return None
-    text = str(cell).strip()
-    return text or None
+    return None if cell is None else str(cell).strip() or None
 
 
 class TabularReader:
@@ -175,8 +160,9 @@ class TabularReader:
 
     This class handles:
     - Loading and parsing specification files
-    - Reading data from CSV, Excel, and ODS formats
-    - Applying type conversions and transformations based on specifications
+    - Reading tables from CSV, Excel, and ODS files
+    - Bringing them to the layout of the specification
+    - Writing what the mappings take out of them to the database
     """
 
     def __init__(self, spec_file_path: str):
@@ -257,7 +243,6 @@ class TabularReader:
 
     def warn(self, message: str) -> None:
         """Report something the user should check; counted for the final status."""
-        import sys
         self.warning_count += 1
         print(f"\n  Warning: {message}", file=sys.stderr)
 
@@ -271,7 +256,7 @@ class TabularReader:
                 return target
         return header
 
-    def normalize_layout(self, raw_df: pd.DataFrame, table_name: str) -> pd.DataFrame:
+    def normalize_layout(self, table: Table, table_name: str) -> Table:
         """Rearrange a sheet so that its columns (or header rows) sit where the spec expects them.
 
         The import mappings and ``column_types`` address columns by position
@@ -289,13 +274,11 @@ class TabularReader:
         for their leading header rows.
         """
         layout = self.get_table_layout(table_name)
-        if raw_df is None or raw_df.empty or not layout:
-            return raw_df
         if "columns" in layout:
-            return self._normalize_columns(raw_df, table_name, layout)
+            return self._normalize_columns(table, table_name, layout)
         if "rows" in layout:
-            return self._normalize_rows(raw_df, table_name, layout)
-        return raw_df
+            return self._normalize_rows(table, table_name, layout)
+        return table
 
     def _spec_width(self, table_name: str) -> int:
         """One past the highest column position the spec addresses for a table."""
@@ -310,15 +293,13 @@ class TabularReader:
                     positions.append(pos)
         return max(positions) + 1 if positions else 0
 
-    def _normalize_columns(self, raw_df: pd.DataFrame, table_name: str,
-                           layout: Dict[str, Any]) -> pd.DataFrame:
+    def _normalize_columns(self, table: Table, table_name: str, layout: Dict[str, Any]) -> Table:
         header_row = layout["header_row"]
         expected = layout["columns"]
-        if len(raw_df) <= header_row:
-            return raw_df
+        if len(table) <= header_row:
+            return table
         known = {name for name in expected if name is not None}
-        headers = [self._canonical_header(_header_text(c), known)
-                   for c in raw_df.iloc[header_row].tolist()]
+        headers = [self._canonical_header(_header_text(cell), known) for cell in table[header_row]]
 
         first_at: Dict[str, int] = {}
         for actual, name in enumerate(headers):
@@ -333,11 +314,11 @@ class TabularReader:
                 placement[pos] = first_at[name]
                 used.add(first_at[name])
 
-        data_rows = raw_df.iloc[header_row + 1:]
+        data_rows = table[header_row + 1:]
         for actual, name in enumerate(headers):
             if actual in used:
                 continue
-            has_data = bool(data_rows.iloc[:, actual].notna().any()) if len(data_rows) else False
+            has_data = any(row[actual] is not None for row in data_rows)
             if name is None:
                 if has_data:
                     self.warn(
@@ -359,34 +340,26 @@ class TabularReader:
                 )
             placement.append(actual)
 
-        columns = []
-        for actual in placement:
-            if actual is None:
-                columns.append(pd.Series([np.nan] * len(raw_df), index=raw_df.index, dtype=object))
-            else:
-                columns.append(raw_df.iloc[:, actual])
-        result = pd.concat(columns, axis=1, ignore_index=True)
+        result = [[None if actual is None else row[actual] for actual in placement] for row in table]
         # Header cells given under a legacy name carry the current name, so
         # the parameter they define is the current one.
         for pos, actual in enumerate(placement):
             if actual is not None and headers[actual] is not None:
-                result.iat[header_row, pos] = headers[actual]
+                result[header_row][pos] = headers[actual]
         return result
 
-    def _normalize_rows(self, raw_df: pd.DataFrame, table_name: str,
-                        layout: Dict[str, Any]) -> pd.DataFrame:
+    def _normalize_rows(self, table: Table, table_name: str, layout: Dict[str, Any]) -> Table:
         label_column = layout["label_column"]
         expected = layout["rows"]
-        if raw_df.shape[1] <= label_column:
-            return raw_df
+        if not table or len(table[0]) <= label_column:
+            return table
         known = set(expected)
         labels: List[Optional[str]] = []
-        for cell in raw_df.iloc[:, label_column].tolist():
-            text = _header_text(cell)
+        for row in table:
+            text = _header_text(row[label_column])
             if text is None:
                 break
             labels.append(self._canonical_header(text, known))
-        n_header = len(labels)
 
         first_at: Dict[str, int] = {}
         for actual, name in enumerate(labels):
@@ -405,17 +378,12 @@ class TabularReader:
                 )
 
         header_rows = []
-        for pos, name in enumerate(expected):
-            actual = first_at.get(name)
-            if actual is None:
-                row = pd.Series([np.nan] * raw_df.shape[1], index=raw_df.columns, dtype=object)
-            else:
-                row = raw_df.iloc[actual].copy()
-                row.iloc[label_column] = name
+        for name in expected:
+            row = list(table[first_at[name]]) if name in first_at else [None] * len(table[0])
+            if name in first_at:
+                row[label_column] = name
             header_rows.append(row)
-        header_df = pd.DataFrame(header_rows, columns=raw_df.columns)
-        result = pd.concat([header_df, raw_df.iloc[n_header:]], ignore_index=True)
-        return result
+        return header_rows + table[len(labels):]
 
     def is_table_selected(self, table_name: str) -> bool:
         """Check if a table is selected for processing."""
@@ -425,55 +393,31 @@ class TabularReader:
             return True  # If no selection specified, all tables are selected
         return table_key in selected_tables
 
-    def _add_hidden_map_type_to_index(self, map_type, value, df_index) -> pd.Index:
-                if isinstance(df_index, pd.MultiIndex):
-                    # Get all arrays from existing multi-index
-                    arrays = [df_index.get_level_values(i).to_list() for i in range(df_index.nlevels)]
-                    arrays.append([value] * len(df_index))
-                    names = list(df_index.names) + [map_type]
-                    return pd.MultiIndex.from_arrays(arrays, names=names)
-                else:
-                    return pd.MultiIndex.from_arrays(
-                        [df_index.values, [value] * len(df_index)],
-                        names=[df_index.name, map_type]
-                    )
-
     # ==================== Add to database methods ====================
 
-    @staticmethod
-    def _is_nan(value) -> bool:
-        """Check if a value is NaN (works for float, str, tuple contents)."""
-        import math
-        if isinstance(value, float) and math.isnan(value):
-            return True
-        if isinstance(value, tuple):
-            return any(isinstance(v, float) and math.isnan(v) for v in value)
-        return False
+    def _add_entities(self, entities, db_map, table_name, mapping_name):
+        for ent_class, ent in entities:
+            if None in ent:
+                continue  # Skip rows with empty entity names
+            key = (ent_class, ent)
+            if key not in self.entities_added:
+                self.entities_added[key] = {
+                    'entity_class_name': ent_class,
+                    'entity_byname': ent
+                }
+                try:
+                    db_map.add_entity(entity_class_name=ent_class,
+                        entity_byname=ent)
+                except Exception as e:
+                    self.error_count += 1
+                    self.logger.warning(
+                        "Could not add entity %s from class %s (table.mapping %s.%s): %s",
+                        ent, ent_class, table_name, mapping_name, e,
+                    )
 
-    def _add_entities(self, ent_set_list, db_map, table_name, mapping_name):
-        for ent_set in ent_set_list:
-            for ent_class, ent in ent_set:
-                if self._is_nan(ent_class) or self._is_nan(ent):
-                    continue  # Skip rows with empty entity names
-                key = (ent_class, ent)
-                if key not in self.entities_added:
-                    self.entities_added[key] = {
-                        'entity_class_name': ent_class,
-                        'entity_byname': ent
-                    }
-                    try:
-                        db_map.add_entity(entity_class_name=ent_class,
-                            entity_byname=ent)
-                    except Exception as e:
-                        self.error_count += 1
-                        self.logger.warning(
-                            "Could not add entity %s from class %s (table.mapping %s.%s): %s",
-                            ent, ent_class, table_name, mapping_name, e,
-                        )
-
-    def _add_alternatives(self, alt_array, db_map, table_name, mapping_name):
-        for alt in alt_array:
-            if self._is_nan(alt):
+    def _add_alternatives(self, alternatives, db_map, table_name, mapping_name):
+        for alt in alternatives:
+            if alt is None:
                 continue
             if alt not in self.alternatives_added:
                 self.alternatives_added.add(alt)
@@ -486,9 +430,9 @@ class TabularReader:
                         alt, table_name, mapping_name, e,
                     )
 
-    def _add_entity_alternatives(self, ent_act_zip, db_map, table_name, mapping_name):
-        for ent_class, ent, alt, value in ent_act_zip:
-            if self._is_nan(ent) or self._is_nan(alt):
+    def _add_entity_alternatives(self, activities, db_map, table_name, mapping_name):
+        for ent_class, ent, alt, value in activities:
+            if None in ent or alt is None:
                 continue
             key = (ent_class, ent, alt)
             if key not in self.entity_alternatives_added:
@@ -502,7 +446,7 @@ class TabularReader:
                 if active is None:
                     self.warn(
                         f"Sheet '{table_name}': activity value {value!r} of {ent_class} "
-                        f"{'/'.join(map(str, ent)) if isinstance(ent, tuple) else ent} in "
+                        f"{'/'.join(map(str, ent))} in "
                         f"alternative '{alt}' is not yes/no (true/false); not imported."
                     )
                     continue
@@ -518,14 +462,12 @@ class TabularReader:
                         ent, alt, ent_class, table_name, mapping_name, e,
                     )
 
-    def _add_scenario_alternatives(self, scen_alt_df, db_map, table_name, mapping_name):
+    def _add_scenario_alternatives(self, scenario_alternatives, db_map, table_name, mapping_name):
         # First, add any missing alternatives
-        alternatives = scen_alt_df.stack().unique()
-        self._add_alternatives(alternatives, db_map, table_name, mapping_name)
-        # Add scenario alternatives
-        for (scen, alts) in scen_alt_df.items():
-            alts_list = alts.dropna().to_list()
-            for i, alt in enumerate(alts_list):
+        self._add_alternatives([alt for _scen, alts in scenario_alternatives for alt in alts], db_map, table_name, mapping_name)
+        for scen, alts in scenario_alternatives:
+            for i, alt in enumerate(alts):
+
                 try:
                     db_map.add_scenario_alternative(scenario_name=scen,
                         alternative_name=alt,
@@ -537,20 +479,13 @@ class TabularReader:
                         scen, alt, table_name, mapping_name, e,
                     )
 
-    def _add_parameters(self, data_df: pd.DataFrame, db_map, table_name, mapping_name: str, value_type: str) -> None:
-        """Add extracted parameter data to the Spine database.
-
-        Args:
-            data_df: DataFrame with multi-index columns (entity_class, parameter_definition, alternative, entity)
-            db_map: DatabaseMapping instance
-            mapping_name: Name of the mapping being processed
-        """
+    def _add_parameters(self, extracted: Extracted, db_map, table_name: str, mapping_name: str) -> None:
+        """Add the parameter values that a mapping took out of a sheet to the database."""
         # Make the output look nice
-        if data_df.empty:
+        if not extracted.values:
             print("*", end='')  # Mark mappings with no data
             return
-        else:
-            print(' ', end='')
+        print(' ', end='')
 
         errors = []
         # (class, parameter, alternative) -> number of values, for the summary lines
@@ -558,36 +493,20 @@ class TabularReader:
         zero_filled: Dict[Tuple, int] = {}
         # (class, parameter, alternative) -> [(entity, missing periods)]
         sparse: Dict[Tuple, list] = {}
+        without_index = 0
+        value_type, index_name = extracted.value_type, extracted.index_name
 
-        # Order the dataframe column levels to be reliable
-        data_df.columns = data_df.columns.reorder_levels(['EntityClass', 'ParameterDefinition', 'Alternative', 'Entity_byname'])
-        data_df.columns.names = ['entity_class_name', 'parameter_definition_name', 'alternative_name', 'entity_byname']
+        # A period sheet ('_p') gives each parameter per period; a blank
+        # cell leaves that period out of the map.  The periods of the
+        # model (solve_period sheet) plus those listed in this sheet are
+        # the periods a complete map has.
+        sheet_periods: list = []
+        if value_type == 'map' and index_name == 'period' and table_name.endswith('_p'):
+            sheet_periods = list(dict.fromkeys(self.model_periods + extracted.index_labels))
 
-        # Translate legacy parameter names (renamed by later migrations) so the
-        # values match a parameter definition instead of being silently dropped.
-        if _PARAMETER_NAME_REMAP:
-            data_df = data_df.rename(
-                columns=_PARAMETER_NAME_REMAP, level='parameter_definition_name'
-            )
-
-        if isinstance(data_df.index, pd.MultiIndex):
-            data_df.index = data_df.index.get_level_values(0)
-
-
-        # Add parameter values based on value_type by iterating through columns
-        if value_type == 'constant':
-            # Scalar
-            for col_name, col_data in data_df.items():
-                # After unstack, each column is sparse — the single value may
-                # not be at row 0.  Use the first non-NaN entry instead.
-                non_nan = col_data.dropna()
-                if non_nan.empty:
-                    continue
-                raw_value = non_nan.iloc[0]
-                # Skip empty cells (nan from "edited but empty" Excel cells)
-                if self._is_nan(raw_value):
-                    continue
-                raw_value = _remap_value(raw_value, col_name[1])
+        for col_name, cells in extracted.values:
+            if value_type == 'constant':
+                raw_value = _remap_value(cells[0][1], col_name[1])
 
                 # ``is_active`` (and the legacy ``can_provide`` that remaps to
                 # it) is not a stored parameter in the modern schema: spinedb
@@ -614,69 +533,45 @@ class TabularReader:
                 self._write_parameter_value(db_map, col_name, value, type_, 'a constant',
                                             table_name, mapping_name, errors, overrides)
 
-        elif value_type == 'array':
-            # Array
-            for col_name, col_data in data_df.items():
-                clean_data = col_data.dropna()
-                if clean_data.empty:
-                    continue  # Skip entirely empty arrays
-                array_obj = Array(values=clean_data.to_list(), index_name=col_data.index.name)
-                value, type_ = to_database(array_obj)
+            elif value_type == 'array':
+                value, type_ = to_database(Array(values=[cell for _index, cell in cells], index_name=index_name))
                 self._write_parameter_value(db_map, col_name, value, type_, 'an array',
                                             table_name, mapping_name, errors, overrides)
 
-        elif value_type == 'map':
-            # Map
-            # A period sheet ('_p') gives each parameter per period; a blank
-            # cell leaves that period out of the map.  The periods of the
-            # model (solve_period sheet) plus those listed in this sheet are
-            # the periods a complete map has.
-            fill_periods = (data_df.index.name == 'period' and table_name.endswith('_p'))
-            sheet_periods: list = []
-            if fill_periods:
-                sheet_periods = list(dict.fromkeys(
-                    list(self.model_periods) + [p for p in data_df.index.tolist() if not self._is_nan(p)]
-                ))
-            for col_name, col_data in data_df.items():
-                df_col = data_df[col_name].dropna()
-                if df_col.empty:
-                    continue  # Skip entirely empty maps
-                indexes = df_col.index.to_list()
-                values = df_col.values.tolist()
-                if fill_periods:
-                    present = dict(zip(indexes, values))
-                    missing = [p for p in sheet_periods if p not in present]
-                    if missing:
-                        constant = self._existing_constant(db_map, col_name)
-                        if constant is not None:
-                            # Period series overrides the constant: the
-                            # periods it leaves blank keep the constant.
-                            fill = constant
-                        elif col_name[1] in _ZERO_FILL_PERIOD_PARAMETERS:
-                            # A blank lower limit is no lower limit, i.e. 0.
-                            fill = 0.0
-                            key = col_name[:3]
-                            zero_filled[key] = zero_filled.get(key, 0) + 1
-                        else:
-                            fill = None
-                            sparse.setdefault(col_name[:3], []).append((col_name[3], missing))
-                        if fill is not None:
-                            for p in missing:
-                                present[p] = fill
-                            order = {p: i for i, p in enumerate(sheet_periods)}
-                            indexes = sorted(present, key=lambda p: order.get(p, len(order)))
-                            values = [present[p] for p in indexes]
-                if df_col.index.name == 'period':
-                    for p in indexes:
-                        self.period_keys_seen.setdefault(p, None)
-                map_obj = Map(indexes=indexes, values=values, index_name=df_col.index.name)
-                value, type_ = to_database(map_obj)
+            elif value_type == 'map':
+                indexes = [index for index, _cell in cells if index is not None]
+                values = [cell for index, cell in cells if index is not None]
+                without_index += len(cells) - len(values)
+                if not values:
+                    continue
+                present = dict(zip(indexes, values))
+                missing = [p for p in sheet_periods if p not in present]
+                if missing:
+                    constant = self._existing_constant(db_map, col_name)
+                    if constant is not None:
+                        # Period series overrides the constant: the
+                        # periods it leaves blank keep the constant.
+                        fill = constant
+                    elif col_name[1] in _ZERO_FILL_PERIOD_PARAMETERS:
+                        # A blank lower limit is no lower limit, i.e. 0.
+                        fill = 0.0
+                        key = col_name[:3]
+                        zero_filled[key] = zero_filled.get(key, 0) + 1
+                    else:
+                        fill = None
+                        sparse.setdefault(col_name[:3], []).append((col_name[3], missing))
+                    if fill is not None:
+                        present.update(dict.fromkeys(missing, fill))
+                        indexes = [p for p in sheet_periods if p in present]
+                        values = [present[p] for p in indexes]
+                if index_name == 'period':
+                    self.period_keys_seen.update(dict.fromkeys(indexes))
+                value, type_ = to_database(Map(indexes=indexes, values=values, index_name=index_name))
                 self._write_parameter_value(db_map, col_name, value, type_, 'a map',
                                             table_name, mapping_name, errors, overrides)
 
         # Report errors as warnings — individual cells that can't be imported
         # should not abort the entire import
-        import sys
         if errors:
             self.error_count += len(errors)
             error_msg = f"\nErrors while processing sheet '{table_name}', mapping '{mapping_name}' (values not imported):\n"
@@ -689,11 +584,13 @@ class TabularReader:
         for (cls, param, alt), count in zero_filled.items():
             print(f"\n  Note: sheet '{table_name}': {count} {cls} '{param}' map(s) in alternative "
                   f"'{alt}' leave periods blank; a blank lower limit is no limit, written as 0.")
-        for (cls, param, alt), items in sparse.items():
-            detail = "; ".join(
-                f"{'/'.join(map(str, ent)) if isinstance(ent, tuple) else ent}: {', '.join(map(str, miss))}"
-                for ent, miss in items
+        if without_index:
+            self.warn(
+                f"Sheet '{table_name}': {without_index} value(s) are in rows without a {index_name or 'timestep'}; "
+                f"they are not imported."
             )
+        for (cls, param, alt), items in sparse.items():
+            detail = "; ".join(f"{'/'.join(map(str, ent))}: {', '.join(map(str, miss))}" for ent, miss in items)
             self.warn(
                 f"Sheet '{table_name}': {cls} '{param}' in alternative '{alt}' has no value for "
                 f"some periods (blank cells, not filled): {detail}"
@@ -701,8 +598,6 @@ class TabularReader:
 
     def _existing_constant(self, db_map, col_name: Tuple) -> Any:
         """The constant (non-indexed) value already stored for ``col_name``, else ``None``."""
-        from spinedb_api import from_database
-        from spinedb_api.parameter_value import IndexedValue
         existing = db_map.get_parameter_value_item(
             entity_class_name=col_name[0],
             parameter_definition_name=col_name[1],
@@ -727,8 +622,6 @@ class TabularReader:
         (by two mappings reading one cell) is a no-op.  Any other collision
         keeps the first value and is reported.
         """
-        from spinedb_api import from_database
-        from spinedb_api.parameter_value import IndexedValue
         what = (f"{col_name[0]}, {col_name[1]}, {col_name[2]}, {col_name[3]} "
                 f"based on table.mapping {table_name}.{mapping_name}")
         try:
@@ -772,581 +665,67 @@ class TabularReader:
                 f"the value read earlier is kept."
             )
 
-
     # ==================== Reading Methods ====================
 
-    def read_excel_sheet(self, workbook: pd.ExcelFile, sheet_name: str) -> Tuple[pd.DataFrame, Dict, Dict]:
-        """Read a single sheet of an Excel/ODS workbook (:func:`open_workbook`) as a raw DataFrame.
+    def read_excel_sheet(self, workbook: TableWorkbook, sheet_name: str) -> Tuple[Optional[Table], Dict[str, str]]:
+        """Read the sheet of a table of the specification from an Excel/ODS workbook
+        (:func:`~flextool.process_inputs.cell_workbook.open_table_workbook`).
 
         Returns:
-            Tuple of (raw_df, column_types)
-            - raw_df: Raw pandas DataFrame with no header processing (``None`` when the workbook lacks the sheet)
+            Tuple of (table, column_types)
+            - table: The cells of the sheet, header rows included (``None`` when the workbook lacks the sheet)
             - column_types: Dictionary mapping column indices to types
         """
         # Check if table is selected for processing
         if not self.is_table_selected(sheet_name):
             self.logger.info(f"Skipping {sheet_name} - not in selected tables")
-            return pd.DataFrame(), {}
-
-        # Get column type specifications.  They address columns by their
-        # position in the current template layout (``normalize_layout`` moves
-        # the columns there).  Columns the spec does not type -- e.g. columns
-        # of a header the template does not know -- keep the cell types Excel
-        # gives them: numbers stay numbers and text stays text.
-        table_column_types = dict(self.get_table_column_types(sheet_name.lower()))
+            return [], {}
 
         # Resolve the physical sheet to read.  The spec table name and the
         # sheet name are normally identical, but legacy Excels name the
         # time-structure sheets differently — fall back to a known alias.
-        available_sheets = workbook.sheet_names
-        physical_sheet = sheet_name
-        if physical_sheet not in available_sheets:
-            physical_sheet = next(
-                (a for a in _SHEET_NAME_ALIASES.get(sheet_name, [])
-                 if a in available_sheets),
-                None,
-            )
-            if physical_sheet is None:
-                return None, {}
+        physical_sheet = next((name for name in (sheet_name, *_SHEET_NAME_ALIASES.get(sheet_name, ()))
+                               if name in workbook.sheet_names), None)
+        if physical_sheet is None:
+            return None, {}
 
-        try:
-            raw_df = workbook.parse(sheet_name=physical_sheet, header=None, na_filter=True)
-        except Exception as calamine_exc:
-            if is_ods(workbook.io):
-                raise ValueError(f"Sheet '{physical_sheet}' of the ODS workbook cannot be read: "
-                                 f"{calamine_exc}") from calamine_exc
-            try:
-                self.logger.info(f"Calamine engine could not read sheet '{physical_sheet}', trying openpyxl.")
-                raw_df = pd.read_excel(workbook.io, sheet_name=physical_sheet, engine='openpyxl', header=None,
-                                       na_filter=True)
-            except Exception as e2:
-                raise ValueError(f"Both calamine and openpyxl engines failed for sheet '{physical_sheet}'") from e2
+        # The column types address columns by their position in the current
+        # template layout (``normalize_layout`` moves the columns there).
+        # Columns the spec does not type -- e.g. columns of a header the
+        # template does not know -- keep the cell types Excel gives them:
+        # numbers stay numbers and text stays text.
+        return workbook.table(physical_sheet), self.get_table_column_types(sheet_name)
 
-        # Note: Column type conversions are applied after dataframe processing
-        # in the extraction methods, not here on the raw dataframe
-
-        return raw_df, table_column_types
-
-    def read_csv_file(self, csv_file_path: str) -> Tuple[pd.DataFrame, Dict, Dict]:
-        """Read a single CSV file and return raw DataFrame with metadata.
-
-        Consolidates the functionality of read_csv_with_spec and _read_csv_with_options
-        into a single method for simplicity.
-
-        Args:
-            csv_file_path: Path to CSV file
-
-        Returns:
-            Tuple of (raw_df, column_types)
-            - raw_df: Raw pandas DataFrame with no header processing
-            - column_types: Dictionary mapping column indices to types
-
-        Raises:
-            ValueError: If file not in specification
-        """
+    def read_csv_file(self, csv_file_path: str) -> Tuple[Table, Dict[str, str]]:
+        """Read the CSV file of a table of the specification; returns what :meth:`read_excel_sheet` does.  Every cell of
+        a CSV file is text."""
         file_path = Path(csv_file_path)
         filename = file_path.name
 
         # Check if table is selected for processing
         if not self.is_table_selected(filename):
             self.logger.info(f"Skipping {filename} - not in selected tables")
-            return pd.DataFrame(), {}
+            return [], {}
 
-        # Get column type specifications
-        table_column_types = self.get_table_column_types(filename.lower())
-
-        # Always read without headers - the mapping will extract headers from specific positions
-        # This ensures all position references in the mapping are correct
-        raw_df = pd.read_csv(file_path, header=None)
-
-        # Note: Column type conversions are applied after dataframe processing
-        # in the extraction methods, not here on the raw dataframe
-
-        return raw_df, table_column_types
+        with open(file_path, encoding='utf-8-sig', newline='') as f:
+            rows = [row for row in csv.reader(f) if row]
+        return as_table(rows), self.get_table_column_types(filename)
 
     # ==================== Spine DB Processing Methods ====================
 
-    def _parse_mapping(self, mapping: List[Dict]) -> Dict[str, Any]:
-        """Parse mapping structure to extract map_types and their configurations.
-
-        Returns a dictionary with map_type as key and configuration as value.
-        For map_types that appear multiple times (like Element, Dimension), stores them as lists.
-        """
-        parsed = {}
-        parsed['skip_columns'] = []
-        parsed['read_start_row'] = 0
-        parsed['rules'] = {}
-
-        if 'skip_columns' in mapping:
-            parsed['skip_columns'] = mapping['skip_columns']
-        if 'read_start_row' in mapping:
-            parsed['read_start_row'] = mapping['read_start_row']
-
-        for item in mapping['rules']:
-            map_type = item.get('map_type')
-            config = {
-                'position': item.get('position'),
-                'value': item.get('value'),
-                'filter_re': item.get('filter_re'),
-                'import_entities': item.get('import_entities')
-            }
-            # Handle multiple instances of same map_type (Element, Dimension, etc.)
-            if map_type in ['Element', 'Dimension', 'IndexName', 'ParameterValueIndex']:
-                if map_type not in parsed['rules']:
-                    parsed['rules'][map_type] = []
-                parsed['rules'][map_type].append(config)
-            else:
-                parsed['rules'][map_type] = config
-            
-        return parsed
-
-    @staticmethod
-    def _empty_unstack(df_work: pd.DataFrame, levels_to_unstack: list) -> pd.DataFrame:
-        """Return the empty-frame equivalent of ``df_work.unstack(levels)``.
-
-        Used when a mapping has no data rows: pandas cannot unstack an
-        all-empty frame (it raises ``need at least one array to concatenate``).
-        This reproduces the resulting layout — the unstacked index levels move
-        onto the column axis (existing column levels first, matching pandas),
-        while any remaining index levels stay on the row axis — with every
-        axis empty.
-        """
-        remaining = [n for n in df_work.index.names if n not in levels_to_unstack]
-        col_names = list(df_work.columns.names) + list(levels_to_unstack)
-        empty_cols = pd.MultiIndex.from_arrays(
-            [[] for _ in col_names], names=col_names
-        )
-        if not remaining:
-            empty_index = pd.RangeIndex(0)
-        elif len(remaining) == 1:
-            empty_index = pd.Index([], name=remaining[0])
-        else:
-            empty_index = pd.MultiIndex.from_arrays(
-                [[] for _ in remaining], names=remaining
+    def extract(self, table: Table, mapping: Dict[str, Any], table_options: Dict[str, Any],
+                column_types: Dict[str, str], table_name: str) -> Extracted:
+        """What *mapping* takes out of a table (:func:`~flextool.process_inputs.sheet_mapping.extract`); cells that should
+        be numbers and are not are logged."""
+        extracted = extract(table[1:] if table_options.get('header') else table, mapping, column_types)
+        # Translate legacy parameter names (renamed by later migrations) so the
+        # values match a parameter definition instead of being dropped.
+        extracted.values = [((ent_class, _PARAMETER_NAME_REMAP.get(parameter, parameter), alternative, entity), cells)
+                            for (ent_class, parameter, alternative, entity), cells in extracted.values]
+        for column, cells in extracted.not_numbers:
+            shown = ", ".join(repr(str(cell)) for cell in cells[:3]) + (", ..." if len(cells) > 3 else "")
+            self.logger.warning(
+                f" Sheet '{table_name}', column {column} contains non-numeric values: {shown}. "
+                f"They are left out, the numbers of the column are imported.\n{' ':<30}"
             )
-        return pd.DataFrame(index=empty_index, columns=empty_cols)
-
-    def _extract_data(self, df: pd.DataFrame, mapping_info: Dict, table_options: Dict,
-                        table_column_types: Dict = None,
-                        table_name: str = "", mapping_name: str = "") -> (pd.DataFrame, list, zip):
-        """Extract data from pivoted (tabular) format.
-
-        In pivoted data:
-        - Negative positions (-1, -2, ...) indicate HEADER ROWS at the top containing column labels
-        - Positive positions (0, 1, 2, ...) indicate LABEL COLUMNS containing row identifiers
-        - Data is in the rows AFTER header rows and columns NOT in label columns or skip_columns
-
-        Args:
-            df: Raw dataframe
-            mapping_info: Parsed mapping configuration
-            table_column_types: Dictionary mapping column indices (from raw df) to types
-
-        Returns a DataFrame with multi-index columns: (entity_class, parameter_definition, alternative, entity)
-        Rows contain parameter values, with multi-index for map/array parameters.
-        """
-        # Convenience
-        rulez = mapping_info['rules']
-
-        # optional return sets (entities and entity_alternatives to be added)
-        ent_set_list = []
-        ent_alt_zip = None
-
-        # Separate header row and label column mappings
-        col_level_positions = {}  # map_type -> row_index (negative positions)
-        row_level_positions = {}  # map_type -> col_index (positive positions)
-        hidden_mappings = {}  # map_type -> value
-
-
-        # Find the maximum header row index to determine where data starts
-        max_header_row = -1
-
-        filters = {}
-        for map_type, config in rulez.items():
-            # Handle list of configs (Element, Dimension)
-            if isinstance(config, list):
-                positions = []
-                counter = 0
-                for cfg in config:
-                    pos = cfg['position']
-                    if isinstance(pos, int):
-                        positions.append(pos)
-                    if cfg['filter_re']:
-                        filters[f"{map_type}_{counter}"] = [cfg['filter_re'], pos]
-                        counter += 1
-                # Store as list
-                if positions:
-                    row_level_flag = False
-                    col_level_flag = False
-                    row_level_positions[map_type] = []
-                    for i, pos in enumerate(positions):
-                        # Check if negative (header rows) or positive (label columns)
-                        if pos < 0:
-                            # Header rows
-                            col_pos = abs(pos) - 1
-                            if col_level_flag is False:
-                                col_level_positions[map_type] = [col_pos]
-                                col_level_flag = True
-                            else:
-                                col_level_positions[map_type].append(col_pos)
-                            max_header_row = max(max_header_row, col_pos)
-                        else:
-                            # Label columns
-                            if row_level_flag is False:
-                                row_level_positions[map_type] = [pos]    
-                                row_level_flag = True
-                            else:
-                                row_level_positions[map_type].append(pos)
-            else:
-                pos = config['position']
-                if pos == 'hidden':
-                    if config.get('value') is not None:
-                        hidden_mappings[map_type] = config['value']
-                elif isinstance(pos, int):
-                    if pos < 0:
-                        # Header row - convert to 0-based row index
-                        col_positions = abs(pos) - 1
-                        col_level_positions[map_type] = col_positions
-                        max_header_row = max(max_header_row, col_positions)
-                    else:
-                        # Label column
-                        row_level_positions[map_type] = pos
-                if config['filter_re']:
-                    filters[map_type] = [config['filter_re'], pos]
-
-        # Data rows start AFTER all header rows
-        data_start_row = max(max_header_row + 1, mapping_info['read_start_row'])
-
-        ent_alt_col = set()
-        # Treat EntityAlternativeActivity separately
-        if 'EntityAlternativeActivity' in row_level_positions:
-            ent_alt_col = set([row_level_positions.pop('EntityAlternativeActivity')])
-
-        # Identify which columns are label columns (to skip when extracting data)
-        label_column_indices = set()
-        for pos in row_level_positions.values():
-            if isinstance(pos, list):
-                label_column_indices.update(pos)
-            else:
-                label_column_indices.add(pos)
-
-        # Step 0: Copy the dataframe
-        df_work = df.copy()
-        if table_options.get('header'):
-            df_work = df_work.iloc[1:,:]
-        skip_cols = set(mapping_info['skip_columns'])
-
-        # Step 1a: Find columns based on regex filter that will be later removed (but not yet, to keep the column order)
-        # The filtered cells are matched as text: an empty column (all NaN,
-        # float dtype) has no ``.str`` accessor, and simply matches nothing.
-        for map_type, rules in filters.items():
-            position = rules[1]
-            if not isinstance(position, int):
-                raise TypeError(f"Regex filter for a mapping that does not have integer position: {mapping_info}")
-            if position >= 0:  # Positive, drop rows
-                cells = df_work.iloc[data_start_row:, position].astype('string')
-                keep = cells.str.contains(rules[0], regex=True, na=False)
-                df_work = df_work.drop(df_work.index[data_start_row:][~keep.to_numpy()])
-            else:              # Negative, drop columns
-                avoid_cols = set(skip_cols.union(label_column_indices))
-                examine_cols = sorted(set(range(len(df_work.columns))) - avoid_cols)
-                cells = df_work.iloc[-position-1, examine_cols].astype('string')
-                matches = cells.str.contains(rules[0], regex=True, na=False)
-                # Skip only the columns that do NOT match the filter.
-                filter_cols = matches.index[~matches.to_numpy()].tolist()
-                if filter_cols:
-                    skip_cols = skip_cols.union(filter_cols)
-
-        # Sidetrack 1b: Get scenarios and scenario_alternatives (if defined in the mapping)
-        if 'Scenario' in rulez:
-            scen_rule = rulez['Scenario']
-
-            if scen_rule['position'] >= 0:
-                scen_array = df_work.iloc[:,scen_rule['position']]
-                if 'ScenarioAlternative' in rulez:
-                    df_work.index = df_work.iloc[:,scen_rule['position']]
-                    df_work = df_work.iloc[:,scen_rule['position'] + 1:]
-                    return(None, None, None, None, df_work)
-                else:
-                    return(None, None, None, scen_array, None)
-                    
-            if scen_rule['position'] < 0:
-                examine_cols = list(set(range(len(df_work.columns))) - skip_cols)
-                df_work = df_work.iloc[:, examine_cols]
-                scen_array = df_work.iloc[-scen_rule['position']-1]
-                if 'ScenarioAlternative' in rulez:
-                    df_work.columns = df_work.iloc[-scen_rule['position']-1]
-                    df_work = df_work.iloc[-scen_rule['position']:]
-                    return(None, None, None, None, df_work)
-                else:
-                    return(None, None, None, scen_array, None)
-
-        # Step 2: Build column multi-index from 'header' rows
-        skip_cols = label_column_indices.union(skip_cols).union(ent_alt_col)
-        examine_cols = list(set(range(len(df_work.columns))) - skip_cols)
-
-        col_index_names = []
-        if col_level_positions:
-            col_index_arrays = []
-            nan_positions = set()
-
-            for map_type, pos in col_level_positions.items():
-                if isinstance(pos, list):
-                    # Multiple column levels in this map_type
-                    for i, row_idx in enumerate(pos):
-                        col_index_arrays.append(df_work.iloc[row_idx, :].values)
-                        col_index_names.append(f"{map_type}_{i}")
-                else:
-                    col_index_arrays.append(df_work.iloc[pos, :].values)
-                    col_index_names.append(map_type)
-                    nan_positions.update(df_work.iloc[pos, examine_cols][df_work.iloc[pos, examine_cols].isna()].index.tolist())
-
-            df_work.columns = pd.MultiIndex.from_arrays(col_index_arrays, names=col_index_names)
-            skip_cols = skip_cols.union(nan_positions)
-
-        # Step 3a: Drop header rows (data starts at data_start_row)
-        df_work = df_work.iloc[data_start_row:, :].reset_index(drop=True)
-
-        # Sidetrack 3b: Add entities from elements if required
-        if rulez.get('Element') is not None:
-            for i, element_map in enumerate(rulez.get('Element')):
-                if element_map['import_entities']:
-                    if element_map['position'] >= 0:
-                        ent_array = df_work.iloc[:,element_map['position']].to_list()
-                    elif element_map['position'] < 0:
-                        ent_array = df_work.iloc[element_map['position'] + 1,:].to_list()
-                    # Add entity_class name for the dimension
-                    ent_array = [(x,) for x in ent_array]
-                    ent_set_list.append(zip([rulez['Dimension'][i]['value']]*len(ent_array), ent_array))
-
-        # Step 4: Build row multi-index from 'header' columns
-        row_index_names = []
-        if row_level_positions:
-            row_index_arrays = []
-
-            for map_type, pos in row_level_positions.items():
-                if isinstance(pos, list):
-                    for i, col_idx in enumerate(pos):
-                        row_index_arrays.append(df_work.iloc[:, col_idx].values)
-                        row_index_names.append(f"{map_type}_{i}")
-                else:
-                    row_index_arrays.append(df_work.iloc[:, pos].values)
-                    row_index_names.append(map_type)
-
-            df_work.index = pd.MultiIndex.from_arrays(row_index_arrays, names=row_index_names)
-
-        # Step 5: Apply column type conversions to data columns
-        # Use `isetitem` so that the underlying dtype of the column is REPLACED
-        # rather than the existing (possibly string-arrow) backing being
-        # asked to accept a value of an incompatible dtype.  Also skip columns
-        # the mapping doesn't consume (skip_cols, label columns, ent_alt) — the
-        # sheet-wide declared column type may not apply to those cells, and
-        # they aren't part of the data the mapping reads anyway.
-        if table_column_types:
-            type_skip = skip_cols.union(label_column_indices).union(ent_alt_col)
-            for orig_col_idx, col_type in table_column_types.items():
-                orig_col_idx = int(orig_col_idx)
-                if orig_col_idx in type_skip:
-                    continue
-                if orig_col_idx < len(df_work.columns):
-                    # Check if this original column is still in the dataframe
-                    if col_type == "float":
-                        try:
-                            new_col = pd.to_numeric(
-                                df_work.iloc[:, orig_col_idx], errors='raise')
-                        except (ValueError, TypeError) as e:
-                            sheet_info = f"Sheet '{table_name}'" if table_name else "Sheet"
-                            self.logger.warning(
-                                f" {sheet_info}, column {orig_col_idx} contains non-numeric values: {e}. "
-                                f"Converting invalid values to NaN and continuing.\n{' ':<30}"
-                            )
-                            new_col = pd.to_numeric(
-                                df_work.iloc[:, orig_col_idx], errors='coerce')
-                        df_work.isetitem(orig_col_idx, new_col)
-                    elif col_type == "string":
-                        df_work.isetitem(
-                            orig_col_idx,
-                            df_work.iloc[:, orig_col_idx].astype('string'),
-                        )
-                else:
-                    continue
-
-        # Step 6a: combine element names to entity_byname
-        row_entity_levels = []
-        col_entity_levels = []
-        for row_index_name in row_index_names:
-            if row_index_name.startswith('Element_') or row_index_name == 'Entity':
-                row_entity_levels.append(row_index_name)
-        for col_index_name in col_index_names:
-            if col_index_name.startswith('Element_') or col_index_name == 'Entity':
-                col_entity_levels.append(col_index_name)
-
-        if row_entity_levels:
-            joined = df_work.index.to_frame()[row_entity_levels].apply(tuple, axis=1)
-            joined.name = 'Entity_byname'
-            df_work = df_work.set_index(joined, append=True)
-            df_work.index = df_work.index.droplevel(row_entity_levels)
-            if not isinstance(df_work.index, pd.MultiIndex):
-                df_work.index = pd.MultiIndex.from_arrays([df_work.index], names=[df_work.index.name])
-            # entity_array = df_work.index.get_level_values('Entity_byname').unique().tolist()
-        elif col_entity_levels:
-            joined = df_work.columns.to_frame()[col_entity_levels].apply(tuple, axis=1).to_frame()
-            joined.columns = ['Entity_byname']
-            df_work.columns = joined.set_index('Entity_byname', append=True).index
-            df_work.columns = df_work.columns.droplevel(col_entity_levels)
-            # entity_array = df_work.columns.get_level_values('Entity_byname').unique().tolist()
-        elif rulez.get('Entity') and rulez['Entity']['position'] == 'hidden' and rulez['Entity']['value']:
-            df_work = df_work.drop(columns=df_work.columns)
-            if rulez.get('ExpandedValue'):
-                df_work = df_work.reset_index(level='ExpandedValue')
-                df_work = df_work.set_index(pd.Index(data=range(len(df_work))), append=True)
-            elif rulez.get('ParameterValue'):
-                df_work = df_work.reset_index(level='ParameterValue')
-            else:
-                raise RuntimeError(f'No Entity nor Elements and also no ExpandedValue or ParameterValue for '
-                                   f'{mapping_info["rules"]}')
-            columns_array = [[(rulez['Entity']['value'],)]]
-            df_work.columns = pd.MultiIndex.from_arrays(columns_array, names=['Entity_byname'])
-            skip_cols = set()
-        else:
-            raise RuntimeError(f'The import definition for {mapping_info} does not include Entity nor Dimension')
-
-        # Sidetrack 6b: Add entities to the list
-        # if rulez['EntityClass']['position'] == 'hidden':
-        #     entity_class_array = [hidden_mappings['EntityClass']]*len(entity_array) 
-        # elif rulez['EntityClass']['position'] >= 0:
-        #     entity_class_array = df_work.index.get_level_values('EntityClass').tolist()
-        # elif rulez['EntityClass']['position'] < 0:
-        #     entity_class_array = df_work.columns.get_level_values('EntityClass').tolist()
-        # ent_zip_list.append(zip(entity_class_array, entity_array))
-
-        # Sidetrack 6c: EntityAlternative or Entity definition (now that df_work has been sufficiently cleaned up)
-        if 'EntityAlternativeActivity' in rulez:
-            df_ent_alt = df_work.iloc[:,rulez['EntityAlternativeActivity']['position']].dropna()
-            if isinstance(df_ent_alt, pd.Series):
-                df_ent_alt = df_ent_alt.to_frame()
-            if 'Alternative' in df_ent_alt.columns:
-                df_ent_alt = df_ent_alt.stack('Alternative')
-            if 'Entity_byname' in df_ent_alt.columns:
-                df_ent_alt = df_ent_alt.stack('Entity_byname')
-            entity_class_array = [hidden_mappings['EntityClass']]*len(df_ent_alt) 
-            ent_alt_zip = zip(entity_class_array, 
-                df_ent_alt.index.get_level_values('Entity_byname').tolist(), 
-                df_ent_alt.index.get_level_values('Alternative').tolist(), 
-                df_ent_alt.squeeze(axis=1).values)
-
-        # Step 6e: Drop label columns and skip_columns (in reverse order to preserve indices)
-        #          Also drop metadata levels (both from columns and rows)
-        # Combine label columns and skip columns and possible entityAlternative columns
-        for map_type in ['EntityMetadata', 'ParameterValueMetadata']:
-            if map_type in rulez:
-                pos = rulez[map_type]['position']
-                if isinstance(pos, int) and pos >= 0:
-                    skip_cols.add(pos)
-                    df_work.index = df_work.index.droplevel(map_type)
-                elif isinstance(pos, int) and pos < 0:
-                    df_work.columns = df_work.columns.droplevel(map_type)
-        cols_to_keep = list(set(range(len(df_work.columns))) - skip_cols)
-        df_work = df_work.iloc[:, cols_to_keep]
-
-        # Special case 6f: Data in ExpandedValue column:
-        exp_value_rules = rulez.get('ExpandedValue')
-        if exp_value_rules:
-            exp_value_position = exp_value_rules.get('position')
-        if row_entity_levels and not col_entity_levels and exp_value_rules and exp_value_position and isinstance(exp_value_position, int):
-            df_work = df_work.drop(columns=df_work.columns)
-            df_work = df_work.reset_index(level='ExpandedValue')
-
-        if 'Entity_byname' in df_work.index.names \
-            and not any(x.startswith('ParameterValueIndex') for x in df_work.index.names) \
-            and 'ParameterDefinition' not in df_work.columns.names \
-            and 'ExpandedValue' not in df_work.columns.to_list():
-            df_work = df_work.T
-
-        # Step 7: Add hidden values as constant levels
-        column_relevant_types = ['EntityClass', 'ParameterDefinition', 'Alternative', 'Entity_byname'] # , 'Element', 'Dimension'
-        row_relevant_types = ['ParameterValueIndex']
-        preferred_types = {'EntityClass': 'Entity_byname', 'Entity_byname': 'EntityClass', 'ParameterDefinition': 'Alternative', 'Alternative': 'ParameterDefinition'}
-
-        # Step 7a: Add hidden column levels
-        for map_type in column_relevant_types:
-            if map_type in hidden_mappings:
-                if preferred_types[map_type] in df_work.index.names:
-                    df_work.index = self._add_hidden_map_type_to_index(map_type, hidden_mappings[map_type], df_work.index) 
-                else:
-                    df_work.columns = self._add_hidden_map_type_to_index(map_type, hidden_mappings[map_type], df_work.columns) 
-
-        # Step 7b: Add hidden row levels
-        for map_type in row_relevant_types:
-            if map_type in hidden_mappings:
-                if preferred_types[map_type] in df_work.columns.names:
-                    df_work.columns = self._add_hidden_map_type_to_index(map_type, hidden_mappings[map_type], df_work.columns) 
-                else:
-                    df_work.index = self._add_hidden_map_type_to_index(map_type, hidden_mappings[map_type], df_work.index) 
-
-        # Step 7c: Make zipped arrays to add entities (before any of them are dropped by stack/unstack operations when no data)
-        if 'Entity_byname' in df_work.columns.names:
-            ent_class = df_work.columns.get_level_values('EntityClass')
-            ent = df_work.columns.get_level_values('Entity_byname')
-        elif 'Entity_byname' in df_work.index.names:
-            ent_class = df_work.index.get_level_values('EntityClass')
-            ent = df_work.index.get_level_values('Entity_byname')
-        ent_set_list.append(set(zip(ent_class, ent)))
-
-        # Shortcut 7d:
-        # If there are no parameter values to be imported, cut short:
-        if 'ParameterDefinition' not in rulez:
-            return None, ent_set_list, ent_alt_zip, None, None
-
-        # Step 8: Stack column levels that belong in rows (IndexName, ParameterValueIndex)
-        if isinstance(df_work.columns, pd.MultiIndex):
-            levels_to_stack = [name for name in list(df_work.columns.names)
-                              if name and name.startswith(('IndexName', 'ParameterValueIndex'))]
-            if levels_to_stack:
-                df_work = df_work.stack(levels_to_stack, future_stack=True)
-                # Ensure result is a DataFrame (stack can return Series with single column)
-                if isinstance(df_work, pd.Series):
-                    df_work = df_work.to_frame().replace('', np.nan).dropna()
-
-        # Step 9: Unstack row levels that belong in columns (EntityClass, ParameterDefinition, Alternative, Entity_byname)
-        if isinstance(df_work.index, pd.MultiIndex):
-            levels_to_unstack = [name for name in list(df_work.index.names)
-                                if name and name.startswith(('EntityClass', 'ParameterDefinition', 'Alternative', 'Entity_byname'))]
-            if levels_to_unstack:
-                if df_work.empty:
-                    # No data rows — e.g. a parameter sheet where only the two
-                    # header rows are filled in and no values were entered.
-                    # pandas' unstack raises a cryptic "need at least one array
-                    # to concatenate" on an all-empty frame, so build the
-                    # equivalent empty result by hand.  The caller then marks
-                    # the mapping as "no data" (*) and skips it cleanly.
-                    df_work = self._empty_unstack(df_work, levels_to_unstack)
-                else:
-                    if df_work.index.duplicated().any():
-                        df_work = df_work.set_index(pd.Index(data=range(len(df_work))), append=True)
-                    df_work = df_work.unstack(levels_to_unstack)
-                    # Ensure result is a DataFrame (unstack can return Series with single row)
-                    if isinstance(df_work, pd.Series):
-                        df_work = df_work.to_frame().replace('', np.nan).dropna().T
-
-        # Step 10: Add index names
-        if rulez.get('IndexName') and not isinstance(rulez['IndexName'][0]['position'], int):
-            if isinstance(df_work.index, pd.MultiIndex):
-                for i, index_name in enumerate(rulez['IndexName']):
-                    df_work.index = df_work.index.rename(index_name['value'], level=i)
-            else:
-                df_work.index.name = rulez['IndexName'][0]['value']
-
-        # Might need to convert to 0 for scalars
-        # Check if all values are empty/NaN
-        # if df_work.index.isna().all() or (df_work.index == '').all():
-        #     df_work.index = pd.Index([0] * len(df_work))
-
-        # Step 11: Drop all empty or NaN columns (now, after data has been organised into Spine db format):
-        df_work = df_work.dropna(axis=1, how='all')
-
-        # Step 12: Clean possible None level from the column level multi-index
-        if None in df_work.columns.names:
-            none_level_pos = df_work.columns.names.index(None)
-            df_work.columns = df_work.columns.droplevel(none_level_pos)
-
-        return df_work, ent_set_list, ent_alt_zip, None, None
+        return extracted

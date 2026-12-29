@@ -34,7 +34,7 @@ MIN_SUPPORTED_SPECIFICATION_VERSION = 12
 class ExcelFormat(Enum):
     """Excel input format variants recognised by FlexTool."""
     SELF_DESCRIBING = "self_describing"   # New format — metadata embedded in sheets
-    SPECIFICATION = "specification"       # FlexTool 3.x — needs import_excel_input.json
+    SPECIFICATION = "specification"       # FlexTool 3.x — needs import_old_excel_input.json
     OLD_V2 = "old_v2"                     # FlexTool 2.x .xlsm — completely different layout
     OLD_EXPORT = "old_export"             # Written by the old-format export (removed): cannot be read back
     UNKNOWN = "unknown"
@@ -108,7 +108,7 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
       label (the self-describing export); the version is the next cell.
     * **SPECIFICATION** — ``version`` sheet, row 3 contains column
       headers ``Version number, Date, Author, Description``
-      (FlexTool 3.x format that needs ``import_excel_input.json``).
+      (FlexTool 3.x format that needs ``import_old_excel_input.json``).
       The version is always 25 (the schema these files target).
     * **OLD_V2** — file has a ``master`` sheet (FlexTool 2.x).
     * **UNKNOWN** — none of the above.
@@ -189,29 +189,24 @@ def read_specification_changelog_version(file_path) -> int | None:
     self-describing Excel, a CSV directory, or an unreadable file), so callers
     can safely skip the check for non-specification inputs.  *file_path*: a
     ``.xlsx`` or ``.ods`` file, or the workbook an import has opened
-    (:func:`~flextool.process_inputs.read_tabular_with_specification.open_workbook`).
+    (:func:`~flextool.process_inputs.cell_workbook.open_table_workbook`).
     """
     import contextlib
 
-    import pandas as pd
+    from flextool.process_inputs.cell_workbook import TableWorkbook, open_table_workbook
 
-    from flextool.process_inputs.read_tabular_with_specification import open_workbook
-
-    if isinstance(file_path, pd.ExcelFile):
+    if isinstance(file_path, TableWorkbook):
         opened = contextlib.nullcontext(file_path)
     else:
         try:
-            opened = open_workbook(file_path)
+            opened = open_table_workbook(file_path)
         except ValueError:
             return None
     with opened as wb:
         sheet_names_lower = {s.lower(): s for s in wb.sheet_names}
         if "version" not in sheet_names_lower:
             return None
-        sheet = wb.parse(sheet_name=sheet_names_lower["version"], header=None)
-        if sheet.empty:
-            return None
-        column = sheet.iloc[:, 0].tolist()
+        column = [row[0] for row in wb.table(sheet_names_lower["version"]) if row]
     # The changelog starts after its header row (``Version number``; row 3 of the template).
     header = next((i for i, cell in enumerate(column) if str(cell).strip().lower().startswith("version number")),
                   None)
@@ -219,7 +214,7 @@ def read_specification_changelog_version(file_path) -> int | None:
         return None
     best: int | None = None
     for cell in column[header + 1:]:
-        m = re.match(r"\s*(\d+)", str(cell)) if isinstance(cell, (str, int, float)) and cell == cell else None
+        m = re.match(r"\s*(\d+)", str(cell)) if isinstance(cell, (str, int, float)) else None
         if m:
             value = int(m.group(1))
             best = value if best is None else max(best, value)

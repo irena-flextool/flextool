@@ -1,16 +1,34 @@
-"""Open a workbook for reading its cells: ``.xlsx`` with openpyxl (read-only, cached values), ``.ods`` with calamine.
+"""Open a workbook for reading its cells, or its sheets as tables.
 
-The readers that walk cells (the format detection, the self-describing reader, the metadata rows, the scenario list
+**Cells** (:func:`open_cell_workbook`): ``.xlsx`` with openpyxl (read-only, cached values), ``.ods`` with calamine.  The
+readers that walk cells (the format detection, the self-describing reader, the metadata rows, the scenario list
 of the window) use the read-only openpyxl interface: ``sheetnames``, ``wb[name]``, ``ws.iter_rows(...,
 values_only=True)``, ``ws.cell(row, column).value``, ``close()``.  openpyxl cannot open an OpenDocument
 spreadsheet, so an ``.ods`` file is read with calamine into :class:`OdsWorkbook`, which offers the same interface
 with the values openpyxl gives for an ``.xlsx``: an empty cell is ``None`` and a whole number an ``int``.
+
+**Tables** (:func:`open_table_workbook`): the import of FlexTool 3.x workbooks reads whole sheets, both formats with
+calamine, as rows of cells (:class:`TableWorkbook`).
 """
 from __future__ import annotations
 
+import datetime
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
+
+#: A table is a list of rows of one length; an empty cell is ``None``.
+Table = list[list[Any]]
+
+#: Texts that stand for an empty cell in a table (spreadsheet errors and the usual words for "no value").
+_EMPTY_TEXTS = frozenset({
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL",
+    "NaN", "None", "n/a", "nan", "null",
+})
 
 
 def is_ods(path: str | Path) -> bool:
@@ -94,3 +112,94 @@ def open_cell_workbook(path: str | Path):
     import openpyxl
 
     return openpyxl.load_workbook(path, read_only=True, data_only=True)
+
+
+def _table_value(value: Any) -> Any:
+    """A cell of a table: a whole number is an ``int``, an empty cell ``None``, a date a ``datetime``."""
+    if isinstance(value, str):
+        return None if value in _EMPTY_TEXTS else value
+    if isinstance(value, float):
+        if value != value:
+            return None
+        return int(value) if value.is_integer() else value
+    if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
+        return datetime.datetime(value.year, value.month, value.day)
+    return value
+
+
+def as_table(rows: list[list[Any]]) -> Table:
+    """*rows* as they were read, as a :data:`Table`: every row as wide as the widest."""
+    width = max(map(len, rows), default=0)
+    return [[_table_value(value) for value in row] + [None] * (width - len(row)) for row in rows]
+
+
+def _openpyxl_rows(path: str | Path, sheet_name: str) -> list[list[Any]]:
+    """The rows of a sheet read with openpyxl, without the empty rows at its end; an error value is an empty cell."""
+    workbook = open_cell_workbook(path)
+    try:
+        sheet = workbook[sheet_name]
+        sheet.reset_dimensions()
+        rows = [[None if cell.data_type == "e" else cell.value for cell in row] for row in sheet.rows]
+    finally:
+        workbook.close()
+    while rows and all(value is None for value in rows[-1]):
+        rows.pop()
+    return rows
+
+
+class TableWorkbook:
+    """A workbook opened once for all the sheets an import reads as tables (:func:`open_table_workbook`)."""
+
+    def __init__(self, path: str | Path, workbook: Any, sheet_names: list[str]) -> None:
+        self.path = Path(path)
+        self.sheet_names = sheet_names
+        self._workbook = workbook       # calamine's; ``None``: openpyxl reads the sheets
+
+    def table(self, sheet_name: str) -> Table:
+        """The cells of a sheet from A1 to its last cell (openpyxl reads a sheet of an ``.xlsx`` that calamine cannot)."""
+        if self._workbook is None:
+            return as_table(_openpyxl_rows(self.path, sheet_name))
+        try:
+            rows = self._workbook.get_sheet_by_name(sheet_name).to_python(skip_empty_area=False)
+        except Exception as calamine_exc:
+            if is_ods(self.path):
+                raise ValueError(f"Sheet '{sheet_name}' of the ODS workbook cannot be read: "
+                                 f"{calamine_exc}") from calamine_exc
+            logger.info("Calamine could not read sheet '%s', trying openpyxl.", sheet_name)
+            try:
+                rows = _openpyxl_rows(self.path, sheet_name)
+            except Exception as exc:
+                raise ValueError(f"Neither calamine nor openpyxl can read sheet '{sheet_name}': {exc}") from exc
+        return as_table(rows)
+
+    def close(self) -> None:
+        if self._workbook is not None:
+            self._workbook.close()
+
+    def __enter__(self) -> TableWorkbook:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+
+def open_table_workbook(path: str | Path) -> TableWorkbook:
+    """The workbook *path* (.xlsx or .ods) for reading its sheets as tables (calamine; openpyxl for an .xlsx calamine
+    cannot open; an .ods only calamine reads, so its error is the one reported)."""
+    from python_calamine import CalamineWorkbook, SheetTypeEnum
+
+    try:
+        workbook = CalamineWorkbook.from_path(str(path))
+        return TableWorkbook(path, workbook, [sheet.name for sheet in workbook.sheets_metadata
+                                              if sheet.typ == SheetTypeEnum.WorkSheet])
+    except Exception as calamine_exc:
+        if is_ods(path):
+            raise ValueError(f"'{path}' cannot be read as an ODS workbook: {calamine_exc}") from calamine_exc
+    try:
+        cells = open_cell_workbook(path)
+    except Exception as exc:
+        raise ValueError(f"'{path}' cannot be read as an Excel or ODS workbook: {exc}") from exc
+    try:
+        return TableWorkbook(path, None, [sheet.title for sheet in cells.worksheets])
+    finally:
+        cells.close()

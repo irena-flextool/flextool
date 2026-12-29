@@ -362,16 +362,70 @@ def test_group_cumulative_columns_of_the_3x_template(tmp_path):
 
 
 def test_the_workbook_is_opened_once_for_all_its_sheets(tmp_path, monkeypatch):
-    import pandas as pd
+    import python_calamine
 
     opened = []
+    calamine = python_calamine.CalamineWorkbook
 
-    class CountingExcelFile(pd.ExcelFile):
-        def __init__(self, path, *args, **kwargs):
+    class CountingWorkbook:
+        @staticmethod
+        def from_path(path):
             opened.append(Path(path))
-            super().__init__(path, *args, **kwargs)
+            return calamine.from_path(path)
 
-    monkeypatch.setattr(pd, "ExcelFile", CountingExcelFile)
+    monkeypatch.setattr(python_calamine, "CalamineWorkbook", CountingWorkbook)
     xlsx = _current_layout_workbook(tmp_path / "current.xlsx")
     _import(xlsx, tmp_path / "current.sqlite")
     assert opened == [xlsx]
+
+
+def _stored(db: Path) -> dict:
+    """{(entity, parameter): the text in the database}."""
+    with open_database_mapping(f"sqlite:///{db}") as m:
+        return {("__".join(pv["entity_byname"]), pv["parameter_definition_name"]): pv["value"].decode() for pv in m.find_parameter_values()}
+
+
+def test_the_text_of_whole_numbers_is_what_earlier_versions_wrote(tmp_path):
+    """A column of whole numbers in every row is written without decimals, one with a gap or a decimal with them."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    _write_column_sheet(wb, "commodity_p", _current_columns("commodity_p"), [
+        dict(alternative="Base", commodity="gas", period="p1", price=20), dict(alternative="Base", commodity="gas", period="p2", price=21)])
+    _write_column_sheet(wb, "connection_p", _current_columns("connection_p"), [
+        dict(alternative="Base", connection="c1", period="p1", invest_cost=5, salvage_value=5),
+        dict(alternative="Base", connection="c1", period="p2", invest_cost=5.5)])
+    wb.save(tmp_path / "numbers.xlsx")
+    _import(tmp_path / "numbers.xlsx", tmp_path / "numbers.sqlite")
+    stored = {key: json.loads(text)["data"] for key, text in _stored(tmp_path / "numbers.sqlite").items() if key[0] in ("gas", "c1")}
+    assert {key: str(data) for key, data in stored.items()} == {
+        ("gas", "price"): "[['p1', 20], ['p2', 21]]", ("c1", "invest_cost"): "[['p1', 5.0], ['p2', 5.5]]",
+        ("c1", "salvage_value"): "[['p1', 5.0]]"}
+
+
+def test_a_value_in_a_row_without_a_period_is_left_out_and_reported(tmp_path, capsys):
+    """Until 4.8.3 it became the value of a period named ``nan``, also in ``model.periods_available``."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    _write_column_sheet(wb, "commodity_p", _current_columns("commodity_p"), [
+        dict(alternative="Base", commodity="gas", period="p1", price=20), dict(alternative="Base", commodity="gas", price=21)])
+    wb.save(tmp_path / "gap.xlsx")
+    reader = _import(tmp_path / "gap.xlsx", tmp_path / "gap.sqlite")
+    v = _values(tmp_path / "gap.sqlite")
+    assert _as_dict(v[("commodity", "gas", "price", "Base")]) == {"p1": 20.0}
+    assert list(v[("model", "from_template", "periods_available", "Base")].values) == ["p1"]
+    assert (reader.error_count, reader.warning_count) == (0, 1)
+    assert "Sheet 'commodity_p': 1 value(s) are in rows without a period; they are not imported." in capsys.readouterr().err
+
+
+def test_an_empty_column_between_the_scenarios_is_no_scenario(tmp_path):
+    """Until 4.8.3 the import stopped: "Could not add scenario nan"."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    ws = wb.create_sheet("scenario")
+    for row in (["navigate"], [None, "s1", None, "s2"], [None, "Base", None, "Base"], [None, "wind", None, None], [None, None, None, "coal"]):
+        ws.append(row)
+    wb.save(tmp_path / "scenarios.xlsx")
+    _import(tmp_path / "scenarios.xlsx", tmp_path / "scenarios.sqlite")
+    with open_database_mapping(f"sqlite:///{tmp_path / 'scenarios.sqlite'}") as m:
+        found = {(sa["scenario_name"], sa["rank"]): sa["alternative_name"] for sa in m.find_scenario_alternatives()}
+    assert list(found.values()) == ["Base", "wind", "Base", "coal"] and {key[0] for key in found} == {"s1", "s2"}

@@ -546,14 +546,16 @@ Spine DB the engine consumes.
 
 | File | Purpose |
 |---|---|
-| `read_tabular_with_specification.py` (`TabularReader`) | JSON-spec-driven reader for Excel / ODS / CSV. |
+| `read_tabular_with_specification.py` (`TabularReader`) | JSON-spec-driven reader for Excel / ODS / CSV: a sheet as a table in the layout of the template; its contents to the database. |
+| `sheet_mapping.py` (`extract`) | What one mapping of the specification takes out of such a table. |
+| `cell_workbook.py` | A workbook opened for its cells, or for its sheets as tables (plain Python lists). |
 | `read_self_describing_excel.py` | Self-describing Excel with embedded metadata. |
 | `read_old_flextool.py` | Parse old FlexTool v2 `.xlsm` → `OldFlexToolData`. |
 | `read_matpower.py` | MATPOWER case → import structure. |
 | `write_to_input_db.py` (`write_to_flextool_input_db`) | Tabular → Spine DB. |
 | `write_self_describing_to_db.py` | Self-describing Excel → Spine DB. |
 | `write_old_flextool_to_db/` (package) | Old FlexTool data → Spine DB (`import_old_flextool_xlsm`, sensitivities, import report). |
-| `import_old_excel_input.json` / `import_excel_input.json` | Excel import specifications. |
+| `import_old_excel_input.json` | The import specification of FlexTool 3.x workbooks and CSV folders. |
 
 ### `flextool/process_outputs/` — solution → parquet → downstream
 
