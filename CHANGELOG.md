@@ -51,15 +51,16 @@
 - **Constant flows in a dispatch plot are stacked in the order of their names.**  Rounding noise decided their order, so it could differ
   between scenarios and between the plot and the list of colours.  The order of flows that vary does not change.
 - **Yearly capacity factors and the average number of units online use the weights of the time steps**, as the annual energy does.
-  Affected: models with representative periods or with unequal `timeset_weights`, since 4.0.0; no other model.  The tables `unit_cf__outputNode__d`,
+  Affected: models with representative periods or with unequal `timeset_weights`, since 4.0.0.  The tables `unit_cf__outputNode__d`,
   `unit_cf__inputNode__d`, `connection_cf__d`, `unit_online__d_average` and `connection_online__d_average`, with their plots, the parameters `cf` and
-  `online_average` of the results database, comparisons and the AI assistant, counted each time step by its length only.  Now a capacity factor is
-  exactly the annual energy / (capacity × 8760 h).  Example: 0.460 instead of 0.329 in a small model with representative periods, and at
+  `online_average` of the results database, comparisons and the AI assistant, counted each time step by its length only.  Now the capacity factor of a unit is
+  exactly its annual energy / (capacity × 8760 h), and that of a connection the energy in both directions over the same.  Example: 0.460 instead of 0.329 in a small model with representative periods, and at
   most 0.08 of difference in a large one.  Costs, energies and investments were right and do not change.
+  In all models the capacity factor of a unit's input now also counts the start-up input of `startup_input_method` *startup_and_input*, as the annual input does.
 - **The reported inertia of a unit with an `inertia_constant` on both its input and its output at the same node is the sum of the two.**  Affected:
   models with such a unit or connection in a group with `has_inertia` (rare), since 4.0.0.  The tables `group_inertia__dt` and
   `group__unit__node_inertia__dt` (`inertia_t` and `inertia_unit_node_t` in the results database) had only the constant of the output side, so they showed too
-  little.  The optimisation always counted both, so dispatch, investments, slacks and costs do not change.
+  little.  Dispatch, investments, slacks and costs do not change.
 - **The plot *Violation of capacity margin* of a run with one group shows the name of the group.**  Affected: models with a capacity margin.  The level of the groups had no name in the table
   `nodeGroup_slack_capacity_margin_d_g`; now it is `group`, as in the other tables.  The values do not change, and results of
   earlier versions are read as before.
@@ -68,7 +69,8 @@
   of 0.  Affected: models with a negative `existing`, since 4.8.0.
 - **The reserves of a storage and a unit (or connection) with the same name are no longer added into one column.**  Affected: models where a built-in storage that provides reserve has the
   name of a unit or connection, since 4.8.0.  In the tables of the reserves held (`process__reserve__upDown__node__dt`, `..._d_average`) and of the providers of a group
-  (`reserve__group__provider__dt`) the storage is now `<name> (storage)`; its reserve was counted to the unit, also in the results database.  In the dispatch plots a storage
+  (`reserve__group__provider__dt`) the storage is now `<name> (storage)`
+  (or, where something has that name too, with one more " (storage)"); its reserve was counted to the unit, also in the results database.  In the dispatch plots a storage
   with the name of a connection in the same flow group was left out, and is now in the group.  Reserve requirements, shortfalls and costs were right.
 - **The reserves of the built-in storages are also in a results database that is written again from the parquet files**
   (`flextool-write-outputs --write-methods spinedb`), as in that of the run.  They were missing there since 4.8.0.
@@ -81,7 +83,10 @@
   of one that only just did not fit were left out without a word.
 - **A name with a control character no longer makes a workbook that Excel has to repair** (a node, unit or other name in the header of
   a table with one header row).
-- **A disk that is full while results are written is named as such, with the file.**  Until now the run ended with "File out of specification".
+- **A run with a unit that takes from and gives to the same node writes its results database.**  It stopped with "attempting to import more than one parameter_value" and wrote no database; so in
+  4.8.3.  In the database `flow_t` and `flow_annualized` of such a unit are what it gives to the node less what it takes, `ramp_t` is the change of that, and `cf` is that of the output.  The other files
+  have the input and the output apart, as before.
+- **A disk that is full while results are written as parquet, CSV or Excel files is named as such, with the file.**  Until now the run ended with "File out of specification" or without the name of the file.
 - **FlexTool 4.8.3 says of the raw results of a 4.8.4 run (`output_raw/rolls.arrows`) that they are of another FlexTool version**, instead of failing while it reads them.  4.8.4 reads those of 4.8.3.
 - **An error while the results database is written leaves the earlier results of the scenario in it.**  They were deleted first, so a
   full disk or a locked file in the middle lost them.

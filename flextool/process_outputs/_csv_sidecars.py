@@ -17,6 +17,7 @@ import csv
 import json
 import os
 
+from flextool.lean_parquet import full_disk_names
 from flextool.process_outputs._output_meta import Semantics, UNITLESS, display_unit, resolve_columns, row_units
 
 UNITS_CSV = "units.csv"
@@ -108,7 +109,7 @@ def write_units_csv(csv_dir: str, rows: list[dict], *, merge: bool = False) -> N
     n_headers = max([MIN_HEADER_COLUMNS, *(len(r["header"]) for r in rows)])
     header_cols = [f"header_{i}" for i in range(1, n_headers + 1)]
     with_row = any("row" in r for r in rows)
-    with open(path, "w", newline="", encoding="utf-8") as fh:
+    with full_disk_names(path), open(path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(["file", "position", *(["row"] if with_row else []), *header_cols, "unit", "semantics"])
         for r in rows:
@@ -136,5 +137,5 @@ def write_datapackage(csv_dir: str, resources: list[dict], *, merge: bool = Fals
         "flextool:units": UNITS_CSV,
         "resources": sorted(resources, key=lambda r: r["path"]),
     }
-    with open(path, "w", encoding="utf-8") as fh:
+    with full_disk_names(path), open(path, "w", encoding="utf-8") as fh:
         json.dump(dp, fh, indent=2)

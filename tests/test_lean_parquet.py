@@ -9,6 +9,7 @@ import contextlib
 import errno
 import os
 import re
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -308,8 +309,22 @@ def test_a_full_disk_is_said_with_the_name_of_the_file(tmp_path: Path, monkeypat
     assert not full or raised.value.errno == errno.ENOSPC
 
 
-@pytest.mark.skipif(not Path("/dev/full").exists(), reason="only Linux has a file that is always full")
-def test_what_polars_says_of_a_full_disk_is_known() -> None:
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux has a file that is always full")
+def test_what_each_writer_says_of_a_full_disk_is_known() -> None:
+    from flextool.process_outputs._csv_tables import write_table_csv
+    from flextool.process_outputs._excel_writer import write_excel_with_metadata
+
     result = table(pd.DataFrame({"a": [1.0]}, index=pd.Index(["p1"], name="period")))
-    with pytest.raises(OSError, match="The disk is full.*/dev/full"):
-        lean_parquet.write_result_table(result, "/dev/full")
+    for write in (lambda: lean_parquet.write_result_table(result, "/dev/full"), lambda: write_table_csv(result, "/dev/full"),
+                  lambda: write_excel_with_metadata("/dev/full", [("a", "unit_capacity_ed_p", result)])):
+        with pytest.raises(OSError, match="The disk is full.*/dev/full"):
+            write()
+
+
+def test_a_full_disk_in_the_words_of_the_excel_writer() -> None:
+    from xlsxwriter.exceptions import FileCreateError
+
+    with pytest.raises(OSError, match="The disk is full.*book.xlsx"), lean_parquet.full_disk_names("book.xlsx"):
+        raise FileCreateError(OSError(errno.ENOSPC, "No space left on device"))
+    with pytest.raises(FileCreateError, match="denied"), lean_parquet.full_disk_names("book.xlsx"):
+        raise FileCreateError(OSError(errno.EACCES, "denied"))

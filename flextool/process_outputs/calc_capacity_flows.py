@@ -55,8 +55,8 @@ def startup_draws(par, s, v, steps: pl.DataFrame, thresholds: ResultTable) -> tu
         draw[p,n,d,t] = v_startup[p,d,t] · startup_energy[p,n,d] · unitsize[p] / step_duration[d,t]
 
     The same measure as the model's term (core._conversion._startup_draw), an event at the first fine step of a coarse step.
-    It is not a flow: ``r.flow_dt`` (ramps, capacity factors, flow groups, variable costs) leaves it out; the
-    consumers that report the energy taken from a node add it (commodity cost, CO2, node balance, unit inputs).
+    It is not a flow: ``r.flow_dt`` (ramps, flow groups, variable costs) leaves it out; the
+    consumers that report the energy taken from a node add it (commodity cost, CO2, node balance, unit inputs and their capacity factors).
     No columns without start-up inputs.  The second table: the floor of each draw (_solver_noise: the start-ups' noise threshold in
     place of the start-ups)."""
     starts = units_of(v.startup_linear, v.startup_integer).on_rows(steps, missing="empty")

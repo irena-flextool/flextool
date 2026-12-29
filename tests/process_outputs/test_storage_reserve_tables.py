@@ -103,3 +103,55 @@ def test_a_storage_and_a_unit_of_one_name_keep_their_reserves_apart(tmp_path_fac
         assert {key: next(iter(of_solve.values)).values for key, of_solve in found.items()} == {
             ("unit__reserve__upDown__node", ("cheap", "rs", "up", "elec")): pytest.approx([20.0], abs=1e-6),
             ("storage__reserve__upDown", ("cheap", "rs", "up")): pytest.approx([22.5], abs=1e-6)}
+
+
+@pytest.mark.parametrize("units, storages, names", [
+    (["cheap"], ["cheap"], {"cheap": "cheap (storage)"}),
+    ([], ["Battery (storage)"], {"Battery (storage)": "Battery (storage)"}),
+    (["Battery"], ["Battery (storage)"], {"Battery (storage)": "Battery (storage)"}),
+    (["cheap"], ["cheap", "cheap (storage)"], {"cheap": "cheap (storage) (storage)", "cheap (storage)": "cheap (storage)"}),
+    (["cheap", "cheap (storage)"], ["cheap"], {"cheap": "cheap (storage) (storage)"}),
+    (["cheap", "cheap (storage)"], ["cheap", "cheap (storage)"],
+     {"cheap": "cheap (storage) (storage)", "cheap (storage)": "cheap (storage) (storage) (storage)"})])
+def test_every_provider_has_a_name_of_its_own(units, storages, names) -> None:
+    """The k-th storage holds k MW and the k-th unit 10 k.  Each has one column, and the results database has it under its real name and class, with the sets of
+    the run and with those of a replay.  The members of a flow group have the name of the tables in ``process`` and the storage's own in ``connection``."""
+    from types import SimpleNamespace
+
+    import polars as pl
+
+    from flextool.process_outputs import write_spinedb as db
+    from flextool.process_outputs.out_storage import hide_internal_entities, processes_by_storage
+    from flextool.process_outputs.spinedb_replay import build_replay_s
+    from flextool.result_table import ResultTable
+
+    flows = [f"{name}|flow" for name in storages]
+    rows = pl.DataFrame({"period": ["p1"], "time": ["t1"]})
+    held = ResultTable.of_matrix(rows, pl.DataFrame({"process": [*flows, *units], "reserve": "r", "updown": "up", "node": "n"}),
+                                 [[k + 1.0] for k in range(len(flows))] + [[10.0 * (k + 1)] for k in range(len(units))])
+    text = {"schema": {"process": pl.String}}
+    s = SimpleNamespace(
+        process_unit=pl.DataFrame({"process": units}, **text), process_connection=pl.DataFrame({"process": flows}, **text),
+        storage_flow=pl.DataFrame({"storage": storages, "process": flows}), storage_internal=pl.DataFrame({"entity": flows}),
+        process_source=pl.DataFrame(schema={"process": pl.String, "source": pl.String}), process_sink=pl.DataFrame(schema={"process": pl.String, "sink": pl.String}),
+        solve_period_time=rows.with_columns(solve=pl.lit("so")).select("solve", "period", "time"), solve_period=pl.DataFrame({"solve": ["so"], "period": ["p1"]}),
+        solve_invest_period=pl.DataFrame(schema={"solve": pl.String, "period": pl.String}))
+    table = processes_by_storage(held, s)
+    assert dict(zip(table.columns["process"], table.values.row(0), strict=True)) == {
+        **{names[storage]: k + 1.0 for k, storage in enumerate(storages)}, **{unit: 10.0 * (k + 1) for k, unit in enumerate(units)}}
+
+    name = "process_reserve_upDown_node_dt_eppe"
+    results = {name: table, "storage_flow_dt_ep": ResultTable.of_matrix(rows, pl.DataFrame({"storage": storages, "parameter": "charge"}), [[0.0]] * len(storages)),
+               "unit_outputNode_dt_ee": ResultTable.of_matrix(rows, pl.DataFrame({"unit": units, "node": "n"}, schema={"unit": pl.String, "node": pl.String}),
+                                                              [[0.0]] * len(units)),
+               "node_prices_dt_e": ResultTable.of_matrix(s.solve_period_time, pl.DataFrame({"node": ["n"]}), [[0.0]])}
+    for sets in (s, build_replay_s(results)):
+        found = db.table_to_spine_maps(table, db.SPINEDB_OUTPUT_SPEC[name], db._Sets.of(sets), "so", table_name=name)
+        assert {(kind, byname[0]): value.values[0].values[0].values[0] for kind, byname, value in found} == {
+            **{("storage__reserve__upDown", storage): k + 1.0 for k, storage in enumerate(storages)},
+            **{("unit__reserve__upDown__node", unit): 10.0 * (k + 1) for k, unit in enumerate(units)}}
+
+    key = "nodeGroupDispatch__processGroup__process__connection__to_node"
+    sets = {key: ResultTable.set_of(pl.DataFrame({"group": "g", "process": flows, "connection": flows, "node": "n"}))}
+    hide_internal_entities(sets, s)
+    assert sets[key].rows.select("process", "connection").rows() == [(names[storage], storage) for storage in storages]

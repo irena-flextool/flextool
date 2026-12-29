@@ -403,6 +403,31 @@ def test_a_rerun_leaves_nothing_of_the_earlier_run(tmp_path):
     assert left["scenA"] and left["scenB"] - left["scenA"] and left["scenA"] < left["scenB"]
 
 
+def test_a_unit_with_an_input_and_an_output_at_one_node_has_its_net_flow(tmp_path):
+    """u1 gives 42 and 7 MW to n1 and takes 50 and 3 MW from it: -8 and 4 MW, a change of 12 (-35 of the output less -47 of the input); 100 - 120 = -20 MWh a
+    year.  Its capacity factor there is that of the output, on whose side the capacity is.  Its input from n2 and the output of u2 are as ever."""
+    def of(columns: dict, side: str, index=None) -> pd.DataFrame:
+        frame = pd.DataFrame(dict(enumerate(columns.values())), index=_dt_index() if index is None else index, dtype=float)
+        return frame.set_axis(pd.MultiIndex.from_tuples(list(columns), names=["unit", side]), axis=1)
+
+    period = pd.Index(["p2020"], name="period")
+    here, other, second = ("u1", "n1"), ("u1", "n2"), ("u2", "n1")
+    results = {
+        "unit_outputNode_dt_ee": of({here: [42, 7], second: [5, 6]}, "node"), "unit_inputNode_dt_ee": of({other: [-1, -2], here: [-50, -3]}, "node"),
+        "unit_ramp_outputs_dt_ee": of({here: [None, -35], second: [None, 1]}, "sink"), "unit_ramp_inputs_dt_ee": of({other: [None, 1], here: [None, -47]}, "source"),
+        "unit_outputNode_d_ee": of({here: [100]}, "node", period), "unit_inputNode_d_ee": of({here: [-120]}, "node", period),
+        "unit_outputs_cf_d_ee": of({here: [0.5]}, "sink", period), "unit_inputs_cf_d_ee": of({here: [0.6], other: [0.7]}, "source", period)}
+    url = "sqlite:///" + str(tmp_path / "results.sqlite")
+    write_spinedb(tables(results), StubS(), url, "scenA", "s1")
+    with open_database_mapping(url) as db:
+        found = {(v["parameter_definition_name"], tuple(v["entity_byname"])): v["parsed_value"].values[0].values[0] for v in db.find_parameter_values()}
+    steps = {key: list(value.values) for key, value in found.items() if key[0] in ("flow_t", "ramp_t")}
+    assert steps == {("flow_t", here): [-8, 4], ("flow_t", other): [-1, -2], ("flow_t", second): [5, 6],
+                     ("ramp_t", here): [12], ("ramp_t", other): [1], ("ramp_t", second): [1]}
+    assert {key: value for key, value in found.items() if key not in steps} == {
+        ("flow_annualized", here): -20, ("cf", here): 0.5, ("cf", other): 0.7}
+
+
 def test_unknown_table_ignored(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     s = StubS()

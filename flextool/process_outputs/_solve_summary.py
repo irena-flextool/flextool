@@ -10,6 +10,7 @@ import polars as pl
 # The lines around the solve summary printed at the end of a run (the GUI folds similar rows between them).
 from flextool.console_markers import SOLVE_SUMMARY_END, SOLVE_SUMMARY_START
 
+from flextool.lean_parquet import full_disk_names
 from flextool.process_outputs._annualize import periods_of
 from flextool.process_outputs.out_costs import realized_leaf_periods, shown_lines
 from flextool.result_table import ResultTable
@@ -231,5 +232,6 @@ def write_summary_csv(par, s, v, r, csv_dir, text=None):
     import os
     if text is None:
         text = summary_solve_text(par, s, v, r)
-    with open(os.path.join(csv_dir, 'summary_solve.csv'), 'w', encoding='utf-8') as f:
+    path = os.path.join(csv_dir, 'summary_solve.csv')
+    with full_disk_names(path), open(path, 'w', encoding='utf-8') as f:
         f.write(text)

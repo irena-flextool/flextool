@@ -18,10 +18,12 @@ storage whose flow capacity is tied to the energy (``invest_cost_energy`` only),
 """
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from tests._support.result_frames import read_lean_parquet
-from tests.engine._unit_db import RunCache, write_run_outputs
+from tests.engine._unit_db import RunCache, b64, write_run_outputs
 from tests.model.test_round_trip_storage import R3_BASE, _base, _round_trip, _twin
 from tests.process_outputs.test_round_trip_tables import _table
 
@@ -75,3 +77,11 @@ def test_unbuilt_tied_storage_value_is_the_objective_change(tmp_path_factory) ->
     # feasible with the floor's multiplier at the reduced cost), and here nearly exactly that.
     assert dual >= (obj0 - obj1) / 1000.0
     assert dual == pytest.approx((obj0 - obj1) / 1000.0, rel=1e-3)
+
+
+def test_a_tied_storage_has_no_value_in_a_solve_with_integers(tmp_path_factory) -> None:
+    """The unbuilt storage again, with integer start-ups of ``cheap``: its value is not known, neither that of its state nor that of the flow tied to it."""
+    entities, values = _storage("round_trip", invest_cost_energy=1e7, invest_max_period=1000.0)
+    integers = [["unit", "cheap", "startup_method", b64("integer")], ["unit", "cheap", "min_load", b64(0.0005)]]
+    _, dual = _solve(tmp_path_factory, "unbuilt_mip", (entities, values + integers), outputs=True)
+    assert math.isnan(dual)

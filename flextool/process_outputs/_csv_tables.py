@@ -7,6 +7,7 @@ import os
 
 import polars as pl
 
+from flextool.lean_parquet import full_disk_names
 from flextool.result_table import TOTAL, ResultTable
 
 #: The header of the values of a table without column labels.
@@ -35,7 +36,7 @@ def write_table_csv(table: ResultTable, path: str) -> None:
     csv.writer(text, lineterminator=os.linesep).writerows(rows)
     labels = table.rows.rename({TOTAL: "__level"} if TOTAL in table.rows.columns else {}).with_columns(pl.all().replace("", None))
     cells = pl.concat([labels, table.values if table.is_text else _number_texts(table.values)], how="horizontal")
-    with open(path, "wb") as file:
+    with full_disk_names(path), open(path, "wb") as file:
         file.write(text.getvalue().encode("utf-8"))
         cells.write_csv(file, include_header=False, line_terminator=os.linesep)
 

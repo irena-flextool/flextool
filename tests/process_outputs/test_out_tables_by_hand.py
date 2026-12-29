@@ -142,6 +142,17 @@ def test_start_up_input_of_a_unit() -> None:
     assert by_period(period, ("u", "oil")) == approx({"p10": 20.0, "p5": 0.0, "p7": EMPTY})
 
 
+def test_the_capacity_factor_of_an_input_counts_its_start_ups() -> None:
+    """As the annual input: 164 and 120 MWh of coal a year, of 10 MW in p10 and 20 MW in p5.  Oil is taken at start-ups only: no capacity factor."""
+    s, r = _unit_with_start_ups()
+    r.entity_all_capacity = pd.DataFrame({"u": [10.0, 20.0, 0.0]}, index=PERIODS).rename_axis("process", axis=1)
+    factor = output_frames(unit_cf_inputNode, parameters(), s, None, r)["unit_inputs_cf_d_ee"]
+    assert list(factor.columns) == [("u", "coal")] and factor.columns.names == ["unit", "source"]
+    assert by_period(factor, ("u", "coal")) == approx({"p10": 164 / 87_600, "p5": 120 / 175_200, "p7": EMPTY})
+    a_year = output_frames(unit_inputNode, parameters(), s, None, r)["unit_inputNode_d_ee"][("u", "coal")]
+    assert [factor.loc[d, ("u", "coal")] for d in ("p10", "p5")] == [-a_year["p10"] / (10.0 * 8760.0), -a_year["p5"] / (20.0 * 8760.0)]
+
+
 def test_node_balance_with_start_ups_and_rows_that_do_not_fit() -> None:
     """What a node lacks is 0.  To units: coal -11, -20, -30 and oil (only a start-up draw) -5, 0, 0.  The slack has a planned step (p9, t1)
     that no solve realizes and none for (p5, t1): the balance has no row for the first and 0 in the second.  elec's inflow -10 MWh a step

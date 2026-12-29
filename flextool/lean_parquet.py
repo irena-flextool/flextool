@@ -62,12 +62,13 @@ def damage_is_an_error(path: str | Path) -> Iterator[None]:
 @contextmanager
 def full_disk_names(path: str | Path) -> Iterator[None]:
     """Within it, the writing of the file *path*: a full disk (or quota) raises an ``OSError`` (``ENOSPC``) that says so and names the file.
-    polars says "File out of specification", Python does not name the file."""
+    polars says "File out of specification", xlsxwriter has an error of its own, Python does not name the file."""
     try:
         yield
-    except (OSError, pl.exceptions.PolarsError) as error:
-        found = re.search(r"\(os error (\d+)\)", str(error))
-        if getattr(error, "errno", None) not in _FULL_DISK and (found is None or int(found[1]) not in _FULL_DISK_OF_SYSTEM):
+    except Exception as error:
+        found = re.search(r"\(os error (\d+)\)", str(error)) if isinstance(error, pl.exceptions.PolarsError) else None
+        numbers = {getattr(cause, "errno", None) for cause in (error, *error.args)}
+        if not numbers & _FULL_DISK and (found is None or int(found[1]) not in _FULL_DISK_OF_SYSTEM):
             raise
         raise OSError(errno.ENOSPC, "The disk is full, the file is not complete", str(path)) from error
 

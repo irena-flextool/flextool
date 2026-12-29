@@ -46,15 +46,16 @@ def unit_inputNode(par, s, v, r, debug):
     """What each unit takes from each of its input nodes, negative: MW per step, MWh a year per period."""
     if r.flow_dt.is_empty:
         return []
-    inputs = s.process_source.filter(_of(s.process_unit))
-    taken = r.flow_dt.pick(inputs, missing="skip").with_levels(unit="process", node="source")
-    # The start-up input (startup_input_method): added to the flow of a startup_and_input arc, its own column for a
-    # startup_only arc (which has no flow).  MW-average over the step, as the flows.
-    draw = _startup_draw(s, r)
-    if draw is not None:
-        taken = taken.plus(draw, missing=0)     # an arc without start-ups, a start-up without a flow: 0 on the other side
-    flow_dt = _in_unit_order(taken.scaled(-1.0), s)
+    taken = r.flow_dt.pick(s.process_source.filter(_of(s.process_unit)), missing="skip").with_levels(unit="process", node="source")
+    flow_dt = _in_unit_order(_with_startup_draw(taken, s, r).scaled(-1.0), s)
     return [(flow_dt, "unit_inputNode_dt_ee"), (annualized(flow_dt, par, power=True), "unit_inputNode_d_ee")]
+
+
+def _with_startup_draw(taken: ResultTable, s, r) -> ResultTable:
+    """What the units take, *taken* (unit, node), with their start-up input (startup_input_method): added to the flow of a startup_and_input arc, its own
+    column for a startup_only arc (which has no flow).  MW-average over the step, as the flows."""
+    draw = _startup_draw(s, r)
+    return taken if draw is None else taken.plus(draw, missing=0)     # an arc without start-ups, a start-up without a flow: 0 on the other side
 
 
 def _startup_draw(s, r) -> "ResultTable | None":
@@ -94,9 +95,12 @@ def unit_cf_outputNode(par, s, v, r, debug):
 
 
 def unit_cf_inputNode(par, s, v, r, debug):
-    """Unit capacity factors by input node for periods"""
+    """Unit capacity factors by input node for periods: what the unit takes, start-up input included as in ``unit_inputNode_d_ee``.  A node that it
+    takes from at start-ups only has none."""
     # !!! This should account for efficiency losses in direct conversion units (but it does not)
-    flow_dt = _flows_at(s.process_source.filter(_of(s.process_unit)), r)
+    inputs = s.process_source.filter(_of(s.process_unit))
+    taken = _with_startup_draw(_flows_at(inputs, r).with_levels(unit="process", node="source"), s, r)
+    flow_dt = taken.pick(inputs.select(unit="process", node="source")).with_levels(process="unit", source="node")
     return capacity_factor(flow_dt, par, r).with_levels(unit="process", source="source"), "unit_inputs_cf_d_ee"
 
 
