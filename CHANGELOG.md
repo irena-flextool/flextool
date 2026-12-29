@@ -36,7 +36,8 @@
   - The limits stay in MW.  Limits that allow no whole number of units are an input error; a maximum below one unit gives a warning.
   - A partial unit in `existing` stays until its lifetime ends.
   - At present such a solve is an integer problem: it is slower and has no prices.  `reduce_unit_detail_method` *integers* leaves the
-    whole units out of a solve.  Not available with Benders decomposition.
+    whole units out of a solve.  Not available with Benders decomposition, nor with N-1 security for an AC line that the solve can
+    retire or extend beyond its lifetime.
   - A solve that decides whole units cannot give the price of stored energy to the solves that it contains (`storage_nested_method`
     *fix_price*): an input error that says what to use.
 - The group parameter `candidate_precapacity_to_avoid_big_m` is removed: the model never used it.  The upgrade prints the groups that had

@@ -141,22 +141,34 @@ def _on_steps_of_cases(d: "FlexData", pairs: pl.DataFrame) -> pl.DataFrame:
             .select(pl.col("p").cast(d.n_1_line_group.schema["p"]), "o", "d", "t").sort("p", "o", "d", "t"))
 
 
-def _refuse_new_lines(d) -> None:
-    """Raise when this solve can build a DC line from zero in the network of a protected line: the factors are those of
-    the lines in service, so they cannot tell a line that may or may not be there."""
+def _refuse_lines_that_come_or_go(d) -> None:
+    """Raise when this solve can build a DC line from zero in the network of a protected line, or can take one out of service in
+    whole units: the factors are those of the lines in service, so they cannot tell a line that may or may not be there."""
     arcs = dc_arcs_frame(d)
     if arcs is None:
         return
     arcs = arcs.select(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))
-    new = line_capacity(d, arcs.select("p")).filter(from_zero())
-    if new.height == 0:
+    capacity = line_capacity(d, arcs.select("p"))
+    new = capacity.filter(from_zero())
+    whole = [] if d.relax_integrality or not _has_rows(d.process_whole_units) else d.process_whole_units["p"].cast(pl.Utf8).to_list()
+    going = capacity.filter(pl.col("p").is_in(whole) & (pl.col("shrinks") | pl.col("extended")))
+    if new.height + going.height == 0:
         return
     protected = set(d.n_1_line_group["p"].cast(pl.Utf8).to_list())
     nodes = {str(n) for n in d.node_dc_power_flow["n"].to_list()}
     network = network_of(nodes, arcs.select("source", "sink").rows())
     with_n_1 = {network[s] for p, s, _k in arcs.rows() if p in protected}
-    refused = sorted({p for p, s, _k in arcs.join(new, on="p", how="semi").rows() if network[s] in with_n_1})
-    if refused:
+
+    def refused_of(lines: pl.DataFrame) -> list[str]:
+        return sorted({p for p, s, _k in arcs.join(lines, on="p", how="semi").rows() if network[s] in with_n_1})
+
+    if refused := refused_of(going):
+        raise FlexToolConfigError(
+            "N-1 security (transfer_method dc_power_flow_n_1) with lines that this solve can retire, or can extend beyond their lifetime, "
+            f"in whole units: {', '.join(refused)}.  N-1 security cannot yet leave a line out that the solve takes out of service.  Use "
+            "capacity_integrality_method linear, take away the retirement or the life extension, or leave N-1 security out of this solve "
+            "(reduce_network_detail_method n_1).")
+    if refused := refused_of(new):
         raise FlexToolConfigError(
             "N-1 security (transfer_method dc_power_flow_n_1) with new lines that this solve can build from zero: "
             f"{', '.join(refused)}.  N-1 security cannot plan a line that does not exist yet.  Give the line an existing "
@@ -173,7 +185,7 @@ def add_variables(b: "_Build") -> None:
     d = b.d
     if not has_feature(d) or not b.has_proc:
         return
-    _refuse_new_lines(d)
+    _refuse_lines_that_come_or_go(d)
     rows, b.n_1_injection = rows_to_write(d), injection_plan(d)
     if b.n_1_injection is not None:
         b.n_1_injection_rows = b.n_1_injection.rows().with_columns(
