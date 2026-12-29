@@ -153,7 +153,7 @@ GROWTH_SLACK = 150
 #: module shrinks; drop it when it is split under the limit.
 LARGE_MODULES: dict[str, int] = {
     # One function (the cascade's per-roll loop, _run_one); a phased refactor is planned separately (item 1048).
-    "flextool/engine/solve/_orchestration/_cascade.py": 2972,
+    "flextool/engine/solve/_orchestration/_cascade.py": 1842,
     # One function (native_run_model, the ordered per-roll emits); a phased refactor is planned separately (item 1048).
     "flextool/engine/solve/_run_model/_native_run_model.py": 1589,
     # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),

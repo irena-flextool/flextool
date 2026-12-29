@@ -374,7 +374,7 @@ def test_price_independent_of_lp_scaling(tmp_path_factory, monkeypatch) -> None:
 
     seen = {"l2": [], "l3": []}
     real_cfg = orch._cascade._autoscale_resolve_config
-    real2, real3 = orch._cascade._autoscale_apply_layer2_pre_solve, orch._cascade._autoscale_apply_layer3_pre_solve
+    real2, real3 = orch._lp_solver._autoscale_apply_layer2_pre_solve, orch._lp_solver._autoscale_apply_layer3_pre_solve
 
     def forced_cfg(cli_args=None, **kwargs):
         return dataclasses.replace(real_cfg(cli_args, **kwargs), threshold_decades=1.0, user_objective_scale=3)
@@ -391,8 +391,8 @@ def test_price_independent_of_lp_scaling(tmp_path_factory, monkeypatch) -> None:
 
     monkeypatch.setattr(orch._autoscale_hooks, "_autoscale_resolve_config", forced_cfg)
     monkeypatch.setattr(orch._cascade, "_autoscale_resolve_config", forced_cfg)
-    monkeypatch.setattr(orch._cascade, "_autoscale_apply_layer2_pre_solve", spy2)
-    monkeypatch.setattr(orch._cascade, "_autoscale_apply_layer3_pre_solve", spy3)
+    monkeypatch.setattr(orch._lp_solver, "_autoscale_apply_layer2_pre_solve", spy2)
+    monkeypatch.setattr(orch._lp_solver, "_autoscale_apply_layer3_pre_solve", spy3)
     _s0, wf0 = _run(tmp_path_factory, "pr_sc_on", NET_RES)
     plans2 = [p for p in seen["l2"] if p is not None]
     assert plans2 and any(np.any(p.row_factors != 1.0) for p in plans2), "Layer 2 did not scale any row"

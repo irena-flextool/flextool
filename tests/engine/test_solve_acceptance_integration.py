@@ -61,7 +61,7 @@ def test_near_optimal_accept_does_not_abort_cascade(
         )
 
     monkeypatch.setattr(
-        "flextool.engine.solve._orchestration._cascade.classify_acceptance", _fake
+        "flextool.engine.solve._orchestration._lp_solver.classify_acceptance", _fake
     )
 
     steps = run_chain_from_db(sqlite, scenario, keep_solutions=True)
@@ -103,7 +103,7 @@ def test_reject_still_raises(scenario_workdir, monkeypatch) -> None:
         )
 
     monkeypatch.setattr(
-        "flextool.engine.solve._orchestration._cascade.classify_acceptance", _fake
+        "flextool.engine.solve._orchestration._lp_solver.classify_acceptance", _fake
     )
 
     with pytest.raises(FlexToolSolveError):
@@ -209,7 +209,7 @@ def test_interior_point_solve_left_unknown_is_accepted_in_process_and_in_the_chi
         verdicts.append((acc.accepted, acc.near_optimal, acc.model_status))
         return acc
 
-    monkeypatch.setattr("flextool.engine.solve._orchestration._cascade.classify_acceptance", recording)
+    monkeypatch.setattr("flextool.engine.solve._orchestration._lp_solver.classify_acceptance", recording)
     objectives = []
     for save_memory in (False, True):
         if save_memory:

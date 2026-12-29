@@ -1031,7 +1031,8 @@ The same `build_flextool` body backs three solver wrappers exported by
 
 The loop that drives them is the `solve/_orchestration/` package: `_entry`
 (`run_chain_from_db`, `run_orchestration`), `_cascade` (`_drive_cascade` and its
-per-sub-solve `_run_one`: load, build or warm reuse, solve, outputs, handoff),
+per-sub-solve `_run_one`: load, solve, outputs, handoff), `_lp_solver` (`LpSolver.solve(data, settings)`: build or
+warm reuse, scale, solve, unscale, accept or reject; it can be called again for the same sub-solve with other data),
 `_highs_options` (the HiGHS option set of a sub-solve), `_autoscale_hooks` (the
 autoscale steps around a solve), `_guards` (solve-chain guards and the realization
 solves of stochastic solves), `_steps` (`OrchestrationStep`) and `_memory` (the
@@ -1884,7 +1885,7 @@ API of the other packages is in architecture.md
 | Trace a feasibility issue | `vq_*` outputs in `output_parquet/` | Slack activity localises the infeasibility to a row family. [slack_convention.md](slack_convention.md). |
 | Add a new decomposition mode | `_benders/` (+ `_region_filter/`) for spatial, `_warm.py` + `_orchestration/_cascade.py` `_drive_cascade` for temporal | Each carries the FlexTool-side glue around a `polar_high` driver. Read [decomposition.md](decomposition.md) first. |
 | Trace a wrong-period bug in rolling horizon | `_apply_db_overrides` in `flex_data/_db_overrides.py` | The handoff translation site. Cross-check against the `SolveHandoff` fields populated by `build_handoff_from_solution`, the end states of `flex_data/_realized_end.realized_end` and what `RealizedTimeline.state_at` (`solve/_realized_timeline.py`) carries. |
-| Trace a warm-LP divergence | `_warm._reuse_blocker`, `_orchestration/_cascade.py` `solver_key` | A reuse requires every `FlexData` field and the solver configuration to be identical; the INFO line "warm reuse fell back to COLD REBUILD" names the blocker. A warm/cold divergence on a reused sub-solve means something that shapes the LP lives outside `FlexData` and the solver key: add it to the comparison. |
+| Trace a warm-LP divergence | `_warm._reuse_blocker`, `_orchestration/_lp_solver.py` `solver_key` | A reuse requires every `FlexData` field and the solver configuration to be identical; the INFO line "warm reuse fell back to COLD REBUILD" names the blocker. A warm/cold divergence on a reused sub-solve means something that shapes the LP lives outside `FlexData` and the solver key: add it to the comparison. |
 | Add a new variable / dual to the parquet output | `flextool/process_outputs/read_highs_solution/_specs.py` `VARIABLE_SPECS` | Append one `VariableSpec` (architecture.md [Solution extraction](architecture.md#solution-extraction)). |
 
 ## Conventions worth knowing

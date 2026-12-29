@@ -13,6 +13,9 @@
 - **The per-solve loop** is `_orchestration/` (a package): `_cascade._drive_cascade` runs every sub-solve
   (`_run_one`), `_entry` holds `run_chain_from_db` / `run_orchestration`; the HiGHS options, autoscale steps,
   guards, step records and memory diagnostics each have their own module (map in `_orchestration/__init__.py`).
+  `_lp_solver.LpSolver.solve(data, settings)` builds, scales, solves, unscales and judges one LP and returns an accepted
+  or rejected `SolveOutcome`; a sub-solve may call it again with other data.  It knows nothing of why it is called.
+  Tests patch `classify_acceptance` and the autoscale steps on `_lp_solver`.
   Patch a name on the submodule whose code reads it, not on the package.
 - **The cascade walk** is `_run_model/` (a package): `_native_run_model.native_run_model` expands the solve tree
   and sets up each sub-solve; the storage steps it calls live in `_rolling_storage`, `_nested_storage`,

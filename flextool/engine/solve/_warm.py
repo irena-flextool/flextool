@@ -22,7 +22,7 @@ they are always rebuilt.  The solver configuration (HiGHS options, autoscale
 mode, ``user_bound_scale``, objective scale) is compared by the orchestrator,
 which owns it.
 
-Consumed by ``_orchestration/_cascade.py::_drive_cascade``.
+Consumed by ``_orchestration/_lp_solver.py`` (:class:`LpSolver`).
 """
 from __future__ import annotations
 

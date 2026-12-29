@@ -219,7 +219,7 @@ def test_shape_cache_hits_when_fingerprint_slides_per_solve(
 
     The DES condition is "fingerprint differs per solve, but the LP shape
     is identical".  We reproduce it on the fast ``coal_cum_within_period``
-    rolling scenario by perturbing ``_fingerprint`` (``solve._warm``, as ``_orchestration._cascade`` reads it) to
+    rolling scenario by perturbing ``_fingerprint`` (``solve._warm``, as ``_orchestration._lp_solver`` reads it) to
     return a unique value per call.  Under that perturbation:
 
     * The OLD ``_fingerprint``-keyed decision cache (pre-``b7751db5``)
