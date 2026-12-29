@@ -516,7 +516,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "are checked, whatever its `n_1_outage_method` says.\n\n"
        "**How to fix:** remove the `n_1_outage_method` of the group, or its members if the method should choose the outages.",
        severity=NOTE),
-    _w("W-0417", "link inside the N-1 network is no outage: it has no large_failure_ratio there",
+    _w("W-0417", "link inside the N-1 network is no outage: no large_failure_ratio there",
        "`is_DC` connection that is no N-1 outage", _DC,
        "This `is_DC` connection joins two nodes of the network of a `dc_power_flow_n_1` group. Every line of such a network is an outage, but an `is_DC` connection only "
        "when it has a `large_failure_ratio` at one of its nodes, in a reserve group with that node and a large_failure `reserve_method`, whatever `n_1_outage_method` "
