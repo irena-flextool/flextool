@@ -3,6 +3,8 @@
 * :func:`tell` — something happened (a result, a validation note, an error); one [Close] button.
 * :func:`ask` — a question answered by action-named buttons ("Delete", "Replace it", "Stop and close"), never
   Yes/No; returns the chosen answer, ``None`` for the cancel answer, Escape and the window button.
+* :func:`ask_with_option` — a question with a check box above the buttons (off at first); returns the answer and
+  whether the box was ticked.
 * :func:`name_list` — a list of names for a paragraph, capped at 12 lines + "and N more".
 * :func:`all_names` — every name, for a destructive or in-place question (what is deleted or changed is never
   hidden): more than 12 show in a scrolled list.
@@ -13,8 +15,8 @@ documentation" button on the left when *docs* is given, the answer buttons on th
 still maps, so it never waits on a box that cannot be seen.  Return invokes the focused button; the focus starts on
 *default*, else on the cancel answer of a ``"danger"`` question, else on the first button.  Ctrl+C copies the title
 and the paragraphs.  Each button's Tk widget name is its answer (``"cancel"`` for ``None``, ``"close"`` for
-:func:`tell`, ``"docs"`` for the documentation), in the frame ``buttons`` of the box's body, so a test can
-``invoke()`` it by name.
+:func:`tell`, ``"docs"`` for the documentation), in the frame ``buttons`` of the box's body, and the check box is
+``option`` in the body, so a test can ``invoke()`` them by name.
 
 Call sites use the module attributes (``message_box.ask(...)``), never ``from … import ask``, so a test's
 ``monkeypatch.setattr(message_box, "ask", …)`` reaches them.  Tk thread only.
@@ -75,11 +77,12 @@ def widget_name(answer: str | None) -> str:
 
 class MessageBox(ModalBase):
     """The box itself; :func:`tell` and :func:`ask` build it and wait for it.  :attr:`answer` is the answer given
-    (``None`` until one is, and for the cancel answer); :attr:`answer_buttons` maps each answer to its button."""
+    (``None`` until one is, and for the cancel answer); :attr:`answer_buttons` maps each answer to its button.  *option*
+    is the text of a check box, off at first; :attr:`option_on` tells whether it was ticked when a button was pressed."""
 
     def __init__(self, parent: tk.Misc, title: str, paragraphs: Sequence[str],
                  buttons: Sequence[tuple[str, str | None]], *, default: str | None = None, kind: str = "info",
-                 docs: str | None = None) -> None:
+                 docs: str | None = None, option: str | None = None) -> None:
         names = [widget_name(answer) for _label, answer in buttons]
         if not buttons or len(set(names)) != len(names) or "docs" in names:
             raise ValueError(f"message box buttons need distinct answers other than 'docs': {names}")
@@ -95,6 +98,12 @@ class MessageBox(ModalBase):
                 self._scrolled_names(paragraph)
             else:
                 self.paragraph(self.body, paragraph, pady=(self.lh // 2, 0))
+        self.option_on = False
+        self.option_var: tk.BooleanVar | None = None
+        if option is not None:
+            self.option_var = tk.BooleanVar(self, value=False)
+            ttk.Checkbutton(self.body, name="option", text=option, variable=self.option_var).pack(
+                anchor="w", pady=(self.lh // 2, 0))
         row = ttk.Frame(self.body, name="buttons")
         row.pack(fill="x", pady=(self.lh, 0))
         self.docs_button: ttk.Button | None = None
@@ -160,6 +169,7 @@ class MessageBox(ModalBase):
 
     def finish(self, answer: str | None) -> None:
         self.answer = answer
+        self.option_on = self.option_var is not None and self.option_var.get()
         self.close()
 
     def cancel(self) -> None:
@@ -197,3 +207,10 @@ def ask(parent: tk.Misc | None, title: str, *paragraphs: str, buttons: Sequence[
         raise ValueError(f"ask kind must be one of {ASK_KINDS}, not {kind!r}")
     box = MessageBox(_parent_or_root(parent), title, paragraphs, buttons, default=default, kind=kind, docs=docs)
     return box.wait()
+
+
+def ask_with_option(parent: tk.Misc | None, title: str, *paragraphs: str, option: str,
+                    buttons: Sequence[tuple[str, str | None]], docs: str | None = None) -> tuple[str | None, bool]:
+    """:func:`ask` with a check box *option*, off at first.  Returns the answer and whether the box was ticked."""
+    box = MessageBox(_parent_or_root(parent), title, paragraphs, buttons, kind="question", docs=docs, option=option)
+    return box.wait(), box.option_on

@@ -50,6 +50,8 @@ class SheetSpec:
     # (class, parameter) pairs whose null or empty values this sheet writes as markers: it is their home sheet
     # (assign_marker_homes).
     marker_params: set[tuple[str, str]] = field(default_factory=set)
+    # Listed for a selected parameter group in ``always_include_with_groups``: kept without parameters or data.
+    always_included: bool = False
 
 
 def load_settings() -> dict:
@@ -995,6 +997,7 @@ def _filter_specs_by_groups(
     retained_classes: set[str] = set()
 
     for spec in specs:
+        spec.always_included = spec.sheet_name in always_include
         if spec.layout in structural_layouts:
             kept.append(spec)
             continue
@@ -1013,7 +1016,7 @@ def _filter_specs_by_groups(
             if (
                 spec.parameter_names
                 or spec.pre_ea_params
-                or spec.sheet_name in always_include
+                or spec.always_included
             ):
                 kept.append(spec)
                 retained_classes.update(spec.entity_classes)
@@ -1040,7 +1043,7 @@ def _filter_specs_by_groups(
         ec["name"]: ec["dimension_name_list"] for ec in db_contents.entity_classes
     }
     for spec in deferred_links:
-        if spec.sheet_name in always_include:
+        if spec.always_included:
             kept.append(spec)
             continue
         cls = spec.entity_classes[0] if spec.entity_classes else None

@@ -67,8 +67,8 @@ def write_array_transposed_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> None:
-    """Write an array-parameter sheet in transposed layout.
+) -> bool:
+    """Write an array-parameter sheet in transposed layout; returns whether it has data (a column of an entity).
 
     Like profile_t but for array parameters: columns are (entity, alt)
     combinations, rows are array index positions.
@@ -83,7 +83,7 @@ def write_array_transposed_sheet_v2(
     """
     if not spec.parameter_names:
         add_navigate_link(ws)
-        return
+        return False
 
     pname = spec.parameter_names[0]
     entity_label = _build_entity_def_label(spec)
@@ -214,6 +214,7 @@ def write_array_transposed_sheet_v2(
         ws, n_header_rows=n_header_rows, def_col=2, last_data_col=arr_last_data_col, skip_rows=set(),
         notes={(r, 2): (pname, desc) for r, t in row_types.items() if t == "param_info"} if desc else {},
     )
+    return bool(columns)
 
 
 # ---------------------------------------------------------------------------
@@ -290,8 +291,9 @@ def write_stochastic_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> None:
-    """Write a stochastic (_s) sheet in the v2 self-describing format.
+) -> bool:
+    """Write a stochastic (_s) sheet in the v2 self-describing format; returns whether it has data (a column of an
+    entity).
 
     Layout (e.g. profile_s_profile with 3d map: branch × analysis_time × time):
         Row 1: navigate    |                    |             | parameter: profile | data type: ... | ...
@@ -301,7 +303,7 @@ def write_stochastic_sheet_v2(
     """
     if not spec.parameter_names:
         add_navigate_link(ws)
-        return
+        return False
 
     pname = spec.parameter_names[0]
     sheet_depth = _multi_index_depth(spec, db_contents, pname)
@@ -465,6 +467,7 @@ def write_stochastic_sheet_v2(
         ws, n_header_rows=n_header_rows, def_col=def_col, last_data_col=last_data_col, skip_rows=set(),
         notes={(1, def_col): (pname, desc)} if desc else {},
     )
+    return bool(columns)
 
 
 def _write_transposed_entity_rows(
@@ -508,8 +511,9 @@ def write_timeseries_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> None:
-    """Write a transposed timeseries-layout sheet in the v2 self-describing format.
+) -> bool:
+    """Write a transposed timeseries-layout sheet in the v2 self-describing format; returns whether it has data (a
+    column of an entity).
 
     All _t sheets are transposed: time index in column A, data in columns C+.
     Header rows follow the canonical order, applied to whichever dimensions
@@ -746,4 +750,5 @@ def write_timeseries_sheet_v2(
         skip_rows={r for r, t in row_types.items() if t in (DATA_TYPE_ROW, "description")},
         notes=ts_notes,
     )
+    return bool(columns)
 

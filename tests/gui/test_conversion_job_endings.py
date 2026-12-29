@@ -1,6 +1,9 @@
 """The window's Excel conversion jobs end, whatever happens: a failed step of "Update" ends its job as failed, and
 an xlsx pre-conversion that a project switch dropped neither crashes nor touches the window that follows.
 
+An update leaves out the empty sheets and columns of a workbook whose navigate sheet says that its export did, and of no
+other; "Convert" to Excel does with its check box ticked.
+
 "Update" of ``old.xlsx`` (data version 80) keeps the workbook as it was, as ``old.v80.bak.xlsx``, and replaces
 ``old.xlsx`` with the export only when the export succeeded: after a failed export ``old.xlsx`` still holds its
 bytes and no copy is made; the export's work file never stays behind in ``intermediate/``.
@@ -17,6 +20,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import openpyxl
 import pytest
 
 import flextool.process_inputs as process_inputs
@@ -85,7 +89,7 @@ def test_a_failed_update_step_ends_the_job(tmp_path: Path, monkeypatch: pytest.M
     (project / "input_sources" / "old.xlsx").write_bytes(b"xlsx")
     monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
     monkeypatch.setattr(process_inputs, "detect_excel_format",
-                        lambda _p: SimpleNamespace(format=process_inputs.ExcelFormat.SELF_DESCRIBING, version=None))
+                        lambda _p: process_inputs.ExcelFormatInfo(process_inputs.ExcelFormat.SELF_DESCRIBING))
     plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=True)
     monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
     monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
@@ -121,7 +125,7 @@ def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.Mo
     workbook.write_bytes(b"version 80")
     monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
     monkeypatch.setattr(process_inputs, "detect_excel_format",
-                        lambda _p: SimpleNamespace(format=process_inputs.ExcelFormat.SELF_DESCRIBING, version=80))
+                        lambda _p: process_inputs.ExcelFormatInfo(process_inputs.ExcelFormat.SELF_DESCRIBING, 80))
     plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=True)
     monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
     monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
@@ -147,6 +151,66 @@ def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.Mo
         assert workbook.read_bytes() == b"version 80"
         assert not kept.exists()
     assert list((project / "intermediate").iterdir()) == []
+
+
+def _workbook(path: Path, rows: list[tuple[str, str]]) -> None:
+    """A self-describing workbook of data version 80 with only its navigate sheet, *rows* below the version."""
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "navigate"
+    for row, (name, value) in enumerate([("FlexTool DB version:", 80), *rows], start=15):
+        sheet.cell(row=row, column=6, value=name)
+        sheet.cell(row=row, column=7, value=value)
+    book.save(path)
+
+
+@pytest.mark.parametrize(("rows", "flags"), [
+    ([], []),
+    ([("flextool_behaviour_change:v77", "77")], []),
+    ([("flextool_export:omit_empty_sheets", "yes")], ["--omit-empty-sheets"]),
+    ([("flextool_export:omit_empty_columns", "yes")], ["--omit-empty-columns"]),
+    ([("flextool_behaviour_change:v77", "77"), ("flextool_export:omit_empty_sheets", "yes"),
+      ("flextool_export:omit_empty_columns", "yes")], ["--omit-empty-sheets", "--omit-empty-columns"]),
+    ([("flextool_export:another", "yes")], []),     # only the flags FlexTool knows reach the command
+], ids=["no rows", "a marker", "sheets", "columns", "both", "unknown"])
+def test_an_update_keeps_the_form_of_the_workbook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows, flags) -> None:
+    """The navigate sheet of the old workbook names the omit flags of its export; the export of the update gets them."""
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    _workbook(project / "input_sources" / "old.xlsx", rows)
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
+    manager = _ExportingManager([0, 0, 0])
+    host = SimpleNamespace(
+        current_project="P", execution_mgr=manager, execution_window=None,
+        _ensure_execution_mgr=lambda: None, _show_job=lambda *_a: None,
+        _refresh_input_sources=lambda: None, post_to_main=lambda fn, *args: None,
+    )
+    ConversionMixin._update_xlsx_version(host, "old.xlsx")
+
+    assert manager.finished == [(7, True)]
+    export = manager.cmds[2]
+    assert "flextool.cli.cmd_export_to_tabular" in export
+    assert export[export.index("--units-row"):] == ["--units-row", *flags]
+
+
+@pytest.mark.parametrize(("ticked", "flags"), [(False, []), (True, ["--omit-empty-sheets", "--omit-empty-columns"])])
+def test_convert_to_excel_leaves_out_what_is_not_needed_when_asked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ticked: bool, flags: list[str]) -> None:
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    (project / "input_sources" / "model.sqlite").write_bytes(b"")
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    options: list[str] = []
+    monkeypatch.setattr(_conversion.message_box, "ask_with_option",
+                        lambda *_a, option, **_k: options.append(option) or ("convert", ticked))
+    commands: list[list[str]] = []
+    host = SimpleNamespace(current_project="P", _resolve_file_conflict=lambda _p: True,
+                           _run_conversion_subprocess=lambda cmd, *_a: commands.append(cmd))
+    ConversionMixin._convert_sqlite_to_xlsx(host, "model.sqlite")
+    assert options == ["Only needed sheets and parameters"]
+    [cmd] = commands
+    assert cmd[-2 - len(flags):] == [str(project / "input_sources" / "model.xlsx"), "--units-row", *flags]
 
 
 def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

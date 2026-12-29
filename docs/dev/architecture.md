@@ -727,7 +727,7 @@ check_tree.py                    CheckTreeController.
 hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
 dialogs/                         Add / project / plot / file-picker dialogs.
 dialogs/_modal_base.py           ModalBase + ModalGrab: the shared modal base (deferred grab, shield).
-dialogs/message_box.py           The one FlexTool box: tell / ask / name_list (no native messagebox).
+dialogs/message_box.py           The one FlexTool box: tell / ask / ask_with_option / name_list (no native messagebox).
 dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml; written only
                                  after an edit); _discovery (mixin) seeds entities on open, on a worker
                                  thread, from the mapping files; _color_picker the colour dialog.

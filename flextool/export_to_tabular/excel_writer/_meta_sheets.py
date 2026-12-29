@@ -4,6 +4,7 @@ Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstrin
 
 from __future__ import annotations
 
+from itertools import zip_longest
 from typing import Any
 
 from openpyxl.styles import Font, PatternFill
@@ -140,6 +141,17 @@ def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> Non
 # ---------------------------------------------------------------------------
 
 
+def _other_sheets_group(all_specs: list[SheetSpec], navigate_groups: list[dict[str, Any]]) -> dict[str, Any]:
+    """A navigate group of the sheets that *navigate_groups* does not name (those of a shape only some databases have
+    values of, such as a period + time map, among them)."""
+    named = {name for group in navigate_groups for sheet_row in group.get("rows", []) for name in sheet_row}
+    columns: list[list[str]] = [[], [], [], []]
+    for spec in all_specs:
+        if spec.layout != "navigate" and spec.sheet_name not in named:
+            columns[{"periodic": 1, "timeseries": 2, "stochastic": 3}.get(spec.layout, 0)].append(spec.sheet_name)
+    return {"color": "F2F2F2", "rows": list(zip_longest(*columns, fillvalue=""))}
+
+
 def write_navigate_sheet(
     ws: Worksheet,
     all_specs: list[SheetSpec],
@@ -149,14 +161,19 @@ def write_navigate_sheet(
 ) -> None:
     """Write the navigate sheet with grouped, colour-coded hyperlinks.
 
+    A row of a group none of whose sheets is in the workbook takes no row, and a group without any takes nothing.  The
+    sheets that no group names make a last, grey group, each in the column of its kind.  The version and the metadata
+    rows below it have fixed places (the import reads them there), so the list of the sheet mappings starts below both
+    them and the links.
+
     Args:
         ws: Target worksheet.
-        all_specs: All sheet specifications.
+        all_specs: The specifications of the sheets of the workbook.
         navigate_groups: Navigate group configuration from export_settings.yaml.
         version: FlexTool DB version to display.
         metadata_rows: Behaviour-change markers and installed extensions of the
-            database, written below the version (name in column F, value in
-            column G).
+            database and the export flags, written below the version (name in
+            column F, value in column G).
     """
     # Build set of sheet names that actually exist in the workbook specs
     existing_sheets: set[str] = {spec.sheet_name for spec in all_specs if spec.layout != "navigate"}
@@ -194,13 +211,19 @@ def write_navigate_sheet(
         ws.cell(row=row + 1 + i, column=col, value=name)
         ws.cell(row=row + 1 + i, column=col + 1, value=value)
 
+    last_metadata_row = row + len(metadata_rows or ())
+
     # --- Write grouped rows ---
     current_row = 2  # start after header row
 
-    for group in navigate_groups:
+    for group in [*navigate_groups, _other_sheets_group(all_specs, navigate_groups)]:
         group_color = group["color"]
         group_fill = PatternFill(patternType="solid", fgColor=group_color)
-        rows_in_group = group.get("rows", [])
+        rows_in_group = [sheet_row for sheet_row in group.get("rows", []) if not existing_sheets.isdisjoint(sheet_row)]
+        if not rows_in_group:
+            continue
+        if current_row > 2:  # one blank row between groups
+            current_row += 1
 
         for sheet_row in rows_in_group:
             # Place each sheet name into columns A, B, C in order
@@ -217,15 +240,12 @@ def write_navigate_sheet(
 
             current_row += 1
 
-        # Blank separator row after each group
-        current_row += 1
-
     # --- Sheet mappings section (documents multi-mapping entity classes) ---
     mapping_specs = [s for s in all_specs
                      if s.direction_map and len(s.entity_classes) > 1
                      and s.sheet_name in existing_sheets]
     if mapping_specs:
-        current_row += 1
+        current_row = max(current_row, last_metadata_row + 1) + 1  # one blank row above it
         header_fill = PatternFill(patternType="solid", fgColor="BDD7EE")
         ws.cell(row=current_row, column=1, value="Sheet mappings")
         ws.cell(row=current_row, column=1).fill = header_fill

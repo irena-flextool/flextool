@@ -16,7 +16,7 @@ from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.comments import Comment
 from openpyxl.formatting.rule import CellIsRule
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Border, Font, PatternFill, Side
 from openpyxl.styles.fonts import DEFAULT_FONT
 from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
@@ -93,11 +93,10 @@ FILL_DATA_ALT_TRANSPOSED = PatternFill(patternType="solid", fgColor="EEF1F6", bg
 # Description row: pale yellow (the colour of notes), apart from the grey data-type row.
 FILL_DESCRIPTION = PatternFill(patternType="solid", fgColor="FFF2CC")
 FILL_DESCRIPTION_LABEL = PatternFill(patternType="solid", fgColor="FFE699")
-# The parameter reference right of the data (parameter | data type | description): the descriptions in full, wrapped
-# in a wide column, each row at the top.
-ALIGN_REFERENCE = Alignment(vertical="top")
-ALIGN_REFERENCE_DESCRIPTION = Alignment(wrap_text=True, vertical="top")
-REFERENCE_DESCRIPTION_WIDTH = 80
+# The parameter reference right of the data (parameter | data type | description) looks like a text box: a white fill,
+# which hides the grid lines, and thin lines (:func:`box_border`).
+FILL_REFERENCE = PatternFill(patternType="solid", fgColor="FFFFFF")
+_REFERENCE_LINE = Side(style="thin", color="808080")
 
 # Index dimension columns (period, time, constraint) — light green
 FILL_INDEX_HEADER = PatternFill(
@@ -527,15 +526,57 @@ def plain_description(description: str) -> str:
     return "".join(run.text for run in description_runs(description))
 
 
+#: The most characters of a description on one row of the parameter reference (:func:`description_rows`).  Every text of
+#: that length fits a column: 120 of the widest character in bold are 222 widths of "0", and Excel allows 255.
+DESCRIPTION_ROW_CHARS = 120
+
+
+def description_rows(description: str) -> list[list[DescriptionRun]]:
+    """The rows of the parameter reference that show *description*, each as its runs (:func:`description_runs`): one per
+    line, an empty line a row without runs.  A line longer than :data:`DESCRIPTION_ROW_CHARS` as shown (the paragraphs of
+    databases of older versions) goes on in the next rows: broken at a space, which is left out, or inside a word that is
+    longer than a row.  Bold and code go on over a break."""
+    rows: list[list[DescriptionRun]] = []
+    for line in description.split("\n"):
+        runs = description_runs(line)
+        text = "".join(run.text for run in runs)
+        start = 0
+        while len(text) - start > DESCRIPTION_ROW_CHARS:
+            # A bullet never stands alone: its own space is no place for a break.
+            first = start + (len(_BULLET) if start == 0 and text.startswith(_BULLET) else 1)
+            space = text.rfind(" ", first, start + DESCRIPTION_ROW_CHARS + 1)
+            end = space if space >= 0 else start + DESCRIPTION_ROW_CHARS
+            rows.append(_runs_between(runs, start, end))
+            start = end + 1 if space >= 0 else end
+        rows.append(_runs_between(runs, start, len(text)))
+    return rows
+
+
+def _runs_between(runs: list[DescriptionRun], start: int, end: int) -> list[DescriptionRun]:
+    """The part of *runs* from character *start* to *end* of their text."""
+    part: list[DescriptionRun] = []
+    pos = 0
+    for run in runs:
+        text = run.text[max(start - pos, 0):max(end - pos, 0)]
+        if text:
+            part.append(run._replace(text=text))
+        pos += len(run.text)
+    return part
+
+
 def description_cell_value(description: str) -> str | CellRichText:
-    """*description* as the value of a cell (wrapped): rich text with the ``**bold**`` runs bold and the names in
-    a monospace font, or plain text (:func:`plain_description`) when it has neither.
+    """The whole *description* as the value of one cell (:func:`runs_cell_value`)."""
+    return runs_cell_value(description_runs(description))
+
+
+def runs_cell_value(runs: list[DescriptionRun]) -> str | CellRichText:
+    """*runs* as the value of a cell: rich text with the bold runs bold and the names in a monospace font, or plain text
+    when there are neither.
 
     Every run names its font: the workbook's default (the font of the description cells, which name none), bold
     for the bold runs, :data:`_CODE_FONT_NAME` one point smaller for the names.  A run without a font of its
     own would show in a viewer's fallback font in those cells (LibreOffice shows a serif one).
     """
-    runs = description_runs(description)
     if not any(run.bold or run.code for run in runs):
         return "".join(run.text for run in runs)
     return CellRichText([
@@ -543,6 +584,19 @@ def description_cell_value(description: str) -> str | CellRichText:
                              sz=_CODE_FONT_SIZE if run.code else DEFAULT_FONT.sz, b=run.bold or None), run.text)
         for run in runs
     ])
+
+
+# Widths of the runs of a description line (:func:`runs_width`).  A character of a monospace font is 0.6 em wide
+# (Consolas 0.55, the fonts that stand in for it 0.60), which at 10 pt is 1.08 widths of the "0" of Calibri 11 pt (1038 of
+# 2048 units per em).  Bold Calibri is at most 5 % wider than the regular one in the texts of the schema.
+_CODE_CHAR_WIDTH = 1.08
+_BOLD_WIDENING = 1.05
+
+
+def runs_width(runs: list[DescriptionRun]) -> float:
+    """Width of the cell :func:`runs_cell_value` makes of *runs*, in widths of "0"."""
+    return sum(len(run.text) * _CODE_CHAR_WIDTH if run.code
+               else text_width(run.text) * (_BOLD_WIDENING if run.bold else 1.0) for run in runs)
 
 
 def description_unit_field(description: str) -> str:
@@ -580,6 +634,12 @@ def outline_column_groups(ws: Worksheet, spans: list[tuple[int, int, bool]]) -> 
     # openpyxl writes <sheetFormatPr> before it computes the deepest outline level, so on a first save
     # outlineLevelCol would be left out and Excel would give the outline bar no room.
     ws.column_dimensions.max_outline = 1
+
+
+def box_border(*, left: bool, right: bool, top: bool, bottom: bool) -> Border:
+    """The thin lines of a cell of the parameter reference on the given sides."""
+    return Border(left=_REFERENCE_LINE if left else None, right=_REFERENCE_LINE if right else None,
+                  top=_REFERENCE_LINE if top else None, bottom=_REFERENCE_LINE if bottom else None)
 
 
 def group_header_fill(color_hex: str) -> PatternFill:

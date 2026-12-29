@@ -21,6 +21,7 @@ from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.export_to_tabular.formatting import (
     DescriptionRun,
     description_cell_value,
+    description_rows,
     description_runs,
     description_unit_field,
     plain_description,
@@ -247,37 +248,215 @@ def _blocks(value: object) -> dict[str, tuple[str | None, bool, float]]:
 
 
 def test_description_markdown_is_rich_text(workbook_path: Path, examples_db: Path) -> None:
-    """A short description's Markdown in the reference section's cell: ``**bold**`` runs bold, names in backticks in
+    """A description's Markdown in the reference block, a cell per line: ``**bold**`` runs bold, names in backticks in
     a monospace font one point smaller (10) than the text (Calibri 11), the markers left out, the ``- `` bullets as
     "• "; the notes hold the same text, plain, and the description row only "[choice]"."""
     with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="storage", name="storage_method")["description"]
-    assert "\n- `round_trip_combined_limit` (default): charge plus discharge stay **within the flow capacity**." in (
-        description)
-    shown = _shown(description)
+    # The first two lines of the schema's description.
+    assert description.startswith(
+        "[choice] How the storage charges and discharges from its node.\n"
+        "- `round_trip_combined_limit` (default): charge plus discharge stay **within the flow capacity**.\n")
     book = openpyxl.load_workbook(workbook_path, rich_text=True)
     try:
         ws = book["storage_c"]
         col = _column_of(ws, 4, "storage_method")
         assert ws.cell(row=1, column=col).value == "[choice]"
         assert ws.cell(row=1, column=col).comment.text == ws.cell(row=4, column=col).comment.text == (
-            f"storage_method\n\n{shown}")
-        # The reference section right of the data: parameter | data type | description.
+            f"storage_method\n\n{_shown(description)}")
+        # The reference block right of the data: parameter | data type | description.
         ref = next(c for r in ws.iter_rows() for c in r if c.value == "storage_method" and c.column > col)
-        cell = ws.cell(row=ref.row, column=ref.column + 2)
-        value = cell.value
-        # Wrapped in a column 80 wide, at the top of its row.
-        assert cell.alignment.wrap_text and cell.alignment.vertical == "top"
-        assert _width(ws, ref.column + 2) == 80
-        assert str(value) == shown
-        assert "\n• round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in (
-            str(value))
-        blocks = _blocks(value)
-        assert blocks["round_trip_combined_limit"] == ("Consolas", False, 10)
-        assert blocks["within the flow capacity"] == ("Calibri", True, 11)
-        # The runs between them in the workbook's font (Calibri 11, as the cell's).
-        assert blocks[" (default): charge plus discharge stay "] == ("Calibri", False, 11)
+        assert ws.cell(row=ref.row, column=ref.column + 2).value == (
+            "[choice] How the storage charges and discharges from its node.")  # no markers: plain text
+        value = ws.cell(row=ref.row + 1, column=ref.column + 2).value
+        assert str(value) == (
+            "• round_trip_combined_limit (default): charge plus discharge stay within the flow capacity.")
+        assert _blocks(value) == {
+            "• ": ("Calibri", False, 11),
+            "round_trip_combined_limit": ("Consolas", False, 10),
+            " (default): charge plus discharge stay ": ("Calibri", False, 11),
+            "within the flow capacity": ("Calibri", True, 11),
+            ".": ("Calibri", False, 11),
+        }
+    finally:
+        book.close()
+
+
+def _reference_header(ws) -> tuple[int, int] | None:
+    """The cell "Parameter" of the header of the reference block (parameter | data type | description)."""
+    return next(((c.row, c.column) for r in ws.iter_rows() for c in r if c.value == "Parameter"
+                 and ws.cell(row=c.row, column=c.column + 1).value == "Data type"), None)
+
+
+def test_the_parameter_reference_has_one_row_per_line(wb: openpyxl.Workbook, examples_db: Path) -> None:
+    """On every sheet with a reference block, each line of a description is a cell of its own on the next row, the name
+    and the data type on the first of them; joined, the lines are the description.  Nothing wraps, and no row has a
+    height of its own, so every row has the normal one."""
+    with open_database_mapping(f"sqlite:///{examples_db}") as db:
+        shown: dict[str, set[str]] = {}
+        for pdef in db.get_parameter_definition_items():
+            shown.setdefault(pdef["name"], set()).add(_shown(pdef["description"] or ""))
+    blocks = 0
+    for ws in wb.worksheets:
+        assert not [r for r, dim in ws.row_dimensions.items() if dim.height is not None], ws.title
+        assert not [c.coordinate for r in ws.iter_rows() for c in r if c.alignment.wrap_text], ws.title
+        header = _reference_header(ws)
+        if header is None:
+            continue
+        blocks += 1
+        row, col = header
+        assert ws.cell(row=row, column=col + 2).value == "Description"
+        descriptions: list[tuple[str, list[str]]] = []
+        while ws.cell(row=row + 1, column=col).fill.fill_type == "solid":
+            row += 1
+            name, dtype, line = (ws.cell(row=row, column=c).value for c in (col, col + 1, col + 2))
+            assert (name is None) == (dtype is None), (ws.title, row)
+            assert "\n" not in (line or ""), (ws.title, row)
+            if name is not None:
+                descriptions.append((name, []))
+            descriptions[-1][1].append(line or "")
+        assert descriptions, ws.title
+        for name, lines in descriptions:
+            assert "\n".join(lines) in shown[name], (ws.title, name)
+    # Every constant, periodic, time series and stochastic sheet has one: many, whatever the schema.
+    assert blocks > 50
+    # storage_method: its description has seven lines (one, and a bullet per method), so the next parameter comes
+    # seven rows below it.
+    ws = wb["storage_c"]
+    _row, col = _reference_header(ws)
+    names = [c.row for c in ws[get_column_letter(col)] if c.value is not None]
+    first = next(r for r in names if ws.cell(row=r, column=col).value == "storage_method")
+    assert names[names.index(first) + 1] - first == 7
+
+
+def _edges(cell) -> str:
+    """The sides of *cell* with a line: a subset of "LRTB"."""
+    border = cell.border
+    return "".join(letter for letter, side in zip("LRTB", (border.left, border.right, border.top, border.bottom))
+                   if side is not None and side.style)
+
+
+def test_the_parameter_reference_looks_like_a_text_box(tmp_path: Path) -> None:
+    """A white fill hides the grid lines, a thin frame goes round the block and a thin line above each parameter; none
+    between the lines of a description.  An empty line of a description keeps its row, and a parameter without a
+    description has one row."""
+    texts = {"inflow": "[MWh] Inflow.\n\n- `a`: **b**.", "penalty_up": None, "penalty_down": "First.\nLast."}
+    db = tmp_path / "box.sqlite"
+    new_db(db)
+    with open_database_mapping(f"sqlite:///{db}") as mapping:
+        for pdef in mapping.get_parameter_definition_items(entity_class_name="node"):
+            if pdef["name"] in texts:
+                mapping.update_parameter_definition(id=pdef["id"], description=texts[pdef["name"]])
+        mapping.commit_session("descriptions")
+    from flextool.export_to_tabular.db_reader import read_database
+    from flextool.export_to_tabular.excel_writer._v2_metadata import _write_param_reference
+    from flextool.export_to_tabular.sheet_config import SheetSpec
+
+    ws = openpyxl.Workbook().active
+    # The data ends in column 5 and the definition row is 4: the block starts at row 6, column 7 (G).
+    _write_param_reference(ws, 6, SheetSpec("node_t", "timeseries", ["node"], ["node"]), read_database(f"sqlite:///{db}"),
+                           header_row=4, layout="timeseries", shown_params=list(texts))
+    rows = [[ws.cell(row=r, column=c) for c in (7, 8, 9)] for r in range(6, 13)]
+    assert [(name.value, line.value and str(line.value)) for name, _dtype, line in rows] == [
+        ("Parameter", "Description"),
+        ("inflow", "[MWh] Inflow."), (None, None), (None, "• a: b."),
+        ("penalty_up", None),
+        ("penalty_down", "First."), (None, "Last.")]
+    assert ws.max_row == 12
+    assert [[_edges(cell) for cell in row] for row in rows] == [
+        ["LT", "T", "RT"],
+        ["LT", "T", "RT"], ["L", "", "R"], ["L", "", "R"],
+        ["LT", "T", "RT"],
+        ["LT", "T", "RT"], ["LB", "B", "RB"]]
+    assert {cell.fill.fgColor.rgb for row in rows[1:] for cell in row} == {"00FFFFFF"}
+    assert {cell.fill.fgColor.theme for cell in rows[0]} == {4}  # the header keeps the blue of the parameter names
+
+
+def test_the_description_column_is_as_wide_as_its_longest_line() -> None:
+    from flextool.export_to_tabular.formatting import runs_width
+
+    def width(line: str) -> float:
+        return runs_width(description_runs(line))
+
+    # A name in code font (monospace, 10 pt): every character 1.08 widths of the "0" of Calibri 11 pt (0.6 em x 10 pt /
+    # (1038/2048 em x 11 pt)); text_width gives "ill" .453 x 3 = 1.359.
+    assert width("`ill`") == pytest.approx(3 * 1.08)
+    # Plain text as text_width: "existing" 6.142.  Bold is up to 5 % wider.
+    assert width("existing") == pytest.approx(6.142)
+    assert width("**existing**") == pytest.approx(6.142 * 1.05)
+    # A bullet line: "•" 1.0, a space .446, the name, a space, the word.
+    assert width("- `ill` existing") == pytest.approx(1.0 + 0.446 + 3 * 1.08 + 0.446 + 6.142)
+
+
+def _texts(description: str) -> list[str]:
+    return ["".join(run.text for run in row) for row in description_rows(description)]
+
+
+def test_a_long_line_of_a_description_goes_on_in_the_next_rows() -> None:
+    """At most 120 characters on a row, broken at a space.  Words of 9 letters: twelve and their spaces are 12 x 9 + 11 =
+    119 characters; a thirteenth would make 129."""
+    word = "abcdefghi"
+    assert _texts(" ".join([word] * 30)) == [" ".join([word] * 12), " ".join([word] * 12), " ".join([word] * 6)]
+    # Exactly 120 characters (119 and an "s") stay on one row; with 121 the last word goes to the next.
+    assert _texts(" ".join([word] * 12) + "s") == [" ".join([word] * 12) + "s"]
+    assert _texts(" ".join([word] * 12) + "ss") == [" ".join([word] * 11), word + "ss"]
+    # The markers do not count: 119 characters and a point as shown.
+    assert len(_texts("**" + " ".join([word] * 12) + "**.")) == 1
+    # The other lines, an empty one too, keep their rows.
+    assert _texts("One.\n\n- " + " ".join([word] * 13) + "\nLast.") == [
+        "One.", "", "• " + " ".join([word] * 11), f"{word} {word}", "Last."]
+
+
+def test_a_word_longer_than_a_row_is_cut() -> None:
+    assert _texts("x" * 250) == ["x" * 120, "x" * 120, "x" * 10]
+    assert _texts("See " + "x" * 130 + " there") == ["See", "x" * 120, "x" * 10 + " there"]
+    # The bullet stays with the beginning of the word.
+    assert _texts("- " + "x" * 130) == ["• " + "x" * 118, "x" * 12]
+
+
+def test_bold_and_code_go_on_over_a_break() -> None:
+    """100 characters, a space and 14 bold ones make 115; the name of 30 characters after them does not fit the row and
+    starts the next.  A break inside bold words or a name: both rows are bold, or code."""
+    assert description_rows("y" * 100 + " **bold words and** `" + "n" * 30 + "` end") == [
+        [DescriptionRun("y" * 100 + " ", False, False), DescriptionRun("bold words and", True, False)],
+        [DescriptionRun("n" * 30, False, True), DescriptionRun(" end", False, False)]]
+    assert description_rows("y" * 100 + " **bold words that go on over it** end") == [
+        # "bold words that go" ends at character 119, " on" would end at 122.
+        [DescriptionRun("y" * 100 + " ", False, False), DescriptionRun("bold words that go", True, False)],
+        [DescriptionRun("on over it", True, False), DescriptionRun(" end", False, False)]]
+    assert description_rows("`" + "n" * 130 + "`") == [
+        [DescriptionRun("n" * 120, False, True)], [DescriptionRun("n" * 10, False, True)]]
+
+
+def test_the_long_paragraphs_of_an_older_database_fit_a_column(tmp_path: Path) -> None:
+    """Descriptions of FlexTool 4.7 and earlier are paragraphs of up to 1,800 characters, and an export does not upgrade the
+    database.  The rows joined with a space are the paragraph, and the column is no wider than 120 characters need (here
+    all "W", the widest letter, 1.755: 120 x 1.755 + 1 = 211.6 -> 212; Excel allows 255)."""
+    words = [f"word{i:03d}" for i in range(225)]   # 225 words of 7 letters and 224 spaces: 1,799 characters
+    texts = {"inflow": " ".join(words), "penalty_up": "W" * 300, "penalty_down": "Short."}
+    db = tmp_path / "old.sqlite"
+    new_db(db)
+    with open_database_mapping(f"sqlite:///{db}") as mapping:
+        for pdef in mapping.get_parameter_definition_items(entity_class_name="node"):
+            if pdef["name"] in texts:
+                mapping.update_parameter_definition(id=pdef["id"], description=texts[pdef["name"]])
+        mapping.commit_session("descriptions")
+    out = tmp_path / "old.xlsx"
+    export_to_excel(f"sqlite:///{db}", str(out), verbose=False)
+    book = openpyxl.load_workbook(out)
+    try:
+        ws = book["node_t"]  # inflow, penalty_down, penalty_up
+        row, col = _reference_header(ws)
+        shown: dict[str, list[str]] = {}
+        for r in range(row + 1, ws.max_row + 1):
+            name, line = ws.cell(row=r, column=col).value, ws.cell(row=r, column=col + 2).value
+            shown.setdefault(name or list(shown)[-1], []).append(line)
+        # 15 words and 14 spaces are 119 characters: 225 words take 15 rows.
+        assert len(shown["inflow"]) == 15 and " ".join(shown["inflow"]) == texts["inflow"]
+        assert shown["penalty_up"] == ["W" * 120, "W" * 120, "W" * 60]
+        assert shown["penalty_down"] == ["Short."]
+        assert _width(ws, col + 2) == 212
     finally:
         book.close()
 

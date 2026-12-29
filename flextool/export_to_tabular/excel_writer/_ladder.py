@@ -79,8 +79,8 @@ def write_ladder_sheet_v2(
     ws: Worksheet,
     spec: SheetSpec,
     db_contents: DatabaseContents,
-) -> None:
-    """Write a ladder-layout sheet for facet-leaf params.
+) -> bool:
+    """Write a ladder-layout sheet for facet-leaf params; returns whether it has data rows.
 
     Layout (e.g. ``commodity_price_ladder_cumulative``, depth-2):
         Row 1: navigate |   |   | description | (description)     | (description)
@@ -105,7 +105,7 @@ def write_ladder_sheet_v2(
 
     if not spec.parameter_names:
         add_navigate_link(ws)
-        return
+        return False
 
     pname = spec.parameter_names[0]
     entity_class = spec.entity_classes[0]
@@ -117,7 +117,7 @@ def write_ladder_sheet_v2(
     if not facet_leaf_shapes:
         # Registry didn't tag this param as facet-leaf — bail safely.
         add_navigate_link(ws)
-        return
+        return False
 
     # Determine whether the period axis MAY be present (any allowed shape
     # carries AxisName.D in its outer levels).
@@ -278,3 +278,4 @@ def write_ladder_sheet_v2(
         if ladder_desc else {},
         label_only_cols={2} if n_dims > 1 else set(),
     )
+    return bool(rows)
