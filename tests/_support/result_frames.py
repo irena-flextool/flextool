@@ -19,10 +19,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from flextool.plot_outputs import long_table as _plots
+from flextool.process_outputs.read_highs_solution import variable_cells
 from flextool.process_outputs.roll_store import StoredRolls
 from flextool.result_table import ResultTable
 
-__all__ = ["Frames", "Rolls", "calculated", "frame", "frames", "given", "given_all", "labels", "members", "on_frames", "output_frames", "plot_table", "plot_tables", "post_processed", "read_lean_parquet", "table",
+__all__ = ["Frames", "Rolls", "calculated", "extract_variable", "frame", "frames", "given", "given_all", "labels", "members", "on_frames", "output_frames", "plot_table", "plot_tables", "post_processed", "read_lean_parquet", "table",
            "tables", "with_types", "write_lean_parquet"]
 
 
@@ -143,6 +144,16 @@ def with_types(result: ResultTable, kinds: "list[str]") -> "pd.DataFrame | pd.Se
         levels = [[int(x) if kind == "int" else x for x in found.columns.get_level_values(i)] for i, kind in enumerate(kinds)]
         found.columns = pd.MultiIndex.from_arrays(levels, names=found.columns.names) if len(levels) > 1 else pd.Index(levels[0], name=found.columns.name)
     return found
+
+
+def extract_variable(sol, name: str, col_names, *, solve_name: str, has_time: bool = True, has_period: bool = True, trailing_col_names=(), **options) -> pd.DataFrame:
+    """``variable_cells`` of a solved LP as a DataFrame: the rows ``(solve,)`` / ``(solve, period)`` / ``(solve, period, time)``."""
+    cells = variable_cells(sol, name, col_names, solve_name=solve_name, has_time=has_time, has_period=has_period,
+                           trailing_col_names=trailing_col_names, **options)
+    levels = ["solve", *["period"] * has_period, *["time"] * (has_period and has_time)]
+    rows = pl.DataFrame([[solve_name] * cells.values.shape[1], *cells.rows], schema=dict.fromkeys(levels, pl.String), orient="col")
+    columns = pl.DataFrame(cells.keys, schema=dict.fromkeys((*col_names, *trailing_col_names), pl.String), orient="row")
+    return pd.DataFrame(cells.values.T, index=_index(rows), columns=_index(columns), dtype=float)
 
 
 class Rolls(StoredRolls):

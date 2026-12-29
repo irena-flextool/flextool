@@ -47,11 +47,12 @@ def test_coarse_node_dual_broadcast(scenario_run):
     assert sol.optimal
 
     from flextool.process_outputs.read_highs_solution import (
-        extract_variable, write_v_dual_node_balance,
+        write_v_dual_node_balance,
         _resolve_inv_scale_the_objective,
     )
     from flextool.engine.output._prices import price_weight_dt
     from flextool.process_outputs.read_sets import read_sets
+    from tests._support.result_frames import extract_variable
 
     out = work / "node_prices"
     sd = work / "solve_data"

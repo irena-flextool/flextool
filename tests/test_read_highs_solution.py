@@ -20,17 +20,19 @@ from polar_high import Param, Solution
 from flextool.engine.output._prices import solution_node_prices
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from tests._support.result_frames import read_lean_parquet
+from flextool.process_outputs._solve_tables import Cells
 from flextool.process_outputs.read_highs_solution import (
     VARIABLE_SPECS,
     VariableSpec,
-    extract_variable,
     write_v_dual_invest_by_class,
     write_v_dual_node_balance,
     write_v_obj,
     write_variable,
 )
+from flextool.process_outputs.read_highs_solution._extract import added
 from tests._support.provider import provider_from_csv_dirs
 from tests._support.result_files import raw_files
+from tests._support.result_frames import extract_variable
 from tests._support.solutions import hand_solution
 
 
@@ -598,3 +600,11 @@ def test_write_v_dual_reserve_balance_divides_by_step_and_weights(tmp_path: Path
     assert df.iloc[0, 0] == pytest.approx(0.5)
 
 
+def test_the_sum_of_tables_with_different_rows_is_an_error() -> None:
+    """Rows of one table must not be added to other steps of the next.  a = 1, 2 and 10, 20 in the key that both have; b only in the second."""
+    first = Cells([["p", "p"], ["t1", "t2"]], [("a",)], ["str"], np.array([[1.0, 2.0]]))
+    second = Cells([["p", "p"], ["t1", "t2"]], [("b",), ("a",)], ["str"], np.array([[5.0, 6.0], [10.0, 20.0]]))
+    both = added([first, second])
+    assert both.keys == [("a",), ("b",)] and both.values.tolist() == [[11.0, 22.0], [5.0, 6.0]]
+    with pytest.raises(ValueError, match="different rows"):
+        added([first, Cells([["p"], ["t1"]], [("a",)], ["str"], np.array([[1.0]]))])

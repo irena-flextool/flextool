@@ -319,7 +319,7 @@ DEFAULT_UNITS_ONLY: frozenset[str] = frozenset({
 
 def _column_labels(columns) -> tuple[list[tuple], list | None]:
     """``(labels, level_names)`` of *columns*: every label as a tuple (one element per column level) and the
-    level names when *columns* is a pandas index that names its levels."""
+    level names when *columns* names its levels."""
     names = getattr(columns, "names", None)
     labels = [c if isinstance(c, tuple) else (c,) for c in columns]
     if names is not None and all(n is None for n in names):
