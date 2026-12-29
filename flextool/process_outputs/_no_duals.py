@@ -72,5 +72,5 @@ def log_solves_without_duals(rolls: StoredRolls) -> None:
     integers = {complete_solve_name(solve) for solve, of_integers in marked.items() if of_integers}
     for solve, count in without.items():
         part = f" in {count} of its {all_rolls[solve]} rolls" if count < all_rolls[solve] else ""
-        why = "it has integer variables" if solve in integers else "the solver returned none"
-        logger.info("Solve '%s' has no prices%s: %s.  Its prices and marginal values are empty in the results.", solve, part, why)
+        why = "integer variables" if solve in integers else "none from the solver"
+        logger.info("Solve '%s' has no prices%s (%s): empty in the results.", solve, part, why)

@@ -123,7 +123,7 @@ def test_a_link_with_an_integer_direction_has_no_prices_and_the_log_says_so_once
     # 10 MW of demand and 9 / 0.9 through the link: the dispatch itself is there.
     assert _cells(folder, "unit_outputNode_dt_ee", "coal", "e") == pytest.approx([20.0] * 8, rel=1e-6)
     assert [record.getMessage() for record in caplog.records if "has no prices" in record.getMessage()] == [
-        "Solve 's1' has no prices: it has integer variables.  Its prices and marginal values are empty in the results."]
+        "Solve 's1' has no prices (integer variables): empty in the results."]
 
 
 def test_the_log_line_of_a_solve_whose_rolls_differ(caplog) -> None:
@@ -139,5 +139,5 @@ def test_the_log_line_of_a_solve_whose_rolls_differ(caplog) -> None:
     with caplog.at_level(logging.INFO):
         log_solves_without_duals(Rolls())
     assert [record.getMessage() for record in caplog.records] == [
-        "Solve 'day' has no prices in 2 of its 3 rolls: it has integer variables.  Its prices and marginal values are empty in the results.",
-        "Solve 'late' has no prices: the solver returned none.  Its prices and marginal values are empty in the results."]
+        "Solve 'day' has no prices in 2 of its 3 rolls (integer variables): empty in the results.",
+        "Solve 'late' has no prices (none from the solver): empty in the results."]
