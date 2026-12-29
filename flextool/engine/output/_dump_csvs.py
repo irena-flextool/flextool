@@ -254,6 +254,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "dc_line_out": ("solve_data", "dc_line_out.csv", {"p": "process", "d": "period", "t": "time"}),
     "dc_line_switched": ("solve_data", "dc_line_switched.csv", {"p": "process", "d": "period"}),
     "p_dc_line_most_units": ("solve_data", "p_dc_line_most_units.csv", {"p": "process", "d": "period"}),
+    "p_new_line_one_unit": ("solve_data", "p_new_line_one_unit.csv", {"p": "process", "d": "period"}),
     "p_dc_line_big_m": ("solve_data", "p_dc_line_big_m.csv", {"p": "process", "d": "period", "t": "time"}),
     "p_connection_former_count": ("solve_data", "p_connection_former_count.csv", {"p": "process", "d": "period"}),
     "n_1_case": ("solve_data", "n_1_case.csv", {"d": "period", "t": "time", "c": "case"}),

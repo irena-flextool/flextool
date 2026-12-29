@@ -880,7 +880,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         # The steps in which a DC power-flow line is out, and with them the N-1 factors of each step's network.
         apply_dc_line_outages(flex_data)
-        apply_switched_lines(flex_data, db_reader)
+        apply_switched_lines(flex_data, db_reader, provider)
         apply_n_1_security(flex_data, provider, db_reader)
 
         _warn_fractional_integer_unit_counts(flex_data, db_reader)

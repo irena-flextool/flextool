@@ -66,9 +66,9 @@ def line_capacity(flex_data: FlexData, procs: pl.DataFrame) -> pl.DataFrame:
 
 
 def most_capacity(flex_data: FlexData, procs: pl.DataFrame) -> pl.DataFrame:
-    """``(p, d, most)`` (Utf8 keys), MW: the most capacity that each connection of *procs* ``(p)`` can have in each period: what it has and what
-    the decisions of this solve can add within the connection's own limits (``p_flow_upper``; ``max_flow_for_unconstrained_variables``
-    without a limit)."""
+    """``(p, d, most)`` (Utf8 keys), MW: the most capacity that each connection of *procs* ``(p)`` can have in each period: the largest
+    that any plan of this solve can leave in service there within the connection's own limits, what is retired and built again included
+    (``p_flow_upper``; ``max_flow_for_unconstrained_variables`` on top of ``existing`` without a limit)."""
     keys = ["p", "d"]
     size = keys_utf8(frame_of(flex_data.p_unitsize).lazy().select("p", size="value"), ["p"])
     return (keys_utf8(promote_param_to_dt(flex_data.p_flow_upper, flex_data.dt).select(*keys, "value"), keys)
@@ -159,9 +159,9 @@ def units_in_service(d: FlexData, members: pl.DataFrame) -> "pl.LazyFrame | None
 
 
 def fewest_units(d: FlexData, procs: set[str]) -> "pl.DataFrame | None":
-    """``(p, d, fewest)`` (Utf8 keys): of the *procs* in whole units (``process_whole_units``) with units that this solve can retire, the fewest that its
-    own limits of retirement (``retire_max_total``, ``retire_max_period`` of all periods together) let it leave of those that are there, at least 1.  None
-    without any."""
+    """``(p, d, left)`` (Utf8 keys): of the *procs* in whole units (``process_whole_units``) with units that this solve can retire, the fewest that its
+    own limits of retirement (``retire_max_total``, ``retire_max_period`` of all periods together) let it leave of those that are there; 0: it can retire
+    them all.  None without any."""
     whole = utf8_select(d.process_whole_units, ("p",))
     if whole is None or not procs:
         return None
@@ -179,7 +179,7 @@ def fewest_units(d: FlexData, procs: set[str]) -> "pl.DataFrame | None":
     size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
     limits = pl.concat([most_retired(d.e_divest_max_total, d.e_divest_total), most_retired(d.ed_divest_max_period, d.ed_divest_period_set)])
     return (there.join(size, on="p").join(limits.group_by("p").agg(most=pl.col("mw").min()), on="p", how="left")
-            .select("p", "d", fewest=pl.max_horizontal(pl.lit(1.0), pl.col("mw") / pl.col("size") - pl.when(pl.col("most").is_finite()).then(
+            .select("p", "d", left=pl.max_horizontal(pl.lit(0.0), pl.col("mw") / pl.col("size") - pl.when(pl.col("most").is_finite()).then(
                 (pl.col("most") / pl.col("size") + 1e-9).floor()).otherwise(pl.col("mw") / pl.col("size")))))
 
 

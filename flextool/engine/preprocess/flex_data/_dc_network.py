@@ -13,6 +13,7 @@ capacity holds the angles of its nodes equal.
 """
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Iterable
 
@@ -27,13 +28,15 @@ from flextool.engine.preprocess._line_graph import network_of, shortest_from
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
-from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY, in_network, line_capacity, most_capacity
+from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY, fewest_units, in_network, line_capacity, most_capacity
 from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
 
 #: A number of units this close to a whole number is that number (the rounding of a capacity divided by the size of a unit).
 _WHOLE = 1e-6
 #: Less than this share of a unit is a leftover of an earlier solve that a user should know of.
 _LEFTOVER = 0.01
+#: With more units than this a tenth of a unit could pass as none: a MIP solver takes a binary of 1e-6 for 0.
+_TOO_MANY = 1e5
 _PDT = {"p": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8}
 
 
@@ -133,14 +136,16 @@ def susceptances(flex_data: FlexData) -> dict[str, float]:
     return dict(flex_data.p_connection_susceptance.frame.select(pl.col("p").cast(pl.Utf8), "value").iter_rows())
 
 
-def apply_switched_lines(flex_data: FlexData, source) -> None:
+def apply_switched_lines(flex_data: FlexData, source, provider=None) -> None:
     """Set the fields of the lines whose capacity comes in whole units (``process_whole_units``), after :func:`apply_dc_line_outages`::
 
         dc_line_switched (p, d, new)         the solve can bring the capacity up from 0 (investment, life extension) or down to 0 (retirement,
-                                             where no part of a unit stays); *new*: a new line that no earlier solve built
-        p_dc_line_most_units (p, d)          the most units in service: of a new line max(1, what it has), since its ``reactance`` is that of one
-                                             unit; else what its own limits allow.  Of the switched lines, and of a new line that an earlier
-                                             solve built and this one could add to
+                                             where no part of a unit stays and the line's own limits let all units go); *new*: a new line that no
+                                             earlier solve built
+        p_new_line_one_unit (p, d)            the most units in service of a new line that the solve can build: max(1, what it has), since its
+                                             ``reactance`` is that of one unit.  Also for a solve without the power flow
+        p_dc_line_most_units (p, d)          the most units in service of a switched line: that of a new line, else what its own limits allow and
+                                             the line can use (:func:`_most_units`)
         p_dc_line_big_m (p, d, t)            M of a switched line in the steps in which it is not out (:func:`_switched_bounds`), MW
 
     A new line is one to which the user gives no ``existing`` in any period."""
@@ -149,37 +154,105 @@ def apply_switched_lines(flex_data: FlexData, source) -> None:
     whole = sorted(_frame_values(d.process_whole_units, "p") & _frame_values(lines, "p")) if lines is not None else []
     if not whole:
         return
-    whole = pl.DataFrame({"p": whole}, schema={"p": pl.Utf8})
+    left = fewest_units(d, set(whole))
+    left = pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "left": pl.Float64}) if left is None else left
+    least = _positive(d.ed_cumulative_min_capacity, d.ed_invest_cumulative)
     given = set(_per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0).select(pl.col("e").cast(pl.Utf8)).collect()["e"].to_list())
     size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
-    most = most_capacity(d, lines.select("p").unique())
     units = pl.col("mw") / pl.col("size")
+    all_can_go = (pl.col("shrinks") & ((units - units.round()).abs() <= _WHOLE) & (pl.col("left").fill_null(0.0) < 1.0 - _WHOLE)
+                  & pl.col("least").is_null())
     more = pl.col("built") | pl.col("extended")
-    capacity = (line_capacity(d, whole).join(size, on="p", how="left").join(most, on=["p", "d"], how="left")
-                .with_columns(new=~pl.col("p").is_in(sorted(given)),
-                              switched=pl.when(pl.col("mw") > 0.0).then(pl.col("shrinks") & ((units - units.round()).abs() <= _WHOLE)).otherwise(more))
-                .with_columns(value=pl.when("new").then(pl.max_horizontal(pl.lit(1.0), units)).otherwise(pl.col("most") / pl.col("size")))
-                .filter(pl.col("switched") | (pl.col("new") & more)))
-    if capacity.height == 0:
-        return
-    d.p_dc_line_most_units = Param(("p", "d"), capacity.select("p", "d", "value"))
-    switched = capacity.filter("switched").select("p", "d", new=pl.col("new") & (pl.col("mw") <= 0.0))
+    capacity = (line_capacity(d, pl.DataFrame({"p": whole}, schema={"p": pl.Utf8})).join(size, on="p", how="left")
+                .join(left, on=["p", "d"], how="left").join(least, on=["p", "d"], how="left")
+                .with_columns(new=~pl.col("p").is_in(sorted(given)), switched=pl.when(pl.col("mw") > 0.0).then(all_can_go).otherwise(more),
+                              one=pl.max_horizontal(pl.lit(1.0), units)))
+    one_unit = capacity.filter(pl.col("new") & more)
+    if one_unit.height:
+        d.p_new_line_one_unit = Param(("p", "d"), one_unit.select("p", "d", value="one"))
+    switched = capacity.filter("switched")
     if switched.height == 0:
         return
-    d.dc_line_switched = switched
+    most = switched.join(_most_units(d, switched.filter(~pl.col("new")), provider), on=["p", "d"], how="left")
+    d.p_dc_line_most_units = Param(("p", "d"), most.select("p", "d", value=pl.when("new").then(pl.col("one")).otherwise(pl.col("most"))))
+    d.dc_line_switched = switched.select("p", "d", new=pl.col("new") & (pl.col("mw") <= 0.0))
     d.p_dc_line_big_m = _switched_bounds(d, switched.select("p", "d"), most_power(d, lines.select("p").unique()))
+
+
+def _positive(param: "Param | None", rows: "pl.DataFrame | None") -> pl.DataFrame:
+    """``(p, d, least)`` (Utf8 keys): the values above 0 of *param* ``(e, d)`` on the *rows* ``(e, d)``."""
+    if param is None or rows is None:
+        return pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "least": pl.Float64})
+    keys = ["e", "d"]
+    return (keys_utf8(param.frame, keys).filter(pl.col("value") > 0.0).join(keys_utf8(rows.select(keys).unique(), keys), on=keys, how="semi")
+            .select(p="e", d="d", least="value"))
+
+
+def _most_units(flex_data: FlexData, lines: pl.DataFrame, provider) -> pl.DataFrame:
+    """``(p, d, most)`` of the switched *lines* ``(p, d, mw, size)`` that are not new, units::
+
+        max(what is there, min(the most capacity of any plan (:func:`._line_capacity.most_capacity`),
+                               (susceptance · 2 · ANGLE_BOUND + moved) / the least availability above 0) / size)
+
+    No flow is larger than the second one: before an outage the angles allow susceptance · 2 · ANGLE_BOUND, and an outage changes it by no
+    more than it moves (*moved*, 0 without N-1 security).  So more capacity has no use, and with it a line without a limit of its own would
+    pass as out of service: the solver takes a 1e-6 for 0, which leaves ``most`` · 1e-6 units of capacity.  A line whose capacity counts
+    beyond its flow (:func:`_counted_capacity`) keeps its limits.  W-0414 where the most is still above :data:`_TOO_MANY`."""
+    d = flex_data
+    most = most_capacity(d, lines.select("p").unique())
+    use = pl.DataFrame({"p": list(of := susceptances(d)), "use": [2.0 * ANGLE_BOUND * b for b in of.values()]}, schema={"p": pl.Utf8, "use": pl.Float64})
+    outages = _provider_get(provider, "input/n_1_outage")
+    if outages is not None and outages.height:
+        failing = outages.select(p=pl.col("process").cast(pl.Utf8)).unique()
+        moved = (most_power(d, failing).join(use, on="p", how="left").group_by("d").agg(moved=pl.min_horizontal("most", "use").max()))
+    else:
+        moved = pl.DataFrame(schema={"d": pl.Utf8, "moved": pl.Float64})
+    if d.p_process_availability is None:
+        least = pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "available": pl.Float64})
+    else:
+        least = (keys_utf8(promote_param_to_dt(d.p_process_availability, d.dt).select("p", "d", "value"), ["p", "d"]).filter(pl.col("value") > 0.0)
+                 .group_by("p", "d").agg(available=pl.col("value").min()).collect())
+    useful = (pl.col("use") + pl.col("moved").fill_null(0.0)) / pl.col("available").fill_null(1.0)
+    of_limits = pl.col("most") / pl.col("size")
+    found = (lines.select("p", "d", "mw", "size").join(most, on=["p", "d"], how="left").join(use, on="p", how="left").join(moved, on="d", how="left")
+             .join(least, on=["p", "d"], how="left")
+             .select("p", "d", "size", most=pl.when(pl.col("p").is_in(sorted(_counted_capacity(d)))).then(of_limits).otherwise(
+                 pl.max_horizontal(pl.col("mw") / pl.col("size"), pl.min_horizontal(of_limits, (useful / pl.col("size")).ceil())))))
+    many = found.filter(pl.col("most") > _TOO_MANY).unique("p", keep="first", maintain_order=True)
+    if many.height:
+        run_warnings.warn("W-0414", sorted(many["p"].to_list()), per_run=True, details={
+            p: f"up to {most:.3g} units of {size:g} MW" for p, size, most in many.select("p", "size", "most").iter_rows()})
+    return found.select("p", "d", "most")
+
+
+def _counted_capacity(d: FlexData) -> set[str]:
+    """The connections whose capacity counts beyond the flow that it allows: with a minimum of their own or of a group, in a user constraint
+    on capacity, or with a reserve."""
+    out = _frame_values(d.process_reserve_upDown_node_active, "p")
+    for param in (d.p_process_constraint_invested_capacity_coeff, d.p_process_constraint_prebuilt_capacity_coeff, d.p_process_constraint_capacity_coeff,
+                  d.p_process_constraint_retired_capacity_coeff, d.p_process_constraint_in_construction_capacity_coeff):
+        out |= set() if param is None else _frame_values(param.frame, "p")
+
+    def with_minimum(params: "tuple[Param | None, ...]", key: str) -> set[str]:
+        return set().union(*(_frame_values(param.frame.filter(pl.col("value") > 0.0), key) for param in params if param is not None))
+
+    groups = with_minimum((d.p_group_invest_min_period, d.p_group_invest_min_total, d.pd_group_cumulative_min_capacity), "g")
+    if groups and d.group_entity is not None:
+        out |= set(utf8_select(d.group_entity, ("g", "e")).filter(pl.col("g").is_in(sorted(groups)))["e"].to_list())
+    return out | with_minimum((d.ed_invest_min_period, d.e_invest_min_total, d.ed_cumulative_min_capacity), "e")
 
 
 def most_power(flex_data: FlexData, procs: pl.DataFrame) -> pl.DataFrame:
     """``(p, d, most)`` (Utf8 keys), MW: the most power that each line or link of *procs* ``(p)`` can carry in a step of the period: the most
-    capacity that it can have, of a new line in whole units that of one unit, times its ``availability``, which can be above 1."""
+    capacity that it can have (of a line in whole units p_dc_line_most_units and p_new_line_one_unit), times its ``availability``, which can be
+    above 1."""
     d = flex_data
     most = most_capacity(d, procs)
-    if d.p_dc_line_most_units is not None:
-        size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
-        own = (keys_utf8(d.p_dc_line_most_units.frame, ["p", "d"]).join(size, on="p")
-               .select("p", "d", __most=pl.col("value") * pl.col("size")))
-        most = most.join(own, on=["p", "d"], how="left").select("p", "d", most=pl.coalesce("__most", "most"))
+    size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
+    for units in (d.p_dc_line_most_units, d.p_new_line_one_unit):
+        if units is not None:
+            own = keys_utf8(units.frame, ["p", "d"]).join(size, on="p").select("p", "d", __most=pl.col("value") * pl.col("size"))
+            most = most.join(own, on=["p", "d"], how="left").select("p", "d", most=pl.coalesce("__most", "most"))
     if d.p_process_availability is None:
         return most
     above = (keys_utf8(promote_param_to_dt(d.p_process_availability, d.dt).select("p", "d", "value"), ["p", "d"])
@@ -196,13 +269,17 @@ def _switched_bounds(flex_data: FlexData, switched: pl.DataFrame, most: pl.DataF
     the sure lines connect.
 
         both ends of q in one area      D = the length of the shortest path between them over the sure lines
-        else                            D = Σ over the areas of the longest of the shortest paths between two of the nodes in it from
-                                            which a switched line leads to another area
+        else                            D = Σ over the areas of the longest of the shortest paths between two of its nodes
                                             + the (number of areas − 1) longest lengths of the other switched lines between two areas
+                                        where that is at most ANGLE_BOUND, only the paths between nodes from which a switched line
+                                        leads to another area count
 
     Whatever is built, a path between the ends of q goes through each area at most once, and only the lines that are built can be on it, so a
-    shortest path over lines that may not be there is no bound.  Where no path is built the angles of the parts are free, so the difference
-    can be 0 over unbuilt lines that join them."""
+    shortest path over lines that may not be there is no bound.  Where no path is built the angles of the parts can shift against each other, but
+    not outside ± ANGLE_BOUND: with S the first sum, the angles of each part (the lines that are built join it) span at most S.  S ≤ ANGLE_BOUND:
+    the parts can hang on the one with the reference node with no difference over the unbuilt lines that join them, and no node
+    is further than S from the reference.  Above it: all parts fit into one window of min(S, 2 · ANGLE_BOUND) that holds the part with the reference,
+    so no difference is larger than that."""
     susceptance = susceptances(flex_data)
     ends = {p: (s, k) for p, s, k in _dc_arcs_utf8(flex_data).select("p", "source", "sink").iter_rows()}
     nodes = sorted(_frame_values(flex_data.node_dc_power_flow, "n"))
@@ -220,13 +297,15 @@ def _switched_bounds(flex_data: FlexData, switched: pl.DataFrame, most: pl.DataF
         if (d, lines) not in differences:
             there = sorted(lines & of_period)
             differences[d, lines] = angle_differences(
-                nodes, {p: (*ends[p], length[d][p]) for p in sorted(lines - of_period)}, {p: (*ends[p], length[d][p]) for p in there}) if there else {}
+                nodes, {p: (*ends[p], length[d][p]) for p in sorted(lines - of_period)}, {p: (*ends[p], length[d][p]) for p in there}, bound=ANGLE_BOUND) if there else {}
         rows += [(p, d, t, susceptance[p] * min(most_apart, 2.0 * ANGLE_BOUND)) for p, most_apart in differences[d, lines].items()]
     return Param(("p", "d", "t"), pl.DataFrame(rows, schema={**_PDT, "value": pl.Float64}, orient="row").sort("p", "d", "t"))
 
 
-def angle_differences(nodes: list[str], sure: dict[str, tuple[str, str, float]], switched: dict[str, tuple[str, str, float]]) -> dict[str, float]:
-    """``{switched line: D}`` (:func:`_switched_bounds`) of one network, the lines given as ``{name: (node, node, length)}``."""
+def angle_differences(nodes: list[str], sure: dict[str, tuple[str, str, float]], switched: dict[str, tuple[str, str, float]],
+                      bound: float = math.inf) -> dict[str, float]:
+    """``{switched line: D}`` (:func:`_switched_bounds`) of one network, the lines given as ``{name: (node, node, length)}``.  *bound*: that of
+    the angles; without one the parts of the network shift freely, and D is the smaller sum."""
     neighbours: dict[str, dict[str, float]] = {}
     for a, b, length in sure.values():
         for one, other in ((a, b), (b, a)):
@@ -239,19 +318,24 @@ def angle_differences(nodes: list[str], sure: dict[str, tuple[str, str, float]],
     if not between:
         return out
     network = network_of(nodes, [(area[a], area[b]) for a, b, _length in between.values()])     # of the areas, by their first nodes
-    within: dict[str, float] = {}
-    joints = sorted({n for a, b, _length in between.values() for n in (a, b)})
-    for n in joints:
-        for other, path in paths[n].items():
-            if other in joints:
-                within[area[n]] = max(path, within.get(area[n], 0.0))
-    areas = Counter(network[first] for first in within)
-    through = {net: sum(within[first] for first in within if network[first] == net) for net in areas}
-    longest = sorted(((length, p) for p, (_a, _b, length) in between.items()), reverse=True)
+    areas = {area[n] for a, b, _length in between.values() for n in (a, b)}
+
+    def through_areas(ends: set[str]) -> dict[str, float]:
+        """``{network: Σ over its areas of the longest of the shortest paths between two of the nodes *ends*}``."""
+        longest: dict[str, float] = {}
+        for n in ends:
+            path = max(length for other, length in shortest_from(n, neighbours).items() if other in ends)
+            longest[area[n]] = max(path, longest.get(area[n], 0.0))
+        return {net: sum(path for first, path in longest.items() if network[first] == net) for net in network.values()}
+
+    tight = through_areas({n for a, b, _length in between.values() for n in (a, b)})
+    whole = through_areas({n for n in nodes if area[n] in areas}) if bound < math.inf else tight
+    count = Counter(network[first] for first in areas)
+    lengths = sorted(((length, p) for p, (_a, _b, length) in between.items()), reverse=True)
     for p, (a, _b, _length) in between.items():
         net = network[area[a]]
-        others = [length for length, q in longest if q != p and network[area[switched[q][0]]] == net]
-        out[p] = through[net] + sum(others[:areas[net] - 1])
+        lines = sum([length for length, q in lengths if q != p and network[area[switched[q][0]]] == net][:count[net] - 1])
+        out[p] = lines + (tight[net] if lines + whole[net] <= bound else whole[net])
     return out
 
 

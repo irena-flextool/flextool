@@ -6,14 +6,20 @@ of units of its whole lines, as a linear program with the angles of the lines th
 The networks (4 to 6 nodes, often of several parts that only new lines can join) have lines of five kinds: *fixed*; *new* in one whole unit; *old*, of
 one or two whole units that can be retired; *linear_new* and *linear_old*, of any size.  Some lines are out of service in a step (``availability`` 0),
 some have more than their capacity in it (above 1).  A *linear* line is in the network at any size, also at 0, in both models.
+
+A second set of networks (``HARD``) has long lines, 0.3 to 1.3 rad each, so that the angles of several parts together go far beyond ± π, the bound of the
+angles, which this model has too; and *renewed* lines: ``cumulative_limits`` of two units, of which one exists and ends its life after the first of two
+periods.  The solve decides in the first only, where the unit that exists can be retired and up to two are built that stay.
 """
 from __future__ import annotations
 
 import itertools
+import math
 import random
 
 import highspy
 import numpy as np
+import polars as pl
 import pytest
 
 from tests.engine._unit_db import RunCache, b64, utf8
@@ -24,37 +30,46 @@ pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
 SEEDS = range(24)
+HARD = range(1000, 1016)
+PERIODS = ("p2020", "p2025")
 KINDS = ("fixed", "new", "new", "old", "linear_new", "linear_old")
 #: Every node has a unit at this cost beside its own, so that no load is shed.
 LAST_RESORT = 300.0
+WHOLE = ("new", "old", "renewed")
 #: Of a line, CUR/kW per year for one CUR/MW per hour.
 PER_YEAR = 8.76
 
 
 def _network(seed: int) -> dict:
-    rng = random.Random(seed)
-    nodes = [f"s{seed}n{i}" for i in range(rng.randint(4, 6))]
+    rng, hard = random.Random(seed), seed in HARD
+    nodes = [f"s{seed}n{i}" for i in range(rng.randint(5, 8) if hard else rng.randint(4, 6))]
     pairs = [(nodes[i], nodes[rng.randrange(i)]) for i in range(1, len(nodes))]
-    pairs += [tuple(rng.sample(nodes, 2)) for _ in range(rng.randint(2, 4))]
+    pairs += [tuple(rng.sample(nodes, 2)) for _ in range(rng.randint(1, 2) if hard else rng.randint(2, 4))]
     lines = {}
     for i, ends in enumerate(pairs):
-        kind = rng.choice(KINDS)
+        kind = rng.choice(("fixed", "fixed", "fixed", "new", "old", "renewed", "renewed") if hard else KINDS)
         units = rng.choice((1, 2)) if kind == "old" else 1
         lines[f"s{seed}l{i}"] = {
             "ends": rng.sample(ends, 2), "x": round(rng.uniform(0.05, 0.4), 3), "kind": kind, "units": units,
             "mw": round(rng.uniform(40.0, 120.0) / units, 1), "rate": round(rng.uniform(1.0, 30.0), 2),
             "available": {t: 0.0 if rng.random() < 0.15 else round(rng.uniform(0.7, 1.2), 2) for t in STEPS}}
+        if hard:
+            line = lines[f"s{seed}l{i}"]
+            line["x"] = round(rng.uniform(0.3, 1.3) * 100.0 / (line["mw"] * units), 3)
     return {"nodes": nodes, "lines": lines,
             "cost": {n: round(rng.uniform(10.0, 90.0), 2) for n in nodes},
             "size": {n: round(rng.uniform(80.0, 250.0), 1) for n in nodes},
             "demand": {n: {t: round(rng.uniform(0.0, 130.0), 1) for t in STEPS} for n in nodes}}
 
 
-def _database(networks: list[dict], extra: list) -> tuple[list, list]:
+def _database(networks: list[dict], extra: list, periods: tuple[str, ...] = PERIODS[:1]) -> tuple[list, list]:
     ents: list = []
     vals: list = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
                   ["solve", SOLVE, "solver_mip_gap", b64(0.0)], *extra]
     vals += [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
+    if len(periods) > 1:
+        vals += [["solve", SOLVE, "realized_periods", names(list(periods))], ["solve", SOLVE, "period_timeset", by_index("period", dict.fromkeys(periods, "2day"))],
+                 ["solve", SOLVE, "years_represented", by_index("period", dict.fromkeys(periods, 5.0))]]
     for k, net in enumerate(networks):
         ents.append(["group", f"g{k}", None])
         vals.append(["group", f"g{k}", "transfer_method", b64("dc_power_flow_n_0")])
@@ -71,17 +86,20 @@ def _database(networks: list[dict], extra: list) -> tuple[list, list]:
             kind = line["kind"]
             values = {"reactance": line["x"], "virtual_unitsize": line["mw"], "fixed_cost": line["rate"] * PER_YEAR,
                       "invest_cost": 0.0, "discount_rate": 0.0, "lifetime_technical": 40.0,
-                      "invest_method": {"fixed": "not_allowed", "new": "invest_no_limit", "linear_new": "invest_total"}.get(kind, "retire_no_limit"),
-                      "capacity_integrality_method": "integer" if kind in ("new", "old") else "linear"}
+                      "invest_method": {"fixed": "not_allowed", "new": "invest_no_limit", "linear_new": "invest_total", "renewed": "cumulative_limits"}.get(kind, "retire_no_limit"),
+                      "capacity_integrality_method": "integer" if kind in ("new", "old", "renewed") else "linear"}
             values |= {"existing": float(line["units"])} if kind in ("fixed", "old", "linear_old") else {}
             values |= {"invest_max_total": line["mw"]} if kind == "linear_new" else {}
+            if kind == "renewed":
+                values |= {"existing": 1.0, "cumulative_max_capacity": 2.0 * line["mw"], "lifetime_method": "reinvest_choice", "age_at_model_start": 35.0}
             vals += [["connection", name, key, b64(value)] for key, value in values.items()]
             vals.append(["connection", name, "availability", by_index("time", line["available"])])
     return ents, vals
 
 
-def _least_cost(net: dict, units: dict[str, int]) -> float:
-    """The least cost per hour of the network with *units* of its whole lines; the mean of the two steps, and of the lines what they have."""
+def _least_cost(net: dict, units: dict[str, int], references: "set[str] | None" = None) -> float:
+    """The least cost per hour of the network with *units* of its whole lines; the mean of the two steps, and of the lines what they have.  With
+    *references* the angles are within ± π, and 0 at these nodes."""
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     inf = highspy.kHighsInf
@@ -96,12 +114,13 @@ def _least_cost(net: dict, units: dict[str, int]) -> float:
     capacity = {}
     for name, line in net["lines"].items():
         fixed = line["mw"] * units[name] if name in units else line["mw"]
-        capacity[name] = column(line["rate"], fixed if line["kind"] in ("fixed", "new", "old") else 0.0, fixed)
+        capacity[name] = column(line["rate"], fixed if line["kind"] in ("fixed", *WHOLE) else 0.0, fixed)
     there = {name: line for name, line in net["lines"].items() if units.get(name, 1) > 0}
     for t in STEPS:
         lines = {name: line for name, line in there.items() if line["available"][t] > 0.0}
         supply = {n: (column(net["cost"][n] / 2, 0.0, net["size"][n]), column(LAST_RESORT / 2, 0.0, 2000.0)) for n in net["nodes"]}
-        angle = {n: column(0.0, -inf, inf) for n in net["nodes"]}
+        most = {n: inf if references is None else 0.0 if n in references else math.pi for n in net["nodes"]}
+        angle = {n: column(0.0, -most[n], most[n]) for n in net["nodes"]}
         flow = {name: column(0.0, -inf, inf) for name in lines}
         for name, line in lines.items():
             susceptance = 100.0 / line["x"]
@@ -139,13 +158,14 @@ def _capacity(step) -> dict[str, float]:
     return {name: line["mw"] * ((0 if line["kind"] in ("new", "linear_new") else line["units"]) + changes.get(name, 0.0)) for name, line in lines.items()}
 
 
-def _output(step) -> dict[tuple[str, str], float]:
-    """``{(unit or line, step): MW}``; of a line from the first node of the database to the second."""
-    ends = {name: tuple(line["ends"]) for seed in SEEDS for name, line in _network(seed)["lines"].items()}
+def _output(step, period: str = PERIODS[0], seeds=SEEDS) -> dict[tuple[str, str], float]:
+    """``{(unit or line, step): MW}`` in the *period*; of a line from the first node of the database to the second."""
+    ends = {name: tuple(line["ends"]) for seed in seeds for name, line in _network(seed)["lines"].items()}
     size = {p: v for p, v in utf8(step.flex_data.p_unitsize.frame).select("p", "value").iter_rows()}
     out: dict[tuple[str, str], float] = {}
     for family, sign in (("v_flow", 1.0), ("v_flow_back", -1.0)):
-        for p, s, k, t, v in utf8(step.solution.value(family)).select("p", "source", "sink", "t", "value").iter_rows():
+        for p, s, k, t, v in utf8(step.solution.value(family)).filter(pl.col("d") == period).select(
+                "p", "source", "sink", "t", "value").iter_rows():
             out[p, t] = out.get((p, t), 0.0) + sign * v * size[p] * (-1.0 if p in ends and (s, k) != ends[p] else 1.0)
     return out
 
@@ -191,3 +211,44 @@ def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
     costs = [[_cost(_network(seed), _output(step), _capacity(step)) for seed in SEEDS] for step in (relaxed, whole)]
     assert all(low <= high * (1.0 + 1e-6) for low, high in zip(*costs))
     assert sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 5
+
+
+def _plans(line: dict) -> list[tuple[int, int]]:
+    """``(units in p2020, units in p2025)`` of every plan of a whole line; a *renewed* one can keep its unit through p2020 and builds up to two in all."""
+    if line["kind"] != "renewed":
+        return [(n, n) for n in range(line["units"] + 1)]
+    return [(kept + built, built) for kept in (0, 1) for built in range(3) if kept + built <= 2]
+
+
+def test_long_lines_and_lines_that_are_built_again(tmp_path_factory) -> None:
+    """The cost of both periods against that of every set of plans: a power flow of each period with the angles within ± π."""
+    ents, vals = _database([_network(seed) for seed in HARD], [], PERIODS)
+    step = next(iter(_RUNS.get(tmp_path_factory, alt="lis_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
+    references = set(utf8(step.flex_data.node_reference_angle)["n"].to_list())
+    changes = {family: {(p, d): v for p, d, v in utf8(step.solution.value(family)).select("p", "d", "value").iter_rows()}
+               for family in ("v_invest_p", "v_divest_p")}
+    outputs = {d: _output(step, d, HARD) for d in PERIODS}
+    again = beyond = 0
+    for seed in HARD:
+        net = _network(seed)
+        whole = {name: line for name, line in sorted(net["lines"].items()) if line["kind"] in WHOLE}
+        found: dict[tuple[int, ...], float] = {}
+
+        def cost(units: tuple[int, ...]) -> float:
+            if units not in found:
+                found[units] = _least_cost(net, dict(zip(whole, units)), references)
+            return found[units]
+
+        least = min(sum(cost(tuple(units[k] for units in plan)) for k in (0, 1)) for plan in itertools.product(*map(_plans, whole.values())))
+        total = 0.0
+        for k, d in enumerate(PERIODS):
+            capacity = {}
+            for name, line in net["lines"].items():
+                built, gone = (changes[family].get((name, PERIODS[0]), 0.0) for family in ("v_invest_p", "v_divest_p"))
+                there = 0.0 if line["kind"] == "new" or (line["kind"] == "renewed" and k) else line["units"] - gone
+                capacity[name] = line["mw"] * (there + built)
+                again += k and line["kind"] == "renewed" and built > 1.5
+            total += _cost(net, outputs[d], capacity)
+        assert total == pytest.approx(least, rel=1e-6), seed
+        beyond += sum(line["x"] * line["mw"] * line["units"] / 100.0 for line in net["lines"].values()) > math.pi
+    assert again > 5 and beyond > 10, (again, beyond)

@@ -214,8 +214,11 @@ def _angle_steps(b: _Build) -> pl.DataFrame:
 
 def add_constraints(b: _Build) -> None:
     """dc_reference_angle_eq, line_in_service_{min,max}, dc_flow_eq and dc_flow_switched_{max,min}, when the DC power-flow network is
-    active."""
-    if not b.has_proc or b.v_angle is None:
+    active; without it (``reduce_network_detail_method`` *dc_power_flow*) line_in_service_max of the new lines."""
+    if not b.has_proc:
+        return
+    if b.v_angle is None:
+        _eq_line_in_service(b)
         return
     _eq_reference_angle(b)
     _eq_line_in_service(b)
@@ -250,10 +253,15 @@ def _eq_reference_angle(b: _Build) -> None:
 def _eq_line_in_service(b: _Build) -> None:
     """line_in_service_{min,max}: a switched line is in service exactly when it has capacity, and a new line has one unit at most."""
     d = b.d
-    most = getattr(d, "p_dc_line_most_units", None)
-    if most is None:
+    most = getattr(d, "p_dc_line_most_units", None) if b.v_line_in_service is not None else None
+    always = getattr(d, "p_new_line_one_unit", None)
+    always = None if always is None else always.frame
+    if most is not None and always is not None:
+        always = join_aligned(always, d.dc_line_switched, on=["p", "d"], how="anti")
+    cells = pl.concat([frame.select("p", "d") for frame in (None if most is None else most.frame, always) if frame is not None and frame.height]
+                      or [pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8})])
+    if cells.height == 0:
         return
-    cells = most.frame.select("p", "d")
     invested, retired = _capacity.process_in_service(b, cells.select("p").unique(), "_line")
     decided = {name: term for name, term in (("invested", invested), ("retired", None if retired is None else -retired)) if term is not None}
     existing = {} if d.p_process_existing_count is None else {"existing": d.p_process_existing_count}
@@ -262,19 +270,19 @@ def _eq_line_in_service(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_line_in_service[p,d] ≤ cap[p,d]                                      ∀ (p,d) ∈ dc_line_switched   (line_in_service_min)
     # cap[p,d] ≤ most_units[p,d] · v_line_in_service[p,d]                    ∀ (p,d) ∈ dc_line_switched   (line_in_service_max)
-    # cap[p,d] ≤ most_units[p,d]                 ∀ (p,d) ∈ p_dc_line_most_units, ∉ dc_line_switched       (line_in_service_max)
+    # cap[p,d] ≤ one_unit[p,d]                   ∀ (p,d) ∈ p_new_line_one_unit, ∉ dc_line_switched         (line_in_service_max)
     #   cap[p,d] = existing_count[p,d] + invested[p,d] − retired[p,d]  units in service (model/_capacity.py)
-    #   most_units = max(1, existing_count) of a new line (no existing capacity given in any period), else what the line's limits allow
-    # A line is in the network exactly when it has a unit.  A new line has one at most, also when an earlier solve built it (the last form),
-    # because its reactance is that of one unit.
-    in_service, always = {}, most.frame
-    if b.v_line_in_service is not None:
+    #   one_unit = max(1, existing_count) of a new line (no existing capacity given in any period)
+    #   most_units = one_unit of a new line, else what the line's limits allow and the line can use (_dc_network._most_units)
+    # A line is in the network exactly when it has a unit.  A new line has one at most, also when an earlier solve built it and in a solve
+    # without the power flow (the last form), because its reactance is that of one unit.
+    in_service = {}
+    if most is not None:
         b.m.add_cstr("line_in_service_min", over=d.dc_line_switched.select("p", "d"), sense="<=",
                      lhs_terms={"in_service": b.v_line_in_service, **{name: -term for name, term in decided.items()}}, rhs_terms=existing)
         in_service = {"in_service": -(b.v_line_in_service * most)}
-        always = join_aligned(most.frame, d.dc_line_switched, on=["p", "d"], how="anti")
     b.m.add_cstr("line_in_service_max", over=cells, sense="<=", lhs_terms={**decided, **in_service},
-                 rhs_terms={**({"most": Param(("p", "d"), always)} if always.height else {}),
+                 rhs_terms={**({"most": Param(("p", "d"), always)} if always is not None and always.height else {}),
                             **{name: -term for name, term in existing.items()}})
 
 

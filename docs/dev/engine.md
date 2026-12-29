@@ -526,8 +526,9 @@ For a unit, connection or storage node `e` in period `d`:
   - with `capacity_integrality_method` *integer* (`process_whole_units`) each decision column of the process (`v_invest`,
     `v_divest`, `v_divest_built`, `v_extend`) equals an integer column of its own (`model/_whole_units.py`, `wholeInvest_p`
     and the like).  An AC line of the DC power flow whose `cap` the solve can bring to 0 or up from 0 (`dc_line_switched`) also has
-    the binary `v_line_in_service` = 1 exactly when `cap` ≥ 1, and `dc_flow_switched_{max,min}` with a bound M (`p_dc_line_big_m`,
-    `flex_data/_dc_network.py`) in place of `dc_flow_eq`.  The decisions are whole, `cap` need not be: `existing` can hold a part of a unit, which an `existing` per
+    the binary `v_line_in_service` = 1 exactly when `cap` ≥ 1 (at most N, `p_dc_line_most_units`), and `dc_flow_switched_{max,min}` with a bound M
+    (`p_dc_line_big_m`, `flex_data/_dc_network.py`) in place of `dc_flow_eq`.  N and M must hold every plan of the solve: both start from
+    `_line_capacity.most_capacity`.  A new line has one unit at most (`p_new_line_one_unit`), also without the power flow.  The decisions are whole, `cap` need not be: `existing` can hold a part of a unit, which an `existing` per
     period can change from period to period, and an earlier solve that relaxes its integers hands on any size;
   - `cap[e,d] = existing[e,d] + invested[e,d] − retired[e,d]`.
 - `existing_mw[e,d]` (`p_entity_all_existing`, MW or MWh; the `existing` of

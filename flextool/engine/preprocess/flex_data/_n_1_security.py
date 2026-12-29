@@ -101,10 +101,10 @@ def _units(flex_data: FlexData, by_unit: pl.DataFrame, links: set[str]) -> dict[
     units = units_in_service(flex_data, by_unit.select(p="process").unique())
     out: dict[tuple[str, str], dict[str, float]] = {}
     if units is not None:
-        fewest = fewest_units(flex_data, links)
+        fewest = fewest_units(flex_data, links)     # one pole at least: without any there is no outage
         if fewest is not None:
             units = (units.join(fewest.lazy(), on=["p", "d"], how="left")
-                     .with_columns(value=pl.coalesce(pl.col("fewest") * pl.col("available"), "value")))
+                     .with_columns(value=pl.coalesce(pl.col("left").clip(lower_bound=1.0) * pl.col("available"), "value")))
         for p, d, t, n in units.filter(pl.col("value") > ONE_UNIT).select(*"pdt", "value").collect().sort("d", "t", "p").iter_rows():
             out.setdefault((d, t), {})[p] = n
     return out

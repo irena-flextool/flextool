@@ -218,19 +218,59 @@ def validate_whole_units(src) -> None:
         raise FlexToolConfigError("Capacity in whole units:\n  " + "\n  ".join(errors))
 
 
+def _can_be_built_again(src, cls: str, names: set[str], methods: dict[str, str]) -> set[str]:
+    """Those of *names* whose unit can go, by retirement or at the end of its life in the run, so that a later solve period builds another."""
+    lifetimes = _values(src, cls, LIFETIME_TECHNICAL)
+    chosen = _effective_values(src, cls, "lifetime_method")
+    run_years = _run_years(src)
+
+    def ends(entity: str) -> bool:
+        return (resolve_lifetime_method(chosen.get(entity, (None,))[0], entity in lifetimes) != "reinvest_automatic"
+                and min(lifetimes.get(entity, {"": 0.0}).values()) < run_years)
+
+    return {entity for entity in names if methods.get(entity) not in DIVEST_NOT_ALLOWED or ends(entity)}
+
+
 def validate_one_new_unit(src, cls: str, names: set[str]) -> None:
-    """Raise :class:`FlexToolConfigError` for the new AC lines *names* with a minimum of a period above one unit: they can have one at
-    most, because their ``reactance`` is that of one unit."""
-    if not names:
+    """The new AC lines *names* can have one unit in service at most, because their ``reactance`` is that of one unit: raise
+    :class:`FlexToolConfigError` for a minimum above one unit in a period in which a solve invests, and for a minimum of the total investment that
+    building the line once in each of these periods, or once where nothing takes it away, does not reach.  Note W-0415 where the limits allow more
+    than one unit."""
+    periods = sorted(set().union(*solve_facts(src).invest_periods.values()))
+    if not names or not periods:
         return
     methods = {e: m for e, (m, _default) in _effective_values(src, cls, "invest_method").items()}
     sizes = {e: v[0] for e, v in _explicit_values(getattr(src, "_db", src), cls, "virtual_unitsize").items() if v}
-    errors = []
-    for limit in ("invest_min_period", "cumulative_min_capacity"):
-        for entity, values in sorted(_values(src, cls, limit).items()):
-            if entity in names and methods.get(entity) in LIMIT_METHODS[limit] and max(values.values()) > sizes[entity] * (1.0 + _EPS):
-                errors.append(f"{cls} '{entity}' has {limit} {max(values.values()):g} MW, but a new AC line (modelled with the DC power flow) "
-                              f"with capacity_integrality_method integer is built as one unit of {sizes[entity]:g} MW (virtual_unitsize), whose "
-                              "reactance it has. Give each circuit as a connection of its own, or raise virtual_unitsize.")
+    lead_times = given_limit(src, cls, "construction_lead_time").own
+    again = _can_be_built_again(src, cls, names, methods)
+    own = {name: {e: values for e, values in _values(src, cls, name).items() if e in names and methods.get(e) in LIMIT_METHODS[name]}
+           for name in ("invest_min_period", "cumulative_min_capacity", "invest_min_total",
+                        "invest_max_period", "cumulative_max_capacity", "invest_max_total")}
+
+    def most(limit: str, entity: str, other: float) -> float:
+        """The largest value of the *limit* in the periods in which a solve invests; *other* without the limit."""
+        values = own[limit].get(entity)
+        if values is None:
+            return other
+        return _at(values, "", other) if limit.endswith("_total") else max(_at(values, d, 0.0) for d in periods)
+
+    errors, more = [], {}
+    for entity in sorted(names):
+        size = sizes[entity]
+        times = len(periods) if entity in again else 1
+        for limit, units in (("invest_min_period", 1), ("cumulative_min_capacity", 1), ("invest_min_total", times)):
+            if limit == "invest_min_period" and entity in lead_times:
+                continue    # a limit of the periods in which the capacity comes online
+            least = most(limit, entity, 0.0)
+            if least > units * size * (1.0 + _EPS):
+                errors.append(f"{cls} '{entity}' has {limit} {least:g} MW, but a new AC line (modelled with the DC power flow) "
+                              f"with capacity_integrality_method integer is built as one unit of {size:g} MW (virtual_unitsize), whose "
+                              f"reactance it has{f', at most {units} times in the run' if units > 1 else ''}. Give each circuit as a connection "
+                              "of its own, or raise virtual_unitsize.")
+        highest = min(most(limit, entity, math.inf) for limit in ("invest_max_period", "cumulative_max_capacity", "invest_max_total"))
+        if highest > size * (1.0 + _EPS):
+            more[entity] = "no limit" if math.isinf(highest) else f"the limits allow {highest:g} MW, one unit is {size:g} MW"
     if errors:
         raise FlexToolConfigError("Capacity in whole units:\n  " + "\n  ".join(errors))
+    if more:
+        run_warnings.note("W-0415", sorted(more), per_run=True, details=more)

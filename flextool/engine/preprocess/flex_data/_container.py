@@ -831,6 +831,7 @@ class FlexData:
     # already), the bound of |flow − susceptance · angle difference| while they are out.  None without such a line.
     dc_line_switched: pl.DataFrame | None = None                 # (p, d, new)
     p_dc_line_most_units: Param | None = None                    # (p, d)
+    p_new_line_one_unit: Param | None = None                      # (p, d) — new lines in whole units; stays without the power flow
     p_dc_line_big_m: Param | None = None                         # (p, d, t) MW
     node_reference_angle: pl.DataFrame | None = None             # (n, d)
     # N-1 security (flex_data._n_1_security): the flow of line p after outage o in the case c (the lines in service, and
