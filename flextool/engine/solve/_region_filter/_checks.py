@@ -8,6 +8,7 @@ import polars as pl
 from flextool.engine.preprocess.flex_data import FlexData
 from flextool.engine.model import _dc_power_flow, _whole_units
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.preprocess._reserve_methods import EXACT_SUBUNIT
 
 from flextool.engine.solve._region_filter._regions import _logger, process_regions
 from flextool.engine.solve._region_filter._master_side import MASTER_SIDE, _limit_groups, _user_constraint_sides
@@ -545,13 +546,15 @@ def _warn_integer_region(region: str, rdata: FlexData) -> None:
     integer_sets = [getattr(rdata, "process_exact", None)]
     if not getattr(rdata, "relax_integrality", False):
         integer_sets.append(getattr(rdata, "process_online_integer", None))
+        methods = getattr(rdata, "process_reserve_failure_method", None)
+        integer_sets.append(None if methods is None else methods.filter(pl.col("method") == EXACT_SUBUNIT))
     names = sorted(in_region & {str(p) for f in integer_sets
                                 if f is not None and f.height > 0 for p in f.get_column("p").to_list()})
     if names:
         msg = (f"Benders: region {region} has integer variables (startup_method integer, "
-               f"or exclusive_mip transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
+               f"large_failure_method exact_subunit or exclusive_mip transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
                "subproblem, which are not valid for a mixed-integer subproblem; the decomposition may stop at a "
                "wrong solution. Set reduce_unit_detail_method = integers (or a level that contains it) on the solve "
-               "to solve the regions as LPs, or use startup_method linear and a non-exact "
-               "transfer method in decomposed regions.")
+               "to solve the regions as LPs, or use startup_method linear, large_failure_method "
+               "full_subunit_always and a non-exact transfer method in decomposed regions.")
         _logger.warning(f"Warning: {msg}")   # the console handler prints it (once; no extra print)

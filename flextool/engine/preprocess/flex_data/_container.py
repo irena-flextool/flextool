@@ -740,7 +740,7 @@ class FlexData:
     p_process_reserve_upDown_node_max_share: Param | None = None        # (p, r, ud, n)
     p_process_reserve_upDown_node_large_failure_ratio_value: Param | None = None     # (p, r, ud, n)
     p_process_reserve_upDown_node_increase_reserve_ratio_value: Param | None = None  # (p, r, ud, n)
-    process_reserve_failing_unit: pl.DataFrame | None = None  # (p,), Utf8: with a large_failure_ratio one unit of these fails
+    process_reserve_failure_method: pl.DataFrame | None = None  # (p, method), Utf8: large_failure_method where it is not whole_flow
     # The number of units that a line or link had, where only this solve gives it capacity again (_line_capacity.former_count).
     p_connection_former_count: Param | None = None                      # (p, d), Utf8
     # (p, r, ud, n, d, t), MW, Utf8 keys: the reserve awards a roll of a market stage holds, fixed by the earlier

@@ -191,7 +191,7 @@ NOT_TIED = "not_tied"
 BUILT_IN_PARAMETERS: tuple[str, ...] = (
     "efficiency", "other_operational_cost", "other_operational_cost_method",
     "inflow", "penalty_up", "penalty_down", "is_non_synchronous", "unit_conversion", "constraint_charge_coeff",
-    "constraint_discharge_coeff", TIE_METHOD, "unit_size_flow", "invest_cost_flow", "fixed_cost_flow",
+    "constraint_discharge_coeff", TIE_METHOD, "unit_size_flow", "invest_cost_flow", "fixed_cost_flow", "large_failure_method",
     *FLOW_CAPACITY_COEFFS)
 #: ``{storage parameter: power of unit_conversion}`` of a built-in storage in its own unit of measure: its state
 #: node is in the node's unit, so its amounts are × c (1) and its prices per storage unit ÷ c (-1).  Shares, counts,
@@ -214,7 +214,7 @@ BUILT_IN_ENGINE_PARAMETERS: dict[str, tuple[str, str]] = {
     "efficiency": ("connection", "efficiency"),
     "unit_size_flow": ("connection", "virtual_unitsize"), "invest_cost_flow": ("connection", "invest_cost"),
     "fixed_cost_flow": ("connection", "fixed_cost"), "other_operational_cost": ("connection", "other_operational_cost"),
-    "is_non_synchronous": ("connection", "is_DC"),
+    "is_non_synchronous": ("connection", "is_DC"), "large_failure_method": ("connection", "large_failure_method"),
     "inflow": ("node", "inflow"), "penalty_up": ("node", "penalty_up"), "penalty_down": ("node", "penalty_down"),
     "constraint_charge_coeff": ("connection__node", "constraint_flow_coeff"),
     "constraint_discharge_coeff": ("connection__node", "constraint_flow_coeff"),
@@ -577,6 +577,8 @@ def _built_in(storage: str, method: str, node: str, given: Mapping[str, Any], va
                             "availability": shared["availability"],
                             "transfer_method": SIGNED_FLOW if signed else TRANSFER_METHOD[method],
                             "is_DC": str(value("is_non_synchronous") or "no")}
+    if (failure := value("large_failure_method")) is not None:
+        conn["large_failure_method"] = str(failure)
     count = given.get("number_of_existing_storages")
     if count is not None:
         conn["existing"] = count

@@ -199,6 +199,7 @@ def run(
         warn_inactive_storages,
         _scenario_time_vocab,
         validate_ladder_methods,
+        validate_large_failure_methods,
         validate_group_output_memberships,
         validate_capacity_margin_groups,
         validate_group_limit_flags,
@@ -303,6 +304,7 @@ def run(
             lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
             lambda: validate_basic_sanity(backend),
             lambda: validate_whole_units(backend),
+            lambda: validate_large_failure_methods(backend),
             lambda: validate_zero_conversion_coeff(db),
             lambda: warn_inactive_storages(db, whole_db.get("storages")),
         ))

@@ -25,15 +25,16 @@ import polars as pl
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import _leaves, flow_connection_name
 from flextool.engine.preprocess._line_graph import network_of
-from flextool.engine.preprocess._reserve_methods import RESERVE_N_1_METHODS
+from flextool.engine.preprocess._reserve_methods import EQUAL_SHARE_METHODS, RESERVE_N_1_METHODS
 from flextool.safe_names import names_among_processes
 from flextool.update_flextool.extensions import shipped_definition_default
 
 #: What fails: a line without circuits of its own; one of the circuits of a line with ``virtual_unitsize``; all of them
-#: (``circuits_fail_together``); and the same three of an ``is_DC`` connection and its units.
+#: (``circuits_fail_together``); and the same three of an ``is_DC`` connection and its units.  A link that leaves the network is LINK_UNIT where the
+#: reserve covers one of its circuits (``large_failure_method``), else LINK.
 LINE, CIRCUIT, ALL_CIRCUITS = "line", "circuit", "all_circuits"
 LINK, LINK_UNIT, LINK_ALL_UNITS = "link", "link_unit", "link_all_units"
-#: A unit or a storage; one of them where it has several (``virtual_unitsize``, ``number_of_existing_storages``).
+#: A unit or a storage; how much of it fails says its ``large_failure_method``.
 UNIT, STORAGE = "unit", "storage"
 KINDS: tuple[str, ...] = (LINE, CIRCUIT, ALL_CIRCUITS, LINK, LINK_UNIT, LINK_ALL_UNITS, UNIT, STORAGE)
 
@@ -236,6 +237,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     with_units = {c for c, v in _values(backend, "connection", "virtual_unitsize").items()
                   if any(x > 0.0 for x in _leaves(v))}
     together = _yes(backend, "connection", "circuits_fail_together")
+    by_circuit = with_units & {c for c, method in _values(backend, "connection", "large_failure_method").items() if str(method) in EQUAL_SHARE_METHODS}
     member_use = _member_use(backend, net.n_1_groups)
     dc_nodes = {n for c in net.lines for ends in net.endpoints[c] for n in ends} | set().union(*(net.group_nodes.get(g, set()) for g in net.n_1_groups))
     network = network_of(dc_nodes, [ends for c in net.lines & net.with_capacity for ends in net.endpoints[c]])
@@ -284,7 +286,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         unlisted += [(g, c, c in with_units, c in with_units & together)
                      for c in sorted({f.process for f in of_connections if f.node in nodes} & lines_of[g] - failing)]
         errors += _several_nodes(g, {f.process for f in failures[UNIT]}, unit_nodes, network)
-        injections += [(g, LINK_UNIT if kind == LINK and f.process in with_units else kind, f, False) for kind, found in failures.items() for f in found]
+        injections += [(g, LINK_UNIT if kind == LINK and f.process in by_circuit else kind, f, False) for kind, found in failures.items() for f in found]
         for f in of_connections:
             if f.process in failing and f.node in nodes:
                 kinds = (LINK, LINK_UNIT, LINK_UNIT) if f.process in net.dc_links else (LINE, CIRCUIT, ALL_CIRCUITS)

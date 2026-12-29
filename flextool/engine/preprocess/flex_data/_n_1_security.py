@@ -86,10 +86,10 @@ class _Topology:
 
 
 def _with_former_count(flex_data: FlexData, provider, source) -> None:
-    """Set ``p_connection_former_count`` of the lines and links that fail by one unit, in the N-1 outages or for a large-failure reserve."""
+    """Set ``p_connection_former_count`` of the lines and links that fail by one circuit, in the N-1 outages or for a large-failure reserve."""
     outages = _provider_get(provider, "input/n_1_outage")
     members = [] if outages is None else outages.filter(pl.col("kind").is_in([CIRCUIT, LINK_UNIT]))["process"].to_list()
-    failing = flex_data.process_reserve_failing_unit
+    failing = flex_data.process_reserve_failure_method
     if failing is not None:
         others = _frame_values(flex_data.process_unit, "p") | _frame_values(flex_data.storage_internal_entity, "e")
         members += [p for p in failing["p"].cast(pl.Utf8).to_list() if p not in others]

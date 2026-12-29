@@ -232,7 +232,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_reserve_upDown_group_penalty_reserve", "p_reserve_upDown_group_reserve_duration",
         "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
         "p_process_reserve_upDown_node_large_failure_ratio_value",
-        "p_process_reserve_upDown_node_increase_reserve_ratio_value", "process_reserve_failing_unit"),
+        "p_process_reserve_upDown_node_increase_reserve_ratio_value", "process_reserve_failure_method"),
     f"{_OVERLAY} (cumulative invest and flow limits)": (
         "ed_invest_min_period", "ed_divest_min_period", "ed_cumulative_max_capacity", "ed_cumulative_min_capacity",
         "p_group_invest_max_period", "p_group_invest_min_period", "p_group_retire_max_period",

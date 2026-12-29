@@ -96,7 +96,7 @@ from flextool.engine.preprocess.params._direct._reserves import (
     p_process_reserve_upDown_node_max_share_from_source,
     p_process_reserve_upDown_node_large_failure_ratio_value_from_source,
     p_process_reserve_upDown_node_increase_reserve_ratio_value_from_source,
-    process_reserve_failing_unit_from_source,
+    process_reserve_failure_method_from_source,
 )
 from flextool.engine.preprocess.params._direct._commodity_co2 import (
     p_co2_content_from_source,
@@ -494,7 +494,7 @@ def apply_direct_params_b(source: "InputSource",
         p_process_reserve_upDown_node_large_failure_ratio_value_from_source(source))
     flex_data.p_process_reserve_upDown_node_increase_reserve_ratio_value = (
         p_process_reserve_upDown_node_increase_reserve_ratio_value_from_source(source))
-    flex_data.process_reserve_failing_unit = process_reserve_failing_unit_from_source(source)
+    flex_data.process_reserve_failure_method = process_reserve_failure_method_from_source(source)
 
     # ``process_delayed__duration`` is produced together with the delay
     # weights by ``_derived.apply_delay_params`` (same td labels);

@@ -21,9 +21,8 @@ import polars as pl
 from polar_high import Param, Sum, Where
 
 from flextool.engine.input._axis_enums import keys_utf8, utf8_select
-from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.model import _reserve, _reserve_market
-from flextool.engine.model._common import _connection_procs, _has_rows
+from flextool.engine.model import _failure, _reserve, _reserve_market
+from flextool.engine.model._common import _has_rows
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
 from flextool.engine.preprocess.flex_data._n_1_switched import counted_in
 
@@ -121,7 +120,7 @@ def plan(d: "FlexData", limits) -> "InjectionPlan | None":
     short = counted.filter(pl.col("near").fill_null(0) < pl.col("all")).select(CELL)
     # The units left of what fails hold reserve at another node than u: the requirement row counts it, but it is not there.
     left = (holders.filter((pl.col("p") == pl.col("p_fail")) & (pl.col("n") != pl.col("u"))).select("o", *_ROW).unique()
-            .join(_with_units_left(failing), on=_ROW).select("o", "d").unique())
+            .join(_with_units_left(d, failing), on=_ROW).select("o", "d").unique())
     short = pl.concat([short, cells.join(left, on=["o", "d"], how="semi").select(CELL)])
 
     factors = shifts(d, inside.select(*CELL, "n").unique(), outages)
@@ -139,32 +138,20 @@ def plan(d: "FlexData", limits) -> "InjectionPlan | None":
     return InjectionPlan(outages, steps, inside.sort(*CELL, "p", "n"), factors, units, lines, blocks, failing)
 
 
-def _with_units_left(failing: dict) -> pl.DataFrame:
-    """``(r, ud, g, p_fail, d)``: the failing processes *failing* that can have more than one unit in some step of the period."""
-    parts = []
-    for part in failing.values():
-        rows = keys_utf8(part["fail_g"], _ROW)
-        if part["share"] is not None:
-            several = part["share"].frame.lazy().filter(pl.col("value") < 1.0).select("p_fail", "d").unique().collect()
-            parts.append(rows.join(keys_utf8(several, ["p_fail", "d"]), on="p_fail").select(*_ROW, "d"))
-        if part["full"] is not None:
-            parts.append(keys_utf8(part["full"].select(*_ROW, "d").unique(), [*_ROW, "d"]))
-    return pl.concat(parts).unique() if parts else pl.DataFrame(schema=dict.fromkeys((*_ROW, "d"), pl.Utf8))
+def _with_units_left(d: "FlexData", failing: dict) -> pl.DataFrame:
+    """``(r, ud, g, p_fail, d)``: the failing processes *failing* that can have more than one subunit in some step of the period, of which one fails."""
+    several = _failure.periods_with_subunits_left(d)
+    if several is None:
+        return pl.DataFrame(schema=dict.fromkeys((*_ROW, "d"), pl.Utf8))
+    rows = pl.concat([keys_utf8(part["fail_g"], _ROW) for part in failing.values()]).unique()
+    return rows.join(several.rename({"p": "p_fail"}), on="p_fail").select(*_ROW, "d")
 
 
-def nothing_elsewhere(d: "FlexData", part: dict) -> "pl.DataFrame | None":
-    """``(r, ud, g, p_fail)`` of one direction *part* of ``_reserve._n_1_failing``: what fails is a variable there (v_reserve_failure) that does
-    not say how much of it is at which node, so all of it is asked for at u, the safe side.  None without any."""
-    by_variable = _reserve._by_variable(part)
-    if by_variable is None or not d.relax_integrality:
-        return by_variable
-    # A connection's integer start-ups, relaxed, give the linear rule.
-    return by_variable.filter(~pl.col("p_fail").cast(pl.Utf8).is_in(_connections(d)))
-
-
-def _connections(d: "FlexData") -> list[str]:
-    procs = _connection_procs(d)
-    return [] if procs is None else procs["p"].cast(pl.Utf8).to_list()
+def nothing_elsewhere(part: dict) -> "pl.DataFrame | None":
+    """``(r, ud, g, p_fail)`` of one direction *part* of ``_reserve._n_1_failing``: what fails is a full subunit or at most one there (``_failure``), which
+    does not say how much of it is at which node, so all of it is asked for at u, the safe side.  None without any."""
+    rows = [part[name].select(_ROW) for name in ("full", "exact") if part[name] is not None]
+    return pl.concat(rows).unique(maintain_order=True) if rows else None
 
 
 def _other_ends(d: "FlexData") -> pl.DataFrame:
@@ -301,9 +288,8 @@ def add_constraints(b: "_Build") -> None:
     #   direct    = the providers in the network of u (of a line: on the side of u, after the split) that have no v_n_1_deployed (at u, or without effect on a line with a row), and
     #               the units of f itself: their reserve is at u and changes no flow
     #   elsewhere = what fails of f at the nodes of g outside this network (those with a ratio; the other end of a line), and the reserve that f loses at any other
-    #               node of g than u, with a ratio or not: (x_e + own_e) / n of the linear rule (_failure), also of a connection whose
-    #               integer start-ups the solve relaxes.  0 with v_reserve_failure (nothing_elsewhere; the safe side: more is then asked
-    #               at u), but a connection with a ratio at both ends is an error then (_elsewhere)
+    #               node of g than u, with a ratio or not: x_e + own_e, or / n with an equal share (_failure).
+    #               0 with the other methods (nothing_elsewhere; the safe side: more is then asked at u)
     # What counts for the failure of f is what can be brought to its node u.  With the requirement row of f
     # (v_n_1_replaced + shortfall ≥ loss) the deployments replace the loss but for the priced shortfall.
     # ─── EQ. ─── n_1_replaced_upper ──────────────────────────────────────────
@@ -332,10 +318,7 @@ def add_constraints(b: "_Build") -> None:
 
 
 def _elsewhere(b: "_Build") -> "tuple[dict, pl.DataFrame | None]":
-    """The terms ``elsewhere`` of n_1_replacement, and the ``(r, ud, g, p_fail)`` that have a flow in one.
-
-    Raises for a connection of several units with integer start-ups: one full unit fails, but the rows let both directions run at once, so
-    neither what is lost at one end nor a safe bound on it is a linear expression."""
+    """The terms ``elsewhere`` of n_1_replacement, and the ``(r, ud, g, p_fail)`` that have a flow in one."""
     found, d = b.n_1_injection, b.d
     node = _on_axes(b, found.outages.select("o", *_ROW, __u=pl.col("u")))
     providers = _reserve._providers_by_group(d, _reserve._group_nodes(d)).with_columns(p_fail=pl.col("p"))
@@ -352,15 +335,8 @@ def _elsewhere(b: "_Build") -> "tuple[dict, pl.DataFrame | None]":
     for ud, part in found.failing.items():
         arcs, back = away(part["fail_arcs"]), away(part["fail_back_arcs"])
         own = away(providers.join(part["fail_g"], on=_ROW, how="semi"))
-        at_u = nothing_elsewhere(d, part)
+        at_u = nothing_elsewhere(part)
         if at_u is not None:
-            refused = pl.concat([f.select(_ROW) for f in (arcs, back) if f is not None] or [at_u.clear()]).join(at_u, on=_ROW, how="semi")
-            refused = refused.filter(pl.col("p_fail").cast(pl.Utf8).is_in(_connections(d)))["p_fail"].cast(pl.Utf8).unique().sort().to_list()
-            if refused:
-                raise FlexToolConfigError(
-                    f"N-1 security: the outages of {', '.join(refused)} cannot be checked: a connection with integer start-ups and several units "
-                    "has a large_failure_ratio at both ends in one reserve group.  Give each end a reserve group of its own (reserve__upDown__group), "
-                    "or take the ratio away at one end.")
             arcs, back, own = (None if f is None else f.join(at_u, on=_ROW, how="anti") for f in (arcs, back, own))
         flows = {}
         if ends := [f.select(_ROW) for f in (arcs, back) if _has_rows(f)]:

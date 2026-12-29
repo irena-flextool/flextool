@@ -13,7 +13,7 @@ CUR/MWh.  ab imports f = 80 − gB − gC; its outage cuts A off.  Reserve is up
 * **town** (only gB, 100 MW, holds reserve, up to 50 MW): f ≤ 50: gB = 30, 2800.  No provider is behind cb: no variable at all.
 * **half** (as the town, ratio 0.5): 0.5 f ≤ 50: f = 80; 40 MW are replaced, 40 lost.
 * **export** (downward reserve, ratio at A; gA is 100 MW and holds up to 50): A loses an export of f ≤ 50: 2800.  What gB could give less does not count.
-* **one_circuit** (ab 2 × 50 MW, twice that after an outage, reserve of the town): one circuit fails: f / 2 ≤ 50 and f ≤ 100: f = 80.
+* **one_circuit** (ab 2 × 50 MW, twice that after an outage, reserve of the town, *equal_circuit_share* as in all cases with circuits): one circuit fails: f / 2 ≤ 50 and f ≤ 100: f = 80.
 * **both_circuits** (``circuits_fail_together``): all of f is lost: f ≤ 50: 2800.  **last_circuit** (1 × 100 MW): as the town.
 * **one_in_service** (2 × 50 MW, ``availability`` 0.5; gB holds nothing, gA holds enough on the wrong side): the one circuit in service is the whole line: f ≤ 0:
   gB = 80, as with 1 × 50 MW.
@@ -112,7 +112,7 @@ def _link_in_a_step() -> Model:
 
 IN_STEP_1 = by_index("time", {"t0001": 1.0, "t0002": 0.0})
 HALF_IN_STEP_2 = by_index("time", {"t0001": 1.0, "t0002": 0.5})
-PAIR = {"virtual_unitsize": 50.0, "existing": 2.0, "post_outage_rating_ratio": 2.0}
+PAIR = {"large_failure_method": "equal_circuit_share", "virtual_unitsize": 50.0, "existing": 2.0, "post_outage_rating_ratio": 2.0}
 OF_AB = [("ab (fast up)", "line")]
 #: ``{case: (model, the output of each process [MW], in both steps or in each, the outages that need reserve, the MW that ab loses)}``
 CASES = {
@@ -294,7 +294,7 @@ def test_the_last_circuit_after_an_earlier_solve_retired_the_other(tmp_path_fact
     """2 × 100 MW, of which s1 retires 100 MW (it earns 100 000 CUR/kW for them).  In s2 ab is one circuit, and its outage splits the network: only
     gA on the other side holds reserve, so f = 0 and gB = 80."""
     away = {**_COSTS, "invest_method": "retire_total", "retire_max_total": 100.0, "net_salvage_value": 100000.0}
-    model = _ratio(_bridge(ab={"virtual_unitsize": 100.0, "existing": 2.0, "post_outage_rating_ratio": 2.0, **away}))
+    model = _ratio(_bridge(ab={"large_failure_method": "equal_circuit_share", "virtual_unitsize": 100.0, "existing": 2.0, "post_outage_rating_ratio": 2.0, **away}))
     step = _two_solves(tmp_path_factory, "split_retired", _plant(model, "gB", 100.0, 60.0).reserve("gA", "A", 1.0))
     assert _mw(step, "gA") == _by_step(0.0) and _outages(step) == [("ab (fast up)", "circuit")]
 
@@ -303,7 +303,7 @@ def test_the_circuits_that_an_earlier_solve_built(tmp_path_factory) -> None:
     """1 × 100 MW, which s1 builds to the 240 MW of the demand.  In s2 one of 2.4 circuits fails: 240 / 2.4 = 100 MW, all that gB can hold (0.25 · 400),
     and the 140 MW left carry 240 (≤ 280).  Nothing is split."""
     built = {**_COSTS, "invest_method": "invest_total", "invest_max_total": 200.0, "invest_cost": 0.001}
-    model = _ratio(_bridge(ab={"virtual_unitsize": 100.0, "existing": 1.0, "post_outage_rating_ratio": 2.0, **built}, demand={"B": 240.0}))
+    model = _ratio(_bridge(ab={"large_failure_method": "equal_circuit_share", "virtual_unitsize": 100.0, "existing": 1.0, "post_outage_rating_ratio": 2.0, **built}, demand={"B": 240.0}))
     step = _two_solves(tmp_path_factory, "split_built", _plant(model, "gB", 400.0, 60.0, 0.25), reduce_system_detail_method=b64("reserves"))
     assert _mw(step, "gA") == _by_step(240.0) and _outages(step) == []
     summary, _provider, violations = reserve_requirement_report(step.flex_data, step.solution)
@@ -315,7 +315,7 @@ def test_a_splitting_line_that_is_kept_beyond_its_lifetime(tmp_path_factory, cir
     """100 MW whose lifetime ends at p2025; the solve extends it at almost no cost.  gB holds 30 MW.  One circuit: f ≤ 30.  Two: f / 2 ≤ 30, in
     both periods the same, because the line has the circuits that it had."""
     kept = {"lifetime_method": "reinvest_choice", "lifetime_technical": 5.0, "life_extension_cost": 0.01, "life_extension_years": 10.0}
-    model = _ratio(_bridge(ab={"virtual_unitsize": 100.0 / circuits, "existing": circuits, "post_outage_rating_ratio": 2.0, **kept}))
+    model = _ratio(_bridge(ab={"large_failure_method": "equal_circuit_share", "virtual_unitsize": 100.0 / circuits, "existing": circuits, "post_outage_rating_ratio": 2.0, **kept}))
     periods = ["p2020", "p2025"]
     step = _solve(tmp_path_factory, f"split_kept_{circuits:g}", _plant(model, "gB", 100.0, 60.0, 0.3),
                   ["solve", SOLVE, "period_timeset", by_index("period", dict.fromkeys(periods, "2day"))],

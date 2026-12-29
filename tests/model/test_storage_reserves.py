@@ -108,7 +108,7 @@ def _inactive_provider(cls: str, element: str, **params) -> tuple[list, list]:
 # R5: large_failure: the storage's discharge is the failure.  S full, discharging is free; large_failure_only with the
 # storage's large_failure_ratio 1 (no max_share: it offers no reserve); cheap holds at most 0.01 * 1000 = 10 MW.
 # Discharging d needs d of reserve, so the storage discharges 10 (not 15 or 22.5): a shortfall would cost 5000 per MW,
-# the energy saves only 10.  Two such storages in one entity (r5_two, 45 MW together): one of them fails, with half of the discharge d
+# the energy saves only 10.  Two such storages in one entity (r5_two, 45 MW together) with *equal_subunit_share*: one of them fails, with half of the discharge d
 # and half of the reserve o <= 45 - d that the two hold: (d + o) / 2 <= o + 10, so d <= o + 20: d 32.5, o 12.5.
 #
 # R6: increase_reserve_ratio of a storage counts its discharge and its charging draw.  dynamic_only reserve; S
@@ -169,7 +169,7 @@ CASES = {
     "r5": (_join(_round_trip(**_SIZES, storage_state_start=1.0), _group(method="large_failure_only"),
                  _provider(STORAGE, "S", large_failure_ratio=1.0), _provider(UNIT, "cheap", max_share=0.01)),
            0.0, 10.0, 0.0, 0.0),
-    "r5_two": (_join(_round_trip(**{**_SIZES, "number_of_existing_storages": 2.0}, storage_state_start=1.0),
+    "r5_two": (_join(_round_trip(**{**_SIZES, "number_of_existing_storages": 2.0}, storage_state_start=1.0, large_failure_method="equal_subunit_share"),
                      _group(method="large_failure_only"), _provider(STORAGE, "S", large_failure_ratio=1.0),
                      _provider(UNIT, "cheap", max_share=0.01)), 0.0, 32.5, 12.5, 0.0),
     "r5_twin": (_join(_twin(storage_state_start=1.0), _group(method="large_failure_only"),

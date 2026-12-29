@@ -12,6 +12,7 @@ import re
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._co2_methods import CO2_MAX_ANNUAL_METHODS, CO2_MAX_CUMULATIVE_METHODS
+from flextool.engine.preprocess._reserve_methods import WHOLE_FLOW
 from flextool import run_warnings
 from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR
@@ -19,6 +20,7 @@ from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
     _arc_values,
     _arcs,
+    _effective_values,
     _has_hit,
     _entities_with_value,
     _entity_names,
@@ -726,6 +728,25 @@ def validate_connection_startup(db, provider) -> None:
         if pv["type"] is not None and str(pv["parsed_value"]) != "no_startup" and pv["entity_byname"][0] in dc)
     if hit:
         raise FlexToolConfigError(DC_ONLINE_MESSAGE.format(names=", ".join(hit)))
+
+
+def validate_large_failure_methods(src) -> None:
+    """Stop the run on a unit or connection with a ``large_failure_ratio`` above 0 and a ``large_failure_method`` that needs the size of one
+    subunit but no ``virtual_unitsize`` above 0, all in one :class:`FlexToolConfigError`.  (A built-in storage always has its
+    ``unit_size_flow``; a *node_is_the_storage* storage has no failure of its own, and the storage view refuses its value.)"""
+    db = getattr(src, "_db", src)
+    errors: list[str] = []
+    for cls, subunit in (("unit", "subunit"), ("connection", "circuit")):
+        failing = {pv["entity_byname"][2] for pv in db.find_parameter_values(
+            entity_class_name=f"reserve__upDown__{cls}__node", parameter_definition_name="large_failure_ratio")
+            if pv["type"] is not None and any(v > 0.0 for v in _numeric_values(pv["parsed_value"]))}
+        sizes = _explicit_values(db, cls, "virtual_unitsize")
+        for entity, (method, _default) in sorted(_effective_values(src, cls, "large_failure_method").items()):
+            if method != WHOLE_FLOW and entity in failing and not any(v > 0.0 for v in sizes.get(entity, ())):
+                errors.append(f"{cls} '{entity}' has large_failure_method {method}, which needs the size of one {subunit}: give it a virtual_unitsize "
+                              f"above 0 (existing is then a number of {subunit}s), or use {WHOLE_FLOW}.")
+    if errors:
+        raise FlexToolConfigError("Reserve for a large failure:\n  " + "\n  ".join(errors))
 
 
 def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:

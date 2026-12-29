@@ -45,19 +45,31 @@ from flextool.engine.model._reserve import _group_nodes, _n_1_failing, reserve_s
 from tests.db_utils import named_apart
 from tests.engine._lp_rows import assert_same_lp, lp_by_name
 from tests.engine._unit_db import RunCache, b64, build, utf8
-from tests.engine.test_reserve_one_unit_fails import (
-    AVAILABLE, LINK, PROVIDER, ROLLING, SOLVE, _consumer, _link, _mw, _near, _report, _steps, _times, _town,
+from tests.engine.test_reserve_equal_share import (
+    AVAILABLE, LINK, PROVIDER, ROLLING, SOLVE, _mw, _near, _report, _steps, _times, _town,
 )
 
 pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
-INTEGER = {"startup_method": "integer", "startup_cost": 1.0}
+INTEGER = {"startup_method": "integer", "startup_cost": 1.0, "large_failure_method": "exact_subunit"}
 BINARY = "v_full_unit_fails"
 
 
 def _plant(load, **kwargs) -> tuple[list, list]:
     return _town(load, plant={**INTEGER, **kwargs.pop("plant", {})}, **kwargs)
+
+
+def _consumer() -> tuple[list, list]:
+    entities, values = _town(-300.0, ud="down", plant={
+        **INTEGER, "min_load": 0.4, "conversion_method": "min_load_efficiency", "efficiency": 0.5,
+        "efficiency_at_min_load": 0.4})
+    out = ["unit__outputNode", ["plant", "town"], None]
+    entities = [["unit__inputNode", *e[1:]] if e == out else e for e in entities] + [
+        ["node", "sea", None], ["unit__outputNode", ["plant", "sea"], None]]
+    values = [v for v in values if v[:2] != out[:2]] + [
+        ["node", "sea", "node_type", b64("balance")], ["node", "sea", "inflow", b64(-120.0)]]
+    return entities, values
 
 
 def _run(tmp_path_factory, alt: str, cases: dict, steps: int, extra=()) -> dict:
@@ -101,8 +113,7 @@ def _with_minimum() -> tuple[list, list]:
 
 def _consumer_and_heat() -> dict:
     entities, values = _consumer()
-    changed = {("sea", "inflow"): _times([-120.0, -50.0]), ("town", "inflow"): b64(-100.0), ("g2", "existing"): b64(1000.0),
-               ("plant", "startup_method"): b64("integer")}
+    changed = {("sea", "inflow"): _times([-120.0, -50.0]), ("town", "inflow"): b64(-100.0), ("g2", "existing"): b64(1000.0)}
     consumer = entities, [[*v[:3], changed.get((v[1], v[2]), v[3])] if isinstance(v[1], str) else v for v in values]
     entities, values = _plant([150.0, 50.0])
     heat = [entities + [["node", "fuel", None], ["unit__inputNode", ["plant", "fuel"], None], ["node", "heat", None],
@@ -121,50 +132,12 @@ def test_the_draw_and_the_outputs_of_a_full_unit(tmp_path_factory) -> None:
     assert _report(step, "heat", "requirement_n_1") == _near(100.0, 80.0)
 
 
-def _circuits(method: str) -> tuple[list, list]:
-    entities, values = _link()
-    return entities, values + [["connection", "link", "transfer_method", b64(method)],
-                               *(["connection", "link", name, b64(v)] for name, v in INTEGER.items())]
-
-
-def test_one_circuit_with_integer_start_ups(tmp_path_factory) -> None:
-    cases = {"two": _circuits("regular"), "one": _circuits("no_losses_no_variable_cost")}
-    (step,) = _run(tmp_path_factory, "oif_circuits", cases, 1).values()
-    for case in cases:
-        assert _report(step, case, "requirement_n_1") == _near(100.0)
-        assert _report(step, case, "shortfall") == _near(50.0)
-        assert _mw(step, f"g2_{case}") == _near(0.0)
-
-
-def _more_circuits(share: float | None, *, both: bool = False) -> tuple[list, list]:
-    """The link with 3 circuits that carry 300 MW."""
-    entities, values = _circuits("regular")
-    changed = {("link", "existing"): 3.0, ("town", "inflow"): -300.0, ("g2", "existing"): 200.0}
-    values = [[*v[:3], b64(changed[v[1], v[2]])] if isinstance(v[1], str) and (v[1], v[2]) in changed else v for v in values
-              if v[:3] != [LINK, ["rs", "up", "link", "town"], "max_share"]]
-    if both:
-        entities = [*entities, ["group__node", ["g", "a"], None], [LINK, ["rs", "up", "link", "a"], None]]
-        values += [[LINK, ["rs", "up", "link", "a"], "large_failure_ratio", b64(1.0)], [LINK, ["rs", "up", "link", "a"], "max_share", b64(0.0)]]
-    return entities, values + ([] if share is None else [[LINK, ["rs", "up", "link", "town"], "max_share", b64(share)]])
-
-
-def test_a_circuit_carries_one_direction(tmp_path_factory) -> None:
-    cases = {"held": _more_circuits(None), "none": _more_circuits(0.0), "both": _more_circuits(0.0, both=True)}
-    (step,) = _run(tmp_path_factory, "oif_directions", cases, 1).values()
-    scale = dict(utf8(reserve_shortfall_scale(step.flex_data).frame.lazy().collect()).select("g", "value").iter_rows())
-    for case in cases:
-        assert _mw(step, f"link_{case}")[0] == pytest.approx(300.0), case
-        assert _report(step, case, "requirement_n_1") == _near(100.0), case
-        assert _report(step, case, "shortfall") == _near(0.0), case
-        assert scale[f"g_{case}"] == pytest.approx(100.0), case
-
-
 def _idle_consumer(units: float) -> tuple[list, list]:
     """The consumer with a *fixed* output, a minimum uptime and nothing that holds reserve; one of its *units* is away in the third hour."""
     available = (units - 1.0) / units
     entities, values = _consumer()
     changed = {("sea", "inflow"): _times([0.0, *(-100.0 * v for v in (units, units - 1.0, units))]), ("town", "inflow"): b64(-1000.0),
-               ("g2", "existing"): b64(2000.0), ("plant", "startup_method"): b64("integer"), ("plant", "existing"): b64(units)}
+               ("g2", "existing"): b64(2000.0), ("plant", "existing"): b64(units)}
     values = [[*v[:3], changed.get((v[1], v[2]), v[3])] if isinstance(v[1], str) else v for v in values
               if v[2] not in ("max_share", "penalty_reserve")]
     arc = ["unit__node__profile", ["plant", "sea", "all"]]
@@ -192,7 +165,7 @@ def test_units_online_that_are_not_available_draw_their_section(tmp_path_factory
 def _two_inputs(shares: tuple = (None, None), ratio: float = 1.0) -> tuple[list, list]:
     """The consumer without its part-load curve, with coal as a second input: 200 MW of output from 400 MW of power and coal."""
     entities, values = _consumer()
-    changed = {("sea", "inflow"): b64(-200.0), ("town", "inflow"): b64(-1000.0), ("g2", "existing"): b64(2000.0), ("plant", "startup_method"): b64("integer")}
+    changed = {("sea", "inflow"): b64(-200.0), ("town", "inflow"): b64(-1000.0), ("g2", "existing"): b64(2000.0)}
     values = [[*v[:3], changed.get((v[1], v[2]), v[3])] if isinstance(v[1], str) else v for v in values
               if v[2] not in ("conversion_method", "efficiency_at_min_load")]
     coal = [PROVIDER, ["rs", "down", "plant", "coal"]]
@@ -206,7 +179,7 @@ def _two_inputs(shares: tuple = (None, None), ratio: float = 1.0) -> tuple[list,
 def test_one_unit_shares_its_input_among_its_fuels(tmp_path_factory) -> None:
     cases = {"free": _two_inputs(), "limited": _two_inputs((0.7, 0.5), 0.5)}
     (step,) = _run(tmp_path_factory, "oif_fuels", cases, 1).values()
-    failing = _n_1_failing(step.flex_data, _group_nodes(step.flex_data))["down"]["full"]
+    failing = _n_1_failing(step.flex_data, _group_nodes(step.flex_data))["down"]["exact"]
     full = dict(failing.select(pl.col("g").cast(pl.Utf8), "full").iter_rows())
     assert full == {"g_free": pytest.approx(200.0), "g_limited": pytest.approx(170.0)}
     assert _report(step, "free", "requirement_n_1") == _near(200.0)
@@ -269,30 +242,6 @@ def test_a_shortfall_is_the_smaller_loss(tmp_path_factory) -> None:
     assert [_report(step, c, "shortfall") for c in cases] == [_near(90.0), _near(100.0)]
 
 
-@pytest.mark.parametrize("level", ["integers", "integers_min_limits", "online", "online_ramps"])
-def test_a_solve_without_integers_divides_by_the_units(tmp_path_factory, level) -> None:
-    """The linear rule at every level, with own reserve too: load 90, own o ≤ 30: (90 + o) / 3 ≤ o + g2."""
-    cases = {"load": TWO_STEPS["load"], "own": _plant(90.0, share=0.1, g2_share=0.2), "away": TWO_STEPS["away"], "floor": TWO_STEPS["floor"]}
-    (step,) = _run(tmp_path_factory, f"oif_{level}", cases, 2, _reduced(level)).values()
-    assert not any(v.integer for v in step.solution._vars.values())
-    assert _report(step, "load", "requirement_n_1") == _near(80.0, 30.0)
-    assert _report(step, "away", "requirement_n_1") == _near(100.0, 45.0)
-    assert _report(step, "floor", "requirement_n_1") == _near(80.0, 50.0)
-    assert _mw(step, "plant_own") == _near(90.0, 90.0)
-    assert [_report(step, c, "shortfall") for c in cases] == [_near(0.0, 0.0)] * 4
-    solved = _run(tmp_path_factory, "oif_integers", cases, 2, _reduced("integers"))
-    assert step.obj == pytest.approx(next(iter(solved.values())).obj, rel=1e-9)
-
-
-def test_relaxed_integers_are_linear_units(tmp_path_factory) -> None:
-    """The online case m = 0.4 of the linear units, with *integer* start-ups and the level *integers*: 1.5 units, 50 MW in the middle step."""
-    town = _town([300.0, 120.0, 300.0], g2={"availability": [1.0, 0.5, 1.0]},
-                 plant={"startup_method": "integer", "startup_cost": 100.0, "min_load": 0.4})
-    (step,) = _run(tmp_path_factory, "oif_relaxed", {"m": town}, 3, _reduced("integers")).values()
-    assert utf8(step.solution.value("v_online_integer")).sort("t")["value"].to_list() == _near(3.0, 1.5, 3.0)
-    assert _report(step, "m", "requirement_n_1") == _near(100.0, 50.0, 100.0)
-
-
 @pytest.mark.parametrize("shape", ["constant", "time"])
 def test_a_rolling_run_and_the_shapes_of_availability(tmp_path_factory, shape) -> None:
     availability = AVAILABLE if shape == "constant" else [AVAILABLE, AVAILABLE]
@@ -320,10 +269,10 @@ def _chain(first: dict, **plant) -> tuple[list, list]:
 def test_integers_in_one_of_two_solves(tmp_path_factory) -> None:
     entities, values = _chain({"reduce_unit_detail_method": "integers"})
     solved, _folder, _scenario = _RUNS.get(tmp_path_factory, alt="oif_chain", base_chain=["init"], entities=entities, values=values)
-    assert [_report(step, "c", "requirement_n_1") for step in solved.values()] == [_near(80.0), _near(100.0)]
+    assert [_report(step, "c", "requirement_n_1") for step in solved.values()] == [_near(100.0), _near(100.0)]
 
 
-@pytest.mark.parametrize("level, first", [("none", 140.0), ("integers", 120.0)])
+@pytest.mark.parametrize("level, first", [("none", 140.0), ("integers", 100.0)])
 def test_capacity_of_the_same_solve_fails_with_the_unit(tmp_path_factory, level, first) -> None:
     entities, values = _chain({"reduce_unit_detail_method": level, "invest_periods": None, "realized_invest_periods": None}, existing=2.0,
                               invest_method="invest_total", invest_min_total=100.0, invest_max_total=100.0, invest_cost=1.0,
@@ -336,11 +285,15 @@ def test_capacity_of_the_same_solve_fails_with_the_unit(tmp_path_factory, level,
 
 
 def test_one_decision_per_coarse_step(tmp_path_factory) -> None:
-    from tests.engine.test_reserve_one_unit_fails import _liquefier
+    from tests.engine.test_reserve_equal_share import _liquefier
 
-    step = _liquefier(tmp_path_factory, "oif_coarse", existing=3.0, virtual_unitsize=5.0, startup_method="integer", startup_cost=1.0)
+    unit = dict(existing=3.0, virtual_unitsize=5.0, startup_method="integer", startup_cost=1.0)
+    step = _liquefier(tmp_path_factory, "oif_coarse", large_failure_method="exact_subunit", **unit)
     assert _binaries(step) == 7
     assert len([r for r in lp_by_name(step)[0] if r.startswith("reserve_failure_full_up[")]) == 168
+    step = _liquefier(tmp_path_factory, "oif_coarse_online", large_failure_method="full_subunit_when_online", **unit)
+    assert step.solution._vars["v_any_subunit_online"].frame.height == 7
+    assert len([r for r in lp_by_name(step)[0] if r.startswith("reserve_failure_any_online[")]) == 7
 
 
 def test_forecasts_decide_for_themselves(tmp_path_factory) -> None:
@@ -374,6 +327,33 @@ def test_forecasts_decide_for_themselves(tmp_path_factory) -> None:
 # ─── random plants against a model of the test's own ───────────────────────
 
 STEPS = 3
+METHODS = ("whole_flow", "equal_subunit_share", "full_subunit_always", "full_subunit_when_online", "exact_subunit")
+
+
+def _counts_as(method: str, startup: str) -> str:
+    return "full_subunit_always" if method == "full_subunit_when_online" and startup != "integer" else method
+
+
+def _must_cover(h: highspy.Highs, method: str, reserve, loss, own, *, full: float, part: float, subunits: float, online, most: float) -> None:
+    """The rule of *method* on *h*: *reserve*, all of the group with the shortfall and the plant's *own*, covers what fails.  *full*: the most of one subunit,
+    its own reserve included, *part*: how much of it is there; *subunits* in service; *online* of the plant, at most *most*."""
+    big = 1.0e4
+    total = h.addVariable(lb=0.0)
+    h.addConstr(reserve - total >= 0.0)
+    if method == "whole_flow":
+        h.addConstr(total - loss - own >= 0.0)
+    elif method in ("equal_subunit_share", "equal_circuit_share"):
+        h.addConstr(max(1.0, subunits) * total - loss - own >= 0.0)
+    elif method == "full_subunit_always":
+        h.addConstr(total >= full * part)
+    else:
+        z = h.addVariable(lb=0.0, ub=1.0, type=highspy.HighsVarType.kInteger)
+        if method == "full_subunit_when_online":
+            h.addConstr(most * z - online >= 0.0)
+            h.addConstr(total - full * part * z >= 0.0)
+        else:
+            h.addConstr(total - loss - own + big * z >= 0.0)
+            h.addConstr(total - big * z >= full - big)
 
 
 def _random_case(seed: int) -> dict:
@@ -385,7 +365,8 @@ def _random_case(seed: int) -> dict:
         available = [r.choice([1.0, 0.75, 2.0 / 3.0, 0.5, 0.34, 0.0]) for _ in range(STEPS)] if varies else [r.choice([1.0, 0.6])] * STEPS
         plants[name] = {"size": r.choice([50.0, 100.0]), "count": r.choice([1.0, 2.0, 3.0, 5.0]), "available": available,
                         "min_load": r.choice([0.0, 0.3, 0.6]), "cost": 10.0 + 4.0 * i, "share": r.choice([0.0, 0.1, 0.3]),
-                        "reliability": r.choice([1.0, 0.8]), "ratio": r.choice([1.0, 1.2, 0.5])}
+                        "reliability": r.choice([1.0, 0.8]), "ratio": r.choice([1.0, 1.2, 0.5]), "method": METHODS[(seed + i) % 5],
+                        "startup": r.choice(["integer", "integer", "linear", "no_startup"])}
     return {"plants": plants, "load": [float(r.choice([40, 90, 150, 240, 380])) for _ in range(STEPS)],
             "g2_share": r.choice([0.2, 0.5, 0.9]), "penalty": r.choice([5000.0, 25.0])}
 
@@ -399,7 +380,8 @@ def _random_town(case: dict) -> tuple[list, list]:
         entities += [["unit", name, None], ["unit__outputNode", [name, "town"], None], [*link, None]]
         values += [["unit__outputNode", [name, "town"], "other_operational_cost", b64(p["cost"])], [*link, "max_share", b64(p["share"])],
                    [*link, "large_failure_ratio", b64(p["ratio"])], [*link, "reliability", b64(p["reliability"])],
-                   ["unit", name, "startup_method", b64("integer")], ["unit", name, "virtual_unitsize", b64(p["size"])],
+                   ["unit", name, "startup_method", b64(p["startup"])], ["unit", name, "virtual_unitsize", b64(p["size"])],
+                   ["unit", name, "large_failure_method", b64(p["method"])],
                    ["unit", name, "existing", b64(p["count"])], ["unit", name, "min_load", b64(p["min_load"])],
                    ["unit", name, "availability", _times(p["available"])]]
     entities += [["unit", "g3", None], ["unit__outputNode", ["g3", "town"], None]]
@@ -409,7 +391,7 @@ def _random_town(case: dict) -> tuple[list, list]:
 
 def _least_cost(case: dict) -> float:
     """The cost of the case by a mixed-integer model that knows nothing of the engine's rows."""
-    total, big = 0.0, 1.0e4
+    total = 0.0
     for t in range(STEPS):
         h = highspy.Highs()
         h.silent()
@@ -417,20 +399,23 @@ def _least_cost(case: dict) -> float:
         run2, run3, short = (h.addVariable(lb=0.0, obj=c) for c in (50.0, 200.0, case["penalty"]))
         held2 = h.addVariable(lb=0.0, ub=100.0 * case["g2_share"])
         h.addConstr(run2 + held2 <= 100.0)
-        out, held = {}, {}
+        out, held, online = {}, {}, {}
         for name, p in case["plants"].items():
             out[name], held[name] = h.addVariable(lb=0.0, obj=p["cost"]), h.addVariable(lb=0.0, ub=p["share"] * p["count"] * p["size"])
-            online = h.addVariable(lb=0.0, ub=p["count"], type=highspy.HighsVarType.kInteger)
             h.addConstr(out[name] + held[name] <= p["available"][t] * p["count"] * p["size"])
-            h.addConstr(out[name] + held[name] <= p["size"] * online)
-            h.addConstr(out[name] >= p["min_load"] * p["size"] * online)
+            if p["startup"] == "no_startup":
+                continue
+            kind = highspy.HighsVarType.kInteger if p["startup"] == "integer" else highspy.HighsVarType.kContinuous
+            online[name] = h.addVariable(lb=0.0, ub=p["count"], type=kind)
+            h.addConstr(out[name] + held[name] <= p["size"] * online[name])
+            h.addConstr(out[name] >= p["min_load"] * p["size"] * online[name])
         h.addConstr(sum(out.values()) + run2 + run3 == case["load"][t])
+        reserve = held2 + short + sum(p["reliability"] * held[name] for name, p in case["plants"].items())
         for name, p in case["plants"].items():
-            can_hold = p["reliability"] if p["share"] > 0.0 else 0.0
-            full = h.addVariable(lb=0.0, ub=1.0, type=highspy.HighsVarType.kInteger)
-            others = held2 + short + sum(q["reliability"] * held[other] for other, q in case["plants"].items() if other != name)
-            h.addConstr(others + big * full - p["ratio"] * out[name] >= 0.0)      # it fails with its own reserve
-            h.addConstr(others + p["reliability"] * held[name] - big * full >= p["size"] * max(p["ratio"], can_hold) - big)
+            subunits = p["available"][t] * p["count"]
+            _must_cover(h, _counts_as(p["method"], p["startup"]), reserve, p["ratio"] * out[name], p["reliability"] * held[name],
+                        full=p["size"] * max(p["ratio"], p["reliability"] if p["share"] > 0.0 else 0.0), part=min(1.0, subunits), subunits=subunits,
+                        online=online.get(name), most=p["count"])
         h.minimize()
         assert h.getModelStatus() == highspy.HighsModelStatus.kOptimal
         total += h.getInfo().objective_function_value
@@ -438,7 +423,7 @@ def _least_cost(case: dict) -> float:
 
 
 def test_random_plants_against_a_model_of_its_own(tmp_path_factory) -> None:
-    random_cases = {f"r{seed}": _random_case(seed) for seed in range(30)}
+    random_cases = {f"r{seed}": _random_case(seed) for seed in range(60)}
     (step,) = _run(tmp_path_factory, "oif_random", {c: _random_town(case) for c, case in random_cases.items()}, STEPS).values()
     costs = {name: p["cost"] for name, p in random_cases["r0"]["plants"].items()} | {"g2": 50.0, "g3": 200.0}
     sizes = dict(utf8(step.flex_data.p_unitsize.frame.lazy().collect()).select("p", "value").iter_rows())
@@ -452,7 +437,7 @@ def test_random_plants_against_a_model_of_its_own(tmp_path_factory) -> None:
         shortfalls += any(s > 1.0 for s in short)
         found[case] += data["penalty"] * sum(short)
     assert found == {case: pytest.approx(_least_cost(data), rel=1e-6, abs=1e-2) for case, data in random_cases.items()}
-    assert 3 < shortfalls < 28 and _binaries(step) > 50
+    assert 6 < shortfalls < 56 and _binaries(step) > 25 and step.solution._vars["v_any_subunit_online"].frame.height > 10
 
 
 # ─── random flows: a consumer with a part-load curve, a unit with two inputs, a link ───
@@ -466,13 +451,13 @@ def _random_flows(seed: int) -> dict:
     away.  In a town with too much power (``dump`` costs 30 CUR/MWh) the idle draw of units that are not available is worth something."""
     r = random.Random(1000 + seed)
 
-    def plant(shares) -> dict:
-        return {"size": r.choice([50.0, 100.0]), "count": r.choice([2.0, 3.0, 3.0, 1.0]), "share": r.choice(shares), "reliability": r.choice([1.0, 0.8]),
+    def plant(shares, methods=METHODS, startups=("integer", "integer", "linear")) -> dict:
+        return {"method": methods[seed % len(methods)], "startup": r.choice(startups), "size": r.choice([50.0, 100.0]), "count": r.choice([2.0, 3.0, 3.0, 1.0]), "share": r.choice(shares), "reliability": r.choice([1.0, 0.8]),
                 "available": [r.choice([1.0, 1.0, 0.75, 2.0 / 3.0, 0.5, 1.0 / 3.0]) for _ in range(STEPS)]}
 
     return {"press": plant([0.0, 0.0, 0.2]) | {"ratio": r.choice([1.0, 1.2])},
-            "mix": plant([0.0, 0.0, 0.2]) | {"ratios": (1.0, r.choice([1.0, 0.5])), "caps": (r.choice([1.0, 0.6]), r.choice([1.0, 0.7]))},
-            "link": plant([1.0]) | {"ratio": r.choice([1.0, 1.2, 0.5])},
+            "mix": plant([0.0, 0.0, 0.2], METHODS[seed // 5 % 5:] + METHODS[:seed // 5 % 5], ("integer", "linear", "no_startup")) | {"ratios": (1.0, r.choice([1.0, 0.5])), "caps": (r.choice([1.0, 0.6]), r.choice([1.0, 0.7]))},
+            "link": plant([1.0], ("equal_circuit_share", "whole_flow"), ("integer", "linear", "no_startup")) | {"ratio": r.choice([1.0, 1.2, 0.5])},
             "town": [float(r.choice([500, 250, 0, -100, -250])) for _ in range(STEPS)], "sea": [float(r.choice([40, 100, 120, 200, 300])) for _ in range(STEPS)],
             "heat": [float(r.choice([30, 90, 150])) for _ in range(STEPS)], "g2_share": r.choice([0.2, 0.5, 0.9]), "penalty": r.choice([5000.0, 40.0])}
 
@@ -495,19 +480,20 @@ def _flow_town(case: dict) -> tuple[list, list]:
         values += [["unit", unit, "existing", b64(200.0 if unit == "g2" else 2000.0)], [*arc, "other_operational_cost", b64(COSTS[unit])]]
     for name in ("press", "mix"):
         entities.append(["unit", name, None])
-        values += [["unit", name, "startup_method", b64("integer")], ["unit", name, "efficiency", b64(0.5)]]
+        values.append(["unit", name, "efficiency", b64(0.5)])
     values += [["unit", "press", "conversion_method", b64("min_load_efficiency")], ["unit", "press", "efficiency_at_min_load", b64(0.4)],
                ["unit", "press", "min_load", b64(0.4)], ["unit__inputNode", ["mix", "coal"], "other_operational_cost", b64(COSTS["coal"])]]
     entities += [["unit__inputNode", ["press", "town"], None], ["unit__outputNode", ["press", "sea"], None], ["unit__outputNode", ["mix", "heat"], None],
                  ["connection", "link", None], ["connection__node__node", ["link", "a", "town"], None]]
-    values += [["connection", "link", "startup_method", b64("integer")], ["connection", "link", "transfer_method", b64("regular")],
+    values += [["connection", "link", "transfer_method", b64("regular")],
                ["connection", "link", "other_operational_cost", b64(COSTS["link"])]]
     for node, cap in zip(("town", "coal"), case["mix"]["caps"]):
         entities.append(["unit__inputNode", ["mix", node], None])
         values.append(["unit__inputNode", ["mix", node], "input_share_max", b64(cap)])
     for name, cls in (("press", "unit"), ("mix", "unit"), ("link", "connection")):
         p = case[name]
-        values += [[cls, name, "virtual_unitsize", b64(p["size"])], [cls, name, "existing", b64(p["count"])], [cls, name, "availability", _times(p["available"])]]
+        values += [[cls, name, "virtual_unitsize", b64(p["size"])], [cls, name, "existing", b64(p["count"])], [cls, name, "availability", _times(p["available"])],
+                   [cls, name, "startup_method", b64(p["startup"])], [cls, name, "large_failure_method", b64(p["method"])]]
     fails = [(PROVIDER, "down", "press", "town", case["press"]["ratio"]), (LINK, "up", "link", "town", case["link"]["ratio"]),
              *((PROVIDER, "down", "mix", node, ratio) for node, ratio in zip(("town", "coal"), case["mix"]["ratios"]))]
     for cls, direction, name, node, ratio in fails:
@@ -547,7 +533,7 @@ def _most_of_a_mixer(p: dict) -> float:
 
 def _least_cost_of_flows(case: dict) -> float:
     """The cost of the case by a mixed-integer model that knows nothing of the engine's rows."""
-    total, big = 0.0, 1.0e4
+    total = 0.0
     press, mix, link = (case[k] for k in ("press", "mix", "link"))
     held = {k: case[k]["reliability"] if case[k]["share"] > 0.0 else 0.0 for k in ("press", "mix", "link")}
     for t in range(STEPS):
@@ -556,9 +542,11 @@ def _least_cost_of_flows(case: dict) -> float:
         up, down = (h.addVariable(lb=0.0, ub=200.0 * case["g2_share"]) for _ in range(2))
         h.addConstr(v["g2"] + up <= 200.0)
         h.addConstr(down <= v["g2"])
-        online = {k: h.addVariable(lb=0.0, ub=case[k]["count"], type=highspy.HighsVarType.kInteger) for k in ("press", "mix", "link")}
+        online = {k: h.addVariable(lb=0.0, ub=case[k]["count"], type=highspy.HighsVarType.kInteger if case[k]["startup"] == "integer"
+                                   else highspy.HighsVarType.kContinuous) for k in ("press", "mix", "link")}
         built = {k: case[k]["count"] * case[k]["size"] * case[k]["available"][t] for k in online}
-        run = {k: case[k]["size"] * online[k] for k in online}
+        # Without start-ups what is built runs.
+        run = {k: built[k] if case[k]["startup"] == "no_startup" else case[k]["size"] * online[k] for k in online}
         sea, more = h.addVariable(lb=0.0), h.addVariable(lb=0.0, ub=press["share"] * press["count"] * press["size"] * (SLOPE + SECTION))
         drawn = SLOPE * sea + SECTION * run["press"]
         h.addConstr(sea >= 0.4 * run["press"])
@@ -588,10 +576,12 @@ def _least_cost_of_flows(case: dict) -> float:
                 ("press", "down", press["ratio"] * drawn, press["size"] * (SLOPE + SECTION) * max(press["ratio"], held["press"])),
                 ("mix", "down", mix["ratios"][0] * fuels[0] + mix["ratios"][1] * fuels[1], _most_of_a_mixer(mix)),
                 ("link", "up", link["ratio"] * there, link["size"] * max(link["ratio"], held["link"]))):
-            z = h.addVariable(lb=0.0, ub=1.0, type=highspy.HighsVarType.kInteger) if case[name]["count"] > 1.0 else None
-            h.addConstr(reserve[direction] - flow - own[name] + (0.0 if z is None else big * z) >= 0.0)      # it fails with its own reserve
-            if z is not None:
-                h.addConstr(reserve[direction] - big * z >= full - big)
+            p = case[name]
+            subunits = p["count"] * p["available"][t]
+            # The power of ``press`` with all subunits online: the idle draw does not depend on what is available.
+            part = p["count"] * (SLOPE * p["available"][t] + SECTION) / (SLOPE + SECTION) if name == "press" else subunits
+            _must_cover(h, _counts_as(p["method"], p["startup"]), reserve[direction], flow, own[name], full=full, part=min(1.0, part), subunits=subunits,
+                        online=online[name], most=p["count"])
         total += h.solved()
     return total
 
@@ -618,7 +608,7 @@ def _loss_of_one_unit(case: dict, name: str, online: float, flows: list[float], 
 
 
 def test_random_flows_against_a_model_of_its_own(tmp_path_factory) -> None:
-    cases = {f"f{seed}": _random_flows(seed) for seed in range(40)}
+    cases = {f"f{seed}": _random_flows(seed) for seed in range(75)}
     (step,) = _run(tmp_path_factory, "oif_flows_random", {c: _flow_town(case) for c, case in cases.items()}, STEPS).values()
     from flextool.engine.output._reserve_report import reserve_requirement_report
 
@@ -640,20 +630,17 @@ def test_random_flows_against_a_model_of_its_own(tmp_path_factory) -> None:
         found[case] += cases[case]["penalty"] * short
     assert found == {case: pytest.approx(_least_cost_of_flows(data), rel=1e-6, abs=1e-2) for case, data in cases.items()}
 
-    idle = 0
+    idle = checked = 0
     for (process, t), count in online.items():
         name, case = process.rsplit("_", 1)
-        if count == 0:
+        if count == 0 or name == "link" or cases[case][name]["method"] not in METHODS[2:]:
             continue
-        p, arcs = cases[case][name], {"press": (("town", "sea"),), "mix": (("town", "mix"), ("coal", "mix")), "link": (("a", "town"),)}[name]
+        p, arcs = cases[case][name], {"press": (("town", "sea"),), "mix": (("town", "mix"), ("coal", "mix"))}[name]
         flows = [value for source, sink in arcs for (q, a, b, u), value in flow.items() if (q, a, b, u) == (process, source, sink, t)]
         nodes = ("town", "coal") if name == "mix" else ("town",)
-        direction = "up" if name == "link" else "down"
-        held = [sum(value for (q, n, ud, u), value in reserve.items() if (q, n, u) == (process, node, t) and ud.startswith(direction)) for node in nodes]
-        if name == "link":
-            # What the circuits hold by stopping a flow away from the town belongs to circuits that bring nothing.
-            held = [min(held[0], max(0.0, count - flows[0]))]
+        held = [sum(value for (q, n, ud, u), value in reserve.items() if (q, n, u) == (process, node, t) and ud.startswith("down")) for node in nodes]
         assert len(flows) == len(nodes), process
         idle += name == "press" and count > p["count"] * p["available"][int(t[1:]) - 1] + 1e-6
-        assert covered[case, direction, t] >= _loss_of_one_unit(cases[case], name, count, flows, held) - 1e-4, (process, t)
-    assert idle > 5 and 10 < summary.filter(pl.col("shortfall") > 1.0).height < summary.height - 10
+        checked += 1
+        assert covered[case, "down", t] >= _loss_of_one_unit(cases[case], name, count, flows, held) - 1e-4, (process, t)
+    assert idle > 5 and checked > 40 and 10 < summary.filter(pl.col("shortfall") > 1.0).height < summary.height - 10

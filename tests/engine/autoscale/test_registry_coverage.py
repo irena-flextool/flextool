@@ -291,8 +291,8 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "n_1_injection_rating_forward", "n_1_injection_rating_back",
     # _reserve.py passes the n-1 row names from the _N_1_DIRECTIONS table.
     "reserveBalance_up_n_1_eq", "reserveBalance_down_n_1_eq",
-    # what one failing unit takes away — _reserve.py f"reserve_failure_{share,online,full}_{ud}"
-    "reserve_failure_share_up", "reserve_failure_share_down", "reserve_failure_online_up", "reserve_failure_online_down",
+    # what one failing subunit takes away — _reserve.py f"reserve_failure_{share,full}_{ud}"
+    "reserve_failure_share_up", "reserve_failure_share_down", "reserve_failure_any_online",
     "reserve_failure_full_up", "reserve_failure_full_down",
     # _cumulative_invest.py — every family passes its names from a loop table.
     # {max,min}InvestGroup_entity_cumulative now has a registry entry (CstrFamily(None)).

@@ -92,7 +92,8 @@ RUNS = {
                 "moved_10": dict(cost=100.0, salvage=200.0), "retired": dict(cost=100.0, salvage=200.0, method="invest_retire_no_limit")},
     "never": {"brief": dict(cost=100.0, years=1.0)},
     "reserve": {"failing": dict(cost=100.0, method="not_allowed"),
-                "units": dict(cost=100.0, method="not_allowed", extra={"existing": 5.0, "virtual_unitsize": 100.0})},
+                "units": dict(cost=100.0, method="not_allowed", extra={"existing": 5.0, "virtual_unitsize": 100.0,
+                                                                               "large_failure_method": "equal_subunit_share"})},
 }
 #: A capacity margin of 100 MW on the town of ``firm``.
 MARGIN = ([["group", "cm", None], ["group__node", ["cm", "firm_town"], None]],

@@ -25,7 +25,7 @@ from flextool.engine.model._n_1_injection import CELL, InjectionPlan, nothing_el
 from flextool.engine.model._n_1_security import injection_plan, line_rates, overload_cells
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
-from flextool.engine.output._reserve_report import held_reserve, one_unit_fails
+from flextool.engine.output._reserve_report import held_reserve, failure_losses
 from flextool.engine.preprocess.flex_data._line_capacity import NO_CAPACITY
 from flextool.engine.preprocess.flex_data._n_1_security import apply_built_network
 from flextool.process_outputs._derived_params import entity_capacity_long
@@ -212,7 +212,7 @@ class _Replaced:
 def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: InjectionPlan, outages: pl.DataFrame) -> "Iterator[_Replaced]":
     """What replaces the power of each of the *outages* (rows of ``InjectionPlan.outages``, in their order).
 
-    Per outage and step, with the loss at u and the reserve that is left of what fails (``_reserve_report.one_unit_fails``)::
+    Per outage and step, with the loss at u and the reserve that is left of what fails (``_reserve_report.failure_losses``)::
 
         at a node with a variable     v_n_1_deployed[o,n], all of them × R / their sum where that is more than R, the loss: a row that does not bind
                                       leaves the solver free to deploy more than is lost
@@ -237,7 +237,7 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
         chosen = (named(chosen, "o", "n", "d", "t", "value").join(found.units.rename({"value": "unit"}), on=["o", "d"], how="left")
                   .with_columns(pl.col("value") * pl.col("unit")))
     with_variable = found.factors.select(*CELL, "n").unique()
-    at_u = {key for part in found.failing.values() if (rows := nothing_elsewhere(d, part)) is not None
+    at_u = {key for part in found.failing.values() if (rows := nothing_elsewhere(part)) is not None
             for key in rows.select(pl.col("r", "ud", "g", "p_fail").cast(pl.Utf8)).iter_rows()}
     for row in outages.iter_rows(named=True):
         name, group, process = row["o"], (row["r"], row["ud"], row["g"]), row["p_fail"]
@@ -355,8 +355,8 @@ def _held(steps: Steps, outages: pl.DataFrame, held: pl.DataFrame) -> "tuple[dic
 
 def _what_fails(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame, held: pl.DataFrame
                 ) -> "dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]":
-    """``{outage: (lost, need, own_left)}`` ``[step]`` of ``_reserve_report.one_unit_fails`` at the node of each outage."""
-    fails = one_unit_fails(d, sol, held)
+    """``{outage: (lost, need, own_left)}`` ``[step]`` of ``_reserve_report.failure_losses`` at the node of each outage."""
+    fails = failure_losses(d, sol, held)
     if fails is None:
         raise ValueError(f"N-1 security: no loss is known of {', '.join(outages['o'])}")
     labels = outages.select("r", "ud", "g", f="p_fail", n="u")

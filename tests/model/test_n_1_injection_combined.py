@@ -9,14 +9,15 @@ Hand values, per hour, of the town of ``test_n_1_injection`` (U 10, L 60, R1 and
   lets it hold 30 + p in the second.  In the first i_C = p + 30 and i_B = 45 − p/2 after the outage: U = 75 − p/2 and L = 25 − p/2, 5 CUR more for each MW
   of p.  In the second each MW more of i_C lets U give 1/2 MW more in place of L: 25 CUR less.  So p = 20, all that R2 has beside its reserve: U = 65,
   L = 15, R2 = 20, and then U = 85, L = 15.
-* **units online**: 4 × 25 MW with *linear* start-ups at 20 CUR/MW (500 for a unit, which saves 25 · 50 in an hour) and a minimum output of 0.2, demands of 80, 30 and 80 MW.  The import is 20 MW (ab, ac 10) and
-  10 in the second hour, in which these lines are at half.  In hour 1 U/4 ≤ 20: all 80 MW from U.  In hour 2 U gives 30, 30/4 ≤ 10, and
-  up to 3.2 units could stay online (minimum 16 MW).  But each unit online loses at least its minimum output, 5 MW: u ≤ 2.
+* **a full subunit**: 4 × 25 MW with *integer* start-ups at 5 CUR/MW (500 for the plant), demands of 80, 30 and 80 MW.  The import is 30 MW (ab, ac 15) and 20 in the second hour, in which
+  these lines are at two thirds.  A full subunit, 25 MW, fits in hours 1 and 3: all 80 MW from U.  In hour 2 it does not.  *full_subunit_when_online*: U stops.  10 MW come over the lines (one of
+  them alone must be able to carry it) and L gives 20: 1600 instead of 300, and 500 for the start, less than 5 MW of overload or shortfall (3333 CUR/MWh at least).  *full_subunit_always*: stopping does not help, U = 30.
+  *exact_subunit*: U ≤ 20.
 * **retirement**: a fixed cost of 1 CUR/kW a year on U, which the solve can retire: it keeps the 85 MW that can be replaced.
 * **three groups**: A and B in one N-1 group, A and C in another, B and C in a third, each with its line, and its own penalty.  U is in the lists of the first two.  The line cb is
   in a group without U, so it is not protected against its outage; it is not what limits the import: 85.
-* **levels of detail**: U is 2 × 50 MW with *integer* start-ups, ab and ac 10 MW: U = 20 (one unit gives all of it).  Without integers half of U fails:
-  40.  Without N-1 security, and without the DC power flow: 100.
+* **levels of detail**: U is 2 × 50 MW with *integer* start-ups, ab and ac 10 MW: U = 20 (one unit gives all of it).  Without integers a full subunit of 50 MW must be replaced, whatever U
+  gives, and only 20 can come: U = 100, and an overload is paid for.  Without N-1 security, and without the DC power flow: 100.
 """
 from __future__ import annotations
 
@@ -57,16 +58,16 @@ def test_a_ramp_limits_what_can_come(tmp_path_factory) -> None:
     assert [_mw(step, name) for name in ("U", "L", "R2")] == [_each(65.0, 85.0), _each(15.0, 15.0), _each(20.0, 0.0)]
 
 
-def test_units_online_must_be_replaced_too(tmp_path_factory) -> None:
-    plant = {"mw": 4.0, "virtual_unitsize": 25.0, "startup_method": "linear", "startup_cost": 20.0, "min_load": 0.2}
-    model = _town(plant=plant, ab=10.0, ac=10.0, cb=100.0, demand={"A": by_index("time", dict(zip(("t0001", "t0002", "t0003"), (-80.0, -30.0, -80.0))))})
+@pytest.mark.parametrize("method, second, rest", [
+    ("full_subunit_when_online", 0.0, 20.0), ("full_subunit_always", 30.0, 0.0), ("exact_subunit", 20.0, 10.0)])
+def test_a_full_subunit_must_be_replaced(tmp_path_factory, method, second, rest) -> None:
+    plant = {"mw": 4.0, "virtual_unitsize": 25.0, "startup_method": "integer", "startup_cost": 5.0, "large_failure_method": method}
+    model = _town(plant=plant, ab=15.0, ac=15.0, cb=100.0, demand={"A": by_index("time", dict(zip(("t0001", "t0002", "t0003"), (-80.0, -30.0, -80.0))))})
     model.values = [v for v in model.values if v[0] != "timeset"]
     model.values += [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 3.0]]}, "map")]] + [
-        ["connection", line, "availability", by_index("time", {"t0001": 1.0, "t0002": 0.5, "t0003": 1.0})] for line in ("ab", "ac")]
-    step = _solve(tmp_path_factory, "comb_online", model)
-    assert [_mw(step, name) for name in ("U", "L")] == [_each(80.0, 30.0, 80.0), _each(0.0, 0.0, 0.0)]
-    online = utf8(step.solution.value("v_online_linear")).filter(pl.col("p") == "U").sort("t")["value"].to_list()
-    assert online == [pytest.approx(3.2, abs=1e-4), pytest.approx(2.0, abs=1e-4), pytest.approx(3.2, abs=1e-4)]
+        ["connection", line, "availability", by_index("time", {"t0001": 1.0, "t0002": 2.0 / 3.0, "t0003": 1.0})] for line in ("ab", "ac")]
+    step = _solve(tmp_path_factory, f"comb_{method}", model, ["solve", SOLVE, "solver_mip_gap", b64(0.0)])
+    assert [_mw(step, name) for name in ("U", "L")] == [_each(80.0, second, 80.0), _each(0.0, rest, 0.0)]
 
 
 def test_a_failing_unit_that_the_solve_retires(tmp_path_factory) -> None:
@@ -88,10 +89,12 @@ def test_several_groups_on_one_network(tmp_path_factory) -> None:
 
 
 @pytest.mark.parametrize("parameter, value, output", [
-    ("reduce_unit_detail_method", "none", 20.0), ("reduce_unit_detail_method", "integers", 40.0),
-    ("reduce_unit_detail_method", "online", 40.0),
+    ("reduce_unit_detail_method", "none", 20.0), ("reduce_unit_detail_method", "integers", 100.0),
+    ("reduce_unit_detail_method", "online", 100.0),
     ("reduce_network_detail_method", "n_1", 100.0), ("reduce_network_detail_method", "dc_power_flow", 100.0)])
 def test_levels_of_detail(tmp_path_factory, parameter, value, output) -> None:
     step = _solve(tmp_path_factory, f"comb_{parameter[7:11]}_{value}", _plant(INTEGER, 0.0, 10.0), ["solve", SOLVE, parameter, b64(value)],
                   ["solve", SOLVE, "solver_mip_gap", b64(0.0)])
     _assert_mw(step, steps=STEPS, U=output, L=100.0 - output)
+    if value != "dc_power_flow" and value != "n_1":
+        assert bool(_overload(step)) == (value != "none")

@@ -16,7 +16,7 @@ Unit detail (``reduce_unit_detail_method``; the parts each value takes are in :d
   cleared: an ``exact`` connection behaves as ``regular`` (both directions keep their own flow and losses, only the
   direction binary and its two rows go; an ``exclusive_mip`` built-in storage, whose connection is ``exclusive_mip``,
   behaves as ``simultaneous_allowed``).  Capacity decisions in whole units (``capacity_integrality_method`` *integer*)
-  come in any size.
+  come in any size, and ``large_failure_method`` *exact_subunit* and *full_subunit_when_online* work as *full_subunit_always* (``model/_failure``).
 * ``ramps`` — ramp limits and ramp costs: the four ramp-limit sets, the ramp speeds, the ramp-cost set and its
   ``p_ramp_cost_arc``, and the carried roll-end flow (``p_roll_continue_flow`` and its duration; nothing reads it
   without them).  ``dt_ramp_link`` / ``dt_online_wrap`` / ``dt_ramp_carry`` stay: online_change and the minimum
@@ -108,6 +108,7 @@ from flextool.engine.input._solve_config import (
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _whole_units
+from flextool.engine.preprocess._reserve_methods import EXACT_SUBUNIT
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
@@ -189,7 +190,7 @@ RESERVE_FIELDS: tuple[str, ...] = (
     "p_reserve_upDown_group_penalty_reserve", "p_reserve_upDown_group_reserve_duration",
     "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
     "p_process_reserve_upDown_node_large_failure_ratio_value",
-    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "process_reserve_failing_unit", "p_fix_reserve", "reserve_released_dt",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "process_reserve_failure_method", "p_fix_reserve", "reserve_released_dt",
 )
 INERTIA_FIELDS: tuple[str, ...] = (
     "groupInertia", "process_sink_inertia", "process_source_inertia", "pdtGroup_inertia_limit",
@@ -223,7 +224,8 @@ class ReduceReport:
     ``removed``: feature -> sorted names of the entities (processes, or user constraints for
     ``user_constraints``) it was left out for; only features with something left out appear.  Keys:
     ``integer_online`` (units / connections with startup_method integer now continuous),
-    ``exact`` (exact connections now regular), ``whole_units`` (capacity decisions of *integer* connections now in any size), ``ramp_limits``, ``ramp_costs``, ``min_load``,
+    ``exact`` (exact connections now regular), ``whole_units`` (capacity decisions of *integer* connections now in any size), ``exact_subunit`` (units whose
+    ``large_failure_method`` works as *full_subunit_always*), ``ramp_limits``, ``ramp_costs``, ``min_load``,
     ``min_share_of_min_load``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
     with the online variables), ``online_unused`` (online variables without a use left out under ``integers*``),
     ``min_load_efficiency`` (run at their full-load efficiency: every one under ``online*``, those more efficient
@@ -629,6 +631,12 @@ def _prune_online(d: "FlexData", procs: set[str], new: dict) -> None:
 # the transform
 
 
+def _exact_subunits(d: "FlexData") -> set[str]:
+    """The units with ``large_failure_method`` *exact_subunit*, a yes/no variable per step also without integer start-ups."""
+    methods = d.process_reserve_failure_method
+    return set() if methods is None else _names(methods.filter(pl.col("method") == EXACT_SUBUNIT))
+
+
 def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
                  sparts: frozenset[str] = frozenset()) -> dict:
     """The changed fields of the unit parts ``parts`` (field -> new value); fills ``report``.  ``sparts``: the
@@ -652,6 +660,10 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         whole = _whole_units.deciding(d)
         if whole:
             removed["whole_units"] = sorted(whole)
+            new["relax_integrality"] = True
+        failing = set() if "reserves" in sparts else _exact_subunits(d)
+        if failing:
+            removed["exact_subunit"] = sorted(failing)
             new["relax_integrality"] = True
     if "ramps" in parts:
         limits = set().union(*(_names(getattr(d, f"process_source_sink_ramp_limit_{k}"))
@@ -842,6 +854,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "online_unused": "online variables left out (nothing in this solve uses them) for {}",
     "exact": "exclusive_mip connections behave as regular for {}",
     "whole_units": "capacity decided in any size, not in whole units, for {}",
+    "exact_subunit": "large_failure_method exact_subunit works as full_subunit_always for {}",
     "ramp_limits": "ramp limits left out for {}",
     "ramp_costs": "ramp costs left out for {}",
     "min_load": "min load left out for {}",
@@ -857,7 +870,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "n_1": "N-1 security left out for {}",
     "dc_power_flow": "DC power flow left out: lossless transport limited by capacity for {}",
 }
-_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "whole_units", "ramp_limits", "ramp_costs",
+_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "whole_units", "exact_subunit", "ramp_limits", "ramp_costs",
               "min_load", "min_share_of_min_load", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
 _SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous")
 _NETWORK_KEYS = ("n_1", "dc_power_flow")

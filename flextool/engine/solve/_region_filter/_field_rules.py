@@ -98,7 +98,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "process_exact", "process_whole_units", "process_minload", "process_min_load_eff", "process_piecewise",
     "process_piecewise_needs_online", "process_piecewise_remap", "p_piecewise_slope", "p_piecewise_intercept",
     "p_piecewise_points", "p_online_dt", "pdt_online_linear", "pdt_online_integer", "p_min_load",
-    "p_process_sink_min_share_of_min_load", "p_startup_cost", "p_section", "process_reserve_failing_unit", "p_connection_former_count", "pdt_uptime_set", "pdt_downtime_set",
+    "p_process_sink_min_share_of_min_load", "p_startup_cost", "p_section", "process_reserve_failure_method", "p_connection_former_count", "pdt_uptime_set", "pdt_downtime_set",
     "uptime_lookback", "downtime_lookback", "p_roll_continue_online", "p_fix_online", "online_startup_history",
     "online_min_time", "uptime_carry", "downtime_carry", "process_unit", "process_sink_inertia",
     "process_source_inertia", "process_sink_nonSync", "p_process_sink_inertia_constant",

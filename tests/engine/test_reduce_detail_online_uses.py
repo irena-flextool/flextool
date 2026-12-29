@@ -306,13 +306,14 @@ CONSUMERS: dict[str, set[str]] = {
     # units online only through process_min_load_eff, the use that keeps them, so a pruned unit has no online term
     # there either; it adds no use of its own.
     "_reserve_report:_flows_at_nodes": {"min_load_efficiency"},
-    # The least loss of a unit online in a large-failure requirement, from its min_load; its rows and its report.
-    "_failure:online_minimum": {"min_load"},
-    "_reserve:add_constraints": {"min_load"},
-    "_reserve_report:reserve_requirement_rows": {"min_load"},
-    # Which rule of failure a process has: with the integers relaxed or the units online left out it is the same linear rule
-    # (test_reserve_one_integer_unit_fails), so this keeps no units online.
-    "_failure:_integer": {"online_model"},
+    # large_failure_method full_subunit_when_online counts integer units online, its row and its report.  A solve that relaxes the integers or leaves
+    # them out counts it as full_subunit_always (test_reserve_failure_methods), so this keeps no units online.
+    "_failure:methods_in_use": {"online_model"},
+    "_failure:full_subunit_terms": {"online_model"},
+    "_reserve:add_constraints": {"online_model"},
+    "_reserve_report:_full_subunits": {"online_model"},
+    # The idle draw of the units online, only of those that keep it.
+    "_failure:_with_draw": {"min_load_efficiency"},
     "_unit_floors:add_constraints": {"min_load"},
     "core:_prepare": {"online_model"},
     "core:_validate_no_online_dc_lines": {"validation"},

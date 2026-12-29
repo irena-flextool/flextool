@@ -12,9 +12,9 @@ CUR/MWh, hold upward reserve.  Of an import i_B from B and i_C from C ab carries
 * **outside**: 100 MW of reserve at a node W without a line to the town, in the same reserve group: it counts for the group, but it cannot come: 1750.
 * **storage** (discharge only, free, enough energy) in the place of U: 85 MW of discharge, L 15: 900.
 * **link**: U at a node X, joined to A by an ``is_DC`` connection that has the ratio: 1750.
-* **one of several**: ab and ac 10 MW, cb 100: the import after an outage is at most 20 (10 from each side).  U is 4 × 25 MW and fails by one: U/4 ≤ 20:
+* **one of several**: ab and ac 10 MW, cb 100: the import after an outage is at most 20 (10 from each side).  U is 4 × 25 MW with *equal_subunit_share*: U/4 ≤ 20:
   U = 80, 800 + 1200 = 2000.  When U can hold reserve (``max_share`` 1): (U + own)/4 ≤ 20 + own with own = 100 − U: U = 95, 950 + 300 = 1250.
-* **integer** start-ups, 2 × 50 MW, the same lines: one unit has all of the output up to 50 MW: U ≤ 20: 200 + 4800 = 5000.  As linear units U/2 ≤ 20:
+* **exact_subunit**, 2 × 50 MW, the same lines: one unit has all of the output up to 50 MW: U ≤ 20: 200 + 4800 = 5000.  With *equal_subunit_share* U/2 ≤ 20:
   U = 40, 400 + 3600 = 4000.  With ab and ac 25 MW the import is 50 MW, a full unit: U = 100, 1000.
 * **two categories**: ac 30 MW.  ``fast`` is held by R1 only, ``slow`` by R2 only; each must replace U by itself.  From B: 2/3 U ≤ 40, 60.  From C: 2/3 U ≤
   30, 45.  U = 45: 450 + 3300 = 3750.
@@ -196,13 +196,13 @@ def _far_for_another() -> Model:
 
 def _far_for_itself(ratio: float) -> Model:
     model = Model(ab=100.0, ac=100.0, cb=100.0, post_outage_rating_ratio=ratio).unit("L", "A").unit("R1", "B", 10.0).reserve("R1", "B", 1.0)
-    model.node("X").unit("U", "X", 300.0).link("hv", "X", "A", existing=2.0, virtual_unitsize=50.0, is_DC="yes")
+    model.node("X").unit("U", "X", 300.0).link("hv", "X", "A", existing=2.0, virtual_unitsize=50.0, large_failure_method="equal_circuit_share", is_DC="yes")
     return model.reserve("hv", "A", 0.0, cls=LINK, large_failure_ratio=1.0).reserve("hv", "X", 1.0, cls=LINK)
 
 
-CIRCUITS = {"existing": 4.0, "virtual_unitsize": 25.0}
-PLANT = {"mw": 4.0, "virtual_unitsize": 25.0}
-INTEGER = {"mw": 2.0, "virtual_unitsize": 50.0, "startup_method": "integer", "startup_cost": 0.0}
+CIRCUITS = {"existing": 4.0, "virtual_unitsize": 25.0, "large_failure_method": "equal_circuit_share"}
+PLANT = {"mw": 4.0, "virtual_unitsize": 25.0, "large_failure_method": "equal_subunit_share"}
+INTEGER = {"mw": 2.0, "virtual_unitsize": 50.0, "startup_method": "integer", "startup_cost": 0.0, "large_failure_method": "exact_subunit"}
 
 
 def _downward(kind: str, **kwargs) -> Model:
@@ -248,7 +248,7 @@ CASES = {
     "far_for_itself_wide": (_far_for_itself(9.0), {"U": 20.0, "L": 80.0}, [("hv (fast up)", "link_unit")]),
     "one_of_4": (_plant(PLANT, 0.0, 10.0), {"U": 80.0, "L": 20.0}, OF_U),
     "one_of_4_own": (_plant(PLANT, 1.0, 10.0), {"U": 95.0, "L": 5.0}, OF_U),
-    "one_of_2": (_plant({**INTEGER, "startup_method": "no_startup"}, 0.0, 10.0), {"U": 40.0, "L": 60.0}, OF_U),
+    "one_of_2": (_plant({**PLANT, "mw": 2.0, "virtual_unitsize": 50.0}, 0.0, 10.0), {"U": 40.0, "L": 60.0}, OF_U),
     "two_categories": (_town(ac=30.0, reserves=("fast", "slow")), {"U": 45.0, "L": 55.0}, [*OF_U, ("U (slow up)", "unit")]),
     "down": (_downward("unit"), {"gB": 30.0, "gC": 120.0}, [("K (fast down)", "unit")]),
     "down_n_0": (_downward("unit", method="dc_power_flow_n_0"), {"gB": 60.0, "gC": 90.0}, []),
@@ -290,13 +290,33 @@ def test_a_small_share_of_a_large_loss_counts(tmp_path_factory) -> None:
     assert uncovered_losses(step.flex_data, step.solution, Steps(step.flex_data, None)) is None
 
 
-def test_a_link_with_integer_start_ups_needs_a_reserve_group_at_each_end(tmp_path_factory) -> None:
-    """Refused, but not in a solve that leaves the integers out: U/2 ≤ 20."""
+@pytest.mark.parametrize("level", ["none", "integers"])
+def test_a_link_with_integer_start_ups(tmp_path_factory, level) -> None:
+    """The start-ups of a link change nothing of what fails, also with a ratio at both ends in one reserve group: U/2 ≤ 20."""
     model = _both_ends({**CIRCUITS, "existing": 2.0, "virtual_unitsize": 50.0, "startup_method": "integer"}, NARROW)
-    with pytest.raises(FlexToolConfigError, match="outages of hv cannot be checked.*a reserve group of its own"):
-        _solve(tmp_path_factory, "inj_both_refused", model)
-    step = _solve(tmp_path_factory, "inj_both_relaxed", model, ["solve", SOLVE, "reduce_unit_detail_method", b64("integers")])
-    _assert_mw(step, U=40.0, L=60.0)
+    _assert_mw(_solve(tmp_path_factory, f"inj_both_{level}", model, ["solve", SOLVE, "reduce_unit_detail_method", b64(level)]), U=40.0, L=60.0)
+
+
+def test_a_link_fails_whole_by_default(tmp_path_factory) -> None:
+    """Without a ``large_failure_method`` the reserve covers both circuits: U ≤ 20, and the outage is that of the link."""
+    model = _both_ends({"existing": 2.0, "virtual_unitsize": 50.0}, NARROW)
+    step = _solve(tmp_path_factory, "inj_both_whole", model)
+    _assert_mw(step, U=20.0, L=80.0)
+    assert {kind for _o, kind in _outages(step)} == {"link"}
+
+
+def test_a_full_subunit_must_come_through_the_lines_too(tmp_path_factory) -> None:
+    """*full_subunit_always*, 2 × 50 MW: 20 MW can come of the 50 of a full subunit, whether the plant runs or not, so U = 100 and 30 MW are short.  The
+    report counts the loss as the row does, also in the second hour, in which there is no demand and U stands still."""
+    model = _town(plant={"mw": 2.0, "virtual_unitsize": 50.0, "large_failure_method": "full_subunit_always"}, ab=10.0, ac=10.0, cb=100.0,
+                  demand={"A": by_index("time", {"t0001": -100.0, "t0002": 0.0})})
+    step = _solve(tmp_path_factory, "inj_always", model, ["group", "net", "penalty_n_1_overload", b64(100000.0)])
+    assert _mw(step, "U") == {"t0001": pytest.approx(100.0), "t0002": pytest.approx(0.0, abs=1e-6)}
+    summary, _provider, violations = reserve_requirement_report(step.flex_data, step.solution)
+    assert violations.height == 0, violations
+    for column, mw in (("requirement", 50.0), ("counted", 20.0), ("shortfall", 30.0)):
+        assert summary[column].to_list() == [pytest.approx(mw, abs=1e-4)] * 2, column
+    assert uncovered_losses(step.flex_data, step.solution, Steps(step.flex_data, None))["uncovered"].to_list() == [pytest.approx(30.0, abs=1e-4)] * 2
 
 
 def test_too_much_flow_costs_less_than_a_shortfall(tmp_path_factory) -> None:
@@ -565,7 +585,7 @@ def test_the_reserve_of_what_fails_replaces_nothing(tmp_path_factory, units, ab,
     """A demand of 50 MW, all from U; U holds 50 MW of reserve, R1 30 and R2 20, all for a reservation of 100.  One unit: 30 from B and 20
     from C come, 2/3 · 30 + 1/3 · 20 over ab.  Two: one loses 25 MW of output and 25 of reserve; of the 25 + 50 left each deploys a third, 10 from B
     and 20/3 from C."""
-    model = _town(plant={"mw": 100.0} if units == 1 else {"mw": 2.0, "virtual_unitsize": 50.0}, share=1.0, last_resort=False, demand={"A": 50.0},
+    model = _town(plant={"mw": 100.0} if units == 1 else {"mw": 2.0, "virtual_unitsize": 50.0, "large_failure_method": "equal_subunit_share"}, share=1.0, last_resort=False, demand={"A": 50.0},
                   ab=100.0, ac=100.0, cb=100.0, post_outage_rating_ratio=9.0)
     mw = {"R1": 30.0, "R2": 20.0}
     model.values = [v for v in model.values if v[2] != "reserve_method" and not (str(v[1]) in mw and v[2] == "existing")]

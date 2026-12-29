@@ -117,6 +117,22 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** make the link inactive in the alternative, or give it a `max_share` of 0 if it should only raise "
        "the requirement. If the flow should provide reserve, use `profile_method` *upper_limit* or *lower_limit*, or give the profile a `fee_above` or "
        "`fee_below`: the reserve then pays the fee."),
+    _w("W-0114", "large_failure_method of a unit works as full_subunit_always",
+       "Failure of a full subunit whether online or not", _GROUPS,
+       "The unit has `large_failure_method` *full_subunit_when_online* or *exact_subunit*. The first needs `integer` start-ups; both need a solve that keeps "
+       "its integers (`reduce_unit_detail_method`). Where that is missing the reserve covers one full subunit in every time step in which it is available, "
+       "as with *full_subunit_always*: never too little, but more when the unit stands still. A unit whose capacity the solve decides fails as a whole there. "
+       "The debug log has the method of each unit.\n\n"
+       "**How to fix:** nothing, when that is good enough. Set `startup_method` to `integer` for *full_subunit_when_online*, or choose *full_subunit_always* "
+       "yourself.",
+       severity=NOTE),
+    _w("W-0115", "exact_subunit adds {count} yes/no variables to the solve",
+       "exact_subunit in a long solve", _GROUPS,
+       "The unit has `large_failure_method` *exact_subunit*, which has a yes/no variable for each reserve requirement and time step. It is meant for a few "
+       "time steps or very small systems. In a solve of more than three days it can take very long, and a solve with such variables has no prices.\n\n"
+       "**How to fix:** use *full_subunit_when_online* for units with `integer` start-ups and *full_subunit_always* for the others: the cost differs little. "
+       "Or solve fewer time steps at a time.",
+       severity=NOTE),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
     _w("W-0203", "min_load is below the first point of the piecewise_linear curve",

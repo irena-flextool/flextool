@@ -64,7 +64,8 @@ def _reserve_rows(net: dict) -> tuple[list, list]:
             add(UNIT, ["fast", ud, f"{n}u", n], max_share=net["share"][n][ud], reliability=net["reliability"][n],
                 **({"large_failure_ratio": net["ratio"][n]} if ud == "up" and n in net["ratio"] else {}))
         if net["units"].get(n, 1) > 1:
-            vals += [["unit", f"{n}u", "virtual_unitsize", b64(net["size"][n] / net["units"][n])], ["unit", f"{n}u", "existing", b64(float(net["units"][n]))]]
+            vals += [["unit", f"{n}u", "virtual_unitsize", b64(net["size"][n] / net["units"][n])], ["unit", f"{n}u", "existing", b64(float(net["units"][n]))],
+                     ["unit", f"{n}u", "large_failure_method", b64("equal_subunit_share")]]
     for side, ud in (("in", "up"), ("out", "down")):
         outside, link = f"{s}{side}node", f"{s}{side}"
         add("node", outside, node_type="balance", penalty_up=1e5, penalty_down=1e5)

@@ -2,9 +2,9 @@
 
 Owns the variables v_reserve (reserve held per process, reserve, direction and node), vq_reserve (the
 shortfall of each reserve requirement), v_reserve_total (the total reserve of a group with n-1 rows) and
-v_reserve_failure (what one failing unit of a plant with units online takes away) with the binary v_full_unit_fails, the
-requirement rows reserveBalance_timeseries_eq, reserveBalance_dynamic_eq and reserveBalance_{up,down}_n_1_eq,
-the rows reserve_failure_{share,online,full}_{up,down} (how much fails: ``_failure``), the bound reserve_total_upper, the per-process limits
+v_reserve_failure (what one failing subunit takes away, *exact_subunit*) with the binary v_full_unit_fails, the binary
+v_any_subunit_online (*full_subunit_when_online*), the requirement rows reserveBalance_timeseries_eq, reserveBalance_dynamic_eq and reserveBalance_{up,down}_n_1_eq,
+the rows reserve_failure_{share,full}_{up,down} and reserve_failure_any_online (how much fails: ``_failure``), the bound reserve_total_upper, the per-process limits
 reserve_process_{upward,downward}, the storage energy rows reserve_storage_up_floor /
 reserve_storage_down_headroom, and the shortfall penalty in the objective.  A realization solve does not pin
 v_reserve: it meets the reserve requirements with its own data, from the units online it decides and every other
@@ -31,6 +31,7 @@ from flextool.engine.model._common import (
 )
 from flextool.engine.model._reserve_connection import _add_connection_reserve_constraints
 from flextool.engine.input._param_shapes import promote_param_to_dt
+from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -161,7 +162,7 @@ def drop_groups_without_nodes(d) -> None:
 
 
 def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, per_process_max: bool = False,
-                            share: "Param | None" = None, full: "pl.DataFrame | None" = None) -> "pl.LazyFrame | None":
+                            share: "Param | None" = None, part: "dict | None" = None) -> "pl.LazyFrame | None":
     """Largest value of one flow-driven reserve requirement, per ``(r, ud, g, d, t)`` (Utf8 keys).
 
     The requirement Σ v_flow · unitsize · ratio over the arcs whose ``side`` (``"sink"`` or ``"source"``)
@@ -170,8 +171,8 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
     in a solve that invests, the capacity in service in one that cannot; max_flow_for_unconstrained_variables for
     unlimited invest and conversion_flow_coeff = 0 arcs).  With ``per_process_max`` the bound is summed over each process's own arcs and the result is
     the max over processes (the n-1 requirement: one row per failing process), each × its ``share`` ``(p, d, t)``
-    (the part of it that fails, ``_failure.failing_share``; 1 without a row) and at most ``most`` of its row in *full*
-    (integer units online, ``_failure.full_unit``); otherwise the sum over
+    (the part of it that fails, ``_failure.failing_share``; 1 without a row); of *part* (:func:`_n_1_failing`) at most ``most`` of its row in
+    ``exact``, and in place of the flow the ``value`` of its row in ``full``, a full subunit; otherwise the sum over
     all arcs (the dynamic requirement).  On the source side the bound of an arc in process_source_sink_eff is
     multiplied by the full-load draw per unit of flow, ``slope + section`` (:func:`_with_full_load_draw`):
     the requirement counts the flow drawn from the node, ``v_flow · slope + v_online · section``, and
@@ -226,11 +227,15 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
         if share is not None:
             by_process = (by_process.join(share.frame.lazy().rename({"value": "__share"}), on=["p", "d", "t"], how="left")
                           .with_columns(pl.col("value") * pl.col("__share").fill_null(1.0)))
-        if full is not None:
-            keys = ["r", "ud", "g", "p", "d", "t"]
-            most = keys_utf8(full.lazy().rename({"p_fail": "p"}).select(*keys, "most"), keys)
+        keys = ["r", "ud", "g", "p", "d", "t"]
+        exact, full = (part["exact"], part["full"]) if part is not None else (None, None)
+        if exact is not None:
+            most = keys_utf8(exact.lazy().rename({"p_fail": "p"}).select(*keys, "most"), keys)
             by_process = (by_process.join(most, on=keys, how="left")
                           .with_columns(pl.min_horizontal(pl.col("value"), pl.col("most"))))
+        if full is not None:
+            subunit = keys_utf8(full.lazy().rename({"p_fail": "p"}).select(*keys, "value"), keys)
+            by_process = pl.concat([by_process.select(*keys, "value").join(subunit, on=keys, how="anti"), subunit])
         return (by_process.group_by("r", "ud", "g", "d", "t").agg(pl.col("value").max()))
     return bound.group_by("r", "ud", "g", "d", "t", maintain_order=True).agg(pl.col("value").sum())
 
@@ -329,8 +334,8 @@ def reserve_shortfall_scale(d) -> "Param | None":
       p_flow_upper · unitsize · increase_reserve_ratio (× slope + section for a flow drawn on an
       efficiency arc), plus the group's demand term (:func:`group_demand_requirement`, exact);
     * n-1 groups: the max over failing processes of Σ over that process's large-failure flows of
-      p_flow_upper · unitsize · large_failure_ratio, × 1/n where one of its n units fails, and with integer units
-      online at most one full unit and the capacity that the solve can build (``_failure``) — the largest single n-1 row
+      p_flow_upper · unitsize · large_failure_ratio, or what its large_failure_method takes of it: × 1/n, one full subunit, or
+      at most one full subunit and the capacity that the solve can build (``_failure``) — the largest single n-1 row
       (one row per failing process);
     * a group combining methods sums the applicable components.
 
@@ -359,11 +364,11 @@ def reserve_shortfall_scale(d) -> "Param | None":
     method_n1 = getattr(d, "reserve_upDown_group_method_n_1", None)
     if method_n1 is not None and method_n1.height > 0:
         share = _failure.failing_share(d)
-        exact = _n_1_failing(d, _group_nodes(d)) if _failure.exact_units(d) else {}
+        capped = _n_1_failing(d, _group_nodes(d)) if _failure.has_caps(d) else {}
         for ud, side in (("up", "sink"), ("down", "source")):
             n1_rug = method_n1.filter(pl.col("ud").cast(pl.Utf8) == ud).select("r", "ud", "g").unique()
             part = _flow_requirement_bound(d, lfr_set, lfr_val, n1_rug, side, per_process_max=True, share=share,
-                                           full=exact[ud]["full"] if ud in exact else None)
+                                           part=capped.get(ud))
             if part is not None:
                 parts.append(part)
     if not parts:
@@ -454,10 +459,9 @@ def _n_1_failing(d, gn: pl.DataFrame) -> "dict[str, dict[str, pl.DataFrame]]":
     large-failure relationships at the group's nodes, ``fail_arcs`` the failing v_flow arcs (p_fail and the arc's
     nodes, the group-side node as n), ``fail_back_arcs`` the failing v_flow_back arcs (the group-side node, the
     arc's source for up and its sink for down, as n; None without any), ``fail_g`` (r, ud, g, p_fail) sorted, and how
-    much of each process fails (``_failure``): ``share`` (p_fail, d, t), 1/n of the linear rule, None when all fail whole,
-    ``share_of_rows`` the same for the rows (without the integer processes of a solve that relaxes them), ``online``
-    (r, ud, g, p_fail, d, t), MW per unit online, the least loss of the units online, or None, and ``full``
-    (``_failure.full_unit``) of the processes with integer units online, or None.
+    much of each process fails (``_failure``): ``share`` (p_fail, d, t), the part of its flow and its own reserve, None when all fail whole, without
+    the steps of ``full`` (r, ud, g, p_fail, d, t), where a full subunit fails whatever the flow is (``_failure.full_subunit``), or None, and
+    ``exact`` (``_failure.exact_subunit``), or None.
     Empty when the n-1 method has no group, ratio or failing arc.  The caller checks that v_flow exists.
     """
     method_n1 = getattr(d, "reserve_upDown_group_method_n_1", None)
@@ -466,7 +470,7 @@ def _n_1_failing(d, gn: pl.DataFrame) -> "dict[str, dict[str, pl.DataFrame]]":
     if (method_n1 is None or method_n1.height == 0 or lfr_set is None or lfr_set.height == 0
             or lfr_param is None or d.process_source_sink is None):
         return {}
-    unit_share, row_share = _failure.failing_share(d), _failure.failing_share(d, of_rows=True)
+    unit_share = _failure.failing_share(d)
     providers = _providers_by_group(d, gn)
     out: dict[str, dict[str, pl.DataFrame]] = {}
     for ud_filter, _name, side, _other in _N_1_DIRECTIONS:
@@ -502,11 +506,10 @@ def _n_1_failing(d, gn: pl.DataFrame) -> "dict[str, dict[str, pl.DataFrame]]":
         fail_g = (pl.concat(failing)
                   .unique(maintain_order=True)
                   .sort("r", "ud", "g", "p_fail"))
+        full = _failure.full_subunit(d, fail_g, lfr_g, providers, side, lfr_param)
         out[ud_filter] = {"n1_rug": n1_rug, "lfr_g": lfr_g, "fail_arcs": fail_arcs, "fail_back_arcs": fail_back_arcs,
-                          "fail_g": fail_g, "share": _failure.share_of(unit_share, fail_g, d.dt),
-                          "share_of_rows": _failure.share_of(row_share, fail_g, d.dt),
-                          "online": _failure.online_minimum(d, unit_share, fail_arcs, side, lfr_param),
-                          "full": _failure.full_unit(d, fail_g, lfr_g, providers, side, lfr_param)}
+                          "fail_g": fail_g, "share": _failure.share_of(unit_share, fail_g, d.dt, full), "full": full,
+                          "exact": _failure.exact_subunit(d, fail_g, lfr_g, providers, side, lfr_param)}
     return out
 
 
@@ -527,13 +530,19 @@ def _reserve_total_rug(d, pruna_g: pl.DataFrame,
 
 
 def _by_variable(part: "dict[str, pl.DataFrame]") -> "pl.DataFrame | None":
-    """fail_unit (r, ud, g, p_fail): the rows of ``fail_g`` of one direction of :func:`_n_1_failing` whose failing unit has the variable
-    v_reserve_failure: those with a least loss of the units online or with integer units online.  None without any."""
-    keys = ["r", "ud", "g", "p_fail"]
-    have = [f.select(keys) for f in (part["online"].frame if part["online"] is not None else None, part["full"]) if f is not None]
-    if not have:
+    """fail_unit (r, ud, g, p_fail): the rows of ``fail_g`` of one direction of :func:`_n_1_failing` whose loss is the variable
+    v_reserve_failure: those with *exact_subunit*.  None without any."""
+    if part["exact"] is None:
         return None
-    return part["fail_g"].join(pl.concat(have).unique(), on=keys, how="semi", maintain_order="left")
+    keys = ["r", "ud", "g", "p_fail"]
+    return part["fail_g"].join(part["exact"].select(keys).unique(), on=keys, how="semi", maintain_order="left")
+
+
+def _by_flow(part: "dict[str, pl.DataFrame]") -> pl.DataFrame:
+    """The rows of ``fail_g`` whose flow counts in some step: not a full subunit in all of them (``full``)."""
+    if part["full"] is None:
+        return part["fail_g"]
+    return part["fail_g"].join(part["share"].frame.lazy().select("p_fail").unique().collect(), on="p_fail", how="semi", maintain_order="left")
 
 
 def _rug_set(frame: pl.DataFrame) -> set[tuple[str, str, str]]:
@@ -546,7 +555,7 @@ def _rug_set(frame: pl.DataFrame) -> set[tuple[str, str, str]]:
 
 
 def add_variables(b: "_Build") -> None:
-    """Declare v_reserve, vq_reserve, v_reserve_total, v_reserve_failure and v_full_unit_fails."""
+    """Declare v_reserve, vq_reserve, v_reserve_total, v_reserve_failure, v_full_unit_fails and v_any_subunit_online."""
     if not b.has_reserve:
         return
     m, d = b.m, b.d
@@ -595,11 +604,10 @@ def add_variables(b: "_Build") -> None:
         # ─── VAR. ─── v_reserve_failure ──────────────────────────────────────
         # ─────────────────────────────────────────────────────────────────────
         # v_reserve_failure[r,ud,g,f,d,t] ≥ 0   ∀ (r,ud,g,f) ∈ fail_unit, (d,t) ∈ dt with a requirement row
-        #   fail_unit = the failing processes f with a least loss of their units online (_failure.online_minimum) or with
-        #               integer units online that can lose more than one full unit in some step (_failure.full_unit)
-        # What one failing unit of f takes away from group g, MW: the flow it loses and the reserve it held.  At least
-        # its lower bounds, reserve_failure_share, reserve_failure_online and reserve_failure_full; the requirement row covers
-        # it.  No cost.
+        #   fail_unit = the failing units f with large_failure_method exact_subunit that can lose more than one full subunit in some step
+        #               (_failure.exact_subunit)
+        # What the failure of one subunit of f takes away from group g, MW: the flow it loses and the reserve it held.  At least
+        # its lower bounds, reserve_failure_share and reserve_failure_full; the requirement row covers it.  No cost.
         failing = [_reserve_market.requirement_over(d, fail_unit.join(d.dt, how="cross"))
                    for part in n1.values() if (fail_unit := _by_variable(part)) is not None]
         if failing:
@@ -608,25 +616,48 @@ def add_variables(b: "_Build") -> None:
 
         # ─── VAR. ─── v_full_unit_fails ──────────────────────────────────────
         # ─────────────────────────────────────────────────────────────────────
-        # v_full_unit_fails[f,r,ud,g,d,t] ∈ {0, 1}   ∀ (r,ud,g,f,d,t) ∈ full, not certain
-        #   full    = the steps where a failing process f with integer units online can lose more than one full unit (_failure.full_unit)
-        #   certain = a profile keeps the output of f at one full unit or more: 1, no variable
-        # 1: the failing unit of f runs at full output (and holds no reserve); 0: it is the only one that runs, and holds all
-        # of f's reserve.  No cost, no inter-temporal link.  Any number ≥ 0 when the solve's reduce_unit_detail_method relaxes
-        # integers (d.relax_integrality; same names and rows): the rows then give the linear rule, (x + own) / n.
+        # v_full_unit_fails[f,r,ud,g,d,t] ∈ {0, 1}   ∀ (r,ud,g,f,d,t) ∈ exact, not certain
+        #   exact   = the steps where a failing unit f with exact_subunit can lose more than one full subunit (_failure.exact_subunit)
+        #   certain = a profile keeps the output of f at one full subunit or more: 1, no variable
+        # 1: the failing subunit of f runs at full output (and holds no reserve); 0: it is the only one that runs, and holds all
+        # of f's reserve.  No cost, no inter-temporal link.
         # ─── VAR. ─── v_full_unit_fails (coarse processes) ───────────────────
         # v_full_unit_fails[f,r,ud,g,d,b] ∈ {0, 1}   ∀ f ∈ processCoarse, (d,b) the coarse steps of f (b = its first fine step)
         # One per coarse step, held over its fine steps (a level, _coarse_flows.alias), as the flow and the reserve of f.
-        undecided = [part["full"].filter(~pl.col("certain")) for part in n1.values() if part["full"] is not None]
-        if undecided:
-            index = (pl.concat(undecided).pipe(rename_to_axis, {"p_fail": "p"}).select("p", "r", "ud", "g", "d", "t"))
-            if not b.has_coarse_proc:
-                index = _reserve_market.requirement_over(d, index)
-            if index.height > 0:
-                relaxed = bool(d.relax_integrality)
-                b.v_full_unit_fails = _coarse_flows.alias(
-                    b, m.add_var("v_full_unit_fails", ("p", "r", "ud", "g", "d", "t"), _coarse_flows.domain(b, index), lower=0.0,
-                                 upper=float("inf") if relaxed else 1.0, integer=not relaxed), index)
+        undecided = [part["exact"].filter(~pl.col("certain")).pipe(rename_to_axis, {"p_fail": "p"}).select("p", "r", "ud", "g", "d", "t")
+                     for part in n1.values() if part["exact"] is not None]
+        if (index := _with_requirement(b, undecided, ("p", "r", "ud", "g", "d", "t"))) is not None:
+            b.v_full_unit_fails = _coarse_flows.alias(
+                b, m.add_var("v_full_unit_fails", ("p", "r", "ud", "g", "d", "t"), _coarse_flows.domain(b, index), lower=0.0, upper=1.0,
+                             integer=True), index)
+
+        # ─── VAR. ─── v_any_subunit_online ───────────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────
+        # v_any_subunit_online[f,d,t] ∈ {0, 1}   ∀ failing units f with large_failure_method full_subunit_when_online of which more than one
+        #   subunit can be online, (d,t) with a requirement row
+        # 1 where a subunit of f is online (reserve_failure_any_online); a full subunit then fails.  One for all requirements of f.
+        # No cost, no inter-temporal link.
+        # ─── VAR. ─── v_any_subunit_online (coarse processes) ────────────────
+        # v_any_subunit_online[f,d,b] ∈ {0, 1}   ∀ f ∈ processCoarse, (d,b) the coarse steps of f (b = its first fine step)
+        # One per coarse step, held over its fine steps, as the units online of f.
+        several = [part["full"].filter(pl.col("units") > ONE_UNIT).pipe(rename_to_axis, {"p_fail": "p"}).select("p", "r", "ud", "g", "d", "t")
+                   for part in n1.values() if part["full"] is not None]
+        if (index := _with_requirement(b, several, ("p", "d", "t"))) is not None:
+            b.v_any_subunit_online = _coarse_flows.alias(
+                b, m.add_var("v_any_subunit_online", ("p", "d", "t"), _coarse_flows.domain(b, index), lower=0.0, upper=1.0, integer=True), index)
+        _failure.note_methods(b, b.v_full_unit_fails.frame.height if b.v_full_unit_fails is not None else 0)
+
+
+def _with_requirement(b: "_Build", index: "list[pl.DataFrame]", dims: tuple[str, ...]) -> "pl.DataFrame | None":
+    """The rows *dims* of a yes/no variable of the *index* frames ``(p, r, ud, g, d, t)``, without the steps in which no requirement row is written (but
+    where a process is coarse).  None without any."""
+    if not index:
+        return None
+    rows = pl.concat(index)
+    if not b.has_coarse_proc:
+        rows = _reserve_market.requirement_over(b.d, rows)
+    rows = rows.select(dims).unique(maintain_order=True)
+    return rows if rows.height > 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -703,7 +734,7 @@ def _drawn_terms(b: "_Build", flow_view: Var, arcs: pl.DataFrame, us, ratio, *, 
 
 def failing_flow_terms(b: "_Build", ud: str, fail_arcs: "pl.DataFrame | None", fail_back: "pl.DataFrame | None",
                        share: "Param | None") -> dict:
-    """The flow that is lost, x of the reserveBalance_{up,down}_n_1_eq header, × *share* ``(p_fail, d, t)``: of the arcs *fail_arcs* and
+    """The flow that is lost, x of the reserveBalance_{up,down}_n_1_eq header, × *share* ``(p_fail, d, t)``, only where it has a row: of the arcs *fail_arcs* and
     *fail_back* of :func:`_n_1_failing` (or some of them; a further key column of theirs stays open)."""
     side, other = {name: ends for name, _row, *ends in _N_1_DIRECTIONS}[ud]
     d = b.d
@@ -912,10 +943,14 @@ def add_constraints(b: "_Build") -> None:
 
     # ─── EQ. ─── reserveBalance_up_n_1_eq / reserveBalance_down_n_1_eq ───────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_reserve_total[r,ud,g,d,t] + vq_term[r,ud,g,d,t] − (1/n[f,d,t]) · own[f,r,ud,g,d,t]
-    #   ≥ (1/n[f,d,t]) · x[f,r,ud,g,d,t]              ∀ (r,ud,g,f) ∈ fail_g \ fail_unit, (d,t) ∈ dt
-    # v_reserve_total[r,ud,g,d,t] + vq_term[r,ud,g,d,t]
-    #   ≥ v_reserve_failure[r,ud,g,f,d,t]             ∀ (r,ud,g,f) ∈ fail_unit, (d,t) ∈ dt
+    # v_reserve_total[r,ud,g,d,t] + vq_term[r,ud,g,d,t]  ≥  F[r,ud,g,f,d,t]        ∀ (r,ud,g,f) ∈ fail_g, (d,t) ∈ dt
+    #   F = what the failure of f takes away, by its large_failure_method (_failure; what works as another method in a solve: methods_in_use):
+    #     whole_flow                                x + own                      own is on the left: − own[f,r,ud,g,d,t]
+    #     equal_subunit_share, equal_circuit_share  (1/n[f,d,t]) · (x + own)     as well
+    #     full_subunit_always                       X[r,ud,g,f,d,t]              x + own where the solve decides whether f has a subunit
+    #     full_subunit_when_online                  X[r,ud,g,f,d,t] · v_any_subunit_online[f,d,t],   v_online_integer in its place where
+    #                                               no more than one subunit can be online
+    #     exact_subunit                             v_reserve_failure[r,ud,g,f,d,t]      ∀ (r,ud,g,f) ∈ fail_unit; else x + own
     #   own = Σ_{n : (f,r,ud,n) ∈ pruna_g} v_reserve[f,r,ud,n,d,t] · unitsize[f] · reliability[f,r,ud,n]
     #   x = up:   Σ_{(f,s,n) ∈ process_source_sink, (f,r,ud,n) ∈ lfr_g} v_flow[f,s,n,d,t] · unitsize[f] · ratio[f,r,ud,n]
     #     down: Σ_{(f,n,k) ∈ eff_out, (f,r,ud,n) ∈ lfr_g} (v_flow[f,n,k,d,t] · unitsize[f] · slope[f,d,t]
@@ -926,8 +961,9 @@ def add_constraints(b: "_Build") -> None:
     #   + up:   Σ_{(f,n,k) ∈ twoway1var_arcs, (f,r,ud,n) ∈ lfr_g} v_flow_back[f,n,k,d,t] · unitsize[f] · σ[f,d,t]
     #               · ratio[f,r,ud,n]
     #     down: Σ_{(f,s,n) ∈ twoway1var_arcs, (f,r,ud,n) ∈ lfr_g} v_flow_back[f,s,n,d,t] · unitsize[f] · ratio[f,r,ud,n]
-    #   n       = the units of f available in the step, of which one fails; 1 without virtual_unitsize, and for a line
-    #             in the steps where the outage of all its circuits splits an N-1 secure network (_failure)
+    #   n       = the subunits of f in service in the step (availability · existing, at least 1); 1 for a line in the steps where the
+    #             outage of all its circuits splits an N-1 secure network
+    #   X       = the most x + own of one full subunit, × min(1, availability · existing)   (_failure.full_subunit)
     #   pruna_g = the providers of the reserve_sum above, per group
     #   v_n_1_replaced[r,ud,g,f,d,t] in place of v_reserve_total where it exists: N-1 security of a DC power-flow network, in which
     #             only the reserve counts that the lines can carry to the node of f; of a line that splits the network that of the side
@@ -937,11 +973,10 @@ def add_constraints(b: "_Build") -> None:
     #   fail_g  = (r,ud,g,f): f in lfr_g with a flow (v_flow or v_flow_back) into (up) / out of (down) a node of g
     #   ratio   = large_failure_ratio;   f is the row dim p_fail;   eff_out, section, σ as in the dynamic row
     #   no row at the cells a market realization releases ((r,d,t) ∈ reserve_released_dt, _reserve_market)
-    # Reserve covers the loss of one unit of each large process f separately (the largest
+    # Reserve covers the failure of each large process f separately (the largest
     # failure binds): upward reserve the loss of its output into the group,
-    # downward reserve the loss of its consumption from the group.  The units share the
-    # flow and the reserve of f equally.  The failing unit's share of f's own reserve,
-    # at every node of the group, does not count: it is subtracted from the group total.  All rows of a group
+    # downward reserve the loss of its consumption from the group.  The reserve that fails with it,
+    # at every node of the group, does not count: it is subtracted from the group total or, with a full subunit, part of X.  All rows of a group
     # share vq_term, so the priced shortfall is the largest deficit.  The
     # lost consumption is the flow the process draws from the node, as in
     # nodeBalance_eq (output · slope plus the min-load section on an
@@ -953,54 +988,51 @@ def add_constraints(b: "_Build") -> None:
     # providers + failing processes per group.
     # ─── EQ. ─── reserve_failure_share_up / reserve_failure_share_down ───────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_reserve_failure[r,ud,g,f,d,t] − σ[f,d,t] · own[f,r,ud,g,d,t] + (T − X)[r,ud,g,f,d,t] · v_full_unit_fails[f,r,ud,g,d,t]
-    #   ≥  σ[f,d,t] · x[f,r,ud,g,d,t]
-    #   ∀ (r,ud,g,f) ∈ fail_unit with ud = up / down, (d,t) ∈ dt;   n, own, x as above
-    #   σ = 1/n without v_full_unit_fails, 1 with integer units online
-    #   X = the most that one full unit of f loses, its own reserve included (_failure.full_unit)
-    #   T = the most that all units built before the solve lose: n · X, and more for a consumer whose units online draw a
-    #       section although they are not available, and for a link, whose rows let both directions run at once
-    #   the binary's term only for integer units online where T > X; the constant T − X where the data say 1 (certain)
-    # Linear units: the units available share the flow and the reserve of f.  Integer units: with the binary 0 one unit has
-    # all of the flow and of the reserve; with 1 the units beside the full one can have the rest.  x + own ≤ T, so the
-    # row then asks for X at most.  With reduce_unit_detail_method relaxing integers T = n · X, and the two rows together give (x + own) / n.
+    # v_reserve_failure[r,ud,g,f,d,t] − own[f,r,ud,g,d,t] + (T − X)[r,ud,g,f,d,t] · v_full_unit_fails[f,r,ud,g,d,t]  ≥  x[f,r,ud,g,d,t]
+    #   ∀ (r,ud,g,f) ∈ fail_unit with ud = up / down, (d,t) ∈ dt;   own, x as above
+    #   X = the most that one full subunit of f loses, its own reserve included (_failure.exact_subunit)
+    #   T = the most that all subunits built before the solve lose: n · X, and more for a consumer whose units online draw a
+    #       section although they are not available
+    #   the binary's term only where T > X; the constant T − X where the data say 1 (certain)
+    # With the binary 0 one subunit has all of the flow and of the reserve; with 1 the subunits beside the full one can have the rest.
+    # x + own ≤ T, so the row then asks for X at most.
     # ─── EQ. ─── reserve_failure_full_up / reserve_failure_full_down ─────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_reserve_failure[r,ud,g,f,d,t]  ≥  X[r,ud,g,f,d,t] · v_full_unit_fails[f,r,ud,g,d,t]
-    #   ∀ (r,ud,g,f,d,t) with integer units online and T > X, ud = up / down;   the constant X on the right where certain
-    # A full unit loses X and holds no reserve.  The lower of the two choices is min(x + own, X), the loss of one unit
-    # when each unit runs as full as it can.
-    # ─── EQ. ─── reserve_failure_online_up / reserve_failure_online_down ─────
+    #   ∀ (r,ud,g,f,d,t) with exact_subunit and T > X, ud = up / down;   the constant X on the right where certain
+    # A full subunit loses X and holds no reserve.  The lower of the two choices is min(x + own, X), the loss of one subunit
+    # when each runs as full as it can.
+    # ─── EQ. ─── reserve_failure_any_online ──────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_reserve_failure[r,ud,g,f,d,t]  ≥  c[r,ud,g,f,d,t] · v_online[f,d,t]
-    #   ∀ (r,ud,g,f) ∈ fail_unit with ud = up / down, (d,t) with a c
-    #   v_online = v_online_linear, or v_online_integer where the solve relaxes integers
-    #   c = unitsize · ratio · min(min_load, max_share_of_capacity / N) for one output (_failure.online_minimum has the
-    #       general form), N = the most units that can be online
-    # Each unit online runs at its minimum output at least, so one unit loses that much; with all N online, at most a
-    # full unit.  A full unit holds no reserve, so own is not added.  No row uses more than one failure's worth.
+    # N[f,d,t] · v_any_subunit_online[f,d,t] − v_online_integer[f,d,t]  ≥  0
+    #   ∀ (f,d,t) of v_any_subunit_online (a coarse process: one row per coarse step)
+    #   N = the most subunits of f that can be online: existing, with what the solve can build
+    # A subunit online makes the yes/no variable 1, and the requirement row then asks for a full subunit.
     if n1:
         for ud_filter, name, _side, _other in _N_1_DIRECTIONS:
             if ud_filter not in n1:
                 continue
             part = n1[ud_filter]
-            n1_rug, fail_g, share, full = part["n1_rug"], part["fail_g"], part["share_of_rows"], part["full"]
-            fail_unit = _by_variable(part)
+            n1_rug, fail_g, share, exact = part["n1_rug"], part["fail_g"], part["share"], part["exact"]
+            fail_unit, by_flow = _by_variable(part), _by_flow(part)
 
             def _of(frame: "pl.DataFrame | None", by_variable: bool) -> "pl.DataFrame | None":
-                """The rows of ``frame`` of the failing processes in fail_unit, or of the others."""
-                if frame is None or fail_unit is None:
-                    return None if by_variable else frame
-                out = frame.join(fail_unit, on=["r", "ud", "g", "p_fail"], how="semi" if by_variable else "anti",
-                                 maintain_order="left")
-                return out if out.height > 0 else None
+                """The rows of ``frame`` of the failing processes in fail_unit, or of the others whose flow counts."""
+                keys = ["r", "ud", "g", "p_fail"]
+                if frame is None or by_variable and fail_unit is None:
+                    return None
+                if part["full"] is not None:
+                    frame = frame.join(by_flow, on=keys, how="semi", maintain_order="left")
+                if fail_unit is not None:
+                    frame = frame.join(fail_unit, on=keys, how="semi" if by_variable else "anti", maintain_order="left")
+                return frame if frame.height > 0 else None
 
             def _failing_flow(by_variable: bool) -> dict:
-                """x of the header, × 1/n of the linear rule."""
+                """x of the header, × 1/n of the equal shares."""
                 return failing_flow_terms(b, ud_filter, _of(part["fail_arcs"], by_variable), _of(part["fail_back_arcs"], by_variable), share)
 
             def _own_reserve(by_variable: bool) -> dict:
-                """−own of the header, × 1/n of the linear rule (p and p_fail compared on their labels)."""
+                """−own of the header, × 1/n of the equal shares (p and p_fail compared on their labels)."""
                 failing = _of(fail_g, by_variable)
                 if rug_total is None or failing is None:
                     return {}
@@ -1018,28 +1050,26 @@ def add_constraints(b: "_Build") -> None:
                 if total_ud.height > 0:
                     lhs_terms |= _counted_reserve(b, total_ud, fail_g)
                     lhs_terms |= _own_reserve(False)
-            failure_terms = _failing_flow(False)
+            failure_terms = _failing_flow(False) | _failure.full_subunit_terms(b, part["full"])
             if fail_unit is not None:
                 failure_terms["one_unit"] = Where(b.v_reserve_failure, fail_unit)
-                beside, one = _failure.full_unit_terms(b, full)
+                beside, one = _failure.exact_subunit_terms(b, exact)
                 rows = _reserve_market.requirement_over(d, fail_unit.join(d.dt, how="cross"))
                 m.add_cstr(f"reserve_failure_share_{ud_filter}", over=rows, sense=">=",
                            lhs_terms={"one_unit": b.v_reserve_failure} | _own_reserve(True) | beside.get("lhs", {}),
                            rhs_terms=_failing_flow(True) | beside.get("rhs", {}))
-                if full is not None:
-                    m.add_cstr(f"reserve_failure_full_{ud_filter}", sense=">=",
-                               over=_reserve_market.requirement_over(d, full.select("r", "ud", "g", "p_fail", "d", "t")),
-                               lhs_terms={"one_unit": b.v_reserve_failure} | one.get("lhs", {}), rhs_terms=one.get("rhs", {}))
-            if part["online"] is not None:
-                least = part["online"]
-                m.add_cstr(f"reserve_failure_online_{ud_filter}", sense=">=",
-                           over=_reserve_market.requirement_over(d, least.frame.select(least.dims)),
-                           lhs_terms={"one_unit": b.v_reserve_failure},
-                           rhs_terms={f"online_{kind}": _var_view(v_online, "", {"p": "p_fail"}, to_axis=True) * least
-                                      for kind, v_online in (("linear", b.v_online_linear), ("integer", b.v_online_integer))
-                                      if v_online is not None})
+                m.add_cstr(f"reserve_failure_full_{ud_filter}", sense=">=",
+                           over=_reserve_market.requirement_over(d, exact.select("r", "ud", "g", "p_fail", "d", "t")),
+                           lhs_terms={"one_unit": b.v_reserve_failure} | one.get("lhs", {}), rhs_terms=one.get("rhs", {}))
             m.add_cstr(name, over=_reserve_market.requirement_over(d, fail_g.join(d.dt, how="cross")), sense=">=",
-                       lhs_terms=lhs_terms, rhs_terms=failure_terms)
+                       lhs_terms=lhs_terms, rhs_terms=failure_terms or {"zero": 0.0})
+        if b.v_any_subunit_online is not None:
+            most = pl.concat([part["full"].filter(pl.col("units") > ONE_UNIT).pipe(rename_to_axis, {"p_fail": "p"}).select("p", "d", "t", "units")
+                              for part in n1.values() if part["full"] is not None]).group_by("p", "d", "t").agg(value=pl.col("units").max())
+            index = b.v_any_subunit_online.frame.select("p", "d", "t")
+            m.add_cstr("reserve_failure_any_online", over=_coarse_flows.domain(b, index), sense=">=",
+                       lhs_terms={"any_online": b.v_any_subunit_online * Param(("p", "d", "t"), most), "online_neg": -b.v_online_integer},
+                       rhs_terms={"zero": 0.0})
 
     # ─── EQ. ─── reserve_total_upper ─────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────

@@ -1348,7 +1348,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         body=(
             "These storages have `storage_nested_method` *fix_price*: the solves below take the price of the stored energy "
-            "from this solve. It has integer variables (start-ups, *exclusive_mip*, a reserve for one failing unit), and an "
+            "from this solve. It has integer variables (start-ups, *exclusive_mip*, `large_failure_method` *exact_subunit*), and an "
             "integer problem has no prices. A commercial solver that returns no prices gives the same warning. The solves "
             "below get no price from it. They value the energy at the end of a horizon as `storage_solve_horizon_method` says, or not at all, "
             "and may empty the storage there; where a solve further up hands prices too, they use those.\n\n"

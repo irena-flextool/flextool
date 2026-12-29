@@ -185,10 +185,12 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "vq_reserve": VarFamily(QuantityType.POWER),
     # flextool/engine/model/_reserve.py add_variables (total reserve of an n-1 group, MW)
     "v_reserve_total": VarFamily(QuantityType.POWER),
-    # flextool/engine/model/_reserve.py add_variables (what one failing unit takes away, MW)
+    # flextool/engine/model/_reserve.py add_variables (what one failing subunit takes away, MW)
     "v_reserve_failure": VarFamily(QuantityType.POWER),
-    # flextool/engine/model/_reserve.py add_variables (binary: one unit at full output fails; its coefficient is that unit, MW)
+    # flextool/engine/model/_reserve.py add_variables (binary: one subunit at full output fails; its coefficient is that subunit, MW)
     "v_full_unit_fails": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
+    # flextool/engine/model/_reserve.py add_variables (binary: a subunit is online; its coefficient in the requirement is one subunit, MW)
+    "v_any_subunit_online": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
 
     # ── Commodity ladder.  v_trade is DIMENSIONLESS; row coef
     # ``unitsize`` turns it into ENERGY for the ladder caps and the
@@ -737,11 +739,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/_reserve.py add_constraints (reserveBalance_up_n_1_eq / _down_n_1_eq)
     "reserveBalance_up_n_1_eq": CstrFamily(QuantityType.POWER),
     "reserveBalance_down_n_1_eq": CstrFamily(QuantityType.POWER),
-    # flextool/engine/model/_reserve.py add_constraints (reserve_failure_{share,online,full}_{up,down})
+    # flextool/engine/model/_reserve.py add_constraints (reserve_failure_{share,full}_{up,down}, reserve_failure_any_online)
     "reserve_failure_share_up": CstrFamily(QuantityType.POWER),
     "reserve_failure_share_down": CstrFamily(QuantityType.POWER),
-    "reserve_failure_online_up": CstrFamily(QuantityType.POWER),
-    "reserve_failure_online_down": CstrFamily(QuantityType.POWER),
+    "reserve_failure_any_online": CstrFamily(QuantityType.DIMENSIONLESS),
     "reserve_failure_full_up": CstrFamily(QuantityType.POWER),
     "reserve_failure_full_down": CstrFamily(QuantityType.POWER),
     # flextool/engine/model/_reserve.py add_constraints.  RHS 0, but typed POWER so its
