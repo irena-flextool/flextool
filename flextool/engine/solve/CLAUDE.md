@@ -17,7 +17,9 @@
   or rejected `SolveOutcome`; a sub-solve may call it again with other data.  It knows nothing of why it is called.
   `_n_1_rounds.solve_until_done` repeats it (messages of all solves but the last go to `_run.log` only; the outcome is
   dropped before the next LP is built, so keep no reference to it, its solution or its acceptance), `N1Rounds` says with
-  which data: the N-1 rows the last solution breaks.  Every round checks all outages.
+  which data: the N-1 rows the last solution breaks.  Every round checks all outages.  A problem with integers gets most rows from
+  solves without them, to a first solution or with fixed ones (`SolveOutcome.partial`): only a full solve, or a fixed one within the
+  gap that a full one proved (`CostBound`), or after one that stopped at a limit, is the last.
   Tests patch `classify_acceptance` and the autoscale steps on `_lp_solver`.
   Patch a name on the submodule whose code reads it, not on the package.
 - **The cascade walk** is `_run_model/` (a package): `_native_run_model.native_run_model` expands the solve tree

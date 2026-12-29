@@ -1325,7 +1325,7 @@ def _drive_cascade(
                     _spans = [(_outcome.started, _outcome.ended)]
                 else:
                     _outcome, _spans = solve_until_done(self._lp_solver, _n_1, _settings)
-                    run_record.active().solve_repeated(len(_spans))
+                    run_record.active().solve_repeated(len(_spans), _n_1.solved_in_full)
                     if _n_1.at_limit is not None:
                         self._n_1_pairs = _n_1.at_limit
             except (MemoryError, SolveOutcomeError, FlexToolSolveOutcomeError) as _solve_exc:

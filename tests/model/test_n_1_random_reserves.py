@@ -324,7 +324,7 @@ class _Program:
 # ─── the check ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("first, method, integer", [(0, "all_constraints", False), (12, "violated_constraints", False), (24, "all_constraints", True)])
+@pytest.mark.parametrize("first, method, integer", [(0, "all_constraints", False), (12, "violated_constraints", False), (24, "all_constraints", True), (36, "violated_constraints", True)])
 def test_the_least_cost_is_that_of_an_independent_model(tmp_path_factory, first, method, integer) -> None:
     """Twelve networks in one model.  And in the results no reserve requirement is broken, an overload is what the model paid for, and
     a loss that is not covered belongs to a shortfall of at least its size."""

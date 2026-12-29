@@ -251,9 +251,9 @@ def test_an_outage_without_a_flow_stops_the_report(tmp_path_factory) -> None:
 
 
 def test_lines_that_are_not_checked_are_no_statement_of_security(tmp_path_factory, monkeypatch, capsys) -> None:
-    """If a solve in rounds has a line in part (its integers are not relaxed, so it does not come to that), the console does not say that it is secure."""
+    """If a solve in rounds ends with a line in part (the last has whole numbers, so it does not come to that), the console does not say that it is secure."""
     monkeypatch.setattr(_n_1_flows, "IN_PART", -1.0)         # 0 and 1 are between -1 and 2: every line is one built in part
     monkeypatch.setitem(globals(), "_RUNS", RunCache())      # a run of a patched engine is not kept
     _second_line(tmp_path_factory)
     said = capsys.readouterr().out
-    assert "not known to be N-1 secure after 1 solve" in said and "not checked: ab, ac, cb, link" in said
+    assert "not known to be N-1 secure after " in said and "not checked: ab, ac, cb, link" in said

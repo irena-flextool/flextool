@@ -118,8 +118,10 @@ def _database(networks: list[dict], method: str, extra: list, periods: tuple[str
     return ents, vals
 
 
-def _solved(tmp_path_factory, method: str = "all_constraints", extra=()):
-    ents, vals = _database([_network(seed) for seed in SEEDS], method, list(extra))
+def _solved(tmp_path_factory, method: str = "all_constraints", extra=(), seeds=SEEDS):
+    ents, vals = _database([_network(seed) for seed in seeds], method, list(extra))
+    given = {(cls, str(name), key) for cls, name, key, _value in extra}
+    vals = [v for v in vals if (v[0], str(v[1]), v[2]) not in given] + list(extra)
     return next(iter(_RUNS.get(tmp_path_factory, alt="lis_n1_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
 
 
@@ -251,6 +253,18 @@ def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory) -> None:
     every, some = (_solved(tmp_path_factory, method) for method in ("all_constraints", "violated_constraints"))
     assert some.obj == pytest.approx(every.obj, rel=1e-7)
     assert every.flex_data.n_1_rows is None and some.flex_data.n_1_rows.height > 0
+
+
+def test_units_that_start_up_beside_lines_in_whole_units(tmp_path_factory) -> None:
+    """Two units at each node, each off or at half of its size or more: the integers of both kinds in one problem."""
+    seeds = list(SEEDS)[:3]
+    units = [["unit", f"{n}u", key, b64(value)] for seed in seeds for net in [_network(seed)] for n in net["nodes"] for key, value in (
+        ("existing", 2.0), ("virtual_unitsize", net["size"][n] / 2.0), ("startup_method", "integer"), ("startup_cost", 5.0),
+        ("conversion_method", "min_load_efficiency"), ("min_load", 0.5), ("efficiency_at_min_load", 1.0), ("efficiency", 1.0))]
+    every, some = (_solved(tmp_path_factory, method, units, seeds) for method in ("all_constraints", "violated_constraints"))
+    assert some.obj == pytest.approx(every.obj, rel=1e-7)
+    assert some.obj > _solved(tmp_path_factory, seeds=seeds).obj * (1.0 + 1e-6)
+    assert some.flex_data.n_1_rows.height > 0
 
 
 @METHODS

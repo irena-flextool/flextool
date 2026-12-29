@@ -1052,7 +1052,8 @@ The loop that drives them is the `solve/_orchestration/` package: `_entry`
 per-sub-solve `_run_one`: load, solve, outputs, handoff), `_lp_solver` (`LpSolver.solve(data, settings)`: build or
 warm reuse, scale, solve, unscale, accept or reject; it can be called again for the same sub-solve with other data),
 `_n_1_rounds` (`solve_until_done`, the driver that repeats a solve with other data until a `Rounds` object is content, and
-`N1Rounds`, which adds the violated N-1 rows: `solve.n_1_solve_method`),
+`N1Rounds`, which adds the violated N-1 rows: `solve.n_1_solve_method`; for a problem with integers the module text says
+which solves relax them, stop at the first solution, fix them or start from them: `SolveSettings` and `SolveOutcome`),
 `_highs_options` (the HiGHS option set of a sub-solve), `_autoscale_hooks` (the
 autoscale steps around a solve), `_guards` (solve-chain guards and the realization
 solves of stochastic solves), `_steps` (`OrchestrationStep`) and `_memory` (the
