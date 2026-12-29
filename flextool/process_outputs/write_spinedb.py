@@ -52,7 +52,7 @@ from spinedb_api.parameter_value import Map
 
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
-from flextool.process_outputs.out_storage import storage_named
+from flextool.process_outputs.out_storage import names_among_processes
 from flextool.process_outputs.solve_order import SolveLabels, period_solve_labels
 from flextool.result_table import ResultTable
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
@@ -808,6 +808,32 @@ def _write(results, s, db_url: str, alternative_name: str, solve_name: str, *, p
 # Payload collection
 # ---------------------------------------------------------------------------
 
+#: The tables of the outputs and of the inputs of the units that are one parameter of ``unit__node``, and the sign of the input in the one value
+#: that a unit with both at one node has: its net flow into the node (an input flow is negative already) and the change of that.  ``None``: the value
+#: of the output, on whose side the capacity is.
+_OUTPUTS_AND_INPUTS = (("unit_outputNode_dt_ee", "unit_inputNode_dt_ee", 1.0), ("unit_outputNode_d_ee", "unit_inputNode_d_ee", 1.0),
+                       ("unit_ramp_outputs_dt_ee", "unit_ramp_inputs_dt_ee", -1.0), ("unit_outputs_cf_d_ee", "unit_inputs_cf_d_ee", None))
+
+
+def _one_value_per_unit_and_node(results: dict[str, ResultTable]) -> dict[str, ResultTable]:
+    """*results* with one column for a unit that has an input and an output at the same node, in the tables of the outputs
+    (:data:`_OUTPUTS_AND_INPUTS`): the database has one value for a unit and a node."""
+    results = dict(results)
+    for name_of_outputs, name_of_inputs, sign in _OUTPUTS_AND_INPUTS:
+        tables = results.get(name_of_outputs), results.get(name_of_inputs)
+        if any(table is None or table.is_empty for table in tables):
+            continue
+        given, taken = (table.with_levels(**dict(zip(("unit", "node"), table.columns.columns, strict=True))) for table in tables)
+        both = given.columns.join(taken.columns, on=["unit", "node"], how="semi", maintain_order="left")
+        if not both.height:
+            continue
+        if sign is not None:
+            net = given.pick(both).plus(taken.pick(both).on_rows(given.rows, missing="empty").scaled(sign), missing=0)
+            results[name_of_outputs] = given.pick(given.columns.join(both, on=["unit", "node"], how="anti", maintain_order="left")).beside(net)
+        results[name_of_inputs] = taken.pick(taken.columns.join(both, on=["unit", "node"], how="anti", maintain_order="left"))
+    return results
+
+
 def collect_spinedb_payload(results, s, alternative_name, solve_name,
                             *, par=None):
     """Build the ``(entities, parameter_values, entity_alternatives)`` lists
@@ -821,6 +847,7 @@ def collect_spinedb_payload(results, s, alternative_name, solve_name,
     parameter_values: list[tuple] = []
 
     sets = _Sets.of(s)
+    results = _one_value_per_unit_and_node(results)
 
     for table_name, spec in SPINEDB_OUTPUT_SPEC.items():
         if table_name not in results:
@@ -900,7 +927,8 @@ class _Sets:
     solves: SolveLabels
     units: set[str]
     connections: set[str]
-    storages: set[str]
+    #: ``{name among the units and connections: storage}`` of the built-in storages.
+    storages: dict[str, str]
     #: ``connection -> (connection, first node, second node)``, the ``connection__node__node`` byname of the tables keyed
     #: by a bare connection name (``connection_dt_eee`` etc.): the connection's canonical ends (``s.process_source`` /
     #: ``s.process_sink``, the input's ``connection__node__node`` order), the orientation the values follow (``flow_t``
@@ -912,7 +940,7 @@ class _Sets:
         connections = set(s.process_connection["process"])
         sources = {p: n for p, n in s.process_source.rows() if p in connections}
         sinks = {p: n for p, n in s.process_sink.rows() if p in connections}
-        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, set(s.storage_flow["storage"]),
+        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, {name: storage for storage, name in names_among_processes(s).items()},
                    {p: (p, sources[p], sinks[p]) for p in sources if p in sinks})
 
 
@@ -1078,9 +1106,9 @@ def _iter_columns(table: ResultTable, spec: dict[str, Any], sets: _Sets) -> Iter
                 yield place, byname, None, "unit__reserve__upDown__node"
             elif process in sets.connections:
                 yield place, byname, None, "connection__reserve__upDown__node"
-            elif (storage := storage_named(process)) in sets.storages:  # a built-in storage, its parts summed under its
+            elif process in sets.storages:  # a built-in storage, its parts summed under its
                 # name (out_storage); its node is its storage__node node, so the class names none
-                yield place, (storage, *byname[1:3]), None, "storage__reserve__upDown"
+                yield place, (sets.storages[process], *byname[1:3]), None, "storage__reserve__upDown"
             else:
                 logger.debug("spinedb: reserve process '%s' neither unit, "
                              "connection nor storage — skipped", process)

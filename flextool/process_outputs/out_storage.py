@@ -52,21 +52,29 @@ def storage_of_entity(s) -> dict[str, str]:
     return {**storage_of_node(s), **dict(storage_flows(s).select("process", "storage").iter_rows())}
 
 
-#: After the name of a built-in storage among units and connections, where a unit or connection of the run has the same name.
-_IS_STORAGE = " (storage)"
-
-
 def names_among_processes(s) -> dict[str, str]:
-    """``{internal connection: name}``, how a table or set that lists built-in storages among the units and connections names each: by
-    the storage, with :data:`_IS_STORAGE` after it where a unit or connection has that name (allowed: ``_validators/_names.py``)."""
+    """``{storage: name}``, how the tables and sets that list the built-in storages among the units and connections name each: by its own name, or, where
+    a unit or connection of the run has that name (allowed: ``_validators/_names.py``), with " (storage)" after it, as often as it takes until no unit,
+    connection or other storage has the name.  The only way back is this mapping: a storage may be called "x (storage)" itself."""
     flows = storage_flows(s)
-    taken = {*s.process_unit["process"], *s.process_connection["process"]} if flows.height else ()
-    return {process: storage + _IS_STORAGE if storage in taken else storage for storage, process in flows.select("storage", "process").iter_rows()}
+    if not flows.height:
+        return {}
+    others = {*s.process_unit["process"], *s.process_connection["process"]} - {*flows["process"]}
+    storages = sorted(set(flows["storage"]))
+    taken, names = others.union(storages), {}
+    for storage in storages:
+        name = storage
+        while storage in others and name in taken:
+            name += " (storage)"
+        taken.add(name)
+        names[storage] = name
+    return names
 
 
-def storage_named(name: str) -> str:
-    """The storage that is called *name* among the units and connections (:func:`names_among_processes`)."""
-    return name.removesuffix(_IS_STORAGE)
+def _names_of_flows(s) -> dict[str, str]:
+    """``{internal connection: name}`` of :func:`names_among_processes`."""
+    names = names_among_processes(s)
+    return {process: names[storage] for storage, process in storage_flows(s).select("storage", "process").iter_rows()}
 
 
 def unit_conversions(s) -> dict[str, float]:
@@ -103,7 +111,7 @@ def by_storage(table: ResultTable, s, level: str = "node") -> ResultTable:
 def processes_by_storage(table: ResultTable, s) -> ResultTable:
     """*table* with the internal connections of its column level ``process`` named by their storage (:func:`names_among_processes`), those of
     one storage summed; the level keeps its name, so the storage is one provider among the units and connections (the process reserve tables)."""
-    names = names_among_processes(s)
+    names = _names_of_flows(s)
     if "process" not in table.columns.columns or not table.columns["process"].is_in(list(names)).any():
         return table
     renamed = replace(table, columns=table.columns.with_columns(pl.col("process").replace(names)))
@@ -272,19 +280,19 @@ def hide_internal_entities(results: dict[str, ResultTable], s) -> None:
     if internal is None or not internal.height:
         return
     internal = set(internal["entity"])
-    names = names_among_processes(s)
+    names, storages = _names_of_flows(s), dict(storage_flows(s).select("process", "storage").iter_rows())
     for name in STORAGE_NAMED_SETS & results.keys():
-        results[name] = _storage_named(results[name], names)
+        results[name] = _storage_named(results[name], names, storages)
     for name, table in list(results.items()):
         if not name.startswith("storage_") and name not in ENGINE_NAMED_TABLES:
             results[name] = table.where(rows=_visible(table.rows, internal), columns=_visible(table.columns, internal))
 
 
-def _storage_named(table: ResultTable, names: dict[str, str]) -> ResultTable:
-    """The set *table* with each internal connection of its ``process`` / ``connection`` levels named by its storage (*names*:
-    ``{connection: storage}``)."""
-    levels = [level for level in table.rows.columns if level in ("process", "connection")]
-    return replace(table, rows=table.rows.with_columns(pl.col(levels).replace(names))) if levels else table
+def _storage_named(table: ResultTable, names: dict[str, str], storages: dict[str, str]) -> ResultTable:
+    """The set *table* with each internal connection named by its storage: in its level ``process`` as among the units and connections (*names*),
+    in its level ``connection`` by the storage's own name (*storages*), by which a reader finds its results."""
+    levels = {"process": names, "connection": storages}
+    return replace(table, rows=table.rows.with_columns(pl.col(level).replace(of) for level, of in levels.items() if level in table.rows.columns))
 
 
 def _visible(labels: pl.DataFrame, internal: set[str]) -> "pl.Expr | None":

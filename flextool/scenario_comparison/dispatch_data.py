@@ -20,7 +20,6 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.process_outputs.out_storage import storage_named
 from flextool.result_table import ResultTable
 from flextool.scenario_comparison.constants import (
     LINE_COLUMNS,
@@ -548,16 +547,17 @@ def prepare_dispatch_data(
 
     # --- The bands of connections: each (connection or storage, node) pair once, whichever of the two directions lists it (one
     # listed in both would count twice), from the table that holds its node (_connection_series_at_node) ---
-    by_direction = [members(field, 'group_aggregate', 'process', 'node') if bands_of['processGroup_Connection'] else []
-                    for field in ('processGroup_connection_to_node_members', 'processGroup_node_to_connection_members')]
+    listed = [row for field in ('processGroup_connection_to_node_members', 'processGroup_node_to_connection_members')
+              for row in (members(field, 'group_aggregate', 'process', 'node', 'connection') if bands_of['processGroup_Connection'] else [])]
+    storages = {(process, node): connection for _, process, node, connection in listed}
     # A storage among the pairs of the bands has no columns of its own.
     in_aggregate: set[tuple] = set()
     for band in bands_of['processGroup_Connection']:
-        pairs = dict.fromkeys((process, node) for listed in by_direction for of, process, node in listed if of == band)
+        pairs = dict.fromkeys((process, node) for of, process, node, _ in listed if of == band)
         flows = [_connection_series_at_node(tables, *pair) for pair in pairs]
-        # A pair without a connection is a built-in storage, which the results list by its name: its net flow at the node has the signs of a
+        # A pair without a connection is a built-in storage, whose own name is in the level "connection": its net flow at the node has the signs of a
         # connection (discharge into the node positive).
-        stored = [(storage_named(process), node) for (process, node), flow in zip(pairs, flows, strict=True) if flow is None]
+        stored = [(storages[process, node], node) for (process, node), flow in zip(pairs, flows, strict=True) if flow is None]
         in_aggregate.update(stored)
         flows += [tables['storage_node_flow_dt_ee'].get(pair) for pair in stored]
         # The band's net flow into the group, as its import and export (the PNG plot's wording).
