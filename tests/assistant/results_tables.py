@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from flextool.process_outputs._output_meta import derive_column_meta
 
 PERIODS = ["p2020", "p2025"]

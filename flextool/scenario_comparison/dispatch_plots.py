@@ -4,29 +4,36 @@ import logging
 from collections.abc import Callable, Collection
 from typing import NamedTuple
 
-import pandas as pd
 from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 import numpy as np
+import polars as pl
 
 from flextool.common_utils.viewer_failures import ViewerFailures
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.constants import DEFAULT_SPECIAL_COLORS
 from flextool.scenario_comparison.data_models import TimeSeriesResults, DispatchMappings
 from flextool.scenario_comparison.dispatch_data import (
+    FLOW,
     prepare_dispatch_data,
     prepare_node_dispatch_data,
 )
-from flextool.scenario_comparison.step_frames import insert_timeline_breaks
-from flextool.plot_outputs.format_helpers import unique_series_names
+from flextool.scenario_comparison.step_frames import drawn_table, insert_timeline_breaks, matrix, step_labels, window
+from flextool.plot_outputs.format_helpers import DrawnTable, unique_series_names, write_plot_data_csv
 from flextool.plot_outputs.plot_lines import draw_stacked_area, plot_line
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
-from flextool.process_outputs._excel_writer import XLSX_TEXT_OPTIONS
+from flextool.process_outputs._excel_writer import write_plain_workbook
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.safe_names import safe_file_component
 
 logger = logging.getLogger(__name__)
+
+
+def _names(flows: ResultTable) -> list[str]:
+    """The names of the columns of a dispatch table (its one column level)."""
+    return flows.columns.to_series().to_list()
 
 
 def _column_color(col: str, colors: dict) -> object:
@@ -76,40 +83,27 @@ def dispatch_column_colors(columns, colors: dict | None) -> list:
 
 
 def _compute_ylim(
-    df: pd.DataFrame,
+    flows: ResultTable,
     timeline: tuple[int, int],
-    inflow: pd.Series | None = None,
+    demand: ResultTable | None = None,
 ) -> tuple[float, float]:
-    """Compute y-axis range from a dispatch DataFrame, including line overlays.
-
-    Accounts for the stacked area, the Curtailed dashed line, and the
-    Demand (inflow) solid line so that nothing is clipped.
+    """The y-axis range of the dispatch table *flows* in the window *timeline*: the stacked area, the Curtailed dashed line and the
+    demand line, so that nothing is clipped.
     """
-    df_slice = df.iloc[timeline[0]:timeline[1]]
-    plot_cols = [col for col in df.columns if col != 'Curtailed']
-    area_slice = df_slice[plot_cols]
-    pos_max = area_slice.clip(lower=0).sum(axis=1).max()
-    neg_min = area_slice.clip(upper=0).sum(axis=1).min()
-
-    # Include Curtailed line
-    if 'Curtailed' in df.columns:
-        curtailed_max = df_slice['Curtailed'].max()
-        curtailed_min = df_slice['Curtailed'].min()
-        pos_max = max(pos_max, curtailed_max)
-        neg_min = min(neg_min, curtailed_min)
-
-    # Include Demand (inflow) line
-    if inflow is not None and not inflow.empty:
-        inflow_slice = inflow.iloc[timeline[0]:timeline[1]]
-        pos_max = max(pos_max, inflow_slice.max())
-        neg_min = min(neg_min, inflow_slice.min())
+    names, values = np.array(_names(flows), dtype=object), matrix(window(flows, timeline))
+    stacked = values[:, names != 'Curtailed']
+    tops, bottoms = [np.nansum(np.clip(stacked, 0, None), axis=1)], [np.nansum(np.clip(stacked, None, 0), axis=1)]
+    for line in (values[:, names == 'Curtailed'], *([] if demand is None else [matrix(window(demand, timeline))])):
+        tops.append(line.ravel())
+        bottoms.append(line.ravel())
+    top, bottom = np.concatenate(tops), np.concatenate(bottoms)
 
     # Guard against a degenerate range. An empty/all-zero/flat dispatch
-    # window yields neg_min == pos_max (or NaN from a max()/min() over no
-    # rows), which makes ax.set_ylim() emit the "identical low and high
-    # ylims" warning and collapse the axis. Fall back to a small
-    # non-degenerate band centred on the value so the (empty) plot still
-    # renders cleanly.
+    # window yields neg_min == pos_max, which makes ax.set_ylim() emit the
+    # "identical low and high ylims" warning and collapse the axis. Fall back
+    # to a small non-degenerate band centred on the value so the (empty) plot
+    # still renders cleanly.
+    neg_min, pos_max = (float(np.nanmin(bottom)), float(np.nanmax(top))) if len(stacked) else (0.0, 0.0)
     if not (np.isfinite(neg_min) and np.isfinite(pos_max)):
         neg_min, pos_max = 0.0, 0.0
     if pos_max - neg_min < 1e-9:
@@ -117,10 +111,10 @@ def _compute_ylim(
         pad = abs(center) * 0.05 if center != 0.0 else 1.0
         neg_min, pos_max = center - pad, center + pad
 
-    return (float(neg_min), float(pos_max))
+    return neg_min, pos_max
 
 
-def _set_step_ticks(ax, index: pd.Index) -> None:
+def _set_step_ticks(ax, rows: pl.DataFrame) -> None:
     """Label the x axis (row positions) with the time steps, and the periods below them.
 
     The rows are ``(period, time)`` steps in timeline order (``time`` alone in
@@ -130,13 +124,11 @@ def _set_step_ticks(ax, index: pd.Index) -> None:
     """
     from matplotlib.ticker import FuncFormatter
 
-    names = [str(n).lower() if n is not None else None for n in index.names]
-    if 'time' not in names:
+    times, periods = step_labels(rows, ('time',)), step_labels(rows, ('period',))
+    if times is None:
         return
-    times = index.get_level_values(names.index('time')).astype(str).to_numpy()
-    repeated = np.zeros(len(index), dtype=bool)
-    repeated[1:] = index[1:] == index[:-1]
-    labels = np.where(repeated, '', times)
+    steps = rows.rows()
+    labels = ['' if i and step == steps[i - 1] else time for i, (step, time) in enumerate(zip(steps, times))]
 
     def _label(x, _pos):
         i = int(round(x))
@@ -144,12 +136,11 @@ def _set_step_ticks(ax, index: pd.Index) -> None:
 
     ax.xaxis.set_major_formatter(FuncFormatter(_label))
     ax.set_xlabel('time')
-    if 'period' in names and len(index):
-        periods = index.get_level_values(names.index('period')).astype(str).to_numpy()
-        starts = np.flatnonzero(np.r_[True, periods[1:] != periods[:-1]])
+    if periods:
+        starts = [i for i, period in enumerate(periods) if i == 0 or period != periods[i - 1]]
         if len(starts) > 1:
             period_axis = ax.secondary_xaxis(-0.1)
-            period_axis.set_xticks(starts, labels=periods[starts])
+            period_axis.set_xticks(starts, labels=[periods[i] for i in starts])
             period_axis.tick_params(length=0)
             period_axis.spines['bottom'].set_visible(False)
             ax.set_xlabel('')
@@ -215,8 +206,8 @@ def new_step_figure(area: tuple[float | None, float | None] | None, width_in: fl
 
 
 def _build_dispatch_figure(
-    df_dispatch: pd.DataFrame,
-    inflow_series: pd.Series | None,
+    flows: ResultTable,
+    demand: ResultTable | None,
     title: str,
     ylabel: str = "MWh/h",
     colors: dict | None = None,
@@ -225,30 +216,28 @@ def _build_dispatch_figure(
     break_times: Collection[tuple[str, str]] | None = None,
     area: tuple[float | None, float | None] | None = None,
 ) -> plt.Figure | None:
-    """Build a dispatch stacked-area Figure and return it (without saving or closing).
+    """Build a dispatch stacked-area Figure of the table *flows* and the line *demand* (the forms of
+    :mod:`~flextool.scenario_comparison.dispatch_data`) and return it (without saving or closing).
 
     Returns None if there's nothing to plot.  *area* (the plot area's ``(width, height)`` in inches on screen) fits
     the drawing area to it (:func:`step_plot_layout`).
     """
     # Colors of the stacked columns ('Curtailed' is drawn as a line)
-    plot_cols = [col for col in df_dispatch.columns if col != 'Curtailed']
+    plot_cols = [col for col in _names(flows) if col != 'Curtailed']
     plot_colors = dispatch_column_colors(plot_cols, colors)
 
-    # Slice to timeline
-    df_plot = df_dispatch.iloc[timeline[0]:timeline[1]]
-
-    # Insert NaN rows at timeline breaks for visual gaps
-    if break_times:
-        df_plot = insert_timeline_breaks(df_plot, break_times)
-        if inflow_series is not None:
-            inflow_series = insert_timeline_breaks(
-                inflow_series.iloc[timeline[0]:timeline[1]].to_frame(), break_times
-            ).iloc[:, 0]
+    # The window, with empty rows at the timeline breaks: gaps
+    drawn = insert_timeline_breaks(window(flows, timeline), break_times)
+    line = None if demand is None else matrix(insert_timeline_breaks(window(demand, timeline), break_times))[:, 0]
+    values = dict(zip(_names(drawn), matrix(drawn).T, strict=True))
+    n_rows = drawn.rows.height
+    stacked = np.column_stack([values[col] for col in plot_cols]) if plot_cols else np.empty((n_rows, 0))
+    curtailed = values.get('Curtailed')
 
     # Check if there's anything to plot (area, curtailed, or demand); solver noise is exactly 0 in the results
-    has_area = bool(plot_cols) and not (df_plot[plot_cols].select_dtypes(include='number').abs() == 0).all().all()
-    has_curtailed = 'Curtailed' in df_dispatch.columns and (df_plot['Curtailed'].abs() > 0).any()
-    has_demand = inflow_series is not None and not inflow_series.empty
+    has_area = bool(plot_cols) and not (stacked == 0).all()
+    has_curtailed = curtailed is not None and (np.abs(curtailed) > 0).any()
+    has_demand = line is not None and len(line) > 0
     if not has_area and not has_curtailed and not has_demand:
         return None
 
@@ -268,31 +257,18 @@ def _build_dispatch_figure(
     right_margin = (legend_width_in + 0.2) / fig_width
     fig, ax = new_step_figure(area, fig_width, left_margin, 1.0 - left_margin - right_margin)
 
-    # Plot area chart.  A timeline-break row (all NaN) is a gap: nothing is
-    # drawn there (pandas' stacked plot.area filled it with 0).  The x axis is
-    # the row position; _set_step_ticks labels it with the steps.
+    # The x axis is the row position, also for the lines, so an empty row is a gap in all of them; _set_step_ticks
+    # labels it with the steps.
     if has_area:
-        draw_stacked_area(ax, plot_cols, df_plot[plot_cols].to_numpy(dtype=float), plot_colors)
-
-    # Use integer x-positions for line overlays so NaN gap rows create visible gaps
-    # (matching the area chart's internal integer positioning)
-    x_positions = np.arange(len(df_plot))
-
-    # Plot curtailed as dashed line
+        draw_stacked_area(ax, plot_cols, stacked, plot_colors)
+    x_positions = np.arange(n_rows)
     if has_curtailed:
-        curtailed = df_plot['Curtailed']
-        plot_line(ax, x_positions, curtailed.values, linestyle='--', color='red', linewidth=1, label='Curtailed')
-
-    # Plot demand line
+        plot_line(ax, x_positions, curtailed, linestyle='--', color='red', linewidth=1, label='Curtailed')
     if has_demand:
-        if break_times:
-            inflow_plot = inflow_series
-        else:
-            inflow_plot = inflow_series.iloc[timeline[0]:timeline[1]]
-        plot_line(ax, np.arange(len(inflow_plot)), inflow_plot.values, linestyle='solid', color='black', linewidth=1.5, label='Demand')
+        plot_line(ax, x_positions, line, linestyle='solid', color='black', linewidth=1.5, label='Demand')
 
     ax.axhline(y=0, color='black', linestyle=':', linewidth=0.5)
-    _set_step_ticks(ax, df_plot.index)
+    _set_step_ticks(ax, drawn.rows)
 
     ax.set_ylabel(ylabel)
     ax.set_title(title)
@@ -300,10 +276,9 @@ def _build_dispatch_figure(
     if ylim:
         ax.set_ylim(ylim)
 
-    # No x margin (as pandas' plot.area).  Last: set_xlim turns the x
-    # autoscale off, so nothing drawn after it can widen the axis.
-    if len(df_plot) > 1:
-        ax.set_xlim(0, len(df_plot) - 1)
+    # No x margin.  Last: set_xlim turns the x autoscale off, so nothing drawn after it can widen the axis.
+    if n_rows > 1:
+        ax.set_xlim(0, n_rows - 1)
 
     # Legend — read top-to-bottom to match the VISUAL stack.  The area draw
     # order is neg-block (stacks down, first = nearest axis = top of the
@@ -317,9 +292,9 @@ def _build_dispatch_figure(
     line_labels = {'Curtailed', 'Demand'}
     pos_h, neg_h, line_h = [], [], []
     for h, lbl in zip(handles, labels):
-        if lbl in line_labels or lbl not in df_plot.columns:
+        if lbl in line_labels or lbl not in values:
             line_h.append((h, lbl))
-        elif (df_plot[lbl].fillna(0) < 0).any():
+        elif (values[lbl] < 0).any():
             neg_h.append((h, lbl))
         else:
             pos_h.append((h, lbl))
@@ -332,12 +307,8 @@ def _build_dispatch_figure(
     return fig
 
 
-def dispatch_plot_data(
-    df_dispatch: pd.DataFrame,
-    inflow_series: pd.Series | None,
-    timeline: tuple[int, int],
-) -> pd.DataFrame:
-    """The data drawn in one dispatch plot: the time window of the flows plus the demand line.
+def dispatch_plot_data(flows: ResultTable, demand: ResultTable | None, timeline: tuple[int, int]) -> DrawnTable:
+    """The data drawn in one dispatch plot, for its CSV: the time window of the flows plus the demand line.
 
     Rows are the ``(period, time)`` steps of the window, written as the ``period`` and ``time`` columns (no gap
     rows at timeline breaks); columns are the stacked flows and ``Curtailed`` as plotted, then the demand line as
@@ -345,27 +316,20 @@ def dispatch_plot_data(
     ``Demand (line)`` (then ``Demand (line) 2``, ...).  A flow whose name is an index column (``period``,
     ``time``) is written as ``<name> (series)``.  Empty cells stay empty.
     """
-    out = df_dispatch.iloc[timeline[0]:timeline[1]]
-    index_part = pd.DataFrame(index=out.index).reset_index()
-    names = unique_series_names([str(c) for c in out.columns], {str(c) for c in index_part.columns})
-    out = out.set_axis(names, axis=1)
-    if inflow_series is not None and not inflow_series.empty:
-        name = 'Demand'
-        n = 1
-        while name in out.columns or name in index_part.columns:
-            name = 'Demand (line)' if n == 1 else f'Demand (line) {n}'
-            n += 1
-        inflow = inflow_series.iloc[timeline[0]:timeline[1]]
-        if len(inflow) == len(out):
-            out[name] = inflow.to_numpy()
-        else:
-            out[name] = inflow.reindex(out.index)
-    return pd.concat([index_part, out.reset_index(drop=True)], axis=1)
+    out = drawn_table(None, window(flows, timeline))
+    series = unique_series_names(out.series, set(out.row_levels))
+    if demand is None or not demand.rows.height:
+        return out._replace(series=series)
+    name, n = 'Demand', 1
+    while name in series or name in out.row_levels:
+        name = 'Demand (line)' if n == 1 else f'Demand (line) {n}'
+        n += 1
+    return out._replace(series=[*series, name], values=[*out.values, *drawn_table(None, window(demand, timeline)).values])
 
 
 def plot_dispatch_area(
-    df_dispatch: pd.DataFrame,
-    inflow_series: pd.Series | None,
+    flows: ResultTable,
+    demand: ResultTable | None,
     output_path: str | Path,
     title: str,
     ylabel: str = "MWh/h",
@@ -381,7 +345,7 @@ def plot_dispatch_area(
     (see :func:`dispatch_plot_data`).
     """
     fig = _build_dispatch_figure(
-        df_dispatch, inflow_series, title,
+        flows, demand, title,
         ylabel=ylabel, colors=colors, timeline=timeline,
         ylim=ylim, break_times=break_times,
     )
@@ -393,13 +357,8 @@ def plot_dispatch_area(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, format='png', bbox_inches='tight', dpi=150)
     if write_plot_data:
-        csv_path = output_path.with_suffix('.csv')
-        try:
-            dispatch_plot_data(df_dispatch, inflow_series, timeline).to_csv(
-                csv_path, index=False, float_format='%.8g', encoding='utf-8',
-            )
-        except Exception as exc:  # an opt-in side output must never stop the plotting
-            logger.warning("Plot data CSV %s not written: %s", csv_path, exc)
+        fig.flextool_plot_batch = [dispatch_plot_data(flows, demand, timeline)]
+        write_plot_data_csv(fig, output_path)
 
     plt.close(fig)
 
@@ -410,8 +369,8 @@ class _DispatchKind(NamedTuple):
 
     kind: str
     names: list[str]
-    prepare: Callable[[str, str], tuple[pd.DataFrame | None, pd.Series | None]]
-    frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]]
+    prepare: Callable[[str, str], tuple[ResultTable | None, ResultTable | None]]
+    tables: dict[tuple[str, str], tuple[ResultTable | None, ResultTable | None]]
     #: Per (scenario, name): each plot scales to itself.
     ylims: dict[tuple[str, str], tuple[float, float]]
     #: Per name, over all scenarios, for one legend and stacking order.
@@ -514,12 +473,10 @@ def create_dispatch_plots(
         timeline = (0, 168)
 
     # Get nodeGroups from data (dispatch_groups mapping), not config
-    dispatch_groups_df = mappings.dispatch_groups
-    node_groups: list[str] = []
-    if dispatch_groups_df is not None and not dispatch_groups_df.empty:
-        node_groups = list(dispatch_groups_df['group'].unique())
+    groups = mappings.dispatch_groups
+    node_groups: list[str] = [] if groups is None else groups['group'].unique(maintain_order=True).to_list()
 
-    excel_data: dict[str, pd.DataFrame] = {}
+    excel_data: dict[str, ResultTable] = {}
 
     # First pass: collect y-axis ranges + column order.  ylims are keyed
     # PER (scenario, group/node) so each plot scales to its own scenario's
@@ -537,28 +494,28 @@ def create_dispatch_plots(
     )
     nodes = available_dispatch_nodes(results) if debug else []
 
-    def group_data(scenario: str, group: str) -> tuple[pd.DataFrame | None, pd.Series | None]:
+    def group_data(scenario: str, group: str) -> tuple[ResultTable | None, ResultTable | None]:
         return prepare_dispatch_data(results, mappings, scenario, group, config_order=config_order)
 
-    def node_data(scenario: str, node: str) -> tuple[pd.DataFrame | None, pd.Series | None]:
+    def node_data(scenario: str, node: str) -> tuple[ResultTable | None, ResultTable | None]:
         return prepare_node_dispatch_data(results, scenario, node)
 
     kinds = [_DispatchKind("nodeGroup", node_groups, group_data, {}, {}, {}), _DispatchKind("node", nodes, node_data, {}, {}, {})]
 
-    # Each (scenario, group) and (scenario, node) frame is built once: the y-limits and the column union below,
+    # Each (scenario, group) and (scenario, node) table is made once: the y-limits and the column union below,
     # then the plots.
     for scenario in scenarios:
         for kind in kinds:
             for name in kind.names:
                 with collected.item(kind.what(name, scenario)):
-                    df, inflow = kind.prepare(scenario, name)
-                    if df is not None and not df.empty:
-                        ymin, ymax = _compute_ylim(df, timeline, inflow)
+                    flows, demand = kind.prepare(scenario, name)
+                    if flows is not None and not flows.is_empty:
+                        ymin, ymax = _compute_ylim(flows, timeline, demand)
                         margin = (ymax - ymin) * 0.05
                         kind.ylims[(scenario, name)] = (ymin - margin, ymax + margin)
                         columns = kind.columns.setdefault(name, [])
-                        columns += [col for col in df.columns if col not in columns]
-                    kind.frames[(scenario, name)] = df, inflow
+                        columns += [col for col in _names(flows) if col not in columns]
+                    kind.tables[(scenario, name)] = flows, demand
 
     # Resolve per-column colors now that the union of dispatch columns
     # (nodeGroup + node, base + split parts) is known.  Special tokens map to
@@ -569,10 +526,9 @@ def create_dispatch_plots(
     seen_cols: set[str] = set()
     for col_list in [columns for kind in kinds for columns in kind.columns.values()]:
         for col in col_list:
-            scol = str(col)
-            if scol not in seen_cols:
-                seen_cols.add(scol)
-                union_columns.append(scol)
+            if col not in seen_cols:
+                seen_cols.add(col)
+                union_columns.append(col)
     resolved_colors, _ = resolve_dispatch_colors_and_order(template, union_columns)
     colors = resolved_colors
 
@@ -584,29 +540,20 @@ def create_dispatch_plots(
 
         for kind in kinds:
             for name in kind.names:
-                if (scenario, name) not in kind.frames:
+                if (scenario, name) not in kind.tables:
                     continue            # its data could not be made (collected above)
-                df, inflow = kind.frames[(scenario, name)]
-                has_demand = inflow is not None and not inflow.empty
-                if (df is None or df.empty) and not has_demand:
+                flows, demand = kind.tables[(scenario, name)]
+                if flows is None or (flows.is_empty and (demand is None or not demand.rows.height)):
                     print(f"  No dispatch data for {kind.kind} {name}")
                     continue
                 with collected.item(kind.what(name, scenario)):
-                    if df is None or df.empty:
-                        # Create a minimal DataFrame so plot_dispatch_area can
-                        # draw the demand line even when there are no supply flows.
-                        df = pd.DataFrame(index=inflow.index)
-                    # The same columns for all scenarios of a nodeGroup or node (in one step: single inserts
-                    # fragment the frame).
+                    # The same columns for all scenarios of a nodeGroup or node: one that this scenario lacks is 0.
                     if name in kind.columns:
-                        missing = [c for c in kind.columns[name] if c not in df.columns]
-                        if missing:
-                            df = pd.concat([df, pd.DataFrame(0.0, index=df.index, columns=missing)], axis=1)
-                        df = df[kind.columns[name]]
+                        flows = flows.pick(pl.DataFrame({FLOW: kind.columns[name]}), missing=0)
                     if write_xlsx:
-                        excel_data[f"{name}_{scenario}" if kind.kind == "nodeGroup" else f"node_{name}_{scenario}"] = df
+                        excel_data[f"{name}_{scenario}" if kind.kind == "nodeGroup" else f"node_{name}_{scenario}"] = flows
                     plot_dispatch_area(
-                        df, inflow, plot_dir / safe_file_component(f"dispatch_{kind.kind}_{name}_{scenario}.png"),
+                        flows, demand, plot_dir / safe_file_component(f"dispatch_{kind.kind}_{name}_{scenario}.png"),
                         title=f"{name} - {scenario}",
                         ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario),
                                                **{"group" if kind.kind == "nodeGroup" else "node": name}),
@@ -632,13 +579,8 @@ def create_dispatch_plots(
         with collected.item("the workbook of the dispatch data (dispatch_data.xlsx)"):
             excel_path = plot_dir / "dispatch_data.xlsx"
             used_sheet_names: set[str] = set()
-            # Strings as text: a name starting with '=' is not made a formula (XLSX_TEXT_OPTIONS).
-            with pd.ExcelWriter(excel_path, engine='xlsxwriter', engine_kwargs=XLSX_TEXT_OPTIONS) as writer:
-                for name, df in excel_data.items():
-                    # At most 31 characters and distinct without regard to case (two long node names could collide).
-                    sheet_name = excel_sheet_name(name, used_sheet_names)
-                    # merge_cells=False: every row shows its period
-                    df.to_excel(writer, sheet_name=sheet_name, merge_cells=False)
+            # At most 31 characters and distinct without regard to case (two long node names could collide).
+            write_plain_workbook(excel_path, [(excel_sheet_name(name, used_sheet_names), table) for name, table in excel_data.items()])
             print(f"Wrote dispatch data to {excel_path}")
     if failures is None:
         collected.raise_collected()

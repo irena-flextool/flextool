@@ -13,8 +13,9 @@ run with such rows.
 """
 from __future__ import annotations
 
-import pandas as pd
 import polars as pl
+
+from flextool.result_table import ResultTable
 
 #: ``decision type -> (column levels, the long frame's columns, schedule table, imbalance table)``.
 _KINDS = {
@@ -27,16 +28,13 @@ _KINDS = {
 _ROWS = ["solve", "period", "time"]
 
 
-def _wide(frame: pl.DataFrame, columns: list[str], levels: list[str]) -> pd.DataFrame:
+def _wide(frame: pl.DataFrame, columns: list[str], levels: list[str]) -> ResultTable:
     """The long *frame* (``stage, period, time``, the entity *columns*, ``value``; rows in table order) as rows
-    ``(solve, period, time)`` × columns *levels*, rows and columns in first-appearance order."""
-    long = frame.select(pl.col("stage").alias("solve"), "period", "time", *columns, "value").to_pandas()
-    long.columns = [*_ROWS, *levels, "value"]
-    wide = long.pivot_table(index=_ROWS, columns=levels, values="value", aggfunc="last", sort=False)
-    rows = pd.MultiIndex.from_frame(long[_ROWS].drop_duplicates())
-    cols = long[levels].drop_duplicates()
-    cols = pd.MultiIndex.from_frame(cols) if len(levels) > 1 else pd.Index(cols[levels[0]], name=levels[0])
-    return wide.reindex(index=rows, columns=cols).astype(float)
+    ``(solve, period, time)`` × columns *levels*, rows and columns in first-appearance order.  Of two values for one cell the last."""
+    long = frame.select(pl.col("stage").alias("solve"), "period", "time",
+                        *(pl.col(c).alias(level) for c, level in zip(columns, levels, strict=True)), "value")
+    known = long.drop_nulls("value").unique(subset=[*_ROWS, *levels], keep="last", maintain_order=True)
+    return ResultTable.from_long(known, rows=_ROWS, columns=levels, all_rows=long, all_columns=long)
 
 
 def market_results(par, s, v, r, debug):
@@ -56,10 +54,10 @@ def market_results(par, s, v, r, debug):
     return results
 
 
-def fix_slack_process_costs(v, dt_index: pd.MultiIndex) -> dict[str, pd.DataFrame]:
-    """``{line: frame}`` of the cost lines of the fixes' last-resort slacks (``engine.output._market_report.
+def fix_slack_process_costs(v, steps: pl.DataFrame) -> dict[str, ResultTable]:
+    """``{line: table}`` of the cost lines of the fixes' last-resort slacks (``engine.output._market_report.
     SLACK_LINES``: ``flow fix slack penalty``, ``reserve fix slack penalty``) by the process whose fix the slack broke:
-    CUR in each step (MW · penalty · Δt · timestep_weight), rows ``dt_index`` (period, time), columns ``process``;
+    CUR in each step (MW · penalty · Δt · timestep_weight), rows *steps* (period, time), columns ``process`` by name, 0 without a slack;
     only the lines of a run whose realized rolls used such a slack, so the cost tables of the other runs keep their
     columns."""
     from flextool.engine.output._market_report import SLACK_LINES
@@ -67,18 +65,17 @@ def fix_slack_process_costs(v, dt_index: pd.MultiIndex) -> dict[str, pd.DataFram
     rows = getattr(v, "market_fix_slack", None)
     if rows is None or rows.height == 0:
         return {}
-    out: dict[str, pd.DataFrame] = {}
+    out: dict[str, ResultTable] = {}
     for kind, line in SLACK_LINES.items():
         part = rows.filter(pl.col("kind") == kind)
         if part.height == 0:
             continue
-        cost = (part.group_by("period", "time", "process").agg(pl.col("cost").sum()).to_pandas()
-                .pivot_table(index=["period", "time"], columns="process", values="cost", aggfunc="sum"))
-        cost.columns.name = "process"
-        out[line] = cost.reindex(dt_index).fillna(0.0)
+        cost = part.group_by("period", "time", "process").agg(pl.col("cost").sum())
+        out[line] = ResultTable.from_long(cost, rows=["period", "time"], columns=["process"], value="cost", all_rows=steps,
+                                          all_columns=cost.sort("process"), outside="skip", name=line).filled(0.0)
     return out
 
 
-def fix_slack_cost_lines(v, dt_index: pd.MultiIndex) -> dict[str, pd.Series]:
-    """``{line: Series}``: :func:`fix_slack_process_costs` summed over the processes."""
-    return {line: frame.sum(axis=1) for line, frame in fix_slack_process_costs(v, dt_index).items()}
+def fix_slack_cost_lines(v, steps: pl.DataFrame) -> dict[str, ResultTable]:
+    """``{line: total per step}``: :func:`fix_slack_process_costs` summed over the processes."""
+    return {line: table.sum_columns([]) for line, table in fix_slack_process_costs(v, steps).items()}

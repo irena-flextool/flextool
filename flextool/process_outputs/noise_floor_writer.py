@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
+import polars as pl
 
 from flextool.process_outputs.read_highs_solution import (
     _load_canonical_d_order,
@@ -18,6 +18,7 @@ from flextool.process_outputs.read_highs_solution import (
     _load_realized_invest_periods_list,
     _load_realized_list,
 )
+from flextool.result_table import ResultTable
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
@@ -41,19 +42,14 @@ def write_v_noise_floor(
     from them (:mod:`flextool.process_outputs._solver_noise`); after the realizing-solve dedup each step and
     period has the floors of the solve that realized it."""
     family = dict(sorted(getattr(noise_floors, "family", {}).items()))
-    columns = pd.Index(list(family), name="variable")
-    values = np.array(list(family.values()), dtype=float)
+    columns = pl.DataFrame({"variable": list(family)}, schema={"variable": pl.String})
     dt = _load_canonical_dt_order(solve_name, flex_data=flex_data)
     if dt is None and realized_dispatch_csv is not None:
         dt = _load_realized_list(realized_dispatch_csv, provider=provider)
     periods = _load_realized_invest_periods_list(realized_periods_csv, provider=provider)
     if periods is None:
         periods = _load_canonical_d_order(solve_name, flex_data=flex_data)
-    for name, rows, names in (
-        ("v_noise_floor", [(solve_name, d, t) for d, t in (dt or [])], ["solve", "period", "time"]),
-        ("v_noise_floor_d", [(solve_name, d) for d in (periods or [])], ["solve", "period"]),
-    ):
-        index = pd.MultiIndex.from_tuples(rows, names=names) if rows else pd.MultiIndex.from_tuples([], names=names)
-        frame = pd.DataFrame(np.broadcast_to(values, (len(rows), values.shape[0])).copy(), index=index,
-                             columns=columns)
-        block.variable(name, frame)
+    for name, rows, levels in (("v_noise_floor", dt or [], ["period", "time"]),
+                               ("v_noise_floor_d", [(d,) for d in periods or []], ["period"])):
+        labels = pl.DataFrame(rows, schema=dict.fromkeys(levels, pl.String), orient="row").select(pl.lit(solve_name).alias("solve"), pl.all())
+        block.variable(name, ResultTable.of_matrix(labels, columns, np.repeat(list(family.values()), len(rows)).reshape(len(family), len(rows))))

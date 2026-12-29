@@ -19,6 +19,8 @@ from unittest.mock import patch
 
 import pandas as pd
 
+from tests._support.result_frames import table
+
 from flextool.scenario_comparison.orchestrator import derive_project_root
 
 
@@ -102,7 +104,7 @@ class TestRunProjectRooting(unittest.TestCase):
         from flextool.scenario_comparison.data_models import TimeSeriesResults
 
         res = TimeSeriesResults()
-        res.unit_flow__dt = pd.DataFrame({"a": [1, 2]})
+        res.unit_flow__dt = table(pd.DataFrame({"a": [1, 2]}))
         return res
 
     def _run(self, scenario_folders, *, plot_dir, plot_dir_is_default):

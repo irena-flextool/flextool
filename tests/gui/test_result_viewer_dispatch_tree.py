@@ -24,6 +24,7 @@ from flextool.gui.result_viewer._helpers import (
     _DISPATCH_NODE_PREFIX,
 )
 from flextool.scenario_comparison.data_models import TimeSeriesResults
+from tests._support.result_frames import table
 
 
 def _write_parquet(path, df):
@@ -35,7 +36,7 @@ def _make_node_d_ep(nodes):
         [("scen", n, "From units") for n in nodes],
         names=["scenario", "node", "measure"],
     )
-    return pd.DataFrame([[0.0] * len(nodes)], columns=cols)
+    return table(pd.DataFrame([[0.0] * len(nodes)], columns=cols))
 
 
 class _FakeViewer:

@@ -12,7 +12,8 @@ import pandas as pd
 import pytest
 
 from flextool.gui.result_viewer import ResultViewer, _dispatch
-from flextool.lean_parquet import write_lean_parquet
+from flextool.result_table import ResultTable
+from tests._support.result_frames import frame, table, write_lean_parquet
 from flextool.plot_outputs.format_helpers import write_timeline_breaks
 
 
@@ -21,7 +22,7 @@ def _write_run(project, scenario: str, value: float, breaks=()) -> None:
     folder = project / "output_parquet" / scenario
     folder.mkdir(parents=True, exist_ok=True)
     table = pd.DataFrame({(scenario, "n"): [value]}, index=pd.MultiIndex.from_tuples([("p1", "t1")], names=["period", "time"]))
-    write_lean_parquet(table.rename_axis(columns=["scenario", "node"]), folder / "node_prices_dt_e.parquet")
+    write_lean_parquet(table.rename_axis(columns=["scenario", "node"]), folder / "node_slack_up_dt_e.parquet")
     (folder / "timeline_breaks.parquet").unlink(missing_ok=True)
     write_timeline_breaks(folder, breaks)
 
@@ -33,18 +34,18 @@ def viewer(tmp_path, monkeypatch) -> ResultViewer:
                        _dispatch_stamps={}, _dispatch_frames=OrderedDict(), _dispatch_ylims={}, _dispatch_columns={},
                        _break_times_cache={}, _unit_ctx_cache={}, made=[])
 
-    def frame(*args, **_):
+    def made(*args, **_):
         rv.made.append(args[-1])
-        return pd.DataFrame({"coal": [len(rv.made)]}), None
+        return table(pd.DataFrame({"coal": [len(rv.made)]}).rename_axis(columns="flow")), None
 
-    monkeypatch.setattr(_dispatch, "prepare_dispatch_data", frame)
-    monkeypatch.setattr(_dispatch, "prepare_node_dispatch_data", frame)
+    monkeypatch.setattr(_dispatch, "prepare_dispatch_data", made)
+    monkeypatch.setattr(_dispatch, "prepare_node_dispatch_data", made)
     for scenario in ("A", "B"):
         _write_run(tmp_path, scenario, 1.0)
     return rv
 
 
-def _shown(rv, scenario: str, kind: str = "group", entity: str = "g", order=("x", "y")) -> pd.DataFrame:
+def _shown(rv, scenario: str, kind: str = "group", entity: str = "g", order=("x", "y")) -> ResultTable:
     assert rv._load_dispatch_data(scenario)
     return rv._dispatch_frame(kind, entity, list(order), ["LossOfLoad"])[0]
 
@@ -78,7 +79,7 @@ def test_a_scenario_that_is_run_again_is_read_again(viewer, tmp_path, meanwhile)
     _write_run(tmp_path, "A", 2.0, breaks=[("p1", "t9")])
     os.utime(breaks_file, ns=(before + 10**9, before + 10**9))
     assert _shown(viewer, "A") is not first
-    assert viewer._dispatch_results.node_prices_dt_e["A", "n"].tolist() == [2.0]
+    assert frame(viewer._dispatch_results.node_slack_up_dt_e)["A", "n"].tolist() == [2.0]
     assert viewer._load_break_times("A") == [("p1", "t9")]
     assert viewer._dispatch_ylims == {("B", "g"): (0, 2)}
 
@@ -91,10 +92,10 @@ def test_tables_replaced_without_a_breaks_file_are_read_again(viewer, tmp_path) 
     assert _shown(viewer, "A") is first
     _write_run(tmp_path, "A", 2.0)
     (folder / "timeline_breaks.parquet").unlink()
-    table = folder / "node_prices_dt_e.parquet"
+    table = folder / "node_slack_up_dt_e.parquet"
     os.utime(table, ns=(table.stat().st_mtime_ns + 10**9,) * 2)
     assert _shown(viewer, "A") is not first
-    assert viewer._dispatch_results.node_prices_dt_e["A", "n"].tolist() == [2.0]
+    assert frame(viewer._dispatch_results.node_slack_up_dt_e)["A", "n"].tolist() == [2.0]
 
 
 def test_breaks_read_before_a_later_run_go_with_the_first_dispatch(viewer, tmp_path) -> None:
@@ -119,5 +120,5 @@ def test_the_shared_columns_do_not_change_the_kept_frame(viewer) -> None:
     viewer._dispatch_columns["g"] = ["gas"]
     first = _shown(viewer, "A")
     drawn, _ = viewer._stable_dispatch_axes("A", "g", first, None, (0, 1))
-    assert drawn.columns.tolist() == ["gas", "coal"] and drawn["gas"].tolist() == [0.0]
-    assert first.columns.tolist() == ["coal"]
+    assert frame(drawn).columns.tolist() == ["gas", "coal"] and frame(drawn)["gas"].tolist() == [0.0]
+    assert frame(first).columns.tolist() == ["coal"]

@@ -23,15 +23,26 @@ The fixtures are built in-memory (no checked-in DB / no project output).
 import unittest
 
 import pandas as pd
+import polars as pl
 
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.data_models import (
     DispatchMappings,
     TimeSeriesResults,
 )
-from flextool.scenario_comparison.dispatch_data import (
-    prepare_dispatch_data,
-    prepare_node_dispatch_data,
-)
+from flextool.scenario_comparison import dispatch_data
+from tests._support.result_frames import frame, members, table
+
+
+def prepare_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_dispatch_data(*args, **kwargs))
+
+
+def prepare_node_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_node_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_node_dispatch_data(*args, **kwargs))
+
 
 SCEN = "s"
 NODE = "elec_n"
@@ -45,22 +56,22 @@ def _dt_index() -> pd.MultiIndex:
 
 
 def _col(*entities: str) -> pd.MultiIndex:
-    # (scenario, e0, e1) column with a 'scenario' level so _slice_scenario_df
-    # can xs() it, matching the real combined-results layout.
+    # (scenario, e0, e1) column with a 'scenario' level as in
+    # the compared tables, matching the real combined-results layout.
     return pd.MultiIndex.from_tuples(
         [(SCEN, *entities)], names=["scenario", "e0", "e1"]
     )
 
 
-def _frame(entities: tuple[str, str], values: list[float]) -> pd.DataFrame:
-    return pd.DataFrame(
+def _frame(entities: tuple[str, str], values: list[float]) -> ResultTable:
+    return table(pd.DataFrame(
         {(SCEN, *entities): values}, index=_dt_index()
-    ).set_axis(_col(*entities), axis=1)
+    ).set_axis(_col(*entities), axis=1))
 
 
 def _build_results() -> TimeSeriesResults:
     res = TimeSeriesResults()
-    # Producer (PV) -> elec node: positive output, also seeds _get_time_index.
+    # Producer (PV) -> elec node: positive output, also gives the steps.
     res.unit_outputNode_dt_ee = _frame(("pv", NODE), [5.0, 5.0])
     # Consumer (electrolyser) <- elec node: stored ALREADY NEGATED.
     res.unit_inputNode_dt_ee = _frame(("elc", NODE), [-2.0, -3.0])
@@ -71,10 +82,10 @@ def _build_results() -> TimeSeriesResults:
     return res
 
 
-def _scen_indexed(rows: list[dict]) -> pd.DataFrame:
+def _scen_indexed(rows: list[dict]) -> pl.DataFrame:
     df = pd.DataFrame(rows)
     df["scenario"] = SCEN
-    return df.set_index("scenario")
+    return members(df)
 
 
 def _build_mappings() -> DispatchMappings:
@@ -188,7 +199,7 @@ class TestBandAndUnitOfTheSameName(unittest.TestCase):
         res = TimeSeriesResults()
         cols = pd.MultiIndex.from_tuples([(SCEN, "wind_1", NODE), (SCEN, "wind", NODE)],
                                          names=["scenario", "e0", "e1"])
-        res.unit_outputNode_dt_ee = pd.DataFrame([[3.0, 1.0], [2.0, 1.0]], index=_dt_index(), columns=cols)
+        res.unit_outputNode_dt_ee = table(pd.DataFrame([[3.0, 1.0], [2.0, 1.0]], index=_dt_index(), columns=cols))
         m = DispatchMappings()
         m.dispatch_groups = _scen_indexed([{"group": GROUP}])
         m.group_node = _scen_indexed([{"group": GROUP, "node": NODE}])
@@ -273,9 +284,9 @@ class TestNodeDispatchConfigOrder(unittest.TestCase):
             [(SCEN, "alpha", NODE), (SCEN, "beta", NODE)],
             names=["scenario", "e0", "e1"],
         )
-        res.unit_outputNode_dt_ee = pd.DataFrame(
+        res.unit_outputNode_dt_ee = table(pd.DataFrame(
             [[3.0, 1.0], [1.0, 1.0]], index=_dt_index(), columns=cols,
-        )
+        ))
         return res
 
     @staticmethod

@@ -209,10 +209,11 @@ def test_outputs_use_the_same_multiplier(tmp_path_factory) -> None:
     """``read_parameters`` exposes the multiplier the reserve shortfall in
     MW and its penalty cost are rebuilt with."""
     from flextool.process_outputs.read_parameters import read_parameters
+    from tests._support.result_frames import frame
 
     step = _n1(tmp_path_factory, "rs_out", 100.0)
     par = read_parameters(step.flex_data, step.solution)
-    sc = par.reserve_upDown_group_shortfall_scale
+    sc = frame(par.reserve_upDown_group_shortfall_scale)
     col = [c for c in sc.columns if c[0] == "n_1" and c[2] == "electricity"]
     assert col
     assert sc[col[0]].to_list() == pytest.approx([50.0] * len(sc))

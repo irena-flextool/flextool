@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
+from flextool.lean_parquet import damage_is_an_error, full_disk_names
 from flextool.safe_names import safe_file_component
 
 logger = logging.getLogger(__name__)
@@ -162,7 +163,7 @@ class PlotPlan:
     expand_axis_level_names: list[str] = field(default_factory=list)
     grouped_bar_level_names: list[str] = field(default_factory=list)
 
-    # The compared scenarios that are not in the plot, [why, scenarios] each (LongTable.left_out): said under the title.
+    # The compared scenarios that are not in the plot, [why, scenarios] each (PlotTable.left_out): said under the title.
     left_out: list[list] = field(default_factory=list)
 
     # A plan paged to a plot area (page_to_area, on screen only; never saved): per file, the position of its first
@@ -224,7 +225,9 @@ def save_plot_plan(
 
     prefix = _plan_prefix(result_key, sub_config)
 
-    plan.frame.write_parquet(output_dir / f"{prefix}_plan.parquet")
+    path = output_dir / f"{prefix}_plan.parquet"
+    with full_disk_names(path):
+        plan.frame.write_parquet(path)
 
     # Build JSON-serializable metadata
     meta: dict[str, Any] = {
@@ -304,7 +307,8 @@ def load_plot_plan(
         meta['level_orders'] = {level: LevelOrder(**order) for level, order in meta['level_orders'].items()}
         meta['subplot_y_ranges'] = [tuple(r) for r in meta['subplot_y_ranges']]
         # The frame from memory, so that no handle on the file stays open (a rerun replaces it).
-        return PlotPlan(frame=pl.read_parquet(io.BytesIO(parquet_path.read_bytes())), **meta)
+        with damage_is_an_error(parquet_path):
+            return PlotPlan(frame=pl.read_parquet(io.BytesIO(parquet_path.read_bytes())), **meta)
     except Exception as exc:
         logger.warning("Failed to load plot plan %s/%s: %s", result_key, sub_config, exc)
         return None

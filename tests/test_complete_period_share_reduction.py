@@ -18,11 +18,16 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from flextool.process_outputs.drop_levels import _reduce_share_per_period
+from flextool.process_outputs import drop_levels
+from tests._support.result_frames import frame, table
 
 # Hand numbers: 3×24 h invest window over a 8760 h year.
 _INVEST_SHARE = 72.0 / 8760.0          # ≈ 0.00821917808219
 _DISPATCH_SHARE = 1.0                  # full-year dispatch
+
+
+def _reduce_share_per_period(share: pd.Series) -> pd.Series:
+    return frame(drop_levels._reduce_share_per_period(table(share)))
 
 
 def _share_series(rows: list[tuple[str, str, float]]) -> pd.Series:

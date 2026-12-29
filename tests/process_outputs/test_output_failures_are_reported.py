@@ -189,16 +189,16 @@ def test_a_results_table_that_cannot_be_converted_leaves_the_database_untouched(
 
     before = values()
     assert before > 0
-    real = ws.df_to_spine_maps
+    real = ws.table_to_spine_maps
     failed: list[str] = []
 
-    def first_fails(df, spec, s, solve_name, *, table_name, **k):
+    def first_fails(table, spec, sets, solve_name, *, table_name):
         if not failed:
             failed.append(table_name)
             raise _Injected("injected failure")
-        return real(df, spec, s, solve_name, table_name=table_name, **k)
+        return real(table, spec, sets, solve_name, table_name=table_name)
 
-    monkeypatch.setattr(ws, "df_to_spine_maps", first_fails)
+    monkeypatch.setattr(ws, "table_to_spine_maps", first_fails)
     with pytest.raises(RuntimeError, match="result table '") as info:
         _write(solved, tmp_path / "out2", methods=("parquet", "spinedb"), results_db_url=db_url)
     assert f"'{failed[0]}'" in str(info.value) and isinstance(info.value.__cause__, _Injected)
@@ -208,7 +208,7 @@ def test_a_results_table_that_cannot_be_converted_leaves_the_database_untouched(
 def test_a_results_database_that_fails_is_not_created(solved, tmp_path, monkeypatch):
     import flextool.process_outputs.write_spinedb as ws
 
-    monkeypatch.setattr(ws, "df_to_spine_maps", _raise)
+    monkeypatch.setattr(ws, "table_to_spine_maps", _raise)
     db_path = tmp_path / "results.sqlite"
     with pytest.raises(RuntimeError, match="could not be converted"):
         _write(solved, tmp_path / "out", methods=("parquet", "spinedb"),

@@ -101,7 +101,7 @@ def _node_prices_over_all_lp_steps(step, wf: Path) -> dict[tuple[str, str, str],
 
 
 def _reserve_prices(wf: Path) -> dict[tuple[str, str, str], dict[tuple[str, ...], float]]:
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     files = sorted((wf / "output_raw").glob("v_dual_reserve__upDown__group__period__t__*.parquet"))
     assert files, "no reserve price parquet written"

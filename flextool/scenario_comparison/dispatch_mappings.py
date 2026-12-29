@@ -9,27 +9,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
+import polars as pl
 
 from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import DispatchMappings
 
 
-def load_dispatch_mappings(parquet_dir: Path) -> dict[str, pd.DataFrame | None]:
-    """
-    Load all dispatch-related mapping files from a single parquet directory.
-
-    Parameters:
-    -----------
-    parquet_dir : Path
-        Directory containing the parquet files for one scenario
-
-    Returns:
-    --------
-    dict : Dictionary containing all dispatch mapping dataframes (raw, unfiltered)
-    """
+def load_dispatch_mappings(parquet_dir: Path) -> dict[str, pl.DataFrame]:
+    """The dispatch mappings that the files of one scenario's folder *parquet_dir* hold, by their field of
+    :class:`~flextool.scenario_comparison.data_models.DispatchMappings`: the members of each set, a text column per level."""
     parquet_dir = Path(parquet_dir)
-    mappings: dict[str, pd.DataFrame | None] = {}
+    mappings: dict[str, pl.DataFrame] = {}
 
     # File mapping: key -> (filename, required)
     # node_inflow is excluded — it's already in combined_dfs as 'node_inflow__dt'
@@ -65,19 +55,18 @@ def load_dispatch_mappings(parquet_dir: Path) -> dict[str, pd.DataFrame | None]:
     for key, (filename, required) in file_mapping.items():
         filepath = parquet_dir / filename
         if filepath.exists():
-            mappings[key] = read_lean_parquet(filepath)
+            try:
+                mappings[key] = read_lean_parquet(filepath).rows
+            except Exception as exc:  # a damaged file: as a missing one, the others are still used
+                print(f"Error reading {filepath}: {exc}")
         elif required:
             print(f"Warning: Required file {filepath} not found")
-            mappings[key] = None
-        else:
-            mappings[key] = None
 
     # nodeGroupDispatch.parquet stores its single membership column under the
     # set name 'nodeGroupDispatch'; downstream consumers expect 'group'
     # (matching group_node / group_process_node).
-    dg_df = mappings.get('dispatch_groups')
-    if dg_df is not None and 'nodeGroupDispatch' in dg_df.columns:
-        mappings['dispatch_groups'] = dg_df.rename(columns={'nodeGroupDispatch': 'group'})
+    if 'dispatch_groups' in mappings:
+        mappings['dispatch_groups'] = mappings['dispatch_groups'].rename({'nodeGroupDispatch': 'group'}, strict=False)
 
     return mappings
 
@@ -86,75 +75,21 @@ def combine_dispatch_mappings(
     scenario_folders: dict[str, str],
     parquet_subdir: str,
 ) -> DispatchMappings:
-    """
-    Load and combine dispatch mapping files across all scenarios.
+    """The dispatch mappings of all scenarios, from the folders ``<folder>/<parquet_subdir>/<scenario>`` of *scenario_folders*
+    (``{scenario: folder}``).
 
-    Each mapping key's DataFrames are concatenated and indexed by 'scenario'.
-    Use ``DispatchMappings.get_for_scenario(field, scenario)`` for per-scenario views.
-
-    Parameters:
-    -----------
-    scenario_folders : dict
-        Mapping of scenario names to folder paths
-    parquet_subdir : str
-        Subdirectory within each folder containing parquet files
-
-    Returns:
-    --------
-    DispatchMappings : Combined mapping dataclass with 'scenario' in the index
-    """
-    # Collect per-key lists: {key: [df, df, ...]}
-    collected: dict[str, list[pd.DataFrame]] = {}
-
-    for scen_name, folder_path in scenario_folders.items():
-        pq_dir = Path(folder_path) / parquet_subdir / scen_name
-        mappings = load_dispatch_mappings(pq_dir)
-        for key, df in mappings.items():
-            if df is None or df.empty:
-                continue
-            # Re-tag the scenario column to the folder identity (the loop
-            # key) so two folders holding the same model scenario stay
-            # distinct.  No-op when the baked-in tag already equals the
-            # folder.  Mirrors combine_parquet_files; see
-            # specs/dispatch_scenario_identity_retag.md.
-            if 'scenario' in df.columns:
-                df = df.assign(scenario=scen_name)
-            if key not in collected:
-                collected[key] = []
-            collected[key].append(df)
-
-    # Concatenate and set scenario as index
-    combined: dict[str, pd.DataFrame] = {}
-    for key, dfs in collected.items():
-        combined_df = pd.concat(dfs, ignore_index=True)
-        if 'scenario' in combined_df.columns:
-            combined_df = combined_df.set_index('scenario')
-        combined[key] = combined_df
-
-    return DispatchMappings(**combined)
+    The column ``scenario`` holds the name of the folder, not the model scenario in the file, so two folders with the same model
+    scenario stay apart, as in ``combine_parquet_files``.  A set without a member in any scenario is ``None``."""
+    collected: dict[str, list[pl.DataFrame]] = {}
+    for scenario, folder in scenario_folders.items():
+        for key, members in load_dispatch_mappings(Path(folder) / parquet_subdir / scenario).items():
+            if members.height:
+                collected.setdefault(key, []).append(members.with_columns(pl.lit(scenario).alias('scenario')))
+    return DispatchMappings(**{key: pl.concat(frames, how="diagonal") for key, frames in collected.items()})
 
 
 def data_scenario_tags(mappings: DispatchMappings) -> list[str]:
-    """Return the scenario identities present in the combined dispatch data.
-
-    ``combine_dispatch_mappings`` re-tags each scenario to its folder
-    identity at load time (see
-    specs/dispatch_scenario_identity_retag.md), so the values returned here
-    are the folder names — already the canonical dispatch slice key.  This
-    reads them back from the data (e.g. so a caller can enumerate exactly
-    the folders that carry dispatch groups, skipping ones that don't).
-
-    Identities are returned first-seen-ordered (mirroring the folder order
-    that ``combine_dispatch_mappings`` concatenated), de-duplicated.
-    Returns ``[]`` when the data carries no scenario index/column.
-    """
-    df = mappings.dispatch_groups
-    if df is None or df.empty:
-        return []
-    if df.index.name == 'scenario':
-        return list(dict.fromkeys(df.index.tolist()))
-    if 'scenario' in df.columns:
-        return list(dict.fromkeys(df['scenario'].tolist()))
-    return []
-
-
+    """The scenarios (folder names) that have dispatch groups, in the order of the folders; folders without any are not among
+    them."""
+    groups = mappings.dispatch_groups
+    return [] if groups is None else groups['scenario'].unique(maintain_order=True).to_list()

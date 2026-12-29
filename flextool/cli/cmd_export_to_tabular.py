@@ -49,6 +49,14 @@ def main() -> None:
             "of each sheet still names them"
         ),
     )
+    parser.add_argument(
+        "--omit-empty-sheets",
+        action="store_true",
+        help=(
+            "Leave out the sheets that have no data rows, advanced ones included; a row that only names an entity is "
+            "a data row"
+        ),
+    )
     args = parser.parse_args()
     include_groups = (
         [g.strip() for g in args.groups.split(",") if g.strip()]
@@ -66,6 +74,7 @@ def main() -> None:
             include_groups=include_groups,
             units_row=args.units_row,
             omit_empty_columns=args.omit_empty_columns,
+            omit_empty_sheets=args.omit_empty_sheets,
         )
     # No readable data version (the workbook could not be read back), or a value that no sheet can carry.
     except (DataVersionError, UnexportableValueError) as exc:

@@ -5,39 +5,55 @@ import io
 import re
 from datetime import datetime, timezone
 
+import polars as pl
+
 # The lines around the solve summary printed at the end of a run (the GUI folds similar rows between them).
 from flextool.console_markers import SOLVE_SUMMARY_END, SOLVE_SUMMARY_START
 
-from flextool.process_outputs.out_costs import (
-    realized_leaf_periods, shown_lines,
-)
+from flextool.lean_parquet import full_disk_names
+from flextool.process_outputs._annualize import periods_of
+from flextool.process_outputs.out_costs import realized_leaf_periods, shown_lines
+from flextool.result_table import ResultTable
 
 
 #: The first line of ``summary_solve.csv`` (followed by the UTC time of the output).
 SUMMARY_TITLE = "Diagnostic results from all solves. Output at (UTC): "
 
 
+def _by_label(total: ResultTable) -> dict[str, float]:
+    return dict(zip(total.row_labels, total.values["c0"], strict=True))
+
+
+def _sum(total: ResultTable) -> float:
+    """The sum of the total *total* over its rows."""
+    return total.values["c0"].sum()
+
+
+def _slack_rows(name: str, slack: ResultTable, periods: pl.DataFrame) -> str:
+    """A row for each slack above 0 of a column of the period table *slack* in the realized *periods*."""
+    cells = slack.on_rows(periods, missing="empty").values
+    return "".join(f"{name}, {label}, {period}, {value:.5g}\n"
+                   for column, label in zip(cells.columns, slack.column_labels, strict=True) if (cells[column] > 0.0).any()
+                   for period, value in zip(periods["period"], cells[column], strict=True) if value is not None and value > 0.0)
+
+
 def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = False) -> str:
     """The content of ``summary_solve.csv`` (the GNU MathProg format): the run's costs, period factors,
     emissions and slacks.  Its first line is :data:`SUMMARY_TITLE` and *timestamp* (default: now, UTC).
 
-    *investment_only*: the run has no dispatch (its only solve is a Benders solve without its final solve
-    result).  The objective row is the Benders upper bound; only the investment-type and fixed cost lines and the
+    *par*, *s*, *v*, *r*: as the output functions take them.  *investment_only*: the run has no dispatch (its only
+    solve is a Benders solve without its final solve result).  The objective row is the Benders upper bound; only the investment-type and fixed cost lines and the
     period factors follow (no calculated totals, operation, penalty, emission or slack rows, which need a
     dispatch)."""
     # Imported here: flextool.engine pulls in polar_high and its solver backends, which `import flextool` must not.
     from flextool.engine.preprocess.params._cost_lines import PRE_EXISTING_LINES
 
-    # Get common parameters - these are Series indexed by period
-    p_inflation_factor_operations_yearly = par.inflation_factor_operations_yearly
-    p_inflation_factor_investment_yearly = par.inflation_factor_investment_yearly
-    complete_period_share_of_year = par.complete_period_share_of_year
+    share_of_year = _by_label(par.complete_period_share_of_year)
 
     # Get period sets (in the run's order)
-    from flextool.process_outputs.drop_levels import in_period_order
+    from flextool.process_outputs._run_order import RunOrder
 
-    period_in_use = in_period_order(complete_period_share_of_year.rename_axis('period'), s).index
-    d_realized_period = s.d_realized_period
+    period_in_use = RunOrder(s).periods(share_of_year)
 
     f = io.StringIO()
     # Header with timestamp
@@ -55,13 +71,10 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
                 'has no dispatch, so only the investment and fixed costs are reported below"\n')
     else:
         f.write('"Solve","Objective","Total cost from solver, includes all penalty costs"\n')
-    sorted_solves = sorted(
-        v.obj.index,
-        key=lambda s: [int(t) if t.isdigit() else t
-                       for t in re.split(r"(\d+)", str(s))],
-    )
-    for row_idx in sorted_solves:
-        f.write(f'{row_idx},{v.obj.loc[row_idx, "objective"] / 1000000:.12g}\n')
+    objectives = v.obj.pick(pl.DataFrame({v.obj.columns.columns[0]: ["objective"]}))
+    by_solve = zip(objectives.rows["solve"], objectives.values["c0"], strict=True)
+    for solve, objective in sorted(by_solve, key=lambda row: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", row[0])]):
+        f.write(f'{solve},{objective / 1000000:.12g}\n')
 
     # Total cost (calculated) full horizon (M CUR).  Mirrors the LP
     # objective: oper + penalty + invest + divest + fixed (pre-existing
@@ -70,26 +83,26 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     # the objective for any scenario with non-zero existing capacity
     # or a non-zero lifetime_fixed_cost on invest/divest entities.
     lines_d = r.costLinesByCause_d
-    total_cost_d = (
-        r.costOper_and_penalty_d
-            .add(lines_d.sum(axis=1), fill_value=0.0)
-            .add(r.costFixedPreExisting_d, fill_value=0.0)
-            .add(r.costFixedInvested_d, fill_value=0.0)
-            .add(r.costFixedDivested_d, fill_value=0.0)
-    )
-    total_cost_full = total_cost_d.sum(axis=0) / 1000000
+    # A part without a value in a period counts 0 there.
+    parts = (r.costOper_and_penalty_d, lines_d.sum_columns([]), r.costFixedPreExisting_d, r.costFixedInvested_d, r.costFixedDivested_d)
+    periods = periods_of(*parts)
+    total_cost_d = parts[0].on_rows(periods, missing=0)
+    for part in parts[1:]:
+        total_cost_d = total_cost_d.plus(part.on_rows(periods, missing=0), missing=0)
+    total_cost_full = _sum(total_cost_d) / 1000000
     # Realized periods: the rows of the periods some solve realizes (dispatch or investment), each once and
     # from the start of the run (persist_realized_slice / drop_levels).  The full horizon adds the rows no solve
     # realizes: the fixed cost of existing capacity in the last solve's look-ahead periods.
-    realized_periods = s.d_realized_period.union(s.d_realize_invest)
-    total_cost_realized = total_cost_d[total_cost_d.index.isin(realized_periods)].sum(axis=0) / 1000000
+    realized = pl.col("period").is_in(periods_of(s.d_realized_period, s.d_realize_invest)["period"].to_list())
+    total_cost_realized = _sum(total_cost_d.where(rows=realized)) / 1000000
+    of_line = _by_label(lines_d.column_sums())
 
     if not investment_only:
         f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Discounted total of operational, penalty, fee, investment and fixed costs"\n')
         f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
         # The total the objectives count: the calculated total without the constants of existing capacity (its fixed
         # cost, the replacement of reinvest_automatic capacity and its salvage credits), which they leave out.
-        constants = (r.costFixedPreExisting_d.sum() + lines_d[list(PRE_EXISTING_LINES)].sum().sum()) / 1000000
+        constants = (_sum(r.costFixedPreExisting_d) + sum(of_line[line] for line in PRE_EXISTING_LINES)) / 1000000
         f.write(f'"Total cost counted in the objective (M CUR)",{total_cost_full - constants:.12g},'
                 '"The solver objective for one deterministic solve that realizes every period it optimises; with '
                 'look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective '
@@ -97,37 +110,37 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
                 'price it"\n')
 
         # Operational costs for realized periods (M CUR)
-        operational_costs = r.costOper_d.sum(axis=0) / 1000000
+        operational_costs = _sum(r.costOper_d) / 1000000
         f.write(f'"Operational costs for realized periods (M CUR)",{operational_costs:.12g}\n')
 
     # The investment-type costs by cost line (M CUR), each counted in the period its event is reported in.
     # A positive salvage value shows as a negative cost.  The pre-existing lines only where they are not 0.
     shown = shown_lines(lines_d)
     for line in (c for c in shown if c not in PRE_EXISTING_LINES):
-        f.write(f'"{line[0].upper()}{line[1:]} (M CUR)",{lines_d[line].sum() / 1000000:.12g}\n')
+        f.write(f'"{line[0].upper()}{line[1:]} (M CUR)",{of_line[line] / 1000000:.12g}\n')
 
     # Fixed costs for existing entities (M CUR)
-    fixed_costs_pre_existing = r.costFixedPreExisting_d.sum(axis=0) / 1000000
-    fixed_costs_invested = r.costFixedInvested_d.sum(axis=0) / 1000000
-    fixed_costs_divested = r.costFixedDivested_d.sum(axis=0) / 1000000
+    fixed_costs_pre_existing = _sum(r.costFixedPreExisting_d) / 1000000
+    fixed_costs_invested = _sum(r.costFixedInvested_d) / 1000000
+    fixed_costs_divested = _sum(r.costFixedDivested_d) / 1000000
 
     f.write(f'"Fixed costs for pre-existing entities (M CUR)",{fixed_costs_pre_existing:.12g}\n')
     for line in (c for c in shown if c in PRE_EXISTING_LINES):
         # The replacement of existing reinvest_automatic capacity and the salvage credits of existing capacity.
-        f.write(f'"{line[0].upper()}{line[1:]} (M CUR)",{lines_d[line].sum() / 1000000:.12g}\n')
+        f.write(f'"{line[0].upper()}{line[1:]} (M CUR)",{of_line[line] / 1000000:.12g}\n')
     f.write(f'"Fixed costs for invested entities (M CUR)",{fixed_costs_invested:.12g}\n')
     f.write(f'"Fixed cost removal due to divested entities (M CUR)",{fixed_costs_divested:.12g}\n')
 
     # Penalty (slack) costs for realized periods (M CUR)
     if not investment_only:
-        penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
+        penalty_costs = _sum(r.costPenalty_d) / 1000000
         f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
         # The compliance fees of every priced-limit family (in the total cost above, not in the operational costs
         # line nor in the slack penalties); a line only in a run with a fee, so the summaries of the other runs
         # keep their lines.
         fee_d = getattr(r, "costFee_d", None)
-        if fee_d is not None and len(fee_d):
-            f.write(f'"Compliance fees for realized periods (M CUR)",{fee_d.sum(axis=0) / 1000000:.12g}\n')
+        if fee_d is not None and fee_d.rows.height:
+            f.write(f'"Compliance fees for realized periods (M CUR)",{_sum(fee_d) / 1000000:.12g}\n')
 
     # Period information table
     f.write('\nPeriod')
@@ -138,13 +151,14 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     # Time in use in years
     f.write('"Time in use in years"')
     for d in period_in_use:
-        f.write(f',{complete_period_share_of_year[d]:.12g}')
+        f.write(f',{share_of_year[d]:.12g}')
     f.write('\n')
 
     # Operational discount factor
     f.write('"Operational discount factor"')
+    operations = _by_label(par.inflation_factor_operations_yearly)
     for d in period_in_use:
-        f.write(f',{p_inflation_factor_operations_yearly[d]:.12g}')
+        f.write(f',{operations[d]:.12g}')
     f.write('\n')
 
     # Investment discount factor — iterate ``period_in_use`` (the
@@ -158,8 +172,9 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     # scenarios than the surrounding rows.  v3.32.0 wrote one
     # value per period in ``period_in_use``.
     f.write('"Investment discount factor"')
+    investments = _by_label(par.inflation_factor_investment_yearly)
     for d in period_in_use:
-        f.write(f',{p_inflation_factor_investment_yearly[d]:.12g}')
+        f.write(f',{investments[d]:.12g}')
     f.write('\n\n')
     if investment_only:
         return f.getvalue()
@@ -171,11 +186,11 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     leaf_periods = realized_leaf_periods(s)
     if len(leaf_periods) > 1:
         for leaf, periods in leaf_periods.items():
-            leaf_total = r.emissions_co2_d.reindex(periods).sum() / 1000000
+            leaf_total = _sum(r.emissions_co2_d.where(rows=pl.col("period").is_in(periods))) / 1000000
             f.write(f'"CO2 [Mt] ({leaf})",{leaf_total:.6g},'
                     f'"System-wide annualized CO2 emissions for realized periods, scenario path {leaf}"\n')
     else:
-        co2_total = r.emissions_co2_d.sum(axis=0) / 1000000
+        co2_total = _sum(r.emissions_co2_d) / 1000000
         f.write(f'"CO2 [Mt]",{co2_total:.6g},"System-wide annualized CO2 emissions for realized periods"\n')
 
     # Slack variables section
@@ -183,49 +198,14 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
             'time steps of each period (creating or removing energy/matter, creating inertia, adding '
             'synchronous generation, creating reserve); capacity margin per period"\n')
 
-    # Node state slack - upward (creating energy)
-    for node in r.upward_node_slack_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.upward_node_slack_d_sample.index and r.upward_node_slack_d_sample.loc[period, node] > 0:
-                f.write(f'Created, {node}, {period}, {r.upward_node_slack_d_sample.loc[period, node]:.5g}\n')
-
-    # Node state slack - downward (removing energy)
-    for node in r.downward_node_slack_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.downward_node_slack_d_sample.index and r.downward_node_slack_d_sample.loc[period, node] > 0:
-                f.write(f'Removed, {node}, {period}, {r.downward_node_slack_d_sample.loc[period, node]:.5g}\n')
-
-    # Inertia slack
-    for group in r.q_inertia_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.q_inertia_d_sample.index and r.q_inertia_d_sample.loc[period, group] > 0:
-                f.write(f'Inertia, {group}, {period}, {r.q_inertia_d_sample.loc[period, group]:.5g}\n')
-
-    # Non-synchronous slack
-    for group in r.q_non_synchronous_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.q_non_synchronous_d_sample.index and r.q_non_synchronous_d_sample.loc[period, group] > 0:
-                f.write(f'NonSync, {group}, {period}, {r.q_non_synchronous_d_sample.loc[period, group]:.5g}\n')
-
-    # Capacity margin slack — iterate realized periods rather than
-    # d_realize_invest.  The capacity-margin constraint is defined
-    # per realized period and is independent of invest/divest
-    # entities; scenarios such as ``capacity_margin`` have no
-    # invest entities, so d_realize_invest is empty and this loop
-    # would silently drop legitimate slack rows.
-    for group in r.q_capacity_margin_d_not_annualized.columns:
-        for period in d_realized_period:
-            if period in r.q_capacity_margin_d_not_annualized.index and r.q_capacity_margin_d_not_annualized.loc[period, group] > 0:
-                f.write(f'CapMargin, {group}, {period}, {r.q_capacity_margin_d_not_annualized.loc[period, group]:.5g}\n')
-
-    # Reserve slack
-    for group in r.q_reserves_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.q_reserves_d_sample.index and r.q_reserves_d_sample.loc[period, group] > 0:
-                f.write(f'Reserve, {group}, {period}, {r.q_reserves_d_sample.loc[period, group]:.5g}\n')
+    # What the node state slacks create or remove, the inertia, the synchronous generation, the capacity margin and the
+    # reserve that is missing.  The capacity margin's too in every realized period, not only those with an investment decision: the
+    # constraint does not depend on them.
+    for name, slack in (("Created", r.upward_node_slack_d_sample), ("Removed", r.downward_node_slack_d_sample), ("Inertia", r.q_inertia_d_sample),
+                        ("NonSync", r.q_non_synchronous_d_sample), ("CapMargin", r.q_capacity_margin_d_not_annualized),
+                        ("Reserve", r.q_reserves_d_sample)):
+        f.write(_slack_rows(name, slack, s.d_realized_period))
     return f.getvalue()
-
-
 
 
 def solve_summary_lines(text: str) -> list[str]:
@@ -252,5 +232,6 @@ def write_summary_csv(par, s, v, r, csv_dir, text=None):
     import os
     if text is None:
         text = summary_solve_text(par, s, v, r)
-    with open(os.path.join(csv_dir, 'summary_solve.csv'), 'w', encoding='utf-8') as f:
+    path = os.path.join(csv_dir, 'summary_solve.csv')
+    with full_disk_names(path), open(path, 'w', encoding='utf-8') as f:
         f.write(text)

@@ -1511,12 +1511,12 @@ class TestCellWritingShortcuts:
     @pytest.mark.parametrize("enabled", [True, False])
     def test_the_collector_pause_restores_its_state(self, enabled: bool) -> None:
         import gc
-        import importlib
-        module = importlib.import_module("flextool.export_to_tabular.export_to_excel")
+
+        from flextool.common_utils.garbage import no_cycle_collection
         was = gc.isenabled()
         try:
             gc.enable() if enabled else gc.disable()
-            with pytest.raises(RuntimeError), module._no_cycle_collection():
+            with pytest.raises(RuntimeError), no_cycle_collection():
                 assert not gc.isenabled()
                 raise RuntimeError("an export failing halfway")
             assert gc.isenabled() == enabled

@@ -232,8 +232,11 @@ flextool/                          The installed Python package
 │                                    key (<source>|<scenario>), an input source's
 │                                    identity (its project-relative path) and a run's
 │                                    Output-info record.
+├── result_table.py                The one form of a result table (labels as
+│                                    polars frames beside the values) and its
+│                                    calculations.
 └── lean_parquet.py                Writer and reader of every result table's
-                                     parquet (compact index metadata).
+                                     parquet (polars only; reads older files too).
 
 Top-level modules that run before `import flextool` (py-modules):
   flextool_run_supervisor.py (flextool-run), flextool_assistant_entry.py
@@ -543,14 +546,16 @@ Spine DB the engine consumes.
 
 | File | Purpose |
 |---|---|
-| `read_tabular_with_specification.py` (`TabularReader`) | JSON-spec-driven reader for Excel / ODS / CSV. |
+| `read_tabular_with_specification.py` (`TabularReader`) | JSON-spec-driven reader for Excel / ODS / CSV: a sheet as a table in the layout of the template; its contents to the database. |
+| `sheet_mapping.py` (`extract`) | What one mapping of the specification takes out of such a table. |
+| `cell_workbook.py` | A workbook opened for its cells, or for its sheets as tables (plain Python lists). |
 | `read_self_describing_excel.py` | Self-describing Excel with embedded metadata. |
 | `read_old_flextool.py` | Parse old FlexTool v2 `.xlsm` → `OldFlexToolData`. |
 | `read_matpower.py` | MATPOWER case → import structure. |
 | `write_to_input_db.py` (`write_to_flextool_input_db`) | Tabular → Spine DB. |
 | `write_self_describing_to_db.py` | Self-describing Excel → Spine DB. |
 | `write_old_flextool_to_db/` (package) | Old FlexTool data → Spine DB (`import_old_flextool_xlsm`, sensitivities, import report). |
-| `import_old_excel_input.json` / `import_excel_input.json` | Excel import specifications. |
+| `import_old_excel_input.json` | The import specification of FlexTool 3.x workbooks and CSV folders. |
 
 ### `flextool/process_outputs/` — solution → parquet → downstream
 
@@ -576,7 +581,7 @@ Post-processing (parquet-backed calculations):
   _solve_sets.py                 The sets that vary by solve, in the same way.
   _solve_tables.py               Places the cells of those parameters (polars frames -> matrices).
   persist_realized_slice.py      Each solve's realized parameters and sets, and those of all solves.
-  solve_order.py                 Solve labels of the per-period tables.
+  solve_order.py                 The solve of each row of a table.
 
 Output formatting:
   out_capacity.py                Unit / connection / node capacity tables.
@@ -588,7 +593,10 @@ Output formatting:
   out_costs.py                   Cost summary, CO2, generic outputs.
   out_ancillary.py               Connection, reserve, inertia, slack, dual.
   write_outputs.py               ALL_OUTPUTS list + orchestrator.
-  to_spine_db.py                 Result DataFrames → Spine output DB.
+  _run_order.py                  Periods and steps of the tables in the order of the run.
+  _csv_tables.py                 The CSV file of a table.
+  _excel_writer.py               The result workbooks of a scenario and of a comparison.
+  write_spinedb.py               The results database; spinedb_replay.py: its sets, from the parquet files alone.
 ```
 
 The cascade produces `output_parquet/<scenario>/`. CSV / Excel / plot
@@ -606,7 +614,7 @@ saves precomputed *plot plans* (a JSON + parquet pair per plot and file member) 
 | `orchestrator.py` | `compute_all_plot_plans` (every plan, computed once: saved for the viewer, returned for the images), `write_plot_files` (the image files, drawn from those plans). |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
 | `plan/` | `config_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
-| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`read_wide_table` from its parquet file; the pandas results of a run through `process_outputs/_plot_frames.py`), the plot's rules applied to it, the one order of the labels. |
+| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as the plots read it: labels of the rows and columns, and a matrix (`PlotTable`, made by `plot_table` of a `ResultTable`: `read_wide_table` from its parquet file, `plot_tables` for those of a run); the plot's rules applied to it; the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
 | `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
@@ -620,8 +628,8 @@ Rules that hold across these modules:
 - **One producer.** A plot is planned once (`compute_all_plot_plans`); the image files and the viewer both draw that
   plan (`build_figure_from_plan`), so they show the same. The viewer computes a plan itself (`compute_live_plan`, the
   same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.
-- **Polars inside.** The package does not import pandas (guard test). A table comes in from its parquet file or
-  through `process_outputs/_plot_frames.py`; an empty cell is null all the way, never 0.
+- **Polars inside.** A table comes in as a `ResultTable`,
+  from its parquet file or from the run; an empty cell is null (NaN in a matrix) all the way, never 0.
 - **Order.** `ordering.py` alone orders labels: those listed in `plot_settings.yaml` (or `subplot_order`) first; then
   periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
   alphabetically without regard to case, numbers as numbers. Planners and renderers never sort.
@@ -649,13 +657,14 @@ renders comparison plots.
 
 | File | Purpose |
 |---|---|
-| `data_models.py` | `TimeSeriesResults`, `DispatchMappings`. |
+| `data_models.py` | `TimeSeriesResults`: a `ResultTable` per result, the scenario as the first column level. `DispatchMappings`: the sets that say what a dispatch plot stacks. `DISPATCH_TABLES`: the tables that the dispatch and ramp plots read, and the only ones read for them. |
 | `db_reader.py` | Load scenario parquet files into `TimeSeriesResults`. |
-| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`union_raw_data`) on the merged rows (`RowMerges`) for the plots. |
-| `step_frames.py` | Timeline gaps and drawn data of the pandas frames of the dispatch and ramp plots. |
+| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`side_by_side`) on the merged rows (`RowMerges`), for the comparison's files and (`union_raw_data`) for the plots. |
+| `step_frames.py` | Time window, timeline gaps and drawn data of the tables of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
-| `dispatch_data.py` / `dispatch_plots.py` | Per-scenario dispatch DataFrame prep and stacked-area rendering. |
+| `dispatch_data.py` / `dispatch_plots.py` | What the dispatch plot of a nodeGroup or node stacks (a `ResultTable`) with its demand line, and the stacked-area rendering. |
+| `ramp_plots.py` | Ramp envelope and ramp frequency plots. |
 | `constants.py` | Colors and special column-name lists. |
 | `orchestrator.py` | Top-level `run()` function. |
 
@@ -718,7 +727,7 @@ check_tree.py                    CheckTreeController.
 hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
 dialogs/                         Add / project / plot / file-picker dialogs.
 dialogs/_modal_base.py           ModalBase + ModalGrab: the shared modal base (deferred grab, shield).
-dialogs/message_box.py           The one FlexTool box: tell / ask / name_list (no native messagebox).
+dialogs/message_box.py           The one FlexTool box: tell / ask / ask_with_option / name_list (no native messagebox).
 dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml; written only
                                  after an edit); _discovery (mixin) seeds entities on open, on a worker
                                  thread, from the mapping files; _color_picker the colour dialog.
@@ -989,12 +998,12 @@ The supervisor is a top-level module that never imports `flextool` (that imports
 
 **Whether a folder's results may be offered** is one pure rule, `run_record.results_usable(status)` (with
 `unusable_reason` / `unusable_code`): no record (a folder from before run records) → usable; otherwise only
-`succeeded` with `parquet_state == "written"` and `outputs.results_format` at least `run_record.RESULTS_FORMAT`
+`succeeded` with `parquet_state == "written"` and `outputs.results_format` at least `run_record.OLDEST_READABLE_FORMAT`
 (stamped whenever `parquet_state` becomes `written`; a record without it is format 1, every release before 4.8.0;
 code `earlier_version`, "FlexTool cannot plot results from an earlier FlexTool version" naming both versions).
-Bump `RESULTS_FORMAT` (and add its first release to `RESULTS_FORMAT_RELEASES`) when result tables change so that
-older results cannot be plotted; never for a change readers take in their stride. Every consumer calls it and none
-restates it:
+Bump `RESULTS_FORMAT` (and add its first release to `RESULTS_FORMAT_RELEASES`) when an earlier FlexTool would read the
+new result files wrongly (it then warns), and `OLDEST_READABLE_FORMAT` when this one can no longer read older results
+rightly; neither for a change readers take in their stride. Every consumer calls it and none restates it:
 
 - the GUI executed list (`ExecutedScenarioManager.scan_executed` → `ExecutedScenarioInfo.status` /
   `run_state` / `checkable`): a row that is not usable shows its state in the check column (✗ / … / –) with a
@@ -1305,6 +1314,10 @@ existing entries.
 - **Multi-format I/O at the edges only.** Inputs (Excel / ODS / CSV / old
   `.xlsm` / MATPOWER) convert to Spine DB; outputs render from parquets.
   The engine itself is single-source / single-sink.
+- **polars, numpy and plain Python; no pandas, no pyarrow.** Results are `ResultTable`s, engine data polars frames,
+  the sheets of a workbook rows of cells. spinedb-api installs both libraries, FlexTool requires neither: a static guard
+  finds their use (`tests/test_invariant_guards.py`), and `tests/test_run_without_pandas.py` runs the program where they
+  cannot be imported.
 - **Verify hooks instead of conventions.** CI verifies that schemas,
   canonical DBs, and test fixtures stay in sync — drift is a failed
   workflow, not a code-review catch.

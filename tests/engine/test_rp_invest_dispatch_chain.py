@@ -108,6 +108,27 @@ def test_the_investment_cost_is_counted_once(chain) -> None:
 
 
 
+@pytest.mark.parametrize("methods", [["excel"], ["csv", "excel"]], ids=["excel", "csv_and_excel"])
+@pytest.mark.parametrize("switched_on", [False, True])
+def test_the_workbook_has_the_same_columns_whichever_other_files_are_written(chain, tmp_path, monkeypatch, methods, switched_on) -> None:
+    """Without the column ``solve``, or with it and the solve that built the capacity (:data:`SOLVE_COLUMN_IN_WORKBOOK`)."""
+    import openpyxl
+
+    from flextool.process_outputs import write_outputs as module
+
+    monkeypatch.setattr(module, "SOLVE_COLUMN_IN_WORKBOOK", module.SOLVE_COLUMN_IN_WORKBOOK or switched_on)
+    steps, csv = chain
+    last = steps["dispatch"]
+    module.write_outputs(scenario_name="tiny", output_location=str(tmp_path), subdir="tiny", write_methods=methods,
+                         raw_output_dir=str(csv.parents[2] / "w" / "output_raw"), flex_data=last.flex_data, solution=last.solution,
+                         solve_name=last.solve_name, flex_data_provider=last.flex_data_provider)
+    book = openpyxl.load_workbook(tmp_path / "output_excel" / "output_tiny.xlsx")
+    head, first = ([cell.value for cell in row][:3] for row in list(book["unit_capacity__d"].iter_rows())[:2])
+    assert (head, first) == ((["unit", "solve", "period"], ["gen", "invest_rp", "p1"]) if switched_on
+                             else (["unit", "period", "existing"], ["gen", "p1", first[2]]))
+    book.close()
+
+
 def _unit_capacity(db_url: str) -> dict:
     """The ``capacity`` value of unit ``gen`` in the results database as ``{column: {solve: {period: MW}}}``."""
     from spinedb_api import from_database

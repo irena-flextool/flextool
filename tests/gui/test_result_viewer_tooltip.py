@@ -92,7 +92,7 @@ def test_tooltip_and_dispatch_follow_the_node_units(tmp_path):
     folder without it keeps the static MW."""
     import pandas as pd
 
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.plot_outputs.unit_labels import dispatch_ylabel
     from flextool.process_outputs._output_meta import UnitContext, derive_column_meta, write_unit_context
 

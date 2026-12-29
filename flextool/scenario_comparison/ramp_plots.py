@@ -21,15 +21,16 @@ from collections.abc import Collection
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from matplotlib.figure import Figure
 
 from flextool import units_of_measure as uom
 from flextool.common_utils.viewer_failures import ViewerFailures
-from flextool.plot_outputs.format_helpers import write_plot_data_csv
+from flextool.plot_outputs.format_helpers import DrawnTable, write_plot_data_csv
 from flextool.process_outputs.calc_ramp_envelope import DOWN_BANDS, UP_BANDS
+from flextool.result_table import ResultTable
 from flextool.safe_names import safe_file_component
-from flextool.scenario_comparison.step_frames import frame_table, insert_timeline_breaks
+from flextool.scenario_comparison.step_frames import drawn_table, insert_timeline_breaks, matrix, window
 
 logger = logging.getLogger(__name__)
 
@@ -66,52 +67,47 @@ def entity_kind_table(kind: str) -> str:
     return "node_ramp_envelope_dt_ep" if kind == "node" else "nodeGroup_ramp_envelope_dt_gp"
 
 
-def scenario_frame(results, name: str, scenario: str) -> pd.DataFrame | None:
-    """The frame *name* of *scenario* (its own rows, scenario level dropped), ``None`` when absent."""
-    from flextool.scenario_comparison.dispatch_data import _scenario_rows
+def scenario_table(results, name: str, scenario: str) -> ResultTable | None:
+    """The table *name* of *scenario* alone (``TimeSeriesResults.of_scenario``), ``None`` when absent or without a cell."""
+    table = results.of_scenario(name, scenario)
+    return None if table is None or table.is_empty else table
 
-    df = getattr(results, name, None)
-    if df is None or df.empty:
+
+def entity_bands(table: ResultTable | None, entity: str) -> ResultTable | None:
+    """The envelope of *entity*, a column per band, from a scenario's envelope *table* (:func:`scenario_table`); ``None`` when
+    the table has no envelope for it."""
+    if table is None:
         return None
-    if isinstance(df.columns, pd.MultiIndex) and "scenario" in df.columns.names:
-        if scenario not in df.columns.get_level_values("scenario"):
-            return None
-        return _scenario_rows(df, scenario, results.own_rows(name, scenario))
-    return df
-
-
-def entity_columns(frame: pd.DataFrame | None, entity: str) -> pd.DataFrame | None:
-    """The band columns of *entity* in a scenario's envelope *frame* (:func:`scenario_frame`); ``None`` when
-    the frame has no envelope for it."""
-    if frame is None or entity not in frame.columns.unique(level=0):
+    level = table.columns.columns[0]
+    if entity not in table.columns[level]:
         return None
-    return frame.xs(entity, axis=1, level=0)
+    return table.where(columns=pl.col(level) == entity).without_first_level()
 
 
-def hours_column(frame: pd.DataFrame | None, index: pd.Index) -> pd.Series:
-    """The first column of a scenario's ``transition_hours_dt`` / ``timestep_hours_dt`` *frame*
-    (:func:`scenario_frame`) on the rows of *index*; NaN where unknown (results written before the table
+def hours_at(table: ResultTable | None, rows: pl.DataFrame) -> ResultTable:
+    """The hours of a scenario's ``transition_hours_dt`` ((Δt + Δt⁺)/2 of each step, h) or ``timestep_hours_dt`` (the hours a year
+    of each step, the weight in the histogram) *table* at *rows*; empty where unknown (results written before the table
     existed)."""
-    if frame is None or frame.shape[1] == 0:
-        return pd.Series(np.nan, index=index)
-    return frame.iloc[:, 0].reindex(index)
+    if table is None or not table.values.width:
+        return ResultTable.total(rows, pl.Series([None] * rows.height, dtype=pl.Float64))
+    return ResultTable.total(rows, table.on_rows(rows, missing="empty").values["c0"])
 
 
-def transition_hours(results, scenario: str, index: pd.Index) -> pd.Series:
-    """(Δt + Δt⁺)/2 of each row of *index* (h); NaN where unknown (results written before the table existed)."""
-    return hours_column(scenario_frame(results, "transition_hours_dt", scenario), index)
+def _bands(envelope: ResultTable, bands) -> np.ndarray:
+    """The *bands* of an entity's *envelope*, a column per band; NaN where empty or when the envelope has no such band."""
+    return matrix(_with_bands(envelope, bands))
 
 
-def timestep_hours(results, scenario: str, index: pd.Index) -> pd.Series:
-    """The hours a year of each row of *index* (the histogram weight); NaN where unknown."""
-    return hours_column(scenario_frame(results, "timestep_hours_dt", scenario), index)
+def _with_bands(envelope: ResultTable, bands) -> ResultTable:
+    return envelope.pick(pl.DataFrame({envelope.columns.columns[0]: list(bands)}), missing="empty")
 
 
-def ramp_rates(envelope: pd.DataFrame, transition: pd.Series) -> pd.DataFrame:
-    """The net-load and demand rates of each row, line / ((Δt + Δt⁺)/2) [MW/h] (columns ``ramp_net_load``,
-    ``ramp_demand``); empty where the row is empty."""
-    lines = envelope.reindex(columns=[band for band, _ in RATE_SERIES])
-    return lines.div(transition.reindex(envelope.index), axis=0)
+def ramp_rates(envelope: ResultTable, transition: ResultTable) -> dict[str, np.ndarray]:
+    """The net-load and demand rates of each row, line / ((Δt + Δt⁺)/2) [MW/h], by band (``ramp_net_load``,
+    ``ramp_demand``); NaN where the row is empty."""
+    bands = [band for band, _ in RATE_SERIES]
+    rates = _with_bands(envelope, bands).ratio(transition, missing="empty")
+    return dict(zip(bands, matrix(rates).T, strict=True))
 
 
 # ── Histogram ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -159,46 +155,38 @@ def ramp_histogram(values, weights, edges: np.ndarray) -> np.ndarray:
 def room_lines(envelopes, transitions) -> tuple[float, float]:
     """``(up, down)``: the smallest up room (Σ up bands) and the smallest down room (Σ down bands, negative) over
     the filled rows of every envelope, each row divided by its (Δt + Δt⁺)/2 [MW/h]; NaN without rows."""
-    ups, downs = [], []
-    for env, trans in zip(envelopes, transitions):
-        if env is None or env.empty:
-            continue
-        filled = env.reindex(columns=list(UP_BANDS) + list(DOWN_BANDS)).notna().any(axis=1)
-        div = trans.reindex(env.index)
-        up = env.reindex(columns=list(UP_BANDS)).sum(axis=1, min_count=1).div(div)
-        down = env.reindex(columns=list(DOWN_BANDS)).sum(axis=1, min_count=1).div(div)
-        ups.append(up[filled].to_numpy(dtype=float))
-        downs.append(down[filled].to_numpy(dtype=float))
-    up_all = np.concatenate(ups) if ups else np.zeros(0)
-    down_all = np.concatenate(downs) if downs else np.zeros(0)
-    up_all, down_all = up_all[~np.isnan(up_all)], down_all[~np.isnan(down_all)]
-    return (float(up_all.min()) if len(up_all) else math.nan,
-            float(down_all.max()) if len(down_all) else math.nan)
+    rooms = []
+    for bands in (UP_BANDS, DOWN_BANDS):
+        rates = [np.zeros(0)]
+        for envelope, transition in zip(envelopes, transitions):
+            if envelope is not None:
+                room = _bands(envelope, bands)
+                room = np.where(np.isnan(room).all(axis=1), np.nan, np.nansum(room, axis=1))
+                rates.append(room / matrix(transition.on_rows(envelope.rows, missing="empty"))[:, 0])
+        rooms.append(np.concatenate(rates))
+    up, down = (rates[~np.isnan(rates)] for rates in rooms)
+    return (float(up.min()) if len(up) else math.nan, float(down.max()) if len(down) else math.nan)
 
 
 def histogram_data(envelopes: dict, transitions: dict, weights: dict) -> dict:
     """The histograms of one entity, per period: ``{period: {"edges", "hours" {(scenario, series): array},
-    "room" (up, down)}}``.  *envelopes* / *transitions* / *weights* are keyed by scenario (one entity); a period
-    without any rate gets no entry."""
+    "room" (up, down)}}``.  *envelopes* (:func:`entity_bands`), *transitions* and *weights* (:func:`hours_at`) are keyed by
+    scenario (one entity); a period without any rate gets no entry."""
+    envelopes = {scenario: envelope for scenario, envelope in envelopes.items() if envelope is not None}
     # The periods in first-seen order over the envelopes.
-    periods = pd.unique(np.concatenate(
-        [env.index.unique(level="period").to_numpy(dtype=object) for env in envelopes.values() if env is not None]
-        or [np.zeros(0, dtype=object)]))
+    periods = dict.fromkeys(period for envelope in envelopes.values() for period in envelope.rows["period"].unique(maintain_order=True))
     out = {}
     for period in periods:
         rates, envs, trans, wgts = {}, [], [], {}
-        for scenario, env in envelopes.items():
-            if env is None:
+        for scenario, envelope in envelopes.items():
+            of_period = envelope.where(rows=pl.col("period") == period)
+            if not of_period.rows.height:
                 continue
-            sel = env.index.get_level_values("period") == period
-            if not sel.any():
-                continue
-            env_d = env.loc[sel]
-            trans_d = transitions[scenario].reindex(env_d.index)
-            rates[scenario] = ramp_rates(env_d, trans_d)
-            wgts[scenario] = weights[scenario].reindex(env_d.index)
-            envs.append(env_d)
-            trans.append(trans_d)
+            transition = transitions[scenario].on_rows(of_period.rows, missing="empty")
+            rates[scenario] = ramp_rates(of_period, transition)
+            wgts[scenario] = matrix(weights[scenario].on_rows(of_period.rows, missing="empty"))
+            envs.append(of_period)
+            trans.append(transition)
         edges = ramp_histogram_bins([r[band] for r in rates.values() for band, _ in RATE_SERIES])
         if edges is None:
             continue
@@ -242,14 +230,13 @@ def _per_hour(unit: str) -> str:
 # ── Figures ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def envelope_plot_frame(envelope: pd.DataFrame, timeline: tuple[int, int]) -> pd.DataFrame:
+def drawn_envelope(envelope: ResultTable, timeline: tuple[int, int]) -> ResultTable:
     """The drawn data of one envelope plot: the rows of the window, the band columns and the two lines."""
-    return envelope.reindex(columns=[*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]).iloc[
-        timeline[0]:timeline[1]]
+    return window(_with_bands(envelope, [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]), timeline)
 
 
 def build_ramp_envelope_figure(
-    envelope: pd.DataFrame,
+    envelope: ResultTable,
     title: str,
     unit: str = "MW",
     colors: dict | None = None,
@@ -259,24 +246,24 @@ def build_ramp_envelope_figure(
     area: tuple[float | None, float | None] | None = None,
 ) -> Figure | None:
     """The envelope of one entity in one scenario over the rows ``timeline`` (positions); ``None`` when the
-    window has no filled row.  With *keep_plot_data* the drawn frame is kept for
+    window has no filled row.  With *keep_plot_data* the drawn table is kept for
     :func:`~flextool.plot_outputs.format_helpers.write_plot_data_csv`.  *area* (the plot area's ``(width, height)``
     in inches on screen) fits the drawing area to it
     (:func:`~flextool.scenario_comparison.dispatch_plots.step_plot_layout`)."""
     from flextool.scenario_comparison.dispatch_plots import _set_step_ticks, new_step_figure
 
     colors = colors or ramp_band_colors(None)
-    data = envelope_plot_frame(envelope, timeline)
-    if data.empty or data.isna().all().all():
+    data = drawn_envelope(envelope, timeline)
+    if np.isnan(matrix(data)).all():
         return None
     plot = insert_timeline_breaks(data, break_times)
     fig, ax = new_step_figure(area, 12.0, 0.08, 0.74)
     _draw_envelope_steps(ax, plot, colors)
     ax.axhline(0.0, color="black", linestyle=":", linewidth=0.5)
-    _set_step_ticks(ax, plot.index)
+    _set_step_ticks(ax, plot.rows)
     ax.set_ylabel(f"{unit}, {ENVELOPE_AXIS_NOTE}")
     ax.set_title(title)
-    ax.set_xlim(0, len(plot))
+    ax.set_xlim(0, plot.rows.height)
     # The bands from the outermost (connections) to the innermost (units), then the two lines.
     handles, labels = ax.get_legend_handles_labels()
     line_labels = [label for _, label, _, _ in ENVELOPE_LINES]
@@ -285,18 +272,18 @@ def build_ramp_envelope_figure(
     ordered = areas[::-1] + lines
     ax.legend([h for h, _ in ordered], [lbl for _, lbl in ordered], bbox_to_anchor=(1.02, 1), loc="upper left")
     if keep_plot_data:
-        fig.flextool_plot_batch = [frame_table(None, data)]
+        fig.flextool_plot_batch = [drawn_table(None, data)]
     return fig
 
 
-def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
+def _draw_envelope_steps(ax, plot: ResultTable, colors: dict) -> None:
     """Draw the envelope rows as steps: row i (the transition from step i to the next) spans x ∈ [i, i + 1).  The
     up bands stack above 0 and the down bands below it in band order (units nearest the axis), a band's up and
     down part in its colour (*colors*, :func:`ramp_band_colors`; one legend entry per band); the demand ramp
     is a solid line, the net-load ramp a dotted one.  An empty row (no single next step, a timeline-break gap row) is a gap."""
-    n = len(plot)
+    n = plot.rows.height
     x = np.arange(n + 1)
-    drawn = plot[[*UP_BANDS, *DOWN_BANDS]].notna().any(axis=1).to_numpy()
+    drawn = ~np.isnan(_bands(plot, [*UP_BANDS, *DOWN_BANDS])).all(axis=1)
     # A row's step runs to x = i + 1: the point after a drawn row is in its region too.
     where = np.append(drawn, False) | np.append(False, drawn)
 
@@ -305,29 +292,27 @@ def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
 
     for bands, legend in ((UP_BANDS, True), (DOWN_BANDS, False)):
         base = np.zeros(n)
-        for band in bands:
+        for band, values in zip(bands, _bands(plot, bands).T, strict=True):
             key = band.rsplit("_", 1)[0]
-            top = base + plot[band].fillna(0.0).to_numpy(dtype=float)
+            top = base + np.nan_to_num(values, nan=0.0)
             ax.fill_between(x, ext(base), ext(top), where=where, step="post", color=colors[key], linewidth=0,
                             label=RAMP_BAND_LABELS[key] if legend else None)
             base = top
-    for band, label, style, width in ENVELOPE_LINES:
-        ax.step(x, ext(plot[band].to_numpy(dtype=float)), where="post", color=colors[band], linestyle=style,
+    lines = _bands(plot, [band for band, _, _, _ in ENVELOPE_LINES]).T
+    for (band, label, style, width), values in zip(ENVELOPE_LINES, lines, strict=True):
+        ax.step(x, ext(values), where="post", color=colors[band], linestyle=style,
                 linewidth=width, label=label)
 
 
-def histogram_plot_frame(period_data: dict) -> pd.DataFrame:
+def drawn_histogram(title: str, period_data: dict) -> DrawnTable:
     """The drawn data of one histogram subplot: one row per bin (``bin_from``, ``bin_to``), the hours a year of
     each ``scenario | series`` and the two room lines."""
-    edges = period_data["edges"]
-    index = pd.MultiIndex.from_arrays([edges[:-1], edges[1:]], names=["bin_from", "bin_to"])
+    edges = period_data["edges"].tolist()
     labels = dict(RATE_SERIES)
-    frame = pd.DataFrame({f"{scenario} | {labels[band]} [h/year]": hours
-                          for (scenario, band), hours in period_data["hours"].items()}, index=index)
-    up, down = period_data["room"]
-    frame["smallest up room"] = up
-    frame["smallest down room"] = down
-    return frame
+    series = {f"{scenario} | {labels[band]} [h/year]": hours.tolist() for (scenario, band), hours in period_data["hours"].items()}
+    for name, room in zip(("smallest up room", "smallest down room"), period_data["room"], strict=True):
+        series[name] = [room] * (len(edges) - 1)
+    return DrawnTable(title, ["bin_from", "bin_to"], list(zip(edges[:-1], edges[1:])), list(series), list(series.values()))
 
 
 def _histogram_height(rows: int, drawing: float) -> float:
@@ -425,7 +410,7 @@ def build_ramp_histogram_figure(
         ax.legend(loc="upper right", fontsize="small")
     fig.tight_layout()
     if keep_plot_data:
-        fig.flextool_plot_batch = [frame_table(str(period), histogram_plot_frame(data[period])) for period in periods]
+        fig.flextool_plot_batch = [drawn_histogram(str(period), data[period]) for period in periods]
     return fig
 
 
@@ -462,24 +447,23 @@ def create_ramp_plots(
 
     scenario_colors = {s: resolve_label_color(s, template or {}, scenario=True) for s in scenarios}
     written: list[Path] = []
-    # Each scenario's slice of the combined frames is taken once, not per entity (a slice copies the scenario's
-    # whole envelope table).
-    trans_frames = {s: scenario_frame(results, "transition_hours_dt", s) for s in scenarios}
-    weight_frames = {s: scenario_frame(results, "timestep_hours_dt", s) for s in scenarios}
+    # Each scenario's own tables are taken once, not per entity.
+    trans_tables = {s: scenario_table(results, "transition_hours_dt", s) for s in scenarios}
+    weight_tables = {s: scenario_table(results, "timestep_hours_dt", s) for s in scenarios}
     for kind, entities, file_kind in (("group", groups, "nodeGroup"), ("node", nodes, "node")):
         if not entities:
             continue
-        env_frames = {s: scenario_frame(results, entity_kind_table(kind), s) for s in scenarios}
+        env_tables = {s: scenario_table(results, entity_kind_table(kind), s) for s in scenarios}
         for entity in entities:
             envelopes, trans, weights = {}, {}, {}
             for scenario in scenarios:
                 with collected.item(f"the ramp envelope plot of {file_kind} '{entity}' in scenario '{scenario}'"):
-                    env = entity_columns(env_frames[scenario], entity)
+                    env = entity_bands(env_tables[scenario], entity)
                     if env is None:
                         continue
                     envelopes[scenario] = env
-                    trans[scenario] = hours_column(trans_frames[scenario], env.index)
-                    weights[scenario] = hours_column(weight_frames[scenario], env.index)
+                    trans[scenario] = hours_at(trans_tables[scenario], env.rows)
+                    weights[scenario] = hours_at(weight_tables[scenario], env.rows)
                     ctx = (unit_ctx or {}).get(scenario)
                     unit = ramp_rate_unit(ctx, **{kind: entity})
                     breaks = break_times.get(scenario) if isinstance(break_times, dict) else break_times

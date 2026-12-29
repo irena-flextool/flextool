@@ -25,6 +25,7 @@ import pandas as pd
 import pytest
 
 from flextool.process_outputs.out_node import node_summary
+from tests._support.result_frames import output_frames
 
 
 def _build_inputs(step_duration, *, gen=3.0, load=5.0, inflow=4.0, weight=1.0):
@@ -91,7 +92,7 @@ def _build_inputs(step_duration, *, gen=3.0, load=5.0, inflow=4.0, weight=1.0):
 
 
 def _run(par, s, v, r):
-    return {tag: df for df, tag in node_summary(par, s, v, r, debug=False)}
+    return output_frames(node_summary, par, s, v, r)
 
 
 @pytest.mark.parametrize("step_duration", [2.0, 3.0])

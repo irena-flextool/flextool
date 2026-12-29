@@ -20,7 +20,9 @@ from flextool.gui.result_viewer._helpers import (
     _DISPATCH_NODE_PREFIX,
     _DISPATCH_VIEWS,
 )
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.data_models import TimeSeriesResults
+from tests._support.result_frames import table
 
 pytestmark = pytest.mark.gui
 
@@ -32,14 +34,14 @@ ENTITY_A = [[35, 20, 65, 30, 10, 20, -30, -7, -5, -40], [math.nan] * 10,
             [-50, -20, 60, 3, 0, 25, -50, -35, -30, -35], [math.nan] * 10]
 
 
-def _table(entity: str, level: str) -> pd.DataFrame:
+def _table(entity: str, level: str) -> ResultTable:
     cols = pd.MultiIndex.from_product([[SCEN], [entity], BANDS], names=["scenario", level, "band"])
-    return pd.DataFrame(ENTITY_A, index=ROWS, columns=cols, dtype=float)
+    return table(pd.DataFrame(ENTITY_A, index=ROWS, columns=cols, dtype=float))
 
 
-def _param(name: str, values) -> pd.DataFrame:
+def _param(name: str, values) -> ResultTable:
     cols = pd.MultiIndex.from_tuples([(SCEN, name)], names=["scenario", "param"])
-    return pd.DataFrame({cols[0]: values}, index=ROWS)
+    return table(pd.DataFrame([[v] for v in values], index=ROWS, columns=cols))
 
 
 class _Canvas:

@@ -14,7 +14,9 @@ The result tables are stored as **parquet** (the canonical store) and a configur
 
 `output_parquet/<scenario>/timeline_breaks.parquet` (columns `period`, `time`) lists the realized steps at which time-series plots start a new line, so a plot leaves a gap there instead of drawing a straight line across it: the step after a gap in the timeline, the start of every representative period (also when two representative periods are adjacent on the timeline, since they represent different base periods), and the first step of a period that does not continue the previous one (also a later year that reuses the same timeset). Rolling windows that follow each other on the timeline, and periods that continue the previous one, are drawn as one line. The file is written also when there are no breaks. Results saved before this file had the `period` and `time` columns are drawn without gaps until the scenario is run again. In scenario comparison plots the scenarios share one time axis, so a break of any selected scenario cuts every scenario's line at that step.
 
-In the per-period tables (`…__d`) the `solve` column names the last complete solve that realized the period's dispatch; a rolling solve is named without its roll number (`dispatch_fullYear_roll`, not `dispatch_fullYear_roll_roll_17`). The capacity tables (`unit_capacity__d`, `connection_capacity__d`, `storage_capacity__d`) the investment marginal values (`…_invest_marginal__d`) and the capacity-margin shortfall (`group` `slack_capacity_margin`) name the solve that realized the period's investments instead, for example the investment solve of an investment → dispatch chain. The per-step tables (`…__dt`) name the solve or roll that realized each step. Results saved before this version label the capacity tables with the dispatch solve until the scenario is run again.
+In the CSV files, the `solve` column of the per-period tables (`…__d`) names the last complete solve that realized the period's dispatch; a rolling solve is named without its roll number (`dispatch_fullYear_roll`, not `dispatch_fullYear_roll_roll_17`). The capacity tables (`unit_capacity__d`, `connection_capacity__d`, `storage_capacity__d`) the investment marginal values (`…_invest_marginal__d`) and the capacity-margin shortfall (`group` `slack_capacity_margin`) name the solve that realized the period's investments instead, for example the investment solve of an investment → dispatch chain. The per-step tables (`…__dt`) name the solve or roll that realized each step. The sheets of the Excel workbooks do not get this column; only tables that have the solve in themselves show it there: the prices of the nodes and reserves per time step, the capacity margins, the market stages and the storage plans. In the results database the solve is the first index of a value over periods (below the category, where it has one). Results saved before this version label the capacity tables with the dispatch solve until the scenario is run again.
+
+A result table that is too large for a sheet of Excel (1,048,576 rows, 16,384 columns) is left out of the workbook, and the run's log names it; the parquet and CSV files have it in full.
 
 Excel limits a sheet name to 31 characters. The longer table names get short sheet names (for example `unit_curtailment__outputNode__dt` is the sheet `unit_VRE_curtailment__dt` and `process__reserve__upDown__node__dt` is `process__reserve__node__dt`; the full list is `SHEET_NAMES` in `flextool/process_outputs/_sheet_names.py`); a longer name of your own is shortened in front of its `__d` / `__dt` suffix. The CSV and parquet file names keep the table names.
 
@@ -35,6 +37,7 @@ With `output_horizon = yes` (a debug option), `output_parquet/<scenario>/horizon
 
 - [Results of an earlier FlexTool](#results-of-an-earlier-flextool)
 - [Units in the files](#units-in-the-files)
+- [Result files in a Python script](#result-files-in-a-python-script)
 - [Costs](#costs)
 - [Cost by entity](#cost-by-entity)
 - [Prices](#prices)
@@ -59,11 +62,10 @@ With `output_horizon = yes` (a debug option), `output_parquet/<scenario>/horizon
 
 ## Results of an earlier FlexTool
 
-FlexTool plots, compares and reads (in the AI assistant) only results written in its own results format. The run
-status file of a result folder (`_run_status.json`) records the format as `outputs.results_format`; FlexTool 4.8.0
-writes format 2, and results of earlier versions (which record none) are format 1. The format changes only when the
-result tables change, so a patch release reads the results of the release before it. Results of an earlier format
-are refused with "FlexTool cannot plot results from an earlier FlexTool version", naming the FlexTool that wrote
+FlexTool plots, compares and reads (in the AI assistant) the results of FlexTool 4.8.0 and later. The run
+status file of a result folder (`_run_status.json`) records the results format as `outputs.results_format`: 3 since
+FlexTool 4.8.4, 2 for 4.8.0-4.8.3, and results of earlier versions (which record none) are format 1. Results of format
+1 are refused with "FlexTool cannot plot results from an earlier FlexTool version", naming the FlexTool that wrote
 them and this one: in the FlexTool window their row cannot be checked for plots or comparison (the tooltip says
 why), `flextool-write-outputs --read-parquet-dir` and `flextool-scenario-results` stop with that error, and the AI
 assistant does not read them. Run the scenario again to get results this FlexTool can use. A result folder without
@@ -119,6 +121,41 @@ in another unit each subplot gets the unit of its nodes; a plot that sums, stack
 units says `Mixed units of measure!`, and lines of several units list them (`MWh/h; m3/h`). The dispatch plots'
 y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens in your own `plot_settings.yaml`
 (or in a copy of the old default settings) is shown as written and does not follow the nodes.
+
+## Result files in a Python script
+
+A parquet file has a column per column of the result table, named by its labels, for example `('my_scenario', 'coal_plant', 'west')` (a table with one row of headings: `my_scenario`), and after them the row labels (`period`, `time`) as columns of their own. The names of the headings are in the metadata of the file. Without FlexTool, a script rebuilds the row and column headings of any result table like this (pandas reads parquet files with pyarrow, so both are there):
+
+```python
+import ast
+import json
+import pandas as pd
+import pyarrow.parquet as pq
+
+path = "output_parquet/my_scenario/unit_outputNode_dt_ee.parquet"
+df = pd.read_parquet(path)
+headings = json.loads(pq.read_metadata(path).metadata[b"flextool"])
+rows = headings.get("idx", list(df.columns))              # a set of names (group_node) has row labels only
+df = df.set_index(list(df.columns[len(df.columns) - len(rows):])).rename_axis(rows)
+if "col" in headings:
+    df.columns = pd.MultiIndex.from_tuples([ast.literal_eval(column) for column in df.columns], names=headings["col"])
+else:
+    df.columns.name = headings.get("col_name")
+```
+
+`read_lean_parquet` of FlexTool does this. It returns FlexTool's own table (`flextool.result_table.ResultTable`), which has the row labels, the column labels and the values as three polars tables: `rows`, `columns` and `values`. As a pandas table:
+
+```python
+import pandas as pd
+from flextool.lean_parquet import read_lean_parquet
+
+table = read_lean_parquet("output_parquet/my_scenario/unit_outputNode_dt_ee.parquet")
+df = pd.DataFrame(table.values.to_numpy().reshape(table.rows.height, table.columns.height),
+                  index=pd.MultiIndex.from_tuples(table.rows.rows(), names=table.rows.columns),
+                  columns=pd.MultiIndex.from_tuples(table.columns.rows(), names=table.columns.columns))
+```
+
+(A set of names has row labels only: `table.rows`.)
 
 ## Costs
 
@@ -296,6 +333,12 @@ These are period-level tables only — there are no per-timestep per-entity cost
 
 ## Prices
 
+A solve with integer variables (`startup_method` *integer*, a connection or storage method with *mip*, …) has no prices. Its cells are empty in
+every table of prices and marginal values (node, reserve and CO2 prices, the price of the capacity margin, `invest_marginal`), also when other solves
+of the run have prices, and the run log names the solve. A CO2 price averaged over rolls is that of the rolls with a price. A solve that leaves
+out all its integers (`reduce_unit_detail_method` *integers*, see [Solve sequences](how_to/solve_sequences.md)) has prices.
+To get prices of a model with integers, run the solve without them (for example `startup_method` *linear*). FlexTool 4.8.3 and earlier wrote 0 for these prices.
+
 - `node` entity `price_t` parameter — [CUR/MWh] the cost of one more MWh of demand at that node and time step (the dual of the node's energy balance; positive when more demand would cost more), for every node that maintains an energy balance in each time step (a `balance_within_period` node has its price in `price_period`). It is in the price base of the cost inputs: the discount factor of the period and the years it represents are removed, and it is not weighted by the timestep weight (`timeset_weights`, representative-period weights) or by the branch probability — in a stochastic solve each forecast branch reports its own price, not its probability-weighted contribution (the cost outputs per step are probability-weighted, so price × flow is not the branch's cost row). A step that the objective does not weigh (e.g. a step that `timeset_weights` leaves out) has no price (empty). A node of a group with a coarser `new_stepduration` (and a `bind_intraperiod_blocks` storage node) has one balance per coarse step (per timeset block); its price is that balance's dual, the same at every time step of the coarse step when the steps have the same weight. Within a coarse step the energy may be moved freely between time steps, so for such a node the hour at which a slack (or any flow that only the coarse balance limits) is reported is one of several equally good choices; with a time-varying penalty the solver picks the cheapest hour. For a storage node the price is the value of stored energy.
 - `node` entity `price_period` parameter (table `node_prices_d_e`) — [CUR/MWh] for each `balance_within_period` node, the cost of one more MWh of demand in the period (the dual of the node's period balance), per solve and period; the table and the parameter are written only when the model has such nodes. It is in the same price base as `price_t` (the discount factor of the period and the years it represents removed, not weighted by the branch probability). Like `price_t` it is not weighted by the timestep weight (the period balance adds up the steps' energy weighted by `timeset_weights`). In a rolling solve each roll balances the node over its own window, so each roll reports its own price for the periods it realizes. There is no per-step price for these nodes: the energy may be moved freely between the steps of the period.
 - `group__reserve__upDown` entity `price_t` parameter (table `reserve_prices_dt_ppg`) — [CUR/MWh] the cost of one more MW of reserve requirement held for one hour (in the same price base and with the same weights removed as the node `price_t`): the sum of the duals of the group's requirement constraints at the step (the timeseries requirement, the dynamic requirement and the large-failure requirement of every failing unit or connection), i.e. the cost of one more MW of every requirement of the group at once. Reported for every group with a requirement. When the requirement is not met it equals `penalty_reserve`.
@@ -304,8 +347,8 @@ These are period-level tables only — there are no per-timestep per-entity cost
 
 ## Energy flows
 
-- `unit__node` entity `flow_annualized` parameter — [MWh] cumulative flow from the node (if node is input) or to the node (if node is output), annualized to a full year
-- `unit__node` entity `flow_t` parameter — [MW] flow at each timestep
+- `unit__node` entity `flow_annualized` parameter — [MWh] cumulative flow from the node (if node is input) or to the node (if node is output), annualized to a full year; the input includes the start-up input. A unit that takes from and gives to the same node has one value there: what it gives less what it takes
+- `unit__node` entity `flow_t` parameter — [MW] flow at each timestep, to the node positive, from the node negative; for a unit with an input and an output at the same node what it gives less what it takes (the parquet and CSV tables have the two apart, as for `flow_annualized`, `ramp_t` and `cf`)
 - `connection__node__node` entity `flow_annualized` parameter — [MWh] annualized cumulative flow through the connection (left-to-right is positive)
 - `connection__node__node` entity `flow_t` parameter — [MW] flow through the connection at each timestep
 - table `connection_losses_d_eee` (not in the results database) — [MWh] annualized losses on the connection
@@ -320,8 +363,8 @@ These are period-level tables only — there are no per-timestep per-entity cost
 
 ## Capacity factors
 
-- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: time-average of flow [MWh/h] divided by the unit's capacity [MW], which is on its output side; so the input cf of a unit at full load is 1/`efficiency`. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
-- `connection__node__node` entity `cf` parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization), divided by connection capacity
+- `unit__node` entity `cf` parameter — [per unit] average capacity factor of the flow: the energy of a full year (`flow_annualized`, so with the timestep weights) divided by the unit's capacity [MW] and 8760 h. The capacity is on the unit's output side; so the input cf of a unit at full load is 1/`efficiency`. The input cf includes the start-up input of a *startup_and_input* arc, as `flow_annualized` does; a node that the unit takes from only at start-ups (*startup_only*) has no cf. For a unit with its input and its output at the same node, `cf` in the results database is that of the output, while `flow_t` and `flow_annualized` are the output less the input. One table per direction (`unit_cf__inputNode`, `unit_cf__outputNode`).
+- `connection__node__node` entity `cf` parameter — [per unit] average capacity factor of the absolute flow (flows in either direction count as utilization): its energy of a full year, with the timestep weights, divided by the connection capacity and 8760 h
 
 ## Energy balance in nodes
 
@@ -395,7 +438,7 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
 ## Unit online and startup
 
 - `unit` entity `online_t` parameter — [count] number of units online at each timestep
-- `unit` entity `online_average` parameter — [count] average online status over the period (weighted by step duration)
+- `unit` entity `online_average` parameter — [count] average online status over the period, each time step weighted by its duration and its timestep weight (`timeset_weights`, representative-period weights)
 - `unit` entity `startup_cumulative` parameter — [count] startups during the period scaled to a full year (weighted by `rp_cost_weight` to handle representative periods correctly)
 - `unit__node` entity `startup_energy_t` parameter — [MWh] energy that the unit's start-ups take from the node in each timestep (`unit__inputNode` `startup_input_method` *startup_and_input* or *startup_only*: `startup_energy` × MW started)
 - `unit__node` entity `startup_energy_annualized` parameter — [MWh] the same summed over the period and scaled to a full year. The start-up input is also in the unit's input flow from the node (`flow_t`, `flow_annualized`), the commodity cost, the CO2 emissions and the node balance; a *startup_only* arc has no other flow
@@ -405,7 +448,7 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
 Only for connections with a `startup_method`:
 
 - `connection` entity `online_t` parameter — [count] units of the connection online at each timestep
-- `connection` entity `online_average` parameter — [count] average online status over the period (weighted by step duration)
+- `connection` entity `online_average` parameter — [count] average online status over the period, each time step weighted by its duration and its timestep weight (`timeset_weights`, representative-period weights)
 - `connection` entity `startup_cumulative` parameter — [count] startups during the period scaled to a full year (as for units)
 
 ## Unit curtailment and VRE potential
@@ -521,6 +564,11 @@ data (a cohort table); they cover the periods of the capacity tables.
 
 ## Reserves
 
+A built-in storage is listed among the units and connections by its name. Where a unit or connection of the scenario has the same name, the storage
+is `<name> (storage)` (with one more " (storage)" when that name is taken too) in the tables `process_reserve_upDown_node_dt_eppe`, `process_reserve_average_d_eppe` and `nodeGroup_reserve_provider_dt_eegee`,
+and in the lists of the flow group members; the results database keeps them apart by their classes. The names are chosen for each run on its own: when
+only one of two compared scenarios has both a storage and a unit of one name, the comparison can show the storage of the other scenario and that unit in one column.
+
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` (a built-in storage, at its node) `reservation_t` parameter — [MW] reserve provision at each timestep
 - `unit__reserve__upDown__node`, `connection__reserve__upDown__node` and `storage__reserve__upDown` `reservation_average` parameter — [MW] the time-step-weighted average MW over the period's realized steps: Σ_t w·Δt·MW / Σ_t w·Δt with `w` the time-step weight (representative periods weigh by the base periods they stand for). The steps of a solve that left reserves out (`reduce_system_detail_method`) are left out of both sums, not counted as 0 MW. This table does not multiply by `reliability`; the group tables below do.
 - `group__reserve__upDown` entity `requirement_t` parameter — the reserve requirement of each reserve, direction and group at each time step (`reserve__upDown__group__dt`, table `nodeGroup_reserve_dt_eegp`), from the group's requirement constraints evaluated at the solution, by quantity [MW]:
@@ -539,7 +587,7 @@ A step whose solve left reserves out has empty cells in these tables. A reserve 
 
 - `group` entity `inertia_t` parameter — [MWs] total inertia in the group of nodes at each timestep
 - `group` entity `inertia_largest_flow_t` parameter — [MW] largest individual flow coming into the group of nodes with `has_inertia`
-- `group` entity `inertia_unit_node_t` parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing `(unit, node)`
+- `group` entity `inertia_unit_node_t` parameter — [MWs] inertia contribution per (unit, node) at each timestep, one column per contributing `(unit, node)`; a unit with an `inertia_constant` on both its input and its output at the node has the sum of the two
 
 ## Ramps
 
@@ -551,6 +599,8 @@ and output of every unit, whether or not the unit has ramp limits.
 |---|---|---|---|
 | `unit_ramp__outputNode__dt`: each unit output | MW per time step (or the node's unit) | + the output rose, − it fell | the step has no previous step: the first step of a solve, the step after a gap in the timeline, the first step of a representative period, or a period that does not continue the previous one |
 | `unit_ramp__inputNode__dt`: each unit input | MW per time step (or the node's unit) | + the unit took more from the node, − less | as above |
+
+A unit with an input and an output at the same node has one `ramp_t` in the results database: the change of what it gives less what it takes.
 
 In a rolling solve, the first step of a window is compared with the last realized step of the previous window. No
 column is a sum of the others. The room the system has to ramp is in the [ramp envelope](#ramp-envelope) below.

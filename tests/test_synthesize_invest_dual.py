@@ -32,7 +32,12 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from flextool.process_outputs.out_ancillary import _synthesize_invest_dual
+from flextool.process_outputs import out_ancillary
+from tests._support.result_frames import frame, given
+
+
+def _synthesize_invest_dual(v, par, s=None) -> pd.DataFrame:
+    return frame(out_ancillary._synthesize_invest_dual(given(v), given(par), given(s)))
 
 
 def _empty_entity(periods):
@@ -134,6 +139,19 @@ def test_max_and_min_total_both_broadcast_period_less():
     # max-total broadcast: +5 in both periods.  min-total broadcast: -7 in both periods.
     assert out.loc['p1', 'wind'] == (5.0 - 7.0) / 1000  # = -0.002
     assert out.loc['p2', 'wind'] == (5.0 - 7.0) / 1000  # = -0.002 (not just 5/1000)
+
+
+def test_the_period_of_a_solve_without_duals_is_empty():
+    """The solve that decides p1 has integers: its duals are empty (not 0), also for coal, which only the other solve has a limit for.  p2: the cap of
+    wind is worth +30.  The empty total cap (the last solve has integers) adds nothing."""
+    periods = ['p1', 'p2']
+    v = _base_v(periods)
+    index = pd.Index(periods, name='period')
+    v.dual_maxInvest_period = pd.DataFrame({'wind': [None, -30.0]}, index=index, dtype=float).rename_axis('entity', axis=1)
+    v.dual_maxCumulative = pd.DataFrame({'coal': [None, -4.0]}, index=index, dtype=float).rename_axis('entity', axis=1)
+    v.dual_maxInvest_total = pd.DataFrame({'wind': [None]}, index=pd.RangeIndex(1), dtype=float).rename_axis('entity', axis=1)
+    out = _synthesize_invest_dual(v, _par({'wind': 100.0, 'coal': 1.0}))
+    assert out.loc['p1'].isna().all() and out.loc['p2'].to_dict() == {'coal': 4.0 / 1000, 'wind': 30.0 / 1000}
 
 
 def test_max_total_broadcasts_via_regime_a_period_ref():

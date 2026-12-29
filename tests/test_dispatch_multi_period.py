@@ -21,19 +21,28 @@ from flextool.scenario_comparison.data_models import (  # noqa: E402
     DispatchMappings,
     TimeSeriesResults,
 )
-from flextool.scenario_comparison.dispatch_data import (  # noqa: E402
-    prepare_dispatch_data,
-    prepare_node_dispatch_data,
-)
+from flextool.scenario_comparison import dispatch_data  # noqa: E402
 from flextool.scenario_comparison.dispatch_plots import (  # noqa: E402
     _build_dispatch_figure,
     dispatch_plot_data,
 )
+from flextool.plot_outputs.format_helpers import plot_data_rows  # noqa: E402
+from tests._support.result_frames import frame, labels, members, table  # noqa: E402
 
 NODE = "n"
 GROUP = "g"
 PV_COL = "pv"  # the dispatch column of the pv flow into n (group and node views)
 STEPS = [("y2030", "t1"), ("y2030", "t2"), ("y2050", "t1"), ("y2050", "t2")]
+
+
+def prepare_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_dispatch_data(*args, **kwargs))
+
+
+def prepare_node_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_node_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_node_dispatch_data(*args, **kwargs))
 
 
 def _index(steps):
@@ -48,10 +57,12 @@ def _frame(scenario, steps, key, values, names):
 def _results(scenarios):
     """``scenarios``: {name: (steps, pv, slack, curtailment, inflow)}, combined side by side."""
     def combined(pos, key, names):
-        return pd.concat(
+        return table(pd.concat(
             [_frame(sc, data[0], key, data[pos], names) for sc, data in scenarios.items()], axis=1,
-        )
-    res = TimeSeriesResults()
+        ))
+    own = {sc: labels(_index(data[0])) for sc, data in scenarios.items()}
+    res = TimeSeriesResults(scenario_rows={name: own for name in (
+        "unit_outputNode_dt_ee", "node_slack_up_dt_e", "unit_curtailment_outputNode_dt_ee", "node_inflow__dt")})
     res.unit_outputNode_dt_ee = combined(1, ("pv", NODE), ["e0", "e1"])
     res.node_slack_up_dt_e = combined(2, (NODE,), ["node"])
     res.unit_curtailment_outputNode_dt_ee = combined(3, ("pv", NODE), ["unit", "sink"])
@@ -61,7 +72,7 @@ def _results(scenarios):
 
 def _mappings(scenarios):
     def rows(row):
-        return pd.DataFrame([{**row, "scenario": sc} for sc in scenarios]).set_index("scenario")
+        return members(pd.DataFrame([{**row, "scenario": sc} for sc in scenarios]))
     m = DispatchMappings()
     m.dispatch_groups = rows({"group": GROUP})
     m.group_node = rows({"group": GROUP, "node": NODE})
@@ -126,7 +137,7 @@ def test_scenario_frames_hold_only_their_own_steps():
 
 
 def test_figure_gap_before_the_period_that_breaks():
-    df, demand = prepare_dispatch_data(_results(ONE), _mappings(ONE), "s", GROUP)
+    df, demand = dispatch_data.prepare_dispatch_data(_results(ONE), _mappings(ONE), "s", GROUP)
     breaks = [("y2050", "t1")]
     fig = _build_dispatch_figure(df, demand, "g", timeline=(0, 4), break_times=breaks)
     ax = fig.axes[0]
@@ -146,16 +157,23 @@ def test_figure_gap_before_the_period_that_breaks():
 
 
 def test_plot_data_has_period_and_time_columns():
-    df, demand = prepare_dispatch_data(_results(ONE), _mappings(ONE), "s", GROUP)
-    out = dispatch_plot_data(df, demand, (0, 4))
-    assert list(out.columns[:2]) == ["period", "time"]
-    assert list(zip(out["period"], out["time"])) == STEPS
-    assert out["Demand"].tolist() == [11, 20, 103, 200]
+    df, demand = dispatch_data.prepare_dispatch_data(_results(ONE), _mappings(ONE), "s", GROUP)
+    header, *rows = plot_data_rows([dispatch_plot_data(df, demand, (0, 4))])
+    assert header[:2] == ["period", "time"]
+    assert [tuple(row[:2]) for row in rows] == STEPS
+    assert [float(row[header.index("Demand")]) for row in rows] == [11, 20, 103, 200]
+
+
+def test_a_flow_called_demand_or_time_keeps_its_name_apart_in_the_plot_data():
+    """The demand line is then ``Demand (line)``, and a flow with the name of an index column ``time (series)``."""
+    flows = table(pd.DataFrame({"Demand": [1.0], "time": [2.0]}, index=_index(STEPS[:1])))
+    assert plot_data_rows([dispatch_plot_data(flows, table(pd.Series([3.0], index=_index(STEPS[:1]))), (0, 4))]) == [
+        ["period", "time", "Demand", "time (series)", "Demand (line)"], ["y2030", "t1", "1", "2", "3"]]
 
 
 def test_combined_parquet_scenarios_with_different_periods(tmp_path):
     """Through the real load boundary: the outer-joined rows of the other scenario are not zero rows."""
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.scenario_comparison.db_reader import combine_parquet_files
 
     a_steps = [("y2050", "t1"), ("y2050", "t2")]
@@ -168,7 +186,8 @@ def test_combined_parquet_scenarios_with_different_periods(tmp_path):
         path = d / "unit_outputNode_dt_ee.parquet"
         write_lean_parquet(_frame(sc, steps, ("pv", NODE), pv, ["unit", "node"]), path)
         files["unit_outputNode_dt_ee.parquet"].append((sc, path))
-    res = TimeSeriesResults.from_dict(combine_parquet_files(files, num_scenarios=2))
+    rows: dict = {}
+    res = TimeSeriesResults.from_dict(combine_parquet_files(files, num_scenarios=2, row_order=rows), scenario_rows=rows)
     for sc, (steps, pv) in data.items():
         df, _ = prepare_node_dispatch_data(res, sc, NODE)
         assert list(df.index) == steps, sc
@@ -178,7 +197,7 @@ def test_combined_parquet_scenarios_with_different_periods(tmp_path):
 def _write_combined(tmp_path, data):
     """``data``: {scenario: (steps, pv, slack, curtailment, inflow)} written as parquets and combined
     through the real load boundary (``get_scenario_results``), A first."""
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.scenario_comparison.db_reader import get_scenario_results
 
     specs = [
@@ -209,7 +228,7 @@ SHARED = {
 
 def test_scenarios_sharing_steps_keep_their_own_order(tmp_path):
     res = _write_combined(tmp_path, SHARED)
-    assert list(res.unit_outputNode_dt_ee.index) == FULL  # the steps of A and B merged into one timeline
+    assert res.unit_outputNode_dt_ee.rows.rows() == FULL  # the steps of A and B merged into one timeline
     maps = _mappings(SHARED)
     for sc, (steps, pv, _slack, curt, inflow) in SHARED.items():
         df, demand = prepare_dispatch_data(res, maps, sc, GROUP)
@@ -261,7 +280,7 @@ def test_a_dispatch_plot_that_fails_costs_itself_only(tmp_path, monkeypatch, cap
     from flextool.scenario_comparison import dispatch_plots
 
     res = _write_combined(tmp_path, SHARED)
-    res.node_d_ep = pd.DataFrame(columns=pd.MultiIndex.from_tuples([("A", NODE, "x")], names=["scenario", "node", "param"]))
+    res.node_d_ep = table(pd.DataFrame(columns=pd.MultiIndex.from_tuples([("A", NODE, "x")], names=["scenario", "node", "param"])))
     draw, prepare = dispatch_plots.plot_dispatch_area, dispatch_plots.prepare_node_dispatch_data
 
     def failing_draw(df, inflow, path, **kw):

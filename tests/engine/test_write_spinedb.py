@@ -9,9 +9,11 @@ import multiprocessing as mp
 import sys
 
 import pandas as pd
+import polars as pl
 import pytest
-from spinedb_api import from_database
+from spinedb_api import Map, from_database
 
+from flextool.process_outputs.solve_order import SolveLabels
 from flextool.process_outputs.spinedb_replay import (
     _CONNECTION_PREFIX,
     _collect_process_names,
@@ -19,15 +21,24 @@ from flextool.process_outputs.spinedb_replay import (
     build_replay_s,
 )
 from flextool.process_outputs.write_spinedb import (
+    SPINEDB_OUTPUT_SPEC,
+    _Map,
     ensure_results_db,
     write_spinedb,
 )
+from flextool.result_table import ResultTable
 from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests._support.result_frames import table, tables
 
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
+
+def _members(rows: list, *levels: str) -> pl.DataFrame:
+    return pl.DataFrame(rows, schema=dict.fromkeys(levels, pl.String), orient="row")
+
 
 class StubS:
     """Minimal faithful stand-in for the engine ``s`` (sets) namespace.
@@ -39,18 +50,15 @@ class StubS:
 
     def __init__(self):
         # One solve "s1" with one period "p2020" and two timesteps.
-        self.solve_period_time = pd.MultiIndex.from_tuples(
-            [("s1", "p2020", "t01"), ("s1", "p2020", "t02")],
-            names=["solve", "period", "time"],
-        )
-        self.solve_period = pd.MultiIndex.from_tuples(
-            [("s1", "p2020")], names=["solve", "period"],
-        )
-        self.process_unit = pd.Index(["u1"], name="process")
-        self.process_connection = pd.Index(["c1"], name="process")
+        self.solve_period_time = _members([("s1", "p2020", "t01"), ("s1", "p2020", "t02")], "solve", "period", "time")
+        self.solve_period = _members([("s1", "p2020")], "solve", "period")
+        self.solve_invest_period = _members([], "solve", "period")
+        self.process_unit = _members([("u1",)], "process")
+        self.process_connection = _members([("c1",)], "process")
+        self.storage_flow = _members([], "storage", "process")
         # connection topology: c1 connects n1 (left) and n2 (right)
-        self.process_source = pd.MultiIndex.from_tuples([("c1", "n1")], names=["process", "source"])
-        self.process_sink = pd.MultiIndex.from_tuples([("c1", "n2")], names=["process", "sink"])
+        self.process_source = _members([("c1", "n1")], "process", "source")
+        self.process_sink = _members([("c1", "n2")], "process", "sink")
 
 
 def _dt_index():
@@ -141,7 +149,7 @@ def test_round_trip_scalar_and_map(tmp_path):
         "unit_outputNode_dt_ee": _flow_df(),
         "unit_capacity_ed_p": _capacity_df(),
     }
-    count = write_spinedb(results, s, url, "scenA", "s1")
+    count = write_spinedb(tables(results), s, url, "scenA", "s1")
     assert count > 0
 
     with open_database_mapping(url) as db:
@@ -188,7 +196,7 @@ def test_cost_breakdown_by_entity_round_trips(tmp_path):
         "cost_node_annualized_d_ec": _cost_by_entity_df("node"),
         "cost_node_discounted_d_ec": _cost_by_entity_df("node"),
     }
-    count = write_spinedb(results, s, url, "scenC", "s1")
+    count = write_spinedb(tables(results), s, url, "scenC", "s1")
     assert count > 0
 
     with open_database_mapping(url) as db:
@@ -230,7 +238,7 @@ def test_capacity_margin_tables_round_trip(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     summary, entity = _capacity_margin_frames()
     results = {"nodeGroup_capacity_margin_d_g": summary, "nodeGroup_capacity_margin_entity_d_g": entity}
-    assert write_spinedb(results, StubS(), url, "scenCM", "s1") > 0
+    assert write_spinedb(tables(results), StubS(), url, "scenCM", "s1") > 0
     with open_database_mapping(url) as db:
         margin = _read_value(db, "group", ("g1",), "capacity_margin", "scenCM")
         assert set(margin.indexes) == {"requirement", "firm", "shortfall"}
@@ -251,7 +259,7 @@ def test_ramp_envelope_tables_round_trip(tmp_path):
     group = pd.DataFrame([[11.0, 31.0, -21.0], [6.0, 26.0, -16.0]], index=_dt_index(),
                          columns=pd.MultiIndex.from_product([["g1"], bands], names=["group", "band"]))
     results = {"node_ramp_envelope_dt_ep": node, "nodeGroup_ramp_envelope_dt_gp": group}
-    assert write_spinedb(results, StubS(), url, "scenRE", "s1") > 0
+    assert write_spinedb(tables(results), StubS(), url, "scenRE", "s1") > 0
     with open_database_mapping(url) as db:
         at_node = _read_value(db, "node", ("n1",), "ramp_envelope_t", "scenRE")
         assert set(at_node.indexes) == set(bands)
@@ -266,7 +274,7 @@ def test_timestep_hours_round_trip(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     hours = pd.DataFrame({"timestep_hours": [100.0, 50.0]}, index=_dt_index())
     hours.columns.name = "param"
-    assert write_spinedb({"timestep_hours_dt": hours}, StubS(), url, "scenTH", "s1") > 0
+    assert write_spinedb(tables({"timestep_hours_dt": hours}), StubS(), url, "scenTH", "s1") > 0
     with open_database_mapping(url) as db:
         value = _read_value(db, "model", ("model",), "timestep_hours_t", "scenTH")
         assert list(value.indexes) == ["s1"]
@@ -279,7 +287,7 @@ def test_transition_hours_round_trip(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     hours = pd.DataFrame({"transition_hours": [2.0, 1.5]}, index=_dt_index())
     hours.columns.name = "param"
-    assert write_spinedb({"transition_hours_dt": hours}, StubS(), url, "scenTR", "s1") > 0
+    assert write_spinedb(tables({"transition_hours_dt": hours}), StubS(), url, "scenTR", "s1") > 0
     with open_database_mapping(url) as db:
         value = _read_value(db, "model", ("model",), "transition_hours_t", "scenTR")
         assert value.get_value("s1").get_value("p2020").get_value("t01") == 2.0
@@ -290,8 +298,6 @@ def test_reserve_requirement_tables_round_trip(tmp_path):
     """#234: ``group__reserve__upDown.requirement_t`` is Map(quantity -> solve -> period -> time) and
     ``requirement`` Map(quantity -> solve -> period), keyed (reserve, upDown, group); the per-provider table has no
     mapping (it would need a five-dimensional class)."""
-    from flextool.process_outputs.write_spinedb import SPINEDB_OUTPUT_SPEC
-
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     cols = pd.MultiIndex.from_tuples([("r1", "up", "g1", "requirement"), ("r1", "up", "g1", "shortfall")],
                                      names=["reserve", "updown", "node_group", "quantity"])
@@ -300,7 +306,7 @@ def test_reserve_requirement_tables_round_trip(tmp_path):
                                       names=["reserve", "updown", "node_group", "quantity"])
     period = pd.DataFrame([[40.0, 30.0]], index=pd.Index(["p2020"], name="period"), columns=pcols)
     results = {"nodeGroup_reserve_dt_eegp": dt, "nodeGroup_reserve_d_eegp": period}
-    assert write_spinedb(results, StubS(), url, "scenR", "s1") > 0
+    assert write_spinedb(tables(results), StubS(), url, "scenR", "s1") > 0
     assert "nodeGroup_reserve_provider_dt_eegee" not in SPINEDB_OUTPUT_SPEC
     with open_database_mapping(url) as db:
         per_step = _read_value(db, "group__reserve__upDown", ("r1", "up", "g1"), "requirement_t", "scenR")
@@ -316,7 +322,7 @@ def test_reserve_price_round_trip(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     cols = pd.MultiIndex.from_tuples([("r1", "up", "g1")], names=["reserve", "updown", "node_group"])
     prices = pd.DataFrame([[12.5], [900.0]], index=_dt_index(), columns=cols)
-    assert write_spinedb({"reserve_prices_dt_ppg": prices}, StubS(), url, "scenP", "s1") > 0
+    assert write_spinedb(tables({"reserve_prices_dt_ppg": prices}), StubS(), url, "scenP", "s1") > 0
     with open_database_mapping(url) as db:
         value = _read_value(db, "group__reserve__upDown", ("r1", "up", "g1"), "price_t", "scenP")
         assert list(value.indexes) == ["s1"]
@@ -331,9 +337,9 @@ def test_reserve_price_round_trip(tmp_path):
 def test_two_runs_two_alternatives(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     s = StubS()
-    write_spinedb({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}, s, url,
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}), s, url,
                   "scenA", "s1")
-    write_spinedb({"unit_outputNode_dt_ee": _flow_df(99.0, 1.0)}, s, url,
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(99.0, 1.0)}), s, url,
                   "scenB", "s1")
 
     with open_database_mapping(url) as db:
@@ -349,9 +355,9 @@ def test_two_runs_two_alternatives(tmp_path):
 def test_rerun_purges_alternative(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     s = StubS()
-    write_spinedb({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}, s, url,
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}), s, url,
                   "scenA", "s1")
-    write_spinedb({"unit_outputNode_dt_ee": _flow_df(55.0, 7.0)}, s, url,
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(55.0, 7.0)}), s, url,
                   "scenA", "s1")
 
     with open_database_mapping(url) as db:
@@ -368,6 +374,60 @@ def test_rerun_purges_alternative(tmp_path):
         assert val.get_value("s1").get_value("p2020").get_value("t01") == 55.0
 
 
+def test_an_error_while_a_rerun_is_written_leaves_the_earlier_values(tmp_path, monkeypatch):
+    """The second write of the scenario fails after the values were handed over: the database still has 42 of the first."""
+    from flextool.process_outputs import write_spinedb as module
+
+    url, s = "sqlite:///" + str(tmp_path / "results.sqlite"), StubS()
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}), s, url, "scenA", "s1")
+    real = module.import_data
+    monkeypatch.setattr(module, "import_data", lambda db, **data: (real(db, **data)[0], ["no room on the disk"]))
+    with pytest.raises(RuntimeError, match="no room on the disk"):
+        write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(55.0, 7.0)}), s, url, "scenA", "s1")
+    with open_database_mapping(url) as db:
+        value = _read_value(db, "unit__node", ("u1", "n1"), "flow_t", "scenA")
+    assert value is not None and value.get_value("s1").get_value("p2020").get_value("t01") == 42.0
+
+
+def test_a_rerun_leaves_nothing_of_the_earlier_run(tmp_path):
+    """The second run of the scenario has no table of the slack: its values of the first run are gone, those of another scenario stay."""
+    url, s = "sqlite:///" + str(tmp_path / "results.sqlite"), StubS()
+    flow = {"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}
+    entity_costs = {"cost_unit_annualized_d_ec": _cost_by_entity_df("unit")}
+    for scenario in ("scenA", "scenB"):
+        write_spinedb(tables(flow | entity_costs), s, url, scenario, "s1")
+    write_spinedb(tables(flow), s, url, "scenA", "s1")
+    with open_database_mapping(url) as db:
+        left = {alternative: {v["parameter_definition_name"] for v in db.find_parameter_values(alternative_name=alternative)}
+                for alternative in ("scenA", "scenB")}
+    assert left["scenA"] and left["scenB"] - left["scenA"] and left["scenA"] < left["scenB"]
+
+
+def test_a_unit_with_an_input_and_an_output_at_one_node_has_its_net_flow(tmp_path):
+    """u1 gives 42 and 7 MW to n1 and takes 50 and 3 MW from it: -8 and 4 MW, a change of 12 (-35 of the output less -47 of the input); 100 - 120 = -20 MWh a
+    year.  Its capacity factor there is that of the output, on whose side the capacity is.  Its input from n2 and the output of u2 are as ever."""
+    def of(columns: dict, side: str, index=None) -> pd.DataFrame:
+        frame = pd.DataFrame(dict(enumerate(columns.values())), index=_dt_index() if index is None else index, dtype=float)
+        return frame.set_axis(pd.MultiIndex.from_tuples(list(columns), names=["unit", side]), axis=1)
+
+    period = pd.Index(["p2020"], name="period")
+    here, other, second = ("u1", "n1"), ("u1", "n2"), ("u2", "n1")
+    results = {
+        "unit_outputNode_dt_ee": of({here: [42, 7], second: [5, 6]}, "node"), "unit_inputNode_dt_ee": of({other: [-1, -2], here: [-50, -3]}, "node"),
+        "unit_ramp_outputs_dt_ee": of({here: [None, -35], second: [None, 1]}, "sink"), "unit_ramp_inputs_dt_ee": of({other: [None, 1], here: [None, -47]}, "source"),
+        "unit_outputNode_d_ee": of({here: [100]}, "node", period), "unit_inputNode_d_ee": of({here: [-120]}, "node", period),
+        "unit_outputs_cf_d_ee": of({here: [0.5]}, "sink", period), "unit_inputs_cf_d_ee": of({here: [0.6], other: [0.7]}, "source", period)}
+    url = "sqlite:///" + str(tmp_path / "results.sqlite")
+    write_spinedb(tables(results), StubS(), url, "scenA", "s1")
+    with open_database_mapping(url) as db:
+        found = {(v["parameter_definition_name"], tuple(v["entity_byname"])): v["parsed_value"].values[0].values[0] for v in db.find_parameter_values()}
+    steps = {key: list(value.values) for key, value in found.items() if key[0] in ("flow_t", "ramp_t")}
+    assert steps == {("flow_t", here): [-8, 4], ("flow_t", other): [-1, -2], ("flow_t", second): [5, 6],
+                     ("ramp_t", here): [12], ("ramp_t", other): [1], ("ramp_t", second): [1]}
+    assert {key: value for key, value in found.items() if key not in steps} == {
+        ("flow_annualized", here): -20, ("cf", here): 0.5, ("cf", other): 0.7}
+
+
 def test_unknown_table_ignored(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     s = StubS()
@@ -377,7 +437,7 @@ def test_unknown_table_ignored(tmp_path):
             {"a": [1, 2]}, index=pd.Index([0, 1], name="x")),
     }
     # must not crash on the non-whitelisted table
-    count = write_spinedb(results, s, url, "scenA", "s1")
+    count = write_spinedb(tables(results), s, url, "scenA", "s1")
     assert count > 0
 
     with open_database_mapping(url) as db:
@@ -390,40 +450,20 @@ def test_unknown_table_ignored(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Replay shim: squeezed single-column Series handling (#5)
+# Replay shim: tables with a single column (#5)
 # ---------------------------------------------------------------------------
 
-def test_collect_process_names_handles_squeezed_series():
-    """A connection frame squeezed to a single-column ``Series`` (label in
-    ``.name``, no ``.columns``) must still contribute its process — otherwise
-    the process set silently under-covers."""
-    # connection_dt_eee squeezed to a Series: name = bare connection.
-    squeezed_bare = pd.Series(
-        [1.0, 2.0], index=_dt_index(), name="conn_only_via_series",
-    )
-    # connection_leftward_dt_eee squeezed: name = (process, node) tuple.
-    squeezed_tuple = pd.Series(
-        [3.0, 4.0], index=_dt_index(), name=("conn_via_tuple", "nodeA"),
-    )
-    results = {
-        "connection_dt_eee": squeezed_bare,
-        "connection_leftward_dt_eee": squeezed_tuple,
-    }
-    names = _collect_process_names(results, _CONNECTION_PREFIX)
-    assert set(names) == {"conn_only_via_series", "conn_via_tuple"}, (
-        "squeezed Series frames dropped from the process set"
-    )
-
-
-def test_process_node_map_handles_squeezed_series():
-    """A squeezed ``(process, node)`` directional Series must still map its
-    node (label in ``.name``)."""
-    squeezed = pd.Series(
-        [5.0, 6.0], index=_dt_index(), name=("cX", "west"),
-    )
-    out = _process_node_map({"connection_leftward_dt_eee": squeezed},
-                            "leftward")
-    assert out == {"cX": "west"}
+def test_process_names_and_nodes_of_tables_with_one_column():
+    """A connection table with a single column still contributes its process and node, a set its processes, and one that is a
+    total (no column label) nothing."""
+    bare = pd.DataFrame([[1.0], [2.0]], index=_dt_index(), columns=pd.Index(["conn_only"], name="connection"))
+    pair = pd.DataFrame([[3.0], [4.0]], index=_dt_index(),
+                        columns=pd.MultiIndex.from_tuples([("conn_and_node", "nodeA")], names=["process", "node"]))
+    members = pd.MultiIndex.from_tuples([("conn_of_a_set", "g")], names=["connection", "group"])
+    results = tables({"connection_dt_eee": bare, "connection_leftward_dt_eee": pair, "connection_members": members,
+                      "connection_total": pd.Series([1.0, 2.0], index=_dt_index())})
+    assert set(_collect_process_names(results, _CONNECTION_PREFIX)) == {"conn_only", "conn_and_node", "conn_of_a_set"}
+    assert _process_node_map(results, "leftward") == {"conn_and_node": "nodeA"}
 
 
 # ---------------------------------------------------------------------------
@@ -445,9 +485,9 @@ def test_replay_connection_ends_are_the_leftward_and_rightward_nodes():
         "connection_leftward_dt_eee": _conn_dir_df(("cBi", "west")),
         "connection_rightward_dt_eee": _conn_dir_df(("cBi", "battery")),
     }
-    s = build_replay_s(results)
-    assert list(s.process_source) == [("cBi", "west")]
-    assert list(s.process_sink) == [("cBi", "battery")]
+    s = build_replay_s(tables(results))
+    assert s.process_source.rows() == [("cBi", "west")]
+    assert s.process_sink.rows() == [("cBi", "battery")]
 
 
 # ---------------------------------------------------------------------------
@@ -486,7 +526,7 @@ def test_concurrent_cold_start_creates_one_valid_db(tmp_path):
         assert len(db.get_parameter_definition_items()) == 86
 
     # The DB stays usable for an append after the concurrent create.
-    write_spinedb({"unit_outputNode_dt_ee": _flow_df()}, StubS(), url,
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df()}), StubS(), url,
                   "scenA", "s1")
     with open_database_mapping(url) as db:
         flow = _read_value(db, "unit__node", ("u1", "n1"), "flow_t", "scenA")
@@ -499,19 +539,16 @@ def test_concurrent_cold_start_creates_one_valid_db(tmp_path):
 # previously read the wrong levels and injected a blank solve on every row.
 # ---------------------------------------------------------------------------
 
-def _solve_of(df, name):
-    """Return the injected 'solve' value for the row whose index value for
-    level ``name`` is the requested one. Asserts a single 'solve' column."""
-    assert "solve" in df.index.names
-    return df.index.get_level_values("solve")
+def _with_solve(index: pd.Index) -> ResultTable:
+    """A table of one column on the rows *index*, with the solve level of :class:`StubS`."""
+    df = pd.DataFrame({"v": [float(i + 1) for i in range(len(index))]}, index=index)
+    return SolveLabels.of(StubS()).added_to(table(df), "unit_outputNode_dt_ee")
 
 
 @pytest.mark.parametrize("order", ["pt", "ept"])
-def test_ensure_solve_level_dt_index_orders(order):
-    """(period, time)-first AND (entity, period, time)-first frames both get
+def test_solve_level_dt_index_orders(order):
+    """(period, time)-first AND (entity, period, time)-first tables both get
     the correct per-(period,time) solve injected. ``s1`` is the only solve."""
-    from flextool.process_outputs.write_spinedb import _ensure_solve_level
-
     if order == "pt":
         idx = pd.MultiIndex.from_tuples(
             [("p2020", "t01"), ("p2020", "t02")],
@@ -520,72 +557,85 @@ def test_ensure_solve_level_dt_index_orders(order):
         idx = pd.MultiIndex.from_tuples(
             [("u1", "p2020", "t01"), ("u1", "p2020", "t02")],
             names=["unit", "period", "time"])
-    df = pd.DataFrame({"v": [1.0, 2.0]}, index=idx)
-
-    out = _ensure_solve_level(df, StubS(), has_time=True)
-    solves = list(_solve_of(out, "time"))
-    assert solves == ["s1", "s1"], (
-        f"order={order}: expected every row tagged solve 's1', got {solves}")
+    assert _with_solve(idx).rows["solve"].to_list() == ["s1", "s1"]
 
 
 @pytest.mark.parametrize("order", ["p", "ep"])
-def test_ensure_solve_level_period_index_orders(order):
-    """period-only AND (entity, period)-first frames both get the correct
+def test_solve_level_period_index_orders(order):
+    """period-only AND (entity, period)-first tables both get the correct
     per-period solve injected."""
-    from flextool.process_outputs.write_spinedb import _ensure_solve_level
-
     if order == "p":
         idx = pd.Index(["p2020"], name="period")
     else:  # entity-first
         idx = pd.MultiIndex.from_tuples(
             [("u1", "p2020")], names=["unit", "period"])
-    df = pd.DataFrame({"v": [1.0]}, index=idx)
-
-    out = _ensure_solve_level(df, StubS(), has_time=False)
-    solves = list(_solve_of(out, "period"))
-    assert solves == ["s1"], (
-        f"order={order}: expected row tagged solve 's1', got {solves}")
+    assert _with_solve(idx).rows["solve"].to_list() == ["s1"]
 
 
-def test_ensure_solve_level_no_period_is_noop():
-    """A frame with no 'period' level is returned unchanged (no crash)."""
-    from flextool.process_outputs.write_spinedb import _ensure_solve_level
-
+def test_solve_level_no_period_is_noop():
+    """A table with no 'period' level is returned unchanged (no crash)."""
     idx = pd.MultiIndex.from_tuples(
         [("u1", "n1")], names=["unit", "node"])
-    df = pd.DataFrame({"v": [1.0]}, index=idx)
-    out = _ensure_solve_level(df, StubS(), has_time=False)
-    assert list(out.index.names) == ["unit", "node"]
-    assert "solve" not in out.index.names
+    assert _with_solve(idx).rows.columns == ["unit", "node"]
 
 
-def test_csv_solve_injection_entity_first_dt():
-    """Mirror of the CSV writer's in-place solve-injection block: an
-    (entity, period, time) frame must get the correct solve, not a blank one,
-    and the old positional logic is shown to have been broken."""
-    idx = pd.MultiIndex.from_tuples(
-        [("u1", "p2020", "t01"), ("u1", "p2020", "t02")],
-        names=["unit", "period", "time"])
-    df = pd.DataFrame({"flow": [1.0, 2.0]}, index=idx)
+# ---------------------------------------------------------------------------
+# What the values of a table become: written by hand
+# ---------------------------------------------------------------------------
 
-    # Reproduce the in-place CSV solve-injection block (write_outputs.py).
-    s = StubS()
-    assert "solve" not in df.index.names and "period" in df.index.names
-    assert "time" in df.index.names
-    spt = s.solve_period_time
-    if spt.droplevel("solve").duplicated().any():
-        spt = spt[~spt.droplevel("solve").duplicated(keep="last")]
-    pt_to_solve = dict(zip(spt.droplevel("solve"),
-                           spt.get_level_values("solve")))
-    period_level = df.index.get_level_values("period")
-    time_level = df.index.get_level_values("time")
-    solve_vals = [pt_to_solve.get((p, t), "")
-                  for p, t in zip(period_level, time_level)]
-    assert solve_vals == ["s1", "s1"], (
-        f"CSV entity-first injection wrong: {solve_vals}")
-    # Sanity: the OLD positional logic would have missed (reads (u1, p2020)).
-    old = [pt_to_solve.get((x[0], x[1]), "") for x in df.index]
-    assert old == ["", ""], "positional baseline should have been broken"
+class _TwoSolves(StubS):
+    """The rolls r0 and r1 realize the steps of two periods, p10 before p5; r1 comes back for the last step."""
+
+    def __init__(self):
+        super().__init__()
+        self.solve_period_time = _members([("r0", "p10", "t1"), ("r1", "p10", "t2"), ("r1", "p5", "t1"), ("r0", "p5", "t2")], "solve", "period", "time")
+        self.solve_period = _members([("r0", "p10"), ("r1", "p10"), ("r1", "p5"), ("r0", "p5")], "solve", "period")
+
+
+def _plain(value):
+    """A Map as nested dicts, its keys in their order."""
+    return {str(i): _plain(v) for i, v in zip(value.indexes, value.values)} if hasattr(value, "indexes") else value
+
+
+TWO_PERIODS = pd.MultiIndex.from_tuples([("p10", "t1"), ("p10", "t2"), ("p5", "t1"), ("p5", "t2")], names=["period", "time"])
+
+
+def test_values_by_solve_period_and_step(tmp_path):
+    """Solves and periods in the order the rows have them (p10 before p5), a solve that comes back in the place it had first; an
+    empty cell has no key, and neither has a solve or a period of empty cells only, nor an entity without a value."""
+    url = "sqlite:///" + str(tmp_path / "results.sqlite")
+    nothing = float("nan")
+    flow = pd.DataFrame([[1.0, nothing, nothing], [2.0, 5.0, nothing], [nothing, 0.0, nothing], [-4.0, nothing, nothing]], index=TWO_PERIODS,
+                        columns=pd.MultiIndex.from_tuples([("u1", "n1"), ("u1", "n2"), ("u2", "n1")], names=["unit", "node"]))
+    write_spinedb(tables({"unit_outputNode_dt_ee": flow}), _TwoSolves(), url, "S", "s1")
+    with open_database_mapping(url) as db:
+        assert _plain(_read_value(db, "unit__node", ("u1", "n1"), "flow_t", "S")) == {
+            "r0": {"p10": {"t1": 1.0}, "p5": {"t2": -4.0}}, "r1": {"p10": {"t2": 2.0}}}
+        assert _plain(_read_value(db, "unit__node", ("u1", "n2"), "flow_t", "S")) == {"r1": {"p10": {"t2": 5.0}, "p5": {"t1": 0.0}}}
+        assert _read_value(db, "unit__node", ("u2", "n1"), "flow_t", "S") is None
+
+
+def test_a_text_table(tmp_path, monkeypatch):
+    """The name of the worst outage of a group in each step: a value is a text, and a step without an outage has none."""
+    monkeypatch.setitem(SPINEDB_OUTPUT_SPEC, "n_1_worst_outage_dt_e",
+                        dict(ec="node", param="price_t", entity_dims=1, has_time=True, category=None))
+    url = "sqlite:///" + str(tmp_path / "results.sqlite")
+    worst = ResultTable(pl.DataFrame(TWO_PERIODS.to_list(), schema=["period", "time"], orient="row"), pl.DataFrame({"group": ["south", "north"]}),
+                        pl.DataFrame({"a": ["line 1", None, "1.5", None], "b": pl.Series([None] * 4, dtype=pl.String)}), "n_1_worst_outage_dt_e")
+    write_spinedb({worst.name: worst}, _TwoSolves(), url, "S", "s1")
+    with open_database_mapping(url) as db:
+        assert _plain(_read_value(db, "node", ("south",), "price_t", "S")) == {"r0": {"p10": {"t1": "line 1"}}, "r1": {"p5": {"t1": "1.5"}}}
+        assert _read_value(db, "node", ("north",), "price_t", "S") is None
+
+
+def test_the_database_form_of_a_value_is_that_of_spinedb_api():
+    """The writer's maps convert each level once instead of twice; the bytes, and those of a second call, are those of ``Map``."""
+    def nested(kind):
+        steps = kind(["t1", "t2"], [1.5, "text"])
+        return kind(["cost", "co2"], [kind(["r0"], [kind(["p10", "p5"], [steps, steps])]), kind(["r0"], [2.0])])
+
+    ours = nested(_Map)
+    assert ours.to_database() == nested(Map).to_database() == ours.to_database()
 
 
 # ---------------------------------------------------------------------------
@@ -637,7 +687,7 @@ def test_top_up_restores_missing_param_def(tmp_path):
 
     # End-to-end: the previously-crashing write now round-trips.
     s = StubS()
-    write_spinedb({"cost_node_annualized_d_ec": _cost_by_entity_df("node")},
+    write_spinedb(tables({"cost_node_annualized_d_ec": _cost_by_entity_df("node")}),
                   s, url, "scenD", "s1")
     with open_database_mapping(url) as db:
         val = _read_value(db, "node", ("n1",), "cost_annualized", "scenD")
@@ -698,9 +748,9 @@ def test_top_up_excludes_alternatives(tmp_path):
     alternatives are untouched and no spurious alternative is seeded."""
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     s = StubS()
-    write_spinedb({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}, s, url,
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(42.0, 7.0)}), s, url,
                   "scenA", "s1")
-    write_spinedb({"unit_outputNode_dt_ee": _flow_df(99.0, 1.0)}, s, url,
+    write_spinedb(tables({"unit_outputNode_dt_ee": _flow_df(99.0, 1.0)}), s, url,
                   "scenB", "s1")
 
     # Force a top-up by dropping a param def.

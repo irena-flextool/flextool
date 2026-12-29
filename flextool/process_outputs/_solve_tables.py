@@ -2,7 +2,7 @@
 
 A :class:`SolveTable` says which cells a parameter has: a long frame and what its rows and columns are.
 :func:`cells_of` places the cells of many tables at once, over the whole solve or over the rows it realizes, as names and
-one matrix per table.  :func:`to_pandas` makes the frame that the ``calc_*`` and ``out_*`` modules read;
+one matrix per table.  :func:`result_table` makes the table that the ``calc_*`` and ``out_*`` modules read;
 :meth:`~flextool.process_outputs.roll_store.RollBlock.cells` takes them as they are.  The parameters themselves are
 defined in :mod:`._solve_parameters`.
 """
@@ -12,8 +12,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-import pandas as pd
 import polars as pl
+
+from flextool.result_table import ResultTable
 
 #: The rows of a table: ``(column of the frame, level name)``.
 STEP = (("d", "period"), ("t", "time"))
@@ -172,15 +173,19 @@ def _place(tables: list[SolveTable], rows: tuple, dt: "pl.DataFrame | None",
     return out
 
 
-def to_pandas(table: SolveTable, cells: Cells, solve: str) -> "pd.DataFrame | pd.Series":
-    """*cells* with the rows ``(solve, *rows)`` and the columns of *table*."""
-    height = cells.values.shape[1]
-    index = pd.MultiIndex.from_arrays([[solve] * height, *cells.rows], names=["solve", *(n for _, n in table.rows)])
+def result_table(table: SolveTable, cells: Cells, solve: str, known: "dict[tuple, tuple] | None" = None) -> ResultTable:
+    """*cells* with the rows ``(solve, *rows)`` and the columns of *table*.  *known* keeps the labels of the rows, so that tables
+    with the same rows share one frame."""
+    known = {} if known is None else known
+    levels = tuple(name for _, name in table.rows)
+    key = (*levels, *map(id, cells.rows))
+    if key not in known:                # with the lists, whose ids must stay theirs
+        height = cells.values.shape[1]
+        known[key] = (cells.rows, pl.DataFrame([pl.repeat(solve, height, dtype=pl.String, eager=True).alias("solve"), *(
+            pl.Series(name, texts, dtype=pl.String) for name, texts in zip(levels, cells.rows, strict=True))]))
+    rows = known[key][1]
     if not table.columns:
-        return pd.Series(cells.values[0], index=index, name="value")
-    levels = [[int(x) for x in level] if kind == "int" else list(level)
-              for level, kind in zip(zip(*cells.keys), cells.kinds)] or [[] for _ in table.columns]
-    names = [n for _, n in table.columns]
-    columns = (pd.MultiIndex.from_arrays(levels, names=names) if len(names) > 1
-               else pd.Index(levels[0], name=names[0], dtype=None if levels[0] else "object"))
-    return pd.DataFrame(cells.values.T, index=index, columns=columns, copy=False)
+        return ResultTable.total(rows, pl.Series(cells.values[0], dtype=pl.Float64), table.name)
+    keys = list(zip(*cells.keys)) or [()] * len(table.columns)
+    columns = pl.DataFrame({name: pl.Series(texts, dtype=pl.String) for (_, name), texts in zip(table.columns, keys, strict=True)})
+    return ResultTable.of_matrix(rows, columns, cells.values, table.name)

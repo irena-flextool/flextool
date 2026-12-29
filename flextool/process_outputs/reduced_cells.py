@@ -19,18 +19,20 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING
 
-import numpy as np
-import pandas as pd
 import polars as pl
+
+from flextool.result_table import one_per, places_of
 
 if TYPE_CHECKING:
     from flextool.process_outputs.roll_store import RollBlock, StoredRolls
+    from flextool.result_table import ResultTable
 
 #: The report that marks what a sub-solve left out.
 MARKER = "reduced_detail"
 
 #: The output tables each left-out feature empties.  Costs stay (a left-out feature costs nothing in the objective
-#: of the solve), and so do the flows, ramps and the VRE share (the dispatch has them whatever the detail).
+#: of the solve), and so do the flows, ramps and the VRE share (the dispatch has them whatever the detail).  A new table of a
+#: feature is one name here.
 FEATURE_TABLES: dict[str, tuple[str, ...]] = {
     "online": ("unit_online_dt_e", "unit_online_average_d_e", "unit_startup_d_e", "unit_startup_energy_dt_ee",
                "unit_startup_energy_d_ee",
@@ -65,27 +67,21 @@ def read_reduced_markers(rolls: "StoredRolls") -> dict[str, frozenset]:
 
 @dataclasses.dataclass
 class ReducedCells:
-    """Per left-out feature: the ``(period, time)`` steps (a ``MultiIndex``), the periods (an ``Index``) and the
-    sub-solves whose cells are empty.  A feature left out for one entity only is keyed ``(feature, entity)``."""
+    """Per left-out feature: the steps (a frame ``period, time``), the periods and the sub-solves whose cells are empty.  A feature
+    left out for one entity only is keyed ``(feature, entity)``."""
 
-    steps: dict[str, pd.MultiIndex] = dataclasses.field(default_factory=dict)
-    periods: dict[str, pd.Index] = dataclasses.field(default_factory=dict)
-    solves: dict[str, set[str]] = dataclasses.field(default_factory=dict)
+    steps: "dict[str | tuple[str, str], pl.DataFrame]" = dataclasses.field(default_factory=dict)
+    periods: "dict[str | tuple[str, str], list[str]]" = dataclasses.field(default_factory=dict)
+    solves: "dict[str | tuple[str, str], set[str]]" = dataclasses.field(default_factory=dict)
 
     def __bool__(self) -> bool:
         return bool(self.solves)
 
-    def step_mask(self, feature: "str | tuple[str, str]", index: pd.Index) -> np.ndarray:
-        """True for the rows of ``index`` (with ``period`` and ``time`` levels) at a step of ``feature``."""
-        steps = self.steps.get(feature)
-        if steps is None or not len(steps) or not {"period", "time"} <= set(index.names or ()):
-            return np.zeros(len(index), dtype=bool)
-        rows = pd.MultiIndex.from_arrays([_str_level(index, "period"), _str_level(index, "time")])
-        return np.asarray(rows.isin(steps), dtype=bool)
-
-
-def _str_level(index: pd.Index, name: str) -> pd.Index:
-    return index.get_level_values(name).astype(str)
+    def step_mask(self, feature: "str | tuple[str, str]", rows: pl.DataFrame) -> pl.Series:
+        """True for the rows of the labels *rows* (with ``period`` and ``time``; null: False) at a step of ``feature``."""
+        if feature not in self.steps:
+            return pl.repeat(False, rows.height, eager=True)
+        return places_of(rows.select("period", "time"), self.steps[feature].select("period", "time")).is_not_null()
 
 
 def reduced_cells_of(s, markers: dict[str, frozenset]) -> ReducedCells:
@@ -95,51 +91,35 @@ def reduced_cells_of(s, markers: dict[str, frozenset]) -> ReducedCells:
     the tables).  A period is empty for a feature only when every sub-solve that realised it
     (``s.d_realized_period``) left the feature out."""
     cells = ReducedCells()
+    for solve, features in markers.items():
+        for feature in features:
+            cells.solves.setdefault(feature, set()).add(solve)
     if not markers:
         return cells
-    # A string per marker key (a feature, or a (feature, entity) pair) for the groupings; mapped back at the end.
-    keys: dict[str, object] = {}
-    for features in markers.values():
-        for f in features:
-            keys.setdefault(f if isinstance(f, str) else "\x1f".join(f), f)
-    left_out = pd.DataFrame([(solve, f if isinstance(f, str) else "\x1f".join(f))
-                             for solve, features in markers.items() for f in features],
-                            columns=["solve", "feature"])
-    cells.solves = {f: set(g["solve"]) for f, g in left_out.groupby("feature", sort=False)}
-    dt = getattr(s, "dt_realize_dispatch", None)
-    if dt is not None and len(dt) and "solve" in (dt.names or ()):
-        owner = pd.DataFrame({k: _str_level(dt, k) for k in ("solve", "period", "time")}) \
-            .drop_duplicates(["period", "time"], keep="last")
-        hit = owner.merge(left_out, on="solve")
-        cells.steps = {f: pd.MultiIndex.from_frame(g[["period", "time"]]) for f, g in hit.groupby("feature", sort=False)}
-    dp = getattr(s, "d_realized_period", None)
-    if dp is not None and len(dp) and "solve" in (dp.names or ()):
-        realised = pd.DataFrame({k: _str_level(dp, k) for k in ("solve", "period")}).drop_duplicates()
-        n_solves = realised.groupby("period").size().rename("n_solves")
-        hit = realised.merge(left_out, on="solve").groupby(["feature", "period"]).size().rename("n_left_out") \
-            .reset_index().merge(n_solves, left_on="period", right_index=True)
-        every = hit[hit["n_left_out"] == hit["n_solves"]]
-        cells.periods = {f: pd.Index(g["period"], name="period") for f, g in every.groupby("feature", sort=False)}
-    cells.solves = {keys[k]: v for k, v in cells.solves.items()}
-    cells.steps = {keys[k]: v for k, v in cells.steps.items()}
-    cells.periods = {keys[k]: v for k, v in cells.periods.items()}
+    owner = one_per(s.dt_realize_dispatch, ["period", "time"], keep="last")
+    for feature, solves in cells.solves.items():
+        reduced = pl.col("solve").is_in(list(solves))
+        steps = owner.filter(reduced).select("period", "time")
+        if steps.height:
+            cells.steps[feature] = steps
+        periods = s.d_realized_period.group_by("period", maintain_order=True).agg(reduced.all())
+        cells.periods[feature] = periods.filter("solve")["period"].to_list()
     return cells
 
 
-def _row_mask(df: pd.DataFrame, feature: "str | tuple[str, str]", cells: ReducedCells) -> np.ndarray:
-    names = set(df.index.names or ())
-    if "solve" in names:
-        return np.asarray(_str_level(df.index, "solve").isin(list(cells.solves.get(feature, ()))), dtype=bool)
-    if "time" in names:
-        return cells.step_mask(feature, df.index)
-    if "period" in names:
-        periods = cells.periods.get(feature, pd.Index([]))
-        return np.asarray(_str_level(df.index, "period").isin(periods), dtype=bool)
-    return np.zeros(len(df), dtype=bool)
+def _row_mask(rows: pl.DataFrame, feature: "str | tuple[str, str]", cells: ReducedCells) -> pl.Series:
+    """Per row of the labels *rows* whether it belongs to a sub-solve that left *feature* out."""
+    if "solve" in rows.columns:
+        return rows["solve"].is_in(list(cells.solves.get(feature, ())))
+    if "time" in rows.columns:
+        return cells.step_mask(feature, rows)
+    if "period" in rows.columns:
+        return rows["period"].is_in(cells.periods.get(feature, []))
+    return pl.repeat(False, rows.height, eager=True)
 
 
-def mask_reduced_cells(results: dict, cells: ReducedCells) -> None:
-    """Empty (NaN), in place, the rows of :data:`FEATURE_TABLES` that belong to a sub-solve that left the feature
+def mask_reduced_cells(results: "dict[str, ResultTable]", cells: ReducedCells) -> None:
+    """Empty, in place, the rows of the *results* of :data:`FEATURE_TABLES` that belong to a sub-solve that left the feature
     out.  A no-op without reduced solves."""
     if not cells:
         return
@@ -147,28 +127,15 @@ def mask_reduced_cells(results: dict, cells: ReducedCells) -> None:
         if feature not in cells.solves:
             continue
         for name in tables:
-            df = results.get(name)
-            if df is None:
-                continue
-            assert isinstance(df, pd.DataFrame), f"{name}: a feature table must be a DataFrame to be masked"
-            if df.empty or df.shape[1] == 0:
-                continue
-            mask = _row_mask(df, feature, cells)
-            if mask.any():
-                df = df.astype(float)
-                df.loc[mask, :] = np.nan
-                results[name] = df
+            table = results.get(name)
+            if table is not None and not table.is_empty:
+                results[name] = table.emptied(_row_mask(table.rows, feature, cells))
     # A feature left out for some entities only: their column, in the rows of the solves that left them out.
     for key in cells.solves:
         if not isinstance(key, tuple):
             continue
         feature, entity = key
         for name in FEATURE_TABLES.get(feature, ()):
-            df = results.get(name)
-            if df is None or df.empty or entity not in df.columns:
-                continue
-            mask = _row_mask(df, key, cells)
-            if mask.any():
-                df = df.astype(float)
-                df.loc[mask, entity] = np.nan
-                results[name] = df
+            table = results.get(name)
+            if table is not None and not table.is_empty:      # the entity is on the first column level
+                results[name] = table.emptied(_row_mask(table.rows, key, cells), (table.columns.to_series() == entity).arg_true())

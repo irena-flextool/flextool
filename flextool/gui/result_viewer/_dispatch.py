@@ -7,21 +7,17 @@ from __future__ import annotations
 
 import os
 
-import pandas as pd
+import polars as pl
 
 from flextool import project_paths
-from flextool.lean_parquet import read_lean_parquet
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
 from flextool.plot_outputs.format_helpers import TIMELINE_BREAKS_FILE
-from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
-from flextool.scenario_comparison.db_reader import (
-    build_scenario_folders_from_dir,
-    collect_parquet_files,
-    combine_parquet_files,
-)
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.dispatch_data import (
+    FLOW,
     available_dispatch_nodes,
     build_dispatch_tree,
+    load_dispatch_bundle,
     prepare_dispatch_data,
     prepare_node_dispatch_data,
 )
@@ -93,29 +89,14 @@ class DispatchMixin:
         # The model's nodeGroupDispatch set is the source of truth; the
         # similarly-named nodeGroupIndicators is for summary indicators
         # and a project may flag either independently.
-        dispatch_groups_path = parquet_dir / "nodeGroupDispatch.parquet"
-        if not dispatch_groups_path.exists():
+        mappings = load_dispatch_mappings(parquet_dir)
+        groups, members = mappings.get('dispatch_groups'), mappings.get('group_node')
+        if groups is None or not groups.height:
             return
-
-        df = read_lean_parquet(dispatch_groups_path)
-        if df.empty:
-            return
-
-        group_col = 'group' if 'group' in df.columns else 'nodeGroupDispatch'
-        flagged_groups = set(df[group_col].unique())
-
-        # group_node.parquet gives nodeGroup→node membership.  Keep only
-        # groups that actually have node members.
-        gn_df: pd.DataFrame | None = None
-        group_node_path = parquet_dir / "group_node.parquet"
-        if group_node_path.exists():
-            loaded = read_lean_parquet(group_node_path)
-            if not loaded.empty and 'group' in loaded.columns:
-                gn_df = loaded
-                groups_with_nodes = set(loaded['group'].unique())
-                flagged_groups &= groups_with_nodes
-
-        node_groups = sorted(flagged_groups)
+        node_groups = groups['group'].unique()
+        # Keep only the groups that have member nodes.
+        if members is not None and members.height:
+            node_groups = node_groups.filter(node_groups.is_in(members['group'].unique().to_list()))
 
         # Discover all nodes with dispatch data (the same universe
         # ``prepare_node_dispatch_data`` operates on) so "Ungrouped nodes"
@@ -126,7 +107,7 @@ class DispatchMixin:
             available_nodes = available_dispatch_nodes(self._dispatch_results)
 
         tree = build_dispatch_tree(
-            gn_df, node_groups, available_nodes,
+            members, sorted(node_groups), available_nodes,
             ungrouped_label=_DISPATCH_UNGROUPED_LABEL,
         )
 
@@ -199,38 +180,11 @@ class DispatchMixin:
         if stamp != loaded:
             self._forget_dispatch_of(scenario)
 
-        parquet_dir = project_paths.parquet_dir(self._project_path) / scenario
-        if not parquet_dir.is_dir():
+        # The mappings and the tables are tagged by the folder name (``_dispatch_scenario``), which slices them.
+        bundle = load_dispatch_bundle(project_paths.parquet_dir(self._project_path), scenario)
+        if bundle is None:
             return False
-
-        # Load dispatch mappings
-        raw_mappings = load_dispatch_mappings(parquet_dir)
-
-        # Build DispatchMappings with scenario in index.  Always tag by the
-        # folder identity, overwriting any model-scenario tag baked in at
-        # write time, so the folder name is the single dispatch identity
-        # (matches combine_parquet_files, which re-tags the results the same
-        # way).
-        mapping_fields: dict[str, pd.DataFrame | None] = {}
-        for key, df in raw_mappings.items():
-            if df is not None and not df.empty:
-                df_copy = df.copy()
-                df_copy['scenario'] = scenario
-                df_copy = df_copy.set_index('scenario')
-                mapping_fields[key] = df_copy
-            else:
-                mapping_fields[key] = df
-        # Data and mappings are now both tagged by the folder identity (``_dispatch_scenario``), which slices them.
-        self._dispatch_mappings = DispatchMappings(**mapping_fields)
-
-        # Load TimeSeriesResults
-        scenario_folders = build_scenario_folders_from_dir(
-            project_paths.parquet_dir(self._project_path), [scenario]
-        )
-        files_by_name = collect_parquet_files(scenario_folders, output_subdir="")
-        combined = combine_parquet_files(files_by_name, num_scenarios=1)
-        self._dispatch_results = TimeSeriesResults.from_dict(combined)
-
+        self._dispatch_mappings, self._dispatch_results = bundle
         self._dispatch_scenario = scenario
         if stamp != loaded:
             self._dispatch_stamps[scenario] = stamp
@@ -248,7 +202,7 @@ class DispatchMixin:
         self._dispatch_columns.clear()
 
     def _dispatch_frame(self, kind: str, entity: str, config_order: list[str], special_order: list[str]) -> tuple:
-        """``(dispatch frame, inflow)`` of the node or nodeGroup *entity* (*kind* ``"node"`` / ``"group"``) in the loaded
+        """``(flows, demand)`` of the node or nodeGroup *entity* (*kind* ``"node"`` / ``"group"``) in the loaded
         scenario, stacked in the order of the plot settings.  The frames shown last are kept, at most
         :data:`_DISPATCH_FRAMES_KEPT`, so that moving the time window or going back to an item does not prepare them
         again; another order is another frame, and frames of earlier results are gone (:meth:`_load_dispatch_data`).  The
@@ -364,14 +318,14 @@ class DispatchMixin:
         """``"ok"`` (the scenario has an envelope for *entity*), ``"no_table"`` (the folder has no envelope
         table: results written before it existed) or ``"no_entity"`` (the table leaves the entity out: a storage
         node or a node without a balance).  ``"no_table"`` too when the dispatch data does not load."""
-        from flextool.scenario_comparison.ramp_plots import entity_columns, entity_kind_table, scenario_frame
+        from flextool.scenario_comparison.ramp_plots import entity_bands, entity_kind_table, scenario_table
 
         if not self._load_dispatch_data(scenario):
             return "no_table"
-        frame = scenario_frame(self._dispatch_results, entity_kind_table(kind), self._dispatch_scenario)
-        if frame is None:
+        table = scenario_table(self._dispatch_results, entity_kind_table(kind), self._dispatch_scenario)
+        if table is None:
             return "no_table"
-        return "ok" if entity_columns(frame, entity) is not None else "no_entity"
+        return "ok" if entity_bands(table, entity) is not None else "no_entity"
 
     def _on_dispatch_view_changed(self, _event=None) -> None:
         """Show the selected dispatch-tree item in the newly chosen view."""
@@ -392,16 +346,15 @@ class DispatchMixin:
         from flextool.scenario_comparison.ramp_plots import (
             build_ramp_envelope_figure,
             build_ramp_histogram_figure,
-            entity_columns,
+            entity_bands,
             entity_kind_table,
             histogram_data,
+            hours_at,
             ramp_band_colors,
             ramp_histogram_pages,
             ramp_histogram_size,
             ramp_rate_unit,
-            scenario_frame,
-            timestep_hours,
-            transition_hours,
+            scenario_table,
         )
 
         if not self._load_dispatch_data(scenario):
@@ -409,14 +362,14 @@ class DispatchMixin:
             return
         results = self._dispatch_results
         tag = self._dispatch_scenario
-        frame = scenario_frame(results, entity_kind_table(kind), tag)
-        if frame is None:
+        table = scenario_table(results, entity_kind_table(kind), tag)
+        if table is None:
             self._plot_canvas.show_message(
                 f"No ramp envelope in {scenario}: the results were written before the ramp envelope existed. "
                 "Run the scenario again."
             )
             return
-        env = entity_columns(frame, entity)
+        env = entity_bands(table, entity)
         if env is None:
             what = "node" if kind == "node" else "nodeGroup"
             self._plot_canvas.show_message(
@@ -428,7 +381,7 @@ class DispatchMixin:
         unit = ramp_rate_unit(_scenario_unit_context(self, scenario), **{kind: entity})
         area = self._plot_canvas.available_size_in()
         if view == _DISPATCH_VIEWS[1]:
-            self._update_time_range(len(env))
+            self._update_time_range(env.rows.height)
             start = self._start_var.get()
             fig = build_ramp_envelope_figure(
                 env, f"{entity} \u2014 {scenario}: ramp envelope", unit=unit,
@@ -440,16 +393,17 @@ class DispatchMixin:
                 return
             self._show_step_figure(fig, area)
         else:
-            trans = transition_hours(results, tag, env.index)
-            if trans.isna().all():
+            transition = scenario_table(results, "transition_hours_dt", tag)
+            trans = hours_at(transition, env.rows)
+            if trans.values["c0"].null_count() == env.rows.height:
                 self._plot_canvas.show_message(
                     f"No transition hours in {scenario}, so no ramp frequency: "
                     + ("the results were written before the transition hours existed. Run the scenario again."
-                       if scenario_frame(results, "transition_hours_dt", tag) is None
+                       if transition is None
                        else "no step of this folder has a single next step.")
                 )
                 return
-            data = histogram_data({tag: env}, {tag: trans}, {tag: timestep_hours(results, tag, env.index)})
+            data = histogram_data({tag: env}, {tag: trans}, {tag: hours_at(scenario_table(results, "timestep_hours_dt", tag), env.rows)})
             if not data:
                 self._plot_canvas.show_message(f"No ramp data for {entity}")
                 return
@@ -519,8 +473,8 @@ class DispatchMixin:
             self._dispatch_ylims.clear()
             self._dispatch_order_settings_mtime = mtime
 
-    def _stable_dispatch_axes(self, scenario: str, key: str, df: pd.DataFrame, inflow, timeline) -> tuple:
-        """``(df with the stable columns, ylim)`` of the dispatch plot *key* (a nodeGroup, or a node's
+    def _stable_dispatch_axes(self, scenario: str, key: str, flows: ResultTable, demand, timeline) -> tuple:
+        """``(flows with the stable columns, ylim)`` of the dispatch plot *key* (a nodeGroup, or a node's
         ``dispatchnode_`` key) of *scenario* over *timeline*.
 
         The y-range is the scenario's own, widened over the Start / Duration windows shown of it so far (the axis
@@ -529,15 +483,15 @@ class DispatchMixin:
         stay the same across scenarios."""
         from flextool.scenario_comparison.dispatch_plots import _compute_ylim
 
-        ymin, ymax = _compute_ylim(df, timeline, inflow)
+        ymin, ymax = _compute_ylim(flows, timeline, demand)
         if (scenario, key) in self._dispatch_ylims:
             old_min, old_max = self._dispatch_ylims[(scenario, key)]
             ymin, ymax = min(old_min, ymin), max(old_max, ymax)
         self._dispatch_ylims[(scenario, key)] = (ymin, ymax)
         columns = self._dispatch_columns.setdefault(key, [])
-        columns += [c for c in df.columns if c not in columns]
+        columns += [c for c in flows.columns[FLOW] if c not in columns]
         margin = (ymax - ymin) * 0.05
-        return df.reindex(columns=columns, fill_value=0.0), (ymin - margin, ymax + margin)
+        return flows.pick(pl.DataFrame({FLOW: columns}, schema={FLOW: pl.String}), missing=0), (ymin - margin, ymax + margin)
 
     def _display_node_dispatch(self, scenario: str, node: str) -> None:
         """Render and display an individual node dispatch plot."""
@@ -565,25 +519,20 @@ class DispatchMixin:
         special_order = list(
             template.get('categories', {}).get('dispatch', {}).keys()
         )
-        df_node, inflow = self._dispatch_frame("node", node, config_order, special_order)
+        flows, demand = self._dispatch_frame("node", node, config_order, special_order)
 
-        if (df_node is None or df_node.empty) and (
-            inflow is None or inflow.empty
-        ):
+        if flows is None or (flows.is_empty and (demand is None or not demand.rows.height)):
             self._plot_canvas.show_message(f"No dispatch data for {node}")
             return
-        if df_node is None or df_node.empty:
-            idx = inflow.index if inflow is not None else pd.RangeIndex(1)
-            df_node = pd.DataFrame(index=idx)
 
-        self._update_time_range(len(df_node))
+        self._update_time_range(flows.rows.height)
 
         start = self._start_var.get()
         duration = self._duration_var.get()
         timeline = (start, start + duration)
 
         node_key = f"{_DISPATCH_NODE_PREFIX}{node}"
-        df_node, ylim = self._stable_dispatch_axes(scenario, node_key, df_node, inflow, timeline)
+        flows, ylim = self._stable_dispatch_axes(scenario, node_key, flows, demand, timeline)
 
         break_times = self._load_break_times(scenario)
 
@@ -591,12 +540,12 @@ class DispatchMixin:
         # columns + special tokens); unresolved columns fall back to the
         # palette inside ``_build_dispatch_figure``.
         colors, _ = resolve_dispatch_colors_and_order(
-            template, [str(c) for c in df_node.columns],
+            template, flows.columns[FLOW].to_list(),
         )
 
         area = self._plot_canvas.available_size_in()
         fig = _build_dispatch_figure(
-            df_node, inflow,
+            flows, demand,
             title=f"{node} — {scenario}",
             ylabel=dispatch_ylabel(_scenario_unit_context(self, scenario), node=node),
             colors=colors,
@@ -633,15 +582,15 @@ class DispatchMixin:
 
         # Prepare dispatch data — slice by the in-data scenario tag, which
         # may differ from the folder name (GUI run-index suffix).
-        df_dispatch, inflow = self._dispatch_frame("group", node_group, config_order, special_order)
+        flows, demand = self._dispatch_frame("group", node_group, config_order, special_order)
 
-        if df_dispatch is None or df_dispatch.empty:
+        if flows is None or flows.is_empty:
             self._plot_canvas.show_message(
                 f"No dispatch data for {node_group} in this scenario: its results hold nothing to stack for the "
                 "group's nodes.  The run's warnings in its log may say why.")
             return
 
-        self._update_time_range(len(df_dispatch))
+        self._update_time_range(flows.rows.height)
 
         # Get timeline from start/duration controls
         start = self._start_var.get()
@@ -651,7 +600,7 @@ class DispatchMixin:
         # The y-axis is THIS scenario's own (_stable_dispatch_axes): unioning it across scenarios of very
         # different magnitude (e.g. a represented-period solve vs an 8760 h trade-only snapshot ~1000x larger)
         # would force the smaller scenario onto the larger one's axis and squash its flows into a flat line.
-        df_dispatch, ylim = self._stable_dispatch_axes(scenario, node_group, df_dispatch, inflow, timeline)
+        flows, ylim = self._stable_dispatch_axes(scenario, node_group, flows, demand, timeline)
 
         # Load break times
         break_times = self._load_break_times(scenario)
@@ -660,12 +609,12 @@ class DispatchMixin:
         # entity / composite / node-level columns); unresolved columns fall
         # back to the palette inside ``_build_dispatch_figure``.
         colors, _ = resolve_dispatch_colors_and_order(
-            template, [str(c) for c in df_dispatch.columns]
+            template, flows.columns[FLOW].to_list(),
         )
 
         area = self._plot_canvas.available_size_in()
         fig = _build_dispatch_figure(
-            df_dispatch, inflow,
+            flows, demand,
             title=f"{node_group} \u2014 {scenario}",
             ylabel=dispatch_ylabel(_scenario_unit_context(self, scenario), group=node_group),
             colors=colors,

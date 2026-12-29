@@ -37,6 +37,9 @@ from flextool.process_outputs._output_meta import (
     summarise_units,
 )
 from flextool.process_outputs._sheet_names import excel_sheet_name
+from flextool.result_table import ResultTable
+
+from tests._support.result_frames import table
 
 RESERVE_COLS = pd.MultiIndex.from_tuples(
     [("primary", "up", "south", "requirement_avg"), ("primary", "up", "south", "requirement_max"),
@@ -114,7 +117,7 @@ def test_summarise_units_is_the_reducer_of_the_summaries():
         if not isinstance(spec, dict) or "*" in spec or len(OUTPUT_DIMS[key].columns) != 1:
             continue
         df = pd.DataFrame([[0.0] * len(spec)], columns=pd.Index(list(spec), name=OUTPUT_DIMS[key].columns[0]))
-        row = units_sheet_row("s", key, df, _measures(key, df))
+        row = units_sheet_row("s", key, _measures(key, table(df)))
         summary = result_key_summary(key)
         expected = "per unit" if summary is None or summary[0] == "ratio" else summary[0]
         assert row[UNIT_LEVEL].removesuffix(" (by column)") == expected, key
@@ -180,9 +183,9 @@ def _side_block(ws, first_col: int) -> list[tuple]:
 def test_workbook_layout(tmp_path: Path):
     xlsx = tmp_path / "out.xlsx"
     write_excel_with_metadata(str(xlsx), [
-        ("annualized_costs__d", "annualized_costs_d_p", _cost_frame()),
-        ("CO2", "flowGroup_gd_p", _flowgroup_frame()),
-        ("unit_outputNode__dt", "unit_outputNode_dt_ee", _flow_frame()),
+        ("annualized_costs__d", "annualized_costs_d_p", table(_cost_frame())),
+        ("CO2", "flowGroup_gd_p", table(_flowgroup_frame())),
+        ("unit_outputNode__dt", "unit_outputNode_dt_ee", table(_flow_frame())),
     ])
     wb = openpyxl.load_workbook(xlsx)
     assert wb.sheetnames[:2] == ["Units", "_output_metadata"]
@@ -227,7 +230,7 @@ def test_workbook_layout(tmp_path: Path):
 def test_comparison_workbook_adds_the_unit_level_below_the_scenario_level(tmp_path: Path):
     combined = pd.concat({"base": _flowgroup_frame(), "high": _flowgroup_frame()}, axis=1, names=["scenario"])
     xlsx = tmp_path / "compare.xlsx"
-    write_excel_with_metadata(str(xlsx), [("flowGroup__gd", "flowGroup_gd_p", combined)])
+    write_excel_with_metadata(str(xlsx), [("flowGroup__gd", "flowGroup_gd_p", table(combined))])
     assert openpyxl.load_workbook(xlsx).sheetnames == ["Units", "_output_metadata", "flowGroup__gd"]
     back = pd.read_excel(xlsx, sheet_name="flowGroup__gd", header=[0, 1, 2], index_col=[0, 1], engine="openpyxl")
     assert list(back.columns.names) == ["scenario", "parameter", UNIT_LEVEL]
@@ -249,20 +252,20 @@ def test_reserved_and_invalid_names():
     assert table_headers(["period", "Period", None, ""]) == ["period", "Period_2", "column_3", "column_4"]
 
 
-def _synthetic(key: str) -> pd.DataFrame:
-    """A two-row frame with the declared row and column levels of *key* (mixed tables use their map labels)."""
+def _synthetic(key: str) -> ResultTable:
+    """A two-row table with the declared row and column levels of *key* (mixed tables use their map labels)."""
     dims = OUTPUT_DIMS[key]
     spec = OUTPUT_TRANSFORM.get(key)
     rows = [tuple(f"{lvl}{i}" for lvl in dims.rows) for i in (1, 2)]
     if spec is DIMENSION_TABLE or not dims.columns:
-        return pd.MultiIndex.from_tuples(rows, names=list(dims.rows)).to_frame(index=False)
+        return table(pd.MultiIndex.from_tuples(rows, names=list(dims.rows)))
     index = (pd.MultiIndex.from_tuples(rows, names=list(dims.rows)) if len(dims.rows) > 1
              else pd.Index([r[0] for r in rows], name=dims.rows[0]))
     labels = [k for k in spec if k != "*"] if isinstance(spec, dict) else ["a", "b"]
     tuples = [tuple(f"{lvl}_x" for lvl in dims.columns[:-1]) + (label,) for label in labels]
     cols = (pd.MultiIndex.from_tuples(tuples, names=list(dims.columns)) if len(dims.columns) > 1
             else pd.Index(labels, name=dims.columns[0]))
-    return pd.DataFrame(1.0, index=index, columns=cols)
+    return table(pd.DataFrame(1.0, index=index, columns=cols))
 
 
 def test_every_declared_table_shape_writes_a_valid_workbook(tmp_path: Path):
@@ -274,10 +277,10 @@ def test_every_declared_table_shape_writes_a_valid_workbook(tmp_path: Path):
     units = wb["Units"]
     listed = [units.cell(row=r, column=1).value for r in range(2, units.max_row + 1)]
     assert listed == [s for s, _, _ in sheets]
-    for sheet, key, df in sheets:
+    for sheet, key, written in sheets:
         ws = wb[sheet]
-        if df.columns.nlevels == 1:
+        if written.columns.width < 2:
             assert len(ws.tables) == 1, sheet
         else:
             # The last header row names the unit level (in the column left of the data).
-            assert ws.cell(row=df.columns.nlevels + 1, column=df.index.nlevels).value == UNIT_LEVEL, sheet
+            assert ws.cell(row=written.columns.width + 1, column=written.rows.width).value == UNIT_LEVEL, sheet

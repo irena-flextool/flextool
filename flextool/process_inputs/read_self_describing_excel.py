@@ -39,9 +39,13 @@ DATA_TYPE_ROW = "data type"
 INDEX_NAME_ROW = "index name"
 INDEX_LABEL = "index:"
 #: The navigate sheet's data-version cell: the label at ``(row, column)``, the version in the next column, the
-#: metadata rows (behaviour-change markers, installed extensions) from the next row down.
+#: metadata rows (behaviour-change markers, installed extensions, export flags) from the next row down.
 NAVIGATE_VERSION_LABEL = "FlexTool DB version:"
 NAVIGATE_VERSION_CELL = (15, 6)
+#: The metadata rows ``flextool_export:<flag>`` name the flags of the export that shape the workbook, so that an update
+#: of the workbook keeps its form.  They describe the workbook, not the model: the import does not store them.
+EXPORT_FLAG_PREFIX = "flextool_export:"
+EXPORT_FLAGS = ("omit_empty_sheets", "omit_empty_columns")
 
 ROW_KEYWORDS = frozenset({
     "description",

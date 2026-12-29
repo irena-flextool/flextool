@@ -6,17 +6,21 @@ The table: periods p1 and p2 with three steps each, 6 rows; unit ``a`` is 1, 2, 
 from __future__ import annotations
 
 import math
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.dimension_rules import apply_dimension_rules, with_timeline_gaps
+from flextool.plot_outputs.dimension_rules import apply_dimension_rules, period_weights, with_timeline_gaps
 from flextool.plot_outputs.format_helpers import break_pairs
 from flextool.plot_outputs.plan import build_figure_from_plan
 from tests._support.plot_figures import live_plan, year_weights
-from flextool.process_outputs._plot_frames import long_table
+from tests._support.result_frames import plot_table
 
 ROWS = [("p1", "t1"), ("p1", "t2"), ("p1", "t3"), ("p2", "t1"), ("p2", "t2"), ("p2", "t3")]
 BREAKS = pd.MultiIndex.from_tuples([("p2", "t1")], names=["period", "time"])
@@ -30,7 +34,7 @@ def _table() -> pd.DataFrame:
 
 def _ruled(rules: str, df: pd.DataFrame | None = None, weights=None, dims: str = "dt_e", **cfg):
     config = PlotConfig(map_dimensions_for_plots=[dims, rules], **cfg)
-    return apply_dimension_rules(long_table(_table() if df is None else df), config, year_weights(weights),
+    return apply_dimension_rules(plot_table(_table() if df is None else df), config, year_weights(weights),
                                  break_pairs(BREAKS))
 
 
@@ -95,11 +99,101 @@ def test_i_restarts_at_a_break_within_a_period() -> None:
     _same(_series(ruled), {"a": [1.5, 3, 4.5, 6]})
 
 
+def test_a_period_of_no_years_leaves_an_infinite_sum_empty() -> None:
+    """p1 stands for no years, p2 for 5, and u1 is infinite in p1: infinity times 0 is no number, so the sum of u1 is empty,
+    not 1 * 5 = 5.  u2 is 3 * 0 + 2 * 5 = 10, and u3, empty in p1, 4 * 5 = 20."""
+    df = pd.DataFrame({"u1": [math.inf, 1], "u2": [3.0, 2], "u3": [EMPTY, 4]},
+                      index=pd.Index(["p1", "p2"], name="period")).rename_axis(columns="unit")
+    got = _series(_ruled("y_g", df, pd.Series({"p1": 0.0, "p2": 5.0}), dims="d_e"))
+    _same(got, {"u1": [EMPTY], "u2": [10], "u3": [20]})
+
+
+def test_years_with_two_columns_for_a_scenario_are_refused() -> None:
+    df = pd.DataFrame({"a": [1.0, 2], "b": [3.0, 4]}, index=pd.Index(["p1", "p2"], name="period")).rename_axis(columns="unit")
+    with pytest.raises(ValueError, match="one column per scenario, not 2"):
+        period_weights(plot_table(df))
+
+
 def test_a_period_moved_to_the_series_keeps_the_steps() -> None:
     """'u' on the period: one series per (unit, period), over the steps; the empty series (b, p2) is dropped."""
     ruled = _ruled("ut_l")
     assert ruled.series_levels == ("unit", "period") and ruled.roles == "lu"
     _same(_series(ruled), {("a", "p1"): [1, 2, 3], ("a", "p2"): [4, 5, 6], ("b", "p1"): [10, EMPTY, EMPTY]})
+
+
+def test_a_square_table_turned_around() -> None:
+    """Two periods x two units, u1 = 1, 3 and u2 = 2, 4, with the units as bars and the periods side by side: at u1 the
+    bars 1 and 3, at u2 2 and 4 (a table of the same shape, but not the same)."""
+    df = pd.DataFrame({"u1": [1.0, 3], "u2": [2.0, 4]}, index=pd.Index(["p1", "p2"], name="period")).rename_axis(columns="unit")
+    ruled = _ruled("g_b", df, dims="d_e")
+    assert ruled.rows.rows() == [("u1",), ("u2",)] and ruled.series == (("p1",), ("p2",))
+    assert ruled.values.tolist() == [[1, 3], [2, 4]]
+
+
+def test_a_level_split_between_axis_and_series_keeps_empty_places() -> None:
+    """The period to the series, unit and step on the axis of bars: b has a value at (p1, t1) only, so its other labels
+    have no bar, and a none beside b's."""
+    ruled = _ruled("gb_b")
+    assert ruled.rows.columns == ["time", "unit"] and ruled.series == (("p1",), ("p2",))
+    assert dict(zip(ruled.rows.rows(), ruled.values.tolist())) == {
+        ("t1", "a"): [1, 4], ("t1", "b"): [10, pytest.approx(EMPTY, nan_ok=True)], ("t2", "a"): [2, 5], ("t3", "a"): [3, 6]}
+
+
+def test_labels_of_the_axis_at_one_step_keep_their_order() -> None:
+    """The stage (a column level) stands on the time axis beside the step.  p1 has the even steps of 60, p2 all of them, so the
+    steps are met as 2, 4, ..., 1, 3, ... and put in the order 1 ... 60; at each step the stages keep the table's order B, A, C.
+    The value of step n is n, 100 + n and 200 + n, summed over the periods: twice that for an even n."""
+    steps = [("p1", f"t{n}") for n in range(2, 61, 2)] + [("p2", f"t{n}") for n in range(1, 61)]
+    df = pd.DataFrame({stage: [add + int(t[1:]) for _, t in steps] for stage, add in (("B", 0.0), ("A", 100.0), ("C", 200.0))},
+                      index=pd.MultiIndex.from_tuples(steps, names=["period", "time"])).rename_axis(columns="stage")
+    ruled = _ruled("mt_t", df)
+    assert ruled.rows.rows() == [(f"t{n}", stage) for n in range(1, 61) for stage in "BAC"]
+    assert ruled.values[:, 0].tolist() == [(add + n) * (2 - n % 2) for n in range(1, 61) for add in (0, 100, 200)]
+
+
+#: Prints the sums and means of a table of 3 periods, 1000 steps, 2 scenarios, 20 units and 2 nodes: its values, exactly.
+_SUMS = """
+import numpy as np, polars as pl
+from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.dimension_rules import apply_dimension_rules, period_weights
+from flextool.plot_outputs.long_table import plot_table
+from flextool.result_table import ResultTable
+
+def table(rows, columns, values):
+    return plot_table(ResultTable.of_matrix(rows, columns, values))
+
+random = np.random.default_rng(5)
+rows = pl.DataFrame([(f"p{p}", f"t{t}") for p in range(3) for t in range(1000)], schema=["period", "time"], orient="row")
+columns = pl.DataFrame([(s, f"u{u}", n) for s in "ST" for u in range(20) for n in "ab"], schema=["scenario", "unit", "node"], orient="row")
+values = random.normal(size=(80, 3000)) * 10.0 ** random.integers(-4, 6, size=(80, 3000))
+years = period_weights(table(pl.DataFrame({"period": ["p0", "p1", "p2"]}), pl.DataFrame({"scenario": ["S", "T"]}),
+                             np.array([[5, 7.3, 2.1], [1, 2, 3.3]])))
+print("threads", pl.thread_pool_size())
+for rules in ("ya_gbm", "za_gbm", "aa_gba"):
+    print(rules, apply_dimension_rules(table(rows, columns, values), PlotConfig(map_dimensions_for_plots=["dt_see", rules]),
+                                       years).values.tolist())
+"""
+
+
+def test_the_sums_do_not_depend_on_the_threads() -> None:
+    """The same plan to the last digit with 1 and with 8 threads (the number is fixed when polars is loaded)."""
+    def printed(threads: int) -> list[str]:
+        env = os.environ | {"POLARS_MAX_THREADS": str(threads), "PYTHONPATH": str(Path(__file__).parents[2])}
+        lines = subprocess.run([sys.executable, "-c", _SUMS], env=env, capture_output=True, encoding="utf-8",
+                               check=True).stdout.splitlines()
+        assert lines[0] == f"threads {threads}" and len(lines) == 4
+        return lines[1:]
+
+    assert printed(1) == printed(8)
+
+
+def test_a_sum_or_mean_of_empty_cells_is_empty() -> None:
+    """Steps of u1: 1, then three empty; u2: empty, 2, empty, empty.  Chunks of 2: u1 = 1 (the mean of its one value), u2 = 2,
+    then empty.  Summed over the units: 1, 2, then empty, not 0."""
+    index = pd.MultiIndex.from_tuples([("p1", t) for t in ("t1", "t2", "t3", "t4")], names=["period", "time"])
+    df = pd.DataFrame({"u1": [1.0, EMPTY, EMPTY, EMPTY], "u2": [EMPTY, 2, EMPTY, EMPTY]}, index=index).rename_axis(columns="unit")
+    _same(_series(_ruled("ti_l", df, time_average_duration="2")), {"u1": [1, EMPTY], "u2": [2, EMPTY]})
+    assert _ruled("tt_m", df).values[:, 0].tolist() == pytest.approx([1, 2, EMPTY, EMPTY], nan_ok=True)
 
 
 def test_a_average_ignores_empty_cells() -> None:
@@ -207,7 +301,7 @@ def test_a_repeated_row_keeps_the_last_value(caplog) -> None:
     7 at t2.  The sum over the units counts a step once (t2: 20 + 7).  One log line, naming the table."""
     index = pd.MultiIndex.from_tuples([("p", t) for t in ("t1", "t2", "t3", "t2", "t3", "t4")], names=["period", "time"])
     df = pd.DataFrame({"a": [1.0, 2, 3, 20, EMPTY, 4], "b": [EMPTY, EMPTY, EMPTY, 7, EMPTY, EMPTY]}, index=index)
-    table = long_table(df.rename_axis(columns="unit"), "flow_dt_e")
+    table = plot_table(df.rename_axis(columns="unit"), "flow_dt_e")
     lines = apply_dimension_rules(table, PlotConfig(map_dimensions_for_plots=["dt_e", "tt_l"]))
     assert lines.rows["time"].to_list() == ["t1", "t2", "t3", "t4"]
     _same(_series(lines), {"a": [1, 20, 3, 4], "b": [EMPTY, 7, EMPTY, EMPTY]})

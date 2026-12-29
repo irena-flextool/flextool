@@ -11,7 +11,7 @@ import json
 import re
 
 from lp_snapshot_fixtures import PATCHES, Fixture, _fixture_by_name
-from lp_snapshot_fixtures._common import CANONICAL_PREFIX, REPO
+from lp_snapshot_fixtures._common import CANONICAL_PREFIX, REPO, _chain, _overlay, _pmap
 
 _TESTS = "tests/fixtures/tests.json"
 _HOWTO = CANONICAL_PREFIX + "howto_"
@@ -80,6 +80,29 @@ def _flat_dims(classes: dict, cls: str) -> list[str]:
 RELABEL_PATCH = "plot_relabel"
 PATCHES[RELABEL_PATCH] = relabel
 
+
+def look_ahead_periods(data: dict) -> dict:
+    """The scenario ``look_ahead_periods``: ``test_a_lot`` with only the first two of its four periods realized, in one solve.  Such a
+    run reads its parameters for all steps of the solve, and its variables for the realized ones."""
+    first_two = {"type": "array", "value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}
+    return _overlay(data, name="look_ahead_periods", base="test_a_lot", values=[["solve", "y2020_2035_5week", "realized_periods", first_two]])
+
+
+LOOK_AHEAD_PATCH = "plot_look_ahead_periods"
+PATCHES[LOOK_AHEAD_PATCH] = look_ahead_periods
+
+
+def free_in_later_solves(data: dict) -> dict:
+    """The scenario ``free_in_later_solves``: the four solves of ``multi_year``, one per period, with a coal plant whose operation and start-ups cost
+    nothing in the last two.  A solve has no row in the table of prices that are all 0 there."""
+    early = _pmap({"p2020": 5.0, "p2025": 5.0, "p2030": 0.0, "p2035": 0.0})
+    return _overlay(data, name="free_in_later_solves", base=[*_chain(data, "multi_year"), "coal_min_load"], values=[
+        ["unit__outputNode", ["coal_plant", "west"], "other_operational_cost", early], ["unit", "coal_plant", "startup_cost", early]])
+
+
+FREE_PATCH = "plot_free_in_later_solves"
+PATCHES[FREE_PATCH] = free_in_later_solves
+
 # ---------------------------------------------------------------------------
 # The fixture set
 # ---------------------------------------------------------------------------
@@ -94,6 +117,8 @@ _OWN = {f.name: f for f in (
     Fixture("relabelled", _TESTS, "test_a_lot", RELABEL_PATCH),
     Fixture("relabelled_two_days", _TESTS, "network_coal_wind", RELABEL_PATCH),
     Fixture("relabelled_multi_year", _TESTS, "multi_year", RELABEL_PATCH),
+    Fixture("look_ahead_periods", _TESTS, "look_ahead_periods", LOOK_AHEAD_PATCH),
+    Fixture("free_in_later_solves", _TESTS, "free_in_later_solves", FREE_PATCH),
 )}
 
 #: The default set, single scenarios.

@@ -1,129 +1,87 @@
-import pandas as pd
+"""The tables of connections, reserves, investment duals, inertia, slacks, limits and prices of CO2, and the sets of a run."""
+from __future__ import annotations
 
+import polars as pl
+
+from flextool.process_outputs._annualize import periods_of, realized_timestep_weight, weighted_period_average
+from flextool.process_outputs.out_flows import capacity_factor
 from flextool.process_outputs.out_storage import by_storage, processes_by_storage, to_storage_unit
+from flextool.result_table import ResultTable
+
+
+def _a_year(table: ResultTable, par) -> ResultTable:
+    """A period table of energy (its step weights in it) scaled to a year; an empty row for a period with a share of a year only."""
+    share = par.complete_period_share_of_year
+    return table.on_rows(periods_of(table, share), missing="empty").ratio(share, missing="empty")
 
 
 def connection(par, s, v, r, debug):
     """Connection flow for periods and time"""
-
-    results = []
-
-    # Return timestep results
-    results.append((r.connection_dt, 'connection_dt_eee'))
-    results.append((r.connection_losses_dt, 'connection_losses_dt_eee'))
-
-    # Annualize: r.connection_d / r.connection_losses_d from calc_connections
-    # are already in MWh (v_flow × step_duration summed per period); dividing
-    # by complete_period_share_of_year scales them to MWh/year.
-    r.connection_d = r.connection_d.div(par.complete_period_share_of_year, axis=0)
-    r.connection_losses_d = r.connection_losses_d.div(par.complete_period_share_of_year, axis=0)
-
-    # Return period results
-    results.append((r.connection_d, 'connection_d_eee'))
-    results.append((r.connection_losses_d, 'connection_losses_d_eee'))
-
-    return results
+    # r.connection_d / r.connection_losses_d are MWh over the realized steps of the period.
+    return [(r.connection_dt, 'connection_dt_eee'), (r.connection_losses_dt, 'connection_losses_dt_eee'),
+            (_a_year(r.connection_d, par), 'connection_d_eee'), (_a_year(r.connection_losses_d, par), 'connection_losses_d_eee')]
 
 
 def connection_wards(par, s, v, r, debug):
     """Connection flow to right node and to left node for periods and time"""
-
-    results = []
-
-    # Return timestep results
-    results.append((r.connection_to_left_node__dt, 'connection_leftward_dt_eee'))
-    results.append((r.connection_to_right_node__dt, 'connection_rightward_dt_eee'))
-
-    # Return period results
-    results.append((r.connection_to_right_node__d, 'connection_rightward_d_eee'))
-    results.append((r.connection_to_left_node__d, 'connection_leftward_d_eee'))
-
-    return results
+    return [(r.connection_to_left_node__dt, 'connection_leftward_dt_eee'), (r.connection_to_right_node__dt, 'connection_rightward_dt_eee'),
+            (r.connection_to_right_node__d, 'connection_rightward_d_eee'), (r.connection_to_left_node__d, 'connection_leftward_d_eee')]
 
 
 def connection_cf(par, s, v, r, debug):
     """Connection capacity factors for periods"""
-    complete_hours = par.complete_period_share_of_year * 8760
-    connection_cols = r.process_sink_flow_d.columns[r.process_sink_flow_d.columns.get_level_values(0).isin(s.process_connection)]
-    connection_capacity = r.entity_all_capacity[connection_cols.droplevel(1).unique()].rename_axis('process', axis=1)
-    connection_capacity.columns = connection_capacity.columns.get_level_values(0)
-    # v_flow is MW (MWh/h); multiply by step_duration for MWh before the CF ratio.
-    results = (
-        r.connection_dt.abs()
-        .mul(par.step_duration, axis=0)
-        .groupby('period').sum()
-        .div(connection_capacity, level=0)
-        .div(complete_hours, axis=0)
-    )
-    # CF undefined for zero-capacity connections -> NaN (see unit_cf_outputNode).
-    results = results.replace([float('inf'), float('-inf')], float('nan'))
-    results.columns.names = ['connection']
-    return results, 'connection_cf_d_e'
+    return capacity_factor(r.connection_dt.absolute(), par, r).with_levels(connection="process"), 'connection_cf_d_e'
 
 
 def reserves(par, s, v, r, debug):
-    """Process reserves for timesteps and periods"""
-    results = []
-
-    # Timestep-level reserves; a built-in storage's under its name (its internal connection or units summed).
-    results.append((processes_by_storage(r.reserves_dt, s), 'process_reserve_upDown_node_dt_eppe'))
-
-    # Period-level reserves (average)
-    results.append((processes_by_storage(r.reserves_d, s), 'process_reserve_average_d_eppe'))
-
-    # Reserve price results
-    results.append((v.dual_reserve_balance, 'reserve_prices_dt_ppg'))
-
-    return results
+    """Process reserves for timesteps and periods (their average), and the reserve prices.  A built-in storage's are under its name
+    (its internal connection or units summed)."""
+    return [(processes_by_storage(r.reserves_dt, s), 'process_reserve_upDown_node_dt_eppe'),
+            (processes_by_storage(r.reserves_d, s), 'process_reserve_average_d_eppe'),
+            (v.dual_reserve_balance, 'reserve_prices_dt_ppg')]
 
 
 def investment_duals(par, s, v, r, debug):
-    """The effective investment dual of each unit, connection and storage (by its state node)."""
-    results = []
-
-    # Synthesized effective investment dual per entity type.
-    # Complete signed marginal value (objective per MW) of one more MW of
-    # investment capacity, folding every binding regime (a/b/c).  Positive
-    # means more investment in this entity would lower the objective.
+    """The effective investment dual of each unit, connection and storage (by its state node): the complete signed marginal value
+    (objective per MW) of one more MW of investment capacity, folding every binding regime (:func:`_synthesize_invest_dual`).
+    Positive means more investment in this entity would lower the objective."""
     combined = _synthesize_invest_dual(v, par, s)
-    if not combined.empty:
-        units = [c for c in combined.columns if c in s.process_unit]
-        connections = [c for c in combined.columns if c in s.process_connection]
-        # Only a storage's state node is invested in among the nodes: its value is reported under the storage.
-        nodes = [c for c in combined.columns if c in s.node_state]
-        if units:
-            results.append((combined[units], 'dual_invest_effective_unit_d_e'))
-        if connections:
-            results.append((combined[connections], 'dual_invest_effective_connection_d_e'))
-        if nodes:
-            storages = _with_tied_flows(combined, nodes, par, s)
-            storages.columns = by_storage(storages.columns, s, level=storages.columns.name)
-            # Per unit of the storage's capacity (a built-in storage's state node is in its node's unit).
-            storages = to_storage_unit(storages, s, inverse=True)
-            results.append((storages, 'dual_invest_effective_storage_d_e'))
+    if combined.is_empty:
+        return []
 
+    def of(entities: pl.DataFrame) -> ResultTable:
+        return combined.where(columns=pl.col("entity").is_in(entities.to_series().to_list()))
+
+    # Only a storage's state node is invested in among the nodes: its value is reported under the storage.
+    units, connections, storages = of(s.process_unit), of(s.process_connection), of(s.node_state)
+    results = [(table, f'dual_invest_effective_{kind}_d_e') for kind, table in (("unit", units), ("connection", connections)) if table.columns.height]
+    if storages.columns.height:
+        storages = by_storage(_with_tied_flows(storages, combined, par, s), s, "entity")
+        # Per unit of the storage's capacity (a built-in storage's state node is in its node's unit).
+        results.append((to_storage_unit(storages, s, inverse=True), 'dual_invest_effective_storage_d_e'))
     return results
 
 
-def _with_tied_flows(combined: "pd.DataFrame", nodes: list, par, s) -> "pd.DataFrame":
-    """The effective dual of each state node in *nodes*, with that of the flow processes tied to it added.
+def _with_tied_flows(nodes: ResultTable, combined: ResultTable, par, s) -> ResultTable:
+    """The effective dual of each state node in *nodes*, with that of the flow processes tied to it (in *combined*) added.
 
     A tied built-in storage (``s.storage_tie``, ``model/_storage_ties.py``) invests one unit of each tied process
     with each unit of energy, so one more unit of the storage is one more unit of all of them: each tied process's
     value per MW times its unit size, per unit of energy (÷ the state node's unit size), is added to the state
     node's value per MWh."""
-    out = combined[nodes].copy()
     tie = getattr(s, "storage_tie", None)
-    if tie is None or not len(tie):
-        return out
-    for process, node in tie:
-        if node in out.columns and process in combined.columns:
-            ratio = float(par.entity_unitsize[process]) / float(par.entity_unitsize[node])
-            out[node] = out[node] + combined[process] * ratio
-    return out
+    tie = None if tie is None else tie.join(nodes.columns, left_on="node", right_on="entity", how="semi").rename({"process": "entity"})
+    flows = None if tie is None or not tie.height else combined.pick(tie, missing="skip")
+    if flows is None or not flows.columns.height:
+        return nodes
+    size = par.entity_unitsize
+    ratio = (flows.columns.join(size.factors(), on="entity").join(size.factors(node="entity"), on="node", suffix="_of_the_node")
+             .select("entity", "node", value=pl.col("value") / pl.col("value_of_the_node")))
+    # A node without a tied flow keeps its value.
+    return nodes.plus(flows.times_column(ratio).with_levels(entity="node").sum_columns(["entity"], nothing="empty"), missing=0)
 
 
-def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
+def _synthesize_invest_dual(v, par, s=None) -> ResultTable:
     """Complete SIGNED effective investment dual, per (entity, period).
 
     Returns the full marginal value of one more MW of investment capacity in
@@ -155,12 +113,15 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
       the reduced cost is ≥0, so negate → NEGATIVE (unprofitable to build).
     - (d) interior, binds nothing → 0.
 
-    SOLVE-ONLY BROADCAST (read off ``drop_levels.py``): ``dual_maxInvest_total``,
+    A period whose investments a solve without duals decides (integer variables, :mod:`._no_duals`) is empty; a period-less dual of such a solve
+    counts as 0, as that of a solve that lacks the limit.
+
+    SOLVE-ONLY BROADCAST (``drop_levels.py``): ``dual_maxInvest_total``,
     ``dual_minInvest_total``, and their group counterparts
     ``dual_maxInvestGroup_total`` / ``dual_minInvestGroup_total`` — the rows
     they mirror are each now one row per entity/group over the whole chain
-    horizon, period summed out — are all collapsed to a single-row
-    ``RangeIndex(1)`` (period-less) and so must be broadcast across the
+    horizon, period summed out — are all collapsed to a single row
+    (period-less) and so must be broadcast across the
     period axis of a sibling before combining.  The group pair is expanded
     to member entities FIRST (still period-less), then broadcast the same
     way as the entity-level pair.
@@ -175,194 +136,87 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
 
     All duals are obj/MW; non-binding constraints contribute 0.
     """
-    import pandas as pd
+    # Every part is a long frame [period, entity, value] and the cells of all parts add up: a cell that a part lacks counts 0 in it.
+    parts: list[pl.DataFrame] = []
+    orders: list[list[str]] = []                # the entities of each part, for the order of the columns
 
-    # Collect all entity-level constraint duals, aligned to the same columns
-    # and index.  Every contribution is appended already NEGATED so the final
-    # sum carries the signed obj/MW convention documented above.
-    entity_duals: list[pd.DataFrame] = []
+    unknown: set[str] = set()                   # the periods whose investments a solve without duals decides: its rows are empty (_no_duals)
 
-    # A reference (entity, period) frame to broadcast the period-less
-    # ``dual_maxInvest_total`` across.  Prefer a per-period sibling that
-    # actually carries the period axis.  The per-period constraint-dual
-    # families are each independently emission-gated, so when a per-entity
-    # ``maxInvest_total`` cap is the ONLY binding family they are all empty.
-    # The regime-(a) column reduced-cost frames
-    # (``dual_invest_unit``/``connection``/``node``) usually carry a
-    # realized-``period`` index, but a binding total cap FIXES ``v_invest``
-    # at its bound, so presolve drops those columns and their col_dual is
-    # absent too — leaving all eight candidates empty.  Only
-    # ``period_ref.index`` is used for the broadcast, so the differing
-    # column axis name on these fallbacks is irrelevant.
-    period_ref: pd.DataFrame | None = next(
-        (
-            df
-            for df in (
-                v.dual_maxInvest_period,
-                v.dual_maxInvest_units,
-                v.dual_minInvest_period,
-                v.dual_maxCumulative,
-                v.dual_minCumulative,
-                v.dual_invest_unit,
-                v.dual_invest_connection,
-                v.dual_invest_node,
-            )
-            if not df.empty
-        ),
-        None,
-    )
+    def long(dual: ResultTable) -> pl.DataFrame:
+        values = dual.with_levels(entity=pl.nth(0)).stacked("entity").factors()
+        if "period" in values.columns:
+            unknown.update(values.filter(pl.col("value").is_null())["period"])
+        return values
 
-    # Solution-/presolve-INDEPENDENT fallback for the realized invest-period
-    # axis: the ``s.ed_invest`` set (entity, period), already restricted to
-    # realized invest periods by ``drop_levels`` (joined to
-    # ``d_realize_invest``).  When every dual-frame candidate above is empty
-    # (sole-binding total cap), broadcast each capped entity's max-total
-    # value across ONLY that entity's own invest periods — NOT the union of
-    # all model periods, which would fabricate spurious (entity, period)
-    # rows for entities not investable in those periods.
-    ed_invest_idx = None
-    if s is not None and getattr(s, 'ed_invest', None) is not None:
-        ei = s.ed_invest
-        if getattr(ei, 'names', None) is not None and 'entity' in ei.names \
-                and 'period' in ei.names:
-            ed_invest_idx = ei
+    def add(part: pl.DataFrame, order: "list[list[str]] | None" = None) -> None:
+        if part.height:
+            parts.append(part.select("period", "entity", "value"))
+            orders.extend([part["entity"].unique(maintain_order=True).to_list()] if order is None else order)
 
-    def _broadcast(df: "pd.DataFrame") -> "pd.DataFrame | None":
-        """Broadcast a period-less (single-row ``RangeIndex``) dual frame
-        across periods: ``period_ref`` when available, else each column's
-        own realized invest periods from ``ed_invest_idx`` (shared by
-        ``dual_maxInvest_total``, ``dual_minInvest_total`` and, after their
-        member expansion, ``dual_{max,min}InvestGroup_total``).  ``None``
-        when neither fallback is available (drop it, don't fabricate 0)."""
-        if period_ref is not None:
-            out = pd.DataFrame(
-                {c: df.iloc[0][c] for c in df.columns},
-                index=period_ref.index,
-            )
-            out.columns.name = df.columns.name
-            return out
-        if ed_invest_idx is not None:
-            row = df.iloc[0]
-            cols = {}
-            for c in df.columns:
-                periods = ed_invest_idx[
-                    ed_invest_idx.get_level_values('entity') == c
-                ].get_level_values('period').unique()
-                if len(periods) == 0:
-                    continue
-                cols[c] = pd.Series(row[c], index=periods)
-            if not cols:
-                return None
-            out = pd.DataFrame(cols)
-            out.index.name = 'period'
-            out.columns.name = df.columns.name
-            return out
-        return None
+    # The periods of a period-less (total) dual: those of a per-period dual when there is one.  The per-period families
+    # are each written only when they bind, so when a per-entity total cap is the only binding family they are all
+    # empty, and so are the reduced costs: a binding total cap fixes ``v_invest`` at its bound, and presolve drops
+    # the fixed columns.  Then the solution-independent set of realized invest periods, each entity on its own
+    # periods only: a period in which it cannot be invested in gets no value.
+    with_periods = next((d for d in (v.dual_maxInvest_period, v.dual_maxInvest_units, v.dual_minInvest_period, v.dual_maxCumulative,
+                                     v.dual_minCumulative, v.dual_invest_unit, v.dual_invest_connection, v.dual_invest_node) if not d.is_empty), None)
+    invest_periods = getattr(s, "ed_invest", None)
 
-    # (b) Max-side ``<=`` duals: raw < 0 → negate → POSITIVE.
-    #     ``dual_maxInvest_total`` is solve-only → broadcast over periods.
-    for df in (v.dual_maxInvest_period, v.dual_maxInvest_total, v.dual_maxCumulative):
-        if df.empty:
+    def on_periods(total: pl.DataFrame) -> pl.DataFrame:
+        """The period-less values *total* ``[entity, value]`` on the periods (no row without any: dropped, not a made-up 0)."""
+        if with_periods is not None:
+            return total.join(with_periods.rows.select("period"), how="cross", maintain_order="left_right")
+        if invest_periods is None:
+            return total.clear().with_columns(period=pl.lit(None, pl.String))
+        return total.join(invest_periods.unique(maintain_order=True), on="entity", maintain_order="left")
+
+    # The caps and floors of the entities, objective per MW.  The units cap is per v_invest unit: over the unit size.
+    sizes = par.entity_unitsize.factors()
+    for dual in (v.dual_maxInvest_period, v.dual_maxInvest_total, v.dual_maxCumulative, v.dual_maxInvest_units, v.dual_minInvest_period, v.dual_minCumulative,
+                 v.dual_minInvest_total):
+        if dual.is_empty:
             continue
-        if df is v.dual_maxInvest_total:
-            df = _broadcast(df)
-            if df is None:
-                continue
-        entity_duals.append(df.mul(-1.0))
-    # The units cap is per v_invest unit: divide by entity_unitsize (obj/v_invest-unit → obj/MW) as in (a).
-    if not v.dual_maxInvest_units.empty:
-        units_cap = v.dual_maxInvest_units
-        entity_duals.append(units_cap.div(par.entity_unitsize[units_cap.columns]).mul(-1.0))
+        values = long(dual)
+        if "period" not in values.columns:
+            values = on_periods(values.select("entity", "value").drop_nulls())
+        elif dual is v.dual_maxInvest_units:
+            values = _per_unit_size(values, sizes)
+        add(values)
 
-    # (c) Min-side ``>=`` duals: raw > 0 → negate → NEGATIVE.
-    for df in (v.dual_minInvest_period, v.dual_minCumulative):
-        if df.empty:
+    # Group caps / floors: the value of the group for each of its members.
+    members = v.group_entity_invest.unique(maintain_order=True) if v.group_entity_invest.height else None
+    for dual in (v.dual_maxInvestGroup_period, v.dual_maxInvestGroup_cumulative, v.dual_minInvestGroup_period, v.dual_minInvestGroup_cumulative,
+                 v.dual_maxInvestGroup_total, v.dual_minInvestGroup_total):
+        if dual.is_empty or members is None:
             continue
-        entity_duals.append(df.mul(-1.0))
+        values = members.join(long(dual).rename({"entity": "group"}), on="group", maintain_order="right")
+        if "period" not in values.columns:
+            values = on_periods(values.select("group", "entity", "value").drop_nulls())
+        add(values, values.group_by("group", maintain_order=True).agg(pl.col("entity").unique(maintain_order=True))["entity"].to_list())
 
-    # ``dual_minInvest_total`` is now solve-only (one row per entity
-    # over the chain horizon) — broadcast it over periods the same way as
-    # ``dual_maxInvest_total`` above, instead of adding it directly.
-    if not v.dual_minInvest_total.empty:
-        df = _broadcast(v.dual_minInvest_total)
-        if df is not None:
-            entity_duals.append(df.mul(-1.0))
+    # Not built: the reduced cost of the v_invest column, per v_invest unit.
+    for dual in (v.dual_invest_unit, v.dual_invest_connection, v.dual_invest_node):
+        if not dual.is_empty:
+            add(_per_unit_size(long(dual), sizes))
 
-    # (b)/(c) group caps/floors: expand group → member entities, then negate.
-    if not v.group_entity_invest.empty:
-        group_map = v.group_entity_invest  # columns: group, entity
-        for group_df in (
-            v.dual_maxInvestGroup_period, v.dual_maxInvestGroup_cumulative,
-            v.dual_minInvestGroup_period, v.dual_minInvestGroup_cumulative,
-        ):
-            if group_df.empty:
-                continue
-            for group_name in group_df.columns:
-                members = group_map.loc[group_map['group'] == group_name, 'entity'].tolist()
-                if not members:
-                    continue
-                group_series = group_df[group_name]
-                expanded = pd.DataFrame(
-                    {entity: group_series for entity in members},
-                    index=group_series.index,
-                )
-                expanded.columns.name = 'entity'
-                entity_duals.append(expanded.mul(-1.0))
+    if not parts:
+        return ResultTable.of_matrix(pl.DataFrame(schema={"period": pl.String}), pl.DataFrame(schema={"entity": pl.String}), [])
+    # Negated (see above) and over 1000: the objective is per MW (units and connections) and MWh (storage nodes), the input
+    # ``invest_cost`` per kW and kWh, and the reported value is in the unit that the user types.
+    together = pl.concat(parts).group_by("period", "entity", maintain_order=True).agg(pl.col("value").sum())
+    # In numpy: polars multiplies by 1 / 1000, and 9 * 0.001 is not 0.009.
+    together = together.with_columns(pl.Series("value", together["value"].to_numpy() / -1000.0))
+    # The columns in the order of the parts when all have the same, else by name.
+    order = orders[0] if all(o == orders[0] for o in orders) else sorted(set().union(*orders))
+    combined = ResultTable.from_long(together, rows=["period"], columns=["entity"], all_columns=pl.DataFrame({"entity": order}),
+                                     name="effective investment dual").filled(0.0)
+    return combined.emptied(combined.rows["period"].is_in(list(unknown)))
 
-        # dual_{max,min}InvestGroup_total are now solve-only (one row
-        # per group over the chain horizon, like the entity-level totals).
-        # Expand to member entities FIRST (still period-less), then
-        # broadcast the expanded per-entity frame over periods the same way
-        # dual_maxInvest_total is broadcast above.
-        for group_df in (v.dual_maxInvestGroup_total, v.dual_minInvestGroup_total):
-            if group_df.empty:
-                continue
-            for group_name in group_df.columns:
-                members = group_map.loc[group_map['group'] == group_name, 'entity'].tolist()
-                if not members:
-                    continue
-                # Create per-entity columns with the group's (still
-                # period-less) dual value, then broadcast over periods.
-                group_series = group_df[group_name]
-                expanded = pd.DataFrame(
-                    {entity: group_series for entity in members},
-                    index=group_series.index,
-                )
-                expanded.columns.name = 'entity'
-                expanded = _broadcast(expanded)
-                if expanded is None:
-                    continue
-                entity_duals.append(expanded.mul(-1.0))
 
-    # (a) Not-built regime — v_invest COLUMN reduced cost.  Divide by
-    #     entity_unitsize (obj/v_invest-unit → obj/MW), then negate.  These
-    #     frames have a period index and a 'unit'/'connection'/'node' column
-    #     axis; rename to the common 'entity' axis before combining.
-    for col_dual in (v.dual_invest_unit, v.dual_invest_connection, v.dual_invest_node):
-        if col_dual.empty:
-            continue
-        per_mw = col_dual.div(par.entity_unitsize[col_dual.columns])
-        per_mw = per_mw.rename_axis('entity', axis=1)
-        entity_duals.append(per_mw.mul(-1.0))
-
-    if not entity_duals:
-        return pd.DataFrame()
-
-    # Align all DataFrames to a common (index, columns) and sum.
-    combined = entity_duals[0]
-    for df in entity_duals[1:]:
-        combined = combined.add(df, fill_value=0.0)
-    combined = combined.fillna(0.0)
-
-    # The synthesized dual is naturally in CUR/MW (units & connections) and
-    # CUR/MWh (storage nodes): the LP capacity is in MW(h) and the objective
-    # coefficient was lifted ×1000 from the per-kW input invest_cost
-    # (_npv.py annuity).  Divide by 1000 so the REPORTED marginal
-    # matches the input convention the user types — CUR/kW (units &
-    # connections) and CUR/kWh (storage nodes).  Single choke point: every
-    # regime flows through `combined`, and the node-vs-process split happens
-    # downstream by column membership, so one divide is correct for all.
-    return combined.div(1000.0)
+def _per_unit_size(values: pl.DataFrame, sizes: pl.DataFrame) -> pl.DataFrame:
+    """The long *values* per v_invest unit over the unit size of the entity: per MW."""
+    return (values.join(sizes, on="entity", how="left", suffix="_of_a_unit", maintain_order="left")
+            .with_columns(value=pl.col("value") / pl.col("value_of_a_unit")))
 
 
 def co2_duals(par, s, v, r, debug):
@@ -392,167 +246,59 @@ def co2_duals(par, s, v, r, debug):
     stochastic solve (``write_v_dual_co2_max_cumulative``, item 183), in the solves that
     realized the period.
     """
-    import pandas as pd
-
     results = []
-    periods = s.d_realized_period
-
     # Shadow price of the annual cap: (period × group) in nominal Currency/tCO2
-    if not v.dual_co2_max_annual.empty:
-        annual_price = (-v.dual_co2_max_annual).astype(float)
-        annual_price = annual_price.div(
-            par.inflation_factor_operations_solve.reindex(annual_price.index), axis=0
-        )
-        # The raw dual of a forecast-branch period carries that branch's probability; normal outputs hold
-        # realized periods only, whose branch weight is 1, so the dual needs no un-weighting.
-        annual_price.columns.name = 'group'
-        annual_price.index.name = 'period'
-        results.append((annual_price, 'co2_price_annual_d_g'))
-
+    # The raw dual of a forecast-branch period carries that branch's probability; normal outputs hold
+    # realized periods only, whose branch weight is 1, so the dual needs no un-weighting.
+    if not v.dual_co2_max_annual.is_empty:
+        results.append((v.dual_co2_max_annual.scaled(-1.0).ratio(par.inflation_factor_operations_solve, missing="empty"), 'co2_price_annual_d_g'))
     # Cumulative limit shadow price: (period × group), kept in NPV currency (no single period to un-discount against).
-    if not v.dual_co2_max_cumulative.empty:
-        cumulative_price = (-v.dual_co2_max_cumulative).astype(float).reindex(pd.Index(periods, name='period'))
-        cumulative_price.columns.name = 'group'
-        results.append((cumulative_price, 'co2_price_cumulative_d_g'))
-
+    if not v.dual_co2_max_cumulative.is_empty:
+        results.append((v.dual_co2_max_cumulative.scaled(-1.0).on_rows(s.d_realized_period, missing="empty"), 'co2_price_cumulative_d_g'))
     return results
+
+
+def _inertia_at(side: str, constants: ResultTable, par, s, r) -> list[ResultTable]:
+    """The inertia (MWs) that the processes hold at their *side* (``source`` or ``sink``), columns (process, node): units online ×
+    unit size × inertia constant of a process with online variables, flow × inertia constant of the others."""
+    constant = constants.where(rows=pl.col("param") == "inertia_constant").stacked("process").stacked(side).factors()
+    constant = constant.filter(pl.col("value") > 0.0).select("process", side, "value")
+    arcs = s.process_source_sink_alwaysProcess.join(constant, on=["process", side], how="semi", maintain_order="left")
+    online = arcs.join(s.process_online, on="process", how="semi", maintain_order="left").select("process", side).unique(maintain_order=True)
+    flowing = arcs.join(s.process_online, on="process", how="anti", maintain_order="left").join(r.flow_dt.columns, on=arcs.columns, how="semi", maintain_order="left")
+    parts = [r.process_online_dt.pick(online).times_column(par.entity_unitsize.factors(process="entity")),
+             r.flow_dt.pick(flowing).sum_columns(["process", side]).column_order("process", side)]
+    return [part.times_column(constant).with_levels(process="process", node=side) for part in parts]
 
 
 def inertia_results(par, s, v, r, debug):
     """Inertia results for groups and individual entities"""
-
-    results = []
-
-    # 1. Calculate unit_inertia for all (process, node) without groups
-    unit_inertia = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['process', 'node']), dtype=float)
-
-    # === SOURCE-BASED INERTIA ===
-    s.process_source_with_inertia = par.process_source.columns[list(par.process_source.loc['inertia_constant'] > 0)]
-    pss_source_inertia = s.process_source_sink_alwaysProcess[
-        s.process_source_sink_alwaysProcess.droplevel('sink').isin(s.process_source_with_inertia)
-    ]
-    s.process_source_with_inertia.names = ['process', 'node']
-
-    # Online processes - group by (process, source) since online_dt is indexed by process only
-    pss_source_online_inertia = pss_source_inertia[pss_source_inertia.get_level_values('process').isin(s.process_online)]
-    process_online_inertia = pss_source_online_inertia.droplevel('sink').unique()
-    process_online_inertia.names = ['process', 'node']
-    online_inertia_procs = process_online_inertia.get_level_values('process').unique()
-
-    unit_inertia[process_online_inertia] = ( r.process_online_dt[online_inertia_procs]
-        .mul(par.entity_unitsize[online_inertia_procs], axis=1, level=0)
-        .mul(par.process_source.loc['inertia_constant'][process_online_inertia]) )
-
-    # Flow processes
-    pss_source_flow_inertia = pss_source_inertia[~pss_source_inertia.get_level_values('process').isin(s.process_online)]
-    flow_inertia_cols = pss_source_flow_inertia.intersection(r.flow_dt.columns)
-    process_flow = flow_inertia_cols.droplevel('sink').unique()
-    par_process_source_inertia = par.process_source[process_flow].loc['inertia_constant']
-    par_process_source_inertia.index = flow_inertia_cols.join(par_process_source_inertia.index)
-    flows_weighted_source = (
-        r.flow_dt[flow_inertia_cols]
-        .mul(par_process_source_inertia) )
-
-    # Sum across sinks for each (process, source)
-    unit_inertia_source_flow = flows_weighted_source.T.groupby(level=['process', 'source']).sum().T
-    unit_inertia_source_flow.columns.names = ['process', 'node']
-    unit_inertia[unit_inertia_source_flow.columns] = unit_inertia_source_flow
-
-    # === SINK-BASED INERTIA ===
-    s.process_sink_with_inertia = par.process_sink.columns[list(par.process_sink.loc['inertia_constant'] > 0)]
-    pss_sink_inertia = s.process_source_sink_alwaysProcess[
-        s.process_source_sink_alwaysProcess.droplevel('source').isin(s.process_sink_with_inertia)
-    ]
-    s.process_sink_with_inertia.names = ['process', 'node']
-
-    # Online processes - group by (process, sink) since online_dt is indexed by process only
-    pss_sink_online_inertia = pss_sink_inertia[pss_sink_inertia.get_level_values('process').isin(s.process_online)]
-    process_online_inertia = pss_sink_online_inertia.droplevel('source').unique()
-    process_online_inertia.names = ['process', 'node']
-    online_inertia_procs = process_online_inertia.get_level_values('process').unique()
-
-    unit_inertia[process_online_inertia] = ( r.process_online_dt[online_inertia_procs]
-        .mul(par.entity_unitsize[online_inertia_procs], axis=1, level=0)
-        .mul(par.process_sink.loc['inertia_constant'][process_online_inertia]) )
-
-    # Flow processes
-    pss_sink_flow_inertia = pss_sink_inertia[~pss_sink_inertia.get_level_values('process').isin(s.process_online)]
-    flow_inertia_cols = pss_sink_flow_inertia.intersection(r.flow_dt.columns)
-    process_flow = flow_inertia_cols.droplevel('source').unique()
-    par_process_sink_inertia = par.process_sink[process_flow].loc['inertia_constant']
-    par_process_sink_inertia.index = flow_inertia_cols.join(par_process_sink_inertia.index)
-    flows_weighted_sink = (
-        r.flow_dt[flow_inertia_cols]
-        .mul(par_process_sink_inertia) )
-
-    # Sum across sources for each (process, sink)
-    unit_inertia_sink_flow = flows_weighted_sink.T.groupby(level=['process', 'sink']).sum().T
-    unit_inertia_sink_flow.columns.names = ['process', 'node']
-    unit_inertia[unit_inertia_sink_flow.columns] = unit_inertia_sink_flow
-
-    # 2. Add group dimension by joining with group_node
-    group_unit_inertia = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['group', 'process', 'node']), dtype=float)
-
-    for g in s.groupInertia:
-        # The (process, node) columns of unit_inertia whose node is in the group (as in inertia_constraint: the
-        # arcs whose inertia side node is in g).
-        group_nodes = s.group_node[s.group_node.get_level_values('group') == g].get_level_values('node')
-        cols = unit_inertia.columns[unit_inertia.columns.get_level_values('node').isin(group_nodes)]
-        # Add group level to columns
-        group_cols = pd.MultiIndex.from_arrays(
-            [[g] * len(cols), cols.get_level_values(0), cols.get_level_values(1)],
-            names=['group', 'process', 'node']
-        )
-        group_unit_inertia[group_cols] = unit_inertia[cols].values
-
-    results.append((group_unit_inertia, 'nodeGroup_unit_node_inertia_dt_gee'))
-
-    # 3. Group inertia - sum by group
-    group_inertia = group_unit_inertia.T.groupby(level='group').sum().T
-    results.append((group_inertia, 'nodeGroup_inertia_dt_g'))
-
-    # 4. Largest flow per group
-    largest_flow = pd.DataFrame(index=s.dt_realize_dispatch, dtype=float)
-    largest_flow.columns.name = 'group'
-
-    for g in s.groupInertia:
-        group_nodes = s.group_node[s.group_node.get_level_values('group') == g].get_level_values('node')
-        process_sink_in_group = s.process_sink[s.process_sink.get_level_values('sink').isin(group_nodes)]
-        pss_sink = s.process_source_sink_alwaysProcess[
-            s.process_source_sink_alwaysProcess.droplevel('source').isin(process_sink_in_group)
-        ]
-
-        flow_cols = pss_sink.intersection(r.flow_dt.columns)
-        largest_flow[g] = r.flow_dt[flow_cols].max(axis=1)
-
-    results.append((largest_flow, 'nodeGroup_inertia_largest_flow_dt_g'))
-
-    return results
+    at_source = _inertia_at("source", par.process_source, par, s, r)
+    at_sink = _inertia_at("sink", par.process_sink, par, s, r)
+    parts = [part.on_rows(s.dt_realize_dispatch, missing="empty") for part in at_source + at_sink]
+    # A process with an inertia at its source and at its sink at the same node has the sum of the two there.
+    by_unit = parts[0].beside(parts[1]).plus(parts[2].beside(parts[3]), missing=0)
+    # A group has the (process, node) whose node is in it (as in inertia_constraint: the arcs whose inertia side node is in g).
+    members = s.groupInertia.join(s.group_node.unique(maintain_order=True), on="group", maintain_order="left_right")
+    in_group = by_unit.columns.with_row_index("__place").join(members, on="node").join(s.groupInertia.with_row_index("__group"), on="group").sort("__group", "__place")
+    by_unit = by_unit.pick(in_group.select("process", "node", "group")).with_levels(group="group", process="process", node="node")
+    # The largest flow into the nodes of each group; empty for a group without one.
+    into = s.process_source_sink_alwaysProcess.join(s.process_sink, on=["process", "sink"], how="semi", maintain_order="left").join(
+        members.rename({"node": "sink"}), on="sink", maintain_order="left")
+    largest = r.flow_dt.pick(into, missing="skip").max_columns(["group"]).pick(s.groupInertia, missing="empty").on_rows(s.dt_realize_dispatch, missing="empty")
+    return [(by_unit, 'nodeGroup_unit_node_inertia_dt_gee'),
+            (by_unit.sum_columns(["group"]).column_order("group"), 'nodeGroup_inertia_dt_g'),
+            (largest, 'nodeGroup_inertia_largest_flow_dt_g')]
 
 
 def slack_variables(par, s, v, r, debug):
-    """Slack variables for reserves, non-synchronous, inertia, and capacity margin"""
-
-    results = []
-
-    # 1. Reserve slack variables
-    results.append((r.q_reserves_dt, 'nodeGroup_slack_reserve_dt_eeg'))
-
-    # 2. Non-synchronous slack variables
-    results.append((r.q_non_synchronous_dt, 'nodeGroup_slack_nonsync_dt_g'))
-
-    # 3. Inertia slack variables
-    results.append((r.q_inertia_dt, 'nodeGroup_slack_inertia_dt_g'))
-
-    # 4. Capacity margin slack variables (for investment periods only)
-    results.append((r.q_capacity_margin_d_not_annualized, 'nodeGroup_slack_capacity_margin_d_g'))
-
-    # 5. Period-level slack variables (annualized)
-    results.append((r.q_reserves_d, 'nodeGroup_slack_reserve_d_eeg'))
-    results.append((r.q_inertia_d, 'nodeGroup_slack_inertia_d_g'))
-    results.append((r.q_non_synchronous_d, 'nodeGroup_slack_nonsync_d_g'))
-
-    return results
+    """Slack variables for reserves, non-synchronous, inertia, and capacity margin (for investment periods only): per step, and
+    annualized per period"""
+    return [(r.q_reserves_dt, 'nodeGroup_slack_reserve_dt_eeg'), (r.q_non_synchronous_dt, 'nodeGroup_slack_nonsync_dt_g'),
+            (r.q_inertia_dt, 'nodeGroup_slack_inertia_dt_g'),
+            (r.q_capacity_margin_d_not_annualized, 'nodeGroup_slack_capacity_margin_d_g'),
+            (r.q_reserves_d, 'nodeGroup_slack_reserve_d_eeg'), (r.q_inertia_d, 'nodeGroup_slack_inertia_d_g'),
+            (r.q_non_synchronous_d, 'nodeGroup_slack_nonsync_d_g')]
 
 
 #: The parameters of ``group_co2_plan_dt_gp``, in column order (engine.output._co2_plan).
@@ -569,12 +315,15 @@ def co2_plan(par, s, v, r, debug):
     report = getattr(v, "co2_plan_report", None)
     if report is None or report.height == 0:
         return []
-    frame = report.to_pandas()
-    wide = frame.pivot_table(index=["solve", "period", "time"], columns=["group", "parameter"], values="value",
-                             aggfunc="last", sort=False)
-    order = [(g, p) for g in dict.fromkeys(frame["group"]) for p in CO2_PLAN_PARAMETERS if (g, p) in wide.columns]
-    wide = wide.reindex(columns=pd.MultiIndex.from_tuples(order, names=["group", "parameter"]))
-    return [(wide.astype(float), 'group_co2_plan_dt_gp')]
+    levels = ["solve", "period", "time"]
+    known = report.drop_nulls("value").unique(subset=[*levels, "group", "parameter"], keep="last", maintain_order=True)
+    # Each solve's rows together, and each period's, in the order the report names the solves, periods and steps.
+    rows = known.select(levels).unique().sort(
+        [pl.col(level).replace_strict(first := report[level].unique(maintain_order=True), pl.Series(range(first.len()))) for level in levels])
+    order = known.select("group").unique(maintain_order=True).join(pl.DataFrame({"parameter": CO2_PLAN_PARAMETERS}), how="cross", maintain_order="left_right")
+    columns = order.join(known, on=["group", "parameter"], how="semi", maintain_order="left")
+    return [(ResultTable.from_long(known, rows=levels, columns=["group", "parameter"], all_rows=rows, all_columns=columns, outside="skip"),
+             'group_co2_plan_dt_gp')]
 
 
 #: The measures of ``nodeGroup_capacity_margin_d_g``, in column order (engine.output._capacity_margin.capacity_margin_report).
@@ -595,16 +344,14 @@ def capacity_margin(par, s, v, r, debug):
     entity = getattr(v, "capacity_margin_entity", None)
     if summary is None or summary.height == 0:
         return []
-    table = summary.to_pandas().set_index(_CM_ROWS)
-    table = table[[c for c in CAPACITY_MARGIN_COLUMNS if c in table.columns]].astype(float)
-    table.columns = pd.Index(table.columns, name="parameter")
+    measures = [c for c in CAPACITY_MARGIN_COLUMNS if c in summary.columns]
+    table = ResultTable(summary.select(pl.col(_CM_ROWS).fill_null("")), pl.DataFrame({"parameter": measures}), summary.select(pl.col(measures).cast(pl.Float64)))
     results = [(table, 'nodeGroup_capacity_margin_d_g')]
     if entity is not None and entity.height > 0:
-        e = entity.to_pandas()
-        wide = e.pivot_table(index=_CM_ROWS, columns=["class", "entity"], values="value", aggfunc="sum",
-                             sort=False)
-        wide = wide.reindex(table.index.intersection(wide.index, sort=False))
-        results.append((wide.astype(float), 'nodeGroup_capacity_margin_entity_d_g'))
+        rows = table.rows.unique(maintain_order=True).join(entity.select(_CM_ROWS), on=_CM_ROWS, how="semi", maintain_order="left")
+        cells = entity.group_by(*_CM_ROWS, "class", "entity", maintain_order=True).agg(pl.col("value").sum())
+        results.append((ResultTable.from_long(cells, rows=_CM_ROWS, columns=["class", "entity"], all_rows=rows, all_columns=entity, outside="skip"),
+                        'nodeGroup_capacity_margin_entity_d_g'))
     return results
 
 
@@ -618,23 +365,15 @@ _RESERVE_METHOD_QUANTITIES = ("requirement_timeseries", "requirement_dynamic", "
 _RESERVE_GROUP = ["reserve", "updown", "node_group"]
 
 
-def _reserve_wide(frame, columns: list[str], values: list[str], dt_index) -> pd.DataFrame:
-    """The long frame (period, time, *columns, *values) as a (period, time) × (*columns[, quantity]) table on the
-    realized steps ``dt_index``: a step no solve reported (one that left reserves out) is an empty row."""
-    long = frame.to_pandas().astype({c: str for c in ("period", "time", *columns)})
-    wide = long.set_index(["period", "time", *columns])[values]
-    # The column entities in first-appearance order.
-    groups = long[columns].drop_duplicates()
-    if len(values) > 1:
-        wide.columns = pd.Index(values, name="quantity")
-        wide = wide.unstack(columns)
-        wide = wide.reorder_levels([*range(1, len(columns) + 1), 0], axis=1)
-        order = groups.loc[groups.index.repeat(len(values))].assign(quantity=values * len(groups))
-        wide = wide.reindex(columns=pd.MultiIndex.from_frame(order))
-    else:
-        wide = wide[values[0]].unstack(columns)
-        wide = wide.reindex(columns=pd.MultiIndex.from_frame(groups))
-    return wide.reindex(dt_index).astype(float)
+def _reserve_table(report: pl.DataFrame, columns: list[str], values: list[str], steps: pl.DataFrame) -> ResultTable:
+    """The report (period, time, *columns, *values) as a (period, time) × (*columns[, quantity]) table on the
+    realized *steps*: a step no solve reported (one that left reserves out) is an empty row.  The column entities are in first-appearance order."""
+    entities = report.select(columns).unique(maintain_order=True)
+    if len(values) == 1:
+        return ResultTable.from_long(report, rows=["period", "time"], columns=columns, value=values[0], all_columns=entities).on_rows(steps, missing="empty")
+    long = report.unpivot(index=["period", "time", *columns], on=values, variable_name="quantity")
+    entities = entities.join(pl.DataFrame({"quantity": values}), how="cross", maintain_order="left_right")
+    return ResultTable.from_long(long, rows=["period", "time"], columns=[*columns, "quantity"], all_columns=entities).on_rows(steps, missing="empty")
 
 
 def reserve_requirement(par, s, v, r, debug):
@@ -652,106 +391,76 @@ def reserve_requirement(par, s, v, r, debug):
 
     Rows are the realized steps; a step whose solve left reserves out (``reduce_system_detail_method``) is empty.
     """
-    from flextool.process_outputs._annualize import realized_timestep_weight, weighted_period_average
-
-    summary = getattr(v, "reserve_group", None)
-    if summary is None or summary.height == 0:
+    report = getattr(v, "reserve_group", None)
+    if report is None or report.height == 0:
         return []
-    dt_index = s.dt_realize_dispatch
-    dt = _reserve_wide(summary, _RESERVE_GROUP, list(RESERVE_GROUP_QUANTITIES), dt_index)
-    quantity = dt.columns.get_level_values("quantity")
-    unused = quantity.isin(_RESERVE_METHOD_QUANTITIES) & dt.isna().all(axis=0).to_numpy()
-    dt = dt.loc[:, ~unused]
+    steps = s.dt_realize_dispatch
+    dt = _reserve_table(report, _RESERVE_GROUP, list(RESERVE_GROUP_QUANTITIES), steps)
+    unused = dt.at_columns([i for i, name in enumerate(dt.values.columns) if dt.values[name].null_count() == steps.height]).columns
+    dt = dt.pick(dt.columns.join(unused.filter(pl.col("quantity").is_in(_RESERVE_METHOD_QUANTITIES)), on=dt.columns.columns, how="anti", maintain_order="left"))
     results = [(dt, 'nodeGroup_reserve_dt_eegp')]
 
-    weight = realized_timestep_weight(par, dt.index, what='Reserve group results')
-    pick = dt.columns.get_level_values("quantity")
-    parts = {}
-    for q in ("requirement", "provided", "counted", "shortfall"):
-        parts[f"{q}_avg"] = weighted_period_average(dt.loc[:, pick == q], weight, par.step_duration)
-    for q in ("requirement", "shortfall"):
-        parts[f"{q}_max"] = dt.loc[:, pick == q].groupby(level="period", sort=False).max()
-    period = pd.concat([p.droplevel("quantity", axis=1) for p in parts.values()], axis=1, keys=list(parts),
-                       names=["quantity"])
-    period = period.reorder_levels([1, 2, 3, 0], axis=1)
-    groups = list(dict.fromkeys(dt.columns.droplevel("quantity")))
-    period = period.reindex(columns=pd.MultiIndex.from_tuples(
-        [(*g, q) for g in groups for q in parts], names=[*_RESERVE_GROUP, "quantity"]))
-    results.append((period, 'nodeGroup_reserve_d_eegp'))
+    weight = realized_timestep_weight(par, steps, what='Reserve group results')
+    averages = weighted_period_average(dt.where(columns=pl.col("quantity").is_in(["requirement", "provided", "counted", "shortfall"])), weight, par.step_duration)
+    largest = dt.where(columns=pl.col("quantity").is_in(["requirement", "shortfall"])).max_rows(["period"])
+    named = [table.with_levels(**{level: level for level in _RESERVE_GROUP}, quantity=pl.col("quantity") + suffix)
+             for table, suffix in ((averages, "_avg"), (largest, "_max"))]
+    order = pl.DataFrame({"quantity": ["requirement_avg", "provided_avg", "counted_avg", "shortfall_avg", "requirement_max", "shortfall_max"]})
+    groups = dt.columns.select(_RESERVE_GROUP).unique(maintain_order=True)
+    results.append((named[0].beside(named[1]).pick(groups.join(order, how="cross", maintain_order="left_right")), 'nodeGroup_reserve_d_eegp'))
 
     provider = getattr(v, "reserve_group_provider", None)
     if provider is not None and provider.height > 0:
-        wide = _reserve_wide(provider, [*_RESERVE_GROUP, "process", "node"], ["value"], dt_index)
-        results.append((processes_by_storage(wide, s), 'nodeGroup_reserve_provider_dt_eegee'))
+        table = _reserve_table(provider, [*_RESERVE_GROUP, "process", "node"], ["value"], steps)
+        results.append((processes_by_storage(table, s), 'nodeGroup_reserve_provider_dt_eegee'))
     return results
 
 
 def dc_power_flow(par, s, v, r, debug):
-    """DC power flow voltage angles and angle differences per connection"""
+    """DC power flow voltage angles and angle differences per connection, and the nodes and connections in such a network; none
+    without one."""
+    tables = [(r.angle_dt, 'dc_angle_dt_e'), (r.connection_angle_diff_dt, 'dc_angle_diff_dt_e')]
+    sets = [(ResultTable.set_of(getattr(s, name)), name) for name in ("node_dc_power_flow", "connection_dc_power_flow") if getattr(s, name).height]
+    return [(table, name) for table, name in tables if not table.is_empty] + sets
 
-    results = []
 
-    # Voltage angles per node (may be empty when no DC PF nodes exist)
-    if not r.angle_dt.empty:
-        results.append((r.angle_dt, 'dc_angle_dt_e'))
-
-    # Angle difference per connection
-    if not r.connection_angle_diff_dt.empty:
-        results.append((r.connection_angle_diff_dt, 'dc_angle_diff_dt_e'))
-
-    # DC PF structural sets (Index objects become parquet mapping files)
-    if not s.node_dc_power_flow.empty:
-        results.append((s.node_dc_power_flow, 'node_dc_power_flow'))
-    if not s.connection_dc_power_flow.empty:
-        results.append((s.connection_dc_power_flow, 'connection_dc_power_flow'))
-
-    return results if results else None
+#: The sets that the plots and the comparison need of a run.
+INPUT_SETS = (
+    "group_node",
+    "group_process",
+    "group_process_node",
+    "nodeGroupIndicators",
+    "flowGroupIndicators",
+    "nodeGroupDispatch",
+    "nodeGroupDispatch__connection_Not_in_aggregate",
+    "nodeGroupDispatch__process__unit__to_node_Not_in_aggregate",
+    "nodeGroupDispatch__process__node__to_unit_Not_in_aggregate",
+    "nodeGroupDispatch__process__connection__to_node_Not_in_aggregate",
+    "nodeGroupDispatch__process__node__to_connection_Not_in_aggregate",
+    "nodeGroupDispatch__processGroup_Unit_to_group",
+    "nodeGroupDispatch__processGroup__process__unit__to_node",
+    "nodeGroupDispatch__processGroup_Group_to_unit",
+    "nodeGroupDispatch__processGroup__process__node__to_unit",
+    "nodeGroupDispatch__processGroup_Connection",
+    "nodeGroupDispatch__processGroup__process__connection__to_node",
+    "nodeGroupDispatch__processGroup__process__node__to_connection",
+    "nodeGroupDispatch__process_fully_inside",
+)
 
 
 def input_sets(par, s, v, r, debug):
     """Input sets needed for scenario results"""
-
-    results = []
-    results.append((s.group_node, 'group_node'))
-    results.append((s.group_process, 'group_process'))
-    results.append((s.group_process_node, 'group_process_node'))
-    results.append((s.nodeGroupIndicators, 'nodeGroupIndicators'))
-    results.append((s.flowGroupIndicators, 'flowGroupIndicators'))
-    results.append((s.nodeGroupDispatch, 'nodeGroupDispatch'))
-    results.append((s.nodeGroupDispatch__connection_Not_in_aggregate, 'nodeGroupDispatch__connection_Not_in_aggregate'))
-    results.append((s.nodeGroupDispatch__process__unit__to_node_Not_in_aggregate, 'nodeGroupDispatch__process__unit__to_node_Not_in_aggregate'))
-    results.append((s.nodeGroupDispatch__process__node__to_unit_Not_in_aggregate, 'nodeGroupDispatch__process__node__to_unit_Not_in_aggregate'))
-    results.append((s.nodeGroupDispatch__process__connection__to_node_Not_in_aggregate, 'nodeGroupDispatch__process__connection__to_node_Not_in_aggregate'))
-    results.append((s.nodeGroupDispatch__process__node__to_connection_Not_in_aggregate, 'nodeGroupDispatch__process__node__to_connection_Not_in_aggregate'))
-    results.append((s.nodeGroupDispatch__processGroup_Unit_to_group, 'nodeGroupDispatch__processGroup_Unit_to_group'))
-    results.append((s.nodeGroupDispatch__processGroup__process__unit__to_node, 'nodeGroupDispatch__processGroup__process__unit__to_node'))
-    results.append((s.nodeGroupDispatch__processGroup_Group_to_unit, 'nodeGroupDispatch__processGroup_Group_to_unit'))
-    results.append((s.nodeGroupDispatch__processGroup__process__node__to_unit, 'nodeGroupDispatch__processGroup__process__node__to_unit'))
-    results.append((s.nodeGroupDispatch__processGroup_Connection, 'nodeGroupDispatch__processGroup_Connection'))
-    results.append((s.nodeGroupDispatch__processGroup__process__connection__to_node, 'nodeGroupDispatch__processGroup__process__connection__to_node'))
-    results.append((s.nodeGroupDispatch__processGroup__process__node__to_connection, 'nodeGroupDispatch__processGroup__process__node__to_connection'))
-    results.append((s.nodeGroupDispatch__process_fully_inside, 'nodeGroupDispatch__process_fully_inside'))
-    results.append((par.node_inflow, 'node_inflow__dt'))
-
-    # Per-period years_represented — used by plot rules 'y' and 'z' to convert
-    # annualized outputs to horizon totals or years-weighted averages.
-    years_d = par.years_represented_d.rename('years_represented').to_frame()
-    years_d.index.name = 'period'
-    years_d.columns.name = 'param'
-    results.append((years_d, 'years_represented__d'))
-
-    results.append((period_share_of_year_d(par, s), 'period_share_of_year__d'))
-
-    return results
+    return [*((ResultTable.set_of(getattr(s, name)), name) for name in INPUT_SETS),
+            (par.node_inflow, 'node_inflow__dt'),
+            # Per-period years_represented — used by plot rules 'y' and 'z' to convert
+            # annualized outputs to horizon totals or years-weighted averages.
+            (par.years_represented_d.under("param", "years_represented"), 'years_represented__d'),
+            (period_share_of_year_d(par, s), 'period_share_of_year__d')]
 
 
-def period_share_of_year_d(par, s) -> pd.DataFrame:
+def period_share_of_year_d(par, s) -> ResultTable:
     """Per realised period, the share of a year it covers: the ``complete_period_share_of_year`` the annualised
     (``_d``) tables were divided by — the realising solve's share (``drop_levels._reduce_share_per_period``),
     filtered to ``s.d_realized_period``."""
-    share = par.complete_period_share_of_year
-    share = share[share.index.isin(s.d_realized_period)]
-    share_d = share.rename('period_share_of_year').to_frame()
-    share_d.index.name = 'period'
-    share_d.columns.name = 'param'
-    return share_d
+    realized = pl.col("period").is_in(s.d_realized_period["period"].to_list())
+    return par.complete_period_share_of_year.where(rows=realized).under("param", "period_share_of_year")

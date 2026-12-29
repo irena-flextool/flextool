@@ -137,7 +137,7 @@ def write_parquet(folder: Path, name: str = "node_d_ee") -> None:
     """One small result table, written as the engine writes them (lean parquet)."""
     import pandas as pd
 
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
 
     frame = pd.DataFrame({"west": [1.0, 2.0]}, index=pd.Index(["p2020", "p2025"], name="period"))
     frame.columns.name = "node"
@@ -358,7 +358,7 @@ def write_costs_table(folder: Path, scenario: str, costs: tuple[tuple[str, float
     """``costs_discounted_p_`` as write_outputs writes it: a series by category under a ``scenario`` level."""
     import pandas as pd
 
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
 
     series = pd.Series(dict(costs), dtype=float)
     series.index.name = "category"

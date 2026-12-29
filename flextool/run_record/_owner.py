@@ -52,12 +52,15 @@ STATUS_SCHEMA = "flextool.run_status"
 STATUS_SCHEMA_VERSION = 1
 
 #: The results format: ``outputs.results_format`` of every run record whose parquet was written.  A record without
-#: it is format 1 (every release before 4.8.0).  Bumped when result tables change so that the plots, the
-#: comparison and the assistant of this FlexTool cannot use the old ones; a patch release that keeps the tables
-#: keeps the number, so it reads the results of the release before it.
-RESULTS_FORMAT = 2
+#: it is format 1 (every release before 4.8.0).  Bumped when the result files change so that an earlier FlexTool reads
+#: them wrongly: it then warns of results of a later one.  Format 3: the names of the levels and the units are in the
+#: metadata of the parquet file only, where FlexTool 4.8.0-4.8.3 does not look.
+RESULTS_FORMAT = 3
+#: The oldest results format that this FlexTool reads rightly; results of an older one are refused.  Raised when the
+#: plots, the comparison and the assistant of this FlexTool cannot use the old tables.
+OLDEST_READABLE_FORMAT = 2
 #: The first FlexTool release that wrote each results format (format 1 is every release before format 2's).
-RESULTS_FORMAT_RELEASES = {2: "4.8.0"}
+RESULTS_FORMAT_RELEASES = {2: "4.8.0", 3: "4.8.4"}
 
 #: The line the engine prints once for its pipe owner, followed by ``{"folder": ..., "run_id": ...}`` (ASCII).
 MARKER = "##flextool-run-record## "
@@ -1266,13 +1269,13 @@ def _installed_label() -> str:
 
 def _earlier_version_reason(status: Mapping[str, Any]) -> str | None:
     """The refusal of a well-formed ``succeeded`` record whose written parquet is of a results format before
-    :data:`RESULTS_FORMAT`, naming the FlexTool that wrote it (its ``versions.flextool``, else the releases of its
+    :data:`OLDEST_READABLE_FORMAT`, naming the FlexTool that wrote it (its ``versions.flextool``, else the releases of its
     format); ``None`` otherwise."""
     outputs = status.get("outputs") or {}
     if status.get("state") != "succeeded" or outputs.get("parquet_state") != "written":
         return None
     found = _results_format(outputs)
-    if found >= RESULTS_FORMAT:
+    if found >= OLDEST_READABLE_FORMAT:
         return None
     writer = writer_version_label(status) or f"before {RESULTS_FORMAT_RELEASES[found + 1]}"
     return (f"FlexTool cannot plot results from an earlier FlexTool version: written by FlexTool {writer}, this is "
@@ -1284,7 +1287,7 @@ def results_usable(status: Mapping[str, Any] | None) -> bool:
 
     ``None`` (a folder from before run records, or written by a library call that records no run) counts as
     usable; the caller still checks for ``*.parquet``.  Otherwise only a ``succeeded`` run that wrote its parquet
-    (``outputs.parquet_state == "written"``) in the current :data:`RESULTS_FORMAT` is usable.  Any other state --
+    (``outputs.parquet_state == "written"``) in :data:`OLDEST_READABLE_FORMAT` or a later format is usable.  Any other state --
     running, failed, interrupted, killed, crashed -- is not, whatever parquet of an earlier run the folder still
     holds; nor is a succeeded run that wrote no parquet, results of an earlier FlexTool, nor a record that could
     not be read or has the wrong shape (:func:`well_formed`).  Pure: no I/O.
@@ -1295,7 +1298,7 @@ def results_usable(status: Mapping[str, Any] | None) -> bool:
         return False
     outputs = status.get("outputs") or {}
     return (status.get("state") == "succeeded" and outputs.get("parquet_state") == "written"
-            and _results_format(outputs) >= RESULTS_FORMAT)
+            and _results_format(outputs) >= OLDEST_READABLE_FORMAT)
 
 
 def later_version_warning(status: Mapping[str, Any] | None) -> str | None:
@@ -1449,6 +1452,7 @@ __all__ = [
     "read_stop_reason",
     "record_run_without_marker",
     "RESULTS_FORMAT",
+    "OLDEST_READABLE_FORMAT",
     "RESULTS_FORMAT_RELEASES",
     "results_usable",
     "solve_verdict",

@@ -12,32 +12,16 @@ from __future__ import annotations
 
 import logging
 
-import numpy as np
-import pandas as pd
+import polars as pl
 
-BREAK_LEVELS = ["period", "time"]
-_PREV_LEVELS = ["period_previous", "time_previous"]
+#: The levels of a step.
+STEP = ["period", "time"]
 
 logger = logging.getLogger(__name__)
 
 
-def empty_breaks() -> pd.MultiIndex:
-    """An empty ``(period, time)`` break index."""
-    return pd.MultiIndex.from_arrays([pd.Index([], dtype=object), pd.Index([], dtype=object)], names=BREAK_LEVELS)
-
-
-def _as_str_steps(idx: pd.MultiIndex, levels: list[str]) -> pd.MultiIndex:
-    """``idx`` restricted to ``levels`` (in that order) as plain-string ``(period, time)`` levels."""
-    return pd.MultiIndex.from_arrays([idx.get_level_values(lv).astype(str) for lv in levels], names=BREAK_LEVELS)
-
-
-def timeline_breaks(
-    dt: pd.MultiIndex,
-    ramp_link: pd.MultiIndex,
-    *,
-    block_first: pd.MultiIndex | None = None,
-    scenario: str | None = None,
-) -> pd.MultiIndex:
+def timeline_breaks(dt: pl.DataFrame, ramp_link: pl.DataFrame, *, block_first: "pl.DataFrame | None" = None,
+                    scenario: str | None = None) -> list[tuple[str, str]]:
     """The ``(period, time)`` steps of ``dt`` at which a plot line starts again.
 
     ``dt``: the realized output steps ``(period, time)`` in output order.  ``ramp_link``: ``(period, time,
@@ -49,25 +33,12 @@ def timeline_breaks(
     predecessor), and drawing every step on its own would make every plot unreadable.  That is logged at INFO,
     unless every step is a representative-block start (``block_first``), where no links are expected.
     """
-    if len(dt) == 0:
-        return empty_breaks()
-    steps = _as_str_steps(dt, BREAK_LEVELS)
-    if len(ramp_link) == 0:
-        every_step_starts_a_block = (
-            block_first is not None and len(block_first) > 0
-            and bool(steps.isin(_as_str_steps(block_first, BREAK_LEVELS)).all()))
-        if len(steps) > 1 and not every_step_starts_a_block:
+    steps = dt.select(STEP)
+    if ramp_link.is_empty():
+        if steps.height > 1 and (block_first is None or not steps.join(block_first, on=STEP, how="anti").is_empty()):
             logger.info("Scenario %s: step adjacency unavailable; time-series plots are drawn without timeline "
                         "gaps.", scenario or "?")
-        return empty_breaks()
-    target = _as_str_steps(ramp_link, BREAK_LEVELS)
-    pred = _as_str_steps(ramp_link, _PREV_LEVELS)
-    keep = ~target.duplicated(keep="last")
-    target, pred = target[keep], pred[keep]
-    pos = target.get_indexer(steps)
-    has_link = pos >= 0
-    joined = np.zeros(len(steps), dtype=bool)
-    joined[has_link] = pred.take(pos[has_link]).isin(steps)
-    is_break = ~joined
-    is_break[0] = False
-    return steps[is_break]
+        return []
+    linked = ramp_link.unique(subset=STEP, keep="last").join(
+        steps, left_on=["period_previous", "time_previous"], right_on=STEP, how="semi")
+    return steps.with_row_index("__row").filter(pl.col("__row") > 0).join(linked, on=STEP, how="anti", maintain_order="left").select(STEP).rows()

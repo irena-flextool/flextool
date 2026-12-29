@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from flextool.engine import run_chain_from_db
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import read_lean_parquet
 from tests.engine._unit_db import FULLYEAR_ROLL_CHAIN, fullyear_roll_first_hours, make_db
 
 

@@ -331,6 +331,25 @@ def test_benders_last_after_a_dispatch_solve_has_no_dispatch_rows_for_its_period
         assert _numeric(costs["y2030"][k]) == pytest.approx(_numeric(mono_costs["y2030"][k]) or 0.0, abs=atol), k
 
 
+def test_the_results_database_made_from_these_results_names_the_last_solve(runs, tmp_path):
+    """The discounted costs of the run are one value of the results database, under the last solve of the run: the Benders solve,
+    also when the database is written again from the result files, whose last time step is one of the dispatch solve."""
+    from spinedb_api import from_database
+
+    from flextool.process_outputs.write_outputs import write_outputs
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    off, url = runs["last_off"], f"sqlite:///{tmp_path / 'results.sqlite'}"
+    _ok(off)
+    out = str(off.root / "out")
+    write_outputs(scenario_name=off.scenario, output_location=out, fallback_output_location=out, subdir=off.scenario,
+                  read_parquet_dir=True, write_methods=["spinedb"], results_db_url=url)
+    with open_database_mapping(url) as db:
+        [costs] = db.find_parameter_values(entity_class_name="model", parameter_definition_name="cost_discounted_solve")
+        solves = {str(solve) for category in from_database(costs["value"], costs["type"]).values for solve in category.indexes}
+    assert solves == {INVEST_SOLVE}
+
+
 def test_benders_last_with_the_final_solve_off_writes_its_investment_results(runs):
     off, mono = runs["ti_off"], runs["ti_mono"]
     _assert_lone_investment_results(off, mono, off.bounds()[1])

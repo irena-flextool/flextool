@@ -3,7 +3,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flextool"
-version = "4.8.3"
+version = "4.8.4"
 description = "IRENA FlexTool is an energy and power systems model for understanding the role of variable power generation in future energy systems."
 readme = "README.md"
 license = "LGPL-3.0-or-later"
@@ -123,10 +123,8 @@ dependencies = [
     # (polars majors change row-order and API guarantees — 2.0 broke the
     # rolling warm-start, fixed in 4.0.5); the weekly canary tests the newest.
     "polars>=1.40,<3",
-    # Core data + I/O.  pandas: the floor is spinedb-api's own requirement
-    # (>=2.2.3); 3.0.x is what fresh installs get and what CI tests; the next
-    # major is capped.
-    "pandas>=2.2.3,<4",
+    # Core data + I/O.  FlexTool uses neither pandas nor pyarrow, which
+    # spinedb-api installs (tests/test_invariant_guards.py).
     # spinedb-api is 0.x and its minor releases break the API (0.33 SQLAlchemy
     # 1.4 + mandatory ``with`` sessions, 0.34 new item API, 0.36 SQLAlchemy 2),
     # so it is capped to the tested minor series.  0.36.5 added the
@@ -218,6 +216,12 @@ dev = [
     # viewer extra's networkx; build_network_figure asks for it before it reads
     # the database, so without it CI would not test the view.
     "networkx>=3.0",
+    # Tests compare results as pandas tables (tests/_support/result_frames.py),
+    # which pandas reads from parquet with pyarrow; the program uses neither
+    # (tests/test_invariant_guards.py).  The floors are spinedb-api's, which
+    # installs both; the next major of pandas is capped.
+    "pandas>=2.2.3,<4",
+    "pyarrow>=19.0",
     "ruff>=0.5",
     "setuptools>=61",
 ]

@@ -24,6 +24,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from tests._support.result_frames import frame
 from tests.engine._unit_db import RunCache, b64, write_run_outputs
 from tests.model.test_round_trip_storage import R1_BASE, R1_SIZES, _base, _round_trip, _tmap
 
@@ -59,7 +60,7 @@ def _r1(tmp_path_factory):
 
 
 def _table(folder, name: str) -> pd.DataFrame:
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     df = read_lean_parquet(folder / f"{name}.parquet")
     return df.droplevel(0, axis=1) if df.columns.nlevels > 1 and df.columns.names[0] == "scenario" else df
@@ -152,7 +153,7 @@ def test_storage_costs_include_the_flow_part(tmp_path_factory) -> None:
 
 @pytest.mark.solver
 def test_no_internal_entity_in_any_table(tmp_path_factory) -> None:
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     folder = _r1(tmp_path_factory)
     for path in sorted(folder.glob("*.parquet")):
@@ -259,7 +260,7 @@ def test_replay_of_a_one_step_run_writes_the_solved_tables(tmp_path_factory) -> 
         "group", "electricity"]
     # Every set table is the same file as the solve's.  (The other tables differ by design: a replay has no solve
     # column, which comes from the solve's sets.)
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     sets = [p.stem + ".csv" for p in sorted(parquet.glob("*.parquet"))
             if read_lean_parquet(p).columns.nlevels == 1 and list(read_lean_parquet(p).columns.names) == [None]
@@ -274,7 +275,7 @@ def test_replay_of_a_one_step_run_writes_the_solved_tables(tmp_path_factory) -> 
 
 def test_replay_reads_one_row_tables_in_their_solved_shape(tmp_path) -> None:
     """A one-row Series comes back a Series (not a scalar), a one-row set an Index (not a Series of its cells)."""
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.process_outputs.write_outputs import _replay_table
 
     series = pd.Series([3.5], index=pd.Index(["p2020"], name="period"))
@@ -282,9 +283,9 @@ def test_replay_reads_one_row_tables_in_their_solved_shape(tmp_path) -> None:
     groups = pd.Index(["electricity"], name="group").to_frame(index=False)
     groups.insert(0, "scenario", "scen")
     write_lean_parquet(groups, str(tmp_path / "g.parquet"))
-    back = _replay_table(str(tmp_path / "s.parquet"))
+    back = frame(_replay_table(str(tmp_path / "s.parquet")))
     assert isinstance(back, pd.Series) and back.to_dict() == {"p2020": 3.5}
-    back_groups = _replay_table(str(tmp_path / "g.parquet"))
+    back_groups = frame(_replay_table(str(tmp_path / "g.parquet")))
     assert isinstance(back_groups, pd.Index) and list(back_groups) == ["electricity"] and back_groups.name == "group"
 
 
@@ -308,7 +309,7 @@ def test_a_flow_group_replaces_the_storage_in_the_group_dispatch(tmp_path_factor
     assert _steps(group[("g", "from_connectionGroup", "fg")]) == pytest.approx([0.0, 20.25], abs=1e-6)
     assert _steps(group[("g", "to_connectionGroup", "fg")]) == pytest.approx([-25.0, 0.0], abs=1e-6)
     # The membership set names the storage (not its internal connection).
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     members = read_lean_parquet(_r1_flow_group(tmp_path_factory) / "group_process_node.parquet")
     assert [tuple(r) for r in members[["group", "process", "node"]].itertuples(index=False)] == [("fg", "S", "elec")]
@@ -323,7 +324,7 @@ def _viewer_dispatch(folder) -> pd.DataFrame:
     folder = Path(folder)
     mappings, results = load_dispatch_bundle(folder.parent, folder.name)
     df, _inflow = prepare_dispatch_data(results, mappings, folder.name, "g")
-    return df
+    return frame(df)
 
 
 @pytest.mark.solver

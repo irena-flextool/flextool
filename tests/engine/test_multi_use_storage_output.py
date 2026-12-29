@@ -13,10 +13,9 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from flextool.process_outputs.out_node import (
-    MULTI_USE_STORAGE_PROCESS_THRESHOLD,
-    _multi_use_storage_nodes,
-)
+from flextool.process_outputs import out_node
+from flextool.process_outputs.out_node import MULTI_USE_STORAGE_PROCESS_THRESHOLD
+from tests._support.result_frames import given
 
 
 def _s(node_state, source_arcs, sink_arcs):
@@ -37,6 +36,10 @@ def _s(node_state, source_arcs, sink_arcs):
             [], names=["process", "sink"],
         ),
     )
+
+
+def _multi_use_storage_nodes(s) -> list[str]:
+    return out_node._multi_use_storage_nodes(given(s))["node"].to_list()
 
 
 def test_threshold_is_two():

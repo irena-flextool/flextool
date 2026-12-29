@@ -1,9 +1,12 @@
+"""The parameters, sets and variables of a run without the level of the solve: one row per step or period."""
 from types import SimpleNamespace
+from typing import Literal
 
-import pandas as pd
+import polars as pl
 
+from flextool.result_table import ResultTable, one_per
 
-# Variables: droplevel('solve') only
+# Variables: of the solves that have a row the last
 _V_DROP = [
     'flow', 'ramp_up', 'ramp_down', 'reserve', 'state', 'self_discharge',
     # The stored level of blended-weight storage on its base periods' steps: an upper solve's planned periods
@@ -17,7 +20,7 @@ _V_DROP = [
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines', 'divest_fan',
     # trade (v_trade, commodity price ladder, #57) has its own reduction
-    # below (_trade_realized): each roll realizes a part of a period's
+    # in drop_levels: each roll realizes a part of a period's
     # purchase, so the rolls of a period add up.
     # The noise thresholds of the variable families (read_highs_solution.write_v_noise_floor): the realizing
     # solve's per step / investment period.
@@ -25,6 +28,7 @@ _V_DROP = [
     'dual_invest_connection', 'dual_invest_node', 'dual_invest_unit',
     'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_maxCumulative',
     'dual_maxInvestGroup_period', 'dual_maxInvestGroup_cumulative',
+    'angle',
     # Investment-floor (min-side) duals — keep a ('solve', 'period') index,
     # so every family drops the solve level here rather than collapsing to
     # solve-only.  ``dual_minInvest_total`` / ``dual_minInvestGroup_total``
@@ -39,8 +43,7 @@ _V_DROP = [
     # average over the rolls that realize it, not "last roll wins".
 ]
 
-# Variables with a solve-only row index — must collapse to a single
-# row (last solve wins) instead of droplevel.
+# Variables with the solve as their only row level: they keep the row of the last one.
 _V_SOLVE_ONLY = [
     'dual_maxInvest_total',
     # min{,InvestGroup_}entity_total_path_{p,n} are now one row per
@@ -51,7 +54,7 @@ _V_SOLVE_ONLY = [
     'dual_maxInvestGroup_total', 'dual_minInvestGroup_total',
 ]
 
-# Parameters: droplevel('solve') + deduplicate with keep='last'.
+# Parameters: the last solve that has a row wins.
 #
 # Use this bucket for params whose per-roll values represent successive
 # states of the same (entity, period) (e.g. ``entity_all_existing``,
@@ -107,7 +110,7 @@ _PAR_DROP = [
     # done explicitly in drop_levels() below.  See the comment there.
 ]
 
-# Parameters: droplevel('solve') + deduplicate with keep='first'.
+# Parameters: the first solve that has a row wins.
 #
 # Use this bucket ONLY for params that are invariant across rolls (so
 # either keep choice would yield the same result).  Do NOT use this
@@ -122,7 +125,7 @@ _PAR_DEDUP = [
 ]
 
 
-def _reduce_share_per_period(csoy: pd.Series) -> pd.Series:
+def _reduce_share_per_period(share: ResultTable) -> ResultTable:
     """Collapse ``complete_period_share_of_year`` to one value per period.
 
     ``complete_period_share_of_year`` is the per-period annualisation
@@ -140,11 +143,10 @@ def _reduce_share_per_period(csoy: pd.Series) -> pd.Series:
     The dispatch sub-solve covers the full period, so its share is always
     ≥ any sampling sub-solve's for the same period.  Reducing by **max per
     period** therefore deterministically selects the realising-dispatch
-    share whatever the order of the solves.  ``sort=False`` preserves the
-    first-appearance period order.
+    share whatever the order of the solves.  The periods stay in the order
+    they first appear.
     """
-    csoy = csoy.droplevel('solve')
-    return csoy.groupby(level=0, sort=False).max()
+    return share.max_rows(["period"])
 
 
 # Investment-axis variables (``period_source`` invest / invest_branches in read_highs_solution): a period's value
@@ -161,76 +163,45 @@ _V_REALIZING_SOLVE = frozenset({
 })
 
 
-def _keep_realizing_solve_rows(obj: pd.DataFrame, d_realize_invest: pd.MultiIndex) -> pd.DataFrame:
+class _WithoutSolve:
+    """Tables without their row level ``solve``: of several solves that have a row, the one of the *first* or the *last*.  Tables with the
+    same labels of the rows (the same frame) share them afterwards too."""
+
+    def __init__(self) -> None:
+        self._known: dict[tuple[int, str], tuple[pl.DataFrame, pl.DataFrame, "pl.Series | None"]] = {}
+
+    def __call__(self, table: ResultTable, keep: 'Literal["first", "last"]' = "last") -> ResultTable:
+        if "solve" not in table.rows.columns:
+            return table
+        key = (id(table.rows), keep)
+        if key not in self._known:                  # with the frame, whose id must stay its
+            rows = table.rows.drop("solve").with_row_index("__row")
+            kept = one_per(rows, rows.columns[1:], keep=keep)
+            self._known[key] = (table.rows, kept.drop("__row"), None if kept.height == rows.height else kept["__row"])
+        _, rows, places = self._known[key]
+        return ResultTable(rows, table.columns, table.values, table.name) if places is None else table.at_rows(places, rows)
+
+
+def of_last_solve(table: ResultTable) -> ResultTable:
+    """*table* without its row level ``solve``; of several solves that have a row the last."""
+    return _WithoutSolve()(table)
+
+
+def _keep_realizing_solve_rows(table: ResultTable, d_realize_invest: pl.DataFrame) -> ResultTable:
     """The rows of the solves that realize the investment of their period, for a period some solve realizes.
 
     A solve writes a ``v_invest`` / ``v_divest`` / ``vq_capacity_margin`` row (and an investment dual row) for
     every period on its dispatch axis, also a 0 row for a period whose investment an earlier solve realized
-    (``realized_invest_periods`` of that solve, outside its ``realized_periods``).  The ``keep='last'`` dedup that
-    follows would let that later 0 row win, so the rows of a period realized by some solve are cut to the
+    (``realized_invest_periods`` of that solve, outside its ``realized_periods``).  Of several solves the last one
+    wins, which would be that later 0 row, so the rows of a period realized by some solve are cut to the
     realizing solves' rows first (their last one still wins).  A period no solve realizes keeps all its rows (as
-    before).  ``d_realize_invest`` is still solve-indexed here.
+    before).  ``d_realize_invest`` still has its solves here.
     """
-    if obj.empty or len(d_realize_invest) == 0:
-        return obj
-
-    def solve_period(idx: pd.MultiIndex) -> pd.MultiIndex:
-        return pd.MultiIndex.from_arrays(
-            [idx.get_level_values('solve').astype(str), idx.get_level_values('period').astype(str)])
-
-    realizing = solve_period(d_realize_invest)
-    rows = solve_period(obj.index)
-    periods = rows.get_level_values(1)
-    keep = ~periods.isin(realizing.get_level_values(1)) | rows.isin(realizing)
-    return obj[keep]
-
-
-def _period_level(idx: pd.Index) -> "pd.Index | None":
-    if isinstance(idx, pd.MultiIndex):
-        return idx.get_level_values('period') if 'period' in idx.names else None
-    return idx if idx.name == 'period' else None
-
-
-def run_periods(s: SimpleNamespace) -> list:
-    """The periods of the capacity, retirement and cost tables (``s.d_realize_dispatch_or_invest``) in the run's
-    order: each solve's periods in solve order (``_solve_sets._solve_period_order``), solves in run order, first
-    appearance.  Period names are free labels: ``p5`` comes before ``p10`` when the solve has it first."""
-    return list(dict.fromkeys(str(d) for d in _period_level(s.d_realize_dispatch_or_invest)))
-
-
-def in_period_order(frame, s: SimpleNamespace):
-    """``frame`` (a DataFrame or Series) with the periods of its ``period`` index level in the run's order
-    (:func:`run_periods`; a period not there after them, by name) and, when it has a ``time`` level and every
-    (period, time) of it is a realized step (``s.dt_realize_dispatch``), the steps of a period in the order the run
-    realized them.  Period and step names are free labels (``p5`` before ``p10``, ``t9`` before ``t10``).  Only
-    those levels move: the rows of each run of equal levels before ``period`` are stably reordered, so a table
-    already in run order is unchanged.  Unchanged without a ``period`` level (or when not pandas)."""
-    index = getattr(frame, 'index', None)
-    if not isinstance(index, pd.Index) or 'period' not in (index.names or []) or len(index) < 2:
-        return frame
-    import numpy as np
-
-    periods = [str(d) for d in index.get_level_values('period')]
-    rank = {d: i for i, d in enumerate(run_periods(s))}
-    others = sorted(set(periods) - set(rank))
-    rank.update({d: len(rank) + i for i, d in enumerate(others)})
-    step = np.zeros(len(index), dtype=np.int64)
-    if 'time' in index.names:
-        realized = {(str(d), str(t)): i for i, (d, t) in enumerate(s.dt_realize_dispatch)}
-        pairs = list(zip(periods, (str(t) for t in index.get_level_values('time'))))
-        if all(pair in realized for pair in pairs):
-            step = np.array([realized[pair] for pair in pairs], dtype=np.int64)
-    position = index.names.index('period')
-    if position == 0:
-        block = np.zeros(len(index), dtype=np.int64)
-    else:
-        prefix = index.droplevel(list(range(position, index.nlevels))) if isinstance(index, pd.MultiIndex) else index
-        keys = list(prefix)
-        block = np.cumsum([0] + [keys[i] != keys[i - 1] for i in range(1, len(keys))])
-    order = np.lexsort((np.arange(len(index)), step, np.array([rank[d] for d in periods]), block))
-    if (order == np.arange(len(index))).all():
-        return frame
-    return frame.iloc[order]
+    if table.is_empty or not d_realize_invest.height:
+        return table
+    rows = table.rows.select("solve", "period").with_row_index("__row")
+    kept = pl.concat([rows.join(d_realize_invest, on="period", how="anti"), rows.join(d_realize_invest, on=["solve", "period"], how="semi")])
+    return table if kept.height == rows.height else table.at_rows(kept["__row"].sort())
 
 
 def _drop_unrealized_forecast_periods(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace) -> None:
@@ -239,44 +210,31 @@ def _drop_unrealized_forecast_periods(par: SimpleNamespace, s: SimpleNamespace, 
     A stochastic solve's forecast-branch periods (``s.forecast_period``) are never part of the
     realized timeline unless the solve realizes them (``s.d_realize_dispatch_or_invest``), yet the
     parameters, sets and dual variables of the solve carry rows for them.  Normal outputs hold realized
-    rows only, so those rows go here, before any calculation: every ``Series`` / ``DataFrame`` /
-    ``Index`` of ``par``, ``s`` and ``v`` with a ``period`` index level is cut with one ``isin``.
+    rows only, so those rows go here, before any calculation, from every table of ``par`` and ``v`` with a row level ``period`` and
+    every set of ``s`` with such a level.  The reports of ``v`` (long frames) are cut by the functions that read them.
     No-op for a solve without forecasts.
     """
-    forecast = getattr(s, 'forecast_period', None)
-    if forecast is None or len(forecast) == 0:
-        return
-    realized = set(_period_level(s.d_realize_dispatch_or_invest)) | set(_period_level(s.d_realized_period))
-    drop = [p for p in dict.fromkeys(_period_level(forecast)) if p not in realized]
+    drop = list(set(s.forecast_period["period"]) - set(s.d_realize_dispatch_or_invest["period"]) - set(s.d_realized_period["period"]))
     if not drop:
         return
-    for ns in (par, s, v):
-        for attr, obj in list(vars(ns).items()):
-            if attr == 'forecast_period':
-                continue
-            if isinstance(obj, (pd.Series, pd.DataFrame)):
-                periods = _period_level(obj.index)
-            elif isinstance(obj, pd.Index):
-                periods = _period_level(obj)
-            else:
-                continue
-            if periods is None:
-                continue
-            mask = periods.isin(drop)
-            if mask.any():
-                setattr(ns, attr, obj[~mask])
+    kept = ~pl.col("period").is_in(drop)
+    for namespace in (par, v):
+        for attr, table in vars(namespace).items():
+            if isinstance(table, ResultTable) and "period" in table.rows.columns:
+                setattr(namespace, attr, table.where(rows=kept))
+    for attr, members in vars(s).items():
+        if attr != "forecast_period" and isinstance(members, pl.DataFrame) and "period" in members.columns:
+            setattr(s, attr, members.filter(kept))
 
 
-def _co2_price_weighted(
-    v_dual: pd.DataFrame, step_duration: pd.Series, dt_realize_dispatch: pd.MultiIndex,
-) -> pd.DataFrame:
+def _co2_price_weighted(dual: ResultTable, step_duration: ResultTable, dt_realize_dispatch: pl.DataFrame) -> ResultTable:
     """Hour-weighted average of ``dual_co2_max_annual`` or ``dual_co2_max_cumulative`` across rolls (Q22).
 
     A period that straddles several rolling windows (the roll boundary
     falls inside the period, not at its edge) gets one dual per roll that
     touches it -- each roll's own sub-LP shadow price for its own slice of
-    the period.  ``keep='last'`` (the plain ``_V_DROP`` treatment every
-    other roll-overlapping dual gets) would report only the LAST roll's
+    the period.  The rule of every other roll-overlapping dual (the last
+    solve wins) would report only the LAST roll's
     price and silently drop every earlier roll's realized hours. Q22
     instead weights each roll's price by the hours THAT roll keeps
     (realizes) of the period, and averages.
@@ -287,37 +245,24 @@ def _co2_price_weighted(
     result for it) contributes zero weight and is excluded entirely.
 
     Deterministic / single-roll solves have exactly one (solve, period)
-    row per period, so the weight cancels and this is a no-op -- byte-
-    identical to the prior ``keep='last'`` dedup.
+    row per period, so the weight cancels and this is a no-op.
+
+    A period with zero realized weight across every roll that touches it
+    shouldn't happen for a genuinely realized period: it gets the plain mean.
     """
-    has_solve = 'solve' in v_dual.index.names
-    if v_dual.empty or not has_solve:
-        return v_dual.droplevel('solve') if has_solve else v_dual
-    sd_realized = step_duration[step_duration.index.isin(dt_realize_dispatch)]
-    weight = sd_realized.groupby(level=['solve', 'period']).sum()
-    weight = weight.reindex(v_dual.index, fill_value=0.0)
-    weighted = v_dual.mul(weight, axis=0)
-    num = weighted.groupby(level='period').sum()
-    den = weight.groupby(level='period').sum()
-    out = num.div(den, axis=0)
-    # Defensive: a period with zero total realized weight across every
-    # roll that touches it shouldn't happen for a genuinely realized
-    # period, but fall back to a plain mean rather than a silent 0/0 NaN.
-    zero_den = den.index[den == 0.0]
-    if len(zero_den) > 0:
-        plain = v_dual.groupby(level='period').mean()
-        out.loc[zero_den] = plain.loc[zero_den]
-    return out
+    if dual.is_empty or "solve" not in dual.rows.columns:
+        return of_last_solve(dual)
+    hours = (step_duration.factors().join(dt_realize_dispatch, on=["solve", "period", "time"], how="semi", maintain_order="left")
+             .group_by("solve", "period").agg(pl.col("value").sum()))
+    weight = dual.rows.join(hours, on=["solve", "period"], how="left", maintain_order="left").select(
+        "period", pl.col("value").fill_null(0.0))
+    weight = weight.select(pl.when(pl.col("value").sum().over("period") == 0.0).then(1.0).otherwise("value")).to_series()
+    return dual.average_rows(["period"], ResultTable.total(dual.rows, weight))
 
 
-def _trade_realized(v_trade: pd.DataFrame) -> pd.DataFrame:
-    """The ladder purchase the run realized per period: the solves' realized parts of it added up.  Each solve's
-    ``v_trade`` rows are already its realized part (``VariableSpec.realized_part``: the purchase over its steps of
-    the period × the part of it that its realized steps draw), so the rolls that each realize a part of a period add up and a
-    solve that realizes none of the period (a look-ahead, the upper solve of a nested one) adds 0."""
-    if 'solve' not in v_trade.index.names:
-        return v_trade
-    return v_trade.groupby(level='period', sort=False).sum()
+def _in_realized_steps(links: pl.DataFrame, steps: pl.DataFrame, *of: str) -> pl.DataFrame:
+    """The *links* of the realized *steps* without their solve, one per step (and *of*): the last solve's."""
+    return one_per(links.drop("solve").join(steps, on=["period", "time"], how="semi", maintain_order="left"), [*of, "period", "time"], keep="last")
 
 
 def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
@@ -327,128 +272,82 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     Returns (par, s, v) with the solve level removed in-place.
     """
     _drop_unrealized_forecast_periods(par, s, v)
+    without_solve = _WithoutSolve()
     for attr in _V_DROP:
-        obj = getattr(v, attr)
+        table = getattr(v, attr)
         if attr in _V_REALIZING_SOLVE:
-            obj = _keep_realizing_solve_rows(obj, s.d_realize_invest)
-        obj = obj.droplevel('solve')
+            table = _keep_realizing_solve_rows(table, s.d_realize_invest)
         # For rolling scenarios, keep only last solve's value per (period, time)
-        if obj.index.duplicated().any():
-            obj = obj[~obj.index.duplicated(keep='last')]
-        setattr(v, attr, obj)
+        setattr(v, attr, without_solve(table))
 
-    # trade: each roll's realized part of the period's purchase, added up (_trade_realized).
-    v.trade = _trade_realized(v.trade)
+    # trade (v_trade, commodity price ladder, #57): the ladder purchase the run realized per period.  Each solve's rows are
+    # already its realized part (``VariableSpec.realized_part``: the purchase over its steps of the period × the part of it that
+    # its realized steps draw), so the rolls that each realize a part of a period add up and a solve that realizes none of the
+    # period (a look-ahead, the upper solve of a nested one) adds 0.
+    v.trade = v.trade.sum_rows(["period"])
 
     # dual_co2_max_annual, dual_co2_max_cumulative (Q22): hour-weighted average across rolls instead
-    # of the plain keep='last' dedup above -- see _co2_price_weighted.
-    # par.step_duration / s.dt_realize_dispatch are still solve-indexed here
+    # of the last one's value -- see _co2_price_weighted.
+    # par.step_duration / s.dt_realize_dispatch still have their solves here
     # (their own drops happen further down).
     for attr in ('dual_co2_max_annual', 'dual_co2_max_cumulative'):
         setattr(v, attr, _co2_price_weighted(getattr(v, attr), par.step_duration, s.dt_realize_dispatch))
 
-    # Solve-only indexes (``dual_maxInvest_total`` became solve-only when its reader
-    # arity was fixed, ``dual_minInvest_total`` since they became one row per entity): collapse
-    # to a single row (last solve wins).
+    # One row per solve and no period (``dual_maxInvest_total`` became so when its reader
+    # arity was fixed, ``dual_minInvest_total`` since they became one row per entity): the last solve's.
     for attr in _V_SOLVE_ONLY:
-        obj = getattr(v, attr)
-        if not obj.empty:
-            last = obj.iloc[[-1]].copy()
-            last.index = pd.RangeIndex(1)
-            setattr(v, attr, last)
-        else:
-            setattr(v, attr, obj.reset_index(drop=True))
-
-    # v_angle: drop solve level only when non-empty (may be empty when no DC PF nodes)
-    if not v.angle.empty:
-        v.angle = v.angle.droplevel('solve')
-        if v.angle.index.duplicated().any():
-            v.angle = v.angle[~v.angle.index.duplicated(keep='last')]
+        table = getattr(v, attr)
+        setattr(v, attr, table.at_rows([table.rows.height - 1] if table.rows.height else []))
 
     for attr in _PAR_DROP:
-        obj = getattr(par, attr)
-        obj = obj.droplevel('solve')
-        if obj.index.duplicated().any():
-            obj = obj[~obj.index.duplicated(keep='last')]
-        setattr(par, attr, obj)
-
+        setattr(par, attr, without_solve(getattr(par, attr)))
     for attr in _PAR_DEDUP:
-        obj = getattr(par, attr)
-        obj = obj.droplevel('solve')
-        setattr(par, attr, obj[~obj.index.duplicated(keep='first')])
+        setattr(par, attr, without_solve(getattr(par, attr), "first"))
 
     # process_ramp_limit (solve, period): the ramp speeds of each solve's ramp-limit sets; the solve level stays (the
     # ramp envelope reads the row of the solve that realized each step, s.solve_period_time), the rows of a solve
     # that several rolls persist for one period are one.
-    rl = par.process_ramp_limit
-    if rl.index.duplicated().any():
-        par.process_ramp_limit = rl[~rl.index.duplicated(keep='last')]
+    limit = par.process_ramp_limit.rows.with_row_index("__row")
+    par.process_ramp_limit = par.process_ramp_limit.at_rows(one_per(limit, ["solve", "period"], keep="last")["__row"])
 
     # process_node_startup_energy is the same in every solve that has it; a solve whose reduce_unit_detail_method
-    # left out the start-ups has no value (NaN): the first value per period and (process, node).
-    se = getattr(par, 'process_node_startup_energy', None)
-    if se is not None and 'solve' in (se.index.names or ()):
-        se = se.droplevel('solve')
-        if not se.empty:
-            se = se.groupby(level='period', sort=False).first()
-        par.process_node_startup_energy = se
+    # left out the start-ups has no value (empty): the first value per period and (process, node).
+    par.process_node_startup_energy = par.process_node_startup_energy.first_rows(["period"])
 
     # complete_period_share_of_year — order-independent max-per-period
     # reduction (deterministic across multi-solve union order).  See
     # _reduce_share_per_period for the full rationale.
-    par.complete_period_share_of_year = _reduce_share_per_period(
-        par.complete_period_share_of_year
-    )
+    par.complete_period_share_of_year = _reduce_share_per_period(par.complete_period_share_of_year)
 
-    # Sets have varied special handling so are done individually
+    # (solve, period) of the realized dispatch and of the realized investments, for the solve label of the tables (#210).
     s.solve_period = s.d_realized_period
-    # (solve, period) of the realized investments, for the solve label of the investment tables (#210).
     s.solve_invest_period = s.d_realize_invest
     # Save per-timestep solve mapping before dropping (for correct re-join in CSV output)
     # For rolling scenarios, keep only the last solve's mapping per (period, time)
-    s.solve_period_time = s.dt_realize_dispatch
-    if s.solve_period_time.droplevel('solve').duplicated().any():
-        s.solve_period_time = s.solve_period_time[~s.solve_period_time.droplevel('solve').duplicated(keep='last')]
-    s.period__time_first = s.period__time_first.droplevel('solve')
-    s.period_first_of_solve = s.period_first_of_solve.droplevel('solve')
-    s.period_in_use = s.period_in_use.droplevel('solve').unique()
-    s.d_realize_dispatch_or_invest = s.d_realize_dispatch_or_invest.droplevel('solve').unique()
-    s.d_realize_invest = s.d_realize_invest.droplevel('solve').unique()
-    s.d_realized_period = s.d_realized_period.droplevel('solve').unique()
-    s.dt_realize_dispatch = s.dt_realize_dispatch.droplevel('solve').unique()
-    # For rolling scenarios, dtt/dtttdt have overlapping timesteps from different solves.
+    s.solve_period_time = one_per(s.dt_realize_dispatch, ["period", "time"], keep="last")
+    for attr in ("period__time_first", "period_first_of_solve", "period_in_use", "d_realize_dispatch_or_invest", "d_realize_invest", "d_realized_period",
+                 "dt_realize_dispatch",
+                 # The period labels of the stochastic fans (the investment costs inside a fan are reported at its labels).
+                 "fan_label_period",
+                 "ed_invest", "ed_divest", "edd_invest_commission", "edd_invest_in_construction"):
+        setattr(s, attr, getattr(s, attr).drop("solve").unique(maintain_order=True))
+    # For rolling scenarios, the links have overlapping timesteps from different solves.
     # Filter to only realized (period, time) pairs, keeping the last solve's mapping.
-    s.dtt = s.dtt.droplevel('solve')
-    dtt_pt = s.dtt.droplevel('t_previous')
-    s.dtt = s.dtt[dtt_pt.isin(s.dt_realize_dispatch) & ~dtt_pt.duplicated(keep='last')]
-    s.ramp_link = s.ramp_link.droplevel('solve')
-    ramp_pt = s.ramp_link.droplevel(['period_previous', 'time_previous'])
-    s.ramp_link = s.ramp_link[ramp_pt.isin(s.dt_realize_dispatch) & ~ramp_pt.duplicated(keep='last')]
-    s.ramp_carry = s.ramp_carry.droplevel('solve')
-    carry_pt = s.ramp_carry.droplevel(['period_previous', 'time_previous'])
-    s.ramp_carry = s.ramp_carry[carry_pt.isin(s.dt_realize_dispatch) & ~carry_pt.duplicated(keep='last')]
+    for attr in ("dtt", "ramp_link", "ramp_carry", "dtttdt"):
+        setattr(s, attr, _in_realized_steps(getattr(s, attr), s.dt_realize_dispatch))
     # node_state_prev (node, period, time, period_prev, time_prev): the step whose state each storage step starts
     # from in the storage balance; the realized steps, the last solve's link per (node, period, time).
-    s.node_state_prev = s.node_state_prev.droplevel('solve')
-    prev_npt = s.node_state_prev.droplevel(['period_prev', 'time_prev'])
-    prev_pt = prev_npt.droplevel('node')
-    s.node_state_prev = s.node_state_prev[prev_pt.isin(s.dt_realize_dispatch) & ~prev_npt.duplicated(keep='last')]
-    s.dtttdt = s.dtttdt.droplevel('solve')
-    dtttdt_pt = s.dtttdt.droplevel(['t_previous', 't_previous_within_timeset', 'd_previous', 't_previous_within_solve'])
-    s.dtttdt = s.dtttdt[dtttdt_pt.isin(s.dt_realize_dispatch) & ~dtttdt_pt.duplicated(keep='last')]
-    s.ed_invest = s.ed_invest.droplevel('solve').unique().join(s.d_realize_invest, how='inner')
-    s.ed_divest = s.ed_divest.droplevel('solve').unique().join(s.d_realize_invest, how='inner')
-    # The period labels of the stochastic fans (the investment costs inside a fan are reported at its labels).
-    s.fan_label_period = s.fan_label_period.droplevel('solve').unique()
+    s.node_state_prev = _in_realized_steps(s.node_state_prev, s.dt_realize_dispatch, "node")
+    for attr in ("ed_invest", "ed_divest"):
+        setattr(s, attr, getattr(s, attr).join(s.d_realize_invest, on="period", how="semi", maintain_order="left"))
     # Lead-time sets are keyed by the realized investment DECISION
     # (period_invest); the period the capacity comes online or is in
     # construction may be a look-ahead period of the deciding solve.  A
     # recourse fan decides at its branch periods; its branch-weighted
     # investment is at the label (``v.invest_fan``), so the labels that hold
     # one are decisions too.
-    realized_invest = set(s.d_realize_invest) | set(v.invest_fan.index)
-    for attr, decision in (('edd_invest_commission', 'period_invest'), ('edd_invest_in_construction', 'period_invest')):
-        idx = getattr(s, attr).droplevel('solve').unique()
-        setattr(s, attr, idx[idx.get_level_values(decision).isin(realized_invest)])
+    decided = pl.concat([s.d_realize_invest, v.invest_fan.rows.select("period")]).rename({"period": "period_invest"})
+    for attr in ("edd_invest_commission", "edd_invest_in_construction"):
+        setattr(s, attr, getattr(s, attr).join(decided, on="period_invest", how="semi", maintain_order="left"))
 
     return par, s, v

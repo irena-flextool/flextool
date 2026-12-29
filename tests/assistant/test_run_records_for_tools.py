@@ -767,7 +767,7 @@ def test_compare_runs_reads_the_comparison_file_once(tmp_path: Path, tests_db: P
 
 
 def test_a_comparison_rewritten_during_the_read_is_not_used(tmp_path: Path, tests_db: Path, monkeypatch) -> None:
-    from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
+    from tests._support.result_frames import read_lean_parquet, write_lean_parquet
 
     project, _ = _comparison_project(tmp_path, tests_db)
     _build_comparison(project)
@@ -1080,8 +1080,8 @@ def test_a_run_of_a_later_flextool_is_read_with_a_warning(tmp_path: Path, tests_
     write_status_atomic(folder, status)
     ctx = make_context(project)
     entry = _listed(ctx)["new_1"]
-    warning = (f"These results were written by a later FlexTool (FlexTool 4.9.0, results format 3; this is "
-               f"FlexTool {flextool_version_label()}, results format 2): FlexTool shows them as far as it can, and some plots "
+    warning = (f"These results were written by a later FlexTool (FlexTool 4.9.0, results format 4; this is "
+               f"FlexTool {flextool_version_label()}, results format 3): FlexTool shows them as far as it can, and some plots "
                "or tables may be missing or wrong; update FlexTool to see them fully")
     assert (entry["results_usable"], entry["results_warning"]) == (True, warning)
     assert _runs.resolve_run(ctx, "new_1").run_notes == [warning]

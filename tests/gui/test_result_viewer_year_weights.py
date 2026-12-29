@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from flextool.gui.result_viewer import ResultViewer
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from flextool.plot_outputs.config import PlotConfig
 
 YEARS = {"A": [2.0, 3.0], "B": [1.0, 1.0]}

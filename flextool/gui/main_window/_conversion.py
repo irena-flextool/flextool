@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 
 from flextool._child_python import SAFE_PATH_FLAG, pip_env
@@ -52,6 +53,12 @@ def migrate_new_database_cmd(db_path: Path | str) -> list[str]:
     (``flextool-migrate-database --new-database``): run as a step of the job, so the notes the migration steps print
     (values they moved or removed) are in the job's log."""
     return [sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_migrate_database", str(db_path), "--new-database"]
+
+
+def export_flag_args(flags: Iterable[str]) -> list[str]:
+    """The export flags *flags* (names of ``read_self_describing_excel.EXPORT_FLAGS``) as arguments of
+    ``cmd_export_to_tabular``."""
+    return [f"--{flag.replace('_', '-')}" for flag in flags]
 
 
 class ConversionMixin:
@@ -263,7 +270,8 @@ class ConversionMixin:
         Round-trips through a temporary SQLite database:
         old xlsx → temp sqlite (import + migrate) → updated xlsx.  The workbook as it was is kept beside it as
         ``<stem>.v<version>.bak.xlsx`` (``migration_backup.kept_workbook_path``; not listed as an input source), and
-        the export writes a work file in ``intermediate/`` that replaces the workbook only when it is complete.
+        the export writes a work file in ``intermediate/`` that replaces the workbook only when it is complete.  It
+        leaves out the empty sheets and columns when the export of the old workbook did (``info.export_flags``).
         """
         from flextool.gui.execution_manager import JobType
         from flextool.process_inputs import (
@@ -309,6 +317,7 @@ class ConversionMixin:
             tmp_db_url,
             str(work_xlsx),
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
+            *export_flag_args(info.export_flags),
         ]
 
         # Initialize the temp database (and migrate it up to the workbook's version)
@@ -418,16 +427,20 @@ class ConversionMixin:
         target_xlsx = input_dir / f"{stem}.xlsx"
 
         # Ask first: the conflict answer below replaces or renames a file, which a Cancel here must not do.
-        if message_box.ask(
+        answer, only_needed = message_box.ask_with_option(
             self, "Convert to Excel?",
             f"'{source_name}' becomes an Excel input source. The database is moved to the 'converted' folder, "
             "so nothing is lost.",
+            option="Only needed sheets and parameters",
             buttons=(("Convert", "convert"), ("Cancel", None)), docs=_DOCS_EXCEL,
-        ) != "convert":
+        )
+        if answer != "convert":
             return
 
         if not self._resolve_file_conflict(target_xlsx):
             return
+
+        from flextool.process_inputs.read_self_describing_excel import EXPORT_FLAGS
 
         db_url = sqlite_url_string(sqlite_path)
         cmd = [
@@ -436,6 +449,7 @@ class ConversionMixin:
             db_url,
             str(target_xlsx),
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
+            *export_flag_args(EXPORT_FLAGS if only_needed else ()),
         ]
 
         self._run_conversion_subprocess(

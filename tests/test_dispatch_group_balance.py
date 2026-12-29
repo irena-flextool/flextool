@@ -30,19 +30,32 @@ Node ev_battery alone: charger 42 / 9, charge -42 / discharge 11: stack 0 / 20 =
 Node west alone: 553.667 - 46.667 = 507; 405 + 100 - 10 - 5 = 490 = demand.
 """
 import pandas as pd
+import polars as pl
 import pytest
 
+from flextool.result_table import ResultTable
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
-from flextool.scenario_comparison.dispatch_data import prepare_dispatch_data, prepare_node_dispatch_data
+from flextool.scenario_comparison import dispatch_data
+from tests._support.result_frames import frame, members, table
 
 SCEN = "s"
 GROUP = "g"
 STEPS = pd.MultiIndex.from_tuples([("p", "t1"), ("p", "t2")], names=["period", "time"])
 
 
-def _frame(columns: dict[tuple, list[float]], names: list[str]) -> pd.DataFrame:
+def prepare_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_dispatch_data(*args, **kwargs))
+
+
+def prepare_node_dispatch_data(*args, **kwargs) -> tuple:
+    """The flows (a DataFrame) and the demand (a Series) of ``dispatch_data.prepare_node_dispatch_data``."""
+    return tuple(None if made is None else frame(made) for made in dispatch_data.prepare_node_dispatch_data(*args, **kwargs))
+
+
+def _frame(columns: dict[tuple, list[float]], names: list[str]) -> ResultTable:
     cols = pd.MultiIndex.from_tuples([(SCEN, *k) for k in columns], names=["scenario", *names])
-    return pd.DataFrame(list(zip(*columns.values())), index=STEPS, columns=cols)
+    return table(pd.DataFrame(list(zip(*columns.values())), index=STEPS, columns=cols))
 
 
 def _results() -> TimeSeriesResults:
@@ -60,8 +73,8 @@ def _results() -> TimeSeriesResults:
     return res
 
 
-def _rows(rows: list[dict]) -> pd.DataFrame:
-    return pd.DataFrame([{**r, "scenario": SCEN} for r in rows]).set_index("scenario")
+def _rows(rows: list[dict]) -> pl.DataFrame:
+    return members(pd.DataFrame([{**r, "scenario": SCEN} for r in rows]))
 
 
 def _mappings() -> DispatchMappings:
@@ -115,6 +128,44 @@ def test_a_built_in_storage_is_not_taken_as_a_storage_node():
     assert sorted(df.columns) == ["n charge", "n discharge", "pv"]
     assert demand.tolist() == pytest.approx([6.0, 6.0])
     assert _stack(df) == pytest.approx([6.0, 6.0])
+
+
+@pytest.mark.parametrize("banded, bands", [
+    ({"link": "link", "link (storage)": "link"}, {"links import": [8.0, 1.0]}),
+    ({"link": "link"}, {"links import": [3.0, 5.0], "link discharge": [5.0, 0.0], "link charge": [0.0, -4.0]}),
+    ({"link (storage)": "link"}, {"links import": [5.0, 0.0], "links export": [0.0, -4.0], "link import": [3.0, 5.0]})])
+def test_a_storage_and_a_connection_of_one_name_in_a_flow_group(banded, bands):
+    """The connection link brings 3 and 5 MW to node west, the storage link gives 5 and takes 4: the band *links* has the flows of its members, and the
+    other is drawn by itself.  The storage's own name stands in the level ``connection``."""
+    res = TimeSeriesResults()
+    res.connection_leftward_dt_eee = _frame({("link", "west"): [3.0, 5.0]}, ["process", "node"])
+    res.storage_node_flow_dt_ee = _frame({("link", "west"): [5.0, -4.0]}, ["storage", "node"])
+    res.node_inflow__dt = _frame({("west",): [-8.0, -1.0]}, ["node"])
+    m = DispatchMappings()
+    m.dispatch_groups = _rows([{"group": GROUP}])
+    m.group_node = _rows([{"group": GROUP, "node": "west"}])
+    m.processGroup_Connection = _rows([{"group": GROUP, "group_aggregate": "links"}])
+    m.processGroup_connection_to_node_members = _rows(
+        [{"group": GROUP, "group_aggregate": "links", "process": name, "connection": own, "node": "west"} for name, own in banded.items()])
+    if "link" not in banded:
+        m.not_in_aggregate_connection_to_node = _rows([{"group": GROUP, "process": "link", "connection": "link", "node": "west"}])
+    df, _ = prepare_dispatch_data(res, m, SCEN, GROUP)
+    assert {name: values.tolist() for name, values in df.items()} == bands
+
+
+def test_a_storage_whose_own_name_ends_as_a_storage_in_a_flow_group():
+    """No unit or connection is called "Battery", so the storage "Battery (storage)" has its own name in every table."""
+    name = "Battery (storage)"
+    res = TimeSeriesResults()
+    res.storage_node_flow_dt_ee = _frame({(name, "west"): [5.0, -4.0]}, ["storage", "node"])
+    res.node_inflow__dt = _frame({("west",): [-5.0, 4.0]}, ["node"])
+    m = DispatchMappings()
+    m.dispatch_groups = _rows([{"group": GROUP}])
+    m.group_node = _rows([{"group": GROUP, "node": "west"}])
+    m.processGroup_Connection = _rows([{"group": GROUP, "group_aggregate": "links"}])
+    m.processGroup_connection_to_node_members = _rows([{"group": GROUP, "group_aggregate": "links", "process": name, "connection": name, "node": "west"}])
+    df, _ = prepare_dispatch_data(res, m, SCEN, GROUP)
+    assert {column: values.tolist() for column, values in df.items()} == {"links import": [5.0, 0.0], "links export": [0.0, -4.0]}
 
 
 def test_an_error_in_the_data_raises():

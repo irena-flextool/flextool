@@ -64,7 +64,7 @@ def test_a_failed_variable_writer_stops_write_all_variables(monkeypatch):
     monkeypatch.setattr(_write_all, "write_variable", _raise)
     with pytest.raises(_Injected):
         _write_all.write_all_variables(mock.MagicMock(), solve_name="s", block=mock.MagicMock(),
-                                       specs=[SimpleNamespace(name="v_flow", output_name=None)])
+                                       specs=[SimpleNamespace(name="v_flow", output_name=None, source="col_value")])
 
 
 # ---------------------------------------------------------------------------
@@ -177,13 +177,16 @@ def test_xpress_slx_lists_non_zero_values_only(tmp_path):
 
 def test_debug_dump_writes_its_file_and_leaves_stdout_alone(tmp_path):
     """The dump redirected ``sys.stdout`` without ``finally``: a failure in it left stdout redirected."""
-    import pandas as pd
+    import polars as pl
 
     from flextool.process_outputs.write_outputs import print_namespace_structure
+    from flextool.result_table import ResultTable
 
     out = tmp_path / "namespace_structure.txt"
-    print_namespace_structure((("r", SimpleNamespace(costs=pd.DataFrame({"a": [1.0]}))),), out)
-    assert "r.costs" in out.read_text(encoding="utf-8")
+    costs = ResultTable.total(pl.DataFrame({"period": ["p1"]}), pl.Series([1.0]))
+    print_namespace_structure((("r", SimpleNamespace(costs=costs, steps=pl.DataFrame({"period": ["p1"]}))),), out)
+    dumped = out.read_text(encoding="utf-8")
+    assert "r.costs\nType: result table\nSize: 1 x 1" in dumped and "r.steps\nType: frame" in dumped
 
     class _Broken:
         @property

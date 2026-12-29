@@ -340,23 +340,6 @@ def compute_step(
     )
 
 
-def _dt_slack_lookup(
-    assess_dir: Path,
-) -> dict[str, dict[tuple[str, str], float]]:
-    """Read ``node_slack_up_dt_e`` into a ``{node: {(period, time): slack}}``
-    lookup for the timed sizer (drops null / zero cells)."""
-    out: dict[str, dict[tuple[str, str], float]] = {}
-    for node, frame in read_residual_unserved_dt(assess_dir).items():
-        cells: dict[tuple[str, str], float] = {}
-        for period, time_, value in frame.itertuples(index=False):
-            v = float(value)
-            if v != 0.0:
-                cells[(str(period), str(time_))] = v
-        if cells:
-            out[str(node)] = cells
-    return out
-
-
 def _copy_adders(
     adders: "dict[str, float | dict[tuple[str, str], float]]",
 ) -> "dict[str, float | dict[tuple[str, str], float]]":
@@ -552,7 +535,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         penalty_total, penalty_by_node = read_slack_penalty(run.assess_dir)
         # The per-cell stress profile is only needed for timed sizing.
         dt_slack = (
-            _dt_slack_lookup(run.assess_dir)
+            read_residual_unserved_dt(run.assess_dir)
             if config.sizing == "timed"
             else None
         )

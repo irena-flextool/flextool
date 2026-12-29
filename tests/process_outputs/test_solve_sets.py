@@ -79,8 +79,6 @@ def test_the_sets_of_the_model_have_one_order(scenario_run) -> None:
     their columns from them, and results are sums over them."""
     from dataclasses import fields, replace
 
-    import pandas as pd
-
     from flextool.process_outputs.read_sets import read_sets
     from tests._support.load import load_scenario
 
@@ -91,8 +89,8 @@ def test_the_sets_of_the_model_have_one_order(scenario_run) -> None:
     for canonical in (True, False):                                # without them the arcs tell the sources and sinks
         more = {} if canonical else dict.fromkeys(arcs[1:3])
         one, other = (read_sets(replace(d, **more), None) for d in (data, turned))
-        for name in ("entity", "process", "process_VRE", "process_source", "process_sink", "process_method", "process__ct_method"):
-            members = getattr(one, name).tolist()
-            assert members == getattr(other, name).tolist(), name
-            assert isinstance(getattr(one, name), pd.Index) and (name == "entity" or members == sorted(members)), name
+        for name in ("process", "process_VRE", "process_source", "process_sink", "process_method", "process__ct_method"):
+            members = getattr(one, name).rows()
+            assert members == getattr(other, name).rows(), name
+            assert members == sorted(members), name
         assert len(one.process) > 3 and len(one.process_VRE) and len(one.process_source)

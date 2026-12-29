@@ -1,23 +1,25 @@
 import logging
 import os
 import time
-import warnings
 from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend; must precede any pyplot import
-import pandas as pd
 import polars as pl
 from flextool import project_paths
 from flextool import run_record
 from flextool._yaml_file import load_yaml_file
 from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOLVE_SUMMARY_START as SOLVE_SUMMARY_START
 
-from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_lean_parquet
+from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_result_table
 from flextool.process_outputs._sheet_names import excel_sheet_name
-from flextool.process_outputs._excel_writer import as_frame, reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._csv_tables import csv_header, value_headers, write_table_csv
+from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._no_duals import log_solves_without_duals
+from flextool.process_outputs._run_order import RunOrder
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
-from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, period_solve_labels
+from flextool.process_outputs.spinedb_replay import LAST_SOLVE_TABLE, build_replay_s, last_solve_note, last_solve_with_steps
+from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, SolveLabels, period_solve_labels
 from flextool.process_outputs._output_meta import (
     datapackage_resource,
     derive_column_meta,
@@ -78,8 +80,6 @@ from flextool.process_outputs.out_storage import (
     storage_state_rp,
     storage_usage,
 )
-from flextool.process_outputs._solver_noise import without_negative_zero
-from flextool.process_outputs.drop_levels import in_period_order
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
     read_parameters_static,
@@ -89,6 +89,7 @@ from flextool.process_outputs.read_variables import read_variables
 from flextool.process_outputs.persist_realized_slice import over_all_solves
 from flextool.process_outputs.roll_store import StoredRolls
 from flextool.common_utils.viewer_failures import ViewerFailures
+from flextool.result_table import ResultTable
 from flextool.process_outputs.write_spinedb import write_spinedb
 from flextool.sqlite_url import sqlite_url_string
 
@@ -105,6 +106,11 @@ from flextool.process_outputs._solve_summary import (
     summary_solve_text,
     write_summary_csv,
 )
+
+
+#: Whether the sheets of a scenario's workbook have the column ``solve`` that a run's CSV files have (#1172).  The results
+#: database names the solve of every value either way.
+SOLVE_COLUMN_IN_WORKBOOK = False
 
 
 def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> str:
@@ -131,20 +137,10 @@ def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> st
     return csv_filename
 
 
-def _replay_table(path: str) -> "pd.DataFrame | pd.Series | pd.Index":
-    """A result table read back from its parquet in the shape the solve held it (the parquet writer below
-    prepends a ``scenario`` level to a frame or Series and a ``scenario`` column to an Index): a Series stays a
-    Series (without a name) also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
-    loses its ``scenario`` level."""
-    df = read_lean_parquet(path)
-    if list(df.columns.names) == ['scenario']:
-        return df.squeeze(axis='columns').rename(None)
-    if df.columns.nlevels == 1:
-        dims = df.drop(columns='scenario')
-        if dims.shape[1] == 1:
-            return pd.Index(dims.iloc[:, 0], name=dims.columns[0])
-        return pd.MultiIndex.from_frame(dims)
-    return df.droplevel('scenario', axis=1)
+def _replay_table(path: str) -> ResultTable:
+    """The result table in the parquet file *path* as the run held it: without the level ``scenario`` that the parquet writer
+    below adds."""
+    return read_lean_parquet(path).without_first_level()
 
 
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
@@ -220,11 +216,9 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
             continue
         if df_pl.is_empty() or df_pl.width == 0:
             continue
-        col0 = df_pl.columns[0]
-        vals = df_pl.select(col0).to_series().drop_nulls().to_list()
-        if not vals:
-            continue
-        setattr(s, attr, pd.Index(vals, name='group'))
+        groups = df_pl.select(pl.nth(0).cast(pl.String).alias("group")).drop_nulls()
+        if groups.height:
+            setattr(s, attr, groups)
 
     # --- flowGroup membership (group_process_node) ---------------------------
     # ``read_sets`` hardcodes ``s.group_process_node`` empty (no FlexData
@@ -236,22 +230,17 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     # correct tolerant behaviour for a group-less model.
     gpn_pl = _provider_get(provider, "input/flowGroup__process__node")
     if gpn_pl is not None and not gpn_pl.is_empty() and gpn_pl.width >= 3:
-        gpn = gpn_pl.to_pandas()
-        gpn.columns = ['group', 'process', 'node']
-        s.group_process_node = pd.MultiIndex.from_frame(
-            gpn[['group', 'process', 'node']], names=['group', 'process', 'node'])
+        s.group_process_node = gpn_pl.select(pl.nth(i).cast(pl.String).alias(level) for i, level in enumerate(('group', 'process', 'node')))
 
     # --- group membership of units and connections (group_process) ----------
     # ``read_sets`` leaves ``s.group_process`` empty (no FlexData field carries it); the Provider key
     # ``input/group__process`` (group__unit ∪ group__connection) is the membership the input_sets table reports.
     gp_pl = _provider_get(provider, "input/group__process")
     if gp_pl is not None and not gp_pl.is_empty() and gp_pl.width >= 2:
-        gp = gp_pl.select(pl.all().cast(pl.Utf8)).to_pandas().iloc[:, :2]
-        gp.columns = ['group', 'process']
-        s.group_process = pd.MultiIndex.from_frame(gp, names=['group', 'process'])
+        s.group_process = gp_pl.select(pl.nth(i).cast(pl.String).alias(level) for i, level in enumerate(('group', 'process')))
 
     # --- 12 nodeGroupDispatch__* arc-union sets (from solve_data/) -----------
-    # Each entry: (attr-on-s, filename, csv→multi-index column map).
+    # Each entry: (attr-on-s, filename, csv column → level map).
     # The column map is ``[(csv_col, level_name), ...]`` — same CSV column may
     # appear under multiple level names (e.g. ``unit`` populates both
     # ``process`` and ``unit`` in the unit-aggregator sets where process==unit).
@@ -318,18 +307,12 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
         df_pl = _provider_get(provider, f"solve_data/{stem}")
         if df_pl is None or df_pl.is_empty():
             continue
-        df = df_pl.to_pandas()
         # Skip if frame is missing any required source column.
-        csv_cols = [c for c, _ in col_map]
-        if not all(c in df.columns for c in csv_cols):
-            continue
-        level_names = [lvl for _, lvl in col_map]
-        arrays = [df[c].tolist() for c, _ in col_map]
-        mi = pd.MultiIndex.from_arrays(arrays, names=level_names)
-        setattr(s, attr, mi)
+        if all(c in df_pl.columns for c, _ in col_map):
+            setattr(s, attr, df_pl.select(pl.col(c).cast(pl.String).alias(level) for c, level in col_map))
 
 
-def _group_entity_invest(provider) -> pd.DataFrame:
+def _group_entity_invest(provider) -> pl.DataFrame:
     """``{(g, e) in group_entity : g in group_invest}`` — the GMPL definition (``flextool.mod``
     l.5194-5198), read from the sub-solve's :class:`FlexDataProvider` snapshot.
 
@@ -341,7 +324,7 @@ def _group_entity_invest(provider) -> pd.DataFrame:
     either side gives an empty ``(group, entity)`` frame.
     """
     from flextool.engine.preprocess._provider_io import _provider_get
-    empty = pd.DataFrame(columns=["group", "entity"])
+    empty = pl.DataFrame(schema={"group": pl.String, "entity": pl.String})
     ge = _provider_get(provider, "solve_data/group_entity")
     if ge is None or ge.is_empty() or ge.width < 2:
         return empty
@@ -352,19 +335,15 @@ def _group_entity_invest(provider) -> pd.DataFrame:
         pl.col("group").cast(pl.Utf8), pl.col("entity").cast(pl.Utf8),
     )
     gi = gi.rename({gi.columns[0]: "group"}).with_columns(pl.col("group").cast(pl.Utf8))
-    joined = ge.join(gi.select("group"), on="group", how="semi")
-    if joined.is_empty():
-        return empty
-    return joined.select(["group", "entity"]).to_pandas()
+    return ge.join(gi.select("group"), on="group", how="semi", maintain_order="left").select("group", "entity")
 
 
-def _rp_block_first(flex_data) -> "pd.MultiIndex | None":
+def _rp_block_first(flex_data) -> "pl.DataFrame | None":
     """``(period, time)`` of the representative-block starts of the solve at hand (``None`` when unknown)."""
     frame = getattr(flex_data, "rp_block_first", None) if flex_data is not None else None
     if frame is None:
         return None
-    rows = frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique()
-    return pd.MultiIndex.from_arrays([rows["d"].to_list(), rows["t"].to_list()], names=["period", "time"])
+    return frame.select(pl.col("d").cast(pl.Utf8).alias("period"), pl.col("t").cast(pl.Utf8).alias("time")).unique()
 
 
 def _read_outputs(
@@ -423,15 +402,10 @@ def log_time(log_string, start, timing_recorder=None):
 
 
 def print_namespace_structure(namespaces, output_file):
-    """Write the structure of each ``(name, namespace)`` of *namespaces* (its frames, series and indexes: type, shape,
-    index, a few columns or values, dtypes) to *output_file* (the ``debug`` dump of :func:`write_outputs`)."""
-    import pandas as pd
-
-    def format_list(items, max_n=3):
-        items_list = list(items)
-        if len(items_list) <= max_n:
-            return items_list
-        return items_list[:max_n] + [f'... ({len(items_list)} total)']
+    """Write the structure of each ``(name, namespace)`` of *namespaces* (its result tables and frames of labels: size, levels and a few
+    columns or rows) to *output_file* (the ``debug`` dump of :func:`write_outputs`)."""
+    def first(items: list, count: int = 3) -> list:
+        return items if len(items) <= count else [*items[:count], f"... ({len(items)} total)"]
 
     with open(output_file, 'w', encoding='utf-8') as f:
         for name, namespace in namespaces:
@@ -440,22 +414,11 @@ def print_namespace_structure(namespaces, output_file):
                     continue
                 obj = getattr(namespace, attr_name)
                 print(f"\n{name}.{attr_name}", file=f)
-                if isinstance(obj, pd.DataFrame):
-                    print("Type: DataFrame", file=f)
-                    print(f"Shape: {obj.shape}", file=f)
-                    print(f"Index: {obj.index.names if hasattr(obj.index, 'names') else 'default'}", file=f)
-                    print(f"Columns: {format_list(obj.columns)}", file=f)
-                    print(f"Dtypes:\n{obj.dtypes}", file=f)
-                elif isinstance(obj, pd.Series):
-                    print("Type: Series", file=f)
-                    print(f"Shape: {obj.shape}", file=f)
-                    print(f"Index: {obj.index.name or 'default'}", file=f)
-                    print(f"Dtype: {obj.dtype}", file=f)
-                elif isinstance(obj, pd.Index):
-                    print("Type: Index", file=f)
-                    print(f"Name: {obj.name}", file=f)
-                    print(f"Values: {format_list(obj)}", file=f)
-                    print(f"Dtype: {obj.dtype}", file=f)
+                if isinstance(obj, ResultTable):
+                    print(f"Type: result table\nSize: {obj.rows.height} x {obj.values.width}\nRows: {obj.rows.columns}", file=f)
+                    print(f"Columns: {obj.columns.columns} {first(list(obj.column_labels))}", file=f)
+                elif isinstance(obj, pl.DataFrame):
+                    print(f"Type: frame\nSize: {obj.height} x {obj.width}\nLevels: {obj.columns}\nFirst: {first(obj.head(4).rows())}", file=f)
 
 
 # List of all output functions
@@ -650,7 +613,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         f"plot_rows={plot_rows}, output_location={output_location}"
     )
 
-    warnings.filterwarnings('ignore', category=pd.errors.PerformanceWarning)
     start = time.perf_counter()
 
     # Load output configuration from YAML or create from single_result
@@ -719,6 +681,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         results = {}
         # {period: solve} of the realized investments, from the investment tables' footers (#210).
         replay_invest_labels: dict[str, str] = {}
+        replay_last_solve: str | None = None        # when no time step names it (last_solve_note)
         for filename in os.listdir(parquet_dir):
             if filename.endswith('.parquet') and filename != TIMELINE_BREAKS_FILE:
                 key = filename[:-8]  # Remove '.parquet' extension
@@ -726,6 +689,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 results[key] = _replay_table(filepath)
                 if key in INVESTMENT_PERIOD_TABLES:
                     replay_invest_labels.update(read_lean_parquet_solve_labels(filepath))
+                elif key == LAST_SOLVE_TABLE:
+                    replay_last_solve = next(iter(read_lean_parquet_solve_labels(filepath).values()), None)
         # The units the run that wrote the parquets resolved: each table's footer first, then the node units of
         # its _unit_context.json (none: every node is MWh) for what the footers do not hold.
         unit_ctx = replay_unit_context(parquet_dir)
@@ -742,12 +707,13 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             flex_data_provider=flex_data_provider,
             dispatch_required=not last_solve_investment_only,
         )
+        log_solves_without_duals(rolls)
         start = log_time("Read flextool outputs", start, timing_recorder)
         # The periods of Benders solves without their final solve result (their markers).  No solve of the run has
         # a dispatch and such a Benders solve gave the results: only the tables of INVESTMENT_ONLY_OUTPUTS.
         from flextool.process_outputs._no_dispatch_periods import read_benders_periods
         benders_periods = read_benders_periods(rolls)
-        no_dispatch = bool(benders_periods) and len(s.dt_realize_dispatch) == 0
+        no_dispatch = bool(benders_periods) and s.dt_realize_dispatch.height == 0
         if no_dispatch:
             output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
         # The node units and the nodes each result column carries; empty when every node is MWh.  Every
@@ -760,13 +726,13 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         s.reduced_cells = reduced_cells_of(s, read_reduced_markers(rolls))
 
         # Pre-process results to be closer to what needed for output writing
-        r = post_process_results(par, s, v)
+        given = post_process_results(par, s, v)
         # W5: input burnt above the part-load curve of a multi-line piecewise_linear unit (realized steps).
         from flextool.process_outputs.calc_piecewise import warn_piecewise_excess
-        warn_piecewise_excess(par, s, unit_ctx.node_units)
+        warn_piecewise_excess(given[0], given[1], unit_ctx.node_units)
         start = log_time("Post-processed outputs", start, timing_recorder)
         try:
-            summary_text = summary_solve_text(par, s, v, r, investment_only=no_dispatch)
+            summary_text = summary_solve_text(*given, investment_only=no_dispatch)
         except Exception as exc:  # noqa: BLE001 - the console summary must not fail a run that writes no CSV
             logging.warning("The solve summary could not be built: %s", exc)
 
@@ -774,17 +740,18 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # representative-block starts, periods that do not continue the previous one).
         from flextool.process_outputs._timeline_breaks import timeline_breaks
         break_index = timeline_breaks(
-            s.dt_realize_dispatch, s.ramp_link,
+            given[1].dt_realize_dispatch, given[1].ramp_link,
             block_first=_rp_block_first(flex_data), scenario=scenario_name)
 
         # Call the final processing functions for each category of outputs
         # and make a dict of dataframes to hold final results
         output_funcs = output_funcs or ALL_OUTPUTS
 
-        all_results = {}
+        all_results: dict[str, ResultTable] = {}
         investment_tables: set[str] = set()
+        order = RunOrder(given[1])
         for func in output_funcs:
-            func_results = func(par, s, v, r, debug)
+            func_results = func(*given, debug)
             if not func_results:
                 continue
 
@@ -792,10 +759,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             if not isinstance(func_results, list):
                 func_results = [func_results]
 
-            for result_df, table_name in func_results:
-                # Use excel_sheet as the key to allow multiple outputs per function.  Period rows in the run's
-                # order, not by name (``p5`` before ``p10``); a zero is written without a sign.
-                all_results[table_name] = without_negative_zero(in_period_order(result_df, s))
+            for result, table_name in func_results:
+                # Period rows in the run's order, not by name (``p5`` before ``p10``); a zero is written without a sign.
+                all_results[table_name] = order.sorted(result).without_negative_zero()
                 if func in INVESTMENT_ONLY_OUTPUTS:
                     investment_tables.add(table_name)
 
@@ -803,12 +769,13 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # dispatch no operation and penalty cost categories); a run without a dispatch period writes no dispatch
         # table that has no row.
         from flextool.process_outputs._no_dispatch_periods import apply_no_dispatch_periods
-        operational = set(getattr(all_results.get("costs_dt_p"), "columns", ())) | {"capacity margin penalty"}
+        costs = all_results.get("costs_dt_p")
+        operational = set(() if costs is None else costs.column_labels) | {"capacity margin penalty"}
         all_results = apply_no_dispatch_periods(all_results, s, benders_periods,
                                                 investment_tables=investment_tables, operational=operational)
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
         mask_reduced_cells(all_results, s.reduced_cells)
-        hide_internal_entities(all_results, s)
+        hide_internal_entities(all_results, given[1])
         results = all_results
         start = log_time("Formatted for output", start, timing_recorder)
 
@@ -841,29 +808,22 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 if os.path.isfile(file_path):
                     os.remove(file_path)
 
-        for name, df in results.items():
+        for name, table in results.items():
             col_meta = None
             table_row_units = None
-            if isinstance(df, (pd.MultiIndex, pd.Index)):
-                df = df.to_frame(index=False)
-                df.insert(0, 'scenario', scenario_name)
-            else:
-                # Derive per-column unit/semantics from the leaf columns
-                # (before the scenario level is prepended) so the keys match
-                # the logical column names, not arrow's flattened tuples.
-                # Series-valued outputs have no columns — skip them for now.
-                if isinstance(df, pd.DataFrame):
-                    derived = derive_column_meta(name, df.columns, ctx=unit_ctx, rows=df.index)
-                    if derived:
-                        col_meta = {k: v.as_dict() for k, v in derived.items()}
-                    table_row_units = row_units(name, df.index, df.columns, unit_ctx)
-                df = pd.concat({scenario_name: df}, axis=1, names=['scenario'])
+            if not table.is_set and not table.is_total:
+                # Per-column unit and semantics under the table's own column labels, without the scenario level.  A total has
+                # no column to describe.
+                derived = derive_column_meta(name, table.column_labels, ctx=unit_ctx, rows=table.row_labels)
+                if derived:
+                    col_meta = {k: v.as_dict() for k, v in derived.items()}
+                table_row_units = row_units(name, table.row_labels, table.column_labels, unit_ctx)
             # An investment table's solve label is not in its frame: keep it in the footer for a replay (#210).
-            invest_labels = (period_solve_labels(None, getattr(s, 'solve_invest_period', None), table=name)
-                             if name in INVESTMENT_PERIOD_TABLES else None)
-            write_lean_parquet(df, f'{parquet_dir}/{name}.parquet',
-                               column_metadata=col_meta, solve_labels=invest_labels,
-                               row_units=table_row_units)
+            solves_of_periods = (period_solve_labels(None, s.solve_invest_period.rows(), table=name)
+                                 if name in INVESTMENT_PERIOD_TABLES
+                                 else last_solve_note(results, solve_name or scenario_name) if name == LAST_SOLVE_TABLE else None)
+            write_result_table(table.under('scenario', scenario_name), f'{parquet_dir}/{name}.parquet',
+                               column_metadata=col_meta, solve_labels=solves_of_periods, row_units=table_row_units)
 
         # The plot break steps, written also when empty so a parquet replay knows there are none.
         from flextool.plot_outputs.format_helpers import write_timeline_breaks
@@ -893,7 +853,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # beside the scenario's parquets (after their cleanup).
     if debug and not read_parquet_dir:
         os.makedirs(parquet_dir, exist_ok=True)
-        print_namespace_structure((('r', r), ('s', s), ('v', v), ('par', par)),
+        print_namespace_structure(zip(("r", "s", "v", "par"), (given[3], given[1], given[2], given[0]), strict=True),
                                   os.path.join(parquet_dir, 'namespace_structure.txt'))
         start = log_time("Wrote debugging files", start, timing_recorder)
 
@@ -909,7 +869,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # The failures of single plots are collected one by one inside; this item collects any other.
         with viewer_failures.item("the plot plans" + (" and the image files" if 'plot' in write_methods else "")):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
-            from flextool.process_outputs._plot_frames import plot_tables
+            from flextool.plot_outputs.long_table import plot_tables
             plots = compute_all_plot_plans(
                 plot_tables(results), settings.get('plots', {}), parquet_dir if saves_plans else None,
                 active_settings=active_configs if 'plot' in write_methods else (),
@@ -930,10 +890,12 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # A run writes summary_solve.csv whatever the write methods (the CSV tables below write it with them).
     if 'csv' not in write_methods and not read_parquet_dir:
         os.makedirs(csv_dir, exist_ok=True)
-        write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
+        write_summary_csv(*given, csv_dir, text=summary_text)
 
-    # The CSV and Excel files and the results database are written from frames: a total per category is one column.
-    results = {k: as_frame(v) for k, v in results.items()}
+    # The solve of each row: per step the solve (or roll) that realized it, per period the last complete solve that realized the
+    # period; the investment tables name the solve that realized its investments (#210).  A replay of the parquet results
+    # writes its tables without it.
+    solve_labels = None if read_parquet_dir else SolveLabels.of(s)
 
     # Write to csv
     if 'csv' in write_methods:
@@ -955,94 +917,29 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         dp_resources: list[dict] = []
         unit_rows: list[dict] = []
 
-        def _describe_csv(table_name, csv_filename, frame, written):
-            index_names, measure_cols = list(frame.index.names), list(frame.columns)
-            header = list(written.columns)
-            rows = frame.index
+        def _describe_csv(table_name, csv_filename, table):
+            index_names, measure_cols, header, rows = (
+                table.row_labels.names, value_headers(table), csv_header(table), table.row_labels)
             dp_resources.append(datapackage_resource(
                 table_name, csv_filename, index_names, measure_cols, header=header, ctx=unit_ctx, rows=rows))
             unit_rows.extend(units_rows(
                 table_name, csv_filename, header, len(index_names), measure_cols, ctx=unit_ctx, rows=rows))
 
-        # Different CSV writing logic depending on data source
         if read_parquet_dir:
-            # Simplified CSV writing from parquet (no par,s,v,r available)
             if os.path.isfile(os.path.join(csv_dir, SUMMARY_SOLVE_CSV)):
                 unit_rows.append(summary_solve_row())   # the run's summary, kept above
-            rename_raw = settings.get('rename', {})
-            used_csv_names = reserved_csv_names(with_summary=True)
-            for table_name, df in results.items():
-                csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
-                csv_path = os.path.join(csv_dir, csv_filename)
-                if isinstance(df, pd.Index):
-                    df = pd.DataFrame(index=df)     # a set: its members, as the run writes them
-                df_copy = df.reset_index()
-                df_copy.columns.names = [None] * df_copy.columns.nlevels
-                _describe_csv(table_name, csv_filename, df, df_copy)
-                df_copy.to_csv(csv_path, index=False, float_format='%.8g')
         else:
-            # Full CSV writing from output_raw (par,s,v,r available)
-            write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
+            write_summary_csv(*given, csv_dir, text=summary_text)
             unit_rows.append(summary_solve_row())
 
-            rename_raw = settings.get('rename', {})
-            used_csv_names = reserved_csv_names(with_summary=True)
-            for table_name, df in results.items():
-                is_set = isinstance(df, (pd.MultiIndex, pd.Index))
-                if is_set:
-                    df = pd.DataFrame(index=df)     # a set: its members as the columns, no row number
-                if not is_set and 'solve' not in df.index.names and 'period' in df.index.names:
-                    if 'time' in df.index.names:
-                        # Use per-timestep mapping for dispatch data (correct per-roll solve names)
-                        # Build a dict from (period, time) → solve to avoid sort-merge reordering
-                        spt = s.solve_period_time
-                        if spt.droplevel('solve').duplicated().any():
-                            spt = spt[~spt.droplevel('solve').duplicated(keep='last')]
-                        pt_to_solve = dict(zip(spt.droplevel('solve'), spt.get_level_values('solve')))
-                        # Key off the named 'period'/'time' levels, not positional
-                        # index slots — entity-first indexes (e.g. (unit, period, time))
-                        # otherwise read the wrong levels and miss every lookup.
-                        period_level = df.index.get_level_values('period')
-                        time_level = df.index.get_level_values('time')
-                        solve_vals = [pt_to_solve.get((p, t), '') for p, t in zip(period_level, time_level)]
-                        df.index = pd.MultiIndex.from_arrays(
-                            [solve_vals] + [df.index.get_level_values(n) for n in df.index.names],
-                            names=['solve'] + list(df.index.names)
-                        )
-                    else:
-                        # Period-only data: the last complete solve that realized the period (roll suffix removed);
-                        # the investment tables name the solve that realized the period's investments (#210).
-                        # Dict lookup preserves the index order (a join reorders alphabetically).
-                        period_to_solve = period_solve_labels(
-                            s.solve_period, getattr(s, 'solve_invest_period', None), table=table_name)
-                        if df.index.nlevels == 1:
-                            solve_vals = df.index.map(lambda p: period_to_solve.get(p, ''))
-                            df.index = pd.MultiIndex.from_arrays(
-                                [solve_vals, df.index],
-                                names=['solve', df.index.name]
-                            )
-                        else:
-                            period_level = df.index.get_level_values('period')
-                            solve_vals = period_level.map(lambda p: period_to_solve.get(p, ''))
-                            df.index = pd.MultiIndex.from_arrays(
-                                [solve_vals] + [df.index.get_level_values(n) for n in df.index.names],
-                                names=['solve'] + list(df.index.names)
-                            )
-                    names = list(df.index.names)
-                    solve_pos = names.index('solve')
-                    period_pos = names.index('period')
-                    names.pop(solve_pos)
-                    if solve_pos < period_pos:
-                        period_pos -= 1
-                    names.insert(period_pos, 'solve')
-                    df.index = df.index.reorder_levels(order=names)
-
-                csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
-                csv_path = os.path.join(csv_dir, csv_filename)
-                written = df.reset_index()
-                written.columns.names = [None] * written.columns.nlevels
-                _describe_csv(table_name, csv_filename, df, written)
-                written.to_csv(csv_path, index=False, float_format='%.8g')
+        rename_raw = settings.get('rename', {})
+        used_csv_names = reserved_csv_names(with_summary=True)
+        for table_name, table in results.items():
+            if solve_labels is not None:
+                table = solve_labels.added_to(table, table_name)
+            csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
+            _describe_csv(table_name, csv_filename, table)
+            write_table_csv(table, os.path.join(csv_dir, csv_filename))
 
         # Sidecar metadata for the CSV bundle (units + semantics).  A single-result
         # write replaces only its own table's entries in the existing sidecars.
@@ -1061,22 +958,22 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Named after the result folder (the window's are <scenario>_<source number>), so that each folder has
         # its own workbook; the command line and Spine Toolbox write subdir == scenario_name.
         excel_path = os.path.join(excel_dir, result_workbook_name(subdir or scenario_name))
-        # Build list of (sheet_name, raw_key, df) sorted alphabetically.  The
+        # Build list of (sheet_name, raw_key, table) sorted alphabetically.  The
         # raw key is kept so unit/semantics metadata can be derived per sheet.
-        sheets: list[tuple[str, str, pd.DataFrame]] = []
+        sheets: list[tuple[str, str, ResultTable]] = []
         used_names: set[str] = reserved_sheet_names()
-        for name, df in results.items():
+        for name, table in results.items():
             display_name, export = _parse_rename_entry(
                 rename_raw.get(name, name)
             )
             if not export:
                 continue
-            if isinstance(df, (pd.MultiIndex, pd.Index)):
-                df = df.to_frame(index=False)
-            if (not df.empty) & (len(df) > 0):
+            if not table.is_empty or (table.is_set and table.rows.height):
                 # At most 31 characters, the __d / __dt suffix kept, distinct without regard to case.
                 sheet_name = excel_sheet_name(display_name, used_names)
-                sheets.append((sheet_name, name, df))
+                if SOLVE_COLUMN_IN_WORKBOOK and solve_labels is not None:
+                    table = solve_labels.added_to(table, name)
+                sheets.append((sheet_name, name, table))
         sheets.sort(key=lambda x: x[0].lower())
 
         write_excel_with_metadata(excel_path, sheets, ctx=unit_ctx)
@@ -1095,16 +992,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             # ``results`` (no output_raw, no input DB).  ``par`` is None, so
             # the two discount-factor params (#33/#34) are intentionally
             # dropped — the writer degrades gracefully and logs that.
-            from flextool.process_outputs.spinedb_replay import build_replay_s
             s_shim = build_replay_s(results, invest_labels=replay_invest_labels)
-            # Prefer the real solve label recovered from node_prices_dt_e so
-            # the ``collapse_solve`` frame (cost_discounted_solve) gets the
-            # same single ``solve`` Map key the native path used; fall back
-            # to the caller's ``solve_name`` / scenario name when no solve
-            # axis is recoverable.
-            replay_solve_name = (
-                s_shim.replay_solve_name or solve_name or scenario_name
-            )
+            # The solve under which the run wrote LAST_SOLVE_TABLE: noted in its file, else the last that realized a step.
+            replay_solve_name = replay_last_solve or last_solve_with_steps(results) or solve_name or scenario_name
             write_spinedb(
                 results, s_shim, db_url, scenario_name,
                 replay_solve_name, par=None, unit_ctx=unit_ctx,

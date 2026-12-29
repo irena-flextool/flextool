@@ -124,15 +124,15 @@ def test_fix_start_pins_the_wrap_step_and_no_reference_end_pin(two_period):
 def test_output_state_change_uses_the_within_period_lag(two_period):
     """node_state_change (calc_storage_vre) of a bind_within_period node: (v_state[t] − v_state[t⁻])·unitsize
     with the model's lag (the first step from the period's own last step), summing to zero over the period."""
-    from flextool.process_outputs.process_results import post_process_results
     from flextool.process_outputs.roll_store import StoredRolls
     from flextool.process_outputs.write_outputs import _read_outputs
+    from tests._support.result_frames import post_processed
 
     step, _, (steps, work) = two_period
     par, sets, v = _read_outputs(
         StoredRolls(work / "output_raw"), flex_data=step.flex_data, solution=step.solution, solve_name=step.solve_name,
         flex_data_provider=step.flex_data_provider)
-    r = post_process_results(par, sets, v)
+    r = post_processed(par, sets, v)
     change = r.node_state_change_dt["battery"]
     su = float(step.flex_data.p_state_unitsize.frame["value"][0])
     state = {(str(d), str(t)): float(x) for d, t, x in (

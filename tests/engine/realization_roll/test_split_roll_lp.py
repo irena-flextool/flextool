@@ -242,15 +242,15 @@ def test_forecasts_continue_from_the_last_jump_step(tmp_path, monkeypatch, w_b, 
 
 def _storage_change(steps, folder):
     """The post-processed results (``r``) of a captured run (the multi-solve output path)."""
-    from flextool.process_outputs.process_results import post_process_results
     from flextool.process_outputs.roll_store import StoredRolls
     from flextool.process_outputs.write_outputs import _read_outputs
+    from tests._support.result_frames import post_processed
 
     last = list(steps.values())[-1]
     par, sets, v = _read_outputs(
         StoredRolls(folder / "w" / "output_raw"), flex_data=last.flex_data, solution=last.solution,
         solve_name=last.solve_name, flex_data_provider=last.flex_data_provider)
-    return post_process_results(par, sets, v)
+    return post_processed(par, sets, v)
 
 
 def test_g4_refuses_a_tail_that_does_not_continue_from_the_jump(tmp_path, monkeypatch):

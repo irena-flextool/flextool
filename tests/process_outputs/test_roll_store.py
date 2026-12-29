@@ -2,16 +2,18 @@
 that is cut off, two runs in one folder, and the per-roll files.  The expected values are written by hand."""
 from __future__ import annotations
 
+import errno
 import math
 from types import SimpleNamespace
 
 import pandas as pd
 import polars as pl
-import pyarrow as pa
 import pytest
 
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import Frames, Rolls, given_all, read_lean_parquet
+from tests._support.result_frames import table as result_table
 from flextool.process_outputs import roll_store
+from flextool.process_outputs._solve_tables import Cells, SolveTable
 from flextool.process_outputs.persist_realized_slice import over_all_solves
 from flextool.process_outputs.roll_store import STORE_FILE, RollStore, RollStoreError, StoredRolls
 
@@ -23,18 +25,27 @@ def _rows(solve: str, *times: str) -> pd.MultiIndex:
     return pd.MultiIndex.from_tuples([(solve, "p", t) for t in times], names=["solve", "period", "time"])
 
 
+def _variable(block, name: str, written: pd.DataFrame) -> None:
+    block.variable(name, result_table(written))
+
+
 def _frame(rows: pd.MultiIndex, columns: dict) -> pd.DataFrame:
     return pd.DataFrame(columns, index=rows, columns=pd.Index(list(columns), name="process"), dtype=float)
 
 
-def _slice(block, name: str, table) -> None:
+def _slice(block, name: str, written) -> None:
     """The realized part of a parameter or set, from the pandas object that is read back."""
-    if isinstance(table, pd.Index):
-        block.set(name, pl.DataFrame({level: table.get_level_values(level).tolist() for level in table.names[1:]}))
-    elif isinstance(table, pd.Series):
-        block._table(name, table.to_frame(), roll_store.SERIES)
-    else:
-        block._table(name, table, roll_store.FRAME)
+    if isinstance(written, pd.Index):
+        block.set(name, pl.DataFrame({level: written.get_level_values(level).tolist() for level in written.names[1:]}))
+        return
+    rows = tuple((level, level) for level in written.index.names[1:])
+    series = isinstance(written, pd.Series)
+    keys = [("value",)] if series else [key if isinstance(key, tuple) else (key,) for key in written.columns]
+    columns = () if series else tuple((str(i), level) for i, level in enumerate(written.columns.names))
+    kinds = ["int" if all(isinstance(label, int) for label in level) else "str" for level in zip(*keys)]
+    cells = Cells([written.index.get_level_values(level).tolist() for level, _ in rows], [tuple(map(str, key)) for key in keys], kinds,
+                  written.to_numpy(dtype=float).T.reshape(len(keys), len(written)))
+    block.parameter(SolveTable(name, None, rows, columns), cells)
 
 
 def _two_rolls(folder, *, files: bool = False) -> RollStore:
@@ -42,8 +53,8 @@ def _two_rolls(folder, *, files: bool = False) -> RollStore:
     store = RollStore(folder, files=files)
     for solve, times, columns in (("r1", ("t1", "t2"), {A: [2.0, 0.0]}), ("r2", ("t3",), {A: [5.0], B: [7.0]})):
         block, rows = store.begin(solve), _rows(solve, *times)
-        block.variable("v_x", _frame(rows, columns))
-        block.variable("v_price", _frame(rows, columns))
+        _variable(block, "v_x", _frame(rows, columns))
+        _variable(block, "v_price", _frame(rows, columns))
         _slice(block, "cost", _frame(rows, columns))
         _slice(block, "empty_columns", _frame(rows, {}))
         _slice(block, "hours", pd.Series([1.0] * len(rows), index=rows, name="value"))
@@ -64,7 +75,7 @@ def _as_an_ordinary_run(monkeypatch) -> None:
 def test_a_column_that_a_roll_lacks_is_zero_in_a_variable_and_empty_in_a_parameter(tmp_path) -> None:
     _two_rolls(tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == [STORE_FILE]
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     assert rolls.solves == ["r1", "r2"]
     rows = [("r1", "p", "t1"), ("r1", "p", "t2"), ("r2", "p", "t3")]
     variable, parameter = rolls.table("v_x"), rolls.table("cost")
@@ -82,15 +93,60 @@ def test_a_column_that_a_roll_lacks_is_zero_in_a_variable_and_empty_in_a_paramet
     assert rolls.table("v_other") is None
 
 
+def test_a_missing_label_of_a_set_is_an_empty_text(tmp_path) -> None:
+    """The first step of a solve has no step before it."""
+    store = RollStore(tmp_path)
+    block = store.begin("r1")
+    block.set("dtt", pl.DataFrame({"period": ["p", "p"], "time": ["t1", "t2"], "t_previous": [None, "t1"]}))
+    store.finish(block)
+    assert StoredRolls(tmp_path).table("dtt").rows.rows() == [("r1", "p", "t1", ""), ("r1", "p", "t2", "t1")]
+
+
+def test_the_per_roll_file_of_a_set_numbers_its_rows_and_has_no_text_for_a_missing_label(tmp_path) -> None:
+    """As FlexTool 4.8.3 wrote it: the number of the row, a whole number, and null for the step before the first."""
+    store = RollStore(tmp_path, files=True)
+    block = store.begin("r1")
+    block.set("dtt", pl.DataFrame({"period": ["p", "p"], "time": ["t1", "t2"], "t_previous": [None, "t1"]}))
+    store.finish(block)
+    written = pl.read_parquet(tmp_path / "dtt__r1.parquet")
+    assert written.schema == {"__set_marker__": pl.Int64, **dict.fromkeys(["solve", "period", "time", "t_previous"], pl.String)}
+    assert written.rows() == [(0, "r1", "p", "t1", None), (1, "r1", "p", "t2", "t1")]
+    assert read_lean_parquet(tmp_path / "dtt__r1.parquet").index.names == ["solve", "period", "time", "t_previous"]
+
+
+def test_the_file_has_the_version_of_its_writer_and_that_of_4_8_3_is_read(tmp_path, monkeypatch) -> None:
+    """4.8.3 reads only files that begin with FTR1, so it says of a new one that it is of another version; this one reads both, and no third."""
+    _two_rolls(tmp_path / "new")
+    assert (tmp_path / "new" / STORE_FILE).read_bytes()[:4] == b"FTR2"
+    for mark in (b"FTR1", b"FTR9"):
+        monkeypatch.setattr(roll_store, "_MARK", mark)
+        _two_rolls(tmp_path / mark.decode())
+    monkeypatch.undo()
+    assert (tmp_path / "FTR1" / STORE_FILE).read_bytes()[:4] == b"FTR1" and Rolls(tmp_path / "FTR1").table("hours").to_list() == [1.0] * 3
+    with pytest.raises(RollStoreError, match="of another FlexTool version"):
+        StoredRolls(tmp_path / "FTR9")
+
+
+def test_a_full_disk_is_named_with_the_file(tmp_path, monkeypatch) -> None:
+    def full(*_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    store = RollStore(tmp_path)
+    monkeypatch.setattr(roll_store, "retry_sharing", full)
+    with pytest.raises(OSError, match="The disk is full.*rolls.arrows") as raised:
+        store.finish(store.begin("r1"))
+    assert raised.value.errno == errno.ENOSPC
+
+
 def test_a_roll_without_a_row_adds_no_column_of_a_parameter(tmp_path) -> None:
     """A dispatch roll has the investment tables with all entities and no row: they are no columns of the whole."""
     store = RollStore(tmp_path)
     for solve, times, columns in (("r1", (), {B: []}), ("r2", ("t1",), {A: [3.0]})):
         block = store.begin(solve)
         _slice(block, "cost", _frame(_rows(solve, *times), columns))
-        block.variable("v_x", _frame(_rows(solve, *times), columns))
+        _variable(block, "v_x", _frame(_rows(solve, *times), columns))
         store.finish(block)
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     assert list(rolls.table("cost").columns) == [A]
     assert list(rolls.table("v_x").columns) == [B, A]
 
@@ -102,7 +158,7 @@ def test_several_column_levels_and_whole_numbers_as_names(tmp_path) -> None:
     block = store.begin("s")
     _slice(block, "ladder_price", pd.DataFrame([[20.0, 30.0]], index=_rows("s", "t1"), columns=columns))
     store.finish(block)
-    table = StoredRolls(tmp_path).table("ladder_price")
+    table = Rolls(tmp_path).table("ladder_price")
     assert list(table.columns) == [("gas", 1), ("gas", 2)] and list(table.columns.names) == ["commodity", "tier"]
     assert table.iloc[0].to_list() == [20.0, 30.0]
 
@@ -119,9 +175,9 @@ def test_the_reports_come_back_solve_by_solve_with_their_types(tmp_path) -> None
 def test_a_table_written_again_for_a_solve_takes_the_place_of_the_first(tmp_path) -> None:
     store = _two_rolls(tmp_path)
     block = store.begin("r1")
-    block.variable("v_x", _frame(_rows("r1", "t1"), {A: [9.0]}))
+    _variable(block, "v_x", _frame(_rows("r1", "t1"), {A: [9.0]}))
     store.finish(block)
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     assert rolls.solves == ["r1", "r2"]
     assert rolls.table("v_x")[A].to_dict() == {("r1", "p", "t1"): 9.0, ("r2", "p", "t3"): 5.0}
 
@@ -132,11 +188,13 @@ def test_the_set_and_parameters_of_all_solves_take_the_place_of_the_last_ones(tm
     last = SimpleNamespace(cost=_frame(last_rows, {A: [5.0, 6.0]}), dt=last_rows, not_written=last_rows,
                            node=pd.Index(["n"], name="node"),
                            hours=pd.Series([1.0, 1.0], index=last_rows, name="value"))
-    out = over_all_solves(last, StoredRolls(tmp_path))
+    last = given_all(last)
+    found = over_all_solves(last, StoredRolls(tmp_path))
+    out = Frames(found)
     assert out.cost[A].to_list() == [2.0, 0.0, 5.0]
     assert out.dt.get_level_values("time").to_list() == ["t1", "t2", "t3"]
-    assert out.hours.name == "value" and len(out.hours) == 3
-    assert out.node is last.node and out.not_written is last_rows
+    assert found.hours.is_total and len(out.hours) == 3
+    assert found.node is last.node and found.not_written is last.not_written
 
 
 def test_a_file_that_is_cut_off_names_the_block_and_the_way_to_look_inside(tmp_path) -> None:
@@ -211,27 +269,26 @@ def test_a_write_that_is_tried_again_replaces_what_the_first_try_left(tmp_path, 
     real = roll_store.retry_sharing
     monkeypatch.setattr(roll_store, "retry_sharing", lambda op: (op(), real(op))[1])
     _two_rolls(tmp_path)
-    assert StoredRolls(tmp_path).table("v_x")[A].to_list() == [2.0, 0.0, 5.0]
+    assert Rolls(tmp_path).table("v_x")[A].to_list() == [2.0, 0.0, 5.0]
 
 
 def test_a_large_table_goes_to_the_file_in_small_batches(tmp_path, monkeypatch) -> None:
     """5 columns x 4 rows with at most 8 values a batch: 2 + 2 + 1 columns.  The cells of column c are 10 c + row.  A small
     table before it shares its batch; a column of 12 rows is a batch of its own."""
     monkeypatch.setattr(roll_store, "BATCH_VALUES", 8)
-    sizes, real = [], roll_store._SCHEMA
-    monkeypatch.setattr(roll_store.pa, "record_batch", lambda arrays, schema: (
-        sizes.append(len(arrays[5].values)), pa.RecordBatch.from_arrays(arrays, schema=real))[1])
+    sizes, real = [], roll_store._stream
+    monkeypatch.setattr(roll_store, "_stream", lambda columns: (sizes.append(columns[5].list.len().sum()), real(columns))[1])
     store = RollStore(tmp_path)
     for solve, times in (("r1", ("t1", "t2", "t3", "t4")), ("r2", ("t5", "t6", "t7", "t8"))):
         block, rows = store.begin(solve), _rows(solve, *times)
-        block.variable("small", _frame(rows, {A: [1.0] * 4}))
-        block.variable("v_x", _frame(rows, {f"c{c}": [10.0 * c + r for r in range(4)] for c in range(5)}))
+        _variable(block, "small", _frame(rows, {A: [1.0] * 4}))
+        _variable(block, "v_x", _frame(rows, {f"c{c}": [10.0 * c + r for r in range(4)] for c in range(5)}))
         store.finish(block)
     block = store.begin("r3")
-    block.variable("v_long", _frame(_rows("r3", *(f"u{i}" for i in range(12))), {A: range(12), B: range(12)}))
+    _variable(block, "v_long", _frame(_rows("r3", *(f"u{i}" for i in range(12))), {A: range(12), B: range(12)}))
     store.finish(block)
     assert max(sizes) == 12 and sorted(set(sizes[:-2])) == [8] and sizes[-2:] == [12, 12]
-    rolls = StoredRolls(tmp_path)
+    rolls = Rolls(tmp_path)
     table = rolls.table("v_x")
     assert list(table.columns) == ["c0", "c1", "c2", "c3", "c4"]
     assert table["c3"].to_list() == [30.0, 31.0, 32.0, 33.0] * 2
@@ -239,11 +296,25 @@ def test_a_large_table_goes_to_the_file_in_small_batches(tmp_path, monkeypatch) 
     assert rolls.table("v_long")[B].to_list() == list(range(12))
 
 
+def test_many_small_tables_share_a_part(tmp_path) -> None:
+    """30 tables over two steps, each third without a column: the cells of column c of table i are 100 i + 10 c + step."""
+    store = RollStore(tmp_path)
+    block, rows = store.begin("r1"), _rows("r1", "t0", "t1")
+    for i in range(30):
+        _variable(block, f"v{i}", _frame(rows, {f"c{c}": [100.0 * i + 10 * c, 100.0 * i + 10 * c + 1] for c in range(i % 3)}))
+    store.finish(block)
+    rolls = Rolls(tmp_path)
+    for i in range(30):
+        found = rolls.table(f"v{i}")
+        assert found.shape == (2, i % 3)
+        assert all(found[f"c{c}"].to_list() == [100.0 * i + 10 * c, 100.0 * i + 10 * c + 1] for c in range(i % 3))
+
+
 def test_the_names_of_the_columns_are_kept_once_for_all_solves(tmp_path) -> None:
     store = RollStore(tmp_path)
     for solve in ("r1", "r2", "r3"):
         block = store.begin(solve)
-        block.variable("v_x", _frame(_rows(solve, "t1"), {A: [1.0], B: [2.0]}))
+        _variable(block, "v_x", _frame(_rows(solve, "t1"), {A: [1.0], B: [2.0]}))
         store.finish(block)
     parts = StoredRolls(tmp_path)._tables["v_x"].values()
     assert len({id(part.pieces[0][2]) for part in parts}) == 1
@@ -271,7 +342,7 @@ def test_a_table_that_differs_between_the_solves_is_an_error(tmp_path, first, se
         _slice(block, "cost", table)
         store.finish(block)
     with pytest.raises(RollStoreError, match=f"the table 'cost' with different {what}"):
-        StoredRolls(tmp_path).table("cost")
+        Rolls(tmp_path).table("cost")
 
 
 @pytest.mark.parametrize("empty", [pd.DataFrame(index=_rows("r1", "t1")), pd.DataFrame(index=_rows("r1"))])
@@ -281,7 +352,7 @@ def test_an_empty_table_does_not_set_the_form(tmp_path, empty) -> None:
         block = store.begin(solve)
         _slice(block, "cost", table)
         store.finish(block)
-    table = StoredRolls(tmp_path).table("cost")
+    table = Rolls(tmp_path).table("cost")
     assert table.columns.equals(_MULTI) and list(table.columns.names) == ["process", "node"]
     assert table.iloc[-1].to_list() == [4.0] and len(table) == 1 + len(empty)
 
@@ -312,10 +383,3 @@ def test_the_per_roll_files_show_what_the_store_holds(tmp_path) -> None:
     second = read_lean_parquet(tmp_path / "v_x__r2.parquet")
     assert second.loc[("r2", "p", "t3")].to_dict() == {A: 5.0, B: 7.0}
     assert pl.read_parquet(tmp_path / "fees__r1.parquet")["tier"].to_list() == [2]
-
-
-@pytest.mark.parametrize("name", [1.5, ("a",)])
-def test_a_name_that_is_neither_text_nor_a_whole_number_is_an_error(tmp_path, name) -> None:
-    block = RollStore(tmp_path).begin("s")
-    with pytest.raises(TypeError, match="cost, columns"):
-        _slice(block, "cost", pd.DataFrame([[1.0]], index=_rows("s", "t1"), columns=pd.Index([name], tupleize_cols=False)))

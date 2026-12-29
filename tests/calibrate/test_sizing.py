@@ -472,7 +472,7 @@ def _build_db(tmp_path_factory, tag: str):
 
 def _node_inflow_total(assess_dir: Path, node: str) -> float:
     """Annual ``Inflow`` (demand, negative MWh) summed over periods for *node*."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     df = read_lean_parquet(Path(assess_dir) / "node_d_ep.parquet")
     is_node = df.columns.get_level_values("node") == node

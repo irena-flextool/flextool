@@ -104,7 +104,7 @@ def test_the_reported_loss_closes_every_step(tmp_path_factory, case) -> None:
     """With the net energy E charged in a step and the level S at its end, the step lost (e^h − 1)·S + E·(1 − (e^h − 1)/h)
     (from S = e^{−h}·S⁻ + (1 − e^{−h})/h·E and loss = S⁻ + E − S): the reported loss is this in every step, without the
     capacity or the start level."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     step, wf = _solve(tmp_path_factory, case)
     flows = utf8(step.solution.value("v_flow"))

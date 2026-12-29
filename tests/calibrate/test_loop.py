@@ -168,7 +168,7 @@ def test_a_shortage_that_timed_sizing_cannot_place_is_not_converged(tmp_path, mo
     finds no step for a margin, so nothing is bumped although the node is neither capped nor has a margin of its own:
     uniform sizing could still help, so this is no stall."""
     _install_scripted_solve(monkeypatch, [{"residual": {"west": 100.0}, "curtailment": {}}])
-    monkeypatch.setattr(loop_mod, "_dt_slack_lookup", lambda assess_dir: {"west": {("d1", "t9"): 100.0}})
+    monkeypatch.setattr(loop_mod, "read_residual_unserved_dt", lambda assess_dir: {"west": {("d1", "t9"): 100.0}})
     monkeypatch.setattr(loop_mod, "timed_increments", lambda residual, dt_slack, url, scenario, *, lam, overshoot: size_timed(
         dt_slack, residual, [("d1", t, t, 1.0) for t in ("t1", "t2")], {("d1", "t1"): 1.0, ("d1", "t2"): 1.0},
         {"d1": 1.0}, lam=lam, overshoot=overshoot))

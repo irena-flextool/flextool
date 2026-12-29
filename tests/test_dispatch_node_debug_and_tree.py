@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
+import polars as pl
 
 from flextool.scenario_comparison.data_models import (
     DispatchMappings,
@@ -25,6 +26,7 @@ from flextool.scenario_comparison.dispatch_data import (
     available_dispatch_nodes,
     build_dispatch_tree,
 )
+from tests._support.result_frames import table
 
 
 def _results_with_nodes(nodes: list[str]) -> TimeSeriesResults:
@@ -40,7 +42,7 @@ def _results_with_nodes(nodes: list[str]) -> TimeSeriesResults:
     )
     df = pd.DataFrame([[0.0] * len(nodes)], columns=cols)
     res = TimeSeriesResults()
-    res.node_d_ep = df
+    res.node_d_ep = table(df)
     return res
 
 
@@ -55,7 +57,7 @@ class TestAvailableDispatchNodes(unittest.TestCase):
 
 class TestBuildDispatchTree(unittest.TestCase):
     def test_hierarchy_with_ungrouped(self) -> None:
-        gn = pd.DataFrame(
+        gn = pl.DataFrame(
             {"group": ["G1", "G1", "G2"], "node": ["n1", "n2", "n3"]}
         )
         tree = build_dispatch_tree(gn, ["G1", "G2"], ["n1", "n2", "n3", "n4"])
@@ -69,7 +71,7 @@ class TestBuildDispatchTree(unittest.TestCase):
         )
 
     def test_node_in_multiple_groups(self) -> None:
-        gn = pd.DataFrame({"group": ["G1", "G2"], "node": ["n1", "n1"]})
+        gn = pl.DataFrame({"group": ["G1", "G2"], "node": ["n1", "n1"]})
         tree = build_dispatch_tree(gn, ["G1", "G2"], ["n1", "n5"])
         self.assertEqual(
             tree,
@@ -77,7 +79,7 @@ class TestBuildDispatchTree(unittest.TestCase):
         )
 
     def test_no_ungrouped_when_all_grouped(self) -> None:
-        gn = pd.DataFrame({"group": ["G1", "G1"], "node": ["n1", "n2"]})
+        gn = pl.DataFrame({"group": ["G1", "G1"], "node": ["n1", "n2"]})
         tree = build_dispatch_tree(gn, ["G1"], ["n1", "n2"])
         self.assertEqual(tree, [("G1", ["n1", "n2"])])
 
@@ -88,7 +90,7 @@ class TestBuildDispatchTree(unittest.TestCase):
     def test_membership_restricted_to_available(self) -> None:
         # ``n_missing`` is a member of G1 but has no dispatch data; it must
         # NOT appear as a child and must NOT count as "grouped".
-        gn = pd.DataFrame(
+        gn = pl.DataFrame(
             {"group": ["G1", "G1"], "node": ["n1", "n_missing"]}
         )
         tree = build_dispatch_tree(gn, ["G1"], ["n1", "n2"])
@@ -129,7 +131,7 @@ class TestCreateDispatchPlotsDebugGating(unittest.TestCase):
         self.plot_dir.mkdir()
         # A nodeGroup with data so the group path is exercised regardless.
         self.mappings = DispatchMappings()
-        self.mappings.dispatch_groups = pd.DataFrame({"group": ["G1"]})
+        self.mappings.dispatch_groups = pl.DataFrame({"scenario": ["scen"], "group": ["G1"]})
         self.results = _results_with_nodes(["n1", "n2"])
 
     def _run(self, debug: bool):

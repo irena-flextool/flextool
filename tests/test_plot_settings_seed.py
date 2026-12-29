@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
+import polars as pl
 import pytest
 import yaml
 
@@ -84,25 +84,25 @@ def _make_mappings() -> DispatchMappings:
     """Build a representative mappings object across the discovery fields."""
     m = DispatchMappings()
     # Group aggregates (processGroups / unit- and connectionGroups)
-    m.dispatch_groups = pd.DataFrame({"group": ["elec_grid", "heat_grid"]})
-    m.processGroup_Unit_to_group = pd.DataFrame(
+    m.dispatch_groups = pl.DataFrame({"group": ["elec_grid", "heat_grid"]})
+    m.processGroup_Unit_to_group = pl.DataFrame(
         {"group_aggregate": ["thermal_units"]}
     )
-    m.processGroup_Connection = pd.DataFrame(
+    m.processGroup_Connection = pl.DataFrame(
         {"group_aggregate": ["transmission"]}
     )
     # Individual units (bare entity names)
-    m.processGroup_unit_to_node_members = pd.DataFrame(
+    m.processGroup_unit_to_node_members = pl.DataFrame(
         {"unit": ["coal_plant", "gas_turbine"], "node": ["elecA", "elecB"]}
     )
-    m.not_in_aggregate_unit_to_node = pd.DataFrame(
+    m.not_in_aggregate_unit_to_node = pl.DataFrame(
         {"process": ["wind_farm"], "node": ["elecA"]}
     )
     # Individual connections (bare entity names)
-    m.processGroup_connection_to_node_members = pd.DataFrame(
+    m.processGroup_connection_to_node_members = pl.DataFrame(
         {"process": ["AC_link"], "node": ["elecA"]}
     )
-    m.not_in_aggregate_connection = pd.DataFrame(
+    m.not_in_aggregate_connection = pl.DataFrame(
         {"connection": ["DC_tie"]}
     )
     return m
@@ -128,7 +128,7 @@ def test_new_names_are_written_in_the_order_of_the_plots(tmp_path: Path):
     """Units u10, U3, u2 and coal, scenarios S10 and S9: without regard to case and numbers as numbers, coal, u2, U3, u10
     and S9, S10 (by text U3, coal, u10, u2 and S10, S9).  A name already in the file keeps its place at the front."""
     m = DispatchMappings()
-    m.not_in_aggregate_unit_to_node = pd.DataFrame({"process": ["u10", "U3", "u2", "coal", "wind"], "node": "n"})
+    m.not_in_aggregate_unit_to_node = pl.DataFrame({"process": ["u10", "U3", "u2", "coal", "wind"], "node": "n"})
     discovered = discover_dispatch_entities(m, ["S10", "S9"])
     assert discovered["unit"] == ["coal", "u2", "U3", "u10", "wind"] and discovered["scenarios"] == ["S9", "S10"]
     path = tmp_path / "plot_settings.yaml"
@@ -142,10 +142,10 @@ def test_new_names_are_written_in_the_order_of_the_plots(tmp_path: Path):
 def test_discover_group_wins_over_individual():
     """A name appearing as both an aggregate and a member is a group."""
     m = DispatchMappings()
-    m.processGroup_Unit_to_group = pd.DataFrame(
+    m.processGroup_Unit_to_group = pl.DataFrame(
         {"group_aggregate": ["coal_plant"]}
     )
-    m.processGroup_unit_to_node_members = pd.DataFrame(
+    m.processGroup_unit_to_node_members = pl.DataFrame(
         {"unit": ["coal_plant"], "node": ["elecA"]}
     )
     discovered = discover_dispatch_entities(m, [])

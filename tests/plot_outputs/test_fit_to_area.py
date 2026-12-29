@@ -33,6 +33,7 @@ from flextool.plot_outputs.plot_bars import (
 )
 from flextool.plot_outputs.plot_lines import _line_figure_height, _line_figure_widths
 from flextool.plot_outputs.subplot_helpers import BarLayoutParams, LineLayoutParams
+from tests._support.result_frames import table
 
 LINE = {"value_label_width": 0.5, "legend_width": 1.0, "base_width": 6.0, "subplot_height": 3.0}
 BAR = {"bar_label_width": 1.0, "total_label_width": 1.0, "legend_width": 1.0, "legend_height": 1.0,
@@ -455,9 +456,9 @@ def test_dispatch_and_ramp_envelope_drawing_height_fits(max_height_in, fig_heigh
 
     flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
     envelope = pd.DataFrame({c: np.ones(24) for c in [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]})
-    for fig in (_build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48),
+    for fig in (_build_dispatch_figure(table(flows), table(pd.Series(np.arange(48.0))), "d", timeline=(0, 48),
                                        area=(None, max_height_in)),
-                build_ramp_envelope_figure(envelope, "r", timeline=(0, 24), area=(None, max_height_in))):
+                build_ramp_envelope_figure(table(envelope), "r", timeline=(0, 24), area=(None, max_height_in))):
         height = fig.get_size_inches()[1]
         assert height == pytest.approx(fig_height)
         position = fig.axes[0].get_position()
@@ -482,9 +483,9 @@ def test_dispatch_and_ramp_envelope_drawing_width_fits(max_width_in, dispatch, e
 
     flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
     envelope_df = pd.DataFrame({c: np.ones(24) for c in [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]})
-    figures = ((_build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48),
+    figures = ((_build_dispatch_figure(table(flows), table(pd.Series(np.arange(48.0))), "d", timeline=(0, 48),
                                        area=(max_width_in, None)), 11.8, 0.944, 9.156, dispatch),
-               (build_ramp_envelope_figure(envelope_df, "r", timeline=(0, 24), area=(max_width_in, None)),
+               (build_ramp_envelope_figure(table(envelope_df), "r", timeline=(0, 24), area=(max_width_in, None)),
                 12.0, 0.96, 8.88, envelope))
     for fig, width, left, preferred, drawing in figures:
         fig_width = fig.get_size_inches()[0]
@@ -535,7 +536,7 @@ def test_ramp_frequency_figure_draws_a_page_in_the_fitted_size():
     envelope = pd.DataFrame({c: np.tile(np.arange(24.0), 3) for c in [*UP_BANDS, *DOWN_BANDS]}, index=index)
     envelope["ramp_net_load"] = np.tile(np.sin(np.arange(24.0)), 3)
     envelope["ramp_demand"] = np.tile(np.cos(np.arange(24.0)), 3)
-    data = histogram_data({"s": envelope}, {"s": pd.Series(1.0, index=index)}, {"s": pd.Series(10.0, index=index)})
+    data = histogram_data({"s": table(envelope)}, {"s": table(pd.Series(1.0, index=index))}, {"s": table(pd.Series(10.0, index=index))})
     whole = build_ramp_histogram_figure(data, "h")
     assert tuple(whole.get_size_inches()) == pytest.approx((10.0, 10.4))
     page = build_ramp_histogram_figure(data, "h", area=(8.0, 4.5), periods=[1])

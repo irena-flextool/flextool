@@ -19,7 +19,8 @@ import pytest
 
 from flextool.assistant.context import make_context
 from flextool.assistant.registry import call_tool
-from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long, write_lean_parquet
+from flextool.lean_parquet import lean_parquet_layout, read_lean_parquet_wide, to_long
+from tests._support.result_frames import write_lean_parquet
 
 from tests.assistant.conftest import make_project, record_run
 from tests.assistant.results_tables import (
@@ -667,3 +668,31 @@ def test_compare_runs_description_matches_its_rule() -> None:
     assert "With by_difference, group_by or agg: largest difference first." in compare
     assert results._QUERY_SUMMARY not in compare
     assert results._QUERY_SUMMARY in all_tools()["query_result"].description
+
+
+def test_a_table_of_text_gives_its_text(tmp_path: Path, tests_db: Path) -> None:
+    """The worst outage per step (``ResultTable`` with text): listed with filters, its empty steps counted; no statistic, no
+    comparison."""
+    from flextool.lean_parquet import write_result_table
+    from flextool.result_table import ResultTable
+
+    steps = pl.DataFrame({"period": ["p1"] * 3, "time": ["t01", "t02", "t03"]})
+    worst = ResultTable(steps, pl.DataFrame({"group": ["north", "south"]}),
+                        pl.DataFrame({"a": ["line_1", None, "line_2"], "b": ["line_1", "line_1", None]}), "n_1_worst_outage_dt_e")
+    project = make_project(tmp_path, tests_db)
+    for run in ("a_1", "b_1"):
+        record_run(project, run, "a", succeed_writing(
+            lambda folder: (folder.mkdir(parents=True, exist_ok=True),
+                            write_result_table(worst.under("scenario", "a"), folder / f"{worst.name}.parquet"))))
+    ctx = make_context(project)
+    out = _call(ctx, "query_result", run="a_1", table=worst.name)
+    assert out["columns"] == ["period", "time", "group", "value"]
+    assert _rows(out) == [("p1", "t01", "north", "line_1"), ("p1", "t01", "south", "line_1"), ("p1", "t02", "south", "line_1"),
+                          ("p1", "t03", "north", "line_2")]
+    assert any(n.startswith("2 empty cells") for n in out["notes"])
+    assert _rows(_call(ctx, "query_result", run="a_1", table=worst.name, filters={"group": ["north"], "time": ["t03"]})) == [
+        ("p1", "t03", "north", "line_2")]
+    for tool, args in (("query_result", {"run": "a_1", "agg": "max"}), ("query_result", {"run": "a_1", "group_by": ["group"]}),
+                       ("compare_runs", {"runs": ["a_1", "b_1"]})):
+        assert "holds text" in _refused(ctx, tool, table=worst.name, **args)
+    assert "text, not numbers" in _call(ctx, "describe_result_table", run="a_1", table=worst.name)["note"]

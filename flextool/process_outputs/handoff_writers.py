@@ -33,7 +33,7 @@ more exotic process methods.
 Sourcing strategy
 -----------------
 The writers source SOLVER values from the solve's ``Solution``, via
-:func:`extract_variable` (as ``read_highs_solution``): the values with
+:func:`variable_cells` (as ``read_highs_solution``): the values with
 the solver's noise set to 0, which the in-memory handoff carries too.
 
 Every other input comes from the sub-solve's ``flex_data``, ``provider``
@@ -49,16 +49,15 @@ carries nothing yet), it falls back to ``writer_state`` — see
 """
 from __future__ import annotations
 
+import csv
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pandas as pd
 import polars as pl
 
-from flextool.process_outputs.read_highs_solution import (
-    extract_variable,
-)
+from flextool.process_outputs.read_highs_solution import variable_cells
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -239,6 +238,15 @@ def _resolve_step_duration(flex_data: "FlexData | None" = None) -> dict[tuple[st
 # ---------------------------------------------------------------------------
 
 
+def _write_csv(path: Path, header: list[str], rows: list[tuple]) -> None:
+    """The mirror *path*: labels and, last in each row, a number with 8 significant digits."""
+    with path.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file, lineterminator=os.linesep)
+        writer.writerow(header)
+        writer.writerows((*labels, f"{value:.8g}") for *labels, value in rows)
+    _logger.info("wrote %s (%d rows)", path, len(rows))
+
+
 def write_p_entity_divested(
     sol: "Solution", *, solve_name: str, work_folder: Path,
     prior_handoff: "SolveHandoff | None" = None,
@@ -269,15 +277,8 @@ def write_p_entity_divested(
         {} if first
         else _load_prior_divested(prior_handoff=prior_handoff, writer_state=writer_state)
     )
-    divest_df = extract_variable(
-        sol, "v_divest", ("entity",), solve_name=solve_name, has_time=False,
-    )
-
-    # divest_df: rows (solve, period), columns = entity.  Sum across periods.
-    if divest_df.empty:
-        per_entity_sum: dict[str, float] = {}
-    else:
-        per_entity_sum = divest_df.sum(axis=0).to_dict()
+    divested = variable_cells(sol, "v_divest", ("entity",), solve_name=solve_name, has_time=False)
+    per_entity_sum = {entity: float(value) for (entity,), value in zip(divested.keys, divested.values.sum(axis=1))}
 
     rows = []
     cumulative_by_entity: dict[str, float] = {}
@@ -288,9 +289,7 @@ def write_p_entity_divested(
     if writer_state is not None:
         writer_state.divested = cumulative_by_entity
 
-    out = pd.DataFrame(rows, columns=["entity", "p_entity_divested"])
-    out.to_csv(out_path, index=False, float_format="%.8g")
-    _logger.info("wrote %s (%d rows)", out_path, len(out))
+    _write_csv(out_path, ["entity", "p_entity_divested"], rows)
     return out_path
 
 
@@ -316,15 +315,9 @@ def write_fix_storage_quantity(
 
     target_nodes = _resolve_storage_fix_methods("fix_quantity", flex_data)
     unitsize = _resolve_unitsize(flex_data)
-    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name)
-
-    rows: list[tuple[str, str, str, float]] = []
-    if not state_df.empty and target_nodes:
-        for (_solve, period, time), row in state_df.iterrows():
-            for node in row.index:
-                if node not in target_nodes:
-                    continue
-                rows.append((period, time, node, float(row[node]) * unitsize.get(node, 1.0)))
+    state = variable_cells(sol, "v_state", ("node",), solve_name=solve_name)
+    planned = [(node, values * unitsize.get(node, 1.0)) for (node,), values in zip(state.keys, state.values) if node in target_nodes]
+    rows = [(period, time, node, float(values[i])) for i, (period, time) in enumerate(zip(*state.rows)) for node, values in planned]
 
     # Only OVERWRITE the file when this solve
     # actually has fix-storage entries to record.  An empty dispatch
@@ -341,9 +334,7 @@ def write_fix_storage_quantity(
         else:
             _logger.debug("skipped %s (empty; preserving prior content)", out_path)
     else:
-        out = pd.DataFrame(rows, columns=["period", "step", "node", "p_fix_storage_quantity"])
-        out.to_csv(out_path, index=False, float_format="%.8g")
-        _logger.info("wrote %s (%d rows)", out_path, len(out))
+        _write_csv(out_path, ["period", "step", "node", "p_fix_storage_quantity"], rows)
     if writer_state is not None:
         writer_state.mirrors_written.add(name)
     return out_path
@@ -371,22 +362,14 @@ def write_p_roll_continue_state(
     nodes = _resolve_node_state(flex_data)
     last_pairs = _resolve_realized_period_time_last(flex_data)
     unitsize = _resolve_unitsize(flex_data)
-    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name)
+    state = variable_cells(sol, "v_state", ("node",), solve_name=solve_name)
 
-    rows: list[tuple[str, float]] = []
-    if not state_df.empty and nodes and last_pairs:
-        # The mod re-opens the file inside the loop so only the LAST
-        # period's entries survive.  Replicate by taking the last
-        # (period, time) pair.
-        last_period, last_time = last_pairs[-1]
-        try:
-            row = state_df.loc[(solve_name, last_period, last_time)]
-            for node in row.index:
-                if node not in nodes:
-                    continue
-                rows.append((node, float(row[node]) * unitsize.get(node, 1.0)))
-        except KeyError:
-            pass
+    # The mod re-opens the file inside the loop so only the LAST
+    # period's entries survive.  Replicate by taking the last
+    # (period, time) pair.
+    last = [i for i, step in enumerate(zip(*state.rows)) if step == last_pairs[-1]] if last_pairs else []
+    rows = [(node, float(values[last[0]]) * unitsize.get(node, 1.0)) for (node,), values in zip(state.keys, state.values)
+            if last and node in nodes]
 
     # The file is written only when both ``nodeState`` and
     # ``realized_period__time_last`` are non-empty.
@@ -396,9 +379,7 @@ def write_p_roll_continue_state(
         _logger.debug("skipped %s (empty; preserving prior content)", out_path)
         return out_path
 
-    out = pd.DataFrame(rows, columns=["node", "p_roll_continue_state"])
-    out.to_csv(out_path, index=False, float_format="%.8g")
-    _logger.info("wrote %s (%d rows)", out_path, len(out))
+    _write_csv(out_path, ["node", "p_roll_continue_state"], rows)
     if writer_state is not None:
         writer_state.mirrors_written.add(name)
     return out_path
@@ -455,16 +436,16 @@ def write_fix_storage_usage(
 
     unitsize = _resolve_unitsize(flex_data)
     step_duration = _resolve_step_duration(flex_data)
-    flow_df = extract_variable(
+    flow = variable_cells(
         sol, "v_flow", ("process", "source", "sink"), solve_name=solve_name,
         coarse_steps=_coarse_flows.coarse_steps(flex_data),
     )
 
     rows: list[tuple[str, str, str, float]] = []
-    for (_solve, period, time), row in flow_df.iterrows():
+    for i, (period, time) in enumerate(zip(*flow.rows)):
         dt = step_duration.get((period, time), 1.0)
         per_node: dict[str, float] = {n: 0.0 for n in target_nodes}
-        for (process, source, sink), v in row.items():
+        for (process, source, sink), v in zip(flow.keys, flow.values[:, i]):
             us = unitsize.get(process, 1.0)
             if source in per_node:
                 per_node[source] += float(v) * us  # outflow from node
@@ -487,9 +468,7 @@ def write_fix_storage_usage(
             writer_state.mirrors_written.add(name)
         return out_path
 
-    out = pd.DataFrame(rows, columns=["period", "step", "node", "p_fix_storage_usage"])
-    out.to_csv(out_path, index=False, float_format="%.8g")
-    _logger.info("wrote %s (%d rows)", out_path, len(out))
+    _write_csv(out_path, ["period", "step", "node", "p_fix_storage_usage"], rows)
     if writer_state is not None:
         writer_state.mirrors_written.add(name)
     return out_path

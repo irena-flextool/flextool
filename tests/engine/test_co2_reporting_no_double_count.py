@@ -53,7 +53,7 @@ def test_total_only_model_emitting_flows_present() -> None:
         flow_from_co2_capped_cumulative_noEff=None,
     )
     idx = _process_commodity_node_from_flex(fd, attrs=_CO2_EMISSION_FLOW_ATTRS)
-    assert list(map(tuple, idx)) == [("Medupi", "Coal_Medupi", "Coal_Medupi_node")]
+    assert idx.rows() == [("Medupi", "Coal_Medupi", "Coal_Medupi_node")]
 
 
 def test_overlapping_co2_groups_counted_once() -> None:
@@ -74,8 +74,8 @@ def test_overlapping_co2_groups_counted_once() -> None:
         ),
         flow_from_co2_capped_cumulative_noEff=None,
     )
-    rows = sorted(map(tuple, _process_commodity_node_from_flex(
-        fd, attrs=_CO2_EMISSION_FLOW_ATTRS)))
+    rows = _process_commodity_node_from_flex(
+        fd, attrs=_CO2_EMISSION_FLOW_ATTRS).rows()
 
     # The overlapping process collapses to a single row -> counted once.
     assert rows.count(("P_overlap", "coal", "coal_node")) == 1

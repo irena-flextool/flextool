@@ -22,7 +22,10 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from flextool.process_outputs.out_flowgroup import flowGroup_indicators
+from flextool.process_outputs import out_flowgroup
+from tests._support.result_frames import on_frames
+
+flowGroup_indicators = on_frames(out_flowgroup.flowGroup_indicators)
 
 TEST_DIR = Path(__file__).parent
 if str(TEST_DIR) not in sys.path:
@@ -303,9 +306,8 @@ def test_backfill_group_process_node_from_provider() -> None:
     wo._backfill_group_indicator_sets(s, output_dir=None, provider=provider)
 
     # green after: the membership index is populated from the Provider.
-    assert isinstance(s.group_process_node, pd.MultiIndex)
-    assert list(s.group_process_node.names) == ['group', 'process', 'node']
-    assert set(s.group_process_node) == {
+    assert s.group_process_node.columns == ['group', 'process', 'node']
+    assert set(s.group_process_node.rows()) == {
         ('gA', 'coal_plant', 'elec'),
         ('gA', 'west_east', 'west'),
         ('gB', 'wind_plant', 'elec'),
@@ -348,5 +350,5 @@ def test_backfill_group_process_from_provider() -> None:
 
     wo._backfill_group_indicator_sets(s, output_dir=None, provider=provider)
 
-    assert list(s.group_process.names) == ['group', 'process']
-    assert list(s.group_process) == [('gA', 'coal_plant'), ('gA', 'west_east'), ('gB', 'wind_plant')]
+    assert s.group_process.columns == ['group', 'process']
+    assert s.group_process.rows() == [('gA', 'coal_plant'), ('gA', 'west_east'), ('gB', 'wind_plant')]

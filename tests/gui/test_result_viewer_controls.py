@@ -19,7 +19,7 @@ import pandas as pd
 import pytest
 
 from flextool.gui.data_models import PlotSettings, ViewerSettings
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from tests.gui.assistant.tk_helpers import key, pump, widgets
 from tests.gui.window_kit import click_at, close_window, in_dialog, make_project, press
 

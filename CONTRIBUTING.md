@@ -16,8 +16,9 @@
    pip install -e ".[dev]" -c .github/constraints.txt
    ```
    The `[dev]` extra pulls in `pytest` (pinned to the 9.x series), `pytest-xdist`,
-   `pytest-timeout`, `ruff`, `setuptools` and `networkx` (the network view's tests draw
-   with it). The CI workflows install the same
+   `pytest-timeout`, `ruff`, `setuptools`, `networkx` (the network view's tests draw
+   with it), and `pandas` with `pyarrow` (tests compare results as pandas tables; the program uses
+   neither). The CI workflows install the same
    `.[dev]` extra with the same constraints file, so a local run uses the test tools
    and the polars / pandas / numpy versions CI uses (a result can depend on them:
    row order, `-0` in a written table). `pyproject.toml` keeps the wider ranges users
@@ -149,6 +150,15 @@ python tools/plot_snapshot.py snapshot _audit_reports/plots_base                
 python tools/plot_snapshot.py snapshot _audit_reports/plots_new --solved _audit_reports/plots_base/solved      # after
 python tools/plot_snapshot.py compare _audit_reports/plots_base _audit_reports/plots_new
 python tools/plot_snapshot.py order _audit_reports/plots_new   # where the plots break the ordering rule of labels
+```
+
+A change to the result code (`flextool/process_outputs/` after the solves, `lean_parquet.py`, the comparison) that should not change the results is checked with `tools/result_snapshot.py`: it solves a fixed set of fixtures once and keeps what `write_outputs` gets from them, so old and new code write every format from the same solves. `compare` checks names, types, empty cells and the stored order exactly, allows only the last digits of numbers to differ, and lists a cell that is 0 on one side only.
+
+```bash
+python tools/result_snapshot.py keep _audit_reports/kept                                   # solve once
+python tools/result_snapshot.py write _audit_reports/kept _audit_reports/results_base      # before the change
+python tools/result_snapshot.py write _audit_reports/kept _audit_reports/results_new       # after
+python tools/result_snapshot.py compare _audit_reports/results_base _audit_reports/results_new
 ```
 
 ### Shape-equivalence tests for parameters
@@ -351,7 +361,7 @@ elif next_version == N:
 - **Description layout** — a description reminds the user how to use the parameter; the explanation is in the user docs. The `storage` class follows the short convention, and the other classes follow it as they are rewritten (`SHORT_CLASSES` in `tests/docs/test_description_layout.py`, which checks both conventions):
   - **First line**: the unit bracket (the tools parse it), then a short description of what the parameter is. Where an example value helps (mostly without a unit), it comes after the description: `[-] Round-trip efficiency of the storage, e.g. 0.81.` At most 160 characters.
   - **Bullets right after it**, no blank line and no paragraph, each a full sentence with a verb (`- **Works only** if ... is constant.`), at most 120 characters, ordered by importance. A `[choice]` parameter has one bullet per option (`` - `round_trip_combined_limit` (default): ... ``). No `;`-joined sentences. Name another parameter only when it must be set with this one; leave out mechanics, equations, edge cases, history and warning codes.
-  - **Markdown subset**: parameter and value names in backticks, one or two key words per bullet in `**bold**`, `- ` bullets; nothing else. The parameter catalogue renders it; the Excel workbooks show it as rich text in the reference section and the data dictionary (bold, names in a code font one point smaller, bullets as "• ", `export_to_tabular.formatting.description_cell_value`), only the unit bracket in the description row of a data sheet (`description_unit_field`), and the full text plain with "• " bullets in the notes (`plain_description`); the assistant gets the text as it is.
+  - **Markdown subset**: parameter and value names in backticks, one or two key words per bullet in `**bold**`, `- ` bullets; nothing else. The parameter catalogue renders it; the Excel workbooks show it as rich text in the reference section (a row per line) and the data dictionary (bold, names in a code font one point smaller, bullets as "• ", `export_to_tabular.formatting.description_cell_value`), only the unit bracket in the description row of a data sheet (`description_unit_field`), and the full text plain with "• " bullets in the notes (`plain_description`); the assistant gets the text as it is.
   - **Shapes bullet last** (`- Constant or period.`), or for a map over other names the index bullet (`- Index: constraint name, value: coefficient.`), or for a list of names `- Array.`; the catalogue reads it. `[choice]`, `[yes/no]` and `[text]` parameters have none.
   - **At most 400 characters** in all (the option bullets of a `[choice]` parameter not counted), counted without the backticks and `**`.
   - **The earlier convention** (classes not yet rewritten): plain text, the summary line, then blocks separated by one blank line (a bullet list or a one-line paragraph), the first line at most 300 characters, every line ending with `.`, `:`, `?` or `!`.
@@ -536,7 +546,7 @@ cap in `pyproject.toml`; so does polar-high, which builds every LP. The rest
 | package | cap | why |
 |---|---|---|
 | `polars` | `<3` (next major) | majors change behaviour silently (2.0 broke the rolling warm-start) |
-| `pandas` | `<4` (next major) | floor `>=2.2.3` is spinedb-api's own requirement |
+| `pandas` | `<4` (next major) | the `dev` extra only: tests use it, the program does not; floor `>=2.2.3` is spinedb-api's own requirement |
 | `spinedb-api` | `<0.37` (next minor) | 0.x: minor releases break the API (0.33, 0.34, 0.36); `>=0.36.5` for the `parameter_group` table |
 | `highspy` | `<1.16` (next minor) | patch releases allowed; `>=1.15.1`: from 1.15 the Windows wheel ships its own `msvcp140.dll` (1.14.0 import-crashes on Windows 10 1809 / Server 2019, HiGHS#2964) |
 | `polar-high` | `<3.18` (next minor) | fixes (3.17.x) need no FlexTool release; a new minor comes with one that was tested with it |

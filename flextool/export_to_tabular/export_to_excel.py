@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import gc
 import importlib
 import logging
 import math
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -16,6 +16,7 @@ from openpyxl import Workbook
 from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.worksheet.worksheet import Worksheet
 
+from flextool.common_utils.garbage import no_cycle_collection
 from flextool.export_to_tabular.db_reader import DatabaseContents, read_database
 from flextool.export_to_tabular.sheet_config import (
     SheetSpec,
@@ -42,6 +43,7 @@ from flextool.export_to_tabular.excel_writer import (
 from flextool.export_to_tabular.excel_writer import _common, _periodic, _transposed, _v2_metadata
 from flextool.export_to_tabular import index_names
 from flextool.export_to_tabular.workbook_check import WorkbookCheck
+from flextool.process_inputs.read_self_describing_excel import EXPORT_FLAG_PREFIX, EXPORT_FLAGS
 
 
 def _build_tab_color_map(navigate_groups: list[dict[str, Any]]) -> dict[str, str]:
@@ -58,21 +60,21 @@ def _build_tab_color_map(navigate_groups: list[dict[str, Any]]) -> dict[str, str
 def _write_parameter_sheet(
     wb: Workbook,
     ws: Worksheet,
-    writer: Callable[[Worksheet, SheetSpec, DatabaseContents], list[str]],
+    writer: Callable[[Worksheet, SheetSpec, DatabaseContents], tuple[bool, list[str]]],
     spec: SheetSpec,
     db_contents: DatabaseContents,
     omit_empty_columns: bool,
-) -> Worksheet:
+) -> tuple[Worksheet, bool]:
     """Write a constant or periodic v2 sheet; with *omit_empty_columns*, write it again without its empty columns.
 
     The writer itself decides which values land on the sheet, so the columns it left empty are known only after
     writing.  A sheet whose parameter columns are all empty keeps them: without any parameter column the reader
-    would take it for a link sheet.  Returns the sheet that holds the result.
+    would take it for a link sheet.  Returns the sheet that holds the result and whether it has data rows.
     """
-    empty = writer(ws, spec, db_contents)
+    has_rows, empty = writer(ws, spec, db_contents)
     all_params = list(spec.pre_ea_params) + list(spec.parameter_names)
     if not omit_empty_columns or not empty or len(empty) == len(all_params):
-        return ws
+        return ws, has_rows
     index = wb.sheetnames.index(ws.title)
     wb.remove(ws)
     ws = wb.create_sheet(spec.sheet_name, index)
@@ -83,7 +85,43 @@ def _write_parameter_sheet(
         pre_ea_params=[p for p in spec.pre_ea_params if p not in dropped],
         omitted_params=empty,
     ), db_contents)
-    return ws
+    return ws, has_rows
+
+
+def _write_sheet(
+    wb: Workbook, spec: SheetSpec, db_contents: DatabaseContents, omit_empty_columns: bool,
+) -> tuple[Worksheet, bool]:
+    """Add the sheet of *spec* (any but the navigate sheet) to *wb*; returns it and whether it has data rows.
+
+    A row that only names an entity is a data row (the entity is part of the model), and so is the marker of a null or
+    empty value; the scenario and alternative sheets always count as having some.
+    """
+    ws = wb.create_sheet(spec.sheet_name)
+    layout = spec.layout
+    if layout == "constant":
+        # A pure-array parameter (model_solve_sequence etc.) gets a transposed sheet
+        if len(spec.parameter_names) == 1 and is_pure_array_param(spec.parameter_names[0], spec.entity_classes, db_contents):
+            return ws, write_array_transposed_sheet_v2(ws, spec, db_contents)
+        return _write_parameter_sheet(wb, ws, write_constant_sheet_v2, spec, db_contents, omit_empty_columns)
+    if layout == "periodic":
+        return _write_parameter_sheet(wb, ws, write_periodic_sheet_v2, spec, db_contents, omit_empty_columns)
+    if layout == "nested_periodic":
+        return ws, write_nested_periodic_sheet_v2(ws, spec, db_contents)
+    if layout == "timeseries":
+        return ws, write_timeseries_sheet_v2(ws, spec, db_contents)
+    if layout == "stochastic":
+        return ws, write_stochastic_sheet_v2(ws, spec, db_contents)
+    if layout == "ladder":
+        return ws, write_ladder_sheet_v2(ws, spec, db_contents)
+    if layout == "link":
+        return ws, write_link_sheet_v2(ws, spec, db_contents)
+    if layout == "scenario":
+        write_scenario_sheet(ws, db_contents)
+    elif layout == "alternative":
+        write_alternative_sheet(ws, db_contents)
+    else:
+        raise ValueError(f"unknown layout '{layout}' for sheet '{spec.sheet_name}'")
+    return ws, True
 
 
 logger = logging.getLogger(__name__)
@@ -138,28 +176,11 @@ def _save_workbook(wb: Workbook, path: str | Path) -> None:
         wb.save(path)
 
 
-@contextmanager
-def _no_cycle_collection() -> Iterator[None]:
-    """Pause Python's cyclic garbage collector, as it was on entry afterwards.
-
-    The export creates millions of cells, each a tracked object: the collector, triggered by the allocations,
-    walks the ever larger heap again and again, which took most of the time spent creating the cells.  Memory
-    freed by reference counting is freed as usual; only reference cycles wait for the collector.
-    """
-    was_enabled = gc.isenabled()
-    gc.disable()
-    try:
-        yield
-    finally:
-        if was_enabled:
-            gc.enable()
-
-
 def _release_cells(wb: Workbook) -> None:
     """Drop the cells of the saved workbook *wb*, which is discarded next.
 
     A cell and its sheet refer to each other, so without this the cells would wait for the collector, which
-    :func:`_no_cycle_collection` paused: its first run would walk all of them at once.  Dropped here, reference
+    :func:`no_cycle_collection` paused: its first run would walk all of them at once.  Dropped here, reference
     counting frees them.
     """
     for ws in wb.worksheets:
@@ -188,6 +209,7 @@ def export_to_excel(
     units_row: bool = False,
     omit_empty_columns: bool = False,
     *,
+    omit_empty_sheets: bool = False,
     verbose: bool = True,
 ) -> None:
     """Export a FlexTool Spine DB to an Excel (.xlsx) file.
@@ -208,14 +230,18 @@ def export_to_excel(
         omit_empty_columns: When True, a parameter column with no value on its constant or periodic sheet is
             left out (the reference block to the right still lists it).  A sheet whose parameter columns are all
             empty keeps them.
+        omit_empty_sheets: When True, a sheet without data rows is left out, also an advanced one.  A row that only names an
+            entity is a data row.  The navigate, scenario and alternative sheets and those of
+            ``always_include_with_groups`` stay.
         verbose: When True, print the progress and the summary of the written workbook.  A warning prints always.
 
     Raises :class:`~flextool.export_to_tabular.sheet_config.UnexportableValueError`, and writes no file, when the
     database holds a value that an import of the workbook would not give back (:mod:`.workbook_check`).
     """
-    with _no_cycle_collection():
+    with no_cycle_collection():
         try:
-            _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns, verbose)
+            _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns,
+                    omit_empty_sheets, verbose)
         except IllegalCharacterError as exc:
             raise UnexportableValueError(
                 f"The workbook is not written: a text of the database has a control character, which a cell cannot "
@@ -229,6 +255,7 @@ def _export(
     include_groups: list[str] | None,
     units_row: bool,
     omit_empty_columns: bool,
+    omit_empty_sheets: bool,
     verbose: bool,
 ) -> None:
     """:func:`export_to_excel` after its arguments are settled."""
@@ -293,54 +320,31 @@ def _export(
 
     check = WorkbookCheck(db_contents)
 
-    # Track counts by layout for the summary
-    layout_counts: dict[str, int] = {}
-
-    # 5. Write each sheet
+    # 5. Write each sheet.  Whether one has data rows is known only once it is filled: the values of a parameter are on
+    # several sheets.  The navigate sheet, the first, is filled last: it names the sheets that stay.
+    kept: list[SheetSpec] = []
     for spec in specs:
-        ws = wb.create_sheet(spec.sheet_name)
-        layout = spec.layout
-
-        if layout == "constant":
-            # A pure-array parameter (model_solve_sequence etc.) gets a transposed sheet
-            if (len(spec.parameter_names) == 1
-                    and is_pure_array_param(spec.parameter_names[0], spec.entity_classes, db_contents)):
-                write_array_transposed_sheet_v2(ws, spec, db_contents)
-            else:
-                ws = _write_parameter_sheet(wb, ws, write_constant_sheet_v2, spec, db_contents, omit_empty_columns)
-        elif layout == "periodic":
-            ws = _write_parameter_sheet(wb, ws, write_periodic_sheet_v2, spec, db_contents, omit_empty_columns)
-        elif layout == "nested_periodic":
-            write_nested_periodic_sheet_v2(ws, spec, db_contents)
-        elif layout == "timeseries":
-            write_timeseries_sheet_v2(ws, spec, db_contents)
-        elif layout == "stochastic":
-            write_stochastic_sheet_v2(ws, spec, db_contents)
-        elif layout == "ladder":
-            write_ladder_sheet_v2(ws, spec, db_contents)
-        elif layout == "link":
-            write_link_sheet_v2(ws, spec, db_contents)
-        elif layout == "scenario":
-            write_scenario_sheet(ws, db_contents)
-        elif layout == "alternative":
-            write_alternative_sheet(ws, db_contents)
-        elif layout == "navigate":
-            # The navigate sheet carries the database version and metadata rows
-            write_navigate_sheet(ws, specs, navigate_groups=navigate_groups, version=db_contents.version,
-                                 metadata_rows=db_contents.metadata_rows)
-        else:
-            print(f"  Warning: unknown layout '{layout}' for sheet '{spec.sheet_name}', skipping.")
+        if spec.layout == "navigate":
+            navigate_ws = wb.create_sheet(spec.sheet_name)
+            kept.append(spec)
             continue
-
+        ws, has_rows = _write_sheet(wb, spec, db_contents, omit_empty_columns)
+        if omit_empty_sheets and not has_rows and not spec.always_included:
+            wb.remove(ws)
+            continue
+        kept.append(spec)
         _common.check_sheet_size(ws.title, ws.max_row, ws.max_column)
-        if layout not in ("link", "scenario", "alternative", "navigate"):
+        if spec.layout not in ("link", "scenario", "alternative"):
             check.add(ws, spec.entity_classes, [*spec.pre_ea_params, *spec.parameter_names])
 
         # Set tab color from navigate group config
         if spec.sheet_name in tab_color_map:
             ws.sheet_properties.tabColor = tab_color_map[spec.sheet_name]
 
-        layout_counts[layout] = layout_counts.get(layout, 0) + 1
+    # The navigate sheet carries the database version and metadata rows
+    used = {"omit_empty_sheets": omit_empty_sheets, "omit_empty_columns": omit_empty_columns}
+    write_navigate_sheet(navigate_ws, kept, navigate_groups=navigate_groups, version=db_contents.version, metadata_rows=[
+        *db_contents.metadata_rows, *((EXPORT_FLAG_PREFIX + flag, "yes") for flag in EXPORT_FLAGS if used[flag])])
 
     check.finish(set(include_groups) if include_groups else None)
 
@@ -355,10 +359,9 @@ def _export(
     # 7. Print summary
     if not verbose:
         return
-    total = len(specs)
     print(f"\nExport complete: {output_path}")
-    print(f"  Total sheets: {total}")
-    for layout_type, count in sorted(layout_counts.items()):
+    print(f"  Total sheets: {len(kept)}")
+    for layout_type, count in sorted(Counter(spec.layout for spec in kept).items()):
         print(f"    {layout_type}: {count}")
     if db_contents.version is not None:
         version_display = int(db_contents.version) if db_contents.version == int(db_contents.version) else db_contents.version

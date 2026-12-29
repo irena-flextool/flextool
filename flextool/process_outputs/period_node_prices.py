@@ -1,10 +1,8 @@
 """The period price of the ``balance_within_period`` nodes (``price_period``, table ``node_prices_d_e``)."""
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pandas as pd
 import polars as pl
 
 from flextool.engine.output._prices import node_duals, node_period_prices
@@ -12,6 +10,7 @@ from flextool.process_outputs.read_highs_solution import (
     _load_canonical_d_order,
     _resolve_inv_scale_the_objective,
 )
+from flextool.process_outputs.read_highs_solution._writers import table_of
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -27,8 +26,8 @@ def write_v_dual_node_balance_period(
     block: "RollBlock",
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
-) -> "Path | None":
-    """Write ``v_dual_node_balance_period__{solve}.parquet`` (``price_period``) of the ``balance_within_period`` nodes.
+) -> None:
+    """Write ``v_dual_node_balance_period`` (``price_period``) of the ``balance_within_period`` nodes.
 
     # ─── PRICE. ─── price_period (v_dual_node_balance_period) ─────────────────
     # price[n,d] = dual[nodeBalancePeriod_eq[n,d]] / s / w[d]
@@ -37,26 +36,22 @@ def write_v_dual_node_balance_period(
 
     Rows: the solve's realized dispatch periods (canonical order) that have a period row; columns: the nodes with
     a row.  A cell without a row (the base period of a split realization roll, whose cells the branch periods'
-    rows sum) is null, never 0.  None (no file) without such a row in a realized period.
+    rows sum) is empty, never 0.  No table without such a row in a realized period.
     """
     nbp = getattr(flex_data, "nodeBalancePeriod", None)
     if flex_data is None or nbp is None or nbp.height == 0:
-        return None
+        return
     periods = _load_canonical_d_order(solve_name, flex_data=flex_data) or []
     raw = node_duals(sol, "nodeBalancePeriod_eq", ("n", "d"))
     if raw is None:
-        return None
+        return
     raw = raw.filter(pl.col("d").is_in(periods))
     if raw.height == 0:
-        return None
+        return
     inv_scale = _resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective)
     prices = node_period_prices(raw, flex_data, inv_scale=inv_scale)
     nodes = list(dict.fromkeys(raw["n"].to_list()))
-    rows = [d for d in periods if d in set(raw["d"].to_list())]
-    wide = (prices.to_pandas()
-            .pivot_table(index="d", columns="n", values="price", aggfunc="first", dropna=False)
-            .reindex(index=rows, columns=nodes))
-    index = pd.MultiIndex.from_tuples([(solve_name, d) for d in rows], names=["solve", "period"])
-    out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
-
+    given = set(raw["d"].to_list())
+    rows = pl.DataFrame({"period": [d for d in periods if d in given]}, schema={"period": pl.String})
+    out = table_of(prices.select(period="d", node="n", value="price"), solve_name, rows, pl.DataFrame({"node": nodes}, schema={"node": pl.String}))
     block.variable("v_dual_node_balance_period", out)

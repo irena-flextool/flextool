@@ -16,42 +16,33 @@ only ``entity_annuity_d_p`` uses them, to tell its storage nodes from its units 
 """
 from __future__ import annotations
 
-import pandas as pd
+import polars as pl
 
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import UnitContext
 
 
-def _pairs(index) -> list[tuple[str, str]]:
-    """``(first, second)`` level values of a two-level set, as text, in their order (``[]`` when absent)."""
-    if index is None or len(index) == 0 or getattr(index, "nlevels", 1) < 2:
-        return []
-    return list(zip((str(v) for v in index.get_level_values(0)), (str(v) for v in index.get_level_values(1))))
+def _pairs(members: "pl.DataFrame | None") -> list[tuple[str, str]]:
+    """The first and second level of each row of a set, in its order (``[]`` when absent)."""
+    return [] if members is None or members.width < 2 else members.select(pl.nth(0, 1)).rows()
 
 
 def _zero_outputs(par) -> set[tuple[str, str]]:
     """The ``(unit, sink)`` arcs whose ``conversion_flow_coeff`` is 0 (not in the capacity constraints)."""
     coeff = getattr(par, "process_sink_conversion_flow_coeff", None) if par is not None else None
-    if coeff is None or not isinstance(coeff, pd.Series) or coeff.empty or coeff.index.nlevels < 2:
+    if coeff is None or not coeff.is_total or coeff.rows.width < 2:
         return set()
-    frame = pd.DataFrame({"p": coeff.index.get_level_values(0).astype(str),
-                          "n": coeff.index.get_level_values(1).astype(str),
-                          "nonzero": pd.to_numeric(coeff.to_numpy(), errors="coerce") != 0.0})
-    # An arc is left out only when its coefficient is 0 everywhere (a time- or period-varying value counts).
-    any_nonzero = frame.groupby(["p", "n"], sort=False)["nonzero"].any()
-    return {key for key, nonzero in any_nonzero.items() if not nonzero}
+    # An arc is left out only when its coefficient is 0 everywhere (a time- or period-varying value counts, and one without a value).
+    arcs = coeff.rows.select(pl.nth(0).alias("p"), pl.nth(1).alias("n")).with_columns(zero=coeff.values["c0"].fill_null(1.0) == 0.0)
+    return set(arcs.group_by("p", "n").agg(pl.col("zero").all()).filter("zero").select("p", "n").rows())
 
 
-def _members(index, *, node_level: int) -> dict[str, tuple[str, ...]]:
+def _members(members: "pl.DataFrame | None", *, node_level: int) -> dict[str, tuple[str, ...]]:
     """``{group: (node, ...)}`` of a set whose first level is the group and level *node_level* the node."""
-    if index is None or len(index) == 0 or getattr(index, "nlevels", 1) <= node_level:
+    if members is None or members.width <= node_level:
         return {}
-    out: dict[str, list[str]] = {}
-    for g, n in zip(index.get_level_values(0), index.get_level_values(node_level)):
-        nodes = out.setdefault(str(g), [])
-        if str(n) not in nodes:
-            nodes.append(str(n))
-    return {g: tuple(nodes) for g, nodes in out.items()}
+    pairs = members.select(pl.nth(0).alias("g"), pl.nth(node_level).alias("n")).unique(maintain_order=True)
+    return {g: tuple(nodes) for g, nodes in pairs.group_by("g", maintain_order=True).agg("n").rows()}
 
 
 def _methods(provider) -> list[tuple[str, str]]:
@@ -67,10 +58,9 @@ def _methods(provider) -> list[tuple[str, str]]:
 def unit_context_from(s, par=None, provider=None) -> UnitContext:
     """The :class:`UnitContext` of a run: its node units (from *provider*; none when every node is MWh, when
     there is no provider or when the database has no ``unit_of_measure`` definition) and the capacity sides,
-    shared-capacity units, connection ends and group members from the sets *s* (see the module docstring)."""
+    shared-capacity units, connection ends and group members from the sets *s* (frames of labels; see the module docstring)."""
     node_units = uom.read_node_units(provider)
-    units = {str(u) for u in getattr(s, "process_unit", [])}
-    connections = {str(c) for c in getattr(s, "process_connection", [])}
+    units, connections = (set() if (names := getattr(s, kind, None)) is None else set(names.to_series()) for kind in ("process_unit", "process_connection"))
     sinks = _pairs(getattr(s, "process_sink", None))
     sources = _pairs(getattr(s, "process_source", None))
     zero = _zero_outputs(par)
@@ -107,9 +97,9 @@ def unit_context_from(s, par=None, provider=None) -> UnitContext:
 def _storage_nodes(s) -> dict[str, tuple[str]]:
     """``{storage: (its node,)}``: the node a built-in storage charges from and discharges to, the node that holds
     the state of a ``node_is_the_storage`` storage."""
-    from flextool.process_outputs.out_storage import built_in_storage_nodes
+    from flextool.process_outputs.out_storage import built_in_storages, storage_flows
 
-    out = {st: (n,) for st, n in _pairs(getattr(s, "storage_state_node", None))}
-    if getattr(s, "storage_flow", None) is not None and len(s.storage_flow):
-        out.update({st: (n,) for st, n in built_in_storage_nodes(s).items()})
+    out = {storage: (node,) for storage, node in _pairs(getattr(s, "storage_state_node", None))}
+    if storage_flows(s).height:
+        out.update({storage: (node,) for storage, node in built_in_storages(s).select("storage", "node").iter_rows()})
     return out

@@ -1,8 +1,8 @@
 """
-Solved LP → parquet extractor.
+The variables of a solved LP as result tables.
 
 Pipeline: ``polar_high.Solution`` → VARIABLE_SPECS harvest →
-the solve's :class:`~flextool.process_outputs.roll_store.RollBlock` → downstream pandas.
+the solve's :class:`~flextool.process_outputs.roll_store.RollBlock` → ``read_variables``.
 
 Design
 ------
@@ -15,11 +15,9 @@ The LP has every step of the solve's horizon, a rolling solve realizes
 only the first part: the join on the realized rows (``dt_realize_dispatch``)
 drops the others.
 
-Storage layout: wide.  Row MultiIndex = ``(solve, period, time)`` (or
-``(solve, period)`` for non-time vars), column (Multi)Index = the
-remaining variable indices.  Matches the shape of
-``read_variables.read_variables`` outputs exactly, so downstream
-``calc_*.py`` code is unchanged.
+A table is wide: its row levels are ``(solve, period, time)`` (or
+``(solve, period)`` for non-time vars), its column levels the
+remaining variable indices.
 
 Public API
 ----------
@@ -27,7 +25,7 @@ Public API
   variable that is written.  Add a new line here to add a new
   variable.
 * :func:`variable_cells` — single variable → its cells over the realized
-  rows; :func:`extract_variable` — the same as a wide DataFrame.
+  rows.
 * :func:`write_variable` — single variable → its table in the block.
 * :func:`write_all_variables` — iterate :data:`VARIABLE_SPECS` and the
   custom writers for a given solve.
@@ -47,7 +45,7 @@ Modules
 * ``_specs``: :class:`VariableSpec`, :data:`VARIABLE_SPECS` and the objective-scale helpers.
 * ``_index``: the provider lookup, the realized ``(period, time)`` / period loaders, the canonical period and step
   orders, the roll-level solve name.
-* ``_extract``: :func:`extract_variable`, :func:`write_variable`.
+* ``_extract``: :func:`variable_cells`, :func:`write_variable`.
 * ``_writers``: the custom writers (objective, invest duals by class, node and reserve prices, self-discharge,
   representative-period level, storage plan, fan, divest-built, extend).
 * ``_write_all``: :func:`write_all_variables`.
@@ -72,8 +70,6 @@ from flextool.process_outputs.read_highs_solution._index import (
     _load_realized_periods as _load_realized_periods,
 )
 from flextool.process_outputs.read_highs_solution._extract import (
-    empty_variable_frame as empty_variable_frame,
-    extract_variable as extract_variable,
     variable_cells as variable_cells,
     write_variable as write_variable,
 )

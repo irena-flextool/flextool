@@ -4,6 +4,7 @@
 # keeps the ranges users install from.  The weekly canary (canary.yml) installs the newest versions without this
 # file: when it passes with a newer one, raise the pin here in its own commit.
 polars==2.2.0
+# Tests only (the dev extra); FlexTool itself does not use pandas.
 pandas==3.1.2
 # numpy 2.5 needs Python 3.12; the 3.11 job tests the newest 2.4.
 numpy==2.5.5; python_version >= "3.12"

@@ -31,7 +31,7 @@ from flextool.calibrate._readers import (
     read_total_system_cost,
     read_unit_capacity_total,
 )
-from flextool.lean_parquet import write_lean_parquet
+from tests._support.result_frames import write_lean_parquet
 from flextool.representative_periods.netload_iterate import (
     NetloadIterConfig,
     NetloadIterError,

@@ -221,7 +221,7 @@ def test_the_result_viewer_reads_its_plot_settings_through_the_w0407_check(recor
 
 def test_the_scenario_comparison_reads_its_plot_settings_through_the_w0407_check(records, tmp_path) -> None:
     """The comparison run (the CLI and GUI comparison path) flattens the user's file with the W-0407 check."""
-    from flextool.lean_parquet import write_lean_parquet
+    from tests._support.result_frames import write_lean_parquet
     from flextool.scenario_comparison.db_reader import build_scenario_folders_from_dir
     from flextool.scenario_comparison.orchestrator import run
 

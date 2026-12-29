@@ -47,11 +47,12 @@ def test_coarse_node_dual_broadcast(scenario_run):
     assert sol.optimal
 
     from flextool.process_outputs.read_highs_solution import (
-        extract_variable, write_v_dual_node_balance,
+        write_v_dual_node_balance,
         _resolve_inv_scale_the_objective,
     )
     from flextool.engine.output._prices import price_weight_dt
     from flextool.process_outputs.read_sets import read_sets
+    from tests._support.result_frames import extract_variable
 
     out = work / "node_prices"
     sd = work / "solve_data"
@@ -111,7 +112,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
 
     # Every node node_prices_dt_e will request has a dual column.
     s = read_sets(data, sol, solve_name=solve)
-    price_nodes = s.node_balance.difference(s.node_state)
+    price_nodes = set(s.node_balance["node"]) - set(s.node_state["node"])
     assert set(price_nodes) <= cols, (
         f"node_prices nodes without a dual column: "
         f"{sorted(set(price_nodes) - cols)}"

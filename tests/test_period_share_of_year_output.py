@@ -69,13 +69,14 @@ def test_full_year_dispatch_after_sampled_investment() -> None:
 
     from flextool.process_outputs.drop_levels import _reduce_share_per_period
     from flextool.process_outputs.out_ancillary import period_share_of_year_d
+    from tests._support.result_frames import frame as read_frame, given, table
 
     # Union order: the dispatch row of p2020 comes first, the investment solve's sampled share last.
     csoy = pd.Series([1.0, 72 / 8760, 72 / 8760],
                      index=pd.MultiIndex.from_tuples([("dispatch", "p2020"), ("invest", "p2020"),
                                                       ("invest", "p2025")], names=["solve", "period"]))
-    par = SimpleNamespace(complete_period_share_of_year=_reduce_share_per_period(csoy))
+    par = SimpleNamespace(complete_period_share_of_year=_reduce_share_per_period(table(csoy)))
     s = SimpleNamespace(d_realized_period=pd.Index(["p2020"], name="period"))
-    frame = period_share_of_year_d(par, s)
+    frame = read_frame(period_share_of_year_d(given(par), given(s)))
     assert frame.index.name == "period" and frame.columns.name == "param"
     assert frame["period_share_of_year"].to_dict() == {"p2020": 1.0}

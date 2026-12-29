@@ -11,11 +11,13 @@ from collections import OrderedDict
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 
 from flextool.gui.result_viewer import ResultViewer
 from flextool.gui.result_viewer._dispatch import show_dispatch_or_error
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
+from tests._support.result_frames import table
 
 pytestmark = pytest.mark.gui
 
@@ -28,7 +30,7 @@ STEPS = [("y2030", "t1"), ("y2030", "t2"), ("y2050", "t1"), ("y2050", "t2")]
 def _frame(key, values, names):
     cols = pd.MultiIndex.from_tuples([(SCEN, *key)], names=["scenario", *names])
     idx = pd.MultiIndex.from_tuples(STEPS, names=["period", "time"])
-    return pd.DataFrame([[v] for v in values], index=idx, columns=cols)
+    return table(pd.DataFrame([[v] for v in values], index=idx, columns=cols))
 
 
 class _Canvas:
@@ -54,11 +56,10 @@ class _FakeViewer:
         res.unit_outputNode_dt_ee = _frame(("pv", NODE), [10.0, 20.0, 100.0, 200.0], ["e0", "e1"])
         res.node_inflow__dt = _frame((NODE,), [-11.0, -20.0, -103.0, -200.0], ["node"])
         m = DispatchMappings()
-        m.dispatch_groups = pd.DataFrame({"group": [GROUP], "scenario": [SCEN]}).set_index("scenario")
-        m.group_node = pd.DataFrame({"group": [GROUP], "node": [NODE], "scenario": [SCEN]}).set_index("scenario")
-        m.not_in_aggregate_unit_to_node = pd.DataFrame(
-            {"group": [GROUP], "process": ["pv"], "unit": ["pv"], "node": [NODE], "scenario": [SCEN]}
-        ).set_index("scenario")
+        m.dispatch_groups = pl.DataFrame({"group": [GROUP], "scenario": [SCEN]})
+        m.group_node = pl.DataFrame({"group": [GROUP], "node": [NODE], "scenario": [SCEN]})
+        m.not_in_aggregate_unit_to_node = pl.DataFrame(
+            {"group": [GROUP], "process": ["pv"], "unit": ["pv"], "node": [NODE], "scenario": [SCEN]})
         self._dispatch_results = res
         self._dispatch_mappings = m
         self._dispatch_scenario = SCEN
@@ -139,8 +140,7 @@ def test_viewer_dispatch_runs_across_the_periods(tk_root, tmp_path, node_view):
 def test_an_error_in_the_dispatch_data_is_shown_not_an_empty_plot(tk_root, tmp_path):
     """The group-node table without its node column: the viewer shows the plot's error (before: "No dispatch data")."""
     fake = _FakeViewer(tk_root, tmp_path)
-    fake._dispatch_mappings.group_node = pd.DataFrame(
-        {"group": [GROUP], "member": [NODE], "scenario": [SCEN]}).set_index("scenario")
+    fake._dispatch_mappings.group_node = pl.DataFrame({"group": [GROUP], "member": [NODE], "scenario": [SCEN]})
     show_dispatch_or_error(fake, lambda scenario, group: ResultViewer._display_dispatch(fake, scenario, group),
                            SCEN, GROUP)
     assert fake._plot_canvas.message.startswith("Plot error: ")

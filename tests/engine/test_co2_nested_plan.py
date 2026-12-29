@@ -307,7 +307,7 @@ def test_co2_plan_table(tmp_path_factory):
     roll 0 realised 168 by t0024, roll 1 336 by t0048; the limits 217.5 at t0030 (roll 0) and 349.5 at t0054
     (roll 1)."""
     from flextool.engine import run_chain_from_db
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
     from tests.engine._unit_db import write_run_outputs
 
     url, work = _build(tmp_path_factory, cap_period=32850.0)

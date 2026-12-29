@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from openpyxl.cell.rich_text import CellRichText
+from openpyxl.styles import Border
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -16,16 +18,17 @@ from flextool.export_to_tabular.db_reader import DatabaseContents
 from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_NAME_ROW
 
 from flextool.export_to_tabular.formatting import (
-    ALIGN_REFERENCE,
-    ALIGN_REFERENCE_DESCRIPTION,
-    REFERENCE_DESCRIPTION_WIDTH,
-    description_cell_value,
+    box_border,
+    description_rows,
     description_unit_field,
     WIDTH_PADDING,
     group_header_fill,
     outline_column_groups,
+    runs_cell_value,
+    runs_width,
     text_width,
     FILL_PARAM_HEADER,
+    FILL_REFERENCE,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec, numeric_type_list, sheet_types
 from flextool.units_of_measure import parameter_unit_text
@@ -401,56 +404,44 @@ def _write_param_reference(
     layout: str = "constant",
     shown_params: list[str] | None = None,
 ) -> None:
-    """Write the parameter reference to the right of the data area: one row per shown parameter with its name,
-    data type and description."""
-    if not shown_params:
-        return
+    """Write the parameter reference to the right of the data area: the name, data type and description of each shown
+    parameter.  Every line of a description has a worksheet row of its own (a long one several, ``description_rows``), so
+    that the rows, which the data on the left shares, keep the normal height; the name and data type are on the first of
+    them."""
+    from openpyxl.utils import get_column_letter
 
-    # Get the full definitions for the shown params (preserving order)
     all_pdefs_map: dict[str, dict] = {}
     for entity_class in spec.entity_classes:
         for pdef in db_contents.parameter_definitions.get(entity_class, []):
             all_pdefs_map[pdef["name"]] = pdef
 
-    pdefs = [all_pdefs_map[p] for p in shown_params if p in all_pdefs_map]
+    pdefs = [all_pdefs_map[p] for p in shown_params or () if p in all_pdefs_map]
     if not pdefs:
         return
 
     ref_col = start_col + 1  # after empty separator column
+    block_start = header_row + 2  # one empty row after header
 
-    # ------------------------------------------------------------------
-    # Convenience section (parameter | data type | description)
-    # ------------------------------------------------------------------
-    conv_row = header_row + 2  # one empty row after header
-
-    # Header
-    ws.cell(row=conv_row, column=ref_col, value="Parameter")
-    ws.cell(row=conv_row, column=ref_col).fill = FILL_PARAM_HEADER
-    ws.cell(row=conv_row, column=ref_col + 1, value="Data type")
-    ws.cell(row=conv_row, column=ref_col + 1).fill = FILL_PARAM_HEADER
-    ws.cell(row=conv_row, column=ref_col + 2, value="Description")
-    ws.cell(row=conv_row, column=ref_col + 2).fill = FILL_PARAM_HEADER
-
-    max_name_len = text_width("Parameter")
-    max_dtype_len = text_width("Data type")
-    for i, pdef in enumerate(pdefs):
-        row = conv_row + 1 + i
+    # The rows of the block: name, data type, description line, and whether a parameter (or the header) starts there.
+    rows: list[tuple[str | None, str | None, str | CellRichText | None, bool]] = [
+        ("Parameter", "Data type", "Description", True)]
+    widths = [text_width(label) for label in ("Parameter", "Data type", "Description")]
+    for pdef in pdefs:
         name = pdef["name"]
-        ws.cell(row=row, column=ref_col, value=name).alignment = ALIGN_REFERENCE
-        max_name_len = max(max_name_len, text_width(name))
         dtype = _get_param_data_type(name, spec.entity_classes, db_contents, layout=layout)
-        ws.cell(row=row, column=ref_col + 1, value=dtype).alignment = ALIGN_REFERENCE
-        max_dtype_len = max(max_dtype_len, text_width(dtype))
-        desc = pdef.get("description")
-        if desc:
-            ws.cell(row=row, column=ref_col + 2, value=description_cell_value(desc)).alignment = (
-                ALIGN_REFERENCE_DESCRIPTION)
+        lines = description_rows(pdef.get("description") or "")
+        for i, line in enumerate(lines):
+            rows.append((name if i == 0 else None, dtype if i == 0 else None, runs_cell_value(line) or None, i == 0))
+        widths = [max(widths[0], text_width(name)), max(widths[1], text_width(dtype)),
+                  max(widths[2], *map(runs_width, lines))]
 
-    # Size the parameter name column and data type column
-    from openpyxl.utils import get_column_letter
-    col_letter = get_column_letter(ref_col)
-    ws.column_dimensions[col_letter].width = math.ceil(max_name_len + WIDTH_PADDING)
-    ws.column_dimensions[get_column_letter(ref_col + 1)].width = math.ceil(max_dtype_len + WIDTH_PADDING)
-    ws.column_dimensions[get_column_letter(ref_col + 2)].width = REFERENCE_DESCRIPTION_WIDTH
-
-
+    borders: dict[tuple[int, bool, bool], Border] = {
+        (c, top, bottom): box_border(left=c == 0, right=c == 2, top=top, bottom=bottom)
+        for c in range(3) for top in (False, True) for bottom in (False, True)}
+    for i, (*values, starts) in enumerate(rows):
+        for c, value in enumerate(values):
+            cell = ws.cell(row=block_start + i, column=ref_col + c, value=value)
+            cell.fill = FILL_REFERENCE if i else FILL_PARAM_HEADER
+            cell.border = borders[(c, starts, i == len(rows) - 1)]
+    for c, width in enumerate(widths):
+        ws.column_dimensions[get_column_letter(ref_col + c)].width = math.ceil(width + WIDTH_PADDING)

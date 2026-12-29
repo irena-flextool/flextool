@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
+from flextool.lean_parquet import lean_parquet_layout
 from flextool.run_record import read_status_file, results_usable, unusable_reason
 
 logger = logging.getLogger(__name__)
@@ -140,15 +141,12 @@ class SolveOutcome:
 def _parquet_num_rows(path: Path) -> int | None:
     """Row count of a parquet file via footer metadata, or ``None``.
 
-    Reads only the parquet footer (no column data), so it is cheap even for
-    large tables.  A missing/truncated/corrupt file (e.g. a partial write
+    Reads no values, so it is cheap even for large tables.  A missing/truncated/corrupt file (e.g. a partial write
     from an interrupted run) returns ``None`` — the caller treats that as an
     incomplete output, i.e. a failure signal, not a crash.
     """
     try:
-        import pyarrow.parquet as pq
-
-        return int(pq.ParquetFile(str(path)).metadata.num_rows)
+        return lean_parquet_layout(path).num_rows
     except Exception as exc:  # noqa: BLE001 - any read error ⇒ "not usable"
         logger.debug("Could not read parquet row count for %s: %s", path, exc)
         return None

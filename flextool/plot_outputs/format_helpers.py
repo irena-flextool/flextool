@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
+import polars as pl
 from decimal import Decimal, InvalidOperation
 from matplotlib.ticker import Formatter, FuncFormatter
 
-from flextool.lean_parquet import read_lean_parquet_wide
+from flextool.lean_parquet import read_lean_parquet_wide, write_result_table
+from flextool.result_table import ResultTable
 from flextool.safe_names import safe_file_component
 
 
@@ -314,15 +316,8 @@ def write_timeline_breaks(parquet_dir: str | os.PathLike, breaks: Iterable[tuple
     Two Utf8 columns ``period`` and ``time``; written also when there are no breaks, so a replay knows the
     scenario has none.
     """
-    import json
-
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    pairs = [tuple(map(str, pair)) for pair in breaks]
-    table = pa.table({level: pa.array([pair[i] for pair in pairs], type=pa.string()) for i, level in enumerate(_BREAK_LEVELS)})
-    table = table.replace_schema_metadata({b'flextool': json.dumps({}).encode()})
-    pq.write_table(table, os.path.join(str(parquet_dir), TIMELINE_BREAKS_FILE))
+    pairs = pl.DataFrame([tuple(map(str, pair)) for pair in breaks], schema=dict.fromkeys(_BREAK_LEVELS, pl.String), orient="row")
+    write_result_table(ResultTable.set_of(pairs), os.path.join(str(parquet_dir), TIMELINE_BREAKS_FILE))
 
 
 def load_timeline_breaks(*parquet_dirs: str | os.PathLike) -> list[tuple[str, str]]:

@@ -47,10 +47,10 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "unit_inputNode_dt_ee": "Flow from each input node into each unit in each time step, as a negative value.",
     "unit_inputNode_d_ee": "Flow from each input node into each unit summed over the period and scaled to a full "
                            "year, as a negative value.",
-    "unit_outputs_cf_d_ee": "Capacity factor of each unit's output flow in each period: the period's flow divided "
-                            "by the unit capacity and the period's hours.",
-    "unit_inputs_cf_d_ee": "Capacity factor of each unit's input flow in each period: the period's flow divided "
-                           "by the unit capacity and the period's hours.",
+    "unit_outputs_cf_d_ee": "Capacity factor of each unit's output flow in each period: the flow of the period scaled "
+                            "to a full year, divided by the unit capacity and 8760 hours.",
+    "unit_inputs_cf_d_ee": "Capacity factor of each unit's input flow in each period: the flow of the period scaled "
+                           "to a full year, divided by the unit capacity and 8760 hours.",
     "connection_dt_eee": "Net flow through each connection in each time step, positive from the first to the "
                          "second node.",
     "connection_d_eee": "Net flow through each connection summed over the period and scaled to a full year, "
@@ -66,7 +66,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "connection_losses_d_eee": "Losses of each connection summed over the period and scaled to a full year, "
                                "negative when energy is lost.",
     "connection_cf_d_e": "Capacity factor of each connection in each period: the absolute flow in either "
-                         "direction divided by the connection capacity and the period's hours.",
+                         "direction, scaled to a full year, divided by the connection capacity and 8760 hours.",
     # CO2
     "CO2__": "CO2 emissions of the whole model totalled over the years the periods represent (one column per "
              "scenario path when a stochastic run has several).",
@@ -194,7 +194,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     # Online units and startups
     "unit_online_dt_e": "Number of units online of each unit with online variables, in each time step.",
     "unit_online_average_d_e": "Average number of units online of each unit with online variables over the "
-                               "period, weighted by step duration.",
+                               "period, weighted by step duration and timestep weight.",
     "unit_startup_d_e": "Startups of each unit with online variables in the period, scaled to a full year.",
     "unit_startup_energy_dt_ee": "Energy that the start-ups of each unit take from each of its start-up input "
                                  "nodes (startup_input_method) in each time step: startup_energy times the MW "
@@ -204,7 +204,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "connection_online_dt_e": "Number of units online of each connection with a startup method, in each time "
                               "step.",
     "connection_online_average_d_e": "Average number of units online of each connection with a startup method "
-                                     "over the period, weighted by step duration.",
+                                     "over the period, weighted by step duration and timestep weight.",
     "connection_startup_d_e": "Startups of each connection with a startup method in the period, scaled to a full "
                               "year.",
     # Capacity and investment

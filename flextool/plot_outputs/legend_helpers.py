@@ -1,6 +1,7 @@
 """Legend sizing, positioning, and label formatting utilities."""
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from functools import lru_cache
 
@@ -306,7 +307,11 @@ def color_difference(a, b) -> float:
     """CIE76 difference of two colors (anything ``matplotlib.colors.to_rgb`` reads)."""
     from matplotlib.colors import to_rgb
 
-    la, lb = _lab(to_rgb(a)), _lab(to_rgb(b))
+    return _lab_difference(_lab(to_rgb(a)), _lab(to_rgb(b)))
+
+
+def _lab_difference(la: tuple[float, float, float], lb: tuple[float, float, float]) -> float:
+    """:func:`color_difference` of two colors in CIELAB."""
     return sum((p - q) ** 2 for p, q in zip(la, lb)) ** 0.5
 
 
@@ -332,10 +337,7 @@ def assign_distinct_colors(keyed: list[tuple[object, object, bool]]) -> dict[obj
         fixed[key] = is_fixed
 
     result: dict[object, tuple] = {}
-    taken: list[tuple] = []
-
-    def far_enough(color) -> bool:
-        return all(color_difference(color, t) >= MIN_COLOR_DIFFERENCE for t in taken)
+    taken: list[tuple] = []             # the colors given so far, in CIELAB
 
     for want_fixed in (True, False):
         for key in order:
@@ -343,16 +345,20 @@ def assign_distinct_colors(keyed: list[tuple[object, object, bool]]) -> dict[obj
             if key in result or color is None or fixed[key] != want_fixed:
                 continue
             rgb = tuple(to_rgb(color))
-            if far_enough(rgb):
+            lab = _lab(rgb)
+            if all(_lab_difference(lab, t) >= MIN_COLOR_DIFFERENCE for t in taken):
                 result[key] = rgb
-                taken.append(rgb)
-    palette = distinct_palette()
+                taken.append(lab)
+    palette = {tuple(color): _lab(color) for color in distinct_palette()}
+    # The difference of each palette color to the nearest color given so far.
+    nearest = {color: min((_lab_difference(lab, t) for t in taken), default=math.inf) for color, lab in palette.items()}
     for key in order:
         if key in result:
             continue
-        pick = next((c for c in palette if far_enough(c)), None)
+        pick = next((color for color in palette if nearest[color] >= MIN_COLOR_DIFFERENCE), None)
         if pick is None:
-            pick = max(palette, key=lambda c: min(color_difference(c, t) for t in taken))
-        result[key] = tuple(pick)
-        taken.append(tuple(pick))
+            pick = max(palette, key=nearest.__getitem__)
+        result[key] = pick
+        for color, lab in palette.items():
+            nearest[color] = min(nearest[color], _lab_difference(lab, palette[pick]))
     return result

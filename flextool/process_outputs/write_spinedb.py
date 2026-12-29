@@ -1,9 +1,9 @@
 """Write FlexTool processed results into a SpineDB (the ``spinedb`` output
 write-method).
 
-This module dumps the engine's in-memory ``results`` dict of pandas
-DataFrames (built in :mod:`flextool.process_outputs.write_outputs`) into a
-SpineDB that uses the FlexTool **results schema**
+This module writes the ``results`` of a run (built in
+:mod:`flextool.process_outputs.write_outputs`), a dict of
+:class:`~flextool.result_table.ResultTable`, into a SpineDB that uses the FlexTool **results schema**
 (``flextool/schemas/spinedb_results_schema.json``).  Multiple runs coexist
 in one DB, separated by Spine **alternatives** (one alternative per
 scenario; multiple solves coexist inside the ``solve`` Map axis).
@@ -30,28 +30,31 @@ Key correctness facts (verified against the engine code, 2026-06-03):
   ``par.inflation_factor_investment_yearly`` /
   ``par.inflation_factor_operations_yearly``.  ``par`` is threaded in as an
   optional keyword; when absent those two params are skipped.
-* Empty / all-NaN cells emit nothing (no empty Maps, no spurious 0).
+* Empty cells emit nothing (no empty Maps, no spurious 0).  A text table's values are strings.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any
 
-import pandas as pd
+import polars as pl
 from spinedb_api import import_data
+from flextool.common_utils.garbage import no_cycle_collection
 from flextool.update_flextool.db_handle import database_mapping, open_database_mapping
 from flextool._file_lock import lock_exclusive as _lock_exclusive, unlock as _unlock
 from spinedb_api.parameter_value import Map
 
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
-from flextool.process_outputs.solve_order import period_solve_labels
-from flextool.process_outputs.out_storage import storage_flows
+from flextool.process_outputs.out_storage import names_among_processes
+from flextool.process_outputs.solve_order import SolveLabels, period_solve_labels
+from flextool.result_table import ResultTable
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -721,12 +724,14 @@ def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tupl
 
 
 def write_spinedb(results, s, db_url, scenario_name, solve_name,
-                  *, purge_alternative=True, par=None, unit_ctx=None) -> int:
-    """Write the processed ``results`` into the SpineDB at ``db_url``.
+                  *, par=None, unit_ctx=None) -> int:
+    """Write the processed ``results`` into the SpineDB at ``db_url``, in place of the values that the alternative of the
+    scenario has there: all in one commit, so an error leaves the earlier values.  Entities are shared by the alternatives and
+    stay.
 
     Parameters
     ----------
-    results : dict[str, pandas.DataFrame]
+    results : dict[str, ResultTable]
         Processed results keyed by RAW engine table name.
     s : object
         The engine ``s`` (sets) namespace.  Used for solve reconstruction
@@ -737,11 +742,7 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
         Target SpineDB URL (e.g. ``sqlite:///.../results.sqlite``).
     scenario_name, solve_name : str
         Run identifiers.  ``scenario_name`` becomes the alternative name;
-        ``solve_name`` is used as the ``solve`` Map key for frames whose
-        solve axis cannot be reconstructed per-row.
-    purge_alternative : bool, keyword-only, default True
-        Delete existing ``parameter_value`` items in the target alternative
-        before writing (so a re-run replaces rather than duplicates).
+        ``solve_name`` is the ``solve`` Map key of a table that is written as a whole (``collapse_solve``).
     par : object, keyword-only, default None
         The engine ``par`` (parameters) namespace.  Required only for the
         two discount-factor params (#33/#34); when None those are skipped.
@@ -754,17 +755,20 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
     int
         The ``import_data`` count for the parameter-value write.
     """
-    alternative_name = derive_alternative_name(scenario_name, solve_name)
-    # The whole payload first: a table that cannot be converted stops the write before the database is created,
-    # purged or written.
+    # Millions of small objects on the way to the database, which the collector would walk again and again.
+    with no_cycle_collection():
+        return _write(results, s, db_url, derive_alternative_name(scenario_name, solve_name), solve_name,
+                      par=par, unit_ctx=unit_ctx)
+
+
+def _write(results, s, db_url: str, alternative_name: str, solve_name: str, *, par, unit_ctx) -> int:
+    """:func:`write_spinedb`, into the alternative *alternative_name*."""
+    # The whole payload first: a table that cannot be converted stops the write before the database is created or written.
     entities, parameter_values, entity_alternatives = collect_spinedb_payload(
         results, s, alternative_name, solve_name, par=par,
     )
 
     ensure_results_db(db_url)
-    if purge_alternative:
-        _purge_alternative(db_url, alternative_name)
-
     unit_definitions, unit_values = _node_unit_payload(unit_ctx, alternative_name)
     if unit_values:
         parameter_values = parameter_values + unit_values
@@ -775,12 +779,15 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
 
     extra = {"parameter_definitions": unit_definitions} if unit_definitions else {}
     with open_database_mapping(db_url) as db:
+        for earlier in db.find_parameter_values(alternative_name=alternative_name):
+            db.remove_item("parameter_value", earlier["id"])
         count, errors = import_data(
             db,
             alternatives=[(alternative_name, f"FlexTool results: {alternative_name}")],
             entities=entities,
             parameter_values=parameter_values,
             entity_alternatives=entity_alternatives,
+            on_conflict="replace",      # not "merge", which reads the earlier maps to join them
             **extra,
         )
         if errors:
@@ -801,6 +808,32 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
 # Payload collection
 # ---------------------------------------------------------------------------
 
+#: The tables of the outputs and of the inputs of the units that are one parameter of ``unit__node``, and the sign of the input in the one value
+#: that a unit with both at one node has: its net flow into the node (an input flow is negative already) and the change of that.  ``None``: the value
+#: of the output, on whose side the capacity is.
+_OUTPUTS_AND_INPUTS = (("unit_outputNode_dt_ee", "unit_inputNode_dt_ee", 1.0), ("unit_outputNode_d_ee", "unit_inputNode_d_ee", 1.0),
+                       ("unit_ramp_outputs_dt_ee", "unit_ramp_inputs_dt_ee", -1.0), ("unit_outputs_cf_d_ee", "unit_inputs_cf_d_ee", None))
+
+
+def _one_value_per_unit_and_node(results: dict[str, ResultTable]) -> dict[str, ResultTable]:
+    """*results* with one column for a unit that has an input and an output at the same node, in the tables of the outputs
+    (:data:`_OUTPUTS_AND_INPUTS`): the database has one value for a unit and a node."""
+    results = dict(results)
+    for name_of_outputs, name_of_inputs, sign in _OUTPUTS_AND_INPUTS:
+        tables = results.get(name_of_outputs), results.get(name_of_inputs)
+        if any(table is None or table.is_empty for table in tables):
+            continue
+        given, taken = (table.with_levels(**dict(zip(("unit", "node"), table.columns.columns, strict=True))) for table in tables)
+        both = given.columns.join(taken.columns, on=["unit", "node"], how="semi", maintain_order="left")
+        if not both.height:
+            continue
+        if sign is not None:
+            net = given.pick(both).plus(taken.pick(both).on_rows(given.rows, missing="empty").scaled(sign), missing=0)
+            results[name_of_outputs] = given.pick(given.columns.join(both, on=["unit", "node"], how="anti", maintain_order="left")).beside(net)
+        results[name_of_inputs] = taken.pick(taken.columns.join(both, on=["unit", "node"], how="anti", maintain_order="left"))
+    return results
+
+
 def collect_spinedb_payload(results, s, alternative_name, solve_name,
                             *, par=None):
     """Build the ``(entities, parameter_values, entity_alternatives)`` lists
@@ -808,32 +841,28 @@ def collect_spinedb_payload(results, s, alternative_name, solve_name,
 
     Member element entities are collected explicitly (``import_data`` does
     not auto-create them) and deduplicated.  Whitelist keys absent from
-    ``results`` (or empty / all-NaN) are skipped with a debug log.
+    ``results`` (or empty) are skipped with a debug log.
     """
     entity_set: set[tuple[str, tuple]] = set()
     parameter_values: list[tuple] = []
 
-    member_classes = _member_class_map(s)
+    sets = _Sets.of(s)
+    results = _one_value_per_unit_and_node(results)
 
     for table_name, spec in SPINEDB_OUTPUT_SPEC.items():
         if table_name not in results:
             logger.debug("spinedb: table '%s' absent from results — skipped",
                          table_name)
             continue
-        df = results[table_name]
-        if df is None:
-            continue
-        if isinstance(df, pd.Series):
-            df = df.to_frame()
-        if isinstance(df, pd.DataFrame) and df.empty:
+        table = results[table_name]
+        if table.is_empty:
             logger.debug("spinedb: table '%s' empty — skipped", table_name)
             continue
         # A table that cannot be converted stops the write (write_spinedb builds the payload before it touches
         # the database, so the database gets nothing of this run rather than a part of it).  The error names
         # the table; the original error is its cause.
         try:
-            pvs = df_to_spine_maps(df, spec, s, solve_name, par=par, table_name=table_name,
-                                   alternative_name=alternative_name)
+            pvs = table_to_spine_maps(table, spec, sets, solve_name, table_name=table_name)
         except Exception as exc:  # re-raised with the table's name, never swallowed
             raise RuntimeError(
                 f"The results database was not written: result table '{table_name}' could not be converted: "
@@ -843,7 +872,7 @@ def collect_spinedb_payload(results, s, alternative_name, solve_name,
                 (ec, byname, spec["param"], value, alternative_name))
             entity_set.add((ec, byname))
             # explicitly emit member element entities
-            for member in _member_entities(ec, byname, member_classes):
+            for member in _member_entities(ec, byname):
                 entity_set.add(member)
 
     # Discount factors (#33 / #34) derive from par, not from results.
@@ -852,7 +881,7 @@ def collect_spinedb_payload(results, s, alternative_name, solve_name,
             ("inflation_factor_investment_yearly", "investments discount factor"),
             ("inflation_factor_operations_yearly", "operations discount factor"),
         ):
-            value = _discount_factor_map(par, fam_attr, s, solve_name)
+            value = _discount_factor_map(par, fam_attr, sets.solves, solve_name)
             if value is not None:
                 parameter_values.append(
                     ("model", ("model",), param_name, value, alternative_name))
@@ -867,116 +896,114 @@ def collect_spinedb_payload(results, s, alternative_name, solve_name,
     return entities, parameter_values, entity_alternatives
 
 
-def _member_class_map(s):
-    """Map each relationship entity class to the element class of each of
-    its dimensions, for explicit member-entity emission."""
-    return {
-        "unit__node": ("unit", "node"),
-        "connection__node__node": ("connection", "node", "node"),
-        "group__reserve__upDown": ("reserve", "upDown", "group"),
-        "unit__reserve__upDown__node": ("unit", "reserve", "upDown", "node"),
-        "connection__reserve__upDown__node":
-            ("connection", "reserve", "upDown", "node"),
-        "storage__reserve__upDown": ("storage", "reserve", "upDown"),
-    }
+#: The element class of each dimension of a relationship class, for explicit member-entity emission.
+_MEMBER_CLASSES = {
+    "unit__node": ("unit", "node"),
+    "connection__node__node": ("connection", "node", "node"),
+    "group__reserve__upDown": ("reserve", "upDown", "group"),
+    "unit__reserve__upDown__node": ("unit", "reserve", "upDown", "node"),
+    "connection__reserve__upDown__node":
+        ("connection", "reserve", "upDown", "node"),
+    "storage__reserve__upDown": ("storage", "reserve", "upDown"),
+}
 
 
-def _member_entities(ec, byname, member_classes):
+def _member_entities(ec, byname):
     """Yield ``(element_class, (element,))`` for every member of a
     relationship byname.  0-dim classes yield nothing extra (the entity
     itself is already in the set)."""
-    dims = member_classes.get(ec)
-    if dims is None:
-        return
-    for elem_class, elem in zip(dims, byname):
+    for elem_class, elem in zip(_MEMBER_CLASSES.get(ec, ()), byname):
         yield (elem_class, (elem,))
 
 
 # ---------------------------------------------------------------------------
-# DataFrame -> Spine Map serialization
+# What the tables do not say themselves
 # ---------------------------------------------------------------------------
 
-def df_to_spine_maps(df, spec, s, solve_name, *, par=None, alternative_name=None, table_name=None):
-    """Serialize one engine DataFrame into a list of
-    ``(entity_class, byname, value)`` triples per :data:`SPINEDB_OUTPUT_SPEC`.
+@dataclass(frozen=True)
+class _Sets:
+    """What the writer takes from the sets ``s`` of a run, or of a replay (:mod:`spinedb_replay`)."""
+
+    solves: SolveLabels
+    units: set[str]
+    connections: set[str]
+    #: ``{name among the units and connections: storage}`` of the built-in storages.
+    storages: dict[str, str]
+    #: ``connection -> (connection, first node, second node)``, the ``connection__node__node`` byname of the tables keyed
+    #: by a bare connection name (``connection_dt_eee`` etc.): the connection's canonical ends (``s.process_source`` /
+    #: ``s.process_sink``, the input's ``connection__node__node`` order), the orientation the values follow (``flow_t``
+    #: positive first → second, ``flow_to_first_node_t``).
+    ends: dict[str, tuple[str, str, str]]
+
+    @classmethod
+    def of(cls, s) -> _Sets:
+        connections = set(s.process_connection["process"])
+        sources = {p: n for p, n in s.process_source.rows() if p in connections}
+        sinks = {p: n for p, n in s.process_sink.rows() if p in connections}
+        return cls(SolveLabels.of(s), set(s.process_unit["process"]), connections, {name: storage for storage, name in names_among_processes(s).items()},
+                   {p: (p, sources[p], sinks[p]) for p in sources if p in sinks})
+
+
+# ---------------------------------------------------------------------------
+# Result table -> Spine Map serialization
+# ---------------------------------------------------------------------------
+
+class _Map(Map):
+    """A Map that makes its database form once.  spinedb-api asks an inner map for its form twice, so a time step three levels
+    down would be converted eight times.  The form is kept until the outer map has it."""
+
+    _form: "dict | None" = None
+
+    def to_dict(self) -> dict:
+        if self._form is None:
+            self._form = super().to_dict()
+            for value in self.values:
+                if isinstance(value, _Map):
+                    value._form = None
+        return self._form
+
+    def to_database(self) -> tuple[bytes, str]:
+        try:
+            return super().to_database()
+        finally:
+            self._form = None
+
+
+def table_to_spine_maps(table: ResultTable, spec: dict[str, Any], sets: _Sets, solve_name: str, *,
+                        table_name: str) -> list[tuple[str, tuple, Map]]:
+    """The ``(entity_class, byname, value)`` triples of the result table *table* per :data:`SPINEDB_OUTPUT_SPEC`.
 
     The value is a (possibly nested) :class:`spinedb_api.parameter_value.Map`
-    with nesting ``[category ->] [solve ->] period [-> time] -> value`` and
+    with nesting ``[category ->] solve -> period [-> time] -> value`` and
     any category dimension as the OUTERMOST key.
     """
-    ec = spec["ec"]
-    has_time = spec["has_time"]
-
-    # Special period-less aggregated frames.
+    # A total per category has no period.
     if spec.get("series_category"):
-        return _serialize_total_series(df, spec)
+        return _total_to_map(table, spec)
+    entity_level = spec.get("entity_index")
+    if entity_level and entity_level not in table.rows.columns:
+        logger.debug("spinedb: entity level '%s' not in the rows of '%s' — skipped", entity_level, table_name)
+        return []
+    table = sets.solves.added_to(table, table_name)
+    # ``collapse_solve``: the whole table under the one key *solve_name* (cost_discounted_solve).
+    places = _places(table.rows, spec["has_time"], entity=entity_level, solve=solve_name if spec.get("collapse_solve") else None)
+    cells = [values.to_list() for values in table.values.iter_columns()]
+    if entity_level:
+        labels = list(table.column_labels)
+        columns = [(spec["ec"], (entity,), label, column, at) for entity, at in places.items() for label, column in zip(labels, cells)]
+    else:
+        at, = places.values()
+        columns = [(ec or spec["ec"], byname, category, cells[i], at) for i, byname, category, ec in _iter_columns(table, spec, sets)]
 
-    # Entity-in-index frames (capacity, indicator): the entity is an index
-    # level, columns are categories.
-    if spec.get("entity_index"):
-        return _serialize_entity_index(df, spec, s, solve_name, table_name=table_name)
-
-    df = _ensure_solve_level(df, s, has_time, table_name=table_name)
-
-    # Reduce the column MultiIndex / Index to a uniform tuple form and
-    # split into (entity-part, category-part).  Each yield is
-    # ``(byname, cat_key, series, row_ec)`` where ``row_ec`` overrides the
-    # spec entity class for that row (reserve-split routing) or is None.
-    rows = _iter_columns(df, spec, s)
-
-    out: list[tuple] = []
-    for byname, cat_key, series, row_ec in rows:
-        if byname is None:
-            continue
-        value = _series_to_map(series, has_time, cat_key,
-                               collapse_solve=spec.get("collapse_solve", False),
-                               solve_name=solve_name)
-        if value is None:
-            continue
-        out.append((row_ec or ec, byname, cat_key, value))
-
-    return _assemble_entity_values(out, spec)
-
-
-def _assemble_entity_values(rows, spec):
-    """Combine per-(entity, category) Maps into one value per entity.
-
-    When ``category == "header"`` the category dimension is the outermost
-    Map key; otherwise each entity has a single value column.
-    """
-    use_category = spec.get("category") == "header"
     by_entity: dict[tuple, list[tuple]] = {}
-    order: list[tuple] = []
-    for row_ec, byname, cat_key, value in rows:
-        key = (row_ec, byname)
-        if key not in by_entity:
-            by_entity[key] = []
-            order.append(key)
-        by_entity[key].append((cat_key, value))
-
-    result: list[tuple] = []
-    for key in order:
-        ec, byname = key
-        items = by_entity[key]
-        if use_category:
-            keys, vals = [], []
-            for cat_key, value in items:
-                if value is None:
-                    continue
-                keys.append(_cat_key_str(cat_key))
-                vals.append(value)
-            if not keys:
-                continue
-            result.append((ec, byname, Map(keys, vals)))
-        else:
-            # No category nesting: a single value per entity.  If multiple
-            # source columns mapped to the same entity (e.g. output + input
-            # node frames merged), keep the first non-None.
-            value = next((v for _c, v in items if v is not None), None)
-            if value is None:
-                continue
-            result.append((ec, byname, value))
-    return result
+    for ec, byname, category, column, at in columns:
+        value = _nested_map(column, at)
+        if value is not None:
+            by_entity.setdefault((ec, byname), []).append((_cat_key_str(category), value))
+    if spec.get("category") == "header":
+        return [(ec, byname, _Map(*map(list, zip(*items)))) for (ec, byname), items in by_entity.items()]
+    # A single value per entity: of several columns with the same entity the first that has one.
+    return [(ec, byname, items[0][1]) for (ec, byname), items in by_entity.items()]
 
 
 def _cat_key_str(cat_key):
@@ -984,93 +1011,114 @@ def _cat_key_str(cat_key):
     if cat_key is None:
         return ""
     if isinstance(cat_key, tuple):
-        return "__".join(str(x) for x in cat_key)
-    return str(cat_key)
+        return "__".join(cat_key)
+    return cat_key
+
+
+#: Where the values of one entity are in a column: ``{solve: [(period, rows, time steps)]}``, the time steps ``None`` in a table
+#: per period.
+_Places = dict[str, "list[tuple[str, list[int], list[str] | None]]"]
+
+
+def _places(rows: pl.DataFrame, has_time: bool, *, entity: "str | None", solve: "str | None") -> "dict[str | None, _Places]":
+    """The :data:`_Places` of each label of the level *entity* (without it, of ``None``), solves and periods in the order the
+    table first has them; *solve* takes the place of the solves of the table."""
+    keyed = rows.select(
+        pl.col(entity).alias("entity") if entity else pl.lit(None, dtype=pl.String).alias("entity"),
+        pl.lit(solve).alias("solve") if solve is not None else pl.col("solve"),
+        "period", *(["time"] if has_time else []),
+        pl.int_range(pl.len()).alias("row"))
+    groups = keyed.group_by("entity", "solve", "period", maintain_order=True).agg(pl.exclude("entity", "solve", "period"))
+    out: dict[str | None, _Places] = {}
+    for group in groups.iter_rows(named=True):
+        out.setdefault(group["entity"], {}).setdefault(group["solve"], []).append((group["period"], group["row"], group.get("time")))
+    return out
+
+
+def _nested_map(column: list, places: _Places) -> "Map | None":
+    """The Map solve -> period [-> time] -> value of the cells of *column* at *places*.  An empty cell has no key, nor has a period or
+    solve with empty cells only; ``None`` without a value.  In a table per period, the first value of a period counts."""
+    solves: dict[str, Map] = {}
+    for solve, periods in places.items():
+        inner: dict[str, Any] = {}
+        for period, rows, times in periods:
+            values = column[rows[0]:rows[-1] + 1] if rows[-1] - rows[0] + 1 == len(rows) else [column[row] for row in rows]
+            if times is None:
+                values = [value for value in values if value is not None]
+                if values:
+                    inner[period] = values[0]
+                continue
+            if None in values:
+                times = [time for time, value in zip(times, values) if value is not None]
+                values = [value for value in values if value is not None]
+            if values:
+                inner[period] = _Map(times, values)
+        if inner:
+            solves[solve] = _Map(list(inner), list(inner.values()))
+    return _Map(list(solves), list(solves.values())) if solves else None
 
 
 # ---------------------------------------------------------------------------
 # Column iteration / entity byname construction
 # ---------------------------------------------------------------------------
 
-def _iter_columns(df, spec, s):
-    """Yield ``(byname, category_key, series)`` for each data column.
+def _iter_columns(table: ResultTable, spec: dict[str, Any], sets: _Sets) -> Iterator[tuple]:
+    """Yield ``(place, byname, category_key, entity class)`` for each column to write.
 
     ``byname`` is the entity byname tuple (schema dim order, ``updown``
     normalized to ``upDown``).  ``category_key`` is the remaining column
-    levels (or None).  ``series`` is the index->value Series for that column.
+    levels (or None).  The entity class is None where it is that of *spec*.
     """
     entity_dims = spec["entity_dims"]
     topology = spec.get("topology")
     reserve_split = spec.get("reserve_split", False)
     co2_type = spec.get("co2_type")
-    entity_filter = spec.get("entity_filter")
+    entity_filter = {"unit": sets.units, "connection": sets.connections}.get(spec.get("entity_filter"))
 
-    units = set(getattr(s, "process_unit", []))
-    connections = set(getattr(s, "process_connection", []))
-    storages = set(storage_flows(s).get_level_values("storage")) if reserve_split else set()
-
-    # Fixed-entity (cost) frames: every column is a category.
+    # Fixed-entity (cost) tables: every column is a category.
     if entity_dims == 0:
-        fixed = spec["fixed_entity"]
-        for col in df.columns:
-            yield fixed, col, df[col], None
+        for place, category in enumerate(table.column_labels):
+            yield place, spec["fixed_entity"], category, None
         return
 
-    triple_lookup = None
-    if topology == "connection_triple":
-        triple_lookup = _connection_triple_lookup(s)
-
-    for col in df.columns:
-        col_t = col if isinstance(col, tuple) else (col,)
-
+    for place, labels in enumerate(table.columns.iter_rows()):
         if co2_type is not None:
             # columns: (type, process, commodity, node)
-            ctype, process, commodity, node = col_t
-            if ctype != co2_type:
-                continue
-            yield (process,), (commodity, node), df[col], None
+            ctype, process, commodity, node = labels
+            if ctype == co2_type:
+                yield place, (process,), (commodity, node), None
             continue
 
         if topology == "connection_triple":
-            conn = col_t[0]
-            triple = triple_lookup.get(conn)
+            triple = sets.ends.get(labels[0])
             if triple is None:
                 logger.debug("spinedb: no topology for connection '%s' — skipped",
-                             conn)
+                             labels[0])
                 continue
-            yield triple, None, df[col], None
+            yield place, triple, None, None
             continue
 
         if reserve_split:
             # columns: (process, reserve, updown, node)
-            process, reserve, updown, node = col_t
+            process, reserve, updown, node = labels
             byname = (process, reserve, _norm_updown(updown), node)
-            if process in units:
-                yield byname, None, df[col], "unit__reserve__upDown__node"
-                continue
-            if process in connections:
-                yield byname, None, df[col], "connection__reserve__upDown__node"
-                continue
-            if process in storages:  # a built-in storage, its parts summed under its name (out_storage); its
-                # node is its storage__node node, so the class names none
-                yield byname[:3], None, df[col], "storage__reserve__upDown"
-                continue
-            logger.debug("spinedb: reserve process '%s' neither unit, "
-                         "connection nor storage — skipped", process)
+            if process in sets.units:
+                yield place, byname, None, "unit__reserve__upDown__node"
+            elif process in sets.connections:
+                yield place, byname, None, "connection__reserve__upDown__node"
+            elif process in sets.storages:  # a built-in storage, its parts summed under its
+                # name (out_storage); its node is its storage__node node, so the class names none
+                yield place, (sets.storages[process], *byname[1:3]), None, "storage__reserve__upDown"
+            else:
+                logger.debug("spinedb: reserve process '%s' neither unit, "
+                             "connection nor storage — skipped", process)
             continue
 
-        if entity_filter == "unit" and col_t[0] not in units:
+        if entity_filter is not None and labels[0] not in entity_filter:
             continue
-        if entity_filter == "connection" and col_t[0] not in connections:
-            continue
-
-        entity_part = col_t[:entity_dims]
-        cat_part = col_t[entity_dims:]
-        byname = tuple(_norm_updown(x) for x in entity_part)
-        cat = cat_part[0] if len(cat_part) == 1 else (cat_part or None)
-        if isinstance(cat, tuple) and not cat:
-            cat = None
-        yield byname, cat, df[col], None
+        category = labels[entity_dims:]
+        yield (place, tuple(_norm_updown(x) for x in labels[:entity_dims]),
+               category[0] if len(category) == 1 else (category or None), None)
 
 
 def _norm_updown(value):
@@ -1085,267 +1133,29 @@ def _norm_updown(value):
 
 
 # ---------------------------------------------------------------------------
-# Series -> Map
-# ---------------------------------------------------------------------------
-
-def _series_to_map(series, has_time, cat_key, *, collapse_solve, solve_name):
-    """Convert a Series indexed by ``[solve,] period [, time]`` into a
-    nested Map ``[solve ->] period [-> time] -> value``.
-
-    ``collapse_solve`` aggregates the whole frame under a single
-    ``solve_name`` key (cost_discounted_solve — the engine frame lacks a
-    per-row solve axis).  Empty / all-NaN cells are dropped.
-    """
-    names = list(series.index.names)
-
-    if collapse_solve:
-        inner = _build_period_map(series, has_time, names)
-        if inner is None:
-            return None
-        return Map([str(solve_name)], [inner])
-
-    if "solve" in names:
-        solve_keys: list[str] = []
-        solve_vals: list = []
-        for solve, sub in series.groupby(level="solve", sort=False):
-            sub = sub.droplevel("solve")
-            inner = _build_period_map(sub, has_time,
-                                      [n for n in names if n != "solve"])
-            if inner is None:
-                continue
-            solve_keys.append(str(solve))
-            solve_vals.append(inner)
-        if not solve_keys:
-            return None
-        return Map(solve_keys, solve_vals)
-
-    # No solve level (could not be reconstructed) — wrap under solve_name.
-    inner = _build_period_map(series, has_time, names)
-    if inner is None:
-        return None
-    return Map([str(solve_name)], [inner])
-
-
-def _build_period_map(series, has_time, names):
-    """Build ``period -> [time ->] value`` from a Series whose index is
-    ``period [, time]`` (no solve level)."""
-    if has_time and "time" in names:
-        period_keys: list[str] = []
-        period_vals: list = []
-        for period, sub in series.groupby(level="period", sort=False):
-            sub = sub.droplevel("period") if sub.index.nlevels > 1 else sub
-            t_keys: list[str] = []
-            t_vals: list[float] = []
-            for time_idx, val in sub.items():
-                if _is_empty(val):
-                    continue
-                t_keys.append(str(time_idx))
-                t_vals.append(float(val))
-            if not t_keys:
-                continue
-            period_keys.append(str(period))
-            period_vals.append(Map(t_keys, t_vals))
-        if not period_keys:
-            return None
-        return Map(period_keys, period_vals)
-
-    # period -> value
-    p_keys: list[str] = []
-    p_vals: list[float] = []
-    if "period" in names and series.index.nlevels > 1:
-        series = series.groupby(level="period", sort=False).first()
-    for period_idx, val in series.items():
-        if _is_empty(val):
-            continue
-        p_keys.append(str(period_idx))
-        p_vals.append(float(val))
-    if not p_keys:
-        return None
-    return Map(p_keys, p_vals)
-
-
-def _is_empty(val) -> bool:
-    """True for NaN / None values that must not be emitted."""
-    if val is None:
-        return True
-    try:
-        return bool(math.isnan(val))
-    except (TypeError, ValueError):
-        return False
-
-
-# ---------------------------------------------------------------------------
-# Solve reconstruction (mirrors the CSV branch of write_outputs.write_outputs)
-# ---------------------------------------------------------------------------
-
-def _ensure_solve_level(df, s, has_time, table_name=None):
-    """Add a ``solve`` index level to ``df`` if it lacks one, mirroring the
-    CSV branch logic.  Returns ``df`` unchanged when ``solve`` is already
-    present or no ``period`` level exists."""
-    names = list(df.index.names)
-    if "solve" in names or "period" not in names:
-        return df
-    df = df.copy()
-    if has_time and "time" in names:
-        spt = s.solve_period_time
-        if spt.droplevel("solve").duplicated().any():
-            spt = spt[~spt.droplevel("solve").duplicated(keep="last")]
-        pt_to_solve = dict(
-            zip(spt.droplevel("solve"), spt.get_level_values("solve")))
-        # Key off the named 'period'/'time' levels, not positional index
-        # slots — entity-first indexes (e.g. (unit, period, time)) otherwise
-        # read the wrong levels and miss every lookup.
-        period_level = df.index.get_level_values("period")
-        time_level = df.index.get_level_values("time")
-        solve_vals = [pt_to_solve.get((p, t), "")
-                      for p, t in zip(period_level, time_level)]
-        df.index = pd.MultiIndex.from_arrays(
-            [solve_vals] + [df.index.get_level_values(n) for n in df.index.names],
-            names=["solve"] + list(df.index.names),
-        )
-    else:
-        period_to_solve = period_solve_labels(
-            s.solve_period, getattr(s, "solve_invest_period", None),
-            table=table_name)
-        if df.index.nlevels == 1:
-            solve_vals = df.index.map(lambda p: period_to_solve.get(p, ""))
-            df.index = pd.MultiIndex.from_arrays(
-                [solve_vals, df.index], names=["solve", df.index.name])
-        else:
-            period_level = df.index.get_level_values("period")
-            solve_vals = period_level.map(lambda p: period_to_solve.get(p, ""))
-            df.index = pd.MultiIndex.from_arrays(
-                [solve_vals] + [df.index.get_level_values(n)
-                                for n in df.index.names],
-                names=["solve"] + list(df.index.names),
-            )
-    return df
-
-
-# ---------------------------------------------------------------------------
-# Connection topology
-# ---------------------------------------------------------------------------
-
-def _connection_triple_lookup(s):
-    """``connection -> (connection, first node, second node)`` for the ``connection__node__node`` byname of the
-    frames keyed by a bare connection name (``connection_dt_eee`` etc.): the connection's canonical ends
-    (``s.process_source`` / ``s.process_sink``, the input's ``connection__node__node`` order), the orientation the
-    values follow (``flow_t`` positive first → second, ``flow_to_first_node_t``)."""
-    connections = set(getattr(s, "process_connection", []))
-    sources = {p: n for p, n in getattr(s, "process_source", []) if p in connections}
-    sinks = {p: n for p, n in getattr(s, "process_sink", []) if p in connections}
-    return {p: (p, sources[p], sinks[p]) for p in sources if p in sinks}
-
-
-# ---------------------------------------------------------------------------
 # Cost helpers
 # ---------------------------------------------------------------------------
 
-def _serialize_total_series(series, spec):
-    """Serialize ``costs_discounted_p_`` (a per-category Series, no period
-    axis) into one ``Map(category -> value)`` for entity ``("model",)``."""
-    if isinstance(series, pd.DataFrame):
-        # to_frame() of a Series yields a 1-column frame; squeeze it back.
-        if series.shape[1] == 1:
-            series = series.iloc[:, 0]
-        else:
-            return []
-    keys, vals = [], []
-    for cat, val in series.items():
-        if _is_empty(val):
-            continue
-        keys.append(_cat_key_str(cat))
-        vals.append(float(val))
-    if not keys:
+def _total_to_map(table: ResultTable, spec: dict[str, Any]) -> list[tuple[str, tuple, Map]]:
+    """``costs_discounted_p_`` (a number per category, no period) as one
+    ``Map(category -> value)`` for entity ``("model",)``."""
+    if table.values.width != 1:
         return []
-    return [(spec["ec"], spec["fixed_entity"], Map(keys, vals))]
+    cells = {category: value for category, value in zip(table.row_labels, table.values["c0"].to_list()) if value is not None}
+    return [(spec["ec"], spec["fixed_entity"], _Map(list(cells), list(cells.values())))] if cells else []
 
 
-def _serialize_entity_index(df, spec, s, solve_name, *, table_name=None):
-    """Serialize an entity-in-index frame (capacity / indicator): index is
-    ``(entity[, period[, time]])`` and columns are categories.
-
-    Emits ``(ec, (entity,), Map(category -> [solve ->] period [-> time]))``
-    per entity, dropping all-empty cells / categories."""
-    ec = spec["ec"]
-    has_time = spec["has_time"]
-    entity_level = spec["entity_index"]
-    if entity_level not in (df.index.names or []):
-        logger.debug("spinedb: entity level '%s' not in index of '%s' — skipped",
-                     entity_level, spec["param"])
-        return []
-
-    result: list[tuple] = []
-    for entity, sub in df.groupby(level=entity_level, sort=False):
-        sub = sub.droplevel(entity_level)
-        sub = _ensure_solve_level(sub, s, has_time, table_name=table_name)
-        cat_keys: list[str] = []
-        cat_vals: list = []
-        for col in sub.columns:
-            value = _series_to_map(sub[col], has_time, None,
-                                   collapse_solve=False, solve_name=solve_name)
-            if value is None:
-                continue
-            cat_keys.append(_cat_key_str(col))
-            cat_vals.append(value)
-        if not cat_keys:
-            continue
-        result.append((ec, (entity,), Map(cat_keys, cat_vals)))
-    return result
-
-
-def _discount_factor_map(par, attr, s, solve_name):
-    """Build a ``Map(solve -> period -> value)`` from a per-period Series on
+def _discount_factor_map(par, attr: str, solves: SolveLabels, solve_name: str) -> "Map | None":
+    """The ``Map(solve -> period -> value)`` of the numbers per period *attr* of
     ``par`` (the inflation factors).  Returns None when unavailable/empty."""
-    series = getattr(par, attr, None)
-    if series is None:
+    table = getattr(par, attr, None)
+    if table is None or table.is_empty or table.values.width != 1:
         return None
-    if isinstance(series, pd.DataFrame):
-        if series.shape[1] != 1:
-            return None
-        series = series.iloc[:, 0]
-    if not isinstance(series, pd.Series) or series.empty:
+    solve_of = period_solve_labels(solves.periods)
+    by_solve: dict[str, dict[str, float]] = {}
+    for period, value in zip(table.rows.to_series().to_list(), table.values["c0"].to_list()):
+        if value is not None:
+            by_solve.setdefault(solve_of.get(period) or solve_name, {})[period] = value
+    if not by_solve:
         return None
-    # Period -> solve reconstruction, then nest solve -> period -> value.
-    period_to_solve = None
-    sp = getattr(s, "solve_period", None)
-    if sp is not None:
-        period_to_solve = period_solve_labels(sp)
-    by_solve: dict[str, list] = {}
-    order: list[str] = []
-    for period, val in series.items():
-        if _is_empty(val):
-            continue
-        solve = (period_to_solve.get(period) if period_to_solve else None) \
-            or solve_name
-        solve = str(solve)
-        if solve not in by_solve:
-            by_solve[solve] = ([], [])
-            order.append(solve)
-        by_solve[solve][0].append(str(period))
-        by_solve[solve][1].append(float(val))
-    if not order:
-        return None
-    solve_keys, solve_vals = [], []
-    for solve in order:
-        pk, pv = by_solve[solve]
-        solve_keys.append(solve)
-        solve_vals.append(Map(pk, pv))
-    return Map(solve_keys, solve_vals)
-
-
-# ---------------------------------------------------------------------------
-# Alternative purge
-# ---------------------------------------------------------------------------
-
-def _purge_alternative(db_url, alternative_name):
-    """Delete existing ``parameter_value`` items in ``alternative_name`` so a
-    re-run replaces rather than duplicates.  Entities are shared across
-    alternatives and are not purged."""
-    with open_database_mapping(db_url) as db:
-        items = db.get_parameter_value_items(alternative_name=alternative_name)
-        if not items:
-            return
-        for item in items:
-            db.remove_item("parameter_value", item["id"])
-        db.commit_session(f"Purge results alternative: {alternative_name}")
+    return _Map(list(by_solve), [_Map(list(values), list(values.values())) for values in by_solve.values()])

@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pandas as pd
 import polars as pl
 import pytest
 import spinedb_api as api
@@ -518,6 +517,8 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     from the solution and reports every step."""
     from flextool.process_outputs import drop_levels as dl
     from flextool.process_outputs.calc_storage_vre import node_state_change_dt
+    from flextool.result_table import ResultTable
+    from tests._support.result_frames import frame
     from flextool.process_outputs.roll_store import StoredRolls
     from flextool.process_outputs.write_outputs import _read_outputs
 
@@ -541,13 +542,11 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
         flex_data_provider=step.flex_data_provider)
     monkeypatch.setattr(dl, "_drop_unrealized_forecast_periods", lambda *_: None)
     every_step = step.flex_data.dt.select(pl.col("d", "t").cast(pl.Utf8)).rows()
-    sets.dt_realize_dispatch = pd.MultiIndex.from_tuples([("sol", d, t) for d, t in every_step],
-                                                         names=["solve", "period", "time"])
+    sets.dt_realize_dispatch = pl.DataFrame([("sol", d, t) for d, t in every_step], schema=["solve", "period", "time"], orient="row")
     par, sets, v = dl.drop_levels(par, sets, v)
     # output_raw holds realized rows only: v_state of the forecast periods from the solution.
-    v.state = (step.solution.value("v_state").to_pandas().astype({"n": str, "d": str, "t": str})
-               .pivot_table(index=["d", "t"], columns="n", values="value").rename_axis(["period", "time"]))
-    change = node_state_change_dt(sets, v, par.entity_unitsize)["s"]
+    v.state = ResultTable.from_long(step.solution.value("v_state").rename({"n": "node", "d": "period", "t": "time"}), rows=["period", "time"], columns=["node"])
+    change = frame(node_state_change_dt(sets, v, par.entity_unitsize, par.node_state_start))["s"]
     got = {(str(d), str(t)): float(x) for (d, t), x in change.items()}
     assert got == pytest.approx({
         ("p1_high", "t0001"): 1.0, ("p1_high", "t0002"): 0.0, ("p2_high", "t0003"): -1.0, ("p2_high", "t0004"): 0.0,

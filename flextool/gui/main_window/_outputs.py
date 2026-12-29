@@ -85,7 +85,7 @@ class OutputsMixin:
             self._update_view_results_btn()
             return
 
-        from flextool.gui.result_viewer import ResultViewer  # matplotlib and pandas: loaded when first opened
+        from flextool.gui.result_viewer import ResultViewer  # matplotlib: loaded when first opened
 
         project_path = get_projects_dir() / self.current_project
         self._result_viewer = ResultViewer(

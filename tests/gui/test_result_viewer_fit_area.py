@@ -19,6 +19,7 @@ import pandas as pd  # noqa: E402
 from flextool.gui.result_viewer import ResultViewer  # noqa: E402
 from flextool.plot_outputs.config import PlotConfig  # noqa: E402
 from tests._support.plot_figures import live_plan  # noqa: E402
+from tests._support.result_frames import table  # noqa: E402
 
 
 class _Var:
@@ -113,7 +114,7 @@ def test_a_resize_refits_a_dispatch_figure_only_when_its_width_or_height_fit_cha
     viewer = _StepViewer((8.0, 10.0))
     area = viewer._plot_canvas.available_size_in()
     flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
-    fig = _build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48), area=area)
+    fig = _build_dispatch_figure(table(flows), table(pd.Series(np.arange(48.0))), "d", timeline=(0, 48), area=area)
     ResultViewer._show_step_figure(viewer, fig, area)
     assert viewer.shown is fig and viewer._fit_state[0] == "step"
     viewer._plot_canvas.size = (8.04, 12.0)            # drawing 5.396 -> still 5.3, height still 4: no redraw

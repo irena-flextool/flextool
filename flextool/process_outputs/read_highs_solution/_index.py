@@ -6,9 +6,7 @@ Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package doc
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Sequence, TYPE_CHECKING
-
-import pandas as pd
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data import FlexData
@@ -124,7 +122,7 @@ def _load_canonical_dt_order(
     ``flex_data.realized_dispatch`` not populated this roll) means the caller
     falls back to its own ``realized_dispatch_csv``-keyed provider lookup
     (:func:`_load_realized_list`) or, failing that, the defensive first-
-    appearance order in :func:`extract_variable`.
+    appearance order in :func:`variable_cells`.
     """
     if flex_data is not None and getattr(flex_data, "realized_dispatch", None) is not None:
         try:
@@ -195,12 +193,6 @@ def _row_index_names(*, has_period: bool, has_time: bool) -> list[str]:
     if has_time:
         return ["solve", "period", "time"]
     return ["solve", "period"]
-
-
-def _empty_columns(col_names: Sequence[str]) -> pd.Index:
-    if len(col_names) >= 2:
-        return pd.MultiIndex.from_tuples([], names=list(col_names))
-    return pd.Index([], name=col_names[0])
 
 
 def _actual_solve_name(fallback: str, *, provider: "object | None" = None) -> str:

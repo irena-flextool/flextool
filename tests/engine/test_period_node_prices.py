@@ -112,7 +112,7 @@ def test_period_price_cheap_unit_marginal_through_every_writer(tmp_path_factory)
     steps, wf, scen = _run(tmp_path_factory, "pp_coal700", COAL, WEST_PERIOD + COAL_700)
     assert _period_prices(wf) == {("y2020_2day_dispatch", "p2020"): {"west": pytest.approx(50.0, rel=1e-9)}}
     out, db_url = _write_all(steps, wf, scen)
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     table = read_lean_parquet(out / "output_parquet" / scen / "node_prices_d_e.parquet")
     assert list(table.index) == [("y2020_2day_dispatch", "p2020")]

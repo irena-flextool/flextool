@@ -15,7 +15,10 @@ import types
 import pandas as pd
 import pytest
 
-from flextool.process_outputs.out_group import nodeGroup_indicators, nodeGroup_VRE_share
+from flextool.process_outputs import out_group
+from tests._support.result_frames import on_frames
+
+nodeGroup_indicators, nodeGroup_VRE_share = on_frames(out_group.nodeGroup_indicators), on_frames(out_group.nodeGroup_VRE_share)
 
 
 def _case(steps, inflow, potential, flow, weight, *, extra_node=None, periods=None, shares=None, years=None):
@@ -46,17 +49,16 @@ def _case(steps, inflow, potential, flow, weight, *, extra_node=None, periods=No
     fcols = pd.MultiIndex.from_tuples(flow_cols, names=["process", "source", "sink"])
     s = types.SimpleNamespace(
         group_node=pd.MultiIndex.from_tuples(group_node, names=["group", "node"]),
-        node__inflow_method=inflow_method,
-        nodeGroupIndicators=["g"],
+        node__inflow_method=pd.MultiIndex.from_tuples(inflow_method, names=["node", "method"]),
+        nodeGroupIndicators=pd.Index(["g"], name="group"),
         dt_realize_dispatch=dt,
         process_VRE=pd.MultiIndex.from_tuples(vre, names=["process", "node"]),
         process_source_sink_alwaysProcess=fcols,
-        process_sink=[(p, n) for p, n in vre],
-        node_balance=["n"],
-        node_balance_period=[],
+        node_balance=pd.Index(["n"], name="node"),
+        node_balance_period=pd.Index([], name="node"),
     )
     par = types.SimpleNamespace(
-        node_inflow=pd.DataFrame({"n": [-x for x in inflow]}, index=dt, dtype=float),
+        node_inflow=pd.DataFrame({"n": [-x for x in inflow]}, index=dt, dtype=float).rename_axis("node", axis=1),
         timestep_weight=pd.Series(weight, index=dt, dtype=float),
         complete_period_share_of_year=pd.Series([shares[d] for d in period_index], index=period_index),
         years_represented_d=pd.Series([years[d] for d in period_index], index=period_index),
@@ -73,7 +75,7 @@ def _case(steps, inflow, potential, flow, weight, *, extra_node=None, periods=No
     # Hand values carry no solver noise: the floors are 0 (process_outputs._solver_noise).
     r.flow_floor_dt = r.flow_dt * 0.0
     r.potentialVREgen_floor_dt = r.potentialVREgen_dt * 0.0
-    v = types.SimpleNamespace(q_state_up=pd.DataFrame(), q_state_down=pd.DataFrame())
+    v = types.SimpleNamespace(q_state_up=pd.DataFrame(index=dt), q_state_down=pd.DataFrame(index=dt))
     return par, s, v, r
 
 
@@ -156,10 +158,10 @@ def test_loss_of_load_counts_only_the_group_nodes():
     """Node ``m`` is balanced but outside group g: its loss of load 7, 9 is not g's.  g's node ``n`` has 2, 0 →
     '1. Loss of load' 2, 0 MWh (1-h steps); excess load: m 1, 1 outside, n 0, 3 → 0, 3."""
     par, s, v, r = _case(["t1", "t2"], [100, 50], [90, 70], [80, 30], [1, 1])
-    s.node_balance = ["n", "m"]
+    s.node_balance = pd.Index(["n", "m"], name="node")
     dt = par.node_inflow.index
-    v.q_state_up = pd.DataFrame({"n": [2.0, 0.0], "m": [7.0, 9.0]}, index=dt)
-    v.q_state_down = pd.DataFrame({"n": [0.0, 3.0], "m": [1.0, 1.0]}, index=dt)
+    v.q_state_up = pd.DataFrame({"n": [2.0, 0.0], "m": [7.0, 9.0]}, index=dt).rename_axis("node", axis=1)
+    v.q_state_down = pd.DataFrame({"n": [0.0, 3.0], "m": [1.0, 1.0]}, index=dt).rename_axis("node", axis=1)
     ind, _, _ = _run(par, s, v, r)
     assert ind["1. Loss of load"].tolist() == [2.0, 0.0]
     assert ind["3. Excess load"].tolist() == [0.0, 3.0]

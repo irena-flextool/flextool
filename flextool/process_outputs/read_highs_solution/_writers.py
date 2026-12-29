@@ -6,11 +6,12 @@ Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package doc
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
 import polars as pl
 
 
@@ -23,23 +24,34 @@ if TYPE_CHECKING:
 from flextool.process_outputs._solve_tables import Cells
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
-    extract_variable,
+    added,
     variable_cells,
 )
 from flextool.process_outputs.read_highs_solution._index import (
     _load_canonical_d_order,
     _load_realized_invest_periods_list,
-    _row_index_names,
 )
 from flextool.process_outputs.read_highs_solution._specs import (
     _resolve_inv_scale_the_objective,
 )
+from flextool.result_table import TOTAL, ResultTable
 
 
 # ---------------------------------------------------------------------------
 # Custom writers for outputs that don't fit the plain VariableSpec pattern
 # (scalar, entity-class split, per-period transform).
 # ---------------------------------------------------------------------------
+
+
+def _labels(level: str, names: Iterable[str]) -> pl.DataFrame:
+    return pl.DataFrame({level: list(names)}, schema={level: pl.String})
+
+
+def table_of(long: pl.DataFrame, solve: str, rows: pl.DataFrame, columns: pl.DataFrame) -> ResultTable:
+    """The table of *solve* with just the rows *rows* and the columns *columns* (frames of labels), in their order, and the numbers ``value`` of
+    the long frame *long*, which has the levels of both as columns.  A cell that *long* lacks is empty, one outside the table is left out."""
+    table = ResultTable.from_long(long, rows=rows.columns, columns=columns.columns, all_rows=rows, all_columns=columns, outside="skip")
+    return replace(table, rows=table.rows.select(pl.lit(solve, dtype=pl.String).alias("solve"), pl.all()))
 
 
 def _entity_class_members(provider: "object | None", set_name: str) -> set[str]:
@@ -80,19 +92,18 @@ def write_v_dual_co2_max_cumulative(
     if capped is None or capped.height == 0 or not periods:
         return None
     place = {(g, d): k for k, (g, d) in enumerate(flex_data.co2_period_order.select(pl.col("g", "d").cast(pl.Utf8)).iter_rows())}
-    price = {(d, g): 0.0 for d in periods for g in sorted(capped["g"].cast(pl.Utf8).unique())}
+    groups = sorted(capped["g"].cast(pl.Utf8).unique())
+    price = np.zeros((len(groups), len(periods)))
     for name, columns in ((f"co2_max_cumulative{rows}{path}", ("group", "last", *leaf)) for rows in ("", "_realized")
                           for path, leaf in (("", ()), ("_path", ("leaf",)))):
-        duals = extract_variable(sol, name, columns, solve_name=solve_name, has_time=False, has_period=False, source="row_dual",
-                                 value_scale=_resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective))
-        for (group, last, *_leaf), dual in duals.iloc[0].items():
-            for d in periods:
+        duals = variable_cells(sol, name, columns, solve_name=solve_name, has_time=False, has_period=False, source="row_dual",
+                               value_scale=_resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective))
+        for (group, last, *_leaf), dual in zip(duals.keys, duals.values[:, 0]):
+            for i, d in enumerate(periods):
                 if (group, d) in place and place[group, d] <= place[group, last]:
-                    price[d, group] += float(dual)
-    frame = pd.Series(price).unstack().reindex(periods)
-    frame.index = pd.MultiIndex.from_product([[solve_name], periods], names=["solve", "period"])
-    frame.columns.name = "group"
-    block.variable("v_dual_co2_max_cumulative", frame)
+                    price[groups.index(group), i] += dual
+    rows = _labels("period", periods).select(pl.lit(solve_name).alias("solve"), "period")
+    block.variable("v_dual_co2_max_cumulative", ResultTable.of_matrix(rows, _labels("group", groups), price))
 
 
 def write_v_obj(
@@ -112,11 +123,7 @@ def write_v_obj(
         scale_the_objective=scale_the_objective,
     )
     obj = float(sol.obj) * inv_scale
-    df = pd.DataFrame(
-        {"objective": [obj]},
-        index=pd.Index([solve_name], name="solve"),
-    )
-    block.variable("v_obj", df)
+    block.variable("v_obj", ResultTable.of_matrix(_labels("solve", [solve_name]), _labels(TOTAL, ["objective"]), np.array([[obj]])))
     # The objective of each solve is in the solve summary printed at the end of a run (and summary_solve.csv);
     # the per-solve ``total_cost.val`` line is debug output only.
     _logger.debug("total_cost.val = %.12g", obj)
@@ -166,7 +173,7 @@ def write_v_dual_invest_by_class(
     # The investment axis, as ``v_invest`` itself (item 266): the realizing solve's reduced cost of a period it
     # does not dispatch gets its row, and a dispatch-only solve writes none.  A stochastic fan solve keeps the
     # dispatch axis (``invest_dual``): its reduced costs are on the forecast branch periods.
-    duals = extract_variable(
+    duals = variable_cells(
         sol, "v_invest", ("entity",),
         solve_name=solve_name, has_time=False, source="col_dual",
         value_scale=inv_scale,
@@ -188,11 +195,9 @@ def write_v_dual_invest_by_class(
     }
 
     for cls_name, members in classes.items():
-        keep = [c for c in duals.columns if c in members]
-        subset = duals[keep].copy() if keep else duals.iloc[:, :0]
-        # Preserve the single-level column index name for round-trip
-        subset.columns.name = "entity"
-        block.variable(f"v_dual_invest_{output_suffixes[cls_name]}", subset)
+        keep = [i for i, (entity,) in enumerate(duals.keys) if entity in members]
+        block.variable_cells(f"v_dual_invest_{output_suffixes[cls_name]}", ("solve", "period"), ("entity",),
+                             replace(duals, keys=[duals.keys[i] for i in keep], values=duals.values[keep]))
 
 
 def _price_weight(flex_data: "FlexData | None", *, per_hour: bool = False) -> pl.DataFrame:
@@ -209,25 +214,15 @@ def _price_weight(flex_data: "FlexData | None", *, per_hour: bool = False) -> pl
     return price_weight_dt(flex_data, per_hour=per_hour)
 
 
-def _wide_to_price(df: "pd.DataFrame", weight: pl.DataFrame, *, sign: float, inv_scale: float) -> "pd.DataFrame":
-    """Apply :func:`flextool.engine.output._prices.to_price` to a wide ``(solve, period, time)`` × columns frame
-    of raw duals; the row and column order of ``df`` is kept (a null price becomes NaN)."""
+def _to_price(cells: Cells, weight: pl.DataFrame, *, sign: float, inv_scale: float) -> Cells:
+    """The raw duals *cells* (rows ``(period, time)``) as prices, :func:`flextool.engine.output._prices.to_price`; one without a weight is empty."""
     from flextool.engine.output._prices import to_price
 
-    if df.empty:
-        return df
-    flat = df.copy()
-    flat.columns = range(df.shape[1])
-    long = flat.stack(future_stack=True).rename("dual").reset_index()
-    long.columns = ["solve", "d", "t", "__col", "dual"]
-    long[["solve", "d", "t"]] = long[["solve", "d", "t"]].astype(str)
-    priced = to_price(pl.from_pandas(long), weight, sign=sign, inv_scale=inv_scale).sort("__col", "solve", "d", "t")
-    values = priced.to_pandas().pivot(index=["solve", "d", "t"], columns="__col", values="price")
-    index = pd.MultiIndex.from_tuples([tuple(str(x) for x in i) for i in df.index], names=df.index.names)
-    out = values.reindex(index=index, columns=range(df.shape[1]))
-    out.index = df.index
-    out.columns = df.columns
-    return out.astype(float)
+    columns, rows = cells.values.shape
+    long = pl.DataFrame({"__cell": np.arange(columns * rows), "d": pl.Series(cells.rows[0] * columns, dtype=pl.String),
+                         "t": pl.Series(cells.rows[1] * columns, dtype=pl.String), "dual": cells.values.ravel()})
+    priced = to_price(long, weight, sign=sign, inv_scale=inv_scale).sort("__cell")
+    return replace(cells, values=priced["price"].to_numpy().reshape(columns, rows))
 
 
 def _long_duals(cells: Cells, step_col: str) -> pl.DataFrame:
@@ -368,18 +363,17 @@ def write_v_self_discharge(
                                       open_first=at(sd.open_first(fd)), chosen=chosen)
 
     # Rows and their order: those of the v_state output of this solve.
-    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name, has_time=True,
-                                realized_dispatch_csv=realized_dispatch_csv,
-                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider)
-    rows = [(str(d), str(t)) for _s, d, t in state_df.index]
-    out = pd.DataFrame(0.0, index=state_df.index, columns=pd.Index(nodes, name="node"))
-    if energy is not None and len(rows) > 0:
-        wide = (energy.filter(pl.col("n").is_in(nodes)).to_pandas()
-                .pivot(index=["d", "t"], columns="n", values="value"))   # (n, d, t) unique: self_discharge_energy
-        wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "t"]), columns=nodes)
-        out = pd.DataFrame(wide.to_numpy(dtype=float), index=state_df.index,
-                           columns=pd.Index(nodes, name="node")).fillna(0.0)
-    block.variable("v_self_discharge", out)
+    rows = _state_rows(sol, solve_name=solve_name, realized_dispatch_csv=realized_dispatch_csv,
+                       realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider)
+    none = pl.DataFrame(schema={"n": pl.String, "d": pl.String, "t": pl.String, "value": pl.Float64})
+    long = (none if energy is None else energy).select("value", node="n", period="d", time="t")
+    block.variable("v_self_discharge", table_of(long, solve_name, rows, _labels("node", nodes)).filled(0.0))
+
+
+def _state_rows(sol: "Solution", **options) -> pl.DataFrame:
+    """``(period, time)`` of the rows of the v_state output of the solve."""
+    period, time = variable_cells(sol, "v_state", ("node",), **options).rows
+    return pl.DataFrame({"period": period, "time": time}, schema={"period": pl.String, "time": pl.String})
 
 
 def write_v_state_rp_level(
@@ -417,10 +411,8 @@ def write_v_state_rp_level(
     if level is None:
         return None
     nodes = sorted(str(x) for x in fd.nodeState_rp["n"].cast(pl.Utf8).to_list())
-    state_df = extract_variable(sol, "v_state", ("node",), solve_name=solve_name, has_time=True,
-                                realized_dispatch_csv=realized_dispatch_csv,
-                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider)
-    realized = {str(d) for _s, d, _t in state_df.index}
+    realized = set(_state_rows(sol, solve_name=solve_name, realized_dispatch_csv=realized_dispatch_csv,
+                               realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider)["period"])
     # The periods the solve hands its plans for (plans_to_lower_solve_periods) too: the plan the solves it contains
     # follow, also where the solve realises no dispatch (an investment solve).
     planned = getattr(fd, "plan_timesteps", None)
@@ -437,12 +429,8 @@ def write_v_state_rp_level(
     level = (level.join(period_position(fd.dt).rename({"pos": "__pos"}), on="d", how="left")
              .join(timeline.unique(["d", "time"], keep="first", maintain_order=True), on=["d", "time"], how="left")
              .sort("__pos", "__k", "n", nulls_last=True))
-    wide = level.to_pandas().pivot_table(index=["d", "time"], columns="n", values="value", sort=False)
-    rows = list(dict.fromkeys(tuple(r) for r in level.select("d", "time").iter_rows()))
-    wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "time"]), columns=nodes)
-    index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in rows], names=state_df.index.names)
-    out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
-    block.variable("v_state_rp_level", out)
+    level = level.select("value", "time", node="n", period="d")
+    block.variable("v_state_rp_level", table_of(level, solve_name, level.select("period", "time"), _labels("node", nodes)))
 
 
 def write_v_storage_plan(
@@ -486,11 +474,9 @@ def write_v_storage_plan(
     order = {"target": 0, "floor": 1, "level": 2, "shortfall": 3, "clipped": 4}
     rows = rows.with_columns(_o=pl.col("parameter").replace_strict(order, return_dtype=pl.Int64)).sort(
         "d", "t", "n", "_o")
-    wide = rows.to_pandas().pivot_table(index=["d", "t"], columns=["n", "parameter"], values="value", sort=False)
-    wide.index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in wide.index],
-                                           names=_row_index_names(has_period=True, has_time=True))
-    wide.columns = wide.columns.set_names(["node", "parameter"])
-    block.variable("v_storage_plan", wide)
+    rows = rows.select("parameter", "value", node="n", period="d", time="t")
+    columns = rows.select("node", "parameter").unique(maintain_order=True)
+    block.variable("v_storage_plan", table_of(rows, solve_name, rows.select("period", "time"), columns))
 
 
 def write_v_dual_reserve_balance(
@@ -527,42 +513,25 @@ def write_v_dual_reserve_balance(
     # failing process, summed over p_fail.  reserve_total_upper (the group total v_reserve_total) is not a
     # requirement row: its dual is minus the sum of the duals of the rows that use the total.
     group_cols = ("reserve", "updown", "node_group")
-    df: pd.DataFrame | None = None
+    parts = []
     for row_name, cols in (("reserveBalance_timeseries_eq", group_cols),
                            ("reserveBalance_dynamic_eq", group_cols),
                            ("reserveBalance_up_n_1_eq", group_cols + ("p_fail",)),
                            ("reserveBalance_down_n_1_eq", group_cols + ("p_fail",))):
-        part = extract_variable(
+        part = variable_cells(
             sol, row_name, cols,
             solve_name=solve_name, has_time=True, source="row_dual",
             realized_dispatch_csv=realized_dispatch_csv,
             flex_data=flex_data,
             provider=provider,
         )
-        if df is None:
-            df = part      # the timeseries frame, also the shape of an empty output
-            continue
-        if part.empty:
-            continue
-        if len(cols) > len(group_cols):
-            part = part.T.groupby(level=list(range(len(group_cols))), sort=False).sum().T
-            part.columns = part.columns.set_names(list(group_cols))
-        df = part if df.empty else df.add(part, fill_value=0.0)
-    assert df is not None
-    if not df.empty:
-        df = df.sort_index(axis=1)
-
-    if df.empty:
-        block.variable(name, df)
-        return
+        parts.append(replace(part, keys=[key[:len(group_cols)] for key in part.keys], kinds=["str"] * len(group_cols) if part.keys else []))
 
     # Summed raw duals (0.0 where a group has no row of a family) → price per MW held for one hour; a
     # zero-weight step stays empty.
     inv_scale = _resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective)
-    df = _wide_to_price(df, _price_weight(flex_data, per_hour=True), sign=1.0,
-                        inv_scale=inv_scale)
-
-    block.variable(name, df)
+    price = _to_price(added(parts, by_name=True), _price_weight(flex_data, per_hour=True), sign=1.0, inv_scale=inv_scale)
+    block.variable_cells(name, ("solve", "period", "time"), group_cols, price)
 
 
 def write_v_invest_fan(
@@ -603,13 +572,9 @@ def write_v_invest_fan(
         if chosen.height == 0:
             continue
         weighted = at_fan_labels(chosen, flex_data, "d")
-        entities = list(dict.fromkeys(chosen["e"].to_list()))
-        wide = weighted.to_pandas().pivot(index="d", columns="e", values="value").reindex(index=rows, columns=entities)
-        out = pd.DataFrame(wide.to_numpy(dtype=float), columns=pd.Index(entities, name="entity"),
-                           index=pd.MultiIndex.from_tuples([(solve_name, d) for d in rows],
-                                                           names=["solve", "period"])).fillna(0.0)
-        out += 0.0
-        block.variable(name, out)
+        table = table_of(weighted.select("value", period="d", entity="e"), solve_name, _labels("period", rows),
+                         chosen.select(entity="e").unique(maintain_order=True))
+        block.variable(name, table.filled(0.0).without_negative_zero())
 
 
 #: The parquets of :func:`write_v_divest_built` (output name → the quantity, per realized investment period and
@@ -723,36 +688,25 @@ def _write_cohort_decisions(
     mw = decided.join(us, on="e", how="inner").with_columns(mw=pl.col("value") * pl.col("us"))
     keys = ["e", "cohort", "d"]
     long = {
-        outputs[0]: decided.group_by("e", "d", maintain_order=True).agg(pl.col("value").sum()),
+        outputs[0]: decided,
         outputs[1]: counted_frame,
     }
     realized = _load_realized_invest_periods_list(realized_periods_csv, provider=provider)
-    entities = list(dict.fromkeys(decided["e"].to_list()))
-    rows = realized if realized is not None else list(dict.fromkeys(decided["d"].to_list()))
+    entities = decided.select(entity="e").unique(maintain_order=True)
+    rows = _labels("period", realized if realized is not None else dict.fromkeys(decided["d"].to_list()))
     for name in outputs[:2]:
-        frame = long[name]
-        wide = (frame.to_pandas().pivot_table(index="d", columns="e", values="value", aggfunc="sum")
-                if frame.height > 0 else pd.DataFrame())
-        wide = wide.reindex(index=rows, columns=entities)
-        out = pd.DataFrame(wide.to_numpy(dtype=float), columns=pd.Index(entities, name="entity"),
-                           index=pd.MultiIndex.from_tuples([(solve_name, d) for d in rows],
-                                                           names=["solve", "period"])).fillna(0.0)
-        out += 0.0
-        block.variable(name, out)
+        amounts = long[name].group_by("e", "d", maintain_order=True).agg(pl.col("value").sum())
+        table = table_of(amounts.select("value", period="d", entity="e"), solve_name, rows, entities)
+        block.variable(name, table.filled(0.0).without_negative_zero())
     if lines is not None and lines.height > 0:
         from flextool.engine.input._axis_enums import keys_utf8
         amounts = (mw.select(*keys, "mw").join(keys_utf8(lines, keys), on=keys, how="inner")
                      .group_by("e", "d", "line", "d_report", maintain_order=True)
                      .agg((pl.col("mw") * pl.col("value")).sum().alias("value")))
-        amounts = at_fan_labels(amounts, flex_data, "d", ("d_report",)).filter(pl.col("d").is_in(rows))
+        amounts = at_fan_labels(amounts, flex_data, "d", ("d_report",)).filter(pl.col("d").is_in(rows["period"].to_list()))
         if amounts.height > 0:
-            wide = amounts.to_pandas().pivot_table(index="d", columns=["e", "line", "d_report"], values="value",
-                                                   aggfunc="sum")
-            wide = wide.reindex(index=rows)
-            out = pd.DataFrame(wide.to_numpy(dtype=float),
-                               columns=pd.MultiIndex.from_tuples(list(wide.columns),
-                                                                 names=["entity", "line", "period_report"]),
-                               index=pd.MultiIndex.from_tuples([(solve_name, d) for d in rows],
-                                                               names=["solve", "period"])).fillna(0.0)
-            out += 0.0
-            block.variable(outputs[2], out)
+            amounts = (amounts.group_by("d", "e", "line", "d_report", maintain_order=True).agg(pl.col("value").sum())
+                              .select("line", "value", period="d", entity="e", period_report="d_report"))
+            columns = amounts.select("entity", "line", "period_report").unique().sort("entity", "line", "period_report")
+            table = table_of(amounts, solve_name, rows, columns)
+            block.variable(outputs[2], table.filled(0.0).without_negative_zero())

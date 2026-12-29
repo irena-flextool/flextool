@@ -5,7 +5,7 @@ The engine param ``energy_margin_adder`` is a per-timestep MWh value
 SUBTRACTED from a node's inflow in the invest solve, broadcast CONSTANT
 over the invest ``(d, t)`` grid (P1).  ``node_slack_up_d_e`` reports the
 resulting unserved energy as **annual MWh**, via
-:func:`flextool.process_outputs._annualize.annualize_dt_to_d`::
+:func:`flextool.process_outputs._annualize.annualized`::
 
     annual(d) = ( Σ_t value(d, t) · timestep_weight(d, t) ) / period_share(d)
 
@@ -48,7 +48,7 @@ by the LAST (dispatch) sub-solve and so do NOT reflect the invest grid:
 
 Why the ACTUAL weight, not the step count ``n_d``
 -------------------------------------------------
-``annualize_dt_to_d`` weights every ``(d, t)`` by ``p_timestep_weight``, and
+``annualized`` weights every ``(d, t)`` by ``p_timestep_weight``, and
 RP weights flow into ``p_timestep_weight`` (``_compute_rp_period_frames`` folds
 ``representative_period_weights`` into ``timestep_weight.csv``; the CSV
 loader puts it in ``p_timestep_weight``; ``out_node.py`` annualises

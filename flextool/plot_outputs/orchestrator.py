@@ -27,7 +27,7 @@ from flextool.plot_outputs.config import (
 )
 from flextool.plot_outputs.dimension_rules import period_weights, uses_year_weights
 from flextool.plot_outputs.format_helpers import generate_split_filename, write_plot_data_csv
-from flextool.plot_outputs.long_table import LongTable
+from flextool.plot_outputs.long_table import PlotTable
 from flextool.plot_outputs.plan import PlotPlan, build_figure_from_plan
 from flextool.plot_outputs.plan._render import file_title, subplot_tables
 from flextool.plot_outputs.shared_manifest import ManifestAccumulator
@@ -170,7 +170,7 @@ def _plot_files(plot_settings: dict, plans: dict[tuple[str, str], list[PlotPlan]
 
 
 def compute_all_plot_plans(
-    tables: Mapping[str, Callable[[], LongTable | None]],
+    tables: Mapping[str, Callable[[], PlotTable | None]],
     plot_settings: dict,
     output_dir: Path | str | None = None,
     active_settings: Collection[str] = (),
@@ -182,8 +182,8 @@ def compute_all_plot_plans(
     """Compute the plans of all results once: save them for the result viewer in *output_dir*, and return those of the
     configurations named in *active_settings* for the image files (:func:`write_plot_files`).
 
-    *tables* has per result key a function that makes its long table (``None``: nothing to plot), so that only one table at
-    a time is in long form.  Without *output_dir* nothing is saved, and only the active configurations are computed.
+    *tables* has per result key a function that makes its :class:`PlotTable` (``None``: nothing to plot), so that only one
+    table at a time is in memory in that form.  Without *output_dir* nothing is saved, and only the active configurations are computed.
 
     A failure costs what failed: a plot that cannot be planned, a plan that cannot be saved (its image is drawn all the
     same), the availability list, the value ranges.  Without the years of the periods, the plots that weight with them are

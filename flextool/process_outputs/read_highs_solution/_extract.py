@@ -1,18 +1,15 @@
-"""Extraction of one :class:`VariableSpec` quantity from a solved LP (:func:`extract_variable`)
+"""Extraction of one :class:`VariableSpec` quantity from a solved LP (:func:`variable_cells`)
 and its table (:func:`write_variable`).
 
 Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package docstring).
 """
 from __future__ import annotations
 
-import dataclasses
-import functools
 import logging
 from pathlib import Path
 from typing import Mapping, Sequence, TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
 import polars as pl
 
 
@@ -24,7 +21,6 @@ if TYPE_CHECKING:
 
 from flextool.process_outputs._solve_tables import Cells
 from flextool.process_outputs.read_highs_solution._index import (
-    _empty_columns,
     _fan_labels,
     _invest_branch_periods,
     _load_canonical_d_order,
@@ -40,53 +36,6 @@ from flextool.process_outputs.read_highs_solution._specs import (
 )
 
 _logger = logging.getLogger(__name__)
-
-
-def empty_variable_frame(
-    solve_name: str,
-    col_names: Sequence[str],
-    *,
-    has_period: bool = True,
-    has_time: bool = True,
-    realized_dt: "list[tuple[str, str]] | set[tuple[str, str]] | None" = None,
-    realized_p: "list[str] | set[str] | None" = None,
-) -> pd.DataFrame:
-    """Same-shape empty frame: full ``(solve, period[, time])`` row index, zero columns.
-
-    Built so downstream pandas ops (``DataFrame.mul(axis=1, level=0)``)
-    don't see a ``(0, 0)`` operand on one side and a populated row index
-    on the other.  Construction is a single ``DataFrame`` call — no
-    Python loops over rows.
-
-    ``realized_dt`` / ``realized_p`` should be **ordered** (from
-    :func:`_load_realized_list` / :func:`_load_realized_periods_list`)
-    so the synthesised row order matches the canonical
-    ``for {(d, t) in dt_realize_dispatch}`` iteration order.  A ``set``
-    is accepted (for back-compat) but yields arbitrary iteration order
-    — only safe when the caller doesn't need cross-reader row alignment.
-    """
-    row_index_names = _row_index_names(has_period=has_period, has_time=has_time)
-    empty_cols = _empty_columns(col_names)
-
-    if has_period and has_time and realized_dt is not None:
-        rows = pd.MultiIndex.from_tuples(
-            [(solve_name, d, t) for (d, t) in realized_dt],
-            names=row_index_names,
-        )
-    elif has_period and not has_time and realized_p is not None:
-        rows = pd.MultiIndex.from_tuples(
-            [(solve_name, d) for d in realized_p],
-            names=row_index_names,
-        )
-    elif not has_period:
-        rows = pd.Index([solve_name], name=row_index_names[0])
-    else:
-        if len(row_index_names) == 1:
-            rows = pd.Index([], name=row_index_names[0])
-        else:
-            rows = pd.MultiIndex.from_tuples([], names=row_index_names)
-
-    return pd.DataFrame(index=rows, columns=empty_cols, dtype=float)
 
 
 def _long_frame(sol: "Solution", name: str, source: str) -> "pl.DataFrame | None":
@@ -291,8 +240,7 @@ def variable_cells(
     matrix[np.searchsorted(first, realized["__first"].to_numpy()), realized["__row"].to_numpy()] = (
         realized["value"].to_numpy())
     # Normalise IEEE negative zeros to positive zero — HiGHS occasionally
-    # returns ``-0.0`` for variables pinned at the lower bound, and pandas
-    # ``assert_frame_equal`` distinguishes ``-0.0`` from ``0.0``.
+    # returns ``-0.0`` for variables pinned at the lower bound.
     matrix += 0.0
 
     keys = list(zip(*(cells[c].gather(first).to_list() for c in col_labels)))
@@ -309,37 +257,20 @@ def _names(col_names: Sequence[str], trailing_col_names: Sequence[str] = ()) -> 
     return (*col_names, *trailing_col_names)
 
 
-def extract_variable(
-    sol: "Solution",
-    name: str,
-    col_names: Sequence[str],
-    *,
-    solve_name: str,
-    has_time: bool = True,
-    has_period: bool = True,
-    trailing_col_names: Sequence[str] = (),
-    **options,
-) -> pd.DataFrame:
-    """:func:`variable_cells` (which takes *options*) as a wide DataFrame: row index ``(solve,)`` / ``(solve, period)`` /
-    ``(solve, period, time)`` depending on the has_* flags, column MultiIndex for several names, a single-level ``Index``
-    otherwise."""
-    cells = variable_cells(sol, name, col_names, solve_name=solve_name, has_time=has_time, has_period=has_period,
-                           trailing_col_names=trailing_col_names, **options)
-    return _wide(cells, _names(col_names, trailing_col_names), solve_name, has_period=has_period, has_time=has_time)
-
-
-def _wide(cells: Cells, col_names: tuple[str, ...], solve_name: str, *, has_period: bool, has_time: bool) -> pd.DataFrame:
-    row_names = _row_index_names(has_period=has_period, has_time=has_time)
-    solves = [solve_name] * cells.values.shape[1]
-    rows = (pd.MultiIndex.from_arrays([solves, *cells.rows], names=row_names) if has_period
-            else pd.Index(solves, name=row_names[0]))
-    if not cells.keys:
-        columns = _empty_columns(col_names)
-    elif len(col_names) >= 2:
-        columns = pd.MultiIndex.from_tuples(cells.keys, names=list(col_names))
-    else:
-        columns = pd.Index([key[0] for key in cells.keys], name=col_names[0])
-    return pd.DataFrame(cells.values.T, index=rows, columns=columns, dtype=float)
+def added(parts: "Sequence[Cells]", *, by_name: bool = False) -> Cells:
+    """The sum of *parts*, tables over the same rows (one without a column is left out); a column of only some of them is the sum of theirs, and
+    one that a part has twice counts twice.  The columns are in the order of their names, but (unless *by_name*) as they are when several
+    parts have the same ones."""
+    parts = [part for part in parts if part.keys] or parts[:1]
+    if any(part.rows != parts[0].rows for part in parts):
+        raise ValueError("a sum of tables with different rows")
+    same = not by_name and len(parts) > 1 and all(part.keys == parts[0].keys for part in parts)
+    keys = parts[0].keys if same else sorted({key for part in parts for key in part.keys})
+    place = {key: i for i, key in enumerate(keys)}
+    total = np.zeros((len(keys), parts[0].values.shape[1]))
+    for part in parts:
+        np.add.at(total, [place[key] for key in part.keys], part.values)
+    return Cells(parts[0].rows, keys, next((part.kinds for part in parts if part.keys), []), total)
 
 
 def write_variable(
@@ -387,15 +318,7 @@ def write_variable(
     # An output quantity that is the sum of several LP families (e.g. a two-tier slack): the sources have the same rows; a
     # column of only one of them is that one's.  The columns are in the order of their names, also when only one family has
     # rows in this solve.
-    found = [cells for cells in sources if cells.keys] or sources[:1]
-    if len(found) > 1:
-        frames = [_wide(cells, names, solve_name, has_period=spec.has_period, has_time=spec.has_time) for cells in found]
-        block.variable(output, functools.reduce(lambda a, b: a.add(b, fill_value=0.0), frames))
-        return
-    (cells,) = found
-    if len(sources) > 1:
-        order = sorted(range(len(cells.keys)), key=cells.keys.__getitem__)
-        cells = dataclasses.replace(cells, keys=[cells.keys[i] for i in order], values=cells.values[order])
+    cells = sources[0] if len(sources) == 1 else added(sources)
     if spec.realized_part and realized_shares is not None:
         cells.values *= _realized_part(cells, names, realized_shares)
     block.variable_cells(output, rows, names, cells)

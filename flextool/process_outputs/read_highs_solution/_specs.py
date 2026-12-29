@@ -177,7 +177,7 @@ def _invest_dual(
 
 VARIABLE_SPECS: list[VariableSpec] = [
     # -- Time-indexed decision variables ------------------------------------
-    # The variables of _coarse_flows.COARSE_VARS live on coarse steps for their coarse entities; extract_variable
+    # The variables of _coarse_flows.COARSE_VARS live on coarse steps for their coarse entities; variable_cells
     # copies them to every step.  Every other variable lives on the solve's steps (a coarse node's state is
     # constant within its coarse step by stateConstantCoarse_eq).
     VariableSpec("v_flow",             ("process", "source", "sink")),

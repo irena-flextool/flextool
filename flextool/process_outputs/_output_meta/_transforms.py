@@ -209,8 +209,8 @@ TRANSITION_HOURS = Transform(
 )
 CAPACITY_FACTOR = Transform(
     "", Semantics.RATIO,
-    "Capacity factor (a fraction): the period's flow divided by the capacity and the period's hours.",
-    algebra="Σ(MW · step_duration) / (capacity · period_hours)",
+    "Capacity factor (a fraction): the energy of a year divided by the capacity and the hours of a year.",
+    algebra="Σₜ(MW · step_duration · timestep_weight) / period_share / (capacity · 8760)",
 )
 CAPACITY_MW = Transform(
     "MW", Semantics.LEVEL,
@@ -371,7 +371,8 @@ ONLINE_COUNT = Transform(
 )
 ONLINE_AVG = Transform(
     "units", Semantics.AVERAGE,
-    "Average number of online units over the period.",
+    "Average number of online units over the period, weighted by what each time step stands for.",
+    algebra="Σₜ(units · step_duration · timestep_weight) / period_share / 8760",
 )
 RESERVE_AVG = Transform(
     "MW", Semantics.AVERAGE,

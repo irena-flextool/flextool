@@ -116,7 +116,7 @@ _TABLES: dict[str, Path] = {}
 def _table(tmp_path_factory, alt: str, values: list, entities: list, name: str):
     """The output table ``name`` (pandas, the scenario column level dropped) of the run: written once per run with
     the default output settings into a folder of its own (the cached work folder is only read)."""
-    from flextool.lean_parquet import read_lean_parquet
+    from tests._support.result_frames import read_lean_parquet
 
     steps, wf, scen = _steps(tmp_path_factory, alt, values, entities, results=True)
     if alt not in _TABLES:

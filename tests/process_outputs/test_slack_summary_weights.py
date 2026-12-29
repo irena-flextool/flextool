@@ -21,53 +21,54 @@ import pandas as pd
 import pytest
 
 from flextool.process_outputs.calc_slacks import compute_slacks
+from tests._support.result_frames import calculated
 
 STEPS = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
+PERIODS = pd.Index(["p1"], name="period")
 
 
-def _frame(columns, values=(10.0, 20.0)) -> pd.DataFrame:
-    return pd.DataFrame({c: list(values) for c in columns}, index=STEPS)
+def _frame(columns, values=(10.0, 20.0), level="group") -> pd.DataFrame:
+    return pd.DataFrame({c: list(values) for c in columns}, index=STEPS).rename_axis(level, axis=1)
 
 
-def _run(reserve_cols=None, q_reserve=None, scale=None, penalty=None):
+def _run(reserve_cols=None, q_reserve=None, scale=None, penalty=None, steps=STEPS):
     if reserve_cols is None:
-        reserve_cols = pd.MultiIndex.from_tuples([("r", "up", "g")], names=["reserve", "updown", "group"])
+        reserve_cols = pd.MultiIndex.from_tuples([("r", "up", "g")], names=["reserve", "updown", "node_group"])
     v = SimpleNamespace(
         reserve=pd.DataFrame(index=STEPS, columns=pd.MultiIndex.from_tuples(
             [], names=["process", "reserve", "updown", "node"]), dtype=float),
-        q_state_up=_frame(["n"]),
-        q_state_down=_frame(["n"]),
+        q_state_up=_frame(["n"], level="node"),
+        q_state_down=_frame(["n"], level="node"),
         q_inertia=_frame(["g"]),
         q_non_synchronous=_frame(["g"]),
-        q_capacity_margin=pd.DataFrame({"g": [7.0]}, index=pd.Index(["p1"], name="period")),
+        q_capacity_margin=pd.DataFrame({"g": [7.0]}, index=PERIODS).rename_axis("group", axis=1),
         q_reserve=(q_reserve if q_reserve is not None
                    else pd.DataFrame({reserve_cols[0]: [10.0, 20.0]}, index=STEPS).set_axis(reserve_cols, axis=1)),
     )
-    one = pd.Series(1.0, index=["n"])
-    g1 = pd.Series(1.0, index=["g"])
+    one = _frame(["n"], (1.0, 1.0), level="node")
+    g1 = pd.DataFrame({"g": [1.0]}, index=PERIODS).rename_axis("group", axis=1)
     par = SimpleNamespace(
-        step_duration=pd.Series(1.0, index=STEPS),
-        timestep_weight=pd.Series([0.5, 1.5], index=STEPS),
-        complete_period_share_of_year=pd.Series(2.0 / 8760.0, index=pd.Index(["p1"], name="period")),
+        step_duration=pd.Series(1.0, index=steps),
+        timestep_weight=pd.Series([0.5, 1.5, 1.0][:len(steps)], index=steps),
+        complete_period_share_of_year=pd.Series(2.0 / 8760.0, index=PERIODS),
         entity_unitsize=pd.Series(dtype=float, index=pd.Index([], name="process")),
         node_penalty_up=one, node_penalty_down=one,
         group_inertia_limit=_frame(["g"], (1.0, 1.0)),
         group_penalty_inertia=g1, group_penalty_non_synchronous=g1,
         group_penalty_capacity_margin=g1,
-        inflation_factor_operations_yearly=pd.Series(1.0, index=pd.Index(["p1"], name="period")),
+        inflation_factor_operations_yearly=pd.Series(1.0, index=PERIODS),
         reserve_upDown_group_shortfall_scale=(scale if scale is not None
                                               else pd.DataFrame(1.0, index=STEPS, columns=reserve_cols)),
         reserve_upDown_group_penalty=penalty if penalty is not None else pd.Series(1.0, index=reserve_cols),
         # No inflow and no flows: the slacks (≥ 10) are far above solver noise.
         node_inflow=pd.DataFrame(index=STEPS),
     )
-    s = SimpleNamespace(groupNonSync=["g"], groupCapacityMargin=["g"],
-                        period_in_use=pd.Index(["p1"], name="period"),
+    s = SimpleNamespace(groupNonSync=["g"], groupCapacityMargin=pd.Index(["g"], name="group"),
+                        period_in_use=PERIODS,
                         group_node=pd.MultiIndex.from_tuples([], names=["group", "node"]))
     r = SimpleNamespace(flow_dt=pd.DataFrame(index=STEPS, columns=pd.MultiIndex.from_tuples(
         [], names=["process", "source", "sink"]), dtype=float))
-    compute_slacks(par, s, v, r)
-    return r
+    return calculated(compute_slacks, par, s, v, r)
 
 
 def test_slack_lines_are_timestep_weighted() -> None:
@@ -79,7 +80,9 @@ def test_slack_lines_are_timestep_weighted() -> None:
 
 
 def test_capacity_margin_line_is_unchanged() -> None:
-    assert _run().q_capacity_margin_d_not_annualized.loc["p1", "g"] == pytest.approx(7.0, rel=1e-12)
+    margin = _run().q_capacity_margin_d_not_annualized
+    assert margin.loc["p1", "g"] == pytest.approx(7.0, rel=1e-12)
+    assert margin.columns.names == ["group"]          # without the name the plot of the table shows no group names
 
 
 def test_reserve_penalty_takes_each_groups_own_scale() -> None:
@@ -94,3 +97,14 @@ def test_reserve_penalty_takes_each_groups_own_scale() -> None:
     assert list(cost.columns) == list(vq_cols)
     assert cost[("rs", "down", "g")].tolist() == pytest.approx([25000.0, 75000.0], rel=1e-12)
     assert cost[("rs", "up", "g")].tolist() == pytest.approx([20000.0, 60000.0], rel=1e-12)
+
+
+def test_reserve_shortfall_has_the_steps_of_both_the_scale_and_the_variable() -> None:
+    """A solve that looks ahead to t10 has a scale of 2 there and no variable: an empty row after t2, in the order of the run.  A solve without reserves
+    (here that of t2) has no scale: its step is an empty row."""
+    columns = pd.MultiIndex.from_tuples([("r", "up", "g")], names=["reserve", "updown", "node_group"])
+    ahead = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2"), ("p1", "t10")], names=["period", "time"])
+    found = _run(scale=pd.DataFrame(2.0, index=ahead, columns=columns), steps=ahead).q_reserves_dt.iloc[:, 0]
+    assert list(found.index) == list(ahead) and found.tolist()[:2] == [20.0, 40.0] and pd.isna(found.iloc[2])
+    found = _run(scale=pd.DataFrame(2.0, index=STEPS[:1], columns=columns)).q_reserves_dt.iloc[:, 0]
+    assert list(found.index) == list(STEPS) and found.iloc[0] == 20.0 and pd.isna(found.iloc[1])

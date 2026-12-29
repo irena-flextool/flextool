@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from flextool.lean_parquet import read_lean_parquet
+from tests._support.result_frames import read_lean_parquet
 from flextool.process_outputs.roll_store import STORE_FILE
 
 __all__ = ["diff_output_trees"]
