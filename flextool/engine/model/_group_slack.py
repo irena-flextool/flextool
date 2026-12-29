@@ -939,7 +939,7 @@ def _eq_inertia(b: _Build) -> None:
 
     # ─── EQ. ─── inertia_constraint ──────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{side ∈ {source, sink}} Σ_{(p,s,k) ∈ arcs_side(g)} x[p,·,d,t] · inertia_constant[p,side] · unitsize[p]
+    # Σ_{side ∈ {source, sink}} Σ_{(p,s,k) ∈ arcs_side(g)} x_side[p,s,k,d,t] · inertia_constant[p,side] · unitsize[p]
     #   + vq_inertia[g,d,t] · inertia_limit[g,d,t]
     #   ≥ inertia_limit[g,d,t]
     #   ∀ g ∈ groupInertia, (d,t) ∈ dt
@@ -948,15 +948,18 @@ def _eq_inertia(b: _Build) -> None:
     #   _direct.check_group_limit_time_coverage), 0 for a group without any value or an authored 0 or −inf (no
     #   requirement: the row reads Σ … ≥ 0 and its slack is in no row; the reader drops a −inf like a 0)
     #   arcs_side(g) = arcs whose side node is in g and that carry an inertia constant on that side
-    #   x = v_online[p,d,t] for p ∈ process_online (linear or integer), else v_flow[p,s,k,d,t]
+    #   x_side = v_online[p,d,t] for p ∈ process_online (linear or integer), else the flow of the arc at its side:
+    #   x_sink = v_flow[p,s,k,d,t];  x_source = v_flow[p,s,k,d,t] · slope[p,d,t] on an arc of
+    #   process_source_sink_eff (one flow, the output: the input is output · slope, as in nodeBalance_eq), else
+    #   v_flow[p,s,k,d,t]
     # Synchronous machines connected to the group's nodes supply inertia (MWs)
-    # in proportion to the units online, or to their flow when they have no
-    # online variable; the shortfall is penalised.  The slack is a fraction of
-    # the limit.
+    # in proportion to the units online, or, when they have no online variable,
+    # to the flow of the arc that has the constant (its input or its output);
+    # the shortfall is penalised.  The slack is a fraction of the limit.
     # Row rule (coarse steps): a group whose inertia providers are all coarse processes gets one row per coarse
     # step, inertia_constraint_coarse = the row's mean over the step (_coarse_flows.add_cstr), on one slack per
-    # step; the limit enters as its Δt-weighted step mean, and a limit that varies within a coarse step is named
-    # in the coarse-flow behaviour notice.  Otherwise per solve step.
+    # step; the limit and the slope enter as their Δt-weighted step means, and a limit or an efficiency that varies
+    # within a coarse step is named in the coarse-flow behaviour notice.  Otherwise per solve step.
     lhs: dict = {"slack": b.vq_inertia * d.pdtGroup_inertia_limit}
     for side in ("source", "sink"):
         side_idx = getattr(d, f"process_{side}_inertia", None)
@@ -977,6 +980,10 @@ def _eq_inertia(b: _Build) -> None:
             with_g_off = with_g
             if d.process_online is not None and d.process_online.height > 0:
                 with_g_off = with_g.join(d.process_online, on="p", how="anti")
+            if side == "source":
+                sloped, with_g_off = _dc_power_flow.split_by_slope_at_source(with_g_off, d)
+                if sloped is not None:
+                    lhs["flow_source_eff"] = Sum(Where(b.v_flow, sloped) * d.p_slope * coef, over=("p", "source", "sink"))
             if with_g_off.height > 0:
                 lhs[f"flow_{side}"] = Sum(Where(b.v_flow, with_g_off) * coef, over=("p", "source", "sink"))
 
@@ -1058,7 +1065,7 @@ def _eq_non_sync(b: _Build) -> None:
     if back is not None and sink_ns is not None and sink_ns.height > 0:
         back_in = _not_inside(_arcs_at_group(back.join(sink_ns.rename({"sink": "source"}), on=["p", "source"],
                                                        how="inner"), "source", gn_in_gns))
-        sloped, plain = _dc_power_flow.back_in_split(back_in, d)
+        sloped, plain = _dc_power_flow.split_by_slope_at_source(back_in, d)
         terms = ([Sum(Where(b.v_flow_back, sloped) * d.p_slope * p_us * d.p_step_duration,
                       over=("p", "source", "sink"))] if sloped is not None else [])
         if plain.height > 0:

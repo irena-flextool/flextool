@@ -225,7 +225,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 - `other_operational_cost` - [CUR/MWh] Other operational variable costs for energy flows. Constant, period, time, period+time or stochastic time.
 - `inertia_constant` - [MWs/MW] Inertia constant of the unit at this node. Constant.
 
-    It counts in the `inertia_limit` of the groups with `has_inertia` that hold the node, whatever the `is_non_synchronous` of the arc: give it only for a synchronously connected unit. A unit with online variables supplies `inertia_constant` × unit size per unit online, a unit without them `inertia_constant` × its flow.
+    It counts in the `inertia_limit` of the groups with `has_inertia` that hold the node, whatever the `is_non_synchronous` of the arc: give it only for a synchronously connected unit. A unit with online variables supplies `inertia_constant` × unit size per unit online, a unit without them `inertia_constant` × its flow at this node (on `unit__inputNode` the input, on `unit__outputNode` the output).
 - `ramp_method` - [choice] Choice of ramp method. `ramp_limit` limits the ramp speed (`ramp_speed_up`, `ramp_speed_down`). `ramp_cost` charges every change in the flow between consecutive time steps (`ramp_cost`). `both` adds the limit as well.
 - `ramp_cost` - [CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it. Charged per change, independent of step length. Needs `ramp_method` `ramp_cost` or `both`. Constant.
 

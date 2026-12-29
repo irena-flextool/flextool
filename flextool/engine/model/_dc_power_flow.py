@@ -388,12 +388,13 @@ def _dc_partition(b: _Build, dc_arcs: pl.DataFrame, over: pl.DataFrame) -> "pl.D
 # Node-balance terms of v_flow_back (used by model/core/)
 
 
-def back_in_split(arcs: pl.DataFrame, d, *, p_col: str = "p", source_col: str = "source"
-                  ) -> "tuple[pl.DataFrame | None, pl.DataFrame]":
-    """``(sloped, plain)``: the reverse-flow ``arcs`` (``p_col``, ``source_col``, sink, ...) whose reverse flow arrives
-    at their source as ``v_flow_back · slope`` (an arc of process_source_sink_eff with p_slope, as in
-    :func:`nodeBalance_back_flow_terms`) and the others (``v_flow_back``).  ``sloped`` None without any; the
-    reserve and non-synchronous rows count the reverse infeed with it."""
+def split_by_slope_at_source(arcs: pl.DataFrame, d, *, p_col: str = "p", source_col: str = "source"
+                             ) -> "tuple[pl.DataFrame | None, pl.DataFrame]":
+    """``(sloped, plain)``: the ``arcs`` (``p_col``, ``source_col``, sink, ...) whose flow at their source is the flow
+    variable ``· slope`` (an arc of process_source_sink_eff with p_slope, as in nodeBalance_eq: the input drawn by
+    ``v_flow``, the reverse flow ``v_flow_back`` that arrives, :func:`nodeBalance_back_flow_terms`) and the others (the flow
+    variable itself).  ``sloped`` None without any.  The reserve and non-synchronous rows count the reverse infeed
+    with it, the inertia row the input of a unit."""
     eff = getattr(d, "process_source_sink_eff", None)
     if getattr(d, "p_slope", None) is None or not _has_rows(eff) or arcs.height == 0:
         return None, arcs

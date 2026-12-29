@@ -462,8 +462,8 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
     cost, commodity price and CO2, the start-up input, inertia / non-synchronous at the input node, and flowGroup
     membership through the input node (a direct unit's flowGroup term at its input node is its fuel use, which is
     the input flow of the curve unit).  Inertia at the input node of a unit without online variables is counted
-    from the flow of its input arc (``_group_slack._eq_inertia``): the actual input, where a direct unit's one flow
-    is its output.
+    from the flow of its input arc (``_group_slack._eq_inertia``): the actual input, as a direct unit's (its one flow,
+    the output, times the slope).
     """
     remap = remap.select(*(pl.col(c).cast(pl.Utf8) for c in _ARC))
     fd = flex_data

@@ -114,6 +114,14 @@
     that it retires completely, still holds the angles equal in that solve, unless its capacity comes in whole units
     (`capacity_integrality_method` *integer*, above).  The advice to give a new line a small
     `existing` capacity is gone; it did not help.
+- **The inertia limit counts the input of a unit for an `inertia_constant` on `unit__inputNode`.**  For a unit with one input and one
+  output and without online variables it has counted the unit's output instead, since 3.0.0.  Example: a pump that takes 20 MW at an
+  efficiency of 0.5, with 1 MWs/MW, counted 10 MWs instead of 20.  The result tables showed the 20 MWs.
+  - With an `efficiency` below 1 the limit was stricter than asked, so the cost was too high or a shortfall was paid for that was not
+    there.  With an `efficiency` above 1 (a heat pump) or a `conversion_flow_coeff` that makes the input smaller than the output, it was too loose.
+  - Affected: models with `has_inertia` and such a unit in the group (no `startup_method` and no `minimum_time_method`, or a solve that
+    leaves the online variables out with `reduce_unit_detail_method`).  Run them again.  Units with online variables, units with several inputs or
+    outputs and an `inertia_constant` on `unit__outputNode` were right.
 
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
 

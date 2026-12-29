@@ -637,8 +637,8 @@ def _back_in_terms(b: "_Build", back_view: Var, arcs: pl.DataFrame, us, ratio, *
                    over: tuple[str, ...], key: str) -> dict:
     """Σ over ``arcs`` (``p_col``, n, sink, ...; n the arc's source) of the reverse flow arriving at n, × ``ratio``,
     MW: ``v_flow_back · unitsize · slope`` on an arc of process_source_sink_eff, as in nodeBalance_eq, else
-    ``v_flow_back · unitsize`` (``_dc_power_flow.back_in_split``).  Keys ``key`` and ``<key>_noEff``."""
-    sloped, plain = _dc_power_flow.back_in_split(arcs, b.d, p_col=p_col, source_col="n")
+    ``v_flow_back · unitsize`` (``_dc_power_flow.split_by_slope_at_source``).  Keys ``key`` and ``<key>_noEff``."""
+    sloped, plain = _dc_power_flow.split_by_slope_at_source(arcs, b.d, p_col=p_col, source_col="n")
     terms: dict = {}
     if sloped is not None:
         slope = b.d.p_slope

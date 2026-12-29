@@ -185,7 +185,7 @@ def _flows_at_nodes(d, sol, processes: list[str]) -> pl.DataFrame:
         parts.append(vb.select("p", pl.col("sink").alias("n"), pl.lit("drawn").alias("kind"), "d", "t",
                                pl.col("__mw").alias("value")))
         # The reverse flow arrives at the source × slope on an arc of process_source_sink_eff (nodeBalance_eq).
-        sloped, plain = _dc_power_flow.back_in_split(vb, d)
+        sloped, plain = _dc_power_flow.split_by_slope_at_source(vb, d)
         slope = _param_on_dt(getattr(d, "p_slope", None), d, ["p", "d", "t"], "__slope")
         if sloped is not None and slope is not None:
             parts.append(sloped.join(slope, on=["p", "d", "t"], how="inner").select(
