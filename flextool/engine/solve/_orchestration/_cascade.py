@@ -1326,6 +1326,7 @@ def _drive_cascade(
                     complete_solve_name, problem="failed (the solver gave no solution)",
                     details=str(_solve_exc), recorded=False, bres=_bfinal, data=data,
                 )
+            data = _outcome.data
             sol, _acc, warm_used = _outcome.solution, _outcome.acceptance, _outcome.reused
             _t_solve_start, _t_solve_end = _outcome.started, _outcome.ended
             # Emit per-iter lp_build / solve / warm_used rows now that

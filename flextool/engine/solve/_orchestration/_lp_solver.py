@@ -87,9 +87,11 @@ class SolveSettings:
 class SolveOutcome:
     """A finished solve, accepted or not (``acceptance.accepted``), its solution in the model's own units.
 
-    ``started`` / ``ended``: ``time.perf_counter`` around the solver.  ``highs_options``: those the LP was built with.
+    ``data``: what the LP was built from; the outputs and the handoff of the solution read this one.  ``started`` / ``ended``:
+    ``time.perf_counter`` around the solver.  ``highs_options``: those the LP was built with.
     """
 
+    data: Any
     solution: Any
     acceptance: "Acceptance"
     reused: bool
@@ -298,7 +300,7 @@ class LpSolver:
         # case is accepted, genuine failures are not, and the message says only what the diagnostics show.
         acceptance = classify_acceptance(sol, ranges_post=scaling.ranges_post, solve_name=s.solve_name,
                                          highs_options=highs_options if s.solver.name == "highs" else None)
-        return SolveOutcome(sol, acceptance, reused, highs_options, row_keys, started, ended)
+        return SolveOutcome(data, sol, acceptance, reused, highs_options, row_keys, started, ended)
 
     def _checkpoint(self, s: SolveSettings, stage: str, label: str) -> None:
         if s.memory_recorder is not None:
