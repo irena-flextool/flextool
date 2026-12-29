@@ -8,7 +8,7 @@ exactly what is replaced.  It is written from the rules in ``docs/reference/grou
 dispatch, the reserve shortfalls and the overloads.
 
 The networks are trees of 4 to 6 nodes with one or two lines more, so that most have several lines that split them, with lines of one to three circuits (that
-may fail together), of which ``availability`` leaves any number in service in a step, also one, whose outage then splits the network, or none.  Every node's own unit holds upward and downward reserve, and one of them can fail; each line has a ratio at none, one
+fail together or one at a time), of which ``availability`` leaves any number in service in a step, also one, whose outage then splits the network, or none.  Every node's own unit holds upward and downward reserve, and one of them can fail; each line has a ratio at none, one
 or both ends, upward or downward, and some hold upward reserve themselves, which replaces nothing."""
 from __future__ import annotations
 
@@ -169,7 +169,7 @@ def _least_cost(net: dict, step: str) -> tuple[float, float, float]:
             sign = 1.0 if ud == "up" else -1.0
             loses = sign * into(name, u) * ratio        # × the flow: the loss at u, below 0 where the line brings nothing there
             if name not in splitting:
-                part = 1.0 / in_service(line, step)
+                part = 1.0 if line["together"] else 1.0 / in_service(line, step)
                 enough = {held[n, ud]: net["reliability"][n] for n in net["nodes"]} | {short[ud]: 1.0, flow[name]: -part * loses}
                 if ud == "up":
                     enough |= {c: 1.0 - part if other == name else 1.0 for other, c in of_line.items()}

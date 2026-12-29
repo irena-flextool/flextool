@@ -863,7 +863,7 @@ class FlexData:
     n_1_switched_pair: pl.DataFrame | None = None                # (p, o, d, c, most)
     n_1_switched_block: pl.DataFrame | None = None               # (o, d, c)
     n_1_switched_area: pl.DataFrame | None = None                # (p, n, d, c, value)
-    n_1_in_service: pl.DataFrame | None = None                   # (p, d, c, units, whole)
+    n_1_in_service: pl.DataFrame | None = None                   # (p, d, c, units, whole, covered)
     n_1_listed_line: pl.DataFrame | None = None                  # (g, p)
     n_1_listed_outage: pl.DataFrame | None = None                # (g, p, kind)
     # Only in the data of the network that a solution built (apply_built_network): the lines and links that nothing is known about.

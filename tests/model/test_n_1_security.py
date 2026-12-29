@@ -15,7 +15,7 @@ P = the output of gA, all of it goes from A to B.
 
 **Double line** A-B: D of 2 circuits of 100 MW (susceptance 1000) beside E (100 MW, reactance 0.2: 500), demand 300 at B.  D carries
 2/3 P, E 1/3 P.  N-0: P = 300.  One circuit of D out: the other and E have equal reactances and carry P/2 each, on 100 MW: P = 200.
-E out: D carries P on 200 MW.  So N-1: P = 200, gB = 100.  Both circuits of D together: E carries P: P = 100, gB = 200.
+E out: D carries P on 200 MW.  So N-1: P = 200, gB = 100.  Both circuits of D (*whole_flow*): E carries P: P = 100, gB = 200.
 
 **Investment**: the triangle, demand 150 at B, gA only.  N-0: ab 100, ac and cb 50, no investment.  N-1: each line must carry 150 when
 another fails: 50 MW more on each of the three lines.
@@ -27,7 +27,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, cstr_over, unitsize, utf8
-from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, dc_model, double_line, group_of, names, triangle
+from tests.model._n_1_db import ONE_CIRCUIT, ROLLING, SOLVE, STEPS, by_index, dc_model, double_line, group_of, names, triangle
 
 pytestmark = pytest.mark.solver
 
@@ -179,9 +179,9 @@ def test_the_rating_of_a_coarse_line_is_its_average_in_every_row(tmp_path_factor
 
 @pytest.mark.parametrize("alt, kwargs, expected", [
     ("n1_dbl_0", {"method": "dc_power_flow_n_0"}, {"gA": 300.0, "gB": 0.0}),
-    ("n1_dbl", {}, {"gA": 200.0, "gB": 100.0}),
-    ("n1_dbl_both", {"together": True}, {"gA": 100.0, "gB": 200.0}),
-], ids=["n_0", "one_circuit", "circuits_fail_together"])
+    ("n1_dbl", {"fails": ONE_CIRCUIT}, {"gA": 200.0, "gB": 100.0}),
+    ("n1_dbl_both", {}, {"gA": 100.0, "gB": 200.0}),
+], ids=["n_0", "equal_circuit_share", "whole_flow"])
 def test_double_line(tmp_path_factory, alt, kwargs, expected) -> None:
     _assert_mw(_solve(tmp_path_factory, alt, double_line(**kwargs)), **expected)
 
@@ -207,14 +207,14 @@ def _by_period(step, unit: str) -> dict[str, float]:
 
 def test_the_circuits_of_a_line_that_is_kept_beyond_its_lifetime(tmp_path_factory) -> None:
     """The lifetime of the line ends at p2025 and the solve extends it (almost no cost).  Its circuits are those of ``existing`` in
-    both periods.  Alone (2 × 50 MW, demand 80) one circuit must do: 50.  As D beside E (above): 200."""
+    both periods.  Alone (2 × 50 MW, demand 80) one circuit must do: 50.  As D beside E (above) with the outage of one circuit: 200."""
     extended = {**_ENDS, "life_extension_cost": 0.01, "life_extension_years": 10.0}
     invest = [["solve", SOLVE, name, names(list(_TWO_PERIODS))]
               for name in ("invest_periods", "realized_invest_periods", "realized_periods")]
     alone = {"ab": ("A", "B", {"existing": 2.0, "virtual_unitsize": 50.0, "reactance": 0.1, **extended})}
     step = _solve(tmp_path_factory, "n1_ext_alone", dc_model(alone, 80.0, extra=_two_periods(SOLVE) + invest))
     assert _by_period(step, "gA") == {d: pytest.approx(50.0, abs=1e-4) for d in _TWO_PERIODS}
-    beside = {"D": ("A", "B", {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1, **extended}),
+    beside = {"D": ("A", "B", {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1, **ONE_CIRCUIT, **extended}),
               "E": ("A", "B", {"existing": 100.0, "reactance": 0.2})}
     step = _solve(tmp_path_factory, "n1_ext_beside", dc_model(beside, 300.0, extra=_two_periods(SOLVE) + invest))
     assert _by_period(step, "gA") == {d: pytest.approx(200.0, abs=1e-4) for d in _TWO_PERIODS}
@@ -239,13 +239,18 @@ def test_the_circuits_of_a_line_that_an_earlier_solve_rebuilt(tmp_path_factory, 
 
 def test_a_line_that_is_the_only_path_is_not_checked(tmp_path_factory, coded_log) -> None:
     """One line A-B of 100 MW, demand 80 at B: its outage splits the network, no row, one note that names it.  As two circuits of
-    50 MW the outage of one leaves 50 MW: gA = 50, gB = 30."""
+    50 MW the outage of one leaves 50 MW: gA = 50, gB = 30.  With *whole_flow* that is checked too, beside the outage of both, which has a note."""
     single = {"ab": ("A", "B", {"existing": 100.0, "reactance": 0.1})}
     _assert_mw(_solve(tmp_path_factory, "n1_radial", dc_model(single, 80.0)), gA=80.0, gB=0.0)
-    notes = [line for line in coded_log().splitlines() if "outage splits the DC power-flow network" in line]
-    assert len(notes) == 1 and "ab" in notes[0], notes
-    circuits = {"ab": ("A", "B", {"existing": 2.0, "virtual_unitsize": 50.0, "reactance": 0.1})}
-    _assert_mw(_solve(tmp_path_factory, "n1_radial_2", dc_model(circuits, 80.0)), gA=50.0, gB=30.0)
+    def notes() -> list[str]:
+        return [line for line in coded_log().splitlines() if "outage splits the DC power-flow network" in line]
+
+    noted = notes()             # those since the last look
+    assert len(noted) == 1 and "ab" in noted[0], noted
+    circuits = {"existing": 2.0, "virtual_unitsize": 50.0, "reactance": 0.1}
+    for alt, fails, count in (("n1_radial_2", ONE_CIRCUIT, 0), ("n1_radial_whole", {}, 1)):
+        _assert_mw(_solve(tmp_path_factory, alt, dc_model({"ab": ("A", "B", {**circuits, **fails})}, 80.0)), gA=50.0, gB=30.0)
+        assert len(notes()) == count, alt
 
 
 # ─── an is_DC link inside the network ──────────────────────────────────────
@@ -253,25 +258,18 @@ def test_a_line_that_is_the_only_path_is_not_checked(tmp_path_factory, coded_log
 
 def test_the_outage_of_a_link_moves_its_power_to_the_lines(tmp_path_factory) -> None:
     """One line ab of 100 MW and a link A-B of 60 MW (``is_DC``, lossless).  N-0: P = 160, the whole demand.  Outage list: the link.
-    ab must then carry all of P: P = 100.  With two poles of 30 MW one pole fails: P − 30 ≤ 100, P = 130."""
+    ab must then carry all of P: P = 100.  Of two poles of 30 MW both fail (*whole_flow*), or with *equal_circuit_share* one: P − 30 ≤ 100, P = 130."""
     def run(alt: str, link: dict, outages=("link",)):
         lines = {"ab": ("A", "B", {"existing": 100.0, "reactance": 0.1}), "link": ("A", "B", {"is_DC": "yes", **link})}
         return _solve(tmp_path_factory, alt, dc_model(lines, 160.0, entities=[
             ["group__connection", ["net", c], None] for c in outages]))
 
     _assert_mw(run("n1_link", {"existing": 60.0}), gA=100.0, gB=60.0)
-    _assert_mw(run("n1_poles", {"existing": 2.0, "virtual_unitsize": 30.0}), gA=130.0, gB=30.0)
-
-
-def test_all_poles_of_a_link_can_fail_together(tmp_path_factory) -> None:
-    """ab of 100 MW beside a link of 2 poles of 30 MW, demand 160.  One pole out: P − 30 ≤ 100, P = 130.  Both: ab carries all: 100."""
-    link = {"is_DC": "yes", "existing": 2.0, "virtual_unitsize": 30.0}
-    for together, expected in (("no", 130.0), ("yes", 100.0)):
-        lines = {"ab": ("A", "B", {"existing": 100.0, "reactance": 0.1}),
-                 "link": ("A", "B", {**link, "circuits_fail_together": together})}
-        step = _solve(tmp_path_factory, f"n1_bipole_{together}", dc_model(
-            lines, 160.0, entities=[["group__connection", ["net", "link"], None]]))
-        _assert_mw(step, gA=expected, gB=160.0 - expected)
+    poles = {"existing": 2.0, "virtual_unitsize": 30.0}
+    for alt, link, mw, outage in (("n1_poles", {**poles, **ONE_CIRCUIT}, 130.0, ("link", "link_unit")), ("n1_bipole", poles, 100.0, ("link__all_circuits", "link_all_units"))):
+        step = run(alt, link)
+        _assert_mw(step, gA=mw, gB=160.0 - mw)
+        assert step.flex_data.n_1_outage.rows() == [outage]
 
 
 # ─── lines out of service ──────────────────────────────────────────────────

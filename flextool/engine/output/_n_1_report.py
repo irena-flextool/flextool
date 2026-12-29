@@ -203,14 +203,12 @@ def lost_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
         return None
     arcs = split.select(ARC).unique().sort(ARC)
     on_arc, replaced = arc_flows(d, sol, steps, arcs), replaced_after_split(d, sol, steps)
-    # The reserve covers one unit of a link, not all of them.
-    all_units = set(d.n_1_outage.filter(pl.col("kind") == "link_all_units")["o"].to_list())
     parts = []
     for (outage, period, case), rows in (split.join(arcs.with_row_index("arc"), on=ARC)
                                          .sort("o", "d", "c", "arc").group_by("o", "d", "c", maintain_order=True)):
         at = steps.of_case[period, case]
         lost = np.abs((rows["sign"] * rows["share"]).to_numpy() @ on_arc[np.ix_(rows["arc"].to_numpy(), at)])
-        if outage not in all_units and (process := rows["p"][0]) in replaced:
+        if (process := rows["p"][0]) in replaced:
             lost = np.maximum(lost - replaced[process][at], 0.0)
         parts.append(pl.DataFrame({"period": steps.frame["d"][at], "time": steps.frame["t"][at], "lost": lost})
                      .select("period", "time", pl.lit(outage).alias("outage"), "lost"))

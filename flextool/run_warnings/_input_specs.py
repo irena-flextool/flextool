@@ -485,12 +485,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0410", "outage splits the DC power-flow network; nothing is required after it",
        "N-1 outage that splits the network", _DC,
        "No other line joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
-       "`dc_power_flow_n_1` group in two. That can be in some time steps only, when `availability` takes the line beside it away or leaves "
-       "one of its own circuits in service. N-1 security requires nothing after this outage, because the line has no "
+       "`dc_power_flow_n_1` group in two. That can be in some time steps only, when `availability` takes the line beside it away or, "
+       "with `large_failure_method` *equal_circuit_share*, leaves one of its own circuits in service. A line of several circuits fails whole with *whole_flow* "
+       "(default). N-1 security requires nothing after this outage, because the line has no "
        "`large_failure_ratio`. The results have the power that it loses (`n_1_lost_dt_e`, `n_1_lost_d_e`).\n\n"
        "**How to fix:** nothing, when the loss is accepted. If a part of the network must replace the power with its own reserve, give the line a "
        "`large_failure_ratio` at its node there (`reserve__upDown__connection__node`), in a reserve group with a large_failure `reserve_method`. "
-       "Otherwise add the second line.",
+       "If only one of its circuits should fail, set `large_failure_method` of the connection to *equal_circuit_share*. Otherwise add the second line.",
        severity=NOTE),
     _w("W-0412", "line splits the network but is not in the N-1 outage list",
        "Splitting line missing from the N-1 outage list", _DC,
@@ -499,6 +500,12 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "not check its outage: the ratio only asks for reserve anywhere in the reserve group, also on the side of the line where it does not help.\n\n"
        "**How to fix:** add the line to the group (`group__connection`), and the part that loses the power must replace it with reserve of "
        "its own. Nothing, when reserve on either side is good enough.",
+       severity=NOTE),
+    _w("W-0416", "n_1_outage_method has no effect: the group has an N-1 outage list",
+       "Two ways to choose the N-1 outages", _DC,
+       "The `dc_power_flow_n_1` group has members in `group__connection`, `group__unit` or `group__storage`. They are its outage list: exactly those outages "
+       "are checked, whatever its `n_1_outage_method` says.\n\n"
+       "**How to fix:** remove the `n_1_outage_method` of the group, or its members if the method should choose the outages.",
        severity=NOTE),
     _w("W-0411", "solve '{solve}' {found}",
        "Network is not N-1 secure", _DC,

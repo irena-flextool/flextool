@@ -34,7 +34,7 @@ FlexData fields (None without a switched line in the network of an outage), c th
 * ``n_1_switched_block`` ``(o, d, c)``: the outages that split the network when the solve takes the switched lines beside what fails out of it.  Their unknowns and
   rows are written for their own sake, whichever lines are protected: they keep such lines from going while what is left alone carries power.
 * ``n_1_switched_area`` ``(p, n, d, c, value)``: the areas (their first node by name n) with a shift that a new line p leaves (1) or enters (−1).
-* ``n_1_in_service`` ``(p, d, c, units)``, ``n_1_listed_line`` ``(g, p)``, ``n_1_listed_outage`` ``(g, p, kind)``: the lines and links of each case with their number of
+* ``n_1_in_service`` ``(p, d, c, units, whole, covered)``, ``n_1_listed_line`` ``(g, p)``, ``n_1_listed_outage`` ``(g, p, kind)``: the lines and links of each case with their number of
   circuits, and what N-1 security checks: for the factors of the network that the solve built (:func:`._n_1_security.apply_built_network`).
 """
 from __future__ import annotations
@@ -243,13 +243,15 @@ class _Case:
         """Whether the nodes of what fails stay connected when the solve has none of the switched lines."""
         return self.sure_part[ends[0]] == self.sure_part[ends[1]] and (line is None or self.names[line] not in self.sure_bridges)
 
-    def pairs_of_new_lines(self, lines: list[str], outages: list[str]) -> pl.DataFrame:
-        """The rows of ``n_1_pair`` of the protected new *lines* after the *outages*: what they carry before, less Δu."""
+    def pairs_of_new_lines(self, lines: list[str], outages: list[str], alone: dict[str, str]) -> pl.DataFrame:
+        """The rows of ``n_1_pair`` of the protected new *lines* after the *outages*: what they carry before, less Δu.  *alone*: ``{outage: the one line
+        that it has a row of}``."""
         def left(p: str, o: str) -> float:
             line, share = self.failing[o]
             return 1.0 - share if line == p else 1.0
 
-        rows = [(p, o, self.d, self.c, 1.0, 0.0, left(p, o)) for o in outages if self.done[o] is not None for p in lines if self.done[o][self.row[p]]]
+        rows = [(p, o, self.d, self.c, 1.0, 0.0, left(p, o)) for o in outages if self.done[o] is not None for p in lines
+                if self.done[o][self.row[p]] and alone.get(o, p) == p]
         return pl.DataFrame(rows, schema=_PAIR, orient="row")
 
     def close(self) -> None:

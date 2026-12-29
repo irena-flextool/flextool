@@ -1,7 +1,7 @@
 """N-1 security of the DC power flow: outages that take power from the network, and the reserve that replaces it.
 
 After the outage of a unit, a storage or a link that leaves the network (``FlexData.n_1_injection``) its flow at its node u is lost.  The
-reserve that covers it (a large-failure requirement, ``_reserve``) is somewhere else, and the lines must carry it to u.  The outage of a line (the last of its circuits in service) that
+reserve that covers it (a large-failure requirement, ``_reserve``) is somewhere else, and the lines must carry it to u.  The outage of a line (all of its circuits in service) that
 splits the network is the same for each side with a ``large_failure_ratio`` at the line's node u there: the side loses what the line brought
 or took away, and only the reserve on that side can replace it.  One requirement holds for it, the row reserveBalance_*_n_1_eq of the line with
 v_n_1_replaced; it needs no variable where all reserve that it counts is on the side.  Which provider

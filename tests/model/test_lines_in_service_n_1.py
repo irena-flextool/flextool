@@ -31,7 +31,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import largest_overload, line_report, lost_report
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, utf8
-from tests.model._n_1_db import SOLVE
+from tests.model._n_1_db import ONE_CIRCUIT, SOLVE
 from tests.model.test_lines_in_service import (AB, AC, CB, LINE, NEW, RELAXED, RETIRABLE, _ac, _chain, _cost, _flows, _in_service, _new_line,
                                                _said)
 from tests.model.test_whole_units import ENDS, _decided, _from_a, _per_hour
@@ -282,23 +282,28 @@ def test_two_circuits_that_can_be_retired(tmp_path_factory) -> None:
     """A-B has two circuits of 100 MW and the reactance 0.1 of both, beside A-C-B.  Load 180, F = 100 each.  The solve can leave one of them, so the outage of the
     whole line counts, also when it keeps both: all of P on A-C-B: P = 100, 6000.  One circuit is enough for it: the outage of A-C leaves 100 on its 100 MW, and
     that of a half of it P / 2 on 50 MW: 6000 + 100.  A solve that cannot retire any has one outage of a circuit: 500 beside 500 MW/rad, a half of P, 90, on
-    the 100 MW of the other, and after that of A-C all of P on 200 MW: P = 180, 3600."""
-    link = {**RETIRABLE, "existing": 2.0}
+    the 100 MW of the other, and after that of A-C all of P on 200 MW: P = 180, 3600.  With *whole_flow* it loses both: P = 100, as the solve that can retire one."""
+    link = {**RETIRABLE, "existing": 2.0, **ONE_CIRCUIT}
     step = _step(tmp_path_factory, _ac(link, 180.0, {"ac": AC, "cb": CB}, x=100.0, method=N_1))
     assert _decided(step, "v_divest_p") == {"p2020": 1.0}
     assert _per_hour(step) + 200.0 == pytest.approx(6100.0, rel=1e-7)
     step = _step(tmp_path_factory, _ac({**link, "invest_method": "not_allowed"}, 180.0, {"ac": AC, "cb": CB}, x=100.0, method=N_1))
     assert _flows(step)["gA"] == pytest.approx(180.0, abs=1e-4)
+    link = {**RETIRABLE, "existing": 2.0, "invest_method": "not_allowed"}
+    step = _step(tmp_path_factory, _ac(link, 180.0, {"ac": AC, "cb": CB}, x=100.0, method=N_1))
+    assert _flows(step)["gA"] == pytest.approx(100.0, abs=1e-4)
 
 
 # ─── links, coarse steps, relaxed integers ─────────────────────────────────
 
 
-@pytest.mark.parametrize("integer, limit, p", [(False, None, 260.0), (True, None, 200.0), (True, 80.0, 200.0)])
-def test_a_link_whose_poles_can_be_retired(tmp_path_factory, integer, limit, p) -> None:
+@pytest.mark.parametrize("fails, integer, limit, p", [
+    ("equal_circuit_share", False, None, 260.0), ("equal_circuit_share", True, None, 200.0), ("equal_circuit_share", True, 80.0, 200.0), ("whole_flow", False, None, 200.0)])
+def test_a_link_whose_poles_can_be_retired(tmp_path_factory, fails, integer, limit, p) -> None:
     """Two lines A-B and a DC link of 2 x 80 MW beside them, load 300, free of cost.  The outage of a line: 100 MW on both lines; that of a pole: 100 + F / n on
-    200 MW.  n = 2: F = 160, P = 260.  A solve that can retire a pole in whole units counts the fewest that it can leave, 1: F = 100, P = 200."""
-    link = {"existing": 2.0, "is_DC": "yes", "invest_method": "retire_no_limit" if limit is None else "retire_total"}
+    200 MW.  n = 2: F = 160, P = 260.  A solve that can retire a pole in whole units counts the fewest that it can leave, 1: F = 100, P = 200, as
+    where both poles fail."""
+    link = {"existing": 2.0, "large_failure_method": fails, "is_DC": "yes", "invest_method": "retire_no_limit" if limit is None else "retire_total"}
     link |= {} if limit is None else {"retire_max_total": limit}
     step = _step(tmp_path_factory, _listed(_ac(link, 300.0, {"l1": AB, "l2": AB}, x=0.0, size=80.0, integer=integer, method=N_1), "l1", "l2", "link"))
     assert _flows(step)["gA"] == pytest.approx(p, abs=1e-3)
@@ -307,7 +312,7 @@ def test_a_link_whose_poles_can_be_retired(tmp_path_factory, integer, limit, p) 
 def test_three_poles_of_which_one_can_go(tmp_path_factory) -> None:
     """3 x 80 MW, at most 80 MW can be retired: n = 2.  S on the lines: S ≤ 100 and S + F / 2 ≤ 200: P = S + F = 200 + F / 2 = 320 at F = 240, of a load of 400 (n = 3:
     340, n = 1: 200)."""
-    link = {"existing": 3.0, "is_DC": "yes", "invest_method": "retire_total", "retire_max_total": 80.0}
+    link = {"existing": 3.0, "is_DC": "yes", **ONE_CIRCUIT, "invest_method": "retire_total", "retire_max_total": 80.0}
     step = _step(tmp_path_factory, _listed(_ac(link, 400.0, {"l1": AB, "l2": AB}, x=0.0, size=80.0, method=N_1), "l1", "l2", "link"))
     assert _flows(step)["gA"] == pytest.approx(320.0, abs=1e-3)
 

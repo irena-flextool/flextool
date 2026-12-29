@@ -4,9 +4,19 @@ The lists of lines and outages come from the input derivation (``input/n_1_monit
 (:mod:`._n_1_factors`) are those of the lines in service: a *case* c of a period is one set of lines and ``is_DC`` links in
 service in some of its steps (lines: ``dc_line_period`` without ``dc_line_out``; links by the same rule), with one number n of circuits or
 units of each that fails by one of them (``_line_capacity.units_in_service``, the number that the reserve requirement has too).  1 / n of the
-line fails, and at n = 1 all of it, which can split the network; its susceptance is that of the whole line, whatever n is.  What is not in
+line fails, and at n = 1 all of it, which can split the network; its susceptance is that of the whole line, whatever n is.  With
+``large_failure_method`` *whole_flow* all n of them fail, and beside that the circuits left after the outage of one are checked.  What is not in
 service is no outage.  A *new* line in whole units, which the solve may not build, is not in the network of the factors; what it and the lines that the solve can
-take out of service change is in :mod:`._n_1_switched`.  FlexData fields:
+take out of service change is in :mod:`._n_1_switched`.
+
+**The outage of all circuits covers that of one** for every other line, so where a line has both, only the row of the line itself is made for the outage of one circuit.
+With the share a of the line gone the flow of another line is f + λ(a) · f[o], and λ(a) = a · φ / (1 − a · φ[o,o]) goes from 0 to λ(1) without turning: the flow lies
+between that before the outage, within the capacity, and that without the line, within the rating after an outage (at least the capacity) and the overload that is
+paid for in that direction.  Of the line itself nothing is left when all of it fails, so what its other circuits then carry has a row.  The outage of one
+circuit has all rows (it is not *covered*) where that of all has none, because it splits the network of the factors and a new line can join it again; and where a coarse step
+of the line has other lines in service in a part of it, because the mean of the flows over the step does not lie between the two means then.
+
+FlexData fields:
 
 * ``n_1_case`` ``(d, t, c)``: the case of each step, numbered from 0 in each period.
 * ``n_1_pair`` ``(p, o, d, c, own, factor, share)``: the flow of line p after outage o is ``own · f[p] + factor · f[o]`` with the
@@ -36,7 +46,7 @@ take out of service change is in :mod:`._n_1_switched`.  FlexData fields:
 * ``n_1_outage`` ``(o, kind)``: what each outage of the fields above is (``input_derivation._n_1_security.KINDS``).
 * ``p_post_outage_rating_ratio`` and ``pdGroup_penalty_n_1_overload``, read from the database *source*.
 
-The name of an outage o is the name of what fails, with ``__all_circuits`` when all circuits of a line (all units of an
+The name of an outage o is the name of what fails, with ``__all_circuits`` when all of several circuits in service of a line (all units of an
 ``is_DC`` connection) fail together; those of ``n_1_injection`` have the names of ``input/n_1_injection``.
 """
 from __future__ import annotations
@@ -68,7 +78,7 @@ _SPLIT = {"o": pl.Utf8, "p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8, "sign"
 _SIDE = {"o": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64}
 _AREA = {"n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "area": pl.Int64}
 _TRANSFER = {"p": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "value": pl.Float64}
-_IN_SERVICE = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "units": pl.Float64, "whole": pl.Boolean}
+_IN_SERVICE = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "units": pl.Float64, "whole": pl.Boolean, "covered": pl.Boolean}
 _UNCHECKED = {"p": pl.Utf8, "d": pl.Utf8, "c": pl.Int64}
 _PAIR = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
 
@@ -141,11 +151,9 @@ def _cases(flex_data: FlexData, links: set[str], units: dict[tuple[str, str], di
 
 def _note_unlisted(flex_data: FlexData, unlisted: pl.DataFrame, splits: dict[str, set[tuple[str, int]]], steps: pl.DataFrame) -> None:
     """Name the lines *unlisted* (``input/n_1_unlisted``) whose outage splits the network in some step: *splits*, the cases ``(d, c)`` in which
-    no other line joins their ends, there with one circuit in service or with all of them failing together."""
-    units, _whole = _units(flex_data, unlisted.filter("by_unit"), set())
-    together = set(unlisted.filter("together")["process"].to_list())
-    names = [p for p, cases in sorted(splits.items())
-             if p in together or any((d, c) in cases and p not in units.get((d, t), {}) for d, t, c in steps.iter_rows())]
+    no other line joins their ends.  A line that fails by one circuit splits it only with one in service."""
+    units, _whole = _units(flex_data, unlisted.filter("by_circuit"), set())
+    names = [p for p, cases in sorted(splits.items()) if any((d, c) in cases and p not in units.get((d, t), {}) for d, t, c in steps.iter_rows())]
     if names:
         run_warnings.note("W-0412", names, per_run=True)
 
@@ -210,6 +218,21 @@ class _Outages:
     split_rows: list[tuple]
     splits: list[tuple[str, str, str, str, int]]
     kinds: dict[str, str]
+    #: ``(line, period, case)``: of the outage of one of its circuits only its own row is there (*covered*, module docstring).
+    covered: set[tuple[str, str, int]]
+
+
+def _mixed_steps(flex_data: FlexData, cases: list, steps: pl.DataFrame, links: set[str]) -> set[tuple[str, str, int]]:
+    """``(p, d, c)``: the coarse lines p with a coarse step that has the case c and another one with other lines in service (*steps*: ``n_1_case``)."""
+    coarse = getattr(flex_data, "process_coarse_step", None)
+    if coarse is None or coarse.height == 0:
+        return set()
+    number: dict[frozenset[str], int] = {}
+    networks = pl.DataFrame([(d, c, number.setdefault(there - links, len(number))) for d, c, there, _several in cases],
+                            schema={"d": pl.Utf8, "c": pl.Int64, "network": pl.Int64}, orient="row")
+    of_step = utf8_select(coarse, ("p", "d", "b_first", "t")).join(steps, on=["d", "t"]).join(networks, on=["d", "c"])
+    mixed = of_step.filter(pl.col("network").n_unique().over("p", "d", "b_first") > 1)
+    return set(mixed.select("p", "d", "c").unique().iter_rows())
 
 
 def _listed(listed: pl.DataFrame, d: str, whole: frozenset[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -221,11 +244,13 @@ def _listed(listed: pl.DataFrame, d: str, whole: frozenset[tuple[str, str]]) -> 
 
 
 def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, cases: list, whole: frozenset[tuple[str, str]],
-                switched: "SwitchedLines | None" = None, steps: "dict[tuple[str, int], str] | None" = None, *, every: bool = False) -> _Outages:
+                switched: "SwitchedLines | None" = None, steps: "dict[tuple[str, int], str] | None" = None, *,
+                mixed: "set[tuple[str, str, int]]" = frozenset(), covered: "set[tuple[str, str, int]] | None" = None, every: bool = False) -> _Outages:
     """The outages *outages* ``(group, process, kind)``, and those of the lines *whole* (:func:`_units`), in the *cases* of :func:`_cases`, for the lines
-    *monitored* ``(group, process)``.  *switched* gets what depends on the lines that the solve decides in whole units (*steps*: a step of each case).  *every*: the
+    *monitored* ``(group, process)``.  *switched* gets what depends on the lines that the solve decides in whole units (*steps*: a step of each case).  *mixed*:
+    :func:`_mixed_steps`; *covered*: ``_Outages.covered`` of the model, for the network that a solution built, so that it has the same outages.  *every*: the
     pairs without an effect are in ``pairs`` too, so that one that is missing there is one that nothing was found out about."""
-    pairs, split_rows, splits, kinds = [], [], [], {}
+    pairs, split_rows, splits, kinds, own_row = [], [], [], {}, set()
     unaffected: dict[tuple[str, str, int], str] = {}
     for d, c, in_service, several in cases:
         new = frozenset() if switched is None else switched.new_lines(d, in_service)
@@ -236,6 +261,13 @@ def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, c
         failing_share = {CIRCUIT: net.of_one_circuit(base, several), LINE: of_base.whole}
         one_circuit = failing_share[CIRCUIT][0]
         block = None if switched is None else switched.case(d, c, steps[d, c], lines, net.in_order(new), phi)
+
+        def only_itself(p: str) -> bool:
+            """The outage of all circuits of p covers that of one (module docstring)."""
+            if covered is not None:
+                return (p, d, c) in covered
+            splits_it = network[net.lines[p][1]] != network[net.lines[p][2]] if p in new else p in splitting
+            return not splits_it and (p, d, c) not in mixed
 
         def split_by(group: str, p: str, outage: str, share: float) -> None:
             """The *outage* of the *share* of p splits the network in this case."""
@@ -255,13 +287,19 @@ def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, c
                 columns.append(column)
                 depends.append(None if block is None else block.outage(outage, share, **what))
 
-            for p, kind in _listed(listed, d, whole):
+            of_outages = _listed(listed, d, whole)
+            fail_whole = {p for p, kind in of_outages if kind == ALL_CIRCUITS}
+            alone: dict[str, str] = {}      # the outages of one circuit that are covered for every line but the one that fails: {outage: line}
+            for p, kind in of_outages:
                 outage = p + ALL_CIRCUITS_SUFFIX if kind in (ALL_CIRCUITS, LINK_ALL_UNITS) else p
                 if p not in in_service:                         # nothing fails
                     continue
+                if kind == CIRCUIT and p in units and p in fail_whole and only_itself(p):
+                    own_row.add((p, d, c))
+                    if p not in of_group:
+                        continue                                # not protected: nothing to check
+                    alone[outage] = p
                 if kind in (LINK, LINK_UNIT, LINK_ALL_UNITS):
-                    if kind == LINK_ALL_UNITS and p not in units:
-                        continue                                # one unit: its outage is there already
                     n = units.get(p, 1.0) if kind == LINK_UNIT else 1.0
                     kinds[outage] = kind
                     ends = net.link_ends.get(p)
@@ -293,6 +331,10 @@ def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, c
                     continue
                 itself = np.array(protected) == k
                 add(outage, (np.where(itself, left[k], 1.0), factor[protected, k], np.where(itself, 1.0 - share[k], 1.0)), float(share[k]), line=p)
+            for i, outage in enumerate(names):
+                if outage in alone:                             # a line with the share 0 has neither a pair nor an outage without an effect
+                    own, factor, left = columns[i]
+                    columns[i] = own, factor, np.where([lines[r][0] == alone[outage] for r in protected], left, 0.0)
             if names:
                 also = None if block is None else np.column_stack([np.zeros(len(protected), dtype=bool) if x is None else x[protected] for x in depends])
                 with_effect, without = _pairs([lines[r][0] for r in protected], names, d, c, columns, also, every)
@@ -300,11 +342,11 @@ def _outages_of(net: _Network, monitored: pl.DataFrame, outages: pl.DataFrame, c
                 for p, o in without:
                     unaffected[p, d, c] = min(o, unaffected.get((p, d, c), o))
             if block is not None:
-                pairs.append(block.pairs_of_new_lines([p for p in of_group if p in new], names))
+                pairs.append(block.pairs_of_new_lines([p for p in of_group if p in new], names, alone))
         if block is not None:
             block.close()
     return _Outages(pl.concat(pairs or [pl.DataFrame(schema=_PAIR)]).unique(subset=["p", "o", "d", "c"], maintain_order=True),
-                    pl.DataFrame([(*at, o) for at, o in sorted(unaffected.items())], schema=_UNAFFECTED, orient="row"), split_rows, splits, kinds)
+                    pl.DataFrame([(*at, o) for at, o in sorted(unaffected.items())], schema=_UNAFFECTED, orient="row"), split_rows, splits, kinds, own_row)
 
 
 def _set_factors(flex_data: FlexData, net: _Network, found: _Outages, others: "set[str]" = frozenset()) -> None:
@@ -339,7 +381,8 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     switched = None
     if flex_data.dc_line_switched is not None:
         switched = SwitchedLines(flex_data, net.nodes, frozenset(monitored["process"].to_list()), net.link_ends)
-    found = _outages_of(net, monitored, outages, cases, whole, switched, {(d, c): t for d, t, c in steps.reverse().iter_rows()})
+    found = _outages_of(net, monitored, outages, cases, whole, switched, {(d, c): t for d, t, c in steps.reverse().iter_rows()},
+                        mixed=_mixed_steps(flex_data, cases, steps, net.links))
     kinds = dict(injections.filter(~pl.col("splits")).select("outage", "kind").iter_rows()) | found.kinds
 
     # A splitting line or link with a ratio is an outage for each side that has one.
@@ -376,7 +419,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     _set_factors(flex_data, net, found, set() if switched is None else switched.outages)
     if switched is not None:
         switched.set_fields()
-        flex_data.n_1_in_service = pl.DataFrame([(p, d, c, dict(several).get(p, 1.0), (p, d) in whole) for d, c, there, several in cases for p in sorted(there)],
+        flex_data.n_1_in_service = pl.DataFrame([(p, d, c, dict(several).get(p, 1.0), (p, d) in whole, (p, d, c) in found.covered) for d, c, there, several in cases for p in sorted(there)],
                                                 schema=_IN_SERVICE, orient="row")
         flex_data.n_1_listed_line = monitored.select(g="group", p="process")
         flex_data.n_1_listed_outage = outages.select("kind", g="group", p="process").select("g", "p", "kind")
@@ -421,7 +464,7 @@ def apply_built_network(flex_data: FlexData, unbuilt: pl.DataFrame, in_part: pl.
         unchecked += [(p, d, c) for p in sorted(left_out)]
         cases.append((d, c, frozenset(in_service - left_out), tuple((p, n) for p, n in rows.select("p", "units").iter_rows() if n > ONE_UNIT)))
     whole = frozenset(there.filter("whole").select("p", "d").iter_rows())
-    found = _outages_of(net, lines, listed, cases, whole, every=True)
+    found = _outages_of(net, lines, listed, cases, whole, covered=set(there.filter("covered").select("p", "d", "c").iter_rows()), every=True)
     _set_factors(flex_data, net, found)
     kinds = dict(flex_data.n_1_outage.select("o", "kind").iter_rows()) | found.kinds
     flex_data.n_1_outage = pl.DataFrame(sorted(kinds.items()), schema={"o": pl.Utf8, "kind": pl.Utf8}, orient="row")

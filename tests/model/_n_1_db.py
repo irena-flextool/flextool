@@ -49,8 +49,13 @@ def triangle(demand: float = 180.0, *, ratio=None, **kwargs) -> tuple[list, list
     return dc_model({"ab": ("A", "B", values), "ac": ("A", "C", values), "cb": ("C", "B", values)}, demand, **kwargs)
 
 
-def double_line(*, together: bool = False, **kwargs) -> tuple[list, list]:
-    d = {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1} | ({"circuits_fail_together": "yes"} if together else {})
+#: The outage of one circuit of a line of several; without it all of them fail.
+ONE_CIRCUIT = {"large_failure_method": "equal_circuit_share"}
+
+
+def double_line(*, fails: "dict | None" = None, **kwargs) -> tuple[list, list]:
+    """*fails*: :data:`ONE_CIRCUIT`, or None for the default *whole_flow*."""
+    d = {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1, **(fails or {})}
     return dc_model({"D": ("A", "B", d), "E": ("A", "B", {"existing": 100.0, "reactance": 0.2})}, 300.0, **kwargs)
 
 

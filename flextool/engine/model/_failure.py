@@ -24,8 +24,8 @@ relaxes integers.
 **Equal shares** (:func:`failing_share`).  N holds the investments and retirements of earlier solves, not those of this one: the plant then fails as
 the subunits that it has before the solve, and a new plant as a whole.  Nor does it hold what a life extension decided in this solve keeps: such
 a unit or storage fails as a new one from the end of its lifetime.  A line or link then has the number of circuits that it had
-(``former_count``), as in the N-1 rows, also where this solve builds again what is gone.  A line of an N-1 secure DC power-flow network fails
-whole in the steps where the outage of all its circuits splits the network (:func:`_split_lines`).
+(``former_count``), as in the N-1 rows, also where this solve builds again what is gone.  The outages of an N-1
+secure DC power-flow network lose the same share: a line with one circuit in service fails whole there and here, which can split the network.
 
 **A full subunit** (:func:`full_subunit`).  Where a · N < 1 less than one is available.  The inputs of a unit with a min_load_efficiency can be more than
 that share: subunits online that are not available draw their section all the same (:func:`_with_draw`).
@@ -104,24 +104,11 @@ def _units(d, *methods: str) -> "pl.LazyFrame | None":
     return units_in_service(d, pl.DataFrame({"p": members}, schema={"p": pl.Utf8})) if members else None
 
 
-def _split_lines(d) -> "pl.DataFrame | None":
-    """``(p, d, t)`` (Utf8 keys): the lines whose outage splits the network in the step and has to be replaced (``FlexData.n_1_side``): all circuits in
-    service fail at once.  Not the links, of which one circuit fails.  None without any."""
-    if not _has_rows(getattr(d, "n_1_side", None)):
-        return None
-    lines = d.n_1_injection.join(d.n_1_outage.filter(pl.col("kind").is_in(["line", "circuit", "all_circuits"])), on="o", how="semi").select("o", "p")
-    cases = d.n_1_side.select("o", "d", "c").unique().join(lines, on="o").select("p", "d", "c").unique()
-    cells = keys_utf8(cases, ["p", "d"]).join(keys_utf8(d.n_1_case, ["d", "t"]), on=["d", "c"]).select(_PDT)
-    return cells if cells.height > 0 else None
-
-
 def failing_share(d) -> "Param | None":
     """``1 / n[p,d,t]`` (module docstring) of the processes that lose an equal share, only where n > 1; None when there are none."""
     units = _units(d, EQUAL_SHARE)
     if units is None:
         return None
-    if (whole := _split_lines(d)) is not None:
-        units = units.join(whole.lazy(), on=_PDT, how="anti")
     frame = units.filter(pl.col("value") > ONE_UNIT).select(*_PDT, value=1.0 / pl.col("value")).sort(_PDT).collect()
     return Param(tuple(_PDT), frame) if frame.height > 0 else None
 

@@ -169,7 +169,7 @@ def test_a_small_share_of_a_large_flow_counts(tmp_path_factory, ab) -> None:
     After the outage of A-B, the only one, S has 0.0004 / 1.0004 of P: P = 500.2, however small the share of the flow of one unit is."""
     lines = {"ab": ("A", "B", {"existing": 1000.0 / ab, "virtual_unitsize": ab, "reactance": 0.01}), "e": ("A", "B", {"existing": 1000.0, "reactance": 0.01}),
              "s": ("A", "B", {"existing": 0.2, "reactance": 25.0})}
-    whole = [["connection", "ab", "circuits_fail_together", b64("yes")], ["group", "net", "penalty_n_1_overload", b64(1e6)]]
+    whole = [["group", "net", "penalty_n_1_overload", b64(1e6)]]
     ents, vals = _listed(dc_model(lines, 1000.0, method=N_1, extra=whole), "ab")
     vals = [[*v[:3], b64(2000.0)] if v[2] == "existing" and v[1] in ("gA", "gB") else v for v in vals]
     step = _step(tmp_path_factory, (ents, vals))

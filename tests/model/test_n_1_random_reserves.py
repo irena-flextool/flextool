@@ -9,6 +9,7 @@ unit, a storage or a link, in which each provider deploys any part of its reserv
 * links from X with reserve and a ``large_failure_ratio`` at either end or both, of one or two units; storages of one to three units;
 * plants of one to three units, a part of them away (``availability``) in some steps, with ratios of 0.5 to 1.2;
 * every ``large_failure_method``, those with units online only where the start-ups are *integer*;
+* lines of one or two circuits, of which one fails or both (``large_failure_method``), and a link of one or two poles between two nodes of the network;
 * lines, and sometimes all lines, out of service in a single step."""
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ INF = highspy.kHighsInf
 
 
 def _network(seed: int, *, integer: bool) -> dict:
-    """``lines`` ``{name: {ends, mw, reactance, ratio, there}}``, ``groups`` ``{name: {nodes, categories}}`` and ``processes`` ``{name: {kind, ends, mw,
+    """``lines`` ``{name: {ends, mw, reactance, ratio, there, units, method}}``, ``groups`` ``{name: {nodes, categories}}`` and ``processes`` ``{name: {kind, ends, mw,
     units, there, cost, integer, method, held: {node: {category: (max_share, reliability)}}, ratio: {node: {category: ratio}}}}``."""
     rng, name = random.Random(seed), f"s{seed}"
     nodes, outside = [f"{name}{c}" for c in "ABCD"], f"{name}X"
@@ -87,6 +88,20 @@ def _network(seed: int, *, integer: bool) -> dict:
         processes[f"{name}dc{j}"] = {
             "kind": "link", "ends": [outside, n], "mw": round(rng.uniform(20, 100), 1), "units": rng.choice([1, 2]), "there": always, "cost": 0.0, "integer": False,
             "held": {n: held(0.4, UPWARD), outside: held(0.4, UPWARD)}, "ratio": {n: ratio(0.6), outside: ratio(0.5) if rng.random() < 0.5 else {}}}
+    # What was added later has numbers of its own, so that the rest of a network stays as it was.
+    circuits = random.Random(2000 + seed)
+    for line in lines.values():
+        line["units"] = circuits.choice([1, 2, 2])
+        line["method"] = circuits.choice(["whole_flow", "equal_circuit_share"]) if line["units"] > 1 else "whole_flow"
+        if line["units"] > 1:
+            line["there"] = {t: x * circuits.choice([1.0, 1.0, 0.8, 0.5]) for t, x in line["there"].items()}
+    joined = _areas(nodes, lines)
+    inside = [[a, b] for a in nodes for b in nodes if a != b and joined[a] == joined[b]]
+    if circuits.random() < 0.7:
+        ends = circuits.choice(inside)
+        processes[f"{name}in"] = {
+            "kind": "link", "ends": ends, "mw": round(circuits.uniform(20, 80), 1), "units": circuits.choice([1, 2, 2]), "there": always, "cost": 0.0, "integer": False,
+            "held": {n: {} for n in ends}, "ratio": {ends[0]: {}, ends[1]: {c: circuits.choice([0.5, 1.0]) for c in UPWARD if circuits.random() < 0.8}}}
     choice = random.Random(1000 + seed)
     for p in processes.values():
         methods = {"link": ("whole_flow", "equal_circuit_share")}.get(p["kind"], ("whole_flow", "equal_subunit_share", "full_subunit_always"))
@@ -113,7 +128,9 @@ def _database(net: dict) -> tuple[list, list]:
     for n in net["nodes"]:
         add("group__node", [dc, n])
     for name, line in net["lines"].items():
-        add("connection", name, existing=line["mw"], reactance=line["reactance"], post_outage_rating_ratio=line["ratio"], availability=by_index("time", line["there"]))
+        size = {"existing": float(line["units"]), "virtual_unitsize": line["mw"] / line["units"], "large_failure_method": line["method"]} if line["units"] > 1 else {
+            "existing": line["mw"]}
+        add("connection", name, **size, reactance=line["reactance"], post_outage_rating_ratio=line["ratio"], availability=by_index("time", line["there"]))
         add("connection__node__node", [name, *line["ends"]])
     for name, group in net["groups"].items():
         add("group", name)
@@ -175,10 +192,19 @@ class _Program:
         demand = net["demand"][net["outside"]][step]
         self.row(demand, demand, self.injected[net["outside"]])
         self.power_flow({}, before=True)
-        for name in self.lines:
-            left = {k: line for k, line in self.lines.items() if k != name}
-            if len(set(_areas(net["nodes"], left).values())) == len(set(self.area.values())):       # else it splits the network: not checked
-                self.power_flow({}, without=name)
+        for name, line in self.lines.items():
+            left = {k: other for k, other in self.lines.items() if k != name}
+            one = 1.0 / max(1.0, line["units"] * line["there"][step])
+            for share in {one, 1.0 if line["method"] == "whole_flow" else one}:       # one circuit is an outage with both methods
+                if share < 1.0 or len(set(_areas(net["nodes"], left).values())) == len(set(self.area.values())):       # else it splits the network: not checked
+                    self.power_flow({}, failing=name, share=share)
+        for name, process in net["processes"].items():
+            if self._is_inside(process) and any(c in process["ratio"][process["ends"][1]] and process["ends"][1] in group["nodes"]
+                                                for group in net["groups"].values() for c in group["categories"]):
+                first, second = process["ends"]
+                part = 1.0 / process["units"] if process["method"] == "equal_circuit_share" else 1.0
+                moved = {self.into[name, second]: part, self.out_of[name, second]: -part}
+                self.power_flow({first: moved, second: {column: -x for column, x in moved.items()}})
         for group in net["groups"].values():
             for category in group["categories"]:
                 shortfall = self.column(SHORTFALL)
@@ -195,6 +221,10 @@ class _Program:
 
     def row(self, low: float, high: float, terms: dict[int, float]) -> None:
         self.h.addRow(low, high, len(terms), list(terms), list(terms.values()))
+
+    def _is_inside(self, p: dict) -> bool:
+        """A link between two nodes that lines join: the lines take over what it brought, and no reserve has to come to its node."""
+        return p["kind"] == "link" and all(n in self.area for n in p["ends"]) and self.area[p["ends"][0]] == self.area[p["ends"][1]]
 
     def _process(self, name: str, p: dict) -> None:
         mw = p["mw"] * p["there"][self.step]
@@ -245,7 +275,7 @@ class _Program:
         counted = {column: self._reliability(q, category, n) * (left if q == name else 1.0) for (q, n), column in providers.items()}
         self.row(0.0, INF, {shortfall: 1.0, lost: -1.0} | counted)
         for u in flow:
-            if u == self.net["outside"]:
+            if u == self.net["outside"] or self._is_inside(p):
                 continue
             sign = 1.0 if category[1] == "up" else -1.0
             change: dict[str, dict[int, float]] = {n: {} for n in self.net["nodes"]}
@@ -263,21 +293,25 @@ class _Program:
             self.row(-INF, 0.0, {total: 1.0} | {column: -x for column, x in here.items()})
             self.power_flow(change)
 
-    def power_flow(self, change: dict[str, dict[int, float]], *, without: "str | None" = None, before: bool = False) -> None:
-        """Angles and flows of their own; *change*: what is injected beside the dispatch."""
+    def power_flow(self, change: dict[str, dict[int, float]], *, failing: "str | None" = None, share: float = 1.0, before: bool = False) -> None:
+        """Angles and flows of their own; *change*: what is injected beside the dispatch; the *share* of the line *failing* is gone."""
         angle = {n: self.column(0.0, -INF, INF) for n in self.net["nodes"]}
-        balance = {n: self.injected[n] | change.get(n, {}) for n in self.net["nodes"]}
+        balance = {n: dict(self.injected[n]) for n in self.net["nodes"]}
+        for n, terms in change.items():
+            for column, x in terms.items():
+                balance[n][column] = balance[n].get(column, 0.0) + x
         for name, line in self.lines.items():
-            if name == without:
+            left = 1.0 - share if name == failing else 1.0
+            if left == 0.0:
                 continue
-            flow, (a, b), susceptance = self.column(0.0, -INF, INF), line["ends"], 10.0 / line["reactance"]
+            flow, (a, b), susceptance, mw = self.column(0.0, -INF, INF), line["ends"], left * 10.0 / line["reactance"], left * line["mw"] * line["there"][self.step]
             self.row(0.0, 0.0, {flow: 1.0, angle[a]: -susceptance, angle[b]: susceptance})
             balance[a][flow], balance[b][flow] = -1.0, 1.0
             if before:
-                self.row(-line["mw"], line["mw"], {flow: 1.0})
+                self.row(-mw, mw, {flow: 1.0})
                 continue
             for sign in (1.0, -1.0):
-                self.row(-INF, line["mw"] * line["ratio"], {flow: sign, self.overload[name, sign]: -1.0})
+                self.row(-INF, mw * line["ratio"], {flow: sign, self.overload[name, sign]: -1.0})
         for n, terms in balance.items():
             self.row(self.net["demand"][n][self.step], self.net["demand"][n][self.step], terms)
 
@@ -310,6 +344,7 @@ def test_the_least_cost_is_that_of_an_independent_model(tmp_path_factory, first,
     summary, _providers, violations = reserve_requirement_report(d, solution)
     assert violations.height == 0, violations
     lines = line_report(d, solution, all_steps)
+    assert {"all_circuits", "circuit"} <= set(d.n_1_outage["kind"].to_list()) and {"link_unit", "link_all_units"} & set(d.n_1_outage["kind"].to_list())
     assert lines["overload"].to_list() == pytest.approx(lines["priced"].to_list(), abs=1e-3)
     missing = uncovered_losses(d, solution, all_steps).join(
         summary.select(r="reserve", ud="updown", g="node_group", d="period", t="time", shortfall="shortfall"), on=["r", "ud", "g", "d", "t"], how="left")

@@ -962,8 +962,7 @@ def add_constraints(b: "_Build") -> None:
     #   + up:   Σ_{(f,n,k) ∈ twoway1var_arcs, (f,r,ud,n) ∈ lfr_g} v_flow_back[f,n,k,d,t] · unitsize[f] · σ[f,d,t]
     #               · ratio[f,r,ud,n]
     #     down: Σ_{(f,s,n) ∈ twoway1var_arcs, (f,r,ud,n) ∈ lfr_g} v_flow_back[f,s,n,d,t] · unitsize[f] · ratio[f,r,ud,n]
-    #   n       = the subunits of f in service in the step (availability · existing, at least 1); 1 for a line in the steps where the
-    #             outage of all its circuits splits an N-1 secure network
+    #   n       = the subunits of f in service in the step (availability · existing, at least 1)
     #   X       = the most x + own of one full subunit, × min(1, availability · existing)   (_failure.full_subunit)
     #   pruna_g = the providers of the reserve_sum above, per group
     #   v_n_1_replaced[r,ud,g,f,d,t] in place of v_reserve_total where it exists: N-1 security of a DC power-flow network, in which

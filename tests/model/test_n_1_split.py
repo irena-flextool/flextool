@@ -14,7 +14,7 @@ CUR/MWh.  ab imports f = 80 − gB − gC; its outage cuts A off.  Reserve is up
 * **half** (as the town, ratio 0.5): 0.5 f ≤ 50: f = 80; 40 MW are replaced, 40 lost.
 * **export** (downward reserve, ratio at A; gA is 100 MW and holds up to 50): A loses an export of f ≤ 50: 2800.  What gB could give less does not count.
 * **one_circuit** (ab 2 × 50 MW, twice that after an outage, reserve of the town, *equal_circuit_share* as in all cases with circuits): one circuit fails: f / 2 ≤ 50 and f ≤ 100: f = 80.
-* **both_circuits** (``circuits_fail_together``): all of f is lost: f ≤ 50: 2800.  **last_circuit** (1 × 100 MW): as the town.
+* **both_circuits** (*whole_flow*): all of f is lost: f ≤ 50: 2800.  **last_circuit** (1 × 100 MW): as the town.
 * **one_in_service** (2 × 50 MW, ``availability`` 0.5; gB holds nothing, gA holds enough on the wrong side): the one circuit in service is the whole line: f ≤ 0:
   gB = 80, as with 1 × 50 MW.
 * **circuit_in_a_step** (2 × 50 MW, twice that after an outage; gB holds 30 MW): step 1, both in service: f / 2 ≤ 30: f = 60.  Step 2, ``availability`` 0.5: f ≤ 30.
@@ -126,8 +126,8 @@ CASES = {
     "half": (_town(0.5), {"gA": 80.0, "gB": 0.0}, OF_AB, 40.0),
     "export": (_export(), {"gA": 50.0, "gB": 30.0}, [("ab (fast down)", "line")], 50.0),
     "one_circuit": (_town(ab=PAIR), {"gA": 80.0, "gB": 0.0}, [], None),
-    "both_circuits": (_town(ab={**PAIR, "circuits_fail_together": "yes"}), {"gA": 50.0, "gB": 30.0}, [("ab (fast up)", "all_circuits")], 0.0),
-    "last_circuit": (_town(ab={"virtual_unitsize": 100.0, "existing": 1.0}), {"gA": 50.0, "gB": 30.0}, [("ab (fast up)", "circuit")], 0.0),
+    "both_circuits": (_town(ab={**PAIR, "large_failure_method": "whole_flow"}), {"gA": 50.0, "gB": 30.0}, [("ab (fast up)", "all_circuits")], 0.0),
+    "last_circuit": (_town(ab={"virtual_unitsize": 100.0, "existing": 1.0}), {"gA": 50.0, "gB": 30.0}, [("ab (fast up)", "all_circuits")], 0.0),
     "one_in_service": (_circuits(0.0, 0.5), {"gA": 0.0, "gB": 80.0}, [("ab (fast up)", "circuit")], 0.0),
     "circuit_in_a_step": (_circuits(0.3, HALF_IN_STEP_2), {"gA": (60.0, 30.0), "gB": (20.0, 50.0)}, [("ab (fast up)", "circuit")], (None, 0.0)),
     "part_of_a_circuit": (_circuits(0.3, 0.75), {"gA": 45.0, "gB": 35.0}, [], None),

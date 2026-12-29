@@ -22,7 +22,7 @@ import pytest
 from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_column_meta
 from flextool.result_table import ResultTable
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, write_run_outputs
-from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, dc_model, double_line, names, triangle
+from tests.model._n_1_db import ONE_CIRCUIT, ROLLING, SOLVE, STEPS, by_index, dc_model, double_line, names, triangle
 
 pytestmark = pytest.mark.solver
 
@@ -81,15 +81,15 @@ def test_triangle(tmp_path_factory, ratio, flow, loading) -> None:
 
 
 def test_double_line(tmp_path_factory) -> None:
-    _, folder = _run(tmp_path_factory, "n1r_dbl", double_line())
+    _, folder = _run(tmp_path_factory, "n1r_dbl", double_line(fails=ONE_CIRCUIT))
     assert _of(folder, "n_1_loading_dt_e", "loading") == _near({"D": [1.0] * 2, "E": [1.0] * 2})
     assert _of(folder, "n_1_loading_dt_e", "rating_after") == _near({"D": [100.0] * 2, "E": [100.0] * 2})
     assert _of(folder, "n_1_worst_outage_d_e", "outage") == {"D": ["D"], "E": ["D"]}
     assert _of(folder, "n_1_worst_outage_d_e", "outage_kind") == {"D": ["circuit"], "E": ["circuit"]}
 
 
-def test_double_line_whose_circuits_fail_together(tmp_path_factory) -> None:
-    _, folder = _run(tmp_path_factory, "n1r_dbl_both", double_line(together=True))
+def test_double_line_that_fails_whole(tmp_path_factory) -> None:
+    _, folder = _run(tmp_path_factory, "n1r_dbl_both", double_line())
     assert _of(folder, "n_1_loading_dt_e", "loading") == _near({"D": [0.5] * 2, "E": [1.0] * 2})
     assert _of(folder, "n_1_worst_outage_d_e", "outage") == {"D": ["D"], "E": ["D__all_circuits"]}
     assert _of(folder, "n_1_worst_outage_d_e", "outage_kind") == {"D": ["circuit"], "E": ["all_circuits"]}
@@ -103,15 +103,15 @@ def test_a_line_that_is_the_only_path_loses_its_flow(tmp_path_factory) -> None:
     assert not (folder / "n_1_loading_dt_e.parquet").exists()
 
 
-def test_a_link_that_is_the_only_path_loses_the_power_of_its_failed_poles(tmp_path_factory) -> None:
+@pytest.mark.parametrize("fails, name, mw", [(ONE_CIRCUIT, "link", 20.0), ({}, "link__all_circuits", 40.0)], ids=["one_pole", "both"])
+def test_a_link_that_is_the_only_path_loses_the_power_of_its_failed_poles(tmp_path_factory, fails, name, mw) -> None:
     """A-C and B-D, joined by an ``is_DC`` link A-B of 2 poles of 30 MW, demand 40 at B: one pole loses 20 MW, both 40."""
     line = {"existing": 100.0, "reactance": 0.1}
-    link = {"is_DC": "yes", "existing": 2.0, "virtual_unitsize": 30.0, "circuits_fail_together": "yes"}
-    _, folder = _run(tmp_path_factory, "n1r_link", dc_model(
+    link = {"is_DC": "yes", "existing": 2.0, "virtual_unitsize": 30.0, **fails}
+    _, folder = _run(tmp_path_factory, f"n1r_{name}", dc_model(
         {"ac": ("A", "C", line), "bd": ("B", "D", line), "link": ("A", "B", link)}, 40.0, units={"gA": 20.0},
         entities=[["group__connection", ["net", "link"], None]]))
-    assert _cells(folder, "n_1_lost_d_e") == {"link": {"p2020": pytest.approx(20.0, abs=1e-5)},
-                                              "link__all_circuits": {"p2020": pytest.approx(40.0, abs=1e-5)}}
+    assert _cells(folder, "n_1_lost_d_e") == {name: {"p2020": pytest.approx(mw, abs=1e-5)}}
 
 
 def test_a_line_that_no_outage_changes(tmp_path_factory) -> None:
@@ -151,7 +151,7 @@ def test_the_largest_overload_can_be_of_another_outage_than_the_largest_loading(
     """D (2 circuits of 100 MW, reactance 0.1) beside E (400 MW, 0.1/0.45), demand 285 at B, gA alone.  One circuit of D out: susceptances
     5 and 4.5 (per 0.1), so D carries 285 x 5/9.5 = 150 on 100: loading 1.5, 50 MW over.  E out: D carries 285 on 200: loading 1.425,
     85 MW over.  E carries 285 x 4.5/9.5 = 135 of 400 after the circuit of D."""
-    lines = {"D": ("A", "B", {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1}),
+    lines = {"D": ("A", "B", {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1, **ONE_CIRCUIT}),
              "E": ("A", "B", {"existing": 400.0, "reactance": 0.1 / 0.45})}
     _, folder = _run(tmp_path_factory, "n1r_two_worst", dc_model(lines, 285.0, units={"gA": 20.0},
                                                                  extra=[["group", "net", "penalty_n_1_overload", b64(1000.0)]]))

@@ -162,12 +162,11 @@ def _patch_conn_reserve_dc(data: dict) -> dict:
 
 
 def _patch_dc_n_1(data: dict) -> dict:
-    """IEEE 14 bus with N-1 security: every line outage, line_1_2 as two circuits that can also fail together, and a rating of
+    """IEEE 14 bus with N-1 security: every line outage, line_1_2 as two circuits that fail together (*whole_flow*), and a rating of
     1.1 times the capacity after an outage on line_1_5."""
     return _overlay(data, name="dc_n_1", base=["base"], values=[
         ["group", "ac_network", "transfer_method", "dc_power_flow_n_1"],
         ["connection", "line_1_2", "existing", 2.0], ["connection", "line_1_2", "virtual_unitsize", 80.0],
-        ["connection", "line_1_2", "circuits_fail_together", "yes"],
         ["connection", "line_1_5", "post_outage_rating_ratio", 1.1]])
 
 

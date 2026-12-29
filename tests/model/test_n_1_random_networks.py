@@ -7,7 +7,7 @@ which is unique also where the dispatch is not.
 
 Six random networks of fixed seeds are one FlexTool model (a ``dc_power_flow_n_1`` group each): 3 to 6 nodes, a tree with extra
 lines (some parallel to another, some nodes with one line only: their outage splits the network and is not checked), lines of 2
-circuits that may fail together, of which ``availability`` takes a part away (what fails is then one of 1.4 circuits, or all of one), ratings after an outage of 1 to 1.5 times the capacity, and lines out of service in a step
+circuits that fail together (*whole_flow*) or one at a time, of which ``availability`` takes a part away (what fails is then one of 1.4 circuits, or all of one), ratings after an outage of 1 to 1.5 times the capacity, and lines out of service in a step
 (``availability`` 0).  Three more networks have nodes that balance over the two steps together, so that some of their lines are
 coarse (one flow for both steps): only the tables are compared for them.
 
@@ -98,7 +98,7 @@ def _database(networks: list[dict], method: str) -> tuple[list, list]:
             else:
                 vals += [["connection", name, "existing", b64(float(line["circuits"]))],
                          ["connection", name, "virtual_unitsize", b64(line["mw"])],
-                         ["connection", name, "circuits_fail_together", b64("yes" if line["together"] else "no")]]
+                         ["connection", name, "large_failure_method", b64("whole_flow" if line["together"] else "equal_circuit_share")]]
     return ents, vals
 
 
@@ -127,7 +127,8 @@ def in_service(line: dict, step: str) -> float:
 
 
 def _outages(lines: dict[str, dict], step: str) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
-    """``(line, share of it that fails)`` of the outages of the network of *lines*: those that leave it whole, those that split it."""
+    """``(line, share of it that fails)`` of the outages of the network of *lines*: those that leave it whole, those that split it.  Of a line whose circuits fail
+    together also the outage of one, which the model has for the line itself only: what the others carry then is between what they carry before it and after the outage of all."""
     whole, split = [], []
     for name, line in lines.items():
         n = in_service(line, step)
@@ -276,12 +277,17 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
             before = _flows(lines, net["nodes"], injected)
             assert before == {name: pytest.approx(line_flow[name, t], abs=1e-3) for name in lines}
             whole, split = _outages(lines, t)
+            same_lines = len({frozenset(there) for there in _on_steps(net).values()}) == 1
             after: dict[str, dict[str, tuple[float, float]]] = {name: {} for name in lines}     # line: {outage: (flow, rating)}
             for failing, share in whole:
                 left = {name: {**line, "left": 1.0 - share if name == failing else 1.0} for name, line in lines.items()
                         if name != failing or share < 1.0}
                 called = failing + ("__all_circuits" if in_service(lines[failing], t) > 1.0 and share == 1.0 else "")
+                # Of a line with one flow for two steps with other lines in service all rows are there.
+                itself = share < 1.0 and (failing, 1.0) in whole and (same_lines or not net["coarse"].issuperset(lines[failing]["ends"]))
                 for name, mw in _flows(left, net["nodes"], injected).items():
+                    if itself and name != failing:
+                        continue
                     line = left[name]
                     after[name][called] = (mw, line["left"] * line["mw"] * line["circuits"] * line["available"][t] * line["ratio"])
             for name, flows in after.items():

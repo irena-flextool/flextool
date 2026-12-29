@@ -1,6 +1,6 @@
 """The check of ``test_lines_in_service_n_1_random`` over two periods, with lines whose life ends between them.
 
-Networks of two or three areas; half of the lines are protected, and most have a DC link.  Two circuits can also ``fail together``.  A *new* line can last for one period, and
+Networks of two or three areas; half of the lines are protected, and most have a DC link.  Two circuits fail together (*whole_flow*) or one at a time.  A *new* line can last for one period, and
 be built again for the second one.  A line *ends*: it exists in the first period, in which it can be retired, and the solve can build it, one or two units of
 it, for the second.  Then nothing of it is there before the solve decides: it is a new line, whose circuits fail one at a time and all at once.
 
@@ -66,7 +66,7 @@ def _network(seed: int) -> dict:
     for line in lines.values():
         if line["kind"] == "fixed" and not line["link"] and rng.random() < ends:
             line["kind"] = "ends"
-        line["values"] = {"circuits_fail_together": "yes"} if line["together"] else {}
+        line["values"] = {}
         if line["one_period"] or line["kind"] == "ends":
             line["values"] |= {"lifetime_technical": 5.0, "lifetime_method": "reinvest_choice"}
         if line["kind"] == "ends":

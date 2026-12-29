@@ -182,8 +182,8 @@ def _refuse_what_is_not_planned(d) -> None:
     if refused := [o for o, n in replaced if network.get(n) in there]:
         raise FlexToolConfigError(
             "N-1 security (transfer_method dc_power_flow_n_1) cannot yet combine lines that the solve builds, retires or extends in whole units "
-            f"({', '.join(lines)}) with outages that reserve has to replace ({', '.join(refused)}) in one network.  Take these outages out of this solve (list the "
-            "outages of the group: group__connection, group__unit, group__storage), use capacity_integrality_method linear for lines that exist, or leave N-1 security "
+            f"({', '.join(lines)}) with outages that reserve has to replace ({', '.join(refused)}) in one network.  Take these outages out of this solve (n_1_outage_method "
+            "lines, or list the outages of the group: group__connection, group__unit, group__storage), use capacity_integrality_method linear for lines that exist, or leave N-1 security "
             "out of the solve that invests (its reduce_network_detail_method n_1) and have it in the dispatch solve after it.")
 
 
@@ -419,7 +419,8 @@ def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, 
     # The flow of a protected line after an outage, with the dispatch of before it, stays within the line's rating
     # after an outage, or the overload is priced.  All rows of a line, direction and step share one overload: the one
     # of the worst outage.  Investments raise the rating, not the factors.  A failing line of several circuits loses
-    # one of them: the circuits left carry own · f of the line on share of its rating.
+    # all of them or one (large_failure_method): in the row of the line itself the circuits left of it when one fails carry own · f of the line on share of its
+    # rating.  With the outage of all, that of one has only this row: the others follow from those of all (preprocess/flex_data/_n_1_security.py).
     # With lines in whole units that the solve can bring into the network or out of it (dc_line_switched) the flow after the outage also has
     #   + Σ_q flow[p,o,q,d] · unit[q,o,d] · v_n_1_switched_flow[q,o,d,t]      (_n_1_switched, n_1_switched_factor, n_1_switched)
     # and the factors are those of the network without the new ones.

@@ -298,11 +298,11 @@ def test_a_link_with_integer_start_ups(tmp_path_factory, level) -> None:
 
 
 def test_a_link_fails_whole_by_default(tmp_path_factory) -> None:
-    """Without a ``large_failure_method`` the reserve covers both circuits: U ≤ 20, and the outage is that of the link."""
+    """Without a ``large_failure_method`` the reserve covers both circuits: U ≤ 20, and the outage is that of both."""
     model = _both_ends({"existing": 2.0, "virtual_unitsize": 50.0}, NARROW)
     step = _solve(tmp_path_factory, "inj_both_whole", model)
     _assert_mw(step, U=20.0, L=80.0)
-    assert {kind for _o, kind in _outages(step)} == {"link"}
+    assert {kind for _o, kind in _outages(step)} == {"link_all_units"}
 
 
 def test_a_full_subunit_must_come_through_the_lines_too(tmp_path_factory) -> None:
