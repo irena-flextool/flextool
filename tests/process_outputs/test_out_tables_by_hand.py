@@ -477,7 +477,9 @@ def test_market_tables_keep_the_order_of_the_report() -> None:
 def _capacity_case(**sets) -> tuple:
     """u (10 MW a unit) invests 2 units in p10 and 1 in p5, and in a fan 1 more (its branches weighted) at p5; it retires 0.5 units in p5, and 1 unit
     of its built capacity there.  k has 7 MW and no decision."""
-    per = lambda rows, **cells: pd.DataFrame(cells, index=PERIODS[:rows], dtype=float).rename_axis("entity", axis=1)
+    def per(rows: int, **cells) -> pd.DataFrame:
+        return pd.DataFrame(cells, index=PERIODS[:rows], dtype=float).rename_axis("entity", axis=1)
+
     par = SimpleNamespace(entity_unitsize=pd.Series({"u": 10.0, "k": 1.0, "S|state": 5.0}).rename_axis("entity"),
                           entity_pre_existing=per(2, u=[30.0, 30.0], k=[7.0, 7.0], **{"S|state": [8.0, 8.0]}))
     v = SimpleNamespace(invest=per(2, u=[2.0, 1.0]), invest_fan=per(2, u=[0.0, 1.0]), divest=per(2, u=[0.0, 0.5]), divest_fan=per(0), divest_built=per(2, u=[0.0, 1.0]))
