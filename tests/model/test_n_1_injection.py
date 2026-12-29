@@ -24,6 +24,11 @@ CUR/MWh, hold upward reserve.  Of an import i_B from B and i_C from C ab carries
 * **downward**: lines ab and ac 100, cb 20 MW.  K at A draws 90 MW and has the ratio; a demand of 60 at C; gB (20 CUR/MWh, no reserve), gC (50) with downward
   reserve.  gB + gC = 150.  The reserve of 90 needs gC ≥ 90.  After the outage gC gives 90 less: gB is all that is left at B and goes to
   C, 2/3 of it over cb: gB ≤ 30: gC = 120, 600 + 6000 = 6600.  With *dc_power_flow_n_0* gB = 60, gC = 90: 5700.
+* **one name**: a storage that is called U too gives 30 MW to a demand of 30 at B; its loss is replaced at B.  Two outages: U = 85.
+* **reserve at the other end of a link**, which has the ratio at A only.  *far, for another plant*: V gives 50 MW to a demand at X, and only the link
+  can replace them there, so it holds 50 MW at X.  What it loses in the town is its flow only: 1750.  *far, for itself*: 2 × 50 MW, lines of 100 MW (with
+  ratings after an outage of 1 and of 9 times that), R1 holds 10 MW, no R2.  The circuit that is left holds reserve at X, which replaces nothing at A: flow / 2 ≤ 10,
+  U = 20, 200 + 4800 = 5000.
 * **charging**: a storage at A that charges 90 MW in place of K: the reserve requirement is the same, but the loss of a charging storage is no outage of the
   network: 5700.
 """
@@ -167,6 +172,27 @@ def _both_ends(link: dict, lines: tuple[float, float, float]) -> Model:
     return model
 
 
+def _one_name() -> Model:
+    model = _town(demand={"A": 100.0, "B": 30.0})
+    model.add("storage", "U", storage_method="discharge_only", unit_size_energy=1000.0, unit_size_flow=30.0, efficiency=1.0,
+              number_of_existing_storages=1.0, storage_state_start=1.0, storage_start_end_method="fix_start")
+    return model.add("storage__node", ["U", "B"]).reserve("U", None, 0.0, cls=STORAGE, large_failure_ratio=1.0)
+
+
+def _far_for_another() -> Model:
+    model = _replaced_by("link", listed=False).unit("V", "X", 50.0)
+    model.values.append(["node", "X", "inflow", b64(-50.0)])
+    model.add("group__node", ["area", "X"]).add("group", "beyond").add("group__node", ["beyond", "X"])
+    model.add(GROUP, ["fast", "up", "beyond"], reserve_method="large_failure_only", penalty_reserve=5000.0)
+    return model.reserve("V", "X", 0.0, large_failure_ratio=1.0).reserve("hv", "X", 1.0, cls=LINK)
+
+
+def _far_for_itself(ratio: float) -> Model:
+    model = Model(ab=100.0, ac=100.0, cb=100.0, post_outage_rating_ratio=ratio).unit("L", "A").unit("R1", "B", 10.0).reserve("R1", "B", 1.0)
+    model.node("X").unit("U", "X", 300.0).link("hv", "X", "A", existing=2.0, virtual_unitsize=50.0, is_DC="yes")
+    return model.reserve("hv", "A", 0.0, cls=LINK, large_failure_ratio=1.0).reserve("hv", "X", 1.0, cls=LINK)
+
+
 CIRCUITS = {"existing": 4.0, "virtual_unitsize": 25.0}
 PLANT = {"mw": 4.0, "virtual_unitsize": 25.0}
 INTEGER = {"mw": 2.0, "virtual_unitsize": 50.0, "startup_method": "integer", "startup_cost": 0.0}
@@ -209,6 +235,10 @@ CASES = {
                   [("hv at A (fast up)", "link"), ("hv at X (fast up)", "link")]),
     "both_ends_circuits": (_both_ends(CIRCUITS, NARROW), {"U": 80.0, "L": 20.0},
                            [("hv at A (fast up)", "link_unit"), ("hv at X (fast up)", "link_unit")]),
+    "one_name": (_one_name(), {"U": 85.0, "L": 15.0}, [("U storage (fast up)", "storage"), ("U unit (fast up)", "unit")]),
+    "far_for_another": (_far_for_another(), {"U": 85.0, "L": 15.0}, [("hv (fast up)", "link")]),
+    "far_for_itself": (_far_for_itself(1.0), {"U": 20.0, "L": 80.0}, [("hv (fast up)", "link_unit")]),
+    "far_for_itself_wide": (_far_for_itself(9.0), {"U": 20.0, "L": 80.0}, [("hv (fast up)", "link_unit")]),
     "one_of_4": (_plant(PLANT, 0.0, 10.0), {"U": 80.0, "L": 20.0}, OF_U),
     "one_of_4_own": (_plant(PLANT, 1.0, 10.0), {"U": 95.0, "L": 5.0}, OF_U),
     "one_of_2": (_plant({**INTEGER, "startup_method": "no_startup"}, 0.0, 10.0), {"U": 40.0, "L": 60.0}, OF_U),
@@ -266,6 +296,33 @@ def test_a_shortfall_is_what_cannot_come(tmp_path_factory) -> None:
     assert violations.height == 0, violations
     for column, mw in (("requirement", 100.0), ("counted", 85.0), ("shortfall", 15.0)):
         assert summary[column].to_list() == [pytest.approx(mw, abs=1e-4)] * 2, column
+
+
+def _without_lines(why: str) -> Model:
+    """The town without a line in service in the second step, or in both."""
+    model = _town(**(dict(ab=0.0, ac=0.0, cb=0.0) if why == "no_capacity" else {}))
+    if why == "out_in_a_step":
+        model.values += [["connection", line, "availability", by_index("time", {"t0001": 1.0, "t0002": 0.0})] for line in ("ab", "ac", "cb")]
+    if why == "no_line":
+        lines = ("ab", "ac", "cb")
+        model.entities = [e for e in model.entities if e[1] not in lines and e[1][0] not in lines]
+        model.values = [v for v in model.values if v[1] not in lines]
+    return model
+
+
+@pytest.mark.parametrize("why, first", [("out_in_a_step", 85.0), ("no_capacity", 0.0), ("no_line", 0.0)])
+def test_no_reserve_comes_without_a_line(tmp_path_factory, why, first) -> None:
+    """Each node is a network of its own: nothing at A can replace U."""
+    step = _solve(tmp_path_factory, f"inj_{why}", _without_lines(why))
+    for name, mw in (("U", first), ("L", 100.0 - first)):
+        assert _mw(step, name) == {"t0001": pytest.approx(mw, abs=1e-4), "t0002": pytest.approx(0.0 if name == "U" else 100.0, abs=1e-4)}, name
+
+
+def test_a_name_that_two_outages_would_have_is_refused(tmp_path_factory) -> None:
+    """hv has a ratio at both ends, so its outages are named with the node; so is a unit called "hv at A"."""
+    model = _both_ends({"existing": 100.0}, (40.0, 60.0, 50.0)).unit("hv at A", "A", 10.0).reserve("hv at A", "A", 0.0, large_failure_ratio=1.0)
+    with pytest.raises(FlexToolConfigError, match=r"Several outages .* the name 'hv at A \(fast up\)'"):
+        _solve(tmp_path_factory, "inj_same_name", model)
 
 
 def test_coarse_steps(tmp_path_factory) -> None:

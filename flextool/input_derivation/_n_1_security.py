@@ -13,6 +13,7 @@ The factors that connect the two depend on the lines in service, so they are mad
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -72,35 +73,39 @@ def _members(backend, cls: str) -> dict[str, set[str]]:
 
 
 class _Failure(NamedTuple):
-    """What has to be replaced when *process* fails: its flow at *node*, by the reserve of (reserve, updown, group)."""
+    """What has to be replaced when *process* fails: its flow at *node*, by the reserve of (reserve, updown, group).  *cls*, *entity*: what
+    the user calls it (a storage fails with its internal connection as the process); a storage can have the name of a unit or a connection."""
 
     process: str
     node: str
     reserve: str
     updown: str
     group: str
+    cls: str
+    entity: str
 
 
-def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]]) -> list[_Failure]:
-    """The failures of the reserve relationship class *cls* ``(reserve, upDown, entity, node)``: a ``large_failure_ratio`` above 0
-    and a reserve group with the node and a large-failure ``reserve_method``."""
+def _large_failures(backend, cls: str, group_nodes: dict[str, set[str]], storages: dict[str, tuple[str, ...]]) -> list[_Failure]:
+    """The failures of the ``reserve__upDown__<cls>__node`` relationships ``(reserve, upDown, entity, node)``: a ``large_failure_ratio``
+    above 0 and a reserve group with the node and a large-failure ``reserve_method``.  *storages*: ``{internal connection: (storage, node)}``."""
     covering: dict[tuple[str, str], list[str]] = {}
     for pv in backend.find_parameter_values(entity_class_name="reserve__upDown__group", parameter_definition_name="reserve_method"):
         reserve, updown, group = pv["entity_byname"]
         if str(pv["parsed_value"]) in RESERVE_N_1_METHODS:
             covering.setdefault((reserve, updown), []).append(group)
     out = []
-    for pv in backend.find_parameter_values(entity_class_name=cls, parameter_definition_name="large_failure_ratio"):
+    for pv in backend.find_parameter_values(entity_class_name=f"reserve__upDown__{cls}__node", parameter_definition_name="large_failure_ratio"):
         if pv["type"] is None or not any(v > 0.0 for v in _leaves(pv["parsed_value"])):
             continue
-        reserve, updown, entity, node = pv["entity_byname"]
-        out += [_Failure(entity, node, reserve, updown, g) for g in covering.get((reserve, updown), ()) if node in group_nodes.get(g, ())]
+        reserve, updown, process, node = pv["entity_byname"]
+        what = ("storage", storages[process][0]) if process in storages else (cls, process)
+        out += [_Failure(process, node, reserve, updown, g, *what) for g in covering.get((reserve, updown), ()) if node in group_nodes.get(g, ())]
     return sorted(set(out))
 
 
-def _outage_names(failures: "list[_Failure]", shown: dict[str, str]) -> "dict[_Failure, str]":
-    """The name of the outage of each failure: ``coal (primary up)``, with the node and the reserve group where the entity has several.
-    *shown*: the name of the entity of a process that has another one (a storage)."""
+def _outage_names(failures: "list[_Failure]") -> "dict[_Failure, str]":
+    """The name of the outage of each failure, its key in the model: ``coal (primary up)``, with the node and the reserve group where the
+    process has several, and with the class, ``coal storage (primary up)``, where a storage and another process have one name."""
     def several(key, value) -> set:
         seen: dict = {}
         for f in failures:
@@ -109,8 +114,18 @@ def _outage_names(failures: "list[_Failure]", shown: dict[str, str]) -> "dict[_F
 
     nodes = several(lambda f: f.process, lambda f: f.node)
     groups = several(lambda f: f[:4], lambda f: f.group)
-    return {f: shown.get(f.process, f.process) + (f" at {f.node}" if f.process in nodes else "")
+    classes = several(lambda f: f.entity, lambda f: f.cls)
+    return {f: f.entity + (f" {f.cls}" if f.entity in classes else "") + (f" at {f.node}" if f.process in nodes else "")
             + f" ({f.reserve} {f.updown}" + (f", {f.group}" if f[:4] in groups else "") + ")" for f in failures}
+
+
+def _same_name(names: list[str]) -> list[str]:
+    """The error of outages whose *names* are equal: the model would take them for one."""
+    twice = sorted(name for name, n in Counter(names).items() if n > 1)
+    if not twice:
+        return []
+    return [f"Several outages of the dc_power_flow_n_1 groups would have the name {', '.join(repr(n) for n in twice)}, which is made of the name "
+            "of what fails, its node where it has several, and its reserve.  Rename one of the units, storages, connections, reserves or reserve groups."]
 
 
 def _fixes_groups(backend) -> set[str]:
@@ -228,8 +243,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         for entity in backend.find_entities(entity_class_name=cls):
             unit_nodes.setdefault(entity["entity_byname"][0], set()).add(entity["entity_byname"][1])
     storages = {flow_connection_name(e["entity_byname"][0]): e["entity_byname"] for e in backend.find_entities(entity_class_name="storage__node")}
-    of_units = _large_failures(backend, "reserve__upDown__unit__node", net.group_nodes)
-    of_connections = _large_failures(backend, "reserve__upDown__connection__node", net.group_nodes)
+    of_units = _large_failures(backend, "unit", net.group_nodes, storages)
+    of_connections = _large_failures(backend, "connection", net.group_nodes, storages)
     of_storages = [f for f in of_connections if f.process in storages and f.updown == "up"]     # the discharge, never the charging
     outages: list[tuple[str, str, str]] = []
     injections: list[tuple[str, str, _Failure]] = []
@@ -271,6 +286,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
                 outages.append((g, c, all_units))
 
     errors += _check_values(backend, monitored)
+    names = _outage_names(sorted({f for _g, _kind, f in injections}))
+    errors += _same_name([*names.values(), *{c for _g, c, _kind in outages}])
     if errors:
         raise FlexToolConfigError("\n\n".join(errors))
     provider.put("input/n_1_monitored", pl.DataFrame(
@@ -278,9 +295,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         schema={"group": pl.Utf8, "process": pl.Utf8}, orient="row"))
     provider.put("input/n_1_outage", pl.DataFrame(
         outages, schema={"group": pl.Utf8, "process": pl.Utf8, "kind": pl.Utf8}, orient="row"))
-    names = _outage_names(sorted({f for _g, _kind, f in injections}), {flow: storage for flow, (storage, *_node) in storages.items()})
     provider.put("input/n_1_injection", pl.DataFrame(
-        [(g, f.process, names[f], kind, *f[1:]) for g, kind, f in injections],
+        [(g, f.process, names[f], kind, f.node, f.reserve, f.updown, f.group) for g, kind, f in injections],
         schema=dict.fromkeys(("group", "process", "outage", "kind", "node", "reserve", "updown", "reserve_group"), pl.Utf8), orient="row"))
 
 

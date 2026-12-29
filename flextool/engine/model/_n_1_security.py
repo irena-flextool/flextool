@@ -145,6 +145,8 @@ def _refuse_new_lines(d) -> None:
     """Raise when this solve can build a DC line from zero in the network of a protected line: the factors are those of
     the lines in service, so they cannot tell a line that may or may not be there."""
     arcs = dc_arcs_frame(d)
+    if arcs is None:
+        return
     arcs = arcs.select(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))
     new = line_capacity(d, arcs.select("p")).filter(from_zero())
     if new.height == 0:

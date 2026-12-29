@@ -15,7 +15,7 @@ is no outage.  FlexData fields:
 * ``n_1_injection`` ``(o, p, n, r, ud, g)``: the outages that take the flow of p at the node n away: units, storages and links that leave the
   network.  Its loss is replaced by the reserve of (r, ud, g), so the flows after it depend on who deploys (``model/_n_1_injection.py``).
 * ``n_1_injection_line`` ``(o, p)``: the monitored lines p of these outages.
-* ``n_1_area`` ``(n, d, c, area)``: the connected part of the network that each node is in.
+* ``n_1_area`` ``(n, d, c, area)``: the connected part of the network that each node is in; without a line in service each is one of its own.
 * ``n_1_transfer`` ``(p, n, d, c, value)``: Φ, the share of a power injected at node n that flows on the monitored line p (0 where it has no row);
   only a difference of two nodes of one area means something.
 * ``n_1_line_group`` ``(p, g)``: the group of each monitored line, whose penalty it has.
@@ -136,17 +136,19 @@ def _link_arcs(flex_data: FlexData, links: set[str], nodes: set[str]) -> pl.Data
 def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     """Set the N-1 fields (module docstring) after :func:`._dc_network.apply_dc_network`.  Nothing without a group with
     ``transfer_method`` *dc_power_flow_n_1*."""
-    monitored = _provider_get(provider, "input/n_1_monitored", nonempty=True)
+    monitored = _provider_get(provider, "input/n_1_monitored")
     outages = _provider_get(provider, "input/n_1_outage")
     arcs = _dc_arcs_utf8(flex_data)
-    if monitored is None or outages is None or arcs is None or flex_data.dc_line_period is None:
+    if monitored is None or outages is None or flex_data.dc_line_period is None:
         return
+    if arcs is None:            # no line at all: each node is a network of its own
+        arcs = pl.DataFrame(schema=dict.fromkeys(("p", "source", "sink"), pl.Utf8))
     nodes = tuple(sorted(_frame_values(flex_data.node_dc_power_flow, "n")))
     at = {n: i for i, n in enumerate(nodes)}
     links = set(outages.filter(pl.col("kind").is_in([LINK, LINK_UNIT, LINK_ALL_UNITS]))["process"].to_list())
     link_arcs = _link_arcs(flex_data, links, set(nodes))
     link_ends = {p: (min(s, k), max(s, k)) for p, s, k in link_arcs.select("p", "source", "sink").iter_rows()}
-    susceptance = _susceptances(flex_data)
+    susceptance = _susceptances(flex_data) if arcs.height > 0 else {}
     link_units = _link_units(flex_data)
     circuits = _circuits(flex_data, provider, source, set(arcs["p"].to_list()))
     line_arcs = arcs.select("p", "source", "sink", sign=pl.lit(1.0))
@@ -166,8 +168,6 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     for d, c, in_service in cases:
         there = arcs.filter(pl.col("p").is_in(sorted(in_service))).sort("p")
         lines = tuple((p, s, k, susceptance[p]) for p, s, k in there.select("p", "source", "sink").iter_rows())
-        if not lines:
-            continue
         row = {name: r for r, (name, *_rest) in enumerate(lines)}
         phi = transfer_factors(nodes, lines)
         between = phi[:, [at[s] for _p, s, _k, _b in lines]] - phi[:, [at[k] for _p, _s, k, _b in lines]]
@@ -243,7 +243,7 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
         flex_data.n_1_transfer = pl.concat(transfers).select("p", "n", "d", "c", "value")
     frame = pl.concat(pairs or [pl.DataFrame(schema=_PAIR)]).unique(subset=["p", "o", "d", "c"], maintain_order=True)
     protected = pl.concat([frame.select("p"), *([flex_data.n_1_injection_line.select("p")] if areas else [])]).unique()
-    if protected.height == 0:
+    if protected.height == 0 and not areas:
         return
     flex_data.n_1_line_group = (monitored.select(pl.col("process").alias("p"), pl.col("group").alias("g"))
                                 .join(protected, on="p", how="semi")
