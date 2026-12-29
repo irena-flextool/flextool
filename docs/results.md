@@ -731,7 +731,7 @@ circuits is a loading of 1.43 and an overload of 85 MW. Of equally bad outages t
     - *loading* — [-] the largest of the flows after an outage divided by the rating after it. Above 1 the network is not N-1 secure; at most 1 is not enough for it (see above).
       Empty where the line has no rating.
     - *flow_after* — [MW] the flow after the outage of the loading, positive from the line's first node to its second, with the dispatch of before the outage. After the outage of a
-      unit, a storage or an `is_DC` connection that leaves the network it includes the reserve that replaces the power, as the solve chose
+      unit, a storage, an `is_DC` connection that leaves the network or a line that splits it, it includes the reserve that replaces the power, as the solve chose
       it. Another use of the reserve could load the lines less, so a loading below 1 or of 1 does not say that this line limits the result.
     - *rating_after* — [MW] what the line may carry after that outage: capacity × `availability` × `post_outage_rating_ratio`. When
       it is an outage of one of the line's own circuits, it is the part of the circuits that are left.
@@ -739,7 +739,7 @@ circuits is a loading of 1.43 and an overload of 85 MW. Of equally bad outages t
 - `n_1_worst_outage_dt_e` — each time step × (connection, parameter): the names of the outages. *outage* is the one of the loading and
   *overload_outage* the one of the overload, empty without an overload. The name is that of the line or `is_DC` connection that fails, with
   `__all_circuits` when all its circuits or units fail together (`circuits_fail_together`). A unit, a storage or an `is_DC` connection
-  that leaves the network has the reserve that replaces its power behind its name, *coal (primary up)*, and also the node or the reserve
+  that leaves the network, and a line with a `large_failure_ratio` that splits it, has the reserve that replaces its power behind its name, *coal (primary up)*, and also the node or the reserve
   group where it has several; a storage with the name of another outage is called *coal storage (primary up)*. It is no outage in a time step in which it loses nothing, as a storage that charges.
 - `n_1_loading_d_e` — each period × (connection, parameter): *loading_max* [-], the largest loading; *overload_hours* [h/a], the hours a
   year with an overload; *overload_energy* [MWh/a], the overload that the model paid `penalty_n_1_overload` for, summed over the period
@@ -748,7 +748,8 @@ circuits is a loading of 1.43 and an overload of 85 MW. Of equally bad outages t
   *outage_kind* what fails: *line*, *circuit* (one circuit of the line), *all_circuits*, *link* (an `is_DC` connection), *link_unit* (one of its
   units), *link_all_units*, *unit* or *storage* (one of them where a plant has several of `virtual_unitsize`). *overload_outage*, *overload_outage_kind* and *overload_time* are the same for the largest overload of the period.
 - `n_1_lost_dt_e` and `n_1_lost_d_e` — [MW] each time step, and the largest of each period, × outage: the power lost by an outage that
-  splits the network, which is the flow of what fails. Nothing prices it, and no line is checked after it. Empty in the time steps
+  splits the network: the flow of what fails, less what reserve replaces on the side that received it. Reserve replaces it only where the line has a
+  `large_failure_ratio` at that end ([Outages that split the network](reference/groups.md#n-1-security)). The part without a ratio has no price, and no line is checked after it. Empty in the time steps
   where the outage does not split the network.
 
 The *overload_energy* can differ from the *overload* of the time steps times their hours:
@@ -764,7 +765,7 @@ not checked. They are empty in the tables per time step, and in the tables per p
 
 A solve that is not N-1 secure gives one warning in the run log (W-0411), with the number of lines and time steps and the largest overload,
 its line and its outage, and with the number of outages that reserve does not cover and the largest part, in MW, that is missing. The power
-lost by an outage that splits the network gives none. An overload also has the cost line *N-1 overload penalty* in the [cost tables](#costs). The cells of a solve that leaves N-1 security out (`reduce_network_detail_method`) are empty.
+lost by an outage that splits the network gives none where the line has no `large_failure_ratio`; with one, the part that reserve does not cover counts as that of a unit does. An overload also has the cost line *N-1 overload penalty* in the [cost tables](#costs). The cells of a solve that leaves N-1 security out (`reduce_network_detail_method`) are empty.
 
 ## Compliance fees
 

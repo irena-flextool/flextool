@@ -28,7 +28,7 @@ requirement = flow × `large_failure_ratio` / units available, to be covered by 
 
 ## Reserve that must come through the lines
 
-A large_failure requirement asks only for enough reserve in the group. It does not ask whether the lines can bring it to the place of the failure. In a DC power-flow network with `transfer_method` *dc_power_flow_n_1* that is checked: see [Outages that take power away](groups.md#n-1-security). There only the reserve that can come counts for the failure of a unit, storage or `is_DC` connection. The reserve price then includes the cost of the lines: it is the cost of one more MW at the node of what fails.
+A large_failure requirement asks only for enough reserve in the group. It does not ask whether the lines can bring it to the place of the failure. In a DC power-flow network with `transfer_method` *dc_power_flow_n_1* that is checked: see [Outages that take power away](groups.md#n-1-security). There only the reserve that can come counts for the failure of a unit, storage or `is_DC` connection, and for the failure of a line that splits the network only the reserve on the side that loses its power ([Outages that split the network](groups.md#n-1-security)). The reserve price then includes the cost of the lines: it is the cost of one more MW at the node of what fails.
 
 The model tests this with a hypothetical use of the reserve after each outage. No flow in the results changes, and the reserve stays a reservation.
 

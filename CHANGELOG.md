@@ -12,12 +12,15 @@
     covers them: the reserve that replaces their power must fit through the lines.  Who deploys the reserve after an outage is chosen
     freely, which is optimistic against droop.  A day of the IEEE 118-node network with ten units
     as outages takes 4 seconds in the solver.
+  - The outage of a line that cuts the network in two loses the power of the line; the results show how much.  Where the line has a
+    `large_failure_ratio`, the side of that end must replace it with reserve of its own, which must fit through the lines there.
+    Reserve on the other side of the cut does not count, and with `circuits_fail_together` the reserve covers all circuits.
   - `post_outage_rating_ratio` on a connection allows more flow after an outage.  `penalty_n_1_overload` on the group prices
     what does not fit, and `n_1_monitored_lines` names the lines to protect.
   - Investments can raise the capacity of the lines for it.  New lines cannot be planned with it yet.
   - The results show how full each line is after its worst outage, its largest overload in MW and which outages these are, per time step
     and period, and the power that is lost by an outage that cuts the network in two.  A warning in the run log says when the network is not N-1 secure, because of
-    an overload or because reserve does not cover the loss of a unit, a storage or a link.  The
+    an overload or because reserve does not cover the loss of a unit, a storage, a link or such a line.  The
     overload has its own line in the costs, *N-1 overload penalty*.
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
   - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
