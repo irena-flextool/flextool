@@ -140,9 +140,10 @@ class _MappedSheet:
         return [tuple(_label(header[column]) for header in headers) for column in columns]
 
 
-def _label(cell: Any) -> str | None:
-    """A label is text, also when the spreadsheet has a number (a period ``2025``) or a date in its cell."""
-    return cell if cell is None or isinstance(cell, str) else str(cell)
+def _label(cell: Any) -> Any:
+    """A label is text, also when the spreadsheet has a number (a period ``2025``) or a date in its cell; a yes / no cell
+    is no label, and the database refuses it."""
+    return cell if cell is None or isinstance(cell, (str, bool)) else str(cell)
 
 
 def _matches(pattern: str, cell: Any) -> bool:
@@ -238,7 +239,7 @@ def _cells(sheet: _MappedSheet, columns: list[int], column_types: dict[str, str]
         read = [row[column] for row in sheet.rows]
         column_type = column_types.get(str(column), column_types.get(OTHER_COLUMNS))
         if column_type == "string":
-            read = [_label(cell) for cell in read]
+            read = [None if cell is None else str(cell) for cell in read]
         elif column_type == AS_READ:
             numbers = [_number(cell) for cell in read]
             read = [cell if number is None else number for cell, number in zip(read, numbers)]

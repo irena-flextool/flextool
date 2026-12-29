@@ -485,9 +485,12 @@ def test_a_date_as_a_value_is_an_error_and_the_rest_is_imported(tmp_path, capsys
 
 
 def test_numbers_of_a_csv_file_are_numbers_in_every_column(tmp_path):
-    """``fixed_cost`` of ``connection_p`` has no type in the specification: until 4.8.3 it was imported as the text "5"."""
+    """``fixed_cost`` of ``connection_p`` has no type in the specification, and the block lengths stand in a label column: until
+    4.8.3 they were imported as the texts "5" and "24"."""
     folder = tmp_path / "csv"
     folder.mkdir()
+    (folder / "timeset_blocks.csv").write_text("navigate,,,\nalternative,timeset,timestep,block_duration\nBase,day,t0001,24\n",
+                                               encoding="utf-8")
     headers = _current_columns("connection_p")
     with open(folder / "connection_p.csv", "w", encoding="utf-8", newline="") as f:
         csv.writer(f).writerows([["navigate"], headers, *([("" if cell is None else cell) for cell in _row(headers, **values)] for values in (
@@ -498,3 +501,4 @@ def test_numbers_of_a_csv_file_are_numbers_in_every_column(tmp_path):
     v = _values(tmp_path / "csv.sqlite")
     assert _as_dict(v[("connection", "c1", "fixed_cost", "Base")]) == {"p1": 5.0, "p2": 6.5}
     assert _as_dict(v[("connection", "c1", "invest_cost", "Base")]) == {"p1": 5.0, "p2": 6.0}
+    assert _as_dict(v[("timeset", "day", "timeset_duration", "Base")]) == {"t0001": 24.0}
