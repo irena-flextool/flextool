@@ -83,11 +83,16 @@ class N1Rounds:
         print(f"{self.title}: {found} after {ending.solves} solve{'' if ending.solves == 1 else 's'} ({', '.join(parts)})"
               + (f": {'; '.join(why)}" if why else ""), flush=True)
 
-    def not_done(self, solves: int) -> Exception:
+    def not_done(self, solves: int, stopped: str = "") -> Exception:
         found = self._last
+        largest = f"The largest violation is {found.worst:.4g} MW on {found.line} after the outage of {found.outage}" if found.violated else "The last solve had no solution"
+        if stopped:
+            return FlexToolConfigError(
+                f"{self.title}: no secure solution after {solves} solves with the violated outages.  A limit stopped the solve with integers: {stopped}  With the integers that it "
+                f"found the rest was solved again and is not secure either.  {largest}.  Raise the limit.")
         return FlexToolConfigError(
             f"{self.title}: still not secure after {solves} solves with the violated outages. "
-            f"The largest violation is {found.worst:.4g} MW on {found.line} after the outage of {found.outage}.  Set "
+            f"{largest}.  Set "
             "n_1_solve_method of the solve to all_constraints: one solve with every outage (it needs more time and memory).")
 
 

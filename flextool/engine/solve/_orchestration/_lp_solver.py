@@ -19,6 +19,7 @@ from flextool import run_warnings
 from flextool.engine.solve._acceptance import (
     Acceptance,
     classify_acceptance,
+    diagnostics_of,
 )
 from flextool.engine.solve import _objective_options
 from flextool.engine.input._solve_state import RunnerState
@@ -78,6 +79,8 @@ _COST_STOPS = {"objective_bound", "objective_target"}
 _FIRST_OPTIONS = {"mip_max_improving_sols": 1}
 #: ``mip_rel_gap`` of HiGHS where nobody sets it.
 _HIGHS_GAP = 1e-4
+#: Of a cost, in a comparison of two: the rounding.
+_ROUNDING = 1e-9
 
 
 def _nothing() -> None:
@@ -116,31 +119,32 @@ class SolveSettings:
     #: earlier LP (HiGHS in this process; others start from nothing).  Only a hint, it never changes what is accepted: names that the LP does not have are left out,
     #: and for what has no value HiGHS solves the LP with the given integers.  The integers alone are enough.
     start: "dict[str, pl.DataFrame] | None" = None
-    #: No solution costs less, in the units of :class:`CostBound`: the caller vouches for it, as for one that an earlier solve proved of a problem that has fewer
-    #: rows and is otherwise the same.  HiGHS may then stop at a solution within the gap of the user that it would otherwise still have to prove.
-    lower_bound: "float | None" = None
     #: Stop at the first solution with whole numbers that is found, however far from the best (``SolveOutcome.first``; HiGHS only).
     first_solution: bool = False
 
 
+def cost_of(solution) -> float:
+    """What a *solution* costs in the units of :class:`CostBound`: ``Solution.obj`` without its constant, which HiGHS does not know."""
+    return solution.obj - solution.obj_offset
+
+
 @dataclass(frozen=True)
 class CostBound:
-    """What HiGHS proved of a problem with integers: no solution costs less than ``lowest`` (in the units of ``Solution.obj``, without its constant).
-    ``asked``: the relative gap to it at which the search may end (``solver_mip_gap``)."""
+    """What HiGHS proved of a problem with integers: no solution costs less than ``lowest`` (:func:`cost_of`), read from the relative gap that HiGHS gives, which no scale changes.
+    The search may end at the relative gap ``asked`` to it (``solver_mip_gap``) or at the difference ``asked_absolute`` (``mip_abs_gap``)."""
 
     lowest: float
     asked: float
+    asked_absolute: float = 0.0
 
-    @property
-    def highest(self) -> float:
-        """The highest cost within the gap that was asked for."""
-        return self.lowest / (1.0 - self.asked if self.lowest > 0.0 else 1.0 + self.asked) if self.asked < 1.0 else math.inf
-
-    def gap_of(self, solution) -> float:
-        """The relative gap of a *solution*, also of another solve that has this problem's cost, as HiGHS counts it."""
-        cost = solution.obj - solution.obj_offset
+    def gap_of(self, cost: float) -> float:
+        """The relative gap of a *cost*, also of a solution of another solve that has this problem's costs, as HiGHS counts it."""
         above = max(cost - self.lowest, 0.0)
         return above / abs(cost) if cost else math.inf if above else 0.0
+
+    def within(self, cost: float) -> bool:
+        """Whether that is the gap that was asked for, or less."""
+        return cost - self.lowest <= max(self.asked * abs(cost), self.asked_absolute) + _ROUNDING * abs(cost)
 
 
 @dataclass(frozen=True)
@@ -299,7 +303,7 @@ class LpSolver:
         A rejected solution is returned like an accepted one.  Raises what stops the solve before it has a solution: the
         scaling guard, an option the solver refuses, a solver that ends without a solution file, no memory left."""
         fixed = s.fixed_integers is not None
-        if s.reuse and (s.pinned_investments is not None or fixed or s.first_solution or s.start or s.lower_bound is not None):
+        if s.reuse and (s.pinned_investments is not None or fixed or s.first_solution or s.start):
             s = replace(s, reuse=False)
         highs_options = _solve_highs_options(self.run_state, s.solve_name,
                                              baseline=_baseline_highs_options(scaling_mode=s.scaling.mode))
@@ -324,10 +328,7 @@ class LpSolver:
             if s.start:
                 pb.seed_primal(_by_column_name(s.start), frame="user")
             first = s.first_solution and s.solver.name == "highs" and problem_is_mip(pb._vars)
-            own = _RELAXED_OPTIONS if relaxed else _FIRST_OPTIONS if first else {}
-            if s.lower_bound is not None and s.solver.name == "highs" and problem_is_mip(pb._vars) and not _COST_STOPS & highs_options.keys():
-                bound = CostBound(s.lower_bound, float(highs_options.get("mip_rel_gap", _HIGHS_GAP)))
-                own = {**own, "objective_target": (bound.highest + pb._obj_offset) / s.objective_scale}
+            own = {**(_RELAXED_OPTIONS if relaxed else {}), **(_FIRST_OPTIONS if first else {})}
             pb.set_solver_options({**highs_options, **own})
             mark = _no_marks if s.reuse else _rss_marks()
             scaling = self._scale(pb, s, mark)
@@ -399,12 +400,11 @@ class LpSolver:
         # HiGHS refuses to certify (status Unknown), because postsolve left the dual objective slightly inconsistent.  That
         # case is accepted, genuine failures are not, and the message says only what the diagnostics show.
         acceptance = classify_acceptance(sol, ranges_post=scaling.ranges_post, solve_name=s.solve_name,
-                                         highs_options=highs_options if s.solver.name == "highs" else None)
-        if "objective_target" in own and acceptance.accepted and acceptance.model_status == "kObjectiveTarget":
-            acceptance = Acceptance(True, False, f"solve for {s.solve_name} has a solution within the gap that was asked for", None, model_status="kOptimal")
+                                         highs_options=highs_options if s.solver.name == "highs" else None,
+                                         rules_of_user=not (relaxed or first))
         first = first and acceptance.model_status != "kOptimal"
         return SolveOutcome(data, sol, acceptance, reused, highs_options, row_keys, started, ended, scaling.print_line, relaxed, fixed, first,
-                            None if fixed or s.solver.name != "highs" else _cost_bound(sol, highs_options, s.lower_bound))
+                            None if fixed or s.solver.name != "highs" else _cost_bound(sol, highs_options, s.objective_scale))
 
     def _checkpoint(self, s: SolveSettings, stage: str, label: str) -> None:
         if s.memory_recorder is not None:
@@ -423,6 +423,8 @@ class LpSolver:
         from flextool.engine.solve._warm import _apply_warm_updates, _IncompatibleUpdate
 
         if self._warm_problem is None or self._prior_data is None or self._prior_fp != fingerprint:
+            return False
+        if s.relax_integers and _to_relax(self._warm_problem.problem, s.keep_integers):
             return False
         if self._prior_solver_key != solver_key:
             self.run_state.logger.debug(
@@ -644,9 +646,14 @@ class LpSolver:
         run_warnings.warn_grouped("W-0550", solve=s.solve_name, step=step, effect=effect, details=f"in '{s.solve_name}': {exc}")
 
 
+def _to_relax(pb: "Problem", keep: tuple[str, ...]) -> list:
+    """The integer variables of an LP but those of the names *keep*."""
+    return [v for name, v in pb._vars.items() if v.integer and v.frame.height > 0 and name not in keep]
+
+
 def _relax(pb: "Problem", keep: tuple[str, ...]) -> bool:
-    """Make every integer variable of a new LP continuous but those of the names *keep*; whether it had any.  Before the scaling, which leaves integer columns as they are."""
-    integers = [v for name, v in pb._vars.items() if v.integer and v.frame.height > 0 and name not in keep]
+    """Make them continuous in a new LP; whether it had any.  Before the scaling, which leaves integer columns as they are."""
+    integers = _to_relax(pb, keep)
     for v in integers:
         v.integer = False
     return bool(integers)
@@ -662,6 +669,8 @@ def _fix(pb: "Problem", values: "dict[str, pl.DataFrame]") -> None:
     for name, v in pb._vars.items():
         if not v.integer or v.frame.height == 0:
             continue
+        if name not in values:
+            raise ValueError(f"there are no values to fix the integers of {name} to")
         keys = list(v.dims)
         fixed = v.frame.select(keys).join(values[name], on=keys, how="left", maintain_order="left")["value"].to_numpy()
         if len(fixed) != v.frame.height or np.isnan(fixed).any():
@@ -681,17 +690,17 @@ def _by_column_name(values: "dict[str, pl.DataFrame]") -> dict[str, float]:
     return out
 
 
-def _cost_bound(sol, highs_options: dict, known: "float | None") -> "CostBound | None":
-    """The bound that HiGHS proved for a problem with free integers, or the one *known* before where that is higher; None without one or with an option that cuts the
-    search off at a cost."""
+def _cost_bound(sol, highs_options: dict, objective_scale: float) -> "CostBound | None":
+    """The bound that HiGHS proved for a problem with free integers; None without one or with an option that cuts the search off at a cost."""
     if not problem_is_mip(sol._vars) or _COST_STOPS & highs_options.keys():
         return None
-    diagnostics = sol.solve_diagnostics()
+    diagnostics = diagnostics_of(sol)
     gap = getattr(sol, "shim_mip_gap", None) if diagnostics is None else diagnostics.mip_gap
-    cost = sol.obj - sol.obj_offset
-    proved = [] if gap is None or not math.isfinite(gap) else [cost - gap * abs(cost)]
-    lowest = max(proved + ([] if known is None else [known]), default=None)
-    return None if lowest is None else CostBound(lowest, float(highs_options.get("mip_rel_gap", _HIGHS_GAP)))
+    if gap is None or not math.isfinite(gap):
+        return None
+    cost = cost_of(sol)
+    absolute = float(highs_options["mip_abs_gap"]) * objective_scale if "mip_abs_gap" in highs_options else _objective_options.HIGHS_ABSOLUTE_GAP
+    return CostBound(cost - gap * abs(cost), float(highs_options.get("mip_rel_gap", _HIGHS_GAP)), absolute)
 
 
 def _attach_ranges(sol, ranges: "_AutoscaleRangeReport | None") -> None:

@@ -15,36 +15,47 @@ its solution, so nearly all rows are found by cheaper solves:
 2. *The problem itself.*  If its solution breaks no row that is left out, that is the end.
 3. *With the integers fixed* at the last solution, until that breaks no row.  The result is a solution of the problem with all rows.  What 2 proved of the
    lowest cost holds for that problem too, which only has more rows: if the cost is within the gap that was asked for, that is the end.  If not, 2 again, which
-   gets the best of the solutions of 3 to start from, and the bound.
+   gets the best of the solutions of 3 to start from.
 
-1 only suggests rows, whatever comes of it.  Where 2 stopped at a limit of the user (time, nodes), 3 is the end whatever the gap, with the same warning.
+1 only suggests rows, whatever comes of it: no rule of the user on what to accept is for it.
+
+**What is known** stays here, over all solves of the problem itself: the best solution that breaks no row (its integers and its cost) and the highest bound.  Both are in the
+units of the model.  The solver never gets the bound, as it would compare it in units of its own, and "within the gap" is said only from the comparison made here; its
+status is passed on as it is.  A solution that the solver calls the best, but that is not within the gap of what it proved, ends with a warning.
+
+**A limit of the user** (time, nodes) that stops 2 is the end of the solves with free integers.  Its integers are kept and 3 follows; the result is the best solution that breaks no
+row, that of an earlier 3 where this one is worse or there is none, with a warning that has the gap.  Without any the run stops with an error.
+An earlier solution is solved again with its integers fixed: two solutions, each with a HiGHS model, would need the memory of two.
 
 What a caller must keep to: rows are only added, never taken away or changed, and the costs stay as they are.  Else a bound does not hold for the next solve."""
 from __future__ import annotations
 
+import time
 from collections import Counter
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from flextool import run_warnings
 from flextool.engine import _behaviour_changes
-from flextool.engine.solve._orchestration._lp_solver import integer_values
+from flextool.engine.solve._acceptance import Acceptance, near_optimal_enabled
+from flextool.engine.solve._orchestration._lp_solver import cost_of, integer_values
+from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError
+from flextool.engine.solve._subprocess_solve import SolveOutcomeError
 from flextool.run_record import write_log_only
 
 if TYPE_CHECKING:
     import polars as pl
 
-    from flextool.engine.solve._acceptance import Acceptance
     from flextool.engine.solve._orchestration._lp_solver import CostBound, LpSolver, SolveOutcome, SolveSettings
 
 #: The run stops when a sub-solve is not done after this many solves of the problem itself.
 MAX_SOLVES = 30
-#: At most this many solves in a row without integers, or with fixed ones.
+#: At most this many solves in a row without integers, or with fixed ones where solves with free integers can follow.
 MAX_CHEAP = 10
 #: At most this many first solutions before the problem itself is solved.
 MAX_FIRST = 5
-#: Of a relative gap, for the comparison with the one asked for: the rounding of the two costs.
-ROUNDING = 1e-9
+#: A solution that the solver calls optimal can be this much further from the bound than the gap that was asked for, without a warning: the solver's own tolerances.
+TOLERANCE = 1e-6
 
 
 @dataclass(frozen=True)
@@ -84,8 +95,9 @@ class Problem(Protocol):
     def end(self, outcome: "SolveOutcome", ending: Ending) -> None:
         """The solution breaks nothing: say so."""
 
-    def not_done(self, solves: int) -> Exception:
-        """The error after :data:`MAX_SOLVES` solves of the problem, of which the last solution broke rows too."""
+    def not_done(self, solves: int, stopped: str = "") -> Exception:
+        """The error without a solution that breaks no row: after :data:`MAX_SOLVES` solves of the problem, or where a limit *stopped* it (what the solver step
+        said of that) and none was found with its integers fixed either."""
 
 
 def solve_until_done(solver: "LpSolver", problem: Problem, settings: "SolveSettings") -> "tuple[SolveOutcome, list[tuple[float, float]], int]":
@@ -101,9 +113,15 @@ def solve_until_done(solver: "LpSolver", problem: Problem, settings: "SolveSetti
     while True:
         once = _behaviour_changes.once_keys()
         with run_warnings.holding() as held:
-            outcome = solver.solve(problem.data(), replace(settings, **request))
-            spans.append((outcome.started, outcome.ended))
-            request = steps.next(outcome)
+            outcome, begun = None, time.perf_counter()
+            try:
+                outcome = solver.solve(problem.data(), replace(settings, **request))
+            except (SolveOutcomeError, FlexToolSolveOutcomeError) as failed:
+                request = steps.without_solution(failed)
+                spans.append((begun, time.perf_counter()))
+            else:
+                spans.append((outcome.started, outcome.ended))
+                request = steps.next(outcome)
         if not isinstance(request, dict):
             request.print_scaling_line()
             held.show()
@@ -111,7 +129,7 @@ def solve_until_done(solver: "LpSolver", problem: Problem, settings: "SolveSetti
         held.to_run_log(f"solve {len(spans)} of {settings.roll_label}, solved again: ")
         _behaviour_changes.restore_once_keys(once)      # the next solve says it again if it is still so
         # The solution holds a HiGHS model: it goes before the next one is built.
-        del outcome
+        outcome = None
 
 
 #: The kinds of solves, and what is said of them.
@@ -121,20 +139,27 @@ _GOES_ON = "now with free integers"
 _QUICK = ("kSolutionLimit", "kOptimal")
 
 
+def _warning(acceptance: "Acceptance", message: str) -> Acceptance:
+    """The acceptance of a solution that is used without a proof, with the solver's status of the solve that *acceptance* is of."""
+    return replace(acceptance, accepted=True, near_optimal=True, limit_stopped=True, message=message, scaling_hint=None)
+
+
 def _with(kind: str) -> str:
     return f" {kind}" if kind else ""
 
 
-@dataclass(frozen=True)
-class _Integers:
-    """The integers of a solution with free ones, whether that was one of the problem itself, what its solve proved of the lowest cost, its acceptance where a limit of the
-    user stopped it, and how many left-out rows it *broke*."""
+class _Integers(NamedTuple):
+    """The integers of a solution with free ones, and whether that was one of the problem itself."""
 
     values: "dict[str, pl.DataFrame]"
     in_full: bool
-    bound: "CostBound | None"
-    limited: "Acceptance | None"
-    broken: int
+
+
+class _Best(NamedTuple):
+    """A solution of the problem that breaks no row."""
+
+    cost: float
+    values: "dict[str, pl.DataFrame]"
 
 
 class _Steps:
@@ -147,10 +172,13 @@ class _Steps:
         self._cheap = 0             # how many of the last solves in a row were without integers or with fixed ones
         self._relaxed = {"relax_integers": True, "keep_integers": problem.keep_integers}
         self._firsts_left = MAX_FIRST if problem.keep_integers else 0
-        #: The last solution with free integers.
+        #: Of the last solution with free integers, or those of the best where that is the result.
         self._last: "_Integers | None" = None
-        #: ``(cost, integers)`` of the best solution of the problem that breaks no row.
-        self._best: "tuple[float, dict[str, pl.DataFrame]] | None" = None
+        self._best: "_Best | None" = None
+        #: The highest bound that a solve of the problem itself proved.
+        self._bound: "CostBound | None" = None
+        #: Why no solve with free integers follows any more, for the warning, with the acceptance that it goes with.
+        self._stopped: "tuple[Acceptance, str] | None" = None
 
     @property
     def in_full(self) -> int:
@@ -165,16 +193,19 @@ class _Steps:
         kind = (_FIXED if outcome.fixed else _FIRST if outcome.first or outcome.relaxed and self._problem.keep_integers else _RELAXED if outcome.relaxed
                 else _FULL)
         self._solves[kind] += 1
-        if kind == _FULL and not outcome.acceptance.accepted:
-            return outcome
+        if kind == _FULL and outcome.bound is not None and (self._bound is None or outcome.bound.lowest > self._bound.lowest):
+            self._bound = outcome.bound
         which = f"solve {self._solves.total()}{_with(kind)}: {self._problem.size()}, "
         seconds = f"{outcome.ended - outcome.started:.1f} s"
         if not outcome.acceptance.accepted:
-            said = f"{which}no solution in {seconds} ({outcome.acceptance.message}); {_GOES_ON}"
+            if kind == _FULL and not self._can_fall_back:
+                return outcome
+            said = f"{which}no solution in {seconds} ({outcome.acceptance.message})"
+            if kind == _FULL:
+                return self._fall_back(outcome.acceptance, said)
             if kind == _FIXED:
-                self._log(said)
-            else:
-                print(f"{self._problem.title}, {said}", flush=True)
+                return self._fixed_failed(said)
+            print(f"{self._problem.title}, {said}; {_GOES_ON}", flush=True)
             self._firsts_left = 0
             return self._free()
         broken = self._problem.add_broken(outcome)
@@ -184,19 +215,34 @@ class _Steps:
         if kind == _FIXED:
             return self._after_fixed(outcome, broken, said)
         self._log(said)
-        if kind == _FULL and not broken.count:
-            return self._end(outcome)
-        if self.in_full >= MAX_SOLVES:
-            raise self._problem.not_done(self._solves.total())
         return self._after_free(outcome, broken, kind)
 
-    def _after_free(self, outcome: "SolveOutcome", broken: Broken, kind: str) -> dict[str, Any]:
-        """After the problem itself, of which the solution breaks a row, or after a first solution."""
+    def without_solution(self, failed: Exception) -> dict[str, Any]:
+        """After a solve of the problem itself of which the solver gave no result at all: the best solution, or the error goes on."""
+        if not self._can_fall_back:
+            raise failed
+        self._solves[_FULL] += 1
+        return self._fall_back(Acceptance(True, True, str(failed), None), f"solve {self._solves.total()}: {self._problem.size()}, no solution ({failed})")
+
+    def _after_free(self, outcome: "SolveOutcome", broken: Broken, kind: str) -> "dict[str, Any] | SolveOutcome":
+        """After the problem itself or a first solution."""
+        limited = kind == _FULL and outcome.acceptance.limit_stopped
+        if kind == _FULL and not broken.count:
+            if limited and self._best is not None and self._best.cost < cost_of(outcome.solution):
+                return self._fall_back(outcome.acceptance, "an earlier solution costs less")
+            return self._checked(outcome)
+        if not limited and self.in_full >= MAX_SOLVES:
+            if not self._can_fall_back:
+                raise self._problem.not_done(self._solves.total())
+            return self._fall_back(outcome.acceptance, "", f"{self._problem.title}: each of {self.in_full} solves with free integers broke rows that were left out")
         values = integer_values(outcome.solution)
         if not values:          # no integers at all
             return {}
-        self._last = _Integers(values, kind == _FULL, outcome.bound, outcome.acceptance if kind == _FULL and outcome.acceptance.limit_stopped else None, broken.count)
+        self._last = _Integers(values, kind == _FULL)
         self._cheap = 0
+        if limited:
+            self._stopped = outcome.acceptance, (f"{outcome.acceptance.message}  It broke {broken.count} rows that were left out: its integers were kept and the rest was "
+                                                 "solved again")
         if kind == _FIRST and (not broken.count or outcome.acceptance.model_status not in _QUICK):
             self._firsts_left = 0       # it took all the time that the user allows, say: so would the next
         return self._fixed() if broken.count else self._free()
@@ -212,28 +258,69 @@ class _Steps:
     def _after_fixed(self, outcome: "SolveOutcome", broken: Broken, said: str) -> "dict[str, Any] | SolveOutcome":
         self._cheap += 1
         if broken.count:
-            again = self._cheap < MAX_CHEAP
-            self._log(said if again else f"{said}; {_GOES_ON}")
-            return self._fixed() if again else self._free()
+            if self._cheap < (MAX_CHEAP if self._stopped is None else MAX_SOLVES):
+                self._log(said)
+                return self._fixed()
+            return self._fixed_failed(said)
         if not self._last.in_full:
             self._log(f"{said}; {_GOES_ON}")
             return self._free()
-        if self._best is None or outcome.solution.obj < self._best[0]:
-            self._best = outcome.solution.obj, self._last.values
-        bound, above, near = self._last.bound, "", False
-        if bound is not None:
-            gap = bound.gap_of(outcome.solution)
-            above, near = f"at most {gap:.3%} above the lowest cost", gap <= bound.asked + ROUNDING
-            said = f"{said}; {above}"
-        if self._last.limited is not None:
-            self._log(said)
-            message = f"{self._last.limited.message}  It broke {self._last.broken} rows that were left out: its integers were kept and the rest was solved again"
-            return replace(self._end(outcome, above), acceptance=replace(self._last.limited, message=message + (f", {above}." if above else ".")))
-        if near:
+        cost = cost_of(outcome.solution)
+        if self._best is None or cost < self._best.cost:
+            self._best = _Best(cost, self._last.values)
+        above = "" if self._bound is None else self._above(cost)
+        said = f"{said}; {above}" if above else said
+        if self._bound is not None and self._bound.within(cost):
             self._log(said)
             return self._end(outcome, above)
+        earlier_is_better = self._last.values is not self._best.values
+        if earlier_is_better and (self._stopped is not None or self._bound is not None and self._bound.within(self._best.cost)):
+            return self._fall_back(outcome.acceptance if self._stopped is None else self._stopped[0], said)
+        if self._stopped is not None:
+            self._log(said)
+            acceptance, why = self._stopped
+            return replace(self._end(outcome, above), acceptance=_warning(acceptance, why + (f", {above}." if above else ".")))
         self._log(f"{said}; {_GOES_ON}")
         return self._free()
+
+    def _checked(self, outcome: "SolveOutcome") -> "SolveOutcome":
+        """The end with a solution of the problem itself: that it is within the gap is not taken from the solver."""
+        if self._bound is None:
+            return self._end(outcome)
+        cost = cost_of(outcome.solution)
+        above = self._above(cost)
+        if outcome.acceptance.limit_stopped:        # the solver's own message says so
+            return self._end(outcome, above)
+        if self._bound.within(cost) or self._bound.gap_of(cost) <= self._bound.asked + TOLERANCE:
+            return self._end(outcome)
+        said = f"{self._problem.title}: the solver says optimal, but the solution is {above} and not within the gap that was asked for ({self._bound.asked:.3%})."
+        return replace(self._end(outcome, above), acceptance=_warning(outcome.acceptance, said))
+
+    @property
+    def _can_fall_back(self) -> bool:
+        """Whether a solution is known that can be the result without a proof: a user can refuse such."""
+        return self._best is not None and near_optimal_enabled()
+
+    def _fall_back(self, acceptance: "Acceptance", said: str, why: str = "") -> dict[str, Any]:
+        """The best solution is the result, as *why* or the message of *acceptance* tells: solve it again, with its integers fixed."""
+        why = why or acceptance.message
+        self._log(f"{said or why}; now with the integers of the best solution")
+        self._stopped = acceptance, f"{why.rstrip('.')}.  The result is from an earlier solve: the best solution that breaks no row that was left out"
+        self._last, self._cheap = _Integers(self._best.values, True), 0
+        return self._fixed()
+
+    def _fixed_failed(self, said: str) -> dict[str, Any]:
+        """No solution that breaks no row with these integers."""
+        if self._stopped is None:
+            self._log(f"{said}; {_GOES_ON}")
+            return self._free()
+        if self._best is not None and self._last.values is not self._best.values:
+            return self._fall_back(self._stopped[0], said)
+        self._log(said)
+        raise self._problem.not_done(self._solves.total(), self._stopped[0].message)
+
+    def _above(self, cost: float) -> str:
+        return f"at most {self._bound.gap_of(cost):.3%} above the lowest cost"
 
     def _fixed(self) -> dict[str, Any]:
         """The next solve has the integers of the last solution; those that this was solved without stay out."""
@@ -244,8 +331,7 @@ class _Steps:
         if self._firsts_left > 0:
             self._firsts_left -= 1
             return {**self._relaxed, "first_solution": True}
-        bound = self._last.bound if self._last is not None and self._last.in_full else None
-        return {"start": None if self._best is None else self._best[1], "lower_bound": None if bound is None else bound.lowest}
+        return {} if self._best is None else {"start": self._best.values}
 
     def _end(self, outcome: "SolveOutcome", above: str = "") -> "SolveOutcome":
         self._problem.end(outcome, Ending(self._solves.total(), tuple(f"{n}{_with(kind)}" for kind, n in self._solves.items() if kind != _FULL), above))

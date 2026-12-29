@@ -19,6 +19,7 @@ import polars as pl
 import pytest
 
 from flextool.engine import run_chain_from_db
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.solve._orchestration import _lp_solver, _n_1_rounds, _repeated_solves
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
 from flextool.engine.solve._solver_dispatch import problem_is_mip
@@ -210,6 +211,102 @@ def test_a_solve_that_stops_at_a_limit_is_checked_and_says_both(tmp_path_factory
     assert "Stopped at its time limit.  It broke 2 rows that were left out: its integers were kept and the rest was solved again, at most" in caplog.text
 
 
+def _stop_free_solves(monkeypatch, *, after: int, options: dict) -> None:
+    """The solves of the problem itself get *options* of HiGHS, but for the first *after*."""
+    real, real_options, seen = LpSolver.solve, _lp_solver._solve_highs_options, []
+
+    def solve(self, data, settings):
+        free = not settings.relax_integers and settings.fixed_integers is None
+        seen.extend([None] if free else [])
+        with monkeypatch.context() as patch:
+            if free and len(seen) > after:
+                patch.setattr(_lp_solver, "_solve_highs_options", lambda *args, **kwargs: {**real_options(*args, **kwargs), **options})
+            return real(self, data, settings)
+
+    monkeypatch.setattr(LpSolver, "solve", solve)
+
+
+def _overload(price: float) -> list:
+    return ["group", "net", "penalty_n_1_overload", b64(price)]
+
+
+#: HiGHS multiplies every limit by 2**-6 and every cost by 2**2, so it compares costs that are 1/16.
+SCALES = ["solve", SOLVE, "solver_arguments", b64({"index_type": "str", "data": [["user_bound_scale", -6.0], ["user_objective_scale", 2.0]]}, "map")]
+
+
+@pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
+@pytest.mark.parametrize("end", ["the_problem_itself", "within_the_gap", "early", "limit", "limit_with_a_known_one"])
+def test_every_end_is_right_when_highs_scales_the_costs(tmp_path_factory, monkeypatch, solves, capsys, caplog, end, save_memory) -> None:
+    """The hand values of the module text, at other prices.  An overload costs 1000, but where another price is named.
+
+    *the_problem_itself*: 2500, gap 0.  *within_the_gap*: 3010 as in the test above, 81 per MW, 42 % asked.  *early*: 20 % asked and the solution need not be the best, but is within that of 2500.
+    *limit*: the problem itself is stopped (a limit on the number of solutions) at C = 60, and with that 2200 + 10 000 = 12 200 is all there is: 81.97 % above the 2200, or a little more, as
+    HiGHS need not have proved all of it.  *limit_with_a_known_one*: 100 per MW; 2200 + 1000 = 3200 is known, 31.25 % above, and the next solve has no time at all."""
+    if save_memory:
+        monkeypatch.setenv("FLEXTOOL_SAVE_MEMORY", "1")
+    if end == "limit":
+        judge = _lp_solver.classify_acceptance
+
+        def classify(sol, **kwargs):
+            found = judge(sol, **kwargs)
+            free = any(v.integer and np.any(np.asarray(v.col_lower()) != np.asarray(v.col_upper())) for v in sol._vars.values())
+            return dataclasses.replace(found, limit_stopped=True, near_optimal=True, model_status="kSolutionLimit", message="Stopped at its limit.") if free else found
+
+        monkeypatch.setattr(_lp_solver, "classify_acceptance", classify)
+    elif end == "limit_with_a_known_one":
+        _stop_free_solves(monkeypatch, after=1, options={"time_limit": 0.0})
+    model = {"within_the_gap": lambda: _model(_overload(81.0), SCALES, gap=0.42, gb=100.0), "early": lambda: _model(_overload(1000.0), SCALES, gap=0.2),
+             "limit_with_a_known_one": lambda: _model(_overload(100.0), SCALES)}.get(end, lambda: _model(_overload(1000.0), SCALES))()
+    with caplog.at_level("WARNING"):
+        [step] = _run(tmp_path_factory, f"integers_scaled_{end}_{int(save_memory)}", model)
+    kinds, cost, said = [kind for kind, *_rest in solves], 1600.0 * solves[-1][2] / solves[0][2], _said(capsys)[-1]
+    above = float(found[1]) if (found := re.search(r"at most ([\d.]+)% above the lowest cost", said)) else None
+    if end == "the_problem_itself":
+        assert (kinds, above) == (["relaxed", "relaxed", "full", "fixed", "full"], None) and cost == pytest.approx(2500.0, rel=1e-6) and said.startswith("N-1 secure")
+    elif end == "within_the_gap":
+        assert kinds[-1] == "fixed" and kinds.count("full") == 1 and cost == pytest.approx(3010.0, rel=1e-6) and 26.9 < above < 36.9
+    elif end == "early":
+        assert 2500.0 * (1.0 - 1e-6) <= cost <= 2500.0 / 0.8
+    elif end == "limit":
+        assert kinds == ["relaxed", "relaxed", "full", "fixed"] and cost == pytest.approx(12200.0, rel=1e-6) and above == pytest.approx(81.967, abs=0.01)
+        assert "Stopped at its limit.  It broke 2 rows" in caplog.text and f"at most {above:.3f}% above the lowest cost." in caplog.text
+    else:
+        assert kinds == ["relaxed", "relaxed", "full", "fixed", "full", "fixed"] and cost == pytest.approx(3200.0, rel=1e-6) and above == pytest.approx(31.25, abs=0.01)
+        assert "hit the time limit" in caplog.text and "The result is from an earlier solve" in caplog.text and _outputs(step)["gC"] == 60.0
+    if not save_memory:
+        # 1e-6 of the objective that HiGHS gets, whatever it multiplies that by.
+        assert step.solution.highs.getOptionValue("mip_abs_gap")[1] == pytest.approx(1e-6 / 16.0)
+
+
+def test_a_large_limit_elsewhere_changes_nothing(tmp_path_factory, solves, capsys) -> None:
+    """A node beside the network with a demand of 1e7 MW at 0.001 CUR/MWh, 10 000 CUR per hour: autoscale then scales the limits by itself."""
+    entities, values = _model(_overload(1000.0))
+    entities += [["node", "far", None], ["unit", "large", None], ["unit__outputNode", ["large", "far"], None]]
+    values += [["node", "far", "node_type", b64("balance")], ["node", "far", "inflow", b64(-1e7)], ["node", "far", "penalty_up", b64(100.0)], ["node", "far", "penalty_down", b64(100.0)],
+               ["unit", "large", "existing", b64(1e7)], ["unit", "large", "conversion_method", b64("none")], ["unit__outputNode", ["large", "far"], "other_operational_cost", b64(0.001)]]
+    [step] = _run(tmp_path_factory, "integers_large", (entities, values))
+    assert int(step.solution.highs.getOptionValue("user_bound_scale")[1]) < 0
+    assert 11600.0 * solves[-1][2] / solves[0][2] == pytest.approx(12500.0, rel=1e-6) and _outputs(step) == {"gA": 50.0, "gB": 30.0, "gC": 0.0}
+    assert _said(capsys)[-1].startswith("N-1 secure after 5 solves ")
+
+
+def test_a_limit_without_a_secure_solution_stops_the_run(tmp_path_factory, monkeypatch, solves) -> None:
+    """The problem itself stops at a limit, and with its integers fixed the solver finds nothing: an error that says so, and no more solves with free integers."""
+    judge = _lp_solver.classify_acceptance
+
+    def classify(sol, **kwargs):
+        found = judge(sol, **kwargs)
+        if not any(v.integer for v in sol._vars.values()):
+            return found
+        free = any(v.integer and np.any(np.asarray(v.col_lower()) != np.asarray(v.col_upper())) for v in sol._vars.values())
+        return dataclasses.replace(found, accepted=free, limit_stopped=free, near_optimal=free, model_status="kTimeLimit", message="Stopped at its time limit.")
+
+    monkeypatch.setattr(_lp_solver, "classify_acceptance", classify)
+    with pytest.raises(FlexToolConfigError, match="no secure solution after 4 solves with the violated outages.  A limit stopped the solve with integers: Stopped at its time limit."):
+        _run(tmp_path_factory, "integers_limit_error", _model())
+    assert [kind for kind, *_rest in solves] == ["relaxed", "relaxed", "full", "fixed"]
+
+
 def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, monkeypatch) -> None:
     """Plants whose large-failure reserve goes by units online (*exact_subunit*, *full_subunit_when_online*), a link that carries power one way at a time and V2: without
     integers it is the LP of the same variables and rows, not that of *full_subunit_always*, which a solve gets whose user leaves the integers out.  Its cost is a lower bound; with the integers fixed at
@@ -241,13 +338,11 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
         found["fixed"] = fixed.fixed, fixed.solution.obj, _lp_solver.integer_values(fixed.solution)
         found["integers"] = integers
         found["started"] = variant(start=integers).solution.obj
-        # A bound of 1 % below: within the gap of 0 only the best is; within one of 2 % the start itself, at once.
-        real_options = _lp_solver._solve_highs_options
-        with monkeypatch.context() as patch:
-            patch.setattr(_lp_solver, "_solve_highs_options", lambda *args, **kwargs: {**real_options(*args, **kwargs), "mip_rel_gap": 0.02})
-            low = 0.99 * (best.solution.obj - best.solution.obj_offset)
-            stopped = variant(start=integers, lower_bound=low)
-            found["stopped"] = stopped.acceptance, stopped.bound.gap_of(stopped.solution), stopped.bound.lowest >= low, stopped.partial
+        with pytest.raises(ValueError, match="no values to fix the integers of v_exact_forward"):
+            variant(fixed_integers={name: frame for name, frame in integers.items() if name != "v_exact_forward"})
+        # The next solve can use a kept LP with the same data again, but not for its relaxation.
+        first, same, other = variant(reuse=True), variant(reuse=True), variant(reuse=True, relax_integers=True)
+        found["reused"] = [(outcome.reused, outcome.relaxed) for outcome in (first, same, other)], other.solution.obj
         return best
 
     monkeypatch.setattr(LpSolver, "solve", solve)
@@ -259,8 +354,7 @@ def test_what_changes_without_integers_and_with_fixed_ones(tmp_path_factory, mon
     assert (found["some"][0], found["some"][2]) == (True, {"v_exact_forward"}) and relaxed[1] <= found["some"][1] * (1.0 + 1e-9) and found["some"][1] < best[1]
     assert relaxed[4] is None and best[4].asked == 0.0 and best[4].lowest == pytest.approx(best[1], rel=1e-6)
     assert found["fixed"][1] == pytest.approx(best[1], rel=1e-7) and found["started"] == pytest.approx(best[1], rel=1e-7)
-    acceptance, gap, higher, partial = found["stopped"]
-    assert (acceptance.accepted, acceptance.model_status, acceptance.limit_stopped) == (True, "kOptimal", False) and gap <= 0.02 and higher and not partial
+    assert found["reused"] == ([(False, False), (True, False), (False, True)], pytest.approx(relaxed[1], rel=1e-7))
     assert all(frame.equals(found["fixed"][2][name]) for name, frame in found["integers"].items())
 
 

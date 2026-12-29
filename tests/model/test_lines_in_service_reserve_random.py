@@ -425,6 +425,17 @@ def test_a_plant_without_a_limit(tmp_path_factory, method) -> None:
     assert cost == pytest.approx(min(_every_set(2505).values()), rel=1e-6) and whole == {"q2505l3": 1.0}
 
 
+@pytest.mark.parametrize("seed", [1166, 1198])
+def test_repeated_solves_where_highs_scales_the_costs(tmp_path_factory, seed) -> None:
+    """The plants without a limit make autoscale use scales of HiGHS.  In 1198 the repeated solves once ended 5 % above the lowest cost: a bound was given to HiGHS without them."""
+    step = _solved(tmp_path_factory, "violated_constraints", seeds=(seed,))
+    [(cost, whole, _missing)] = _found(step, (seed,)).values()
+    cost_of = _every_set(seed)
+    assert cost == pytest.approx(min(cost_of.values()), rel=1e-6) and cost_of[tuple(round(n) for n in whole.values())] == pytest.approx(cost, rel=1e-6)
+    scales = [step.solution.highs.getOptionValue(name)[1] for name in ("user_bound_scale", "user_objective_scale")]
+    assert min(scales) < 0
+
+
 def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
     whole, relaxed = (_found(_solved(tmp_path_factory, "all_constraints", extra)) for extra in ((), [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]))
     assert all(relaxed[seed][0] <= whole[seed][0] * (1.0 + 1e-6) for seed in SEEDS)

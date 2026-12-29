@@ -27,6 +27,7 @@ import pytest
 
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import line_report, lost_report
+from flextool.engine.solve._orchestration._lp_solver import LpSolver
 from tests.engine._unit_db import RunCache, b64, utf8
 from tests.model._n_1_db import SOLVE, STEPS, by_index, names
 from tests.model.test_lines_in_service_random import PER_YEAR
@@ -256,16 +257,48 @@ def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory) -> None:
     assert every.flex_data.n_1_rows is None and some.flex_data.n_1_rows.height > 0
 
 
+def _start_ups(seeds: list[int]) -> list:
+    """Two units at each node, each off or at half of its size or more."""
+    return [["unit", f"{n}u", key, b64(value)] for seed in seeds for net in [_network(seed)] for n in net["nodes"] for key, value in (
+        ("existing", 2.0), ("virtual_unitsize", net["size"][n] / 2.0), ("startup_method", "integer"), ("startup_cost", 5.0),
+        ("conversion_method", "min_load_efficiency"), ("min_load", 0.5), ("efficiency_at_min_load", 1.0), ("efficiency", 1.0))]
+
+
 def test_units_that_start_up_beside_lines_in_whole_units(tmp_path_factory) -> None:
     """Two units at each node, each off or at half of its size or more: the integers of both kinds in one problem."""
     seeds = list(SEEDS)[:3]
-    units = [["unit", f"{n}u", key, b64(value)] for seed in seeds for net in [_network(seed)] for n in net["nodes"] for key, value in (
-        ("existing", 2.0), ("virtual_unitsize", net["size"][n] / 2.0), ("startup_method", "integer"), ("startup_cost", 5.0),
-        ("conversion_method", "min_load_efficiency"), ("min_load", 0.5), ("efficiency_at_min_load", 1.0), ("efficiency", 1.0))]
+    units = _start_ups(seeds)
     every, some = (_solved(tmp_path_factory, method, units, seeds) for method in ("all_constraints", "violated_constraints"))
     assert some.obj == pytest.approx(every.obj, rel=1e-7)
     assert some.obj > _solved(tmp_path_factory, seeds=seeds).obj * (1.0 + 1e-6)
     assert some.flex_data.n_1_rows.height > 0
+
+
+def test_the_search_stops_at_first_solutions_whatever_the_user_accepts(tmp_path_factory, monkeypatch) -> None:
+    """Of a problem with lines and start-ups the search for rows leaves the start-ups out **and** stops at the first solution.  FLEXTOOL_ACCEPT_NEAR_OPTIMAL=0 is a
+    rule for results, and a first solution is none: the search goes on with it, and the result is optimal."""
+    seen, real, line = [], LpSolver.solve, LpSolver._solver_args_line
+
+    def solve(self, data, settings):
+        outcome = real(self, data, settings)
+        seen.append((settings.first_solution, outcome.relaxed, outcome.acceptance.accepted, outcome.acceptance.model_status))
+        return outcome
+
+    def args(self, pb, settings, commercial, own):
+        assert (own.get("mip_max_improving_sols"), own.get("solver")) == ((1 if settings.first_solution else None), "ipm" if settings.relax_integers else None)
+        return line(self, pb, settings, commercial, own)
+
+    seeds = list(SEEDS)[:3]
+    every = _solved(tmp_path_factory, "all_constraints", _start_ups(seeds), seeds)
+    monkeypatch.setattr(LpSolver, "solve", solve)
+    monkeypatch.setattr(LpSolver, "_solver_args_line", args)
+    monkeypatch.setenv("FLEXTOOL_ACCEPT_NEAR_OPTIMAL", "0")
+    # In a cache of its own: the run must not be that of another test.
+    monkeypatch.setitem(globals(), "_RUNS", RunCache())
+    some = _solved(tmp_path_factory, "violated_constraints", _start_ups(seeds), seeds)
+    firsts = [entry for entry in seen if entry[0]]
+    assert len(firsts) > 1 and all(entry[1:3] == (True, True) for entry in firsts) and "kSolutionLimit" in {entry[3] for entry in firsts}
+    assert some.obj == pytest.approx(every.obj, rel=1e-7)
 
 
 @METHODS
