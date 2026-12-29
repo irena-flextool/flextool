@@ -150,8 +150,8 @@ def test_dc_power_flow_descriptions_state_the_checks(migrated) -> None:
             return db.get_item("parameter_definition", entity_class_name=cls, name=name)["description"]
 
         assert text("connection", "reactance").endswith(
-            "- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n"
+            "- An AC line (modelled with the DC power flow) needs a value **above 0**: no value, 0 or a negative value is an input error.\n"
             "- Constant.")
-        assert "Each **connected network** of DC power-flow lines has one reference node." in text(
+        assert "Each **connected network** of AC lines has one reference node." in text(
             "group", "reference_node")
         assert text("group", "transfer_method") == _EDITED

@@ -71,7 +71,8 @@ def _limit_errors(what: str, method: str, size: float, limits: dict[str, dict[st
             if word == "retire" and method in INVEST_NOT_ALLOWED and math.floor(most_existing + _EPS) * size < high:
                 high, text = math.floor(most_existing + _EPS) * size, f"the whole units of existing, {most_existing:g} units"
             parts = _parts(existing, period) if word == "cumulative" else {0.0}
-            if not any(_units_between(low, high, size, part) for part in parts):
+            # A minimum above its maximum is an error of its own (validate_basic_sanity).
+            if low <= _at(highs, period, math.inf) and not any(_units_between(low, high, size, part) for part in parts):
                 errors.append(
                     f"{what} has capacity_integrality_method integer and units of {size:g} MW (virtual_unitsize), but no whole number "
                     f"of units is between {low_name} {low:g} MW and {text}{f' in period {period}' if period else ''}. Change the "

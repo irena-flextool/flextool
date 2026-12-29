@@ -2421,7 +2421,7 @@
         null
       ],
       null,
-      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_n_0`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n- Constant.",
+      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_n_0`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- An AC line (modelled with the DC power flow) needs a value **above 0**: no value, 0 or a negative value is an input error.\n- Constant.",
       "network"
     ],
     [
