@@ -7,8 +7,8 @@ the network as it is, after every outage that leaves it whole, and, after an out
 exactly what is replaced.  It is written from the rules in ``docs/reference/groups.md`` and ``reserves.md``.  Both give the least cost of the
 dispatch, the reserve shortfalls and the overloads.
 
-The networks are trees of 4 to 6 nodes with one or two lines more, so that most have several lines that split them, with lines of one or two circuits (that
-may fail together) and lines out of service in a step.  Every node's own unit holds upward and downward reserve, and one of them can fail; each line has a ratio at none, one
+The networks are trees of 4 to 6 nodes with one or two lines more, so that most have several lines that split them, with lines of one to three circuits (that
+may fail together), of which ``availability`` leaves any number in service in a step, also one, whose outage then splits the network, or none.  Every node's own unit holds upward and downward reserve, and one of them can fail; each line has a ratio at none, one
 or both ends, upward or downward, and some hold upward reserve themselves, which replaces nothing."""
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from flextool.engine.output._n_1_report import largest_uncovered, line_report, l
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8
 from tests.model._n_1_db import ROLLING, STEPS
-from tests.model.test_n_1_random_networks import LAST_RESORT, METHODS, PENALTY, _database, _joined, _outages
+from tests.model.test_n_1_random_networks import LAST_RESORT, METHODS, PENALTY, _database, _joined, _outages, in_service
 
 pytestmark = pytest.mark.solver
 
@@ -42,13 +42,13 @@ def _network(seed: int, *, coarse: bool = False) -> dict:
     pairs = [(nodes[i], nodes[rng.randrange(i)]) for i in range(1, len(nodes))] + [tuple(rng.sample(nodes, 2)) for _ in range(rng.randint(1, 2))]
     lines = {}
     for i, ends in enumerate(pairs):
-        circuits, ends = rng.choice((1, 1, 2)), rng.sample(ends, 2)
+        circuits, ends = rng.choice((1, 2, 3)), rng.sample(ends, 2)
         where = {"none": (), "one": ends[:1], "both": ends}[rng.choice(("none", "one", "both", "both"))]
         need = {(n, ud): rng.choice((0.5, 1.0, 1.0, 1.2)) for n in where for ud in ("up", "down") if ud == "up" or rng.random() < 0.4}
         lines[f"s{seed}l{i}"] = {
             "ends": ends, "x": round(rng.uniform(0.05, 0.4), 3), "circuits": circuits, "mw": round(rng.uniform(40.0, 120.0) / circuits, 1),
-            "together": circuits == 2 and rng.random() < 0.6, "ratio": rng.choice((1.0, round(rng.uniform(1.0, 1.6), 2))),
-            "available": {t: 0.0 if rng.random() < 0.08 else round(rng.uniform(0.7, 1.0), 2) for t in STEPS},
+            "together": circuits > 1 and rng.random() < 0.6, "ratio": rng.choice((1.0, round(rng.uniform(1.0, 1.6), 2))),
+            "available": {t: 0.0 if rng.random() < 0.08 else round(rng.uniform(0.7 if circuits == 1 else 0.2, 1.0), 2) for t in STEPS},
             "need": need, "holds": ends[0] if (ends[0], "up") in need and rng.random() < 0.3 else None}
     return {"nodes": nodes, "lines": lines, "fails": rng.choice(nodes), "coarse": set(nodes) if coarse else set(), "name": f"s{seed}",
             "share": {n: {ud: round(rng.uniform(0.1, 0.8), 2) for ud in ("up", "down")} for n in nodes},
@@ -85,7 +85,7 @@ def _model(networks: list[dict], method: str) -> tuple[list, list]:
 def _least_cost(net: dict, step: str) -> tuple[float, float, float]:
     """The least cost of the network in the step, CUR/h, its shortfalls and its overloads, MW."""
     lines = {name: line for name, line in net["lines"].items() if line["available"][step] > 0.0}
-    whole, split = _outages(lines)
+    whole, split = _outages(lines, step)
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
 
@@ -169,7 +169,7 @@ def _least_cost(net: dict, step: str) -> tuple[float, float, float]:
             sign = 1.0 if ud == "up" else -1.0
             loses = sign * into(name, u) * ratio        # × the flow: the loss at u, below 0 where the line brings nothing there
             if name not in splitting:
-                part = 1.0 / max(1.0, line["circuits"] * line["available"][step])
+                part = 1.0 / in_service(line, step)
                 enough = {held[n, ud]: net["reliability"][n] for n in net["nodes"]} | {short[ud]: 1.0, flow[name]: -part * loses}
                 if ud == "up":
                     enough |= {c: 1.0 - part if other == name else 1.0 for other, c in of_line.items()}
@@ -208,7 +208,7 @@ def test_the_cost_is_that_of_a_power_flow_of_each_part(tmp_path_factory, method)
     lost = _by(lost_report(d, sol, Steps(d, None)), "lost", "outage", "time")
     line_flow = _by(utf8(sol.value("v_flow")), "value", "p", "source", "t")
     back = _by(utf8(sol.value("v_flow_back")), "value", "p", "source", "t")
-    shorts = overloads = replaced = 0
+    shorts = overloads = replaced = alone = 0
     for net in networks:
         for t in STEPS:
             expected, missing, over = _least_cost(net, t)
@@ -217,17 +217,19 @@ def test_the_cost_is_that_of_a_power_flow_of_each_part(tmp_path_factory, method)
             cost += sum(generation[f"{n}u", t] * net["cost"][n] + generation[f"{n}x", t] * LAST_RESORT for n in net["nodes"])
             assert cost == pytest.approx(expected, rel=1e-6), (net["name"], t)
             shorts, overloads = shorts + (missing > 1e-6), overloads + (over > 1e-6)
-            in_service = {name: line for name, line in net["lines"].items() if line["available"][t] > 0.0}
-            for name, _share in _outages(in_service)[1]:
+            there = {name: line for name, line in net["lines"].items() if line["available"][t] > 0.0}
+            for name, _share in _outages(there, t)[1]:
                 line = net["lines"][name]
                 a, b = line["ends"]
                 mw = (line_flow[name, a, t] - back.get((name, a, t), 0.0)) * unitsize(step, name)
                 if short.get((f"{net['name']}area", "up", t), 0.0) < 1e-6:
                     ratio = line["need"].get((b if mw > 0.0 else a, "up"), 0.0)
-                    called = name + ("__all_circuits" if line["circuits"] == 2 else "")
+                    called = name + ("__all_circuits" if in_service(line, t) > 1.0 else "")
+                    alone += line["circuits"] > 1 and in_service(line, t) == 1.0
                     assert lost[called, t] == pytest.approx(max(1.0 - ratio, 0.0) * abs(mw), abs=1e-3), (called, t)
                     replaced += ratio > 0.0 and abs(mw) > 1.0
     assert 0 < shorts < 2 * len(networks) and 0 < overloads < 2 * len(networks) and replaced > 10, (shorts, overloads, replaced)
+    assert alone > 3        # the last circuit in service of a line of several
     assert largest_uncovered(d, sol) is not None
 
 

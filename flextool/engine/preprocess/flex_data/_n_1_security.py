@@ -2,8 +2,10 @@
 
 The lists of lines and outages come from the input derivation (``input/n_1_monitored``, ``input/n_1_outage``, ``input/n_1_injection``); the factors
 (:mod:`._n_1_factors`) are those of the lines in service: a *case* c of a period is one set of lines and ``is_DC`` links in
-service in some of its steps (lines: ``dc_line_period`` without ``dc_line_out``; links by the same rule).  What is not in service
-is no outage.  FlexData fields:
+service in some of its steps (lines: ``dc_line_period`` without ``dc_line_out``; links by the same rule), with one number n of circuits or
+units of each that fails by one of them (``_line_capacity.units_in_service``, the number that the reserve requirement has too).  1 / n of the
+line fails, and at n = 1 all of it, which can split the network; its susceptance is that of the whole line, whatever n is.  What is not in
+service is no outage.  FlexData fields:
 
 * ``n_1_case`` ``(d, t, c)``: the case of each step, numbered from 0 in each period.
 * ``n_1_pair`` ``(p, o, d, c, own, factor, share)``: the flow of line p after outage o is ``own · f[p] + factor · f[o]`` with the
@@ -36,20 +38,21 @@ The name of an outage o is the name of what fails, with ``__all_circuits`` when 
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import lru_cache
+
 import numpy as np
 import polars as pl
 
 from flextool import run_warnings
-from flextool.engine.input._axis_enums import frame_of, utf8_select
+from flextool.engine.input._axis_enums import utf8_select
 from flextool.engine.preprocess._line_graph import bridges, network_of
 from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.preprocess.flex_data._coarse import _dc_arcs_utf8, _frame_values
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._dc_network import steps_out
-from flextool.engine.preprocess.flex_data._line_capacity import in_network, line_capacity
+from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, former_count, in_network, line_capacity, units_in_service
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, outage_factors, transfer_factors
-from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
-from flextool.engine.preprocess.params._run_calendar import read_run_calendar
 from flextool.engine.preprocess.params._direct._common import _filter_param_by_periods
 from flextool.engine.preprocess.params._direct._groups import pdGroup_penalty_n_1_overload_from_source
 from flextool.engine.preprocess.params._direct._process import p_post_outage_rating_ratio_from_source
@@ -63,48 +66,46 @@ _AREA = {"n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "area": pl.Int64}
 _PAIR = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
 
 
-def _circuits(flex_data: FlexData, provider, source, lines: set[str]) -> dict[tuple[str, str], float]:
-    """``{(line, period): number of circuits}`` of the *lines* (at least 1): the user's ``existing`` of the period, which
-    is what ``reactance`` describes, whatever the solves build or retire and also after the end of its lifetime.  Where
-    it is 0 or missing (the line has capacity by another route) that of the last period before with a count; no entry
-    without one.  A forecast branch period has the count of its period."""
-    given = (_per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0)
-             .select(pl.col("e").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value", "is_scalar")
-             .filter(pl.col("e").is_in(sorted(lines))).collect())
-    constant = {e: v for e, _d, v, scalar in given.iter_rows() if scalar}
-    by_period: dict[str, dict[str, float]] = {}
-    for e, d, v, scalar in given.iter_rows():
-        if not scalar:
-            by_period.setdefault(e, {})[d] = v
-    periods = flex_data.dt["d"].cast(pl.Utf8).unique(maintain_order=True).to_list()
-    calendar = read_run_calendar(provider)
-    order = sorted(calendar.years, key=calendar.years.get) if calendar is not None else periods
-    branches = utf8_select(flex_data.period_branch_full, ("d", "b"))
-    anchor = dict(branches.select("b", "d").iter_rows()) if branches is not None else {}
-    out: dict[tuple[str, str], float] = {}
-    for d in periods:
-        own = d if d in order else anchor.get(d, d)
-        until = order[:order.index(own) + 1] if own in order else [own]
-        for e in lines:
-            counts = by_period.get(e, {})
-            count = constant.get(e) or next((counts[x] for x in reversed(until) if x in counts), None)
-            if count is not None:
-                out[e, d] = max(1.0, float(count))
+@dataclass(frozen=True)
+class _Topology:
+    """The network of one set of lines in service."""
+
+    lines: tuple[tuple[str, str, str, float], ...]      # (name, first node, second node, susceptance), by name
+    phi: np.ndarray                                     # Φ[line, node]
+    between: np.ndarray                                 # φ[line, line]
+    whole: tuple[np.ndarray, np.ndarray, np.ndarray]    # of the outage of each line as a whole: the share that fails, λ and μ
+    splitting: set[str]                                 # the lines whose outage splits it
+    network: dict[str, str]                             # {node: the first node of its connected part}
+    transfers: "pl.DataFrame | None"                    # n_1_transfer (p, n, value); None without injection outages
+
+
+def _with_former_count(flex_data: FlexData, provider, source) -> None:
+    """Set ``p_connection_former_count`` of the lines and links that fail by one unit, in the N-1 outages or for a large-failure reserve."""
+    outages = _provider_get(provider, "input/n_1_outage")
+    members = [] if outages is None else outages.filter(pl.col("kind").is_in([CIRCUIT, LINK_UNIT]))["process"].to_list()
+    failing = flex_data.process_reserve_failing_unit
+    if failing is not None:
+        others = _frame_values(flex_data.process_unit, "p") | _frame_values(flex_data.storage_internal_entity, "e")
+        members += [p for p in failing["p"].cast(pl.Utf8).to_list() if p not in others]
+    if members:
+        flex_data.p_connection_former_count = former_count(flex_data, provider, source, set(members))
+
+
+def _units(flex_data: FlexData, by_unit: pl.DataFrame) -> dict[tuple[str, str], dict[str, float]]:
+    """``{(period, time): {line or link: number of units in service}}`` of *by_unit* ``(process)``, those that fail by one unit, where more than one
+    is (``_line_capacity.units_in_service``)."""
+    units = units_in_service(flex_data, by_unit.select(p="process").unique())
+    out: dict[tuple[str, str], dict[str, float]] = {}
+    if units is not None:
+        for p, d, t, n in units.filter(pl.col("value") > ONE_UNIT).select(*"pdt", "value").collect().sort("d", "t", "p").iter_rows():
+            out.setdefault((d, t), {})[p] = n
     return out
 
 
-def _link_units(flex_data: FlexData) -> dict[tuple[str, str], float]:
-    """``{(process, period): number of units}`` of ``p_process_existing_count`` (what earlier solves built included), at
-    least 1."""
-    frame = frame_of(flex_data.p_process_existing_count)
-    if frame is None:
-        return {}
-    return {(p, d): max(1.0, float(n))
-            for p, d, n in frame.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value").iter_rows()}
-
-
-def _cases(flex_data: FlexData, links: set[str]) -> tuple[pl.DataFrame, list[tuple[str, int, frozenset[str]]]]:
-    """``n_1_case`` and ``(period, case, lines and links in service)`` of every case."""
+def _cases(flex_data: FlexData, links: set[str], units: dict[tuple[str, str], dict[str, float]]
+           ) -> tuple[pl.DataFrame, list[tuple[str, int, frozenset[str], tuple[tuple[str, float], ...]]]]:
+    """``n_1_case`` and ``(period, case, lines and links in service, those of more than one unit with their number)`` of every case; *units*:
+    :func:`_units`."""
     link_period = line_capacity(flex_data, pl.DataFrame({"p": sorted(links)}, schema={"p": pl.Utf8})).filter(in_network())
     there: dict[str, set[str]] = {}
     for p, d in (*flex_data.dc_line_period.select(pl.col("p", "d").cast(pl.Utf8)).iter_rows(), *link_period.select("p", "d").iter_rows()):
@@ -113,17 +114,29 @@ def _cases(flex_data: FlexData, links: set[str]) -> tuple[pl.DataFrame, list[tup
     for frame in (flex_data.dc_line_out, steps_out(flex_data, link_period)):
         for p, d, t in () if frame is None else frame.select(pl.col("p", "d", "t").cast(pl.Utf8)).iter_rows():
             out.setdefault((d, t), set()).add(p)
-    number: dict[tuple[str, frozenset[str]], int] = {}
+    number: dict[tuple[str, frozenset[str], tuple[tuple[str, float], ...]], int] = {}
     count: dict[str, int] = {}
     rows = []
     for d, t in flex_data.dt.select(pl.col("d", "t").cast(pl.Utf8)).iter_rows():
-        key = (d, frozenset(there.get(d, set()) - out.get((d, t), set())))
+        in_service = frozenset(there.get(d, set()) - out.get((d, t), set()))
+        key = (d, in_service, tuple((p, n) for p, n in units.get((d, t), {}).items() if p in in_service))
         if key not in number:
             number[key] = count.setdefault(d, 0)
             count[d] += 1
         rows.append((d, t, number[key]))
     return (pl.DataFrame(rows, schema={"d": pl.Utf8, "t": pl.Utf8, "c": pl.Int64}, orient="row"),
-            [(d, c, in_service) for (d, in_service), c in sorted(number.items(), key=lambda x: (x[0][0], x[1]))])
+            [(d, c, in_service, several) for (d, in_service, several), c in sorted(number.items(), key=lambda x: (x[0][0], x[1]))])
+
+
+def _note_unlisted(flex_data: FlexData, unlisted: pl.DataFrame, splits: dict[str, set[tuple[str, int]]], steps: pl.DataFrame) -> None:
+    """Name the lines *unlisted* (``input/n_1_unlisted``) whose outage splits the network in some step: *splits*, the cases ``(d, c)`` in which
+    no other line joins their ends, there with one circuit in service or with all of them failing together."""
+    units = _units(flex_data, unlisted.filter("by_unit"))
+    together = set(unlisted.filter("together")["process"].to_list())
+    names = [p for p, cases in sorted(splits.items())
+             if p in together or any((d, c) in cases and p not in units.get((d, t), {}) for d, t, c in steps.iter_rows())]
+    if names:
+        run_warnings.note("W-0412", names, per_run=True)
 
 
 def _susceptances(flex_data: FlexData) -> dict[str, float]:
@@ -140,8 +153,9 @@ def _link_arcs(flex_data: FlexData, links: set[str], nodes: set[str]) -> pl.Data
 
 
 def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
-    """Set the N-1 fields (module docstring) after :func:`._dc_network.apply_dc_network`.  Nothing without a group with
-    ``transfer_method`` *dc_power_flow_n_1*."""
+    """Set the N-1 fields (module docstring) after :func:`._dc_network.apply_dc_network`, without a group with ``transfer_method``
+    *dc_power_flow_n_1* only ``p_connection_former_count``, which the reserve reads too."""
+    _with_former_count(flex_data, provider, source)
     monitored = _provider_get(provider, "input/n_1_monitored")
     outages = _provider_get(provider, "input/n_1_outage")
     arcs = _dc_arcs_utf8(flex_data)
@@ -155,8 +169,6 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     link_arcs = _link_arcs(flex_data, links, set(nodes))
     link_ends = {p: (min(s, k), max(s, k)) for p, s, k in link_arcs.select("p", "source", "sink").iter_rows()}
     susceptance = _susceptances(flex_data) if arcs.height > 0 else {}
-    link_units = _link_units(flex_data)
-    circuits = _circuits(flex_data, provider, source, set(arcs["p"].to_list()))
     line_arcs = arcs.select("p", "source", "sink", sign=pl.lit(1.0))
     failing_arcs: dict[str, list[tuple]] = {}
     for p, *arc in pl.concat([line_arcs, link_arcs]).iter_rows():
@@ -164,6 +176,8 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     pairs: list[pl.DataFrame] = []
     unaffected: dict[tuple[str, str, int], str] = {}
     split: dict[str, None] = {}
+    splits_unlisted: dict[str, set[tuple[str, int]]] = {}
+    unlisted = _provider_get(provider, "input/n_1_unlisted")
     split_rows: list[tuple] = []
     injections = _injections(flex_data, provider)
     kinds: dict[str, str] = dict(injections.filter(~pl.col("splits")).select("outage", "kind").iter_rows())
@@ -175,24 +189,39 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
     at_risk = monitored.join(injections.select("group").unique(), on="group", how="semi")["process"].unique().to_list()
     areas: list[tuple] = []
     transfers: list[pl.DataFrame] = []
-    steps, cases = _cases(flex_data, links)
-    for d, c, in_service in cases:
+    steps, cases = _cases(flex_data, links, _units(flex_data, outages.filter(pl.col("kind").is_in([CIRCUIT, LINK_UNIT]))))
+
+    @lru_cache(maxsize=64)
+    def topology(in_service: frozenset[str]) -> _Topology:
+        """The network of the lines *in_service*, whatever number of circuits they have."""
         there = arcs.filter(pl.col("p").is_in(sorted(in_service))).sort("p")
         lines = tuple((p, s, k, susceptance[p]) for p, s, k in there.select("p", "source", "sink").iter_rows())
-        row = {name: r for r, (name, *_rest) in enumerate(lines)}
         phi = transfer_factors(nodes, lines)
         between = phi[:, [at[s] for _p, s, _k, _b in lines]] - phi[:, [at[k] for _p, _s, k, _b in lines]]
         whole = np.ones(len(lines))
-        one_circuit = np.array([1.0 / circuits.get((name, d), 1.0) for name, *_rest in lines])
-        # The share that fails, and the factors of it, of one circuit of each line and of each line as a whole.
-        failing_share = {CIRCUIT: (one_circuit, *outage_factors(between, one_circuit)),
-                         LINE: (whole, *outage_factors(between, whole))}
-        splitting = bridges([(p, s, k) for p, s, k, _b in lines])
-        network = network_of(nodes, [(s, k) for _p, s, k, _b in lines])
+        return _Topology(lines, phi, between, (whole, *outage_factors(between, whole)), bridges([(p, s, k) for p, s, k, _b in lines]),
+                         network_of(nodes, [(s, k) for _p, s, k, _b in lines]),
+                         _transfers([name for name, *_rest in lines], nodes, phi, at_risk) if injections.height > 0 else None)
+
+    @lru_cache(maxsize=64)
+    def of_one_circuit(in_service: frozenset[str], several: tuple[tuple[str, float], ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The share that fails of each line with one circuit, and the factors of it."""
+        net, units = topology(in_service), dict(several)
+        share = np.array([1.0 / units.get(name, 1.0) for name, *_rest in net.lines])
+        return (share, *outage_factors(net.between, share))
+
+    for d, c, in_service, several in cases:
+        net, units = topology(in_service), dict(several)
+        lines, phi, splitting, network = net.lines, net.phi, net.splitting, net.network
+        row = {name: r for r, (name, *_rest) in enumerate(lines)}
+        failing_share = {CIRCUIT: of_one_circuit(in_service, several), LINE: net.whole}
+        one_circuit = failing_share[CIRCUIT][0]
         if injections.height > 0:
             number = {first: a for a, first in enumerate(sorted(set(network.values())))}
             areas += [(n, d, c, number[network[n]]) for n in nodes]
-            transfers.append(_transfers([name for name, *_rest in lines], nodes, phi, at_risk).with_columns(d=pl.lit(d), c=pl.lit(c, dtype=pl.Int64)))
+            transfers.append(net.transfers.with_columns(d=pl.lit(d), c=pl.lit(c, dtype=pl.Int64)))
+        for p in () if unlisted is None else set(unlisted["process"].to_list()) & splitting:
+            splits_unlisted.setdefault(p, set()).add((d, c))
 
         def split_by(group: str, p: str, outage: str, share: float) -> None:
             """The *outage* of the *share* of p splits the network in this case."""
@@ -213,10 +242,9 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
                 if p not in in_service:                         # nothing fails
                     continue
                 if kind in (LINK, LINK_UNIT, LINK_ALL_UNITS):
-                    units = link_units.get((p, d), 1.0)
-                    if kind == LINK_ALL_UNITS and units == 1.0:
+                    if kind == LINK_ALL_UNITS and p not in units:
                         continue                                # one unit: its outage is there already
-                    n = units if kind == LINK_UNIT else 1.0
+                    n = units.get(p, 1.0) if kind == LINK_UNIT else 1.0
                     kinds[outage] = kind
                     ends = link_ends.get(p)
                     if ends is None or network[ends[0]] != network[ends[1]]:
@@ -245,6 +273,8 @@ def apply_n_1_security(flex_data: FlexData, provider, source) -> None:
                     unaffected[p, d, c] = min(o, unaffected.get((p, d, c), o))
     if split:
         run_warnings.note("W-0410", sorted(split), per_run=True)
+    if splits_unlisted:
+        _note_unlisted(flex_data, unlisted, splits_unlisted, steps)
     if not kinds:
         return
     flex_data.n_1_case = steps

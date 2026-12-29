@@ -46,7 +46,7 @@ def named(frame: pl.DataFrame, *columns: str) -> pl.DataFrame:
 
 
 class Steps:
-    """The steps of a solve (*realized*: only these), with the case (the lines in service) of each."""
+    """The steps of a solve (*realized*: only these), with the case (the lines and circuits in service) of each."""
 
     def __init__(self, d: "FlexData", realized: "pl.DataFrame | None") -> None:
         steps = named(d.dt, "d", "t").join(named(d.n_1_case, "d", "t", "c"), on=["d", "t"], how="left", maintain_order="left")
@@ -259,7 +259,7 @@ def _deploy_the_most(d: "FlexData", sol: "Solution", steps: Steps, found: Inject
 
 
 def uncovered_losses(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
-    """``(o, r, ud, g, f, d, t, need, uncovered)`` MW: the outages of units, storages and links that leave the network, with the steps in
+    """``(o, r, ud, g, f, d, t, need, uncovered)`` MW: the outages of units, storages, links that leave the network and lines that split it, with the steps in
     which reserve does not cover them: of *need*, the loss and the reserve that fails with it, the part *uncovered* has nothing that can
     come to the node of the outage.  None without any."""
     found = injection_plan(d)

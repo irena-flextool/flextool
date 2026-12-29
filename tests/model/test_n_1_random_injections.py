@@ -93,7 +93,7 @@ def _model(networks: list[dict], method: str) -> tuple[list, list]:
 def _least_cost(net: dict, step: str) -> tuple[float, float, float]:
     """The least cost of the network in the step, CUR/h, its shortfalls and its overloads, MW."""
     lines = {name: line for name, line in net["lines"].items() if line["available"][step] > 0.0}
-    of_lines, _split = _outages(lines)
+    of_lines, _split = _outages(lines, step)
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     inf = highspy.kHighsInf

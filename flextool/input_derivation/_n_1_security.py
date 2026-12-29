@@ -8,6 +8,8 @@ A group with ``transfer_method`` *dc_power_flow_n_1* has an outage list and moni
   the network at a node or stop taking it: units, storages and ``is_DC`` connections that leave the network; and (*splits*) the lines and
   links of ``input/n_1_outage`` with a ``large_failure_ratio`` at the node, for the time steps in which their outage splits the network.
   One per large-failure reserve requirement that has to replace the power; ``outage`` is its name (:func:`_outage_names`)
+* ``input/n_1_unlisted``   ``group, process, by_unit, together``    the lines with a ``large_failure_ratio`` that the group's explicit outage list
+  leaves out: N-1 security does not check them (*by_unit*: one circuit fails, *together*: all can)
 
 The factors that connect the two depend on the lines in service, so they are made per solve
 (``engine/preprocess/flex_data/_n_1_security.py``).
@@ -249,6 +251,7 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     of_storages = [f for f in of_connections if f.process in storages and f.updown == "up"]     # the discharge, never the charging
     outages: list[tuple[str, str, str]] = []
     injections: list[tuple[str, str, _Failure, bool]] = []
+    unlisted: list[tuple[str, str, bool, bool]] = []
     for g in net.n_1_groups:
         nodes = net.group_nodes.get(g, set())
         ends_of = {c: {n for ends in net.endpoints.get(c, ()) for n in ends} for c in net.dc_links}
@@ -277,6 +280,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
                                                  if m not in {f.process for f in failures[kind]}}, nodes, unit_nodes, storages)
         else:
             failing = lines_of[g] | ({f.process for f in of_connections} & inside)
+        unlisted += [(g, c, c in with_units, c in with_units & together)
+                     for c in sorted({f.process for f in of_connections if f.node in nodes} & lines_of[g] - failing)]
         errors += _several_nodes(g, {f.process for f in failures[UNIT]}, unit_nodes, network)
         injections += [(g, LINK_UNIT if kind == LINK and f.process in with_units else kind, f, False) for kind, found in failures.items() for f in found]
         for f in of_connections:
@@ -300,6 +305,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
         schema={"group": pl.Utf8, "process": pl.Utf8}, orient="row"))
     provider.put("input/n_1_outage", pl.DataFrame(
         outages, schema={"group": pl.Utf8, "process": pl.Utf8, "kind": pl.Utf8}, orient="row"))
+    provider.put("input/n_1_unlisted", pl.DataFrame(
+        unlisted, schema={"group": pl.Utf8, "process": pl.Utf8, "by_unit": pl.Boolean, "together": pl.Boolean}, orient="row"))
     provider.put("input/n_1_injection", pl.DataFrame(
         [(g, f.process, names[f], kind, f.node, f.reserve, f.updown, f.group, splits) for g, kind, f, splits in injections],
         schema={**dict.fromkeys(("group", "process", "outage", "kind", "node", "reserve", "updown", "reserve_group"), pl.Utf8), "splits": pl.Boolean},

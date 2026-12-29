@@ -4,11 +4,12 @@ The large-failure requirement (``_reserve``: ``reserveBalance_{up,down}_n_1_eq``
 (``engine/output/_reserve_report``) count the failure with these rules.  For a failing process f with the flow x = Σ flow · ratio at the
 nodes of the group, ``own`` = Σ reserve · reliability that it holds itself for the requirement and X = the largest x + own of one unit::
 
-    n[f,d,t]  = max(1, availability[f,d,t] · existing_count[f,d])      the units available in the step
+    n[f,d,t]  = max(1, availability[f,d,t] · existing_count[f,d])      the units available in the step (_line_capacity.units_in_service)
 
-``existing_count`` holds the investments of earlier solves, not those of this one: the plant then fails as the units that it has before
-the solve, and a new plant as a whole.  Nor does it hold what a life extension decided in this solve keeps: such a plant fails as a new one
-from the end of its lifetime.  n is 1 without ``virtual_unitsize`` (``process_reserve_failing_unit``): the process fails whole.  So does a line
+``existing_count`` holds the investments and retirements of earlier solves, not those of this one: the plant then fails as the units that it has
+before the solve, and a new plant as a whole.  Nor does it hold what a life extension decided in this solve keeps: such a unit or storage fails
+as a new one from the end of its lifetime.  A line or link then has the number of circuits that it had (``former_count``), as in the N-1 rows,
+also where this solve builds again what is gone.  n is 1 without ``virtual_unitsize`` (``process_reserve_failing_unit``): the process fails whole.  So does a line
 of an N-1 secure DC power-flow network in the steps where the outage of all its circuits splits the network (:func:`_split_lines`).
 On the coarse step of a coarse process, whose flow is one mean, ``availability`` is its mean too, as in its capacity rows.
 
@@ -53,6 +54,7 @@ from polar_high import Param
 from flextool.engine.input._axis_enums import keys_utf8
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._common import _availability_factor, _connection_procs, _has_rows, _var_view
+from flextool.engine.preprocess.flex_data._line_capacity import ONE_UNIT, units_in_service
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -62,27 +64,12 @@ _PDT = ["p", "d", "t"]
 
 
 def _units(d) -> "pl.LazyFrame | None":
-    """``(p, d, t, built, available, value)`` (Utf8 keys) of the processes that fail by one unit: the units built before the solve, the
-    ``availability`` (of a coarse step its mean) and value = built · available; None without rows.  Without the cells of :func:`_split_lines`."""
-    members, count = getattr(d, "process_reserve_failing_unit", None), getattr(d, "p_process_existing_count", None)
-    if not _has_rows(members) or count is None:
-        return None
-    members = keys_utf8(members, ["p"])
-    units = (keys_utf8(promote_param_to_dt(count, d.dt).select(*_PDT, pl.col("value").alias("built")), _PDT)
-             .join(members.lazy(), on="p", how="semi"))
-    if (whole := _split_lines(d)) is not None:
-        units = units.join(whole.lazy(), on=_PDT, how="anti")
-    if getattr(d, "p_process_availability", None) is None:
-        return units.with_columns(available=pl.lit(1.0), value=pl.col("built"))
-    available = keys_utf8(_availability_factor(d, members).frame.lazy().select(*_PDT, pl.col("value").alias("__av")), _PDT)
-    coarse = getattr(d, "process_coarse_step", None)
-    if _has_rows(coarse):
-        weights = keys_utf8(coarse.lazy().select(*_PDT, "b_first", "w"), [*_PDT, "b_first"])
-        mean = (pl.col("__av") * pl.col("w")).sum().over("p", "d", "b_first")
-        available = (available.join(weights, on=_PDT, how="left").sort(*_PDT)
-                     .select(*_PDT, pl.when(pl.col("b_first").is_null()).then(pl.col("__av")).otherwise(mean).alias("__av")))
-    return (units.join(available, on=_PDT, how="left").with_columns(available=pl.col("__av").fill_null(1.0)).drop("__av")
-            .with_columns(value=pl.col("built") * pl.col("available")))
+    """``units_in_service`` ``(p, d, t, built, available, value)`` of the processes that fail by one unit; None without rows.  Without the cells
+    of :func:`_split_lines`."""
+    units = units_in_service(d, getattr(d, "process_reserve_failing_unit", None))
+    if units is None or (whole := _split_lines(d)) is None:
+        return units
+    return units.join(whole.lazy(), on=_PDT, how="anti")
 
 
 def _split_lines(d) -> "pl.DataFrame | None":
@@ -102,7 +89,7 @@ def _units_available(d) -> "pl.DataFrame | None":
     units = _units(d)
     if units is None:
         return None
-    out = units.select(*_PDT, "value").filter(pl.col("value") > 1.0 + 1e-9).sort(_PDT).collect()
+    out = units.select(*_PDT, "value").filter(pl.col("value") > ONE_UNIT).sort(_PDT).collect()
     return out if out.height > 0 else None
 
 
@@ -251,7 +238,7 @@ def _input_units(d, units: pl.DataFrame, relaxed: bool) -> pl.DataFrame:
     from flextool.engine.model import _online
     from flextool.engine.model._reserve import _with_section
 
-    more = pl.col("value") > 1.0 + 1e-9
+    more = pl.col("value") > ONE_UNIT
     if relaxed:
         return units.filter(more).with_columns(inputs=pl.col("value"))
     keys = {"p": "__p"}

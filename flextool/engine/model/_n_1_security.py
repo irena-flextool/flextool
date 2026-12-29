@@ -193,8 +193,8 @@ def add_variables(b: "_Build") -> None:
             run_warnings.note("W-0409", [run_warnings.complete_solve(b.solve_name)], per_run=True, **size)
     if injection_rows.height > 0:
         deployed = b.v_n_1_deployed.frame.height
-        write_log_only(f"N-1 security of solve {b.solve_name}: {2 * injection_rows.height} of the rows are of the outages of units, storages and "
-                       f"links that leave the network ({injection_rows['o'].n_unique()}), with {deployed} variables for the reserve that replaces "
+        write_log_only(f"N-1 security of solve {b.solve_name}: {2 * injection_rows.height} of the rows are of the outages of units, storages, "
+                       f"links that leave the network and lines that split it ({injection_rows['o'].n_unique()}), with {deployed} variables for the reserve that replaces "
                        "their power")
     index = pl.concat([rows.select("p", "d", "t"), injection_rows.select("p", "d", "t")]).unique().sort("p", "d", "t")
 
@@ -368,8 +368,9 @@ def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, 
     # ─────────────────────────────────────────────────────────────────────────
     # ± (f[p,d,t] + Σ_n S[p,o,n,d] · v_n_1_deployed[o,n,d,t]) − vq_n_1_overload_{forward,back}[p,d,t]
     #   − R[p,d,t] · (invested[p,d] − retired[p,d])  ≤  R[p,d,t] · existing_count[p,d]
-    #   ∀ (p,o,d,t): the outages o of a unit, a storage or a link that leaves the network, and the lines p that their replacement can
-    #   overload (_n_1_injection.InjectionPlan.rows);   f, R as above
+    #   ∀ (p,o,d,t): the outages o of a unit, a storage or a link that leaves the network, or of a line with a large_failure_ratio in the steps
+    #   where its outage splits the network, and the lines p (of such a line: on the side of u) that their replacement can overload
+    #   (_n_1_injection.InjectionPlan.rows);   f, R as above
     #   S[p,o,n,d] = Φ[p,n] − Φ[p,u] for upward, the opposite for downward reserve, in the case of the step;  u = the node of what fails
     #   Φ[p,n] = the share of an injection at node n that flows on p (FlexData.n_1_transfer)
     # The power lost at u comes from the reserve deployed at the nodes n: the flows are those of before it plus the transfer from n to

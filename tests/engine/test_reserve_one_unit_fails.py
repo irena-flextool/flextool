@@ -13,6 +13,8 @@ Reserve costs nothing, a shortfall 5000 CUR/MW.  ``plant`` holds none unless a c
   x = 180 and g2, 200 MW here with ``max_share`` 0.45, runs 20.
 * **circuits**: gA (20 CUR/MWh) at A sends over a link of 2 circuits of 100 MW to B (load 150), where g2 can hold 50: half the
   flow ≤ 50, so the flow is 100 and g2 runs 50.
+* **a link kept beyond its lifetime** by the same solve has the 2 circuits that it had: the flow is 100 and g2 runs 50 in the period after it too.  (A plant would
+  fail whole there.)
 * **online**: linear start-ups at 100 CUR/MW, loads 300, 120, 300.  g2 can hold 100, 50, 100 (its availability).  In step 2 the plant would stay
   online with 3 units.  Each unit online produces at least ``min_load`` m of its size, so u units online mean that one unit loses at least
   min(m, 1/3) · u · 100.  m = 0.4: u = 1.5; stopping and starting 1.5 units costs 15 000, a shortfall 250 000.  m = 0.2: u = 2.5.  One
@@ -359,6 +361,21 @@ def test_capacity_of_the_same_solve_is_no_further_unit(tmp_path_factory, existin
 
 
 # ─── coarse steps and forecasts ────────────────────────────────────────────
+
+
+def test_a_link_that_the_solve_keeps_has_the_circuits_that_it_had(tmp_path_factory) -> None:
+    entities, values = _link()
+    kept = {"lifetime_method": "reinvest_choice", "lifetime_technical": 5.0, "life_extension_cost": 0.01, "life_extension_years": 10.0}
+    periods = ["p2020", "p2025"]
+    values += [["connection", "link", name, b64(value)] for name, value in kept.items()]
+    values += [["solve", SOLVE, name, b64({"value_type": "str", "data": periods}, "array")]
+               for name in ("invest_periods", "realized_invest_periods", "realized_periods")]
+    values += [["solve", SOLVE, name, b64({"index_type": "str", "index_name": "period", "data": [[d, value] for d in periods]}, "map")]
+               for name, value in (("period_timeset", "2day"), ("years_represented", 5.0))]
+    solved, _folder = _run(tmp_path_factory, "one_unit_link_kept", {"link": (entities, values)}, 2)
+    [step] = solved.values()
+    assert _mw(step, "g2_link") == _near(50.0, 50.0, 50.0, 50.0)
+    assert _report(step, "link", "requirement") == _near(50.0, 50.0, 50.0, 50.0)
 
 
 def _liquefier(tmp_path_factory, alt: str, **unit):

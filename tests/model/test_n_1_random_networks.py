@@ -7,7 +7,7 @@ which is unique also where the dispatch is not.
 
 Six random networks of fixed seeds are one FlexTool model (a ``dc_power_flow_n_1`` group each): 3 to 6 nodes, a tree with extra
 lines (some parallel to another, some nodes with one line only: their outage splits the network and is not checked), lines of 2
-circuits that may fail together, ratings after an outage of 1 to 1.5 times the capacity, and lines out of service in a step
+circuits that may fail together, of which ``availability`` takes a part away (what fails is then one of 1.4 circuits, or all of one), ratings after an outage of 1 to 1.5 times the capacity, and lines out of service in a step
 (``availability`` 0).  Three more networks have nodes that balance over the two steps together, so that some of their lines are
 coarse (one flow for both steps): only the tables are compared for them.
 
@@ -55,7 +55,7 @@ def _network(seed: int, *, ratio: float | None = None, coarse: bool = False) -> 
             "ends": rng.sample(ends, 2), "x": round(rng.uniform(0.05, 0.4), 3), "circuits": circuits,
             "mw": round(rng.uniform(40.0, 120.0) / circuits, 1), "together": circuits == 2 and rng.random() < 0.5,
             "ratio": round(rng.uniform(1.0, 1.5), 2) if ratio is None else ratio,
-            "available": {t: 0.0 if rng.random() < 0.1 else round(rng.uniform(0.7, 1.0), 2) for t in STEPS}}
+            "available": {t: 0.0 if rng.random() < 0.1 else round(rng.uniform(0.7 if circuits == 1 else 0.3, 1.0), 2) for t in STEPS}}
     # The two nodes of a line, and each other node with a chance of one half.
     coarse_nodes = {n for n in nodes if n in pairs[0] or rng.random() < 0.5} if coarse or seed in COARSE_SEEDS else set()
     return {"nodes": nodes, "lines": lines, "coarse": coarse_nodes,
@@ -121,11 +121,17 @@ def _joined(a: str, b: str, lines: list[list[str]]) -> bool:
     return b in seen
 
 
-def _outages(lines: dict[str, dict]) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
+def in_service(line: dict, step: str) -> float:
+    """The number of circuits of the *line* in service in the *step*, at least 1: of 2 circuits with an ``availability`` of 0.7, 1.4."""
+    return max(1.0, line["circuits"] * line["available"][step])
+
+
+def _outages(lines: dict[str, dict], step: str) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
     """``(line, share of it that fails)`` of the outages of the network of *lines*: those that leave it whole, those that split it."""
     whole, split = [], []
     for name, line in lines.items():
-        for share in ([1.0] if line["circuits"] == 1 else [0.5] + ([1.0] if line["together"] else [])):
+        n = in_service(line, step)
+        for share in ([1.0] if n == 1.0 else [1.0 / n] + ([1.0] if line["together"] else [])):
             joined = share < 1.0 or _joined(*line["ends"], [x["ends"] for other, x in lines.items() if other != name])
             (whole if joined else split).append((name, share))
     return whole, split
@@ -134,7 +140,7 @@ def _outages(lines: dict[str, dict]) -> tuple[list[tuple[str, float]], list[tupl
 def _least_cost(net: dict, step: str) -> tuple[float, int]:
     """The least cost of the network in the step, CUR/h, and the number of outages checked."""
     lines = {name: line for name, line in net["lines"].items() if line["available"][step] > 0.0}
-    outages, _split = _outages(lines)
+    outages, _split = _outages(lines, step)
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     inf = highspy.kHighsInf
@@ -202,6 +208,8 @@ def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -
     assert checked > 50 and 0 < overloaded < 12, (checked, overloaded)     # rows that bind, and networks without overload
     assert any(v == 0.0 for net in networks for line in net["lines"].values() for v in line["available"].values())
     assert pl.Series([line["together"] for net in networks for line in net["lines"].values()]).any()
+    circuits = [in_service(line, t) for net in networks for line in net["lines"].values() for t in STEPS if line["circuits"] == 2 and line["available"][t] > 0.0]
+    assert circuits.count(1.0) > 2 and sum(1.0 < n < 2.0 for n in circuits) > 5     # one circuit left, and a part of the second
 
 
 def _flows(lines: dict[str, dict], nodes: list[str], injected: np.ndarray) -> dict[str, float]:
@@ -216,7 +224,7 @@ def _flows(lines: dict[str, dict], nodes: list[str], injected: np.ndarray) -> di
 
 
 def _on_steps(net: dict) -> dict[str, dict[str, dict]]:
-    """``{step: {line: values}}`` of the lines in service: ``available`` is the share of the capacity that they have in the step.  A line
+    """``{step: {line: values}}`` of the lines in service: ``available`` is the share of the capacity that they have in each step.  A line
     between two coarse nodes has the mean of both steps, and is out of service only when it is out in both."""
     out: dict[str, dict[str, dict]] = {t: {} for t in STEPS}
     for name, line in net["lines"].items():
@@ -225,7 +233,7 @@ def _on_steps(net: dict) -> dict[str, dict[str, dict]]:
             of_step = dict.fromkeys(STEPS, sum(of_step.values()) / len(STEPS))
         for t in STEPS:
             if of_step[t] > 0.0:
-                out[t][name] = {**line, "available": of_step[t], "left": 1.0}
+                out[t][name] = {**line, "available": of_step, "left": 1.0}
     return out
 
 
@@ -267,15 +275,15 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
                                      for n in net["nodes"]])
             before = _flows(lines, net["nodes"], injected)
             assert before == {name: pytest.approx(line_flow[name, t], abs=1e-3) for name in lines}
-            whole, split = _outages(lines)
+            whole, split = _outages(lines, t)
             after: dict[str, dict[str, tuple[float, float]]] = {name: {} for name in lines}     # line: {outage: (flow, rating)}
             for failing, share in whole:
                 left = {name: {**line, "left": 1.0 - share if name == failing else 1.0} for name, line in lines.items()
                         if name != failing or share < 1.0}
-                called = failing + ("__all_circuits" if lines[failing]["circuits"] == 2 and share == 1.0 else "")
+                called = failing + ("__all_circuits" if in_service(lines[failing], t) > 1.0 and share == 1.0 else "")
                 for name, mw in _flows(left, net["nodes"], injected).items():
                     line = left[name]
-                    after[name][called] = (mw, line["left"] * line["mw"] * line["circuits"] * line["available"] * line["ratio"])
+                    after[name][called] = (mw, line["left"] * line["mw"] * line["circuits"] * line["available"][t] * line["ratio"])
             for name, flows in after.items():
                 if not flows:
                     continue
@@ -292,7 +300,7 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
                     priced[name] = priced.get(name, 0.0) + 4380.0 * sum(
                         max(0.0, *(sign * mw - rating for mw, rating in flows.values())) for sign in (1.0, -1.0))
             for failing, share in split:
-                called = failing + ("__all_circuits" if lines[failing]["circuits"] == 2 else "")
+                called = failing + ("__all_circuits" if in_service(lines[failing], t) > 1.0 else "")
                 expected_lost[called, t] = abs(before[failing])
     assert {k: v for k, v in loading.items() if k[1] == "loading"} == {k: pytest.approx(v, abs=1e-5) for k, v in expected_loading.items()}
     assert {k: v for k, v in loading.items() if k[1] == "overload"} == {k: pytest.approx(v, abs=1e-3) for k, v in expected_overload.items()}

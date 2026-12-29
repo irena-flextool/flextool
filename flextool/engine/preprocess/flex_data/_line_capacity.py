@@ -8,17 +8,28 @@ The DC power-flow network (:mod:`._dc_network`), the N-1 factors (:mod:`._n_1_se
       + invested in this solve
       + extended beyond its end of life in this solve
       − retired in this solve, of the existing capacity or of what the model built
+
+:func:`units_in_service` says of how many units (the circuits of a line, the poles of a link) that capacity is when one of them fails: the one
+number for the N-1 factors and for the reserve that a large failure asks for (``model/_failure``).
 """
 from __future__ import annotations
 
 import polars as pl
 
-from flextool.engine.input._axis_enums import frame_of
+from polar_high import Param
+
+from flextool.engine.input._axis_enums import frame_of, keys_utf8, utf8_select
+from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.params._cohorts import in_service
+from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
+from flextool.engine.preprocess.params._run_calendar import read_run_calendar
 
 #: Capacity below this [MW] is the rounding of a capacity of 0 (an earlier solve that retired all of it).
 NO_CAPACITY = 1e-6
+#: No more units than this above 1 are one unit: the rounding of a capacity divided by the size of a unit.
+ONE_UNIT = 1.0 + 1e-9
+_PDT = ["p", "d", "t"]
 
 
 def _cells(frame: "pl.DataFrame | None", entity: str, flag: str) -> pl.DataFrame:
@@ -64,4 +75,75 @@ def from_zero() -> pl.Expr:
     return (pl.col("mw") <= 0.0) & pl.col("built") & ~pl.col("extended")
 
 
-__all__ = ["NO_CAPACITY", "from_zero", "in_network", "line_capacity"]
+def former_count(flex_data: FlexData, provider, source, procs: set[str]) -> "Param | None":
+    """``(p, d)``: the number of units of the connections *procs* in the periods in which only this solve gives them capacity that they had
+    before: it extends the life of the line, or builds again what is gone.  The user's ``existing`` of the period, also after the end of its
+    lifetime; where that is 0 or missing, of the last period before with a count.  No row for a new connection.  A forecast branch
+    period has the count of its period.  None without any."""
+    without = (line_capacity(flex_data, pl.DataFrame({"p": sorted(procs)}, schema={"p": pl.Utf8}))
+               .filter((pl.col("mw") <= 0.0) & (pl.col("built") | pl.col("extended"))).select("p", "d"))
+    if without.height == 0:
+        return None
+    given = (_per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0)
+             .select(pl.col("e").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value", "is_scalar")
+             .filter(pl.col("e").is_in(without["p"].unique().to_list())).collect())
+    constant = {e: v for e, _d, v, scalar in given.iter_rows() if scalar}
+    by_period: dict[str, dict[str, float]] = {}
+    for e, d, v, scalar in given.iter_rows():
+        if not scalar:
+            by_period.setdefault(e, {})[d] = v
+    calendar = read_run_calendar(provider)
+    order = (sorted(calendar.years, key=calendar.years.get) if calendar is not None
+             else flex_data.dt["d"].cast(pl.Utf8).unique(maintain_order=True).to_list())
+    branches = utf8_select(flex_data.period_branch_full, ("d", "b"))
+    anchor = dict(branches.select("b", "d").iter_rows()) if branches is not None else {}
+    rows = []
+    for e, d in without.iter_rows():
+        own = d if d in order else anchor.get(d, d)
+        until = order[:order.index(own) + 1] if own in order else [own]
+        counts = by_period.get(e, {})
+        count = constant.get(e) or next((counts[x] for x in reversed(until) if x in counts), None)
+        if count is not None:
+            rows.append((e, d, float(count)))
+    return Param(("p", "d"), pl.DataFrame(rows, schema={"p": pl.Utf8, "d": pl.Utf8, "value": pl.Float64}, orient="row")) if rows else None
+
+
+def units_in_service(d: FlexData, members: pl.DataFrame) -> "pl.LazyFrame | None":
+    """``(p, d, t, built, available, value)`` (Utf8 keys) of the *members* ``(p)``, which are of several units::
+
+        built       the units there before this solve decides: the user's ``existing``, plus what earlier solves built, less what they retired
+                    and what is past its lifetime (p_process_existing_count).  Of a line or link without any, the units it had
+                    (p_connection_former_count, :func:`former_count`)
+        available   ``availability`` of the step; of a coarse step its mean
+        value       built · available
+
+    max(1, value) units are in service, and one of them fails (at a value up to :data:`ONE_UNIT` all that there is).  None without rows."""
+    count = getattr(d, "p_process_existing_count", None)
+    if members is None or members.height == 0 or count is None:
+        return None
+    members = keys_utf8(members.select("p"), ["p"]).unique()
+
+    def on_steps(param: Param, name: str) -> pl.LazyFrame:
+        return (keys_utf8(promote_param_to_dt(param, d.dt).select(*_PDT, pl.col("value").alias(name)), _PDT)
+                .join(members.lazy(), on="p", how="semi"))
+
+    units = on_steps(count, "built")
+    former = getattr(d, "p_connection_former_count", None)
+    if former is not None:
+        units = (units.join(on_steps(former, "__former"), on=_PDT, how="full", coalesce=True)
+                 .with_columns(built=pl.coalesce("__former", "built")).drop("__former"))
+    if getattr(d, "p_process_availability", None) is None:
+        return units.with_columns(available=pl.lit(1.0), value=pl.col("built"))
+    units = (units.join(on_steps(d.p_process_availability, "available"), on=_PDT, how="left")
+             .with_columns(pl.col("available").cast(pl.Float64).fill_null(1.0)))
+    coarse = getattr(d, "process_coarse_step", None)
+    if coarse is not None and coarse.height > 0:
+        weights = keys_utf8(coarse.lazy().select(*_PDT, "b_first", "w"), [*_PDT, "b_first"])
+        mean = (pl.col("available") * pl.col("w")).sum().over("p", "d", "b_first")
+        units = (units.join(weights, on=_PDT, how="left").sort(*_PDT)
+                 .with_columns(available=pl.when(pl.col("b_first").is_null()).then(pl.col("available")).otherwise(mean))
+                 .drop("b_first", "w"))
+    return units.with_columns(value=pl.col("built") * pl.col("available"))
+
+
+__all__ = ["NO_CAPACITY", "ONE_UNIT", "former_count", "from_zero", "in_network", "line_capacity", "units_in_service"]

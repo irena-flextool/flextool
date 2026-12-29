@@ -443,11 +443,20 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0410", "outage splits the DC power-flow network; nothing is required after it",
        "N-1 outage that splits the network", _DC,
        "No other line joins the two ends of this line (or `is_DC` connection), so its outage cuts the network of a "
-       "`dc_power_flow_n_1` group in two. N-1 security requires nothing after this outage, because the line has no "
+       "`dc_power_flow_n_1` group in two. That can be in some time steps only, when `availability` takes the line beside it away or leaves "
+       "one of its own circuits in service. N-1 security requires nothing after this outage, because the line has no "
        "`large_failure_ratio`. The results have the power that it loses (`n_1_lost_dt_e`, `n_1_lost_d_e`).\n\n"
        "**How to fix:** nothing, when the loss is accepted. If a part of the network must replace the power with its own reserve, give the line a "
        "`large_failure_ratio` at its node there (`reserve__upDown__connection__node`), in a reserve group with a large_failure `reserve_method`. "
        "Otherwise add the second line.",
+       severity=NOTE),
+    _w("W-0412", "line splits the network but is not in the N-1 outage list",
+       "Splitting line missing from the N-1 outage list", _DC,
+       "The `dc_power_flow_n_1` group has an outage list (members in `group__connection`, `group__unit` or `group__storage`). This line has a "
+       "`large_failure_ratio` and is the only connection between two parts of the network, but it is not on the list. N-1 security then does "
+       "not check its outage: the ratio only asks for reserve anywhere in the reserve group, also on the side of the line where it does not help.\n\n"
+       "**How to fix:** add the line to the group (`group__connection`), and the part that loses the power must replace it with reserve of "
+       "its own. Nothing, when reserve on either side is good enough.",
        severity=NOTE),
     _w("W-0411", "solve '{solve}' is not N-1 secure: {found}",
        "Network is not N-1 secure", _DC,
@@ -455,10 +464,11 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "*Overload:* a protected line would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
        "was possible or because it was cheaper. The warning names the largest overload, with its line and its outage. The "
        "results have each line's loading, overload and worst outages (`n_1_loading_dt_e`, `n_1_worst_outage_dt_e`, and per period `n_1_loading_d_e`, `n_1_worst_outage_d_e`).\n\n"
-       "*Reserve does not cover:* reserve cannot replace all the power of a unit, a storage or an `is_DC` connection that fails, because there is not enough of it "
+       "*Reserve does not cover:* reserve cannot replace all the power of a unit, a storage or an `is_DC` connection that fails, or of a line with a "
+       "`large_failure_ratio` whose outage splits the network, because there is not enough of it (after a split: on the side that lost the power) "
        "or because the lines cannot bring it. The model paid `penalty_reserve`. The warning names the largest part that is missing. The "
        "results have the requirement and the shortfall of each reserve group (`reserve__upDown__group__dt`).\n\n"
-       "The outage of a unit or a storage has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
+       "The outage of a unit, a storage or a line that splits the network has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
        "**How to fix:** give the model more to choose from (units that can run elsewhere, reserve at other nodes, investments in the lines), correct a "
        "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` or `penalty_reserve` if the overload or the shortfall was only cheaper."),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",

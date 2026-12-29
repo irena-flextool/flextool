@@ -8,6 +8,8 @@
   loss of any one line stay within the lines' ratings, without a change of the dispatch.
   - An outage is one line, one circuit of a line with `virtual_unitsize`, or an `is_DC` connection inside the network.  With
     `circuits_fail_together` on a connection all its circuits can fail at once.
+  - The circuits are those in service in the time step: `existing` with what earlier solves built and retired, times `availability`.  The outage of
+    the last one is the outage of the line.  The large_failure reserve counts the same circuits.
   - Units, storages (while they discharge) and `is_DC` connections that leave the network are outages too, when a large_failure reserve
     covers them: the reserve that replaces their power must fit through the lines.  Who deploys the reserve after an outage is chosen
     freely, which is optimistic against droop.  A day of the IEEE 118-node network with ten units
@@ -57,7 +59,7 @@
   - A solve that leaves out the integers (`reduce_unit_detail_method`) divides by the units for these plants too.  An investment
     solve of that kind plans with less reserve at part load than the dispatch solve after it asks for.
   - A plant that is built in the same solve still fails as a whole, and so does capacity that a life extension keeps in the solve that
-    decides on it.
+    decides on it.  A connection that is kept or built again has the number of units that it had.
   - The upgrade prints the names of the plants it concerns.
 - **Rolling and nested runs with large solves need less memory.**  The solved model and the solution of a roll are freed before the
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the

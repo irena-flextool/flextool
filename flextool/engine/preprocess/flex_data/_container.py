@@ -741,6 +741,8 @@ class FlexData:
     p_process_reserve_upDown_node_large_failure_ratio_value: Param | None = None     # (p, r, ud, n)
     p_process_reserve_upDown_node_increase_reserve_ratio_value: Param | None = None  # (p, r, ud, n)
     process_reserve_failing_unit: pl.DataFrame | None = None  # (p,), Utf8: with a large_failure_ratio one unit of these fails
+    # The number of units that a line or link had, where only this solve gives it capacity again (_line_capacity.former_count).
+    p_connection_former_count: Param | None = None                      # (p, d), Utf8
     # (p, r, ud, n, d, t), MW, Utf8 keys: the reserve awards a roll of a market stage holds, fixed by the earlier
     # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_reserve``), without the
     # released cells; ``reserve_fix_eq`` (``model._reserve_market``).
@@ -826,8 +828,8 @@ class FlexData:
     dc_line_period: pl.DataFrame | None = None                   # (p, d)
     dc_line_out: pl.DataFrame | None = None                      # (p, d, t)
     node_reference_angle: pl.DataFrame | None = None             # (n, d)
-    # N-1 security (flex_data._n_1_security): the flow of line p after outage o in the case c (the lines in service) of
-    # the period, the case of each step, the arcs of what fails, the group of each monitored line.
+    # N-1 security (flex_data._n_1_security): the flow of line p after outage o in the case c (the lines in service, and
+    # how many circuits of each) of the period, the case of each step, the arcs of what fails, the group of each monitored line.
     n_1_pair: pl.DataFrame | None = None                         # (p, o, d, c, own, factor, share)
     n_1_case: pl.DataFrame | None = None                         # (d, t, c)
     n_1_outage_arc: pl.DataFrame | None = None                   # (o, p, source, sink, sign)
