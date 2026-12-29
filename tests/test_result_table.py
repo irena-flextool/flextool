@@ -253,6 +253,58 @@ def test_rows_under_other_labels_and_the_long_form():
     assert cells(FLOW.min_columns(["node"])) == {"n": [0.0, 0.0, 1.0], "m": [None] * 3}
 
 
+def test_a_sum_that_cancels_is_0():
+    """0.1 + 0.2 - 0.3 leaves 5.6e-17 in floating point: 0.  1e-9 beside 1 and -1 is a value, and so are small terms of one sign."""
+    one_period = STEPS.with_columns(period=pl.lit("p"))
+    labels = pl.DataFrame({"unit": ["cancels", "small", "tiny"], "node": ["n", "n", "m"]})
+    table = ResultTable(one_period, labels, pl.DataFrame({"a": [0.1, 0.2, -0.3], "b": [1.0, 1e-9, -1.0], "c": [1e-300, 1e-300, 0.0]}))
+    for sums in (table.sum_rows(["period"]), table.sum_rows(["period"], spread=True), table.sum_rows(["period"], nothing="empty")):
+        assert sums.values.row(0) == (0.0, pytest.approx(1e-9, rel=1e-6), 2e-300)
+    assert table.column_sums().values["c0"].to_list() == [0.0, pytest.approx(1e-9, rel=1e-6), 2e-300]
+    of_steps = table.average_rows(["period"], ResultTable.total(one_period, pl.Series([2.0] * 3)))
+    assert of_steps.values.row(0)[:2] == (0.0, pytest.approx(1e-9 / 3, rel=1e-6))
+    # The same terms side by side, three in one group and one alone, which stays as it is.
+    across = ResultTable(STEPS, pl.DataFrame({"unit": ["a", "b", "c", "d"], "node": ["n", "n", "n", "m"]}), pl.DataFrame({
+        "a": [0.1, 1.0, None], "b": [0.2, 1e-9, None], "c": [-0.3, -1.0, None], "d": [-5e-17, 5e-17, 1.0]}))
+    small = pytest.approx(1e-9, rel=1e-6)
+    assert cells(across.sum_columns(["node"])) == {"n": [0.0, small, 0.0], "m": [-5e-17, 5e-17, 1.0]}
+    assert cells(across.sum_columns(["node"], sort=True)) == {"m": [-5e-17, 5e-17, 1.0], "n": [0.0, small, 0.0]}
+    assert cells(across.sum_columns(["node"], nothing="empty"))["n"] == [0.0, small, None]
+    assert cells(across.pick(across.columns[:3]).sum_columns([])) == {"": [0.0, small, 0.0]}
+
+
+def test_a_small_real_value_beside_large_terms_stays():
+    """1e6 - 1e6 + 1e-6: the rounding of 3 terms of that size is at most 11 x 2.2e-16 x 2e6 = 4.9e-9.  With 0.1 + 0.2 - 0.3 in the same row group the
+    limit is 1.5e-15.  The same table in other units (x 1e-9, x 1e9) has the same cells 0."""
+    one_period = STEPS.with_columns(period=pl.lit("p"))
+    labels = pl.DataFrame({"unit": ["cancels", "large"], "node": ["n", "m"]})
+    across = pl.DataFrame({"unit": ["a", "b", "c"], "node": ["n", "n", "n"]})
+    for unit in (1.0, 1e-9, 1e9):
+        down = ResultTable(one_period, labels, pl.DataFrame({"a": [0.1, 0.2, -0.3], "b": [1e6, -1e6, 1e-6]})).scaled(unit)
+        assert down.sum_rows(["period"]).values.row(0) == (0.0, pytest.approx(1e-6 * unit, rel=1e-3))
+        beside = ResultTable(STEPS, across, pl.DataFrame({"a": [0.1, 1e6, 1.0], "b": [0.2, -1e6, 1.0], "c": [-0.3, 1e-6, 1.0]})).scaled(unit)
+        assert cells(beside.sum_columns(["node"]))["n"] == [0.0, pytest.approx(1e-6 * unit, rel=1e-3), pytest.approx(3 * unit)]
+
+
+def test_the_limit_of_rounding_counts_the_terms_of_the_sum():
+    """48 terms: 56 x 2^-52 = 1.2e-14 of their size.  A rest of 1e-13 of it is a value, one of 1e-15 is rounding; many terms never have more than 1e-12.
+    The other period has 1,000 steps: its terms do not count for this one."""
+    n, size = 48, 48.0
+    rows = pl.DataFrame({"period": ["p"] * n + ["q"] * 1000, "time": [f"t{i}" for i in range(n + 1000)]})
+
+    def rest(value: float) -> float:
+        terms = [1.0, -1.0] * (n // 2 - 1) + [1.0, -1.0 + value] + [1.0] * 1000
+        return ResultTable(rows, pl.DataFrame({"unit": ["u"]}), pl.DataFrame({"a": terms})).sum_rows(["period"]).values["c0"][0]
+
+    assert rest(size * 1e-13) == pytest.approx(size * 1e-13, rel=1e-3)
+    assert rest(size * 1e-15) == 0.0
+    long = pl.DataFrame({"a": [1.0, -1.0] * 5000 + [1e-7, 0.0]})
+    steps = pl.DataFrame({"period": ["p"] * 10002})
+    assert ResultTable(steps, pl.DataFrame({"unit": ["u"]}), long).sum_rows(["period"]).values["c0"][0] == pytest.approx(1e-7, rel=1e-3)
+    infinite = ResultTable(STEPS, pl.DataFrame({"unit": ["u"]}), pl.DataFrame({"a": [float("inf"), -1.0, 1.0]}))
+    assert infinite.sum_rows(["period"]).values["c0"].to_list() == [float("inf"), 1.0]
+
+
 def test_from_long_keeps_the_order_and_leaves_missing_cells_empty():
     report = pl.DataFrame({"time": ["t2", "t2", "t1"], "line": ["b", "a", "b"], "parameter": ["loading"] * 3, "value": [0.5, float("nan"), 1.5]})
     table = ResultTable.from_long(report, rows=["time"], columns=["line", "parameter"], name="loading")
