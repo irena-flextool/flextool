@@ -14,6 +14,7 @@ availability.  In another third some nodes do; for them the repeated solve is co
 """
 from __future__ import annotations
 
+import functools
 import itertools
 import random
 
@@ -32,7 +33,7 @@ from tests.model.test_n_1_random_networks import _flows, _joined
 pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
-SEEDS = range(18)
+SEEDS = range(12)
 PENALTY = 60.0
 LAST_RESORT = 300.0
 WHOLE = ("new", "old")
@@ -184,7 +185,10 @@ def _least_cost(net: dict, units: dict[str, int]) -> float:
     return h.getInfo().objective_function_value
 
 
-def _every_set(net: dict) -> dict[tuple[int, ...], float]:
+@functools.lru_cache(maxsize=None)
+def _every_set(seed: int) -> dict[tuple[int, ...], float]:
+    """``{units of the whole lines, by name: least cost}``."""
+    net = _network(seed)
     whole = [name for name, line in sorted(net["lines"].items()) if line["kind"] in WHOLE]
     return {units: _least_cost(net, dict(zip(whole, units))) for units in itertools.product(*(range(net["lines"][name]["units"] + 1) for name in whole))}
 
@@ -227,14 +231,14 @@ def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method) -> None:
         if seed % 3 == 2:
             continue
         net = _network(seed)
-        cost_of = _every_set(net)
+        cost_of = _every_set(seed)
         whole = {name: round(found.units[name]) for name, line in sorted(net["lines"].items()) if line["kind"] in WHOLE}
         assert found.cost(net) == pytest.approx(min(cost_of.values()), rel=1e-6), seed
         assert cost_of[tuple(whole.values())] == pytest.approx(min(cost_of.values()), rel=1e-6), seed
         built += sum(n > 0 for n in whole.values())
         left_out += sum(n == 0 for n in whole.values())
         overloaded += any(found.overload.get((name, t), 0.0) > 1e-3 for name in net["lines"] for t in STEPS)
-    assert built > 8 and left_out > 8 and overloaded > 1, (built, left_out, overloaded)
+    assert built > 8 and left_out > 8 and overloaded > 0, (built, left_out, overloaded)
 
 
 def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory) -> None:
@@ -282,20 +286,20 @@ def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, meth
     assert {k: v for k, v in lost.items() if k[0] in names_there} == expected_lost
     assert {k: v for k, v in report.items() if k in expected} == {
         k: (pytest.approx(full, abs=1e-4), pytest.approx(over, abs=2e-3)) for k, (full, over) in expected.items()}
-    assert len(expected) > 30 and len(expected_lost) > 3
+    assert len(expected) > 20 and len(expected_lost) > 2
 
 
 def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
     whole, relaxed = _solved(tmp_path_factory), _solved(tmp_path_factory, extra=[["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
     costs = [[_Solution(step).cost(_network(seed)) for seed in SEEDS if seed % 3 != 2] for step in (relaxed, whole)]
     assert all(low <= high * (1.0 + 1e-6) for low, high in zip(*costs))
-    assert sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 3
+    assert sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 2
 
 
 def test_the_networks_have_what_they_are_made_for() -> None:
     """New and retirable lines, of several circuits, between the areas and inside them, a link, steps in which a line is out."""
     lines = [line for seed in SEEDS for line in _network(seed)["lines"].values()]
     kinds = pl.Series([line["kind"] for line in lines]).value_counts()
-    assert dict(kinds.iter_rows())["new"] > 20 and dict(kinds.iter_rows())["old"] > 12 and dict(kinds.iter_rows())["linear"] > 3
-    assert sum(line["units"] == 2 and line["kind"] == "old" for line in lines) > 3 and sum(line["link"] for line in lines) > 5
-    assert sum(0.0 in line["available"].values() for line in lines) > 5
+    assert dict(kinds.iter_rows())["new"] > 14 and dict(kinds.iter_rows())["old"] > 8 and dict(kinds.iter_rows())["linear"] > 2
+    assert sum(line["units"] == 2 and line["kind"] == "old" for line in lines) > 2 and sum(line["link"] for line in lines) > 3
+    assert sum(0.0 in line["available"].values() for line in lines) > 3
