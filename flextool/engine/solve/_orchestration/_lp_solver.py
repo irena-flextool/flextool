@@ -8,6 +8,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable
 
 from flextool import run_warnings
@@ -62,6 +63,10 @@ from flextool.engine.solve._orchestration._memory import (
 )
 
 
+def _nothing() -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class SolveSettings:
     """How a sub-solve is built and solved, beside its data: the same for every solve of the sub-solve."""
@@ -82,6 +87,9 @@ class SolveSettings:
     pinned_investments: "dict | None" = None
     #: Gets the memory checkpoints of the build and the solve; None: no checkpoint for this sub-solve.
     memory_recorder: Any = None
+    #: Do not print the scaling line of the console, but give it with the outcome (``SolveOutcome.print_scaling_line``): of a
+    #: sub-solve that is solved several times only the last LP has one.
+    hold_scaling_line: bool = False
 
 
 @dataclass(frozen=True)
@@ -100,6 +108,8 @@ class SolveOutcome:
     row_keys: "dict | None"
     started: float
     ended: float
+    #: Prints the scaling line that was held back (``SolveSettings.hold_scaling_line``), once per base solve; else nothing.
+    print_scaling_line: "Callable[[], None]" = _nothing
 
 
 @dataclass
@@ -118,6 +128,8 @@ class _Scaling:
     replayed: bool = False
     guard: Any = None
     recheck: "_AutoscaleRollRecheck | None" = None
+    #: Prints the console line, where it is held back.
+    print_line: "Callable[[], None]" = _nothing
 
     @property
     def ranges(self) -> "_AutoscaleRangeReport | None":
@@ -303,7 +315,7 @@ class LpSolver:
         # case is accepted, genuine failures are not, and the message says only what the diagnostics show.
         acceptance = classify_acceptance(sol, ranges_post=scaling.ranges_post, solve_name=s.solve_name,
                                          highs_options=highs_options if s.solver.name == "highs" else None)
-        return SolveOutcome(data, sol, acceptance, reused, highs_options, row_keys, started, ended)
+        return SolveOutcome(data, sol, acceptance, reused, highs_options, row_keys, started, ended, scaling.print_line)
 
     def _checkpoint(self, s: SolveSettings, stage: str, label: str) -> None:
         if s.memory_recorder is not None:
@@ -422,10 +434,16 @@ class LpSolver:
                 scaling_config=s.scaling, logger=self.state.logger, solver=s.solver.name, commercial_options=commercial)
             if scaling.cache_entry is not None:
                 scaling.cache_entry.guard = scaling.guard
-        _autoscale_emit_console_summary(
+        print_line = partial(
+            _autoscale_emit_console_summary,
             ranges_pre=scaling.ranges_pre, ranges_post=scaling.ranges_post, layer2_plan=scaling.layer2_plan,
             layer3_plan=scaling.layer3_plan, solve_name=s.base_name, already_emitted=self._autoscale_summary_emitted,
-            memrec=s.memory_recorder, logger=self.state.logger, scaling_config=s.scaling, guard=scaling.guard)
+            memrec=None if s.hold_scaling_line else s.memory_recorder, logger=self.state.logger, scaling_config=s.scaling,
+            guard=scaling.guard)
+        if s.hold_scaling_line:
+            scaling.print_line = print_line
+        else:
+            print_line()
         _autoscale_write_presolve_report(
             solve_name=s.solve_name, logger=self.state.logger, work_folder=self.state.paths.work_folder,
             ranges=scaling.ranges, layer2_plan=scaling.layer2_plan, layer3_plan=scaling.layer3_plan, guard=scaling.guard,

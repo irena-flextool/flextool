@@ -181,6 +181,17 @@ def mark_once(key) -> bool:
     return True
 
 
+def once_keys() -> tuple[frozenset, frozenset]:
+    """What this run said once so far (:func:`mark_once`, :func:`notice`), for :func:`restore_once_keys`."""
+    return frozenset(_warned), frozenset(_announced)
+
+
+def restore_once_keys(keys: tuple[frozenset, frozenset]) -> None:
+    """Forget what was marked since :func:`once_keys` gave *keys*: its messages were not shown, so they can come again."""
+    _warned.intersection_update(keys[0])
+    _announced.intersection_update(keys[1])
+
+
 def already_warned(key) -> bool:
     """Whether :func:`mark_once` recorded *key* earlier in this run."""
     return key in _warned

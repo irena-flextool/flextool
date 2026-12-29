@@ -33,6 +33,9 @@ Scope
   *fmt* and solve only adds its new names to the debug log and to the tally.
 * ``with collecting():`` gathers the calls made inside it and prints each (code, *fmt*, solve) as one line when
   the scope ends (also when it ends by an exception).  Scopes nest: the outermost one prints.
+* ``with holding() as held:`` keeps the calls made inside it back until the caller knows whether they count:
+  ``held.show()`` makes them, ``held.to_run_log()`` only writes them to the run's ``_run.log`` (a solve that is
+  repeated).
 * ``per_run=True``: a name already named under the code earlier in the run is left out (each entity once per
   run, however the solves group them); no line when no name is new.
 
@@ -67,7 +70,7 @@ from flextool.run_warnings.registry import (
 
 __all__ = [
     "CASES_ATTR", "CODE_ATTR", "LOGGER_NAME", "MAX_NAME", "WARNINGS", "WARNINGS_DOCS_URL", "WARNINGS_PAGE",
-    "WarningSpec", "add_cases_listener", "collecting", "complete_solve", "docs_url", "flush", "format_line", "note",
+    "WarningSpec", "add_cases_listener", "collecting", "complete_solve", "docs_url", "flush", "format_line", "holding", "note",
     "remove_cases_listener", "resume_counting", "start_run", "stop_counting", "tally", "tally_lines", "uncoded_count",
     "warn", "warn_grouped",
 ]
@@ -91,6 +94,8 @@ _cases: dict[str, int] = {}
 # The open collecting() scope: (code, fmt key, solve) -> pending call; None when no scope is open.
 _pending: dict[tuple, "_Pending"] | None = None
 _depth = 0
+# Inside a holding() scope: flush() prints nothing.
+_holding = False
 # Called with (code, cases) when a call adds cases to a line printed earlier (no new line): the run record keeps
 # its ``cases`` equal to the tally (:func:`add_cases_listener`).
 _case_listeners: list[Callable[[str, int], None]] = []
@@ -398,12 +403,66 @@ def flush() -> None:
     """Print what the open :func:`collecting` scope gathered so far (one line per code, *fmt* and solve)."""
     global _pending
     with _lock:
-        if not _pending:
+        if not _pending or _holding:
             return
         pending, _pending = _pending, {}
         for item in pending.values():
             _deliver(item.code, list(item.names), item.fmt, item.solve, item.details, item.per_run, 3, item.where,
                      run_log=item.run_log)
+
+
+class Held:
+    """The calls made in a :func:`holding` scope."""
+
+    def __init__(self) -> None:
+        self._calls: dict[tuple, _Pending] = {}
+
+    def show(self) -> None:
+        """Make the calls now: into the open :func:`collecting` scope, else each prints its line."""
+        with _lock:
+            for key, item in self._calls.items():
+                if _pending is None:
+                    _deliver(item.code, list(item.names), item.fmt, item.solve, item.details, item.per_run, 3, item.where,
+                             run_log=item.run_log)
+                elif key in _pending:
+                    _pending[key].names.update(item.names)
+                    _pending[key].details.extend(item.details)
+                    _pending[key].run_log = _pending[key].run_log or item.run_log
+                else:
+                    _pending[key] = item
+            self._calls = {}
+
+    def to_run_log(self, prefix: str = "") -> None:
+        """Write the lines, each after *prefix*, to the run's ``_run.log`` only; they count nowhere."""
+        from flextool import run_record
+
+        for item in self._calls.values():
+            run_record.write_log_only(prefix + format_line(item.code, item.names, solve=item.solve, **item.fmt))
+            if item.run_log:
+                run_record.write_log_only("\n".join(f"{item.code} {text}" for _name, text in item.details))
+        self._calls = {}
+
+
+@contextmanager
+def holding() -> Iterator[Held]:
+    """Keep the calls made inside back, whatever :func:`flush` asks for; the caller shows them (:meth:`Held.show`) or not.  When the
+    scope ends by an exception they are shown.  Not nested in itself."""
+    global _pending, _holding, _depth
+    held = Held()
+    with _lock:
+        if _holding:
+            raise RuntimeError("run_warnings.holding() inside itself")
+        outer, _pending, _holding = _pending, held._calls, True
+        _depth += 1
+    try:
+        yield held
+    except BaseException:
+        with _lock:
+            _pending, _holding, _depth = outer, False, _depth - 1
+        held.show()
+        raise
+    with _lock:
+        _pending, _holding, _depth = outer, False, _depth - 1
 
 
 @contextmanager
