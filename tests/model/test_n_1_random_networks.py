@@ -9,7 +9,8 @@ Six random networks of fixed seeds are one FlexTool model (a ``dc_power_flow_n_1
 lines (some parallel to another, some nodes with one line only: their outage splits the network and is not checked), lines of 2
 circuits that fail together (*whole_flow*) or one at a time, of which ``availability`` takes a part away (what fails is then one of 1.4 circuits, or all of one), ratings after an outage of 1 to 1.5 times the capacity, and lines out of service in a step
 (``availability`` 0).  Three more networks have nodes that balance over the two steps together, so that some of their lines are
-coarse (one flow for both steps): only the tables are compared for them.
+coarse (one flow for both steps): only the tables are compared for them.  In the networks of ``CHANGING_SEEDS`` other lines are in service in each
+of the two steps of the coarse lines (:func:`_changing_network`): the flows after the outage of one circuit are checked with a power flow.
 
 Both comparisons are made for a solve with every outage and for one that is repeated with the violated ones (``solve.n_1_solve_method``).  The
 two are compared with each other in more kinds of models: every rating as before an outage, lines that can be built, integer start-ups.
@@ -26,6 +27,7 @@ import pytest
 
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.model._n_1_security import candidates
+from flextool.engine.output._coarse_flows import net_flow_values, var_values
 from flextool.engine.output._n_1_report import line_report
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8, write_run_outputs
 from tests.model._n_1_db import ROLLING, SOLVE, names, rating_rows
@@ -35,6 +37,8 @@ pytestmark = pytest.mark.solver
 _RUNS = RunCache()
 SEEDS = range(6)
 COARSE_SEEDS = range(9, 12)
+#: Networks of :func:`_changing_network` in which the outage of one of two circuits limits the narrow line, and that of both does not (few do).
+CHANGING_SEEDS = (3249, 4742, 5818)
 STEPS = ("t0001", "t0002")
 PENALTY = 40.0
 #: Every node has a unit at this cost beside its own, so that no load is shed.
@@ -64,7 +68,35 @@ def _network(seed: int, *, ratio: float | None = None, coarse: bool = False) -> 
             "demand": {n: {t: round(rng.uniform(0.0, 160.0), 1) for t in STEPS} for n in nodes}}
 
 
+def _changing_network(seed: int) -> dict:
+    """Four nodes that balance over both steps, the first two joined by a line of 2 circuits that fail together, the only outage, and the others by a narrow
+    line; and in each step a way of its own between two of them, over a node that balances in that step.  The cheap unit is at the first node, the demand at the second."""
+    rng = random.Random(seed)
+    slow, fast = [f"s{seed}n{i}" for i in range(4)], [f"s{seed}n{i}" for i in (4, 5)]
+    lines: dict[str, dict] = {}
+
+    def add(a: str, b: str, mw: float, circuits: int = 1, steps: tuple[str, ...] = STEPS) -> None:
+        lines[f"s{seed}l{len(lines)}"] = {
+            "ends": rng.sample((a, b), 2), "x": round(10.0 ** rng.uniform(-2.0, 0.0), 3), "circuits": circuits, "mw": mw, "together": circuits == 2,
+            "ratio": 1.0, "available": {t: float(t in steps) for t in STEPS}}
+
+    add(slow[0], slow[1], 500.0, 2)
+    add(slow[2], slow[3], round(rng.uniform(2.0, 10.0), 1))
+    for n in slow[2:]:
+        for other in rng.sample(slow[:2], rng.randint(1, 2)):
+            add(n, other, 1000.0)
+    for t, middle in zip(STEPS, fast):
+        for end in rng.sample(slow, 2):
+            add(end, middle, 1000.0, steps=(t,))
+    nodes = slow + fast
+    return {"nodes": nodes, "lines": lines, "coarse": set(slow), "outages": [f"s{seed}l0"],
+            "cost": {n: round(rng.uniform(10.0, 30.0) if n == slow[0] else rng.uniform(50.0, 90.0), 2) for n in nodes},
+            "size": {n: 400.0 if n in slow else 0.0 for n in nodes},
+            "demand": {n: {t: round(rng.uniform(100.0, 300.0), 1) if n == slow[1] else 0.0 for t in STEPS} for n in nodes}}
+
+
 def _database(networks: list[dict], method: str) -> tuple[list, list]:
+    """The model of the *networks*; the ``outages`` of one are its outage list, without them every line is an outage."""
     def by_step(values: dict) -> list:
         return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
 
@@ -72,7 +104,7 @@ def _database(networks: list[dict], method: str) -> tuple[list, list]:
     vals: list = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
                   ["solve", SOLVE, "n_1_solve_method", b64(method)]]
     for k, net in enumerate(networks):
-        ents.append(["group", f"g{k}", None])
+        ents += [["group", f"g{k}", None], *(["group__connection", [f"g{k}", name], None] for name in net.get("outages", ()))]
         vals += [["group", f"g{k}", "transfer_method", b64("dc_power_flow_n_1")],
                  ["group", f"g{k}", "penalty_n_1_overload", b64(PENALTY)]]
         if net["coarse"]:
@@ -238,13 +270,51 @@ def _on_steps(net: dict) -> dict[str, dict[str, dict]]:
     return out
 
 
+def _line_flows(step, networks: list[dict]) -> dict[tuple[str, str], float]:
+    """``{(line, step): MW}`` of the solution, from the first of the line's ``ends`` to the second."""
+    ends = {name: tuple(line["ends"]) for net in networks for name, line in net["lines"].items()}
+    return {(p, t): v * unitsize(step, p) * (1.0 if (source, sink) == ends[p] else -1.0) for p, source, sink, t, v in
+            utf8(net_flow_values(step.solution, step.flex_data)).select("p", "source", "sink", "t", "value").iter_rows() if p in ends}
+
+
+def _taken_by_lines(net: dict, lines: dict[str, dict], line_flow: dict[tuple[str, str], float], t: str) -> np.ndarray:
+    """What the *lines* take from each node of *net* in the step *t*."""
+    return np.array([sum(line_flow[name, t] * (1.0 if line["ends"][0] == n else -1.0) for name, line in lines.items() if n in line["ends"]) for n in net["nodes"]])
+
+
+@METHODS
+def test_the_circuit_that_is_left_in_a_network_that_changes_within_a_coarse_step(tmp_path_factory, method) -> None:
+    """A line with one flow for both steps is limited by the mean of its flows after an outage.  The outage of both circuits does not cover that of one here: after each of them the mean
+    is within the rating and the overload that is paid for in its direction, and after the outage of one circuit it is at that limit."""
+    networks = [_changing_network(seed) for seed in CHANGING_SEEDS]
+    ents, vals = _database(networks, method)
+    [step] = _RUNS.get(tmp_path_factory, alt="n1_changing", base_chain=["init"], entities=ents, values=vals)[0].values()
+    line_flow = _line_flows(step, networks)
+    paid: dict[tuple[str, float], float] = {}         # MW in each direction, the mean of the steps
+    for side, sign in (("forward", 1.0), ("back", -1.0)):
+        for p, v in utf8(var_values(step.solution, step.flex_data, f"vq_n_1_overload_{side}")).select("p", "value").iter_rows():
+            paid[p, sign] = paid.get((p, sign), 0.0) + v / len(STEPS)
+    for net in networks:
+        [failing], narrow = net["outages"], list(net["lines"])[1]
+        above = {}
+        for share in (0.5, 1.0):
+            mean = 0.0
+            for t, lines in _on_steps(net).items():
+                injected = _taken_by_lines(net, lines, line_flow, t)
+                assert _flows(lines, net["nodes"], injected) == {name: pytest.approx(line_flow[name, t], abs=1e-3) for name in lines}
+                left = {name: {**line, "left": 1.0 - share if name == failing else 1.0} for name, line in lines.items() if name != failing or share < 1.0}
+                mean += _flows(left, net["nodes"], injected)[narrow] / len(STEPS)
+            above[share] = {sign: sign * mean - net["lines"][narrow]["mw"] - paid.get((narrow, sign), 0.0) for sign in (1.0, -1.0)}
+        assert max(above[share][sign] for share in above for sign in (1.0, -1.0)) < 1e-3, (failing, above)
+        assert any(above[0.5][sign] > -1e-3 and above[1.0][sign] < -0.1 for sign in (1.0, -1.0)), (failing, above)
+
+
 @METHODS
 def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, method) -> None:
     """The dispatch is the model's; the flows after each outage come from a power flow of the network that is left.  Per line and step the
     table has the largest |flow| / rating and the largest |flow| - rating of all of them (also of the outages whose row the model leaves
     out), each outage it names is one with the largest, and an outage that splits the network loses the flow of the line.  A node that
     balances over both steps has what its lines take from it in each step in place of its own dispatch."""
-    from flextool.engine.output._coarse_flows import net_flow_values
     from flextool.lean_parquet import read_lean_parquet
 
     networks = [_network(seed) for seed in (*SEEDS, *COARSE_SEEDS)]
@@ -254,9 +324,7 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
     [step] = steps.values()
     generation = {(p, t): v for p, t, v in utf8(step.solution.value("v_flow")).select("p", "t", "value").iter_rows()}
     size = {p: unitsize(step, p) for net in networks for n in net["nodes"] for p in (f"{n}u", f"{n}x")}
-    ends = {name: tuple(line["ends"]) for net in networks for name, line in net["lines"].items()}
-    line_flow = {(p, t): v * unitsize(step, p) * (1.0 if (source, sink) == ends[p] else -1.0) for p, source, sink, t, v in
-                 utf8(net_flow_values(step.solution, step.flex_data)).select("p", "source", "sink", "t", "value").iter_rows() if p in ends}
+    line_flow = _line_flows(step, networks)
 
     def cells(name: str) -> dict[tuple, object]:
         """``{(*labels of the column, row): value}`` of the cells that are not empty."""
@@ -269,8 +337,7 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
     for net in networks:
         for t, lines in _on_steps(net).items():
             if net["coarse"]:
-                injected = np.array([sum(line_flow[name, t] * (1.0 if line["ends"][0] == n else -1.0)
-                                         for name, line in lines.items() if n in line["ends"]) for n in net["nodes"]])
+                injected = _taken_by_lines(net, lines, line_flow, t)
             else:
                 injected = np.array([generation[f"{n}u", t] * size[f"{n}u"] + generation[f"{n}x", t] * size[f"{n}x"] - net["demand"][n][t]
                                      for n in net["nodes"]])
