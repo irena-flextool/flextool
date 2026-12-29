@@ -279,13 +279,15 @@ def test_a_line_that_can_be_extended(tmp_path_factory, extend, p, cost) -> None:
 
 
 def test_two_circuits_that_can_be_retired(tmp_path_factory) -> None:
-    """A-B has two circuits of 100 MW and the reactance 0.1 of both, beside A-C-B.  Load 180, F = 100 each.  The outage of one leaves 500 beside 500 MW/rad: a
-    half of P, 90, on the 100 MW of the other; that of A-C all of P on 200 MW: P = 180, 3600 + 200.  With one of them retired a half of the line still
-    fails: P / 2 on 50 MW: P = 100, 6000 + 100."""
+    """A-B has two circuits of 100 MW and the reactance 0.1 of both, beside A-C-B.  Load 180, F = 100 each.  The solve can leave one of them, so the outage of the
+    whole line counts, also when it keeps both: all of P on A-C-B: P = 100, 6000.  One circuit is enough for it: the outage of A-C leaves 100 on its 100 MW, and
+    that of a half of it P / 2 on 50 MW: 6000 + 100.  A solve that cannot retire any has one outage of a circuit: 500 beside 500 MW/rad, a half of P, 90, on
+    the 100 MW of the other, and after that of A-C all of P on 200 MW: P = 180, 3600."""
     link = {**RETIRABLE, "existing": 2.0}
     step = _step(tmp_path_factory, _ac(link, 180.0, {"ac": AC, "cb": CB}, x=100.0, method=N_1))
-    assert _decided(step, "v_divest_p") == {"p2020": 0.0}
-    assert _per_hour(step) + 200.0 == pytest.approx(3800.0, rel=1e-7)
+    assert _decided(step, "v_divest_p") == {"p2020": 1.0}
+    assert _per_hour(step) + 200.0 == pytest.approx(6100.0, rel=1e-7)
+    step = _step(tmp_path_factory, _ac({**link, "invest_method": "not_allowed"}, 180.0, {"ac": AC, "cb": CB}, x=100.0, method=N_1))
     assert _flows(step)["gA"] == pytest.approx(180.0, abs=1e-4)
 
 
@@ -336,12 +338,14 @@ def test_overloads_of_coarse_lines_are_those_of_the_model(tmp_path_factory) -> N
 @pytest.mark.parametrize("rounds", ["all_constraints", "violated_constraints"])
 def test_relaxed_integers_have_every_outage_and_no_statement(tmp_path_factory, capsys, rounds) -> None:
     """X = 1600: built in part the line lets more flow than none of it, at a cost below 6000 (whole units).  Its flows after an outage are not those of a network, so
-    the results have none."""
+    the results have none: its lines have rows without a loading."""
     step = _step(tmp_path_factory, _ac(NEW, 180.0, TRIANGLE, x=1600.0, method=N_1, extra=[*RELAXED, *_solve_method(rounds)]))
     share = _in_service(step.solution)["p2020"]
     assert 0.01 < share < 0.99 and _per_hour(step) < 6000.0 * (1.0 - 1e-6)
     assert step.flex_data.n_1_rows is None
-    assert line_report(step.flex_data, step.solution, Steps(step.flex_data, None)) is None
+    report = line_report(step.flex_data, step.solution, Steps(step.flex_data, None))
+    assert set(report["connection"]) == {"link", *TRIANGLE} and report["flow_after"].null_count() == report["overload"].null_count() == report.height == 8
+    assert largest_overload(step.flex_data, step.solution) is None
     assert "N-1 secure" not in capsys.readouterr().out
 
 

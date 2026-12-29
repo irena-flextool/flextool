@@ -49,7 +49,7 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_n_1_deployed[o,n,d,t]              reserve that would replace what outage o loses, MW     [_n_1_injection]
   v_n_1_replaced[r,ud,g,p_fail,d,t]    reserve that counts for the failure of a process, MW   [_n_1_injection]
   v_n_1_switched_flow[p,o,d,t]         change of the transfer of a line in whole units after
-                                       outage o, MW                                          [_n_1_switched]
+                                       outage o, in units of the most that it can be         [_n_1_switched]
   v_n_1_area_angle[n,o,d,t]            shift of the angles of an area after outage o, radians [_n_1_switched]
   vq_flow_fix[p,source,sink,d,t]       the part of a market stage's flow fix a roll cannot hold (declared with
                                        flow_fix_eq); × unitsize = MW

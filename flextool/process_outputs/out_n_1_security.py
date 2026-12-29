@@ -46,8 +46,10 @@ def by_period(report: pl.DataFrame, period_share: ResultTable) -> pl.DataFrame:
         overload_energy = Σ_t priced · hours / period_share                   MWh a year; times the penalty it is the cost
 
     The first step of the largest overload gives overload_outage, overload_outage_kind and overload_time, empty without an
-    overload.  A line without a loading in the whole period (its rating is 0) shows that step in all of them."""
+    overload.  A line without a loading in the whole period (its rating is 0) shows that step in all of them.  loading_max and overload_hours are empty
+    where N-1 security did not check the line in some step (its overload is empty there)."""
     keys = ["period", "connection"]
+    known = pl.col("overload").is_not_null().all()
     fullest = pl.col("loading").fill_null(-1.0)
     largest = pl.col("overload") >= pl.col("overload").max().over(keys) * (1.0 - TIE)
     first = (report.filter(fullest >= fullest.max().over(keys) - TIE).filter(pl.col("loading").is_not_null() | largest)
@@ -56,19 +58,27 @@ def by_period(report: pl.DataFrame, period_share: ResultTable) -> pl.DataFrame:
             .agg(pl.col("overload_outage", "overload_outage_kind").first(), overload_time=pl.col("time").first()))
     share = period_share.long().rename({"value": "share"}).select("period", "share")
     return (report.group_by(keys, maintain_order=True)
-            .agg(loading_max=pl.col("loading").max(), overload_hours=pl.col("hours").filter(pl.col("overload") > 0.0).sum(),
+            .agg(loading_max=pl.when(known).then(pl.col("loading").max()), overload_hours=pl.when(known).then(pl.col("hours").filter(pl.col("overload") > 0.0).sum()),
                  overload_energy=(pl.col("priced") * pl.col("hours")).sum())
             .join(share, on="period", how="left", maintain_order="left")
             .with_columns(pl.col("overload_hours", "overload_energy") / pl.col("share")).drop("share")
-            .join(first, on=keys, maintain_order="left").join(over, on=keys, how="left", maintain_order="left"))
+            .join(first, on=keys, how="left", maintain_order="left").join(over, on=keys, how="left", maintain_order="left"))
 
 
 def warn_not_secure(lines: "pl.DataFrame | None", uncovered: "pl.DataFrame | None") -> None:
     """One warning per solve (the rolls of a rolling solve are one) that is not N-1 secure in its realized steps: with an overload in the report
     *lines* (``n_1_line``), of which it names the largest with its line and outage, or a loss that reserve does not cover in the report *uncovered*
-    (``n_1_uncovered``), of which it names the largest."""
+    (``n_1_uncovered``), of which it names the largest; or that is not known to be, because lines are not checked in some of them (no ``overload``)."""
     found: dict[str, list[str]] = {}
     names: dict[str, list[str]] = {}
+    unchecked: dict[str, str] = {}
+    if lines is not None:
+        without = lines.filter(pl.col("overload").is_null()).with_columns(pl.col("solve").map_elements(run_warnings.complete_solve, return_dtype=pl.Utf8))
+        for (solve,), rows in without.group_by("solve", maintain_order=True):
+            named = rows["connection"].unique().sort().to_list()
+            names[solve] = list(named)
+            unchecked[solve] = (f"{len(named)} line{'' if len(named) == 1 else 's'} not checked in {rows.select('period', 'time').n_unique()} steps, "
+                                "because relaxed integers built a line of the network in part")
     for report, value, what, text in (
             (lines, "overload", "connection", "{n} lines, {steps} steps, worst {worst:.4g} MW on {connection} after {overload_outage}"),
             (uncovered, "uncovered", "outage", "reserve does not cover {n} outage{s}, {steps} steps, worst {worst:.4g} MW after {outage}")):
@@ -83,7 +93,11 @@ def warn_not_secure(lines: "pl.DataFrame | None", uncovered: "pl.DataFrame | Non
             found.setdefault(solve, []).append(text.format(
                 n=len(named), s="" if len(named) == 1 else "s", steps=rows.select("period", "time").n_unique(), worst=worst[value], **{k: worst[k] for k in worst if k != value}))
     for solve, texts in found.items():
-        run_warnings.warn_grouped("W-0411", names[solve], solve=solve, found="; ".join(texts))
+        run_warnings.warn_grouped("W-0411", list(dict.fromkeys(names[solve])), solve=solve,
+                                  found="is not N-1 secure: " + "; ".join([*texts, *([unchecked[solve]] if solve in unchecked else [])]))
+    for solve, text in unchecked.items():
+        if solve not in found:
+            run_warnings.warn_grouped("W-0411", names[solve], solve=solve, found=f"is not known to be N-1 secure: {text}")
 
 
 def overload_penalty(v, steps: pl.DataFrame) -> ResultTable:
@@ -107,7 +121,7 @@ def n_1_security(par, s, v, r, debug):
     * ``n_1_lost_dt_e`` / ``n_1_lost_d_e`` outage: the power [MW] that an outage loses which splits the network, and the largest of the
       period.
 
-    A step of a solve that left N-1 security out is empty."""
+    A step of a solve that left N-1 security out is empty, and so are the loadings of a line in a step in which it is not checked."""
     results = []
     steps = s.dt_realize_dispatch
     periods = steps.select("period").unique(maintain_order=True)

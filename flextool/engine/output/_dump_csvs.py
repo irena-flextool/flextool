@@ -269,6 +269,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "n_1_switched": ("solve_data", "n_1_switched.csv", {"p": "process", "o": "outage", "d": "period", "c": "case"}),
     "n_1_switched_factor": ("solve_data", "n_1_switched_factor.csv", {"p": "process", "o": "outage", "p_switched": "switched_process", "d": "period", "c": "case"}),
     "n_1_switched_pair": ("solve_data", "n_1_switched_pair.csv", {"p": "process", "o": "outage", "d": "period", "c": "case"}),
+    "n_1_switched_block": ("solve_data", "n_1_switched_block.csv", {"o": "outage", "d": "period", "c": "case"}),
     "n_1_switched_area": ("solve_data", "n_1_switched_area.csv", {"p": "process", "n": "node", "d": "period", "c": "case"}),
     "n_1_in_service": ("solve_data", "n_1_in_service.csv", {"p": "process", "d": "period", "c": "case"}),
     "n_1_listed_line": ("solve_data", "n_1_listed_line.csv", {"g": "group", "p": "process"}),

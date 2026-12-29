@@ -484,9 +484,9 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** add the line to the group (`group__connection`), and the part that loses the power must replace it with reserve of "
        "its own. Nothing, when reserve on either side is good enough.",
        severity=NOTE),
-    _w("W-0411", "solve '{solve}' is not N-1 secure: {found}",
+    _w("W-0411", "solve '{solve}' {found}",
        "Network is not N-1 secure", _DC,
-       "The network of a `dc_power_flow_n_1` group does not survive every outage in some realized time steps, for one or both of two reasons.\n\n"
+       "The network of a `dc_power_flow_n_1` group does not survive every outage in some realized time steps, for one or both of two reasons, or it is not known whether it does.\n\n"
        "*Overload:* a protected line would carry more than its rating after an outage. The model paid `penalty_n_1_overload` for it, because nothing else "
        "was possible or because it was cheaper. In a solve that builds AC lines in whole units it can also be an outage that the solve did not check, because "
        "it splits the network without the new lines: a dispatch solve after it checks it. The warning names the largest overload, with its line and its outage. The "
@@ -495,6 +495,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`large_failure_ratio` whose outage splits the network, because there is not enough of it (after a split: on the side that lost the power) "
        "or because the lines cannot bring it. The model paid `penalty_reserve`. The warning names the largest part that is missing. The "
        "results have the requirement and the shortfall of each reserve group (`reserve__upDown__group__dt`).\n\n"
+       "*Not checked:* the solve relaxed its integers and built an AC line in whole units in part. Such a line has no power flow after an outage, so nothing is known about the "
+       "lines of its network in that period: the tables have no loading of them. The other networks are checked. A dispatch solve after it, or the solve with its integers, checks them.\n\n"
        "The outage of a unit, a storage or a line that splits the network has the reserve in its name: there the lines are too full with the reserve that replaces its power.\n\n"
        "**How to fix:** give the model more to choose from (units that can run elsewhere, reserve at other nodes, investments in the lines), correct a "
        "`post_outage_rating_ratio` that is too low, or raise `penalty_n_1_overload` or `penalty_reserve` if the overload or the shortfall was only cheaper."),

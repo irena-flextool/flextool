@@ -8,7 +8,8 @@ only.  Loads 100 and 300.  Best: the line is retired in p2020 and two units are 
 
 * A-B is that line, 10 CUR per unit, beside A-C-B of 100 MW: P = 100, then 300 (200 on A-B, 100 on A-C-B): 2000 + 6000 + 2 · 20 − 10 (the objective has the cost
   of what exists as a saving) = **8030**.  With one unit P = 150 in p2025: 3000 + 7500.
-* The same with N-1 security and 200 MW on A-C-B: P = 200 in p2025, all of it on either way after an outage: 2000 + 4000 + 5000 + 30 = **11030**.
+* The same with N-1 security beside two ways A-C-B and A-D-B of 200 MW: P = 300 in p2025, 150 on A-B, 200 after the outage of one of the ways: **8030**.  With
+  one unit, or none, 200 MW: 11 000 or more.
 * A-B is a new line that is never worth its cost, C-B the *linear* line that is built again, A-C has 200 MW: P = 200 in p2025: **11030**, and A and B are 0.2 + 0.2 rad
   apart: M = 400.
 
@@ -57,7 +58,8 @@ def _first_decides(link: dict, lines: dict, **kwargs) -> tuple[list, list]:
 
 
 @pytest.mark.parametrize("method, beside, p, cost", [(N_0, {"ac": AC, "cb": CB}, 300.0, 8030.0),
-                                                     (N_1, {"ac": ("A", "C", WIDE), "cb": ("C", "B", WIDE)}, 200.0, 11030.0)], ids=["n_0", "n_1"])
+                                                     (N_1, {"ac": ("A", "C", WIDE), "cb": ("C", "B", WIDE), "ad": ("A", "D", WIDE), "db": ("D", "B", WIDE)}, 300.0, 8030.0)],
+                         ids=["n_0", "n_1"])
 def test_a_line_that_is_retired_and_built_again(tmp_path_factory, method, beside, p, cost) -> None:
     step = _step(tmp_path_factory, _first_decides(RENEWED, beside, x=10.0, method=method))
     assert _decided(step) == {"p2020": 2.0} and _decided(step, "v_divest_p") == {"p2020": 1.0}

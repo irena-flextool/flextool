@@ -159,13 +159,14 @@ def units_in_service(d: FlexData, members: pl.DataFrame) -> "pl.LazyFrame | None
 
 
 def fewest_units(d: FlexData, procs: set[str]) -> "pl.DataFrame | None":
-    """``(p, d, left)`` (Utf8 keys): of the *procs* in whole units (``process_whole_units``) with units that this solve can retire, the fewest that its
-    own limits of retirement (``retire_max_total``, ``retire_max_period`` of all periods together) let it leave of those that are there; 0: it can retire
-    them all.  None without any."""
+    """``(p, d, left)`` (Utf8 keys): of the *procs* in whole units (``process_whole_units``) with units that this solve decides on, the fewest that it can
+    leave in service: of those that are there what its own limits of retirement (``retire_max_total``, ``retire_max_period`` of all periods together) keep;
+    0 where it can retire them all, and where only an extension or an investment of the solve gives it capacity.  None without any."""
     whole = utf8_select(d.process_whole_units, ("p",))
     if whole is None or not procs:
         return None
-    there = line_capacity(d, whole.filter(pl.col("p").is_in(sorted(procs)))).filter(pl.col("shrinks") & (pl.col("mw") > 0.0))
+    there = line_capacity(d, whole.filter(pl.col("p").is_in(sorted(procs)))).filter(
+        pl.when(pl.col("mw") > 0.0).then(pl.col("shrinks")).otherwise(pl.col("built") | pl.col("extended")))
     if there.height == 0:
         return None
 

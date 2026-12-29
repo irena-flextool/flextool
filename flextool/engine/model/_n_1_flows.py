@@ -51,16 +51,26 @@ def as_built(d: "FlexData", sol: "Solution") -> "FlexData":
     """The data with the factors of the network that the solution has (``preprocess/flex_data/_n_1_security.apply_built_network``); *d* itself where the solve
     decided on no line in whole units.  The rows of the model have the factors of the network without the new lines, and unknowns for the rest.
 
-    A period in which relaxed integers built a line in part has no flows after an outage: it is left out.  ``n_1_rows`` are the lines and steps that the solution
+    A network in which relaxed integers built a line in part has no flows after an outage in the period: its lines are ``n_1_unchecked``, and
+    are never taken for lines that an outage leaves as they were.  ``n_1_rows`` are the lines and steps that the solution
     has an overload for, which is read by them: the rows of the model do not follow from the network that was built."""
-    if d.n_1_in_service is None:
+    if d.n_1_in_service is None or d.dc_line_switched is None:
         return d
     lines = named(var_values(sol, d, "v_line_in_service"), "p", "d", "value")
     built = copy.copy(d)
     built.n_1_rows = overload_cells(d).with_columns(o=pl.lit(""))
-    apply_built_network(built, lines.filter(pl.col("value") < 0.5).select("p", "d"),
-                        set(lines.filter(pl.col("value").is_between(IN_PART, 1.0 - IN_PART))["d"].to_list()))
+    apply_built_network(built, lines.filter(pl.col("value") < IN_PART).select("p", "d"),
+                        lines.filter(pl.col("value").is_between(IN_PART, 1.0 - IN_PART)).select("p", "d"))
     return built
+
+
+def unchecked_steps(d: "FlexData", steps: "Steps") -> "pl.DataFrame | None":
+    """``(p, d, t)``: the protected lines, and the *steps*, of which N-1 security knows nothing, from the data of the network that was built (:func:`as_built`);
+    None without any."""
+    if d.n_1_unchecked is None:
+        return None
+    rows = named(d.n_1_unchecked, "p", "d", "c").join(named(d.n_1_listed_line, "p"), on="p", how="semi").join(steps.frame, on=["d", "c"]).sort("step", "p").select("p", "d", "t")
+    return rows if rows.height > 0 else None
 
 
 def named(frame: pl.DataFrame, *columns: str) -> pl.DataFrame:
@@ -75,6 +85,8 @@ class Steps:
         steps = named(d.dt, "d", "t").join(named(d.n_1_case, "d", "t", "c"), on=["d", "t"], how="left", maintain_order="left")
         if realized is not None:
             steps = steps.join(realized.rename({"period": "d", "time": "t"}), on=["d", "t"], how="semi", maintain_order="left")
+        if steps["c"].null_count() > 0:
+            raise ValueError("N-1 security: a step without the lines that are in service in it")
         self.frame = steps.with_row_index("step")
         self.of_case: dict[tuple[str, int], np.ndarray] = {
             key: group["step"].to_numpy() for key, group in self.frame.group_by("d", "c", maintain_order=True)}
@@ -345,6 +357,8 @@ def _what_fails(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFr
     labels = outages.select("r", "ud", "g", f="p_fail", n="u")
     values = [steps.grid(fails, labels, value) for value in ("lost", "need", "own_left")]
     return {o: tuple(value[i] for value in values) for i, o in enumerate(outages["o"])}
+    if fails is None:
+        raise ValueError(f"N-1 security: no loss is known of {', '.join(outages['o'])}")
 
 
 def _shortfalls(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame) -> "dict[tuple, np.ndarray]":
@@ -411,7 +425,7 @@ def _ratings(d: "FlexData", sol: "Solution", steps: Steps, lines: pl.DataFrame) 
 def flows_after_outages(d: "FlexData", sol: "Solution", steps: Steps, pairs: pl.DataFrame) -> "OutageFlows | None":
     """The flows after the outages of *pairs* ``(p, o, d, c, own, factor, share)`` (:func:`named`; the columns of
     ``n_1_pair``; own 1 and factor 0 for the outages that take power from the network, which this function knows by their name) in the *steps*;
-    None when no pair has a step."""
+    None when no pair has a step.  Raises for an outage whose loss is not known."""
     pairs = pairs.join(steps.frame.select("d", "c").unique(), on=["d", "c"], how="semi")
     lines = pairs.select("p").unique().sort("p")
     outages = pairs.select("o").unique().sort("o")
@@ -427,8 +441,24 @@ def flows_after_outages(d: "FlexData", sol: "Solution", steps: Steps, pairs: pl.
                                   .select("outage", "arc", "sign").iter_rows()):
             lost[outage] += sign * on_arc[arc]
     before, rating = _line_flows(d, sol, steps, lines), _ratings(d, sol, steps, lines)
-    network = (lines.join(named(d.n_1_line_group, "p", "g").sort("p", "g").unique("p", keep="first"), on="p", how="left", maintain_order="left")
-               ["g"].fill_null("").rank("dense").to_numpy())
     pairs = (pairs.join(lines.with_row_index("line"), on="p").join(outages.with_row_index("outage"), on="o")
              .sort("d", "outage", "c", "line"))
-    return OutageFlows(lines, outages, rating, rating_scale(rating, network), steps, pairs, before, lost, _deployments(d, sol, steps, outages, lines))
+    deployed = _deployments(d, sol, steps, outages, lines)
+    _check_known(outages, pairs, failing, deployed, before, lost)
+    for period, case, line in pairs.select("d", "c", "line").unique().iter_rows():
+        if np.isnan(rating[line, steps.of_case[period, case]]).any():
+            raise ValueError(f"N-1 security: the rating of {lines['p'][line]} is no number in period {period}")
+    network = (lines.join(named(d.n_1_line_group, "p", "g").sort("p", "g").unique("p", keep="first"), on="p", how="left", maintain_order="left")
+               ["g"].fill_null("").rank("dense").to_numpy())
+    return OutageFlows(lines, outages, rating, rating_scale(rating, network), steps, pairs, before, lost, deployed)
+
+
+def _check_known(outages: pl.DataFrame, pairs: pl.DataFrame, failing: pl.DataFrame, deployed: dict, before: np.ndarray, lost: np.ndarray) -> None:
+    """Raise for an outage that changes a flow while nothing says what fails in it, and for a flow that is no number: both would look like an outage that does no
+    harm."""
+    moves = set(pairs.filter(pl.col("factor") != 0.0)["o"].to_list())
+    unknown = sorted(moves - set(failing["o"].to_list()) - {outages["o"][row] for row in deployed})
+    if unknown:
+        raise ValueError(f"N-1 security: no flow of what fails in {', '.join(unknown)}")
+    if np.isnan(before).any() or np.isnan(lost).any():
+        raise ValueError("N-1 security: a flow of the solution is no number")

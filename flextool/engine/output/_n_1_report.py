@@ -17,6 +17,8 @@ Loading and overload are those of the worst of *all* outages that N-1 security c
 bind are not written there (``model._n_1_security.rows_to_write``), and an outage without effect on a line leaves its flow as it was.
 Where the solve decided on lines in whole units the outages and the flows are those of the network that it built (``_n_1_flows.as_built``): an outage that
 the solve did not check, because it splits the network without the new lines, counts here when a new line holds the network together.
+Where relaxed integers built a line in part, its network has no flows after an outage: its protected lines have rows without a loading and without an overload, and the
+solve is not known to be N-1 secure.
 They come from the flows, not from the slack of the model, which is one for the two directions of a line and free within a coarse step.
 The flows after the outages come one outage at a time (:mod:`flextool.engine.model._n_1_flows`) and are folded to the worst ones.
 """
@@ -28,7 +30,8 @@ import numpy as np
 import polars as pl
 
 from flextool.engine.model._n_1_flows import (
-    ARC, TOLERANCE, OutageFlows, Steps, arc_flows, as_built, checked_pairs, flows_after_outages, named, replaced_after_split, uncovered_losses)
+    ARC, TOLERANCE, OutageFlows, Steps, arc_flows, as_built, checked_pairs, flows_after_outages, named, replaced_after_split,
+    unchecked_steps, uncovered_losses)
 from flextool.engine.output._coarse_flows import var_values
 from flextool.engine.output._reserve_report import _realized_steps
 from flextool.engine.output._solution_frames import step_hours
@@ -112,12 +115,50 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
     An outage takes the place of an earlier one by name only when the line is fuller after it, or further above its rating, by more than the
     tolerance of ``_n_1_flows``, and an overload is more than that: a line that is exactly full, and equal outages, differ by the rounding of
     the solver.  A line has no row in a step without a checked outage, and none at all with an unlimited
-    capacity.  ``hours`` are those the step counts for: its duration times its weight."""
+    capacity.  ``hours`` are those the step counts for: its duration times its weight.  A line that is not checked in a step
+    (``_n_1_flows.unchecked_steps``) has a row with only ``priced``, ``hours`` and ``cost``."""
     d = as_built(d, sol)
-    pairs = checked_pairs(d)
-    if pairs is None or steps.frame.height == 0:
+    if steps.frame.height == 0:
         return None
-    flows = flows_after_outages(d, sol, steps, pairs)
+    parts = [part for part in (_loadings(d, sol, steps), _not_checked(d, sol, steps)) if part is not None]
+    return None if not parts else parts[0] if len(parts) == 1 else pl.concat(parts)
+
+
+#: The columns of :func:`line_report`.
+_LINE = {**dict.fromkeys(("period", "time", "connection"), pl.Utf8), "flow_after": pl.Float64, "rating_after": pl.Float64, "outage": pl.Utf8,
+         "outage_kind": pl.Utf8, "overload": pl.Float64, "overload_outage": pl.Utf8, "overload_outage_kind": pl.Utf8,
+         **dict.fromkeys(("priced", "hours", "cost"), pl.Float64)}
+
+
+def _priced(d: "FlexData", sol: "Solution", steps: Steps, lines: pl.DataFrame) -> tuple[np.ndarray, np.ndarray, pl.Series]:
+    """``priced`` and its price [CUR/MWh], both ``[line, step]``, of the *lines* ``(p)``, and ``hours`` ``[step]`` of :func:`line_report`."""
+    priced = sum(steps.grid(var_values(sol, d, f"vq_n_1_overload_{side}"), lines) for side in ("forward", "back"))
+    hours = steps.frame.select("d", "t").join(step_hours(d), on=["d", "t"], how="left", maintain_order="left")["hours"]
+    price = np.zeros(priced.shape)
+    if d.n_1_line_group is not None and d.pdGroup_penalty_n_1_overload is not None:
+        price = steps.grid(named(d.n_1_line_group, "p", "g").join(named(d.pdGroup_penalty_n_1_overload.frame, "g", "d", "value"), on="g"),
+                           lines, per=("d",))
+    return priced, price, hours
+
+
+def _not_checked(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
+    """The rows of :func:`line_report` of the lines that are not checked; None without any."""
+    cells = unchecked_steps(d, steps)
+    if cells is None:
+        return None
+    lines = cells.select("p").unique().sort("p")
+    priced, price, hours = _priced(d, sol, steps, lines)
+    at = cells.join(lines.with_row_index("line"), on="p", maintain_order="left").join(steps.frame.select("d", "t", "step"), on=["d", "t"], maintain_order="left")
+    line, step = at["line"].to_numpy(), at["step"].to_numpy()
+    hours = hours.to_numpy()[step]
+    known = {"period": at["d"], "time": at["t"], "connection": at["p"], "priced": priced[line, step], "hours": hours, "cost": (priced * price)[line, step] * hours}
+    return pl.DataFrame(known).select(pl.col(c) if c in known else pl.lit(None, dtype=dtype).alias(c) for c, dtype in _LINE.items())
+
+
+def _loadings(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame | None":
+    """The rows of :func:`line_report` of the lines that are checked, from the data of the network that was built; None without any."""
+    pairs = checked_pairs(d)
+    flows = None if pairs is None else flows_after_outages(d, sol, steps, pairs)
     if flows is None:
         return None
     lines, outages, rating = flows.lines, flows.outages, flows.rating
@@ -138,12 +179,7 @@ def line_report(d: "FlexData", sol: "Solution", steps: Steps) -> "pl.DataFrame |
     line, step = np.nonzero((after_outage >= 0) & np.isfinite(rating))
     if len(line) == 0:
         return None
-    priced = sum(steps.grid(var_values(sol, d, f"vq_n_1_overload_{side}"), lines) for side in ("forward", "back"))
-    hours = steps.frame.select("d", "t").join(step_hours(d), on=["d", "t"], how="left", maintain_order="left")["hours"]
-    price = np.zeros(rating.shape)
-    if d.n_1_line_group is not None and d.pdGroup_penalty_n_1_overload is not None:
-        price = steps.grid(named(d.n_1_line_group, "p", "g").join(named(d.pdGroup_penalty_n_1_overload.frame, "g", "d", "value"), on="g"),
-                           lines, per=("d",))
+    priced, price, hours = _priced(d, sol, steps, lines)
     kinds = outages.join(named(d.n_1_outage, "o", "kind"), on="o", how="left", maintain_order="left")
     at = (line, step)
     over = pl.Series(overloads.outage[at])

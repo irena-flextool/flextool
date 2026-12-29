@@ -19,7 +19,7 @@ import polars as pl
 from polar_high import Param, Sum, Where
 
 from flextool import run_warnings
-from flextool.engine.input._axis_enums import join_aligned, keys_utf8
+from flextool.engine.input._axis_enums import frame_of, join_aligned, keys_utf8
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _capacity, _coarse_flows, _n_1_injection, _n_1_switched
@@ -27,6 +27,7 @@ from flextool.engine.model._common import _has_rows, _var_view, net_flow
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess.flex_data import coarse_row_partition
+from flextool.engine.preprocess.flex_data._dc_network import most_power
 from flextool.engine.preprocess.flex_data._line_capacity import from_zero, line_capacity
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO
 from flextool.run_record import write_log_only
@@ -45,7 +46,7 @@ def has_pairs(d) -> bool:
 
 
 def has_feature(d) -> bool:
-    return has_pairs(d) or _n_1_injection.has_outages(d)
+    return has_pairs(d) or _n_1_injection.has_outages(d) or _n_1_switched.has_feature(d)
 
 
 # ---------------------------------------------------------------------------
@@ -116,6 +117,8 @@ def candidates(d: "FlexData") -> pl.DataFrame:
     pairs = d.n_1_pair.with_columns(pl.col("p").cast(pl.Utf8), pl.col("o").cast(pl.Utf8), pl.col("d").cast(pl.Utf8))
     failing = d.n_1_outage_arc.select(pl.col("o").cast(pl.Utf8), pl.col("p").cast(pl.Utf8)).unique()
     procs = pl.concat([pairs.select("p"), failing.select("p")]).unique()
+    if unknown := set(pairs["o"].to_list()) - set(failing["o"].to_list()):
+        raise ValueError(f"N-1 security: no flow of what fails in {', '.join(sorted(unknown))}")
     limits = line_limits(d, procs)
     largest = (failing.join(limits, on="p")
                .select("o", "d", largest=pl.when(pl.col("built") | pl.col("extended")).then(float("inf")).otherwise(
@@ -200,10 +203,10 @@ def add_variables(b: "_Build") -> None:
             pl.col(c).cast(rows.schema[c]) for c in ("p", "d", "t"))
         _n_1_injection.add_variables(b)
     injection_rows = b.n_1_injection_rows if b.n_1_injection_rows is not None else rows.clear()
-    if rows.height + injection_rows.height == 0:
-        return
     b.n_1_rows, b.n_1_partition = rows, _partition(d, rows)
     _n_1_switched.add_variables(b)
+    if rows.height + injection_rows.height == 0:
+        return
     if d.n_1_rows is None:      # a solve with chosen rows says how many it has itself
         size = dict(rows=2 * (_rows_in_the_lp(rows, b.n_1_partition) + injection_rows.height),
                     lines=pl.concat([rows["p"], injection_rows["p"]]).n_unique(),
@@ -372,9 +375,35 @@ def flow_lost(b: "_Build", factor: Param) -> dict:
     return terms
 
 
-def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, share: "Param | None", partition: "pl.DataFrame | None") -> None:
+def multiple_of_rows(b: "_Build", rows: pl.DataFrame, table: "pl.DataFrame | None" = None, columns: tuple[str, ...] = ("factor",)) -> "Param | None":
+    """What the *rows* ``(p, o, d, t)`` are multiplied by, per (p, o, d): a power of two in the rows in which one of the *columns* of *table* (default
+    ``n_1_pair``), a share of the flow of what fails, would be lost although the flow can matter; None when there is no such row.  One number for all cases of the
+    period, since a coarse row is the mean of its steps.
+
+    That flow is counted in units of its line or link, so its coefficient is the share times the size of a unit, and the build makes 0 what is below
+    ``small_number_threshold``.  A line of many small units can then lose a share that is far more MW than that.  In these rows the coefficient is brought up to the
+    threshold; in the others it stands for less than the threshold in MW in all."""
+    d = b.d
+    table = d.n_1_pair if table is None else table
+    size = keys_utf8(frame_of(d.p_unitsize), ["p"]).select("p", size="value")
+    failing = d.n_1_outage_arc.select(pl.col("o", "p").cast(pl.Utf8)).unique()
+    most = failing.join(most_power(d, failing.select("p").unique()), on="p").join(size, on="p").select("o", "d", "most", "size")
+    threshold = b.m.coef_zero_threshold
+    lost = keys_utf8(table.select("p", "o", "d", "c", *columns), ["p", "o", "d"]).join(most, on=["o", "d"])
+    times = [pl.when((pl.col(c).abs() * pl.col("size") < threshold) & (pl.col(c).abs() * pl.col("most") >= threshold)).then(
+        threshold / (pl.col(c).abs() * pl.col("size"))).otherwise(1.0) for c in columns]
+    keys = ["p", "o", "d"]
+    found = (lost.join(keys_utf8(rows.select(keys).unique(), keys), on=keys, how="semi").with_columns(times=pl.max_horizontal(times)).group_by(keys)
+             .agg(value=pl.lit(2.0).pow(pl.col("times").max().log(2.0).ceil())))
+    if (found["value"] <= 1.0).all():
+        return None
+    return Param(tuple(keys), found.select(*(pl.col(c).cast(rows.schema[c]) for c in keys), "value").sort(keys))
+
+
+def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, share: "Param | None", partition: "pl.DataFrame | None",
+                     multiple: "Param | None" = None) -> None:
     """The rows ``<family>_forward`` and ``<family>_back``: ± the flow *after* the outage − the overload ≤ *share* (1 without it) · the
-    rating of the line after an outage."""
+    rating of the line after an outage; both sides times *multiple* (:func:`multiple_of_rows`)."""
     # ─── EQ. ─── n_1_rating_forward / n_1_rating_back ────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # ± (own[p,o,d] · f[p,d,t] + factor[p,o,d] · f[o,d,t]) − vq_n_1_overload_{forward,back}[p,d,t]
@@ -392,12 +421,13 @@ def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, 
     # of the worst outage.  Investments raise the rating, not the factors.  A failing line of several circuits loses
     # one of them: the circuits left carry own · f of the line on share of its rating.
     # With lines in whole units that the solve can bring into the network or out of it (dc_line_switched) the flow after the outage also has
-    #   + Σ_q flow[p,o,q,d] · v_n_1_switched_flow[q,o,d,t]      (_n_1_switched, n_1_switched_factor)
+    #   + Σ_q flow[p,o,q,d] · unit[q,o,d] · v_n_1_switched_flow[q,o,d,t]      (_n_1_switched, n_1_switched_factor, n_1_switched)
     # and the factors are those of the network without the new ones.
+    # A row in which the build would lose a factor that matters is written times a power of two (multiple_of_rows).
     # Row rule (coarse steps): n_1_rating_{forward,back}_coarse where the line and what fails are both coarse.
     # ─── EQ. ─── n_1_injection_rating_forward / n_1_injection_rating_back ────
     # ─────────────────────────────────────────────────────────────────────────
-    # ± (f[p,d,t] + Σ_n S[p,o,n,d] · v_n_1_deployed[o,n,d,t]) − vq_n_1_overload_{forward,back}[p,d,t]
+    # ± (f[p,d,t] + Σ_n S[p,o,n,d] · unit[o,d] · v_n_1_deployed[o,n,d,t]) − vq_n_1_overload_{forward,back}[p,d,t]
     #   − R[p,d,t] · (invested[p,d] − retired[p,d])  ≤  R[p,d,t] · existing_count[p,d]
     #   ∀ (p,o,d,t): the outages o of a unit, a storage or a link that leaves the network, or of a line with a large_failure_ratio in the steps
     #   where its outage splits the network, and the lines p (of such a line: on the side of u) that their replacement can overload
@@ -423,6 +453,8 @@ def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, 
         if retired is not None:
             lhs["divest"] = of_share(retired * rating)
         rhs = {} if b.cap.existing_count_p is None else {"rating": of_share(rating * b.cap.existing_count_p)}
+        if multiple is not None:
+            lhs, rhs = ({key: term * multiple for key, term in side.items()} for side in (lhs, rhs))
         _coarse_flows.add_row_rule_cstr(b, name, over=rows, sense="<=", lhs_terms=lhs, rhs_terms=rhs, partition=partition)
 
 
@@ -430,13 +462,13 @@ def add_constraints(b: "_Build") -> None:
     """n_1_rating_{forward,back} over the rows of ``b.n_1_rows``, n_1_injection_rating_{forward,back} over those of ``b.n_1_injection_rows``,
     and the rows of the reserve that replaces the power (:mod:`._n_1_injection`)."""
     _n_1_injection.add_constraints(b)
+    _n_1_switched.add_constraints(b)
     if b.vq_n_1_overload is None:
         return
 
     rows = b.n_1_rows
     if rows.height > 0:
-        _add_rating_rows(b, "n_1_rating", rows, flow_after(b, rows), coefficient(b.d, rows, "share"), b.n_1_partition)
-        _n_1_switched.add_constraints(b)
+        _add_rating_rows(b, "n_1_rating", rows, flow_after(b, rows), coefficient(b.d, rows, "share"), b.n_1_partition, multiple_of_rows(b, rows))
     if b.n_1_injection_rows is not None and b.n_1_injection_rows.height > 0:
         _add_rating_rows(b, "n_1_injection_rating", b.n_1_injection_rows, flow_after(b, b.n_1_injection_rows, injection=True), None, None)
 

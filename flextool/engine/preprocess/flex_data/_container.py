@@ -845,6 +845,8 @@ class FlexData:
     # them.  None after the load: a solve that is repeated with more rows sets it (model._n_1_check.N1Check.rows), on a
     # ``copy.copy`` of the data, which keeps the attributes for the outputs that are no fields.
     n_1_rows: pl.DataFrame | None = None                         # (p, o, d, t)
+    # With n_1_rows: the outages and steps of n_1_switched_block whose unknowns and rows are written for their own sake, instead of all.
+    n_1_blocks: pl.DataFrame | None = None                       # (o, d, t)
     # Outages that take power from the network at a node n (a unit, a storage, a link that leaves it, a line whose outage splits it), replaced
     # by the reserve of (r, ud, g); their monitored lines p, the connected part of the network of each node, Φ, the share of an injection
     # at n on line p, and of the lines the nodes on the side of the node after the split.
@@ -856,13 +858,16 @@ class FlexData:
     # With lines in whole units that the solve can bring into the network or out of it (flex_data._n_1_switched): the flow of such a line p after
     # outage o, how flows depend on the change of the transfer q, by how much at most, the areas that a new line joins; and the lines in service
     # and what is checked, for the network that the solve built.
-    n_1_switched: pl.DataFrame | None = None                     # (p, o, d, c, own, factor, angle_own, angle_factor, most_flow, big_m)
+    n_1_switched: pl.DataFrame | None = None                     # (p, o, d, c, own, factor, angle_own, angle_factor, most_flow, big_m, unit)
     n_1_switched_factor: pl.DataFrame | None = None              # (p, o, p_switched, d, c, flow, angle)
     n_1_switched_pair: pl.DataFrame | None = None                # (p, o, d, c, most)
+    n_1_switched_block: pl.DataFrame | None = None               # (o, d, c)
     n_1_switched_area: pl.DataFrame | None = None                # (p, n, d, c, value)
-    n_1_in_service: pl.DataFrame | None = None                   # (p, d, c, units)
+    n_1_in_service: pl.DataFrame | None = None                   # (p, d, c, units, whole)
     n_1_listed_line: pl.DataFrame | None = None                  # (g, p)
     n_1_listed_outage: pl.DataFrame | None = None                # (g, p, kind)
+    # Only in the data of the network that a solution built (apply_built_network): the lines and links that nothing is known about.
+    n_1_unchecked: pl.DataFrame | None = None                    # (p, d, c)
     # For the results only: an outage without effect per line, the outages that split the network, what each outage is.
     n_1_unaffected: pl.DataFrame | None = None                   # (p, d, c, o)
     n_1_split: pl.DataFrame | None = None                        # (o, p, source, sink, sign, share, d, c)

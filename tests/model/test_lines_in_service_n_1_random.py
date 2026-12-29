@@ -3,7 +3,9 @@ factors, without the unknowns of ``_n_1_switched`` and without any bound.
 
 The networks have two areas of 2 or 3 nodes.  Lines of an area: *fixed*, *linear* (any size can be retired), *old* (one or two whole units that can be
 retired) and *new* (one whole unit); between the areas *new* and sometimes *old* ones.  Some have a DC link of two poles.  Every line and link is an
-outage; ratings after an outage are 1 to 1.4 times the capacity, an overload has a price, some lines are out in a step (``availability`` 0), and some are not protected.
+outage; ratings after an outage are 1 to 1.4 times the capacity, an overload has a price, some lines are out in a step (``availability`` 0), and some are not protected
+(half of them in network 1032, where a retirement once left a loaded line alone that no protected line showed).  Of a line whose circuits the solve can
+retire one of those that are there fails, and all of them.
 
 What N-1 security checks does not depend on what is built (spec N2, section 6): the outage of a line that splits the network of the lines that *exist*, or of a
 new line or a link between two parts of it, is not checked.  A line that is retired leaves no other line as the only way with power on it: the power flow after
@@ -33,7 +35,8 @@ from tests.model.test_n_1_random_networks import _flows, _joined
 pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
-SEEDS = range(12)
+SEEDS = (*range(12), 1032)
+PROTECTED = {1032: 0.5}         # the share of the lines that is, 0.8 in the others
 PENALTY = 60.0
 LAST_RESORT = 300.0
 WHOLE = ("new", "old")
@@ -56,7 +59,7 @@ def _network(seed: int) -> dict:
         units = rng.choice((1, 1, 2)) if kind == "old" else 1
         lines[f"r{seed}l{i}"] = {
             "ends": rng.sample(ends, 2), "x": round(rng.uniform(0.05, 0.4), 3), "kind": kind, "units": units, "mw": round(rng.uniform(40.0, 120.0) / units, 1),
-            "rate": round(rng.uniform(1.0, 25.0), 2), "ratio": round(rng.uniform(1.0, 1.4), 2), "protected": rng.random() < 0.8, "link": False,
+            "rate": round(rng.uniform(1.0, 25.0), 2), "ratio": round(rng.uniform(1.0, 1.4), 2), "protected": rng.random() < PROTECTED.get(seed, 0.8), "link": False,
             "available": {t: 0.0 if rng.random() < 0.08 else round(rng.uniform(0.7, 1.1), 2) for t in STEPS}}
     if rng.random() < 0.5:
         lines[f"r{seed}dc"] = {"ends": rng.sample(nodes, 2), "x": None, "kind": "fixed", "units": 2, "mw": round(rng.uniform(10.0, 40.0), 1), "rate": 1.0, "ratio": 1.0,
@@ -79,11 +82,11 @@ def _on_step(net: dict, t: str) -> tuple[dict[str, float], dict[str, float]]:
     return {name: at(line["available"]) for name, line in net["lines"].items()}, {n: at(v) for n, v in net["demand"].items()}
 
 
-def _database(networks: list[dict], method: str, extra: list) -> tuple[list, list]:
+def _database(networks: list[dict], method: str, extra: list, periods: tuple[str, ...] = ("p2020",)) -> tuple[list, list]:
     ents: list = [["group", "guard", None]]
     vals: list = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")], ["group", "guard", "n_1_monitored_lines", b64("yes")],
                   ["solve", SOLVE, "solver_mip_gap", b64(0.0)], ["solve", SOLVE, "n_1_solve_method", b64(method)], *extra]
-    vals += [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
+    vals += [["solve", SOLVE, name, names(list(periods))] for name in ("invest_periods", "realized_invest_periods")]
     for k, net in enumerate(networks):
         ents.append(["group", f"g{k}", None])
         vals += [["group", f"g{k}", "transfer_method", b64("dc_power_flow_n_1")], ["group", f"g{k}", "penalty_n_1_overload", b64(PENALTY)]]
@@ -97,7 +100,7 @@ def _database(networks: list[dict], method: str, extra: list) -> tuple[list, lis
             for unit, size, cost in ((f"{n}u", net["size"][n], net["cost"][n]), (f"{n}x", 2000.0, LAST_RESORT)):
                 ents += [["unit", unit, None], ["unit__outputNode", [unit, n], None]]
                 vals += [["unit", unit, "existing", b64(size)], ["unit", unit, "conversion_method", b64("none")],
-                         ["unit__outputNode", [unit, n], "other_operational_cost", b64(cost)]]
+                         ["unit__outputNode", [unit, n], "other_operational_cost", by_index("period", cost) if isinstance(cost, dict) else b64(cost)]]
         for name, line in net["lines"].items():
             ents += [["connection", name, None], ["connection__node__node", [name, *line["ends"]], None], ["group__connection", [f"g{k}", name], None]]
             ents += [["group__connection", ["guard", name], None]] if line["protected"] else []
@@ -107,7 +110,8 @@ def _database(networks: list[dict], method: str, extra: list) -> tuple[list, lis
                       "capacity_integrality_method": "integer" if kind in WHOLE else "linear"}
             values |= {"is_DC": "yes"} if line["link"] else {"reactance": line["x"], "post_outage_rating_ratio": line["ratio"]}
             values |= {} if kind == "new" else {"existing": float(line["units"])}
-            vals += [["connection", name, key, b64(value)] for key, value in values.items()]
+            values |= line.get("values", {})
+            vals += [["connection", name, key, value if isinstance(value, list) else b64(value)] for key, value in values.items()]
             vals.append(["connection", name, "availability", by_index("time", line["available"])])
     return ents, vals
 
@@ -117,21 +121,20 @@ def _solved(tmp_path_factory, method: str = "all_constraints", extra=()):
     return next(iter(_RUNS.get(tmp_path_factory, alt="lis_n1_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
 
 
-def _share(line: dict, available: float) -> float:
-    """The share of the line that one outage takes away: one of the circuits that are there before the solve decides, all of a new line."""
-    return 1.0 if line["kind"] == "new" else 1.0 / max(1.0, line["units"] * available)
+def _shares(line: dict, available: float) -> list[float]:
+    """The shares of the line that its outages take away: one of the circuits that are there before the solve decides, and all of them where the solve can leave one or
+    none (or they ``fail together``); all of a new line."""
+    one = 1.0 if line["kind"] == "new" and not line.get("was_there") else 1.0 / max(1.0, line["units"] * available)
+    return [one, 1.0] if one < 1.0 and (line["kind"] in WHOLE or line.get("together")) else [one]
 
 
-def _checked(net: dict, available: dict[str, float]) -> dict[str, float]:
-    """``{outage: share that fails}``: those that leave the network of the lines that exist whole."""
+def _checked(net: dict, available: dict[str, float]) -> list[tuple[str, float]]:
+    """``(line or link, share that fails)`` of the outages that leave the network of the lines that exist whole."""
     ac = {name: line for name, line in net["lines"].items() if not line["link"] and available[name] > 0.0}
     exist = {name: line["ends"] for name, line in ac.items() if line["kind"] != "new"}
-    out = {}
-    for name, line in {**ac, **{name: line for name, line in net["lines"].items() if line["link"]}}.items():
-        share = _share(line, available[name])
-        if (share < 1.0 and not line["link"]) or _joined(*line["ends"], [ends for other, ends in exist.items() if other != name]):
-            out[name] = share
-    return out
+    return [(name, share) for name, line in {**ac, **{name: line for name, line in net["lines"].items() if line["link"]}}.items()
+            for share in _shares(line, available[name])
+            if (share < 1.0 and not line["link"]) or _joined(*line["ends"], [ends for other, ends in exist.items() if other != name])]
 
 
 def _least_cost(net: dict, units: dict[str, int]) -> float:
@@ -160,8 +163,7 @@ def _least_cost(net: dict, units: dict[str, int]) -> float:
         for name, at in link.items():
             for sign in (1.0, -1.0):
                 row(-inf, 0.0, {at: sign, capacity[name]: -1.0})
-        checked = {name: share for name, share in _checked(net, available).items() if name in there}
-        for failing, share in [(None, 0.0), *checked.items()]:
+        for failing, share in [(None, 0.0), *(outage for outage in _checked(net, available) if outage[0] in there)]:
             left = {name: 1.0 - share if name == failing else 1.0 for name in there}
             flow, angle = {name: at for name, at in link.items()}, {n: column(0.0, -inf, inf) for n in net["nodes"]}
             for name, line in there.items():
@@ -267,10 +269,10 @@ def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, meth
                     for end, sign in zip(line["ends"], (-1.0, 1.0)):
                         injected[net["nodes"].index(end)] += sign * found.flow[name, t]
             assert _flows(ac, net["nodes"], injected) == {name: pytest.approx(found.flow[name, t], abs=1e-3) for name in ac}, (seed, t)
-            for failing, line in there.items():
-                share = _share(line, line["available"][t])
+            for failing, share, outage in ((name, share, name + ("__all_circuits" if i else "")) for name, line in there.items() for i, share in enumerate(_shares(line, line["available"][t]))):
+                line = there[failing]
                 if (share == 1.0 or line["link"]) and not _joined(*line["ends"], [x["ends"] for name, x in ac.items() if name != failing]):
-                    expected_lost[failing, t] = pytest.approx(share * abs(found.flow[failing, t]), abs=1e-3)
+                    expected_lost[outage, t] = pytest.approx(share * abs(found.flow[failing, t]), abs=1e-3)
                     continue
                 after = injected.copy()
                 if line["link"]:
@@ -283,7 +285,7 @@ def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, meth
                         full, over = expected.get((name, t), (0.0, 0.0))
                         expected[name, t] = max(full, abs(mw) / rating), max(over, abs(mw) - rating)
     names_there = {name for seed in SEEDS if seed % 3 == 0 for name in _network(seed)["lines"]}
-    assert {k: v for k, v in lost.items() if k[0] in names_there} == expected_lost
+    assert {k: v for k, v in lost.items() if k[0].removesuffix("__all_circuits") in names_there} == expected_lost
     assert {k: v for k, v in report.items() if k in expected} == {
         k: (pytest.approx(full, abs=1e-4), pytest.approx(over, abs=2e-3)) for k, (full, over) in expected.items()}
     assert len(expected) > 20 and len(expected_lost) > 2

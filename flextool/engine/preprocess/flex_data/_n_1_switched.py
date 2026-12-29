@@ -21,21 +21,25 @@ An outage that splits the base network is not here: it splits whatever is built 
 
 FlexData fields (None without a switched line in the network of an outage), c the case of the period:
 
-* ``n_1_switched`` ``(p, o, d, c, own, factor, angle_own, angle_factor, most_flow, big_m)``: the switched lines p in the network of outage o.  ``own`` and
+* ``n_1_switched`` ``(p, o, d, c, own, factor, angle_own, angle_factor, most_flow, big_m, unit)``: the switched lines p in the network of outage o.  ``own`` and
   ``factor`` as in ``n_1_pair``, also of the lines that are not protected.  The susceptance times the angle difference of p after o, less its flow, is
   ``angle_own · (b_p · Δθ_p − f_p) + angle_factor · f_o + Σ_q angle[p,q] · Δu[q,o]`` + b_p · the shift of its areas.  ``most_flow`` MW: no flow of p
-  after o is larger; ``big_m`` MW: that difference is never larger while p is out (:meth:`_Case._bounds`).
+  after o is larger; ``big_m`` MW: that difference is never larger while p is out (:meth:`_Case._bounds`).  ``unit`` MW: what Δu[p,o] is
+  counted in, a power of two that Δu does not go beyond: a factor of Δu that the build leaves out as too small then stands for a flow that is as small, however
+  different the reactances are (:func:`counted_in`).
 * ``n_1_switched_factor`` ``(p, o, p_switched, d, c, flow, angle)``: the factors of Δu[p_switched,o] in the flow of the protected or switched line p after o, and in the
   difference above (0 for a p that is not switched).
 * ``n_1_switched_pair`` ``(p, o, d, c, most)``: the pairs of ``n_1_pair`` whose flow depends on what is built: their rows need the unknowns of the outage.  ``most`` MW: the flow of p changes by no more; infinite
-  for a switched p, and for an outage that splits the network when the solve retires the lines beside what fails: its rows are always written, since they
-  keep such a line from being retired while the one that is left carries power.
+  for a switched p.
+* ``n_1_switched_block`` ``(o, d, c)``: the outages that split the network when the solve takes the switched lines beside what fails out of it.  Their unknowns and
+  rows are written for their own sake, whichever lines are protected: they keep such lines from going while what is left alone carries power.
 * ``n_1_switched_area`` ``(p, n, d, c, value)``: the areas (their first node by name n) with a shift that a new line p leaves (1) or enters (−1).
 * ``n_1_in_service`` ``(p, d, c, units)``, ``n_1_listed_line`` ``(g, p)``, ``n_1_listed_outage`` ``(g, p, kind)``: the lines and links of each case with their number of
   circuits, and what N-1 security checks: for the factors of the network that the solve built (:func:`._n_1_security.apply_built_network`).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -47,14 +51,24 @@ from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._dc_network import angle_differences, most_power
 from flextool.engine.preprocess.flex_data._n_1_factors import ZERO, transfer_factors
 
+#: MW: a change of a flow below this is the rounding of 0.
+_NOTHING = 1e-7
+#: MW: about 1e9, for what has no limit.
+_LARGEST_UNIT = 2.0 ** 30
 _KEYS = {"p": pl.Utf8, "o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64}
-_LINE = {**_KEYS, **dict.fromkeys(("own", "factor", "angle_own", "angle_factor", "most_flow", "big_m"), pl.Float64)}
+_LINE = {**_KEYS, **dict.fromkeys(("own", "factor", "angle_own", "angle_factor", "most_flow", "big_m", "unit"), pl.Float64)}
 _FACTOR = {"p": pl.Utf8, "o": pl.Utf8, "p_switched": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "flow": pl.Float64, "angle": pl.Float64}
 _PAIR = {**_KEYS, "own": pl.Float64, "factor": pl.Float64, "share": pl.Float64}
 _CHANGE = {**_KEYS, "most": pl.Float64}
+_BLOCK = {"o": pl.Utf8, "d": pl.Utf8, "c": pl.Int64}
 _AREA = {"p": pl.Utf8, "n": pl.Utf8, "d": pl.Utf8, "c": pl.Int64, "value": pl.Float64}
 
 Line = tuple[str, str, str, float]
+
+
+def counted_in(most: float) -> float:
+    """The unit [MW] of a variable that is at most *most* MW: the power of two from *most* on, from 1 to :data:`_LARGEST_UNIT`."""
+    return 2.0 ** math.ceil(math.log2(min(max(most, 1.0), _LARGEST_UNIT)))
 
 
 @dataclass
@@ -70,6 +84,7 @@ class SwitchedLines:
     lines: list[tuple] = field(default_factory=list)
     factors: list[tuple] = field(default_factory=list)
     changes: list[tuple] = field(default_factory=list)
+    blocks: list[tuple] = field(default_factory=list)
     areas: list[tuple] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -81,6 +96,11 @@ class SwitchedLines:
         members = pl.DataFrame({"p": sorted({*d.dc_line_period["p"].cast(pl.Utf8).to_list(), *self.links})}, schema={"p": pl.Utf8})
         self.most = {(p, period): mw for p, period, mw in most_power(d, members).iter_rows()}
         self.big_m = {(p, period, t): mw for p, period, t, mw in d.p_dc_line_big_m.frame.select(pl.col("p", "d", "t").cast(pl.Utf8), "value").iter_rows()}
+
+    @property
+    def outages(self) -> set[str]:
+        """The outages with a switched line in their network."""
+        return {o for _p, o, *_rest in self.lines}
 
     def new_lines(self, period: str, in_service: frozenset[str]) -> frozenset[str]:
         return in_service & self.new.get(period, set())
@@ -96,8 +116,9 @@ class SwitchedLines:
             return
         d = self.flex_data
         for name, rows, schema in (("n_1_switched", self.lines, _LINE), ("n_1_switched_factor", self.factors, _FACTOR),
-                                   ("n_1_switched_pair", self.changes, _CHANGE), ("n_1_switched_area", self.areas, _AREA)):
-            setattr(d, name, pl.DataFrame(rows, schema=schema, orient="row").sort(list(schema)[:5 if name == "n_1_switched_factor" else 4]))
+                                   ("n_1_switched_pair", self.changes, _CHANGE), ("n_1_switched_block", self.blocks, _BLOCK), ("n_1_switched_area", self.areas, _AREA)):
+            keys = [column for column, dtype in schema.items() if dtype != pl.Float64]
+            setattr(d, name, pl.DataFrame(rows, schema=schema, orient="row").sort(keys) if rows else None)
 
 
 class _Case:
@@ -124,6 +145,7 @@ class _Case:
         self._read_sure_lines(old, base)
         self.used: set[str] = set()         # the switched lines in the network of an outage
         self.done: dict[str, "np.ndarray | None"] = {}
+        self.failing: dict[str, tuple["str | None", float]] = {}       # what each outage takes away: a line or None, and its share
 
     def _read_sure_lines(self, old: set[str], base: tuple[Line, ...]) -> None:
         """The lines that are always there (*sure*), and the reactance over them between the nodes of each line and link that they join."""
@@ -164,6 +186,7 @@ class _Case:
         the outage (``n_1_switched_pair``); None when no switched line is in the network of the outage."""
         if name in self.done:
             return self.done[name]
+        self.failing[name] = line, share
         k = None if line is None else self.row[line]
         ends, mw = (self.into.links[link], self.into.most[link, self.d]) if k is None else (self.lines[k][1:3], self.most[k])
         there = np.array([self.network[self.lines[r][1]] == self.network[ends[0]] and not (r == k and share == 1.0) for r in self.switched], dtype=bool)
@@ -179,6 +202,9 @@ class _Case:
         own, transfer = np.ones(len(rows)), self.between[:, q]
         if k is None:
             factor = share * (self.phi[:, self.at[ends[0]]] - self.phi[:, self.at[ends[1]]])
+        elif self.is_new[k] and share < 1.0:
+            # Its circuits left are one of the unknowns, Δu[k,o], which has all that moves; its angles move the share that is left of its flow.
+            factor = np.where(rows == k, -share, 0.0)
         elif self.is_new[k]:
             factor = self.between[:, k]
         else:
@@ -188,29 +214,28 @@ class _Case:
             transfer = own[:, None] * transfer + factor[:, None] * self.between[k, q]
         itself = rows[:, None] == q
         flow = np.where(self.is_new[:, None], 0.0, transfer) - itself
-        angle = np.where(self.is_new[:, None], transfer, 0.0) + itself
-        flow[np.abs(flow) < ZERO] = angle[np.abs(angle) < ZERO] = 0.0
-        factor[np.abs(factor) < ZERO] = 0.0
-        angle_factor, factor = np.where(self.is_new, factor, 0.0), np.where(self.is_new, 0.0, factor)
         angle_own = np.where(rows == k, 1.0 - share, 1.0)
+        angle = np.where(self.is_new[:, None], angle_own[:, None] * transfer, 0.0) + itself
+        # Δu of a line that is there is at most what moves; of one that is not: 0 of a new line, b · the change of the angle difference of an old one.
+        moved = np.where(self.is_new[q], lost, big_m - self.big_m[there])
+        for of_change in (flow, angle):
+            of_change[np.abs(of_change) * np.maximum(moved, 1.0) < _NOTHING] = 0.0
+        factor = np.where(np.abs(factor) < ZERO, 0.0, factor)
+        angle_factor, factor = np.where(self.is_new, factor, 0.0), np.where(self.is_new, 0.0, factor)
 
         into, d, c, names = self.into, self.d, self.c, self.names
-        into.lines += [(names[r], name, d, c, own[r], factor[r], angle_own[r], angle_factor[r], most_flow[i], big_m[i]) for i, r in enumerate(q)]
+        into.lines += [(names[r], name, d, c, own[r], factor[r], angle_own[r], angle_factor[r], most_flow[i], big_m[i], counted_in(moved[i]))
+                       for i, r in enumerate(q)]
         self.used.update(names[r] for r in q)
         at, by = np.nonzero(self.wanted[:, None] & ((flow != 0.0) | (np.isin(rows, q)[:, None] & (angle != 0.0))))
         into.factors += [(names[r], name, names[q[i]], d, c, flow[r, i], angle[r, i]) for r, i in zip(at, by)]
 
-        # Δu of a line that is there is at most what moves; of one that is not: 0 of a new line, b · the change of the angle difference of an old one.
-        moved = np.where(self.is_new[q], lost, big_m - self.big_m[there])
         most = np.minimum(np.abs(factor) * mw + np.abs(flow) @ moved, lost)
         most[np.isin(rows, [*self.switched, *([] if k is None else [k])])] = np.inf
         depends = (flow != 0.0).any(axis=1)
-        always = (share == 1.0 or k is None) and not self._joined_by_sure_lines(ends, k)
-        if always:      # also a row that depends on no Δu brings the rows of the lines in whole units
-            near = np.array([self.network[line[1]] == self.network[ends[0]] for line in self.lines]) & ~((rows == k) & (share == 1.0))
-            depends |= (factor != 0.0) & near if (factor[self.wanted & near] != 0.0).any() else near
-        into.changes += [(names[r], name, d, c, float("inf") if always else float(most[r]))
-                         for r in np.flatnonzero(depends) if names[r] in into.protected]
+        if (share == 1.0 or k is None) and not self._joined_by_sure_lines(ends, k):
+            into.blocks.append((name, d, c))
+        into.changes += [(names[r], name, d, c, float(most[r])) for r in np.flatnonzero(depends) if names[r] in into.protected]
         self.done[name] = depends
         return depends
 
@@ -220,7 +245,11 @@ class _Case:
 
     def pairs_of_new_lines(self, lines: list[str], outages: list[str]) -> pl.DataFrame:
         """The rows of ``n_1_pair`` of the protected new *lines* after the *outages*: what they carry before, less Δu."""
-        rows = [(p, o, self.d, self.c, 1.0, 0.0, 1.0) for o in outages if self.done[o] is not None for p in lines if self.done[o][self.row[p]]]
+        def left(p: str, o: str) -> float:
+            line, share = self.failing[o]
+            return 1.0 - share if line == p else 1.0
+
+        rows = [(p, o, self.d, self.c, 1.0, 0.0, left(p, o)) for o in outages if self.done[o] is not None for p in lines if self.done[o][self.row[p]]]
         return pl.DataFrame(rows, schema=_PAIR, orient="row")
 
     def close(self) -> None:

@@ -79,6 +79,7 @@ class N1Rounds:
     def __init__(self, data: "FlexData", check: N1Check, label: str, guess: "pl.DataFrame | None") -> None:
         self._data, self._check, self._label = data, check, label
         self._written = np.empty(0, dtype=np.int64) if guess is None else check.rows_of_pairs(guess, FIRST_GUESS_ROWS)
+        self._blocks = np.empty(0, dtype=np.int64)
         self._solves = 0
         #: ``(p, o, steps)``: the pairs whose row was at its limit in the last solution, the first guess of a later solve.
         self.at_limit: "pl.DataFrame | None" = None
@@ -93,35 +94,37 @@ class N1Rounds:
     def next(self, outcome: "SolveOutcome") -> "FlexData | None":
         self._solves += 1
         rows = self._check.count(self._written)
-        found = self._check.of(outcome.data, outcome.solution, self._written, every=self._solves >= ADD_EVERY_FROM)
+        found = self._check.of(outcome.data, outcome.solution, self._written, self._blocks, every=self._solves >= ADD_EVERY_FROM)
         write_log_only(f"N-1 security of solve {self._label}, solve {self._solves}: {rows} rows, {outcome.ended - outcome.started:.1f} s; "
                        + (f"{found.violated} rows left out are violated, by up to {found.worst:.4g} MW on {found.line} after "
                           f"{found.outage}" if found.violated else "no row left out is violated"))
         if not found.violated:
             self.at_limit = found.at_limit
-            self._say_done(largest_overload(outcome.data, outcome.solution), largest_uncovered(outcome.data, outcome.solution), rows)
+            self._say_done(largest_overload(outcome.data, outcome.solution), largest_uncovered(outcome.data, outcome.solution), found.unchecked, rows)
             return None
         if self._solves >= MAX_SOLVES:
             raise FlexToolConfigError(
                 f"N-1 security of solve {self._label}: still not secure after {self._solves} solves with the violated outages. "
                 f"The largest violation is {found.worst:.4g} MW on {found.line} after the outage of {found.outage}.  Set "
                 "n_1_solve_method of the solve to all_constraints: one solve with every outage (it needs more time and memory).")
-        self._written = np.union1d(self._written, found.to_add)
+        self._written, self._blocks = np.union1d(self._written, found.to_add), np.union1d(self._blocks, found.blocks_to_add)
         return self._with_rows()
 
     def _with_rows(self) -> "FlexData":
         # Not dataclasses.replace: it loses the attributes for the outputs that are no fields.
         data = copy.copy(self._data)
-        data.n_1_rows = self._check.rows(self._written)
+        data.n_1_rows, data.n_1_blocks = self._check.rows(self._written), self._check.blocks(self._blocks)
         return data
 
-    def _say_done(self, overload: "tuple[float, str, str] | None", uncovered: "tuple[float, str] | None", rows: int) -> None:
+    def _say_done(self, overload: "tuple[float, str, str] | None", uncovered: "tuple[float, str] | None", unchecked: tuple[str, ...], rows: int) -> None:
         solves = f"{self._solves} solve{'' if self._solves == 1 else 's'} ({rows} of {self._check.size} rows)"
         why = [] if overload is None else ["up to {:.4g} MW above the rating on {} after {}".format(*overload)]
         if uncovered is not None:
             why.append("up to {:.4g} MW not covered by reserve after {}".format(*uncovered))
-        print(f"N-1 security of solve {self._label}: " + (f"not N-1 secure after {solves}: {'; '.join(why)}" if why else f"N-1 secure after {solves}"),
-              flush=True)
+        found = "not N-1 secure" if why else "not known to be N-1 secure" if unchecked else "N-1 secure"
+        if unchecked:
+            why.append(f"not checked: {', '.join(unchecked)}")
+        print(f"N-1 security of solve {self._label}: {found} after {solves}" + (f": {'; '.join(why)}" if why else ""), flush=True)
 
 
 def n_1_rounds(data: "FlexData", method: str, label: str, guess: "pl.DataFrame | None") -> "N1Rounds | None":

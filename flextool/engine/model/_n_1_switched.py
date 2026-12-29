@@ -6,8 +6,10 @@ outage the transfer is another one.  Owns the variables v_n_1_switched_flow, tha
 part of the network that only new lines connect, and the rows n_1_switched_in_service_{forward,back}, n_1_switched_angle_{max,min} and
 n_1_area_balance.  The rows n_1_rating_* of the protected lines read the change (:func:`flow_shift`).
 
-An outage and step gets its block of variables and rows when the model has a row n_1_rating_* of it that depends on them (:func:`_cells`): with
-``n_1_rows`` the first chosen one.  A solve without such lines has none of this.
+An outage and step gets its block of variables and rows (:func:`_cells`) when the model has a row n_1_rating_* of it that depends on them: with
+``n_1_rows`` the first chosen one; and for its own sake when a retirement can leave what fails as the only way between two parts of the network
+(``n_1_switched_block``; with ``n_1_rows`` those of ``n_1_blocks``): the power flow after the outage then has no solution but with nothing on
+it, and no rating says so.  A solve without such lines has none of this.
 """
 from __future__ import annotations
 
@@ -29,17 +31,33 @@ def has_feature(d: "FlexData") -> bool:
     return _has_rows(getattr(d, "n_1_switched", None))
 
 
+def _own_blocks(d: "FlexData") -> pl.DataFrame:
+    """``(o, d, t, c)``: the blocks that are written for their own sake."""
+    steps = d.n_1_case if d.n_1_blocks is None else join_aligned(d.n_1_case, d.n_1_blocks, on=["d", "t"])
+    on = ["d", "c"] if d.n_1_blocks is None else ["o", "d", "c"]
+    return join_aligned(steps, d.n_1_switched_block, on=on).select("o", "d", "t", "c")
+
+
 def _cells(d: "FlexData", rows: pl.DataFrame) -> pl.DataFrame:
-    """``(p, o, d, t, c)``: the switched lines p in the network of each outage o, in the steps in which one of the *rows* ``(p, o, d, t)`` depends on them."""
+    """``(p, o, d, t, c)``: the switched lines p in the network of each outage o, in the steps in which one of the *rows* ``(p, o, d, t)`` depends on them, and those
+    of :func:`_own_blocks`."""
     keys = ["p", "o", "d", "c"]
-    blocks = (join_aligned(join_aligned(rows, d.n_1_case, on=["d", "t"]), d.n_1_switched_pair, on=keys, how="semi").select("o", "d", "t", "c").unique())
+    blocks = []
+    if _has_rows(d.n_1_switched_pair) and rows.height > 0:
+        blocks.append(join_aligned(join_aligned(rows, d.n_1_case, on=["d", "t"]), d.n_1_switched_pair, on=keys, how="semi").select("o", "d", "t", "c"))
+    if _has_rows(d.n_1_switched_block) and (d.n_1_rows is None or _has_rows(d.n_1_blocks)):
+        own = _own_blocks(d)
+        blocks.append(own.with_columns(pl.col(c).cast(blocks[0].schema[c]) for c in own.columns) if blocks else own)
+    if not blocks:
+        return pl.DataFrame(schema=dict.fromkeys(("p", "o", "d", "t"), pl.Utf8) | {"c": pl.Int64})
+    blocks = pl.concat(blocks).unique()
     return join_aligned(blocks, d.n_1_switched.select(keys), on=["o", "d", "c"]).select("p", "o", "d", "t", "c").sort("p", "o", "d", "t")
 
 
 def add_variables(b: "_Build") -> None:
     """The variables of the blocks that ``b.n_1_rows`` need."""
     d = b.d
-    if not has_feature(d) or b.n_1_rows.height == 0:
+    if not has_feature(d):
         return
     cells = _cells(d, b.n_1_rows)
     if cells.height == 0:
@@ -48,11 +66,16 @@ def add_variables(b: "_Build") -> None:
 
     # ─── VAR. ─── v_n_1_switched_flow ────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_n_1_switched_flow[p,o,d,t]  free, MW   ∀ (p,d) ∈ dc_line_switched in the network of outage o, p not what fails as a whole, (o,d,t) with a
-    #   row n_1_rating_* that depends on it
-    # Δu[p,o] = the transfer u of line p after outage o less that before it;  u = −f_p of a new line, susceptance · Δangle − f_p of one that exists.
+    # v_n_1_switched_flow[p,o,d,t]  free, in units of unit[p,o,d] MW   ∀ (p,d) ∈ dc_line_switched in the network of outage o, p not what fails as a whole,
+    #   (o,d,t) with a row n_1_rating_* that depends on it, or of an outage that a retirement can turn into a split (n_1_switched_block)
+    # Δu[p,o] = unit[p,o] · v_n_1_switched_flow[p,o] = the transfer u of line p after outage o less that before it;  u = −f_p of a new line, susceptance ·
+    # Δangle − f_p of one that exists.  For the failing line itself (p = o, one of its circuits, the share a of it) u after the outage less (1 − a) · u before
+    # it when the line exists (the factors take the share a of its flow and of its u away), and u after it less u before it when it is new.
     # What outage o changes in the power that a line takes from its first node and brings to its second, against the network of the
     # factors.  Always per solve step.
+    # unit = the power of two from the most that Δu can be (n_1_switched): a coefficient below small_number_threshold, which the build makes 0, then
+    # stands for no more than that many MW.  The most is b[p] · the change of an angle difference, 1e6 MW for a line with a reactance of 1e-5, so that a factor of 1e-4
+    # is 100 MW.
     b.v_n_1_switched_flow = b.m.add_var("v_n_1_switched_flow", ("p", "o", "d", "t"), cells.select("p", "o", "d", "t"), lower=float("-inf"))
     if not _has_rows(d.n_1_switched_area):
         return
@@ -68,10 +91,12 @@ def add_variables(b: "_Build") -> None:
 
 
 def _shift(b: "_Build", rows: pl.DataFrame, column: str) -> dict:
-    """Σ_q *column*[p,o,q] · Δu[q,o] on the *rows* ``(p, o, d, t)``, open dims (p, o, d, t)."""
+    """Σ_q *column*[p,o,q] · Δu[q,o] on the *rows* ``(p, o, d, t)``, MW, open dims (p, o, d, t)."""
     from flextool.engine.model._n_1_security import coefficient
 
-    factor = coefficient(b.d, rows, column, b.d.n_1_switched_factor, ("p_switched",))
+    unit = b.d.n_1_switched.select("o", "d", "c", "unit", p_switched=pl.col("p").cast(b.d.n_1_switched_factor.schema["p_switched"]))
+    table = join_aligned(b.d.n_1_switched_factor, unit, on=["p_switched", "o", "d", "c"]).with_columns(pl.col(column) * pl.col("unit"))
+    factor = coefficient(b.d, rows, column, table, ("p_switched",))
     factor = Param(factor.dims, factor.frame.filter(pl.col("value") != 0.0))
     if factor.frame.height == 0:
         return {}
@@ -87,7 +112,7 @@ def add_constraints(b: "_Build") -> None:
     """The rows of the blocks: a line that is there follows the angles after the outage, one that is not carries nothing."""
     if b.v_n_1_switched_flow is None:
         return
-    from flextool.engine.model._n_1_security import coefficient, flow_after, flow_lost
+    from flextool.engine.model._n_1_security import coefficient, flow_after, flow_lost, multiple_of_rows
 
     m, d, table = b.m, b.d, b.d.n_1_switched
     cells = b.n_1_switched_cells.select("p", "o", "d", "t")
@@ -97,23 +122,29 @@ def add_constraints(b: "_Build") -> None:
 
     # ─── EQ. ─── n_1_switched_in_service_forward / n_1_switched_in_service_back ──
     # ─────────────────────────────────────────────────────────────────────────
-    # ± (own[p,o,d] · f[p,d,t] + factor[p,o,d] · f[o,d,t] + Σ_q flow[p,o,q,d] · v_n_1_switched_flow[q,o,d,t])
+    # ± (own[p,o,d] · f[p,d,t] + factor[p,o,d] · f[o,d,t] + Σ_q flow[p,o,q,d] · Δu[q,o,d,t])
     #   ≤ most_flow[p,o,d] · v_line_in_service[p,d]        ∀ (p,o,d,t) of v_n_1_switched_flow      (+: forward, −: back)
-    #   f as in n_1_rating_*;  own, factor, most_flow: n_1_switched, flow: n_1_switched_factor, in the case of the step
+    #   f as in n_1_rating_*;  Δu = unit · v_n_1_switched_flow;  own, factor, most_flow: n_1_switched, flow: n_1_switched_factor, in the case of the step
     #   most_flow = the most that p can carry before the outage (capacity · availability, at most susceptance · 2 · the bound of v_angle) + the most
     #     that the outage moves (the same of what fails)
+    # Both sides times a power of two where the build would lose a factor of f[o] that matters (_n_1_security.multiple_of_rows), as in the rows below.
     # A line that is not there carries nothing after an outage, not even at the price of an overload.  most_flow is no rating: no flow
     # reaches it, since what an outage moves changes the flow of no line by more than itself.
+    multiple = multiple_of_rows(b, cells, table, ("factor", "angle_factor"))
+
+    def whole_row(terms: dict) -> dict:
+        return terms if multiple is None else {key: term * multiple for key, term in terms.items()}
+
     in_service = b.v_line_in_service * of_line("most_flow")
     after = flow_after(b, cells, table=table)
     for name, sign in (("n_1_switched_in_service_forward", 1.0), ("n_1_switched_in_service_back", -1.0)):
-        m.add_cstr(name, over=cells, sense="<=", lhs_terms={**{key: term * sign for key, term in after.items()}, "in_service": -in_service},
+        m.add_cstr(name, over=cells, sense="<=", lhs_terms=whole_row({**{key: term * sign for key, term in after.items()}, "in_service": -in_service}),
                    rhs_terms={"zero": 0.0})
 
     # ─── EQ. ─── n_1_switched_angle_max / n_1_switched_angle_min ─────────────
     # ─────────────────────────────────────────────────────────────────────────
     # ± (angle_own[p,o,d] · (susceptance[p] · (v_angle[s,d,t] − v_angle[k,d,t]) − f[p,d,t]) + angle_factor[p,o,d] · f[o,d,t]
-    #    + Σ_q angle[p,o,q,d] · v_n_1_switched_flow[q,o,d,t] + susceptance[p] · Σ_n leaves[p,n,d] · v_n_1_area_angle[n,o,d,t])
+    #    + Σ_q angle[p,o,q,d] · Δu[q,o,d,t] + angle_own[p,o,d] · susceptance[p] · Σ_n leaves[p,n,d] · v_n_1_area_angle[n,o,d,t])
     #   ≤ big_m[p,o,d] · (1 − v_line_in_service[p,d])      ∀ (p,o,d,t) of v_n_1_switched_flow      (+: _max, −: _min)
     #   (s,k) = the nodes of p;  leaves = 1 for the area of s, −1 for that of k (n_1_switched_area);  angle_own, angle_factor, big_m: n_1_switched
     #   big_m = p_dc_line_big_m + susceptance · the most that the outage moves · the largest reactance between the nodes of what fails, whatever
@@ -129,19 +160,19 @@ def add_constraints(b: "_Build") -> None:
     big_m = of_line("big_m")
     if b.v_n_1_area_angle is not None:
         leaves = _of_areas(b)
-        left["area"] = Sum(b.v_n_1_area_angle * leaves * d.p_connection_susceptance, over=("n",))
+        left["area"] = Sum(b.v_n_1_area_angle * leaves * d.p_connection_susceptance * of_line("angle_own"), over=("n",))
     for name, sign in (("n_1_switched_angle_max", 1.0), ("n_1_switched_angle_min", -1.0)):
-        m.add_cstr(name, over=cells, sense="<=", lhs_terms={**{key: term * sign for key, term in left.items()}, "in_service": b.v_line_in_service * big_m},
-                   rhs_terms={"bound": big_m})
+        m.add_cstr(name, over=cells, sense="<=", lhs_terms=whole_row({**{key: term * sign for key, term in left.items()}, "in_service": b.v_line_in_service * big_m}),
+                   rhs_terms=whole_row({"bound": big_m}))
     if b.v_n_1_area_angle is None:
         return
 
     # ─── EQ. ─── n_1_area_balance ────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_p leaves[p,n,d] · v_n_1_switched_flow[p,o,d,t] = 0      ∀ (n,o,d,t) of v_n_1_area_angle
+    # Σ_p leaves[p,n,d] · Δu[p,o,d,t] = 0      ∀ (n,o,d,t) of v_n_1_area_angle      (Δu = unit · v_n_1_switched_flow)
     # An outage inside an area changes nothing of what the area needs from the others: the changes of the new lines between them add up to 0.
     m.add_cstr("n_1_area_balance", over=b.v_n_1_area_angle.frame.select("n", "o", "d", "t"), sense="==",
-               lhs_terms={"change": Sum(b.v_n_1_switched_flow * leaves, over=("p",))}, rhs_terms={"zero": 0.0})
+               lhs_terms={"change": Sum(b.v_n_1_switched_flow * of_line("unit") * leaves, over=("p",))}, rhs_terms={"zero": 0.0})
 
 
 def _of_areas(b: "_Build") -> Param:

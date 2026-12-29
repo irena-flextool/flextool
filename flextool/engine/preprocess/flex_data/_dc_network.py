@@ -140,8 +140,9 @@ def apply_switched_lines(flex_data: FlexData, source, provider=None) -> None:
     """Set the fields of the lines whose capacity comes in whole units (``process_whole_units``), after :func:`apply_dc_line_outages`::
 
         dc_line_switched (p, d, new)         the solve can bring the capacity up from 0 (investment, life extension) or down to 0 (retirement,
-                                             where no part of a unit stays and the line's own limits let all units go); *new*: a new line that no
-                                             earlier solve built
+                                             where no part of a unit stays and the line's own limits let all units go); *new*: nothing of it is there
+                                             before the solve decides, and no extension can keep it (a line that the solve does not extend counts
+                                             as retired; one whose life has ended, and that can only be built again, is new)
         p_new_line_one_unit (p, d)            the most units in service of a new line that the solve can build: max(1, what it has), since its
                                              ``reactance`` is that of one unit.  Also for a solve without the power flow
         p_dc_line_most_units (p, d)          the most units in service of a switched line: that of a new line, else what its own limits allow and
@@ -175,7 +176,7 @@ def apply_switched_lines(flex_data: FlexData, source, provider=None) -> None:
         return
     most = switched.join(_most_units(d, switched.filter(~pl.col("new")), provider), on=["p", "d"], how="left")
     d.p_dc_line_most_units = Param(("p", "d"), most.select("p", "d", value=pl.when("new").then(pl.col("one")).otherwise(pl.col("most"))))
-    d.dc_line_switched = switched.select("p", "d", new=pl.col("new") & (pl.col("mw") <= 0.0))
+    d.dc_line_switched = switched.select("p", "d", new=(pl.col("mw") <= 0.0) & ~pl.col("extended"))
     d.p_dc_line_big_m = _switched_bounds(d, switched.select("p", "d"), most_power(d, lines.select("p").unique()))
 
 
