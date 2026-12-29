@@ -248,7 +248,7 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *, pe
 def _within_whole_units(d, upper: pl.LazyFrame) -> pl.LazyFrame:
     """*upper* ``(p, source, sink, d, t, value)`` [units of unitsize], with the value of the AC lines whose whole units a row bounds (``line_in_service_max``) at most what these can
     carry.  Without a limit of its own such a line has ``max_flow_for_unconstrained_variables`` in p_flow_upper."""
-    bounded = [frame for units in (d.p_new_line_one_unit, d.p_dc_line_most_units) if (frame := frame_of(units, nonempty=True)) is not None]
+    bounded = [frame for units in (getattr(d, "p_new_line_one_unit", None), getattr(d, "p_dc_line_most_units", None)) if (frame := frame_of(units, nonempty=True)) is not None]
     if not bounded:
         return upper
     lines = pl.concat([keys_utf8(frame.select("p"), ["p"]) for frame in bounded]).unique()

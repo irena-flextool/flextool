@@ -29,14 +29,17 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import largest_overload, largest_uncovered, lost_report
 from flextool.engine.output._reserve_report import free_capacity, reserve_requirement_report
-from tests.engine._unit_db import b64, build, cstr_over
+from tests.engine._unit_db import RunCache, b64, build, cstr_over, write_run_outputs
 from tests.model._n_1_db import SOLVE
-from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, in_service, new, old, per_hour, solved
+from tests.model.test_lines_in_service import _said
+from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, decides, in_service, new, old, per_hour, solved
 from tests.model.test_n_1_injection import LINK, Model
+from tests.model.test_n_1_results import _of
 from tests.model.test_n_1_split import _plant, _ratio
 
 pytestmark = pytest.mark.solver
 
+_RUNS = RunCache()
 N_0, N_1 = "dc_power_flow_n_0", "dc_power_flow_n_1"
 
 
@@ -143,6 +146,17 @@ def test_one_circuit_of_two_splits_nothing(tmp_path_factory) -> None:
 def test_a_rating_below_the_capacity_is_refused(tmp_path_factory) -> None:
     with pytest.raises(FlexToolConfigError, match="post_outage_rating_ratio below 1: q"):
         solved(tmp_path_factory, _model(new(80.0, 4500.0, post_outage_rating_ratio=0.9), method=N_0))
+
+
+def test_the_warning_and_the_tables(tmp_path_factory, coded_log) -> None:
+    """The new line of 60 MW: after the outage of k all 80 MW are on it, which the solve did not ask to avoid."""
+    model = _model(new(60.0, 4500.0))
+    steps, work, scenario = _RUNS.get(tmp_path_factory, alt="lis_reserve", base_chain=["init"], entities=model.entities, values=[*model.values, *decides()], results=True)
+    tables = write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp("beside"))
+    [said] = _said(coded_log(), "W-0411")
+    assert "20 MW" in said and "q" in said and "reserve" not in said.split("20 MW")[1]
+    assert _of(tables, "n_1_worst_outage_dt_e", "overload_outage")["q"] == ["k", "k"]
+    assert _of(tables, "n_1_loading_dt_e", "overload")["q"] == [pytest.approx(20.0, abs=1e-3)] * 2
 
 
 def test_names(tmp_path_factory) -> None:
