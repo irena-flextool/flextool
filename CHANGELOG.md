@@ -88,6 +88,10 @@ Other fixes:
   numbers, and a value in a row without a period or time step, are left out with a warning.  A CSV row with too many cells, for example from a
   decimal comma (`5,5`), is refused with its line and the likely cause.
 - **Constant flows in a dispatch plot are stacked in the order of their names**, so the order no longer differs between scenarios.
+- **Net flows and curtailments that cancel to nothing are exactly 0.**  Before, a rest of about 1e-11 could stand there, sometimes with a
+  column or a plot of its own; these are gone.
+- **The table of reserve shortfalls (`slack__reserve__upDown__group__dt`) has its time steps in the order of the run**, also when a solve looks
+  ahead and the steps are named t1, t2, ... t10.  Before, they were sorted as text.  The values are the same.
 - **The plot *Violation of capacity margin* of a run with one group shows the name of the group.**
 - **A name with a control character no longer makes a result workbook that Excel has to repair.**
 
