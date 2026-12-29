@@ -50,6 +50,7 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "reduce_unit_detail_method",
     "reduce_system_detail_method",
     "reduce_network_detail_method",
+    "n_1_solve_method",
     "rp_storage_window",
     "market_stages",
     "decision_offset",

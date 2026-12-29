@@ -1,8 +1,10 @@
 """Data version 91 (FlexTool 4.9.0): the DC power flow of a group is called N-0, N-1 security is new, and leaving the
-network detail out of a solve is a parameter of the extension *transfer physics*.
+network detail out of a solve is a parameter of the extension *transfer physics*, as is the way a solve finds the outages that
+matter.
 
 ``group.transfer_method`` *dc_power_flow_with_angles* is *dc_power_flow_n_0* (:data:`V91_TRANSFER_CHOICES`), the same
-model.  New is *dc_power_flow_n_1* (:data:`V91_TRANSFER_NEW`), with the parameters of :data:`V91_DEFINITIONS`.
+model.  New is *dc_power_flow_n_1* (:data:`V91_TRANSFER_NEW`), with the parameters of :data:`V91_DEFINITIONS` and
+``solve.n_1_solve_method`` (:data:`V91_N_1_SOLVE_METHODS`).
 
 The ``dc_power_flow`` part of ``solve.reduce_system_detail_method`` (extension *complex solves*) is the new
 ``solve.reduce_network_detail_method`` (extension *transfer physics*), see :func:`_v91_network_detail`.  Every scenario
@@ -81,6 +83,16 @@ _NETWORK_TEXT = (
     "- `n_1`: the solve has **no N-1 security**, and keeps the DC power flow.\n"
     "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity, without angles or N-1 "
     "security.")
+
+_N_1_SOLVE = ("solve", "n_1_solve_method")
+_N_1_SOLVE_LIST = "n_1_solve_methods"
+V91_N_1_SOLVE_METHODS: tuple[str, ...] = ("automatic", "all_constraints", "violated_constraints")
+_N_1_SOLVE_TEXT = (
+    "[choice] How a solve with N-1 security finds the outages that matter.\n"
+    "- `automatic` (default): as `all_constraints` for **small** problems and `violated_constraints` for large ones.\n"
+    "- `all_constraints`: **one solve** with every outage.\n"
+    "- `violated_constraints`: solved **several times**, each time with the outages that the last solution did not survive.\n"
+    "- The cost is **the same**.\n- Among equally good dispatches the choice can differ.")
 
 _SYSTEM_HEAD = (
     "[choice] System detail that this solve leaves out, to make it faster.\n"
@@ -200,14 +212,16 @@ def _v91_definition(db, cls: str, name: str, default, **fields) -> None:
     _upsert_definition(db, 91, cls, name, **fields)
 
 
-def _v91_network_definition(db) -> None:
-    """``solve.reduce_network_detail_method`` with its value list.  Idempotent."""
-    if not db.get_item("parameter_value_list", name=_NETWORK_LIST):
-        db.add_parameter_value_list(name=_NETWORK_LIST)
-    _append_list_members(db, _NETWORK_LIST, V91_NETWORK_METHODS)
+def _v91_solve_definitions(db) -> None:
+    """``solve.reduce_network_detail_method`` and ``solve.n_1_solve_method`` with their value lists.  Idempotent."""
     _ensure_parameter_group(db, "solve_advanced", "b56f6f", 87)
-    _v91_definition(db, *_NETWORK, "none", parameter_value_list_name=_NETWORK_LIST,
-                    parameter_group_name="solve_advanced", description=_NETWORK_TEXT, parameter_type_list=("str",))
+    for key, value_list, members, text in ((_NETWORK, _NETWORK_LIST, V91_NETWORK_METHODS, _NETWORK_TEXT),
+                                           (_N_1_SOLVE, _N_1_SOLVE_LIST, V91_N_1_SOLVE_METHODS, _N_1_SOLVE_TEXT)):
+        if not db.get_item("parameter_value_list", name=value_list):
+            db.add_parameter_value_list(name=value_list)
+        _append_list_members(db, value_list, members)
+        _v91_definition(db, *key, members[0], parameter_value_list_name=value_list,
+                        parameter_group_name="solve_advanced", description=text, parameter_type_list=("str",))
 
 
 def _has_dc_part(value) -> bool:
@@ -279,9 +293,9 @@ def _migrate_v91_schema_batch(db) -> None:
     if has_network:
         _rename_choices(db, 91, *_TRANSFER_METHOD, V91_TRANSFER_LIST, V91_TRANSFER_CHOICES)
         _v91_n_1_definitions(db)
-        _v91_network_definition(db)
+        _v91_solve_definitions(db)
     _v91_network_detail(db, has_network)
     _v91_texts(db)
     _v91_failing_units(db)
     _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
-                     "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method")
+                     "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method and solve.n_1_solve_method")

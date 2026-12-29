@@ -32,6 +32,7 @@ SCHEMA_FIELDS: dict[str, tuple[str, ...]] = {
     "invest_solve_branching_method": ("invest_solve_branching_method",),
     "lead_time": ("lead_time",),
     "market_stages": ("market_stages",),
+    "n_1_solve_method": ("n_1_solve_method",),
     "new_stepduration": ("timeline.new_step_durations",),
     "period_timeset": ("timesets_used_by_solves",),
     "realized_invest_periods": ("realized_invest_periods",),
@@ -102,6 +103,7 @@ def _all_parameters() -> list:
         ["lead_time", b64(1.0, "float")],
         # On a solve that is no market design: read (and copied), not used.
         ["market_stages", b64(["child"])],
+        ["n_1_solve_method", b64("violated_constraints", "str")],
         ["new_stepduration", b64(2.0, "float")],
         ["reduce_network_detail_method", b64("dc_power_flow", "str")],
         ["reduce_system_detail_method", b64("reserves", "str")],

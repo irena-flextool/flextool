@@ -106,13 +106,14 @@ def test_transfer_physics_items_are_tagged() -> None:
         ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m"),
         ("group", "n_1_monitored_lines"), ("group", "penalty_n_1_overload"),
         ("connection", "post_outage_rating_ratio"), ("connection", "circuits_fail_together"),
-        ("solve", "reduce_network_detail_method")}
+        ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")}
     # is_DC is core (owner decision): it feeds the non-synchronous limit (reserves) as well as the group override
     assert ("connection", "is_DC") not in tags.definitions
     assert TP not in tags.classes.values()
     assert ("connection", "transfer_method") not in tags.definitions
     assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_n_0")] == TP
     assert tags.value_list_entries[("reduce_network_detail_methods", "dc_power_flow")] == TP
+    assert tags.value_list_entries[("n_1_solve_methods", "violated_constraints")] == TP
     assert tags.value_list_entries[("transfer_methods_group", "regular")] == TP
     assert ("transfer_methods", "regular") not in tags.value_list_entries
 

@@ -335,14 +335,16 @@ def test_declared_realization_solve_warns_when_its_own_level_is_overridden() -> 
     sc.reduce_unit_detail_method = {"stoch": "online", "real": "none", "same": "Online"}
     sc.reduce_system_detail_method = {"real": "reserves"}
     sc.reduce_network_detail_method = {"stoch": "dc_power_flow", "real": "none", "same": "dc_power_flow"}
-    lines = sc.reduce_detail_overridden("real")
-    assert len(lines) == 3
+    sc.n_1_solve_method = {"real": "all_constraints", "same": "automatic"}
+    lines = sc.choices_overridden("real")
+    assert len(lines) == 4
     assert "reduce_unit_detail_method = 'none'" in lines[0] and "'online'" in lines[0] and "'stoch'" in lines[0]
     assert "reduce_system_detail_method = 'reserves'" in lines[1] and "'none'" in lines[1]
     assert "reduce_network_detail_method = 'none'" in lines[2] and "'dc_power_flow'" in lines[2]
-    assert sc.reduce_detail_overridden("same") == []
-    assert sc.reduce_detail_overridden("unset") == []
-    assert sc.reduce_detail_overridden("stoch") == []
+    assert "n_1_solve_method = 'all_constraints'" in lines[3] and "'automatic'" in lines[3]
+    assert sc.choices_overridden("same") == []
+    assert sc.choices_overridden("unset") == []
+    assert sc.choices_overridden("stoch") == []
 
 
 # ---------------------------------------------------------------------------

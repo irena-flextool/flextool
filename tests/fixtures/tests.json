@@ -3023,6 +3023,27 @@
       ]
     ],
     [
+      "n_1_solve_methods",
+      [
+        "ImF1dG9tYXRpYyI=",
+        "str"
+      ]
+    ],
+    [
+      "n_1_solve_methods",
+      [
+        "ImFsbF9jb25zdHJhaW50cyI=",
+        "str"
+      ]
+    ],
+    [
+      "n_1_solve_methods",
+      [
+        "InZpb2xhdGVkX2NvbnN0cmFpbnRzIg==",
+        "str"
+      ]
+    ],
+    [
       "node_type",
       [
         "ImJhbGFuY2Vfd2l0aGluX3BlcmlvZCI=",
@@ -5749,6 +5770,17 @@
       ],
       null,
       "[name] Market stages of a `market_design` solve, in the order they run at one clock time.\n- A stage is a `rolling_window` or `single_solve` solve (no `solve_mode`: it rolls), not in `model.solves`.\n- The **last** stage is the realization: it fixes everything and has no `lead_time`.\n- Array.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "n_1_solve_method",
+      [
+        "ImF1dG9tYXRpYyI=",
+        "str"
+      ],
+      "n_1_solve_methods",
+      "[choice] How a solve with N-1 security finds the outages that matter.\n- `automatic` (default): as `all_constraints` for **small** problems and `violated_constraints` for large ones.\n- `all_constraints`: **one solve** with every outage.\n- `violated_constraints`: solved **several times**, each time with the outages that the last solution did not survive.\n- The cost is **the same**.\n- Among equally good dispatches the choice can differ.",
       "solve_advanced"
     ],
     [
@@ -9282,6 +9314,12 @@
       "market_stages",
       "array",
       1
+    ],
+    [
+      "solve",
+      "n_1_solve_method",
+      "str",
+      0
     ],
     [
       "solve",

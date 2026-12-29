@@ -82,8 +82,8 @@ EXTENSIONS: tuple[Extension, ...] = (
                      ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m"),
                      ("group", "n_1_monitored_lines"), ("group", "penalty_n_1_overload"),
                      ("connection", "post_outage_rating_ratio"), ("connection", "circuits_fail_together"),
-                     ("solve", "reduce_network_detail_method")),
-        value_lists=("transfer_methods_group", "reduce_network_detail_methods"),
+                     ("solve", "reduce_network_detail_method"), ("solve", "n_1_solve_method")),
+        value_lists=("transfer_methods_group", "reduce_network_detail_methods", "n_1_solve_methods"),
     ),
     Extension(
         name="complex_investments",

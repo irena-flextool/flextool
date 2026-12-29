@@ -37,6 +37,7 @@ from tests.update_flextool._rerun import at_version, copy_db, diff, migrate, res
 
 FULL = "reserves_inertia_non_synchronous"
 SYSTEM, NETWORK = "reduce_system_detail_method", "reduce_network_detail_method"
+METHOD = "n_1_solve_method"
 _BEFORE = {
     ("s1", "A"): FULL + "_dc_power_flow", ("s1", "B"): "none",
     ("s2", "A"): "dc_power_flow",
@@ -125,6 +126,9 @@ def test_the_upgrade_keeps_what_each_scenario_leaves_out(v90, tmp_path) -> None:
         definition = db.get_item("parameter_definition", entity_class_name="solve", name=NETWORK)
         assert definition["parsed_value"] == "none"
         assert definition["parameter_value_list_name"] == "reduce_network_detail_methods"
+        assert _members(db, "n_1_solve_methods") == ["automatic", "all_constraints", "violated_constraints"]
+        method = db.get_item("parameter_definition", entity_class_name="solve", name=METHOD)
+        assert (method["parsed_value"], method["parameter_value_list_name"]) == ("automatic", "n_1_solve_methods")
         for cls, name in (("group", "transfer_method"), ("connection", "reactance"), ("connection", "startup_method")):
             text = db.get_item("parameter_definition", entity_class_name=cls, name=name)["description"]
             assert "`dc_power_flow_n_0`" in text and "with_angles" not in text, name
@@ -144,12 +148,19 @@ def _own_default(path: Path) -> None:
 
 @pytest.mark.parametrize("own_default", [False, True])
 def test_a_second_run_changes_nothing(v90, tmp_path, own_default) -> None:
-    """Also with a default of the user's own: the second run finds no DC part in the system default any more, so it must keep the
-    network default that the first run made of it."""
+    """Also with defaults of the user's own: the second run finds no DC part in the system default any more, so it must keep the
+    network default that the first run made of it.  So do the default and the values of ``n_1_solve_method``."""
     path = copy_db(v90, tmp_path / "db.sqlite")
     if own_default:
         _own_default(path)
     _upgrade(path)
+    with open_database_mapping(url_of(path)) as db:
+        _add(db, "solve", "s1", METHOD, "A", "violated_constraints")
+        if own_default:
+            pdef = db.get_item("parameter_definition", entity_class_name="solve", name=METHOD)
+            value, kind = to_database("all_constraints")
+            db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=kind)
+        db.commit_session("n_1_solve_method")
     once = snapshot(path)
     restamp_file(path, 90)
     migrate(path)
@@ -203,7 +214,8 @@ def test_without_transfer_physics_the_dc_part_goes(tmp_path_factory, tmp_path) -
     with open_database_mapping(url_of(path)) as db:
         assert _values(db, "solve", SYSTEM) == _SYSTEM_AFTER
         assert not db.get_item("parameter_definition", entity_class_name="solve", name=NETWORK)
-        for name in ("reduce_network_detail_methods", "transfer_methods_group"):
+        assert not db.get_item("parameter_definition", entity_class_name="solve", name=METHOD)
+        for name in ("reduce_network_detail_methods", "n_1_solve_methods", "transfer_methods_group"):
             assert not db.get_item("parameter_value_list", name=name), name
     lines = printed.splitlines()
     assert ("v91: the dc_power_flow part of reduce_system_detail_method is gone (this database has no transfer physics, "

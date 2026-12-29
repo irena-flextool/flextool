@@ -592,6 +592,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # System detail this solve leaves out (reserves, inertia, non_synchronous, combinations).
     ('reduce_network_detail_method', 'solve'): QuantityType.DIMENSIONLESS,
     # Network detail this solve leaves out (none, n_1, dc_power_flow).
+    ('n_1_solve_method', 'solve'): QuantityType.DIMENSIONLESS,
+    # How a solve with N-1 security finds the outages that matter (automatic, all_constraints, violated_constraints).
     ('storage_binding_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how the storage state will be maintained over discontinuous timelines. Seven cycle-scope methods (the state-continuity family): 'bind...
     ('storage_nested_method', 'node'): QuantityType.DIMENSIONLESS,

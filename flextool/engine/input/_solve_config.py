@@ -62,6 +62,7 @@ from flextool.engine.input._market_config import (
 )
 from flextool.engine.input._solve_accessors import (
     INVEST_SOLVE_BRANCHING_METHODS as INVEST_SOLVE_BRANCHING_METHODS,
+    N_1_SOLVE_METHODS as N_1_SOLVE_METHODS,
     REDUCE_NETWORK_DETAIL_METHODS as REDUCE_NETWORK_DETAIL_METHODS,
     REDUCE_SYSTEM_DETAIL_METHODS as REDUCE_SYSTEM_DETAIL_METHODS,
     REDUCE_UNIT_DETAIL_METHODS as REDUCE_UNIT_DETAIL_METHODS,
@@ -117,6 +118,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         reduce_unit_detail_method: dict | None = None,
         reduce_system_detail_method: dict | None = None,
         reduce_network_detail_method: dict | None = None,
+        n_1_solve_method: dict | None = None,
         rp_storage_window: dict | None = None,
     ) -> None:
         # Base fields (read directly from DB in load_from_db).
@@ -198,6 +200,8 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         self.reduce_network_detail_method: dict = (
             reduce_network_detail_method if reduce_network_detail_method is not None else {}
         )
+        # How a solve with N-1 security finds the outages that matter, likewise (:meth:`n_1_solve_method_for`).
+        self.n_1_solve_method: dict = n_1_solve_method if n_1_solve_method is not None else {}
         # solve-name → representative_period_storage_window (hours; the window of the representative-period
         # storage bounds), only the solves that author it; resolved by :meth:`rp_storage_window_for`.
         self.rp_storage_window: dict = rp_storage_window if rp_storage_window is not None else {}
@@ -438,6 +442,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         reduce_network_detail_method: dict = params_to_dict(
             db=db, cl="solve", par="reduce_network_detail_method", mode=DictMode.DICT,
         )
+        n_1_solve_method: dict = params_to_dict(db=db, cl="solve", par="n_1_solve_method", mode=DictMode.DICT)
         rp_storage_window: dict = params_to_dict(
             db=db, cl="solve", par="representative_period_storage_window", mode=DictMode.DICT,
         )
@@ -528,6 +533,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             reduce_unit_detail_method=reduce_unit_detail_method,
             reduce_system_detail_method=reduce_system_detail_method,
             reduce_network_detail_method=reduce_network_detail_method,
+            n_1_solve_method=n_1_solve_method,
             rp_storage_window=rp_storage_window,
         )
 

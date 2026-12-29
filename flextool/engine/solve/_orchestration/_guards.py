@@ -230,7 +230,7 @@ def _spawn_realized_dispatch_siblings(
             # it realizes): name an authored
             # value that is overridden. Printed only (solve-site console
             # convention): the logger writes to the console too.
-            for _line in solve_cfg.reduce_detail_overridden(configured):
+            for _line in solve_cfg.choices_overridden(configured):
                 print(f"Warning: {_line}", flush=True)
             continue
         if not _realization.designation_reaches_committed_window(solve_cfg, p):

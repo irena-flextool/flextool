@@ -662,6 +662,18 @@
       "none"
     ],
     [
+      "n_1_solve_methods",
+      "automatic"
+    ],
+    [
+      "n_1_solve_methods",
+      "all_constraints"
+    ],
+    [
+      "n_1_solve_methods",
+      "violated_constraints"
+    ],
+    [
       "node_type",
       "balance_within_period"
     ],
@@ -2597,6 +2609,14 @@
       null,
       null,
       "[name] Market stages of a `market_design` solve, in the order they run at one clock time.\n- A stage is a `rolling_window` or `single_solve` solve (no `solve_mode`: it rolls), not in `model.solves`.\n- The **last** stage is the realization: it fixes everything and has no `lead_time`.\n- Array.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "n_1_solve_method",
+      "automatic",
+      "n_1_solve_methods",
+      "[choice] How a solve with N-1 security finds the outages that matter.\n- `automatic` (default): as `all_constraints` for **small** problems and `violated_constraints` for large ones.\n- `all_constraints`: **one solve** with every outage.\n- `violated_constraints`: solved **several times**, each time with the outages that the last solution did not survive.\n- The cost is **the same**.\n- Among equally good dispatches the choice can differ.",
       "solve_advanced"
     ],
     [
@@ -5725,6 +5745,12 @@
     ],
     [
       "solve",
+      "n_1_solve_method",
+      "str",
+      0
+    ],
+    [
+      "solve",
       "new_stepduration",
       "float",
       0
@@ -7816,6 +7842,11 @@
       ],
       [
         "solve",
+        "n_1_solve_method",
+        "transfer_physics"
+      ],
+      [
+        "solve",
         "reduce_network_detail_method",
         "transfer_physics"
       ],
@@ -8365,6 +8396,21 @@
         "lifetime_methods",
         "reinvest_choice",
         "complex_investments"
+      ],
+      [
+        "n_1_solve_methods",
+        "all_constraints",
+        "transfer_physics"
+      ],
+      [
+        "n_1_solve_methods",
+        "automatic",
+        "transfer_physics"
+      ],
+      [
+        "n_1_solve_methods",
+        "violated_constraints",
+        "transfer_physics"
       ],
       [
         "realization_release_methods",

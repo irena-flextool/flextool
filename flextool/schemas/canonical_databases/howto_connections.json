@@ -2077,6 +2077,17 @@
     ],
     [
       "solve",
+      "n_1_solve_method",
+      [
+        "\"automatic\"",
+        "str"
+      ],
+      "n_1_solve_methods",
+      "[choice] How a solve with N-1 security finds the outages that matter.\n- `automatic` (default): as `all_constraints` for **small** problems and `violated_constraints` for large ones.\n- `all_constraints`: **one solve** with every outage.\n- `violated_constraints`: solved **several times**, each time with the outages that the last solution did not survive.\n- The cost is **the same**.\n- Among equally good dispatches the choice can differ.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "new_stepduration",
       null,
       null,
@@ -5317,6 +5328,12 @@
     ],
     [
       "solve",
+      "n_1_solve_method",
+      "str",
+      0
+    ],
+    [
+      "solve",
       "new_stepduration",
       "float",
       0
@@ -7455,6 +7472,27 @@
       "minimum_time_methods",
       [
         "\"none\"",
+        "str"
+      ]
+    ],
+    [
+      "n_1_solve_methods",
+      [
+        "\"automatic\"",
+        "str"
+      ]
+    ],
+    [
+      "n_1_solve_methods",
+      [
+        "\"all_constraints\"",
+        "str"
+      ]
+    ],
+    [
+      "n_1_solve_methods",
+      [
+        "\"violated_constraints\"",
         "str"
       ]
     ],
