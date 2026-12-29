@@ -204,8 +204,6 @@ def test_without_transfer_physics_the_dc_part_goes(tmp_path_factory, tmp_path) -
     path = copy_db(at_version(tmp_path_factory, 90), tmp_path / "db.sqlite")
     with open_database_mapping(url_of(path)) as db:
         remove_from_new(db, ["transfer_physics"])
-        # remove_from_new knows the choices of now; a release of version 90 left out the whole list.
-        db.remove_item("parameter_value_list", db.get_item("parameter_value_list", name="transfer_methods_group")["id"])
         db.commit_session("no transfer physics")
     with open_database_mapping(url_of(path)) as db:
         _solve_rows(db)

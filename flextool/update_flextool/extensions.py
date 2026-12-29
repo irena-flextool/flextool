@@ -26,7 +26,7 @@ from __future__ import annotations
 import fnmatch
 import functools
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping
 
 #: The top-level key of the extension section in ``schemas/spinedb_schema.json``.
@@ -778,7 +778,7 @@ def remove_schema_items(db, items: SchemaItems) -> None:
 def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
     """Take the extensions *names* out of an open ``DatabaseMapping`` that FlexTool has just built and that holds no
     data of them (an import's target, before the import writes): their classes (with the entities the shipped schema
-    gives them), definitions, value-list entries (and the lists they empty), parameter groups and installed-list
+    gives them), definitions, value-list entries (a list of theirs alone with every entry it has), parameter groups and installed-list
     rows, and the descriptions with variants rewritten for the extensions left (where FlexTool's text); not
     committed.  Removing an extension from a database in use is not supported: a parameter value of these
     items, or an entity of their classes the schema does not ship, raises :class:`ExtensionInstallError`.  An
@@ -789,6 +789,11 @@ def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
     if not names:
         return frozenset()
     items = _missing(uninstalled_items(have - names), uninstalled_items(have))
+    # A list that goes as a whole goes with the choices that a later data version renamed or removed (the target of an older workbook).
+    kept_lists = {lst for lst, value in _shipped()["parameter_value_lists"] if (lst, value) not in items.value_list_entries}
+    whole = {lst for lst, _value in items.value_list_entries} - kept_lists
+    items = replace(items, value_list_entries=items.value_list_entries | {
+        (v["parameter_value_list_name"], v["parsed_value"]) for v in db.get_items("list_value") if v["parameter_value_list_name"] in whole})
     shipped_entities = {(row[0], row[1]) for row in _shipped().get("entities", [])}
     held = sorted({f"{v['entity_class_name']}.{v['parameter_definition_name']}" for v in db.get_items("parameter_value")
                    if v["entity_class_name"] in items.classes
