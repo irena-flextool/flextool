@@ -19,8 +19,10 @@ The fixture ``fixture_db`` of ``tests/conftest.py`` builds the databases that se
 from __future__ import annotations
 
 import base64
+import datetime
 import functools
 import json
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -137,7 +139,7 @@ def new_db(path: Path | str, source: Path | dict | None = None, **rows) -> str:
     else:
         path.write_bytes(_built(None if source is None else source.resolve()))
     url = _url(path)
-    if rows:
+    if rows and not _insert(path, rows):
         with open_database_mapping(url) as db:
             _import(db, rows)
     return url
@@ -170,14 +172,124 @@ def _write_db(path: Path, data: dict) -> None:
     migrate_database(_url(path))
 
 
-def _import(db, rows: dict) -> None:
-    def stored(value):
-        return _unpack_value(value) if isinstance(value, list) else to_database(value)
+def _stored(value) -> tuple[bytes, str | None]:
+    return _unpack_value(value) if isinstance(value, list) else to_database(value)
 
-    _count, errors = import_data(db, unparse_value=stored, **rows)
+
+def _import(db, rows: dict) -> None:
+    _count, errors = import_data(db, unparse_value=_stored, **rows)
     if errors:
         raise RuntimeError(f"Import errors: {errors[:5]}")
     db.commit_session("Import test data")
+
+
+class _LeftToSpine(Exception):
+    """Rows that :func:`_insert` does not write."""
+
+
+#: The sections that :func:`_insert` writes.
+_INSERTED = {"alternatives", "scenarios", "scenario_alternatives", "entities", "entity_alternatives", "parameter_values"}
+
+
+def _insert(path: Path, rows: dict) -> bool:
+    """Write the *rows* that add a model to the database *path* straight into its tables, as ``import_data`` would (``tests/test_db_utils.py`` compares the
+    tables): it reads the whole database first, which is half the time of a small run.  False, and nothing written, where there is more to do than to add rows: other
+    sections, an entity with a description or a value that is there already, an unknown name, a value that is not in the list of its parameter.
+    Spine then does it, or says what is wrong."""
+    if any(rows[section] and section not in _INSERTED for section in rows):
+        return False
+    connection = sqlite3.connect(path)
+    try:
+        with connection:                    # one transaction, taken back by an exception
+            _insert_rows(connection, rows)
+    except (_LeftToSpine, sqlite3.IntegrityError):
+        return False
+    finally:
+        connection.close()
+    return True
+
+
+def _insert_rows(connection: sqlite3.Connection, rows: dict) -> None:
+    def ids(query: str) -> dict:
+        return {key[0] if len(key) == 1 else tuple(key): id_ for id_, *key in connection.execute(query)}
+
+    def known(table: dict, key):
+        if key not in table:
+            raise _LeftToSpine(key)
+        return table[key]
+
+    def add(table: str, **values) -> int:
+        return connection.execute(f'INSERT INTO "{table}" ({", ".join(values)}) VALUES ({", ".join("?" * len(values))})', list(values.values())).lastrowid
+
+    def byname(name) -> tuple[str, ...]:
+        return (name,) if isinstance(name, str) else tuple(name)
+
+    commit = add("commit", comment="Import test data", date=f"{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M:%S.%f}", user="anon")
+    alternatives, scenarios = ids("SELECT id, name FROM alternative"), {}
+    for name, *rest in ([row] if isinstance(row, str) else row for row in rows.get("alternatives", ())):
+        alternatives[name] = add("alternative", name=name, description=rest[0] if rest else None, commit_id=commit)
+    for name, *rest in ([row] if isinstance(row, str) else row for row in rows.get("scenarios", ())):
+        scenarios[name] = add("scenario", name=name, active=bool(rest and rest[0]), description=rest[1] if len(rest) > 1 else None, commit_id=commit)
+    following: dict[str, dict] = {}
+    for scenario, alternative, *rest in rows.get("scenario_alternatives", ()):
+        following.setdefault(scenario, {})[alternative] = rest[0] if rest else None
+    for scenario, chain in following.items():
+        # Written from the first on: each row but the last names the one after it.
+        if list(chain.values()) != [*list(chain)[1:], None]:
+            raise _LeftToSpine(scenario)
+        for rank, alternative in enumerate(chain, 1):
+            add("scenario_alternative", scenario_id=known(scenarios, scenario), alternative_id=known(alternatives, alternative), rank=rank, commit_id=commit)
+
+    classes = ids("SELECT id, name FROM entity_class")
+    dimensions: dict[int, list[int]] = {}
+    for cls, dimension in connection.execute("SELECT entity_class_id, dimension_id FROM entity_class_dimension ORDER BY entity_class_id, position"):
+        dimensions.setdefault(cls, []).append(dimension)
+    entities = ids("SELECT id, class_id, name FROM entity")
+    elements: dict[tuple, int] = {}
+    parts: dict[int, list[int]] = {}
+    for entity, cls, element in connection.execute("SELECT entity_id, entity_class_id, element_id FROM entity_element ORDER BY entity_id, position"):
+        parts.setdefault((entity, cls), []).append(element)
+    elements = {(cls, *of): entity for (entity, cls), of in parts.items()}
+
+    def entity_key(cls: str, name) -> tuple:
+        """The key of the entity in *elements*, or (without dimensions) in *entities*."""
+        class_id, name = known(classes, cls), byname(name)
+        of = dimensions.get(class_id)
+        if of is None and len(name) == 1:
+            return (class_id, *name)
+        if of is None or len(of) != len(name):
+            raise _LeftToSpine(name)
+        return (class_id, *(known(entities, (dimension, part)) for dimension, part in zip(of, name)))
+
+    def entity_id(cls: str, name) -> int:
+        key = entity_key(cls, name)
+        return known(elements if key[0] in dimensions else entities, key)
+
+    for cls, name, *rest in sorted(rows.get("entities", ()), key=lambda row: 0 if isinstance(row[1], str) else len(row[1])):
+        if any(x is not None for x in rest):
+            raise _LeftToSpine(name)
+        key = entity_key(cls, name)
+        table = elements if key[0] in dimensions else entities
+        if key in table:
+            continue
+        if (key[0], full := "__".join(byname(name))) in entities:
+            raise _LeftToSpine(name)
+        entities[key[0], full] = table[key] = entity = add("entity", class_id=key[0], name=full, commit_id=commit)
+        for position, (element, dimension) in enumerate(zip(key[1:], dimensions.get(key[0], ()))):
+            add("entity_element", entity_id=entity, entity_class_id=key[0], element_id=element, dimension_id=dimension, position=position)
+    for cls, name, alternative, active in rows.get("entity_alternatives", ()):
+        add("entity_alternative", entity_id=entity_id(cls, name), alternative_id=known(alternatives, alternative), active=bool(active), commit_id=commit)
+
+    definitions = ids("SELECT id, entity_class_id, name FROM parameter_definition")
+    lists = dict(connection.execute("SELECT id, parameter_value_list_id FROM parameter_definition WHERE parameter_value_list_id IS NOT NULL"))
+    listed = ids("SELECT id, parameter_value_list_id, type, value FROM list_value")
+    for cls, name, parameter, value, *rest in rows.get("parameter_values", ()):
+        definition = known(definitions, (known(classes, cls), parameter))
+        stored, type_ = _stored(value)
+        if definition in lists and type_ is not None:
+            stored, type_ = str(known(listed, (lists[definition], type_, stored))).encode(), "list_value_ref"
+        add("parameter_value", parameter_definition_id=definition, entity_id=entity_id(cls, name), entity_class_id=classes[cls], type=type_, value=stored,
+            alternative_id=known(alternatives, rest[0] if rest else "Base"), commit_id=commit)
 
 
 def add_class(db, name: str) -> None:
