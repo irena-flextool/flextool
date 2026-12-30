@@ -31,6 +31,9 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * Tests that cannot fail (``tests/CLAUDE.md`` "A test must be able to fail"), in the forms that the source shows: an
   upgrade that starts at the current version, a comparison with the newest version number, a skip where a file of the
   repository is missing, and an absent constraint under a name that no constraint of the model has.
+* Reads of the input database in a run outside the loader: ``flextool.input_data.spine.load_input`` reads the scenario once and
+  closes the database; the rest of the run takes its input from the ``InputData`` it gives.  Another read is slow, and it is
+  one more place to change for another database format.
 * pandas or pyarrow in the program, which works on polars and requires neither (``pyproject.toml``).
 * ``from flextool.x import name`` where ``flextool.x`` has no ``name``: many modules import inside functions, so a rename
   that misses one shows only when a run gets there.
@@ -540,6 +543,101 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "open until garbage collection (a Windows file lock, and an unclosed-database ResourceWarning that fails a "
         "later test on Python 3.13+).  Use flextool.update_flextool.db_handle.open_database_mapping, which closes "
         "the engine too.")
+
+
+#: The code of a run that takes its input from ``InputData``; ``flextool/input_data/spine.py`` is the one reader of the database.
+_RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
+             "flextool/cli/cmd_run_flextool.py")
+_INPUT_LOADER = "flextool/input_data/spine.py"
+_DB_PACKAGES = frozenset({"spinedb_api", "sqlalchemy", "sqlite3"})
+_DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only"})
+_DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items|fetch_all|query")
+
+#: The files that still read the database themselves or use its value types.  The list only shrinks: it is empty when
+#: every consumer reads the ``InputData``.
+STILL_ON_THE_DATABASE: frozenset[str] = frozenset({
+    "flextool/cli/cmd_run_flextool.py",
+    "flextool/engine/_behaviour_changes.py",
+    "flextool/engine/input/_db_loader.py",
+    "flextool/engine/input/_db_reader.py",
+    "flextool/engine/input/_market_config.py",
+    "flextool/engine/input/_solve_config.py",
+    "flextool/engine/input/_spinedb_reader/__init__.py",
+    "flextool/engine/input/_storage_view.py",
+    "flextool/engine/input/_timeline.py",
+    "flextool/engine/input/_timeline_rules.py",
+    "flextool/input_derivation/__init__.py",
+    "flextool/input_derivation/_commodity_ladder.py",
+    "flextool/input_derivation/_commodity_ladder_sets.py",
+    "flextool/input_derivation/_dc_power_flow.py",
+    "flextool/input_derivation/_n_1_security.py",
+    "flextool/input_derivation/_piecewise.py",
+    "flextool/input_derivation/_process_method.py",
+    "flextool/input_derivation/_validators/_common.py",
+    "flextool/input_derivation/_validators/_constraint_keys.py",
+    "flextool/input_derivation/_validators/_limits.py",
+    "flextool/input_derivation/_validators/_names.py",
+    "flextool/input_derivation/_validators/_network.py",
+    "flextool/input_derivation/_validators/_processes.py",
+    "flextool/input_derivation/_validators/_sanity.py",
+    "flextool/input_derivation/_validators/_time.py",
+    "flextool/input_derivation/_validators/_time_facts.py",
+    "flextool/input_derivation/_validators/_value_types.py",
+    "flextool/spinedb_backend/_axis_enums.py",
+    "flextool/spinedb_backend/_backend.py",
+    "flextool/spinedb_backend/_storage_view_mapping.py",
+    "flextool/spinedb_backend/_time_series_maps.py",
+})
+
+
+def _database_uses(text: str) -> list[str]:
+    """What in the source *text* touches a database: imports of its packages, openers, and calls of its read methods."""
+    uses = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Import):
+            found = [alias.name for alias in node.names if alias.name.split(".")[0] in _DB_PACKAGES]
+        elif isinstance(node, ast.ImportFrom):
+            found = ([node.module] if (node.module or "").split(".")[0] in _DB_PACKAGES
+                     else [alias.name for alias in node.names if alias.name in _DB_OPENERS])
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            found = [node.func.attr] if node.func.attr in _DB_OPENERS or _DB_READ.fullmatch(node.func.attr) else []
+        else:
+            continue
+        uses += [f"{node.lineno}: {name}" for name in found]
+    return uses
+
+
+def test_a_run_reads_the_input_database_only_in_the_loader():
+    uses = {path.relative_to(ROOT).as_posix(): _database_uses(path.read_text(encoding="utf-8"))
+            for path in _tracked_python(*_RUN_CODE)}
+    del uses[_INPUT_LOADER]
+    new = {file: found for file, found in uses.items() if found and file not in STILL_ON_THE_DATABASE}
+    assert not new, (
+        f"The input database, or a value type of spinedb-api, is used outside the loader: {new}.  A run reads its input once, "
+        f"in {_INPUT_LOADER}; take entities, values and definitions from the InputData of the run "
+        "(flextool/input_data/, docs/dev/architecture.md), and let the loader add what it does not have yet.")
+    done = sorted(file for file in STILL_ON_THE_DATABASE if not uses.get(file))
+    assert not done, f"These files no longer use the database: take them off STILL_ON_THE_DATABASE: {done}"
+
+
+@pytest.mark.parametrize("text", [
+    "import spinedb_api as api\n",
+    "def f():\n    from spinedb_api.parameter_value import Map\n",
+    "import sqlite3\n",
+    "from flextool.update_flextool.db_handle import open_database_mapping\n",
+    "def f(db):\n    return db.find_entities(entity_class_name='node')\n",
+    "def f(db):\n    return db.get_parameter_value_items()\n",
+    "def f(db):\n    db.fetch_all('entity')\n",
+    "def f(db_handle, url):\n    return db_handle.open_database_mapping(url)\n",
+])
+def test_a_read_of_the_database_is_found(text):
+    assert _database_uses(text)
+
+
+def test_code_that_reads_the_input_object_is_not_refused():
+    assert not _database_uses(
+        '"""Uses no spinedb_api."""\nfrom flextool.input_data import load_input\n\n\ndef f(data):\n'
+        "    # not db.find_entities()\n    return data.values('node', 'inflow'), data.entities('node')\n")
 
 
 #: pandas and pyarrow, and what of polars needs one of them (its conversions, and the readers and writers that use them).

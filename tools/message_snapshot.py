@@ -81,7 +81,7 @@ REPO, TESTS_DIR = lps.REPO, lps.TESTS_DIR
 #: The two ways a run gets its scenario, and the record of each.
 FORMS = ("plain", "toolbox")
 #: The packages whose codes, ``raise`` statements and texts the tally counts.
-INPUT_STAGE = ("flextool/input_derivation", "flextool/engine/input", "flextool/spinedb_backend")
+INPUT_STAGE = ("flextool/input_data", "flextool/input_derivation", "flextool/engine/input", "flextool/spinedb_backend")
 #: ``<form>.reached.json``: the codes and the lines of the input stage a run reached.
 REACHED = ".reached.json"
 LOG_FILE = "_run.log"
