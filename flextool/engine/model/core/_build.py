@@ -32,7 +32,7 @@ from flextool.engine.model.core._node_balance import (
     _eq_node_balance_period,
     _eq_storage_usage_fix,
 )
-from flextool.engine.model.core._flows import _eq_flow_fix, _eq_max_flow, _eq_max_output_sum
+from flextool.engine.model.core._flows import _eq_fixed_flow_share, _eq_flow_fix, _eq_max_flow, _eq_max_output_sum
 from flextool.engine.model.core._ramp import _eq_ramp, _eq_ramp_cost
 from flextool.engine.model.core._invest import (
     _eq_invest_max_units,
@@ -127,6 +127,7 @@ def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | 
         _eq_block_coupling,
         _eq_max_flow,
         _eq_max_output_sum,
+        _eq_fixed_flow_share,
         _eq_flow_fix,                    # market-stage flow fixes
         _dc_power_flow.add_constraints,
         _n_1_security.add_constraints,

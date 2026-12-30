@@ -114,6 +114,7 @@ class FlexData:
     p_process_sink_max_share_of_capacity: Param | None = None    # (p, sink) — unit__outputNode.max_share_of_capacity (explicit rows; default 1.0): ramp / maxFlow_online multiplier
     p_process_source_input_share_max: Param | None = None  # (p, source) — unit__inputNode.input_share_max (explicit rows; default 1.0): source-side ramp multiplier (non-indirect arcs)
     p_process_source_input_share_min: Param | None = None  # (p, source) — unit__inputNode.input_share_min (explicit rows; default 0): minInputShare mixing minimum of indirect units
+    p_arc_fixed_flow_share: Param | None = None  # (p, source, sink) — fixed_flow_share, 1 in all on each side of a unit; only of units that split a flow
     p_slope: Param | None = None                 # (p, d, t)
     p_commodity_price: Param | None = None       # (c, d, t)
     pd_neg_cap: pl.DataFrame | None = None       # set: (p, d) where existing<0 AND unitsize<0
@@ -251,6 +252,7 @@ class FlexData:
     process_profile_lower: pl.DataFrame | None = None
     process_profile_fixed: pl.DataFrame | None = None
     p_profile_value: Param | None = None         # (f, d, t)
+    profile_with_share: pl.DataFrame | None = None  # (f, profile) — f: the profile times the fixed_flow_share of an arc, under a name of its own
     # Compliance fees of the flow profiles (priced limits, params/_profile_fees): the arcs whose profile has a fee,
     # with the link's profile_method; the fee of each tier [CUR/MWh], (p, source, sink, f, d, tier) or with t, and
     # the tier's cap [MW], inf = unlimited.  None without a fee on that side.

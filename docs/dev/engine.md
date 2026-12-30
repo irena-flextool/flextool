@@ -301,7 +301,7 @@ module it lives in. Each row, objective term and variable carries an
 **What lives where.** The package `model/core/` holds the core model that
 every run uses, one module per equation family: `_prepare` (flags, data
 checks, index sets), `_variables` (variables and shared expressions),
-`_rp_storage`, `_node_balance`, `_flows` (maxFlow, maxOutputSum),
+`_rp_storage`, `_node_balance`, `_flows` (maxFlow, maxOutputSum, fixed_flow_share),
 `_ramp`, `_invest` (investment maxima), `_conversion`, `_co2`,
 `_user_constraints`, `_storage_state`, `_profiles` and `_objective`;
 `_storage_links` holds the storage helpers several of them read,
@@ -369,7 +369,7 @@ required field at `None` raises `ValueError`, never a silent degrade.
 | Flag | Switch field | Required tuple | Adds |
 |---|---|---|---|
 | (always) | — | `ALWAYS` | `vq_state_up/down`, `nodeBalance_eq`, balance slack penalty. |
-| `has_proc` | `process_source_sink` | `PROCESSES` | `v_flow`, flow terms of `nodeBalance_eq`, `maxFlow`, `maxOutputSum` (indirect units), commodity cost. |
+| `has_proc` | `process_source_sink` | `PROCESSES` | `v_flow`, flow terms of `nodeBalance_eq`, `maxFlow`, `maxOutputSum` (indirect units), `fixed_flow_share` (`p_arc_fixed_flow_share`), commodity cost. |
 | `has_indirect` | `process_indirect` | `INDIRECT` | `conversion_indirect`, `minInputShare`. |
 | `has_co2_price` | `flow_from_co2_priced` | — (warns and skips without price / content) | CO2 price term in the objective. |
 | `has_co2_cap` / `has_co2_cap_cumulative` | `flow_from_co2_capped[_noEff]` / `flow_from_co2_capped_cumulative[_noEff]` | `CO2_CAP` / `CO2_CAP_CUMULATIVE` | `co2_max_annual` / `co2_max_cumulative`. |

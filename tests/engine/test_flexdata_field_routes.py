@@ -197,7 +197,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "edl_invest_lines_run", "edl_divest_lines", "edl_existing_credit_lines", "edl_existing_replacement_lines",
         "cdl_divest_built_lines", "cdl_extend_lines"),
     f"{_OVERLAY} (arc capacity and input shares)": (
-        "p_arc_max_cap_coef", "p_indirect_input_cap", "process_source_sink_uncapped",
+        "p_arc_max_cap_coef", "p_arc_fixed_flow_share", "p_indirect_input_cap", "process_source_sink_uncapped",
         "p_process_sink_max_share_of_capacity", "p_process_sink_min_share_of_min_load",
         "p_process_source_input_share_max", "p_process_source_input_share_min", "process_source_sink_2way_1var"),
     f"{_OVERLAY} (user constraints)": (

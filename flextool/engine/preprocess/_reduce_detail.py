@@ -677,7 +677,8 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         clear(RAMP_FIELDS)
     if "min_limits" in parts:
         min_load = _names(d.process_minload)
-        cmin = _positive_names(d.p_process_sink_min_share_of_min_load) & min_load
+        # The floors of the units with a fixed_flow_share follow from their shares.
+        cmin = (_positive_names(d.p_process_sink_min_share_of_min_load) & min_load) - _positive_names(d.p_arc_fixed_flow_share)
         min_time = _names(d.pdt_uptime_set) | _names(d.pdt_downtime_set)
         if min_load:
             removed["min_load"] = sorted(min_load)

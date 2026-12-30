@@ -59,7 +59,7 @@ _WHOLE: tuple[str, ...] = (
     # the N-1 case (the DC lines in service) of each step
     "n_1_case", "n_1_switched_block", "n_1_blocks", "n_1_injection_blocks",
     # lookup tables: commodity, profile, storage, reserve
-    "p_commodity_price", "p_co2_content", "p_profile_value", "storage_unit_conversion", "reserve_released_dt",
+    "p_commodity_price", "p_co2_content", "p_profile_value", "profile_with_share", "storage_unit_conversion", "reserve_released_dt",
     "commodity_with_ladder", "commodity_with_ladder_annual", "commodity_with_ladder_cumulative",
     "ci_ladder_cumulative", "commodity__tier_ann", "commodity__tier_cum", "p_ladder_ann_price",
     "p_ladder_ann_quantity", "p_ladder_cum_price", "p_ladder_cum_quantity", "p_commodity_unitsize", "p_f_d_k",
@@ -117,7 +117,7 @@ _BY_ARC: tuple[str, ...] = (
     "process_source_sink", "process_source_sink_eff", "process_source_sink_noEff", "pss_dt", "flow_to_n",
     "flow_from_n", "flow_from_commodity_eff", "flow_from_commodity_noEff", "flow_to_commodity",
     "flow_from_nodeBalance_eff", "flow_from_nodeBalance_noEff", "p_flow_upper", "p_flow_upper_existing",
-    "p_arc_max_cap_coef", "p_indirect_input_cap", "process_source_sink_uncapped", "process_input_flows",
+    "p_arc_max_cap_coef", "p_arc_fixed_flow_share", "p_indirect_input_cap", "process_source_sink_uncapped", "process_input_flows",
     "process_output_flows", "process_profile_upper", "process_profile_lower", "process_profile_fixed",
     "process_profile_priced", "p_process_profile_fee_above", "p_process_profile_fee_above_quantity",
     "p_process_profile_fee_below", "p_process_profile_fee_below_quantity", "process_source_sink_ramp_limit_sink_up",

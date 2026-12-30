@@ -198,6 +198,18 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
     **A zero coefficient.** `conversion_flow_coeff = 0` takes the edge out of every per-edge capacity, ramp and min-load constraint. This is the hydro pass-through pattern. The edge stays uncapped: a zero coefficient is not folded into the slope and section, which would divide by zero or make the input free. Only `max_flow_for_unconstrained_variables` (model, default 1 000 000) bounds such a flow, so tie it to another flow with a user constraint (`constraint_flow_coeff`), a flowGroup `max_instant_flow` / `max_cumulative_flow` or an *upper_limit* / *fixed* profile. FlexTool warns about a zero-coefficient flow with none of these (a flowGroup minimum does not tie it: it bounds only from below), about a unit with an input whose outputs all have coefficient 0 (it uses no input, its outputs are free), and about `max_share_of_capacity` / `min_share_of_min_load` on a zero-coefficient output (no effect).
 
+- `fixed_flow_share` (unit--outputNode and unit--inputNode) - [factor, default none] A fixed share of the unit's output (input) that goes to (comes from) this node. Constant.
+
+    **What it does.** The outputs with a share always keep these shares of their sum, in every time step, and so does the reserve that the unit holds at these nodes. The unit works as if it had one output at a point that is joined to the nodes in fixed shares. A typical case is a plant in a reduced network: the reduction moves a plant at a removed node to the remaining nodes in fixed shares. Outputs without a share, such as heat beside electricity, stay free. The inputs of a unit can have shares of their own.
+
+    **The shares.** The shares of a unit's outputs must sum to 1, and so must those of its inputs. A sum within 0.001 of 1 is scaled to 1, so rounded shares are fine. The nodes with a share must have the same `conversion_flow_coeff`. A share of 0 (below 0.000001) means no flow.
+
+    **Limits count times the share.** A limit that is a share of the capacity is for the whole unit: at a node with share 0.6 a profile, a ramp limit, `min_share_of_min_load` and the `max_share` of a reserve count 0.6 times. The result is the same whether such a limit is given at one of the nodes or at all of them. Minimum load, start-ups, delays, efficiency and investments are for the unit, as always.
+
+    **Values that stay with their node.** `max_share_of_capacity` and `input_share_max` are limits on the flow of that one node: the flow there is at most the smaller of the value and the share, times the capacity. Operational costs, `ramp_cost` and the fees of a profile are per MWh or MW at their node: give them at every node. A profile with a fee limits the flow of its own node only. With online variables the `inertia_constant` counts in full at each node that has it: give it at one node.
+
+    **N-1 security.** A `dc_power_flow_n_1` network does not support such a unit yet as an outage, or as a holder of the reserve that replaces one. That is an input error. In a `dc_power_flow_n_0` network and without a DC power flow there is no such limit.
+
 - `max_share_of_capacity` (unit--outputNode) - [factor, default 1] The share of the unit's capacity that this output may use. Constant.
 
     **What it does.** The capacity is existing + invested − retired. The unit capacity caps the *sum* of the outputs of a multi-output (indirect) unit. `max_share_of_capacity` adds a cap on each output. On a unit with one output it is the share of the capacity that the unit can use. A value of `0` is a zero cap. To take an edge out of the capacity constraints, use `conversion_flow_coeff = 0` instead. For an extraction CHP unit, keep 1 on each output so that each can reach the full capacity when the other drops.
@@ -283,6 +295,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 | extraction CHP, heat output (byproduct, cheap per unit of input energy) | 0.2 (say) | 1 (allow full-heat mode) | 0 (default; allows the zero-heat pure-condensing mode) |
 | input with lower energy content (e.g. 1.5 flow units per MWh of input energy) | 1.5 | input_share_max 1 (it can still run the unit alone) | – |
 | two inputs, each limited to 60 % of the full-load input | 1 | input_share_max 0.6 on each input | – |
+| a plant whose power goes to two nodes at 60 % and 40 % | 1 | 1 (default) | 0 (default); `fixed_flow_share` 0.6 and 0.4 |
 | an input must supply at least 30 % of the unit's input while it runs | 1 | 1 (default) | input_share_min 0.3 on that input |
 
 </div>

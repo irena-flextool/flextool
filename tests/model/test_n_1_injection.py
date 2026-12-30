@@ -495,6 +495,25 @@ def test_a_unit_at_two_nodes_of_the_network_is_no_outage(tmp_path_factory) -> No
     _solve(tmp_path_factory, "inj_two_nodes_listed", _two_nodes(("group__connection", "ab")))     # runs without it
 
 
+def _split_unit(method: str, *, fails: bool) -> Model:
+    """U gives 0.6 of its power at A and 0.4 at B.  *fails*: it is an outage; else it holds reserve for the outage of L."""
+    model = _with_providers(Model(method=method, demand={"A": 60.0, "B": 40.0})).unit("U", "A", 100.0).unit("L", "A").add("unit__outputNode", ["U", "B"])
+    model.values += [["unit__outputNode", ["U", n], "fixed_flow_share", b64(share)] for n, share in (("A", 0.6), ("B", 0.4))]
+    model.reserve("U" if fails else "L", "A", 0.0, large_failure_ratio=1.0)
+    return model if fails else model.reserve("U", "B", 1.0)
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_a_unit_with_fixed_shares_runs_without_n_1_security_only(tmp_path_factory, fails) -> None:
+    what = "an outage" if fails else "holds reserve"
+    with pytest.raises(FlexToolConfigError, match=f"fixed_flow_share at several nodes of one network: unit 'U' at A, B .{what}.*does not support"):
+        _solve(tmp_path_factory, f"inj_split_{fails}", _split_unit("dc_power_flow_n_1", fails=fails))
+    step = _solve(tmp_path_factory, f"inj_split_n_0_{fails}", _split_unit("dc_power_flow_n_0", fails=fails))
+    size = unitsize(step, "U")
+    rows = utf8(step.solution.value("v_flow")).filter(pl.col("p") == "U").sort("sink", "t")
+    assert [v * size for v in rows["value"]] == pytest.approx([60.0, 60.0, 40.0, 40.0], abs=1e-4)
+
+
 @pytest.mark.parametrize("cls, name, message", [
     ("group__unit", "L", "nothing replaces the power of L .*reserve__upDown__unit__node"),
     ("group__unit", "away", "away has no flow at a node of the group"),

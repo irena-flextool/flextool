@@ -272,6 +272,40 @@ def _eq_max_output_sum(b: _Build) -> None:
         )
 
 
+def _eq_fixed_flow_share(b: _Build) -> None:
+    """Flows of a unit that keep fixed shares of their sum (``fixed_flow_share``)."""
+    shares = getattr(b.d, "p_arc_fixed_flow_share", None)
+    if not b.has_proc or shares is None:
+        return
+    # ─── EQ. ─── fixed_flow_share ────────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # (D[a*] / D[a]) · v_flow[a,d,t] − v_flow[a*,d,t]  =  0      D[a] > 0
+    #                  v_flow[a,d,t]                   =  0      D[a] = 0
+    #   ∀ arc a = (p,source,sink) ≠ a* with a share D, (d,t) ∈ dt
+    #   a*: the arc with the largest share of the same side of p, the outputs (source = p) or the inputs (sink = p); the first
+    #   by node name of equal ones
+    # The flows of a unit with a fixed_flow_share keep their shares of the sum of these flows; its other flows are free beside
+    # them.  Outputs and inputs have shares of their own.  The rows are homogeneous, so they hold for any capacity, with units
+    # online, delays and efficiency curves, and in every solve; the factor is at least 1, so small_number_threshold drops none.
+    keys = ["p", "source", "sink"]
+    arcs = _arcs_semi(shares.frame, b.d.process_source_sink)
+    first = (arcs.with_columns(__out=pl.col("source").cast(pl.Utf8) == pl.col("p").cast(pl.Utf8))
+             .sort("value", *keys, descending=[True, False, False, False])
+             .with_columns(__of=pl.struct(keys).first().over("p", "__out"), __most=pl.col("value").first().over("p", "__out")))
+    rows = first.filter(pl.struct(keys) != pl.col("__of")).sort(keys)
+    if rows.height == 0:
+        return
+    factor = pl.when(pl.col("value") > 0.0).then(pl.col("__most") / pl.col("value")).otherwise(1.0)
+    lhs: dict = {"flow": b.v_flow * Param(tuple(keys), rows.select(*keys, value=factor))}
+    tied = rows.filter(pl.col("value") > 0.0)
+    if tied.height > 0:
+        ends = {"source": "source_largest", "sink": "sink_largest"}
+        minus = tied.select(*keys, *(pl.col("__of").struct.field(c).alias(name) for c, name in ends.items()), value=pl.lit(-1.0))
+        lhs["largest"] = Sum(_var_view(b.v_flow, "", ends) * Param((*keys, *ends.values()), minus), over=tuple(ends.values()))
+    _coarse_flows.add_cstr(b, "fixed_flow_share", over=rows.select(keys).join(b.d.dt.select("d", "t"), how="cross"), sense="==",
+                           lhs_terms=lhs, rhs_terms={"zero": 0.0})
+
+
 def _eq_flow_fix(b: _Build) -> None:
     """The flows a roll of a market stage holds (``p_fix_flow``), each with its last-resort slack."""
     # ─── EQ. ─── flow_fix_eq ─────────────────────────────────────────────────

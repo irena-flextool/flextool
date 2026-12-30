@@ -664,6 +664,10 @@ def build_axis_enums(
         src = axis.source
         if st == "entity_class":
             vocab = _entity_names(backend, src)
+            if axis.name == "f" and vocab:
+                # The profiles of units with a fixed_flow_share, times the share.
+                from flextool.input_derivation._fixed_flow_share import shared_profile_names
+                vocab = vocab + shared_profile_names(backend, vocab)
         elif st == "entity_class_union":
             members: list[str] = []
             for cls in src or []:

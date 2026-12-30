@@ -42,6 +42,12 @@
     with integer start-ups takes under three minutes at a gap of 0.2 %.
     Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
     N-1 secure, by the same rule as the result tables, for all the time steps that it plans, also those of its look-ahead.
+- **A unit can give its output to several nodes in fixed shares**, or take its input from them.  Give the new `fixed_flow_share` on each
+  `unit__outputNode` (`unit__inputNode`), for example 0.6 and 0.4.  A typical case is a plant in a reduced network.
+  - The flows, and the reserve held at the nodes, always keep the shares.  Before, this needed a user constraint, and the reserve could not be tied.
+  - The shares must sum to 1.  Outputs without a share stay free, such as heat.
+  - A profile, a ramp limit and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
+  - N-1 security does not support such a unit yet as an outage or as a holder of reserve: that is an input error.
 - **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
   the capacity that a solve decides comes in whole units of `virtual_unitsize`: one or two circuits, not 1.4.  It works for DC links,
   plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
@@ -85,9 +91,9 @@
   and runs with `--save-memory` do not change.
 
 ### Fixes
-- **A unit without an input and with several outputs runs.**  Since 4.0.0 or before the outputs of such a unit, for example wind or solar
+- **A unit without an input and with several outputs runs.**  Since 3.0.0 the outputs of such a unit, for example wind or solar
   power that feeds two nodes, had to add up to 0: it never produced anything.  Other plants or the balance penalties took its place, without a
-  message.  Where no unit of the scenario had an input the run stopped with *build_flextool: feature 'conversion_indirect' is active but data
+  message.  Since 4.0.0 the run stopped where no unit of the scenario had an input, with *build_flextool: feature 'conversion_indirect' is active but data
   fields are not populated (None): ['process_input_flows']*.
   - Now its capacity, `availability` and profiles limit the outputs, as for a unit with one output.
   - Affected: scenarios with a unit that has two or more `unit__outputNode` and no `unit__inputNode`.  Run them again.

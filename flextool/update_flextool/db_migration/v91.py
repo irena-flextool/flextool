@@ -18,6 +18,8 @@ New is ``connection.capacity_integrality_method`` (:data:`V91_INTEGRALITY_METHOD
 decides comes in whole units.  ``group.candidate_precapacity_to_avoid_big_m``, which the model never used, goes with its values
 (:func:`_v91_remove_unused`).
 
+New is ``fixed_flow_share`` of the unit's outputs and inputs (:data:`V91_FLOW_SHARES`, core): a flow that is split over several nodes in fixed shares.
+
 A database can lack a class, a definition or a value list: its user deleted it, or put the database together from the parts of the
 schema that the model uses.  (Version 88 marks every extension installed all the same.)  The step then changes what is there, and adds a new
 definition where its class is: :func:`_v91_definition`.
@@ -278,6 +280,23 @@ def _v91_integrality(db) -> None:
                     (_INTEGRALITY_LIST, V91_INTEGRALITY_METHODS), description=_INTEGRALITY_TEXT, parameter_type_list=("str",))
 
 
+#: ``{class: description}`` of ``fixed_flow_share``.
+V91_FLOW_SHARES: dict[str, str] = {
+    f"unit__{side}Node": (
+        f"[-] Fixed share of the unit's {side} that {flow} this node, e.g. 0.6.\n"
+        f"- The {side}s with a share **always** keep these shares of their sum, and so does the reserve held there.\n"
+        f"- The shares of a unit's {side}s must **sum to 1**. {side.capitalize()}s without a share stay free.\n"
+        "- Limits that are a share of the capacity (profile, ramp, reserve) count **times the share**.\n"
+        "- Constant.")
+    for side, flow in (("output", "goes to"), ("input", "comes from"))}
+
+
+def _v91_flow_shares(db) -> None:
+    """``fixed_flow_share`` of :data:`V91_FLOW_SHARES`.  Idempotent."""
+    for cls, text in V91_FLOW_SHARES.items():
+        _v91_definition(db, cls, "fixed_flow_share", None, ("basics", "6fa8c7", 10), None, description=text, parameter_type_list=("float",))
+
+
 def _v91_remove_unused(db) -> None:
     """Remove :data:`V91_UNUSED` with its values and print each value.  Idempotent."""
     pdef = _pdef_or_none(db, *V91_UNUSED)
@@ -372,8 +391,9 @@ def _migrate_v91_schema_batch(db) -> None:
     _v91_network_detail(db, has_network)
     _v91_integrality(db)
     _v91_failure_methods(db)
+    _v91_flow_shares(db)
     _v91_remove_unused(db)
     _v91_texts(db)
     _commit_step(db, "v91: group.transfer_method dc_power_flow_with_angles is dc_power_flow_n_0; "
                      "dc_power_flow_n_1 with its parameters; solve.reduce_network_detail_method and solve.n_1_solve_method; "
-                     "connection.capacity_integrality_method; large_failure_method of unit, storage and connection; group.candidate_precapacity_to_avoid_big_m is removed")
+                     "connection.capacity_integrality_method; large_failure_method of unit, storage and connection; fixed_flow_share of unit outputs and inputs; group.candidate_precapacity_to_avoid_big_m is removed")

@@ -1199,8 +1199,43 @@ def add_constraints(b: "_Build") -> None:
                 lhs["divest"] = retired * share
             _coarse_flows.add_cstr(b, name, over=idx, sense="<=", lhs_terms=lhs, rhs_terms={"max": rhs_param})
 
+    _add_fixed_shares(b)
     _add_connection_reserve_constraints(b)
     _add_storage_energy_constraints(b)
+
+
+def _add_fixed_shares(b: "_Build") -> None:
+    """The reserve of a unit at the nodes of a ``fixed_flow_share``."""
+    d = b.d
+    shares = getattr(d, "p_arc_fixed_flow_share", None)
+    if shares is None or d.prundt.height == 0:
+        return
+    # ─── EQ. ─── fixed_reserve_share ─────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # (D[k*] / D[k]) · v_reserve[p,r,ud,k,d,t] − v_reserve[p,r,ud,k*,d,t]  =  0      D[k] > 0
+    #                  v_reserve[p,r,ud,k,d,t]                             =  0      D[k] = 0
+    #   ∀ (p,r,ud,k,d,t) ∈ prundt, k ≠ k* a node of p with a share D (fixed_flow_share)
+    #   k*: the node with the largest share among those of the same side of p, its outputs or its inputs, where p can hold (r,ud);
+    #   a node on both sides counts as an output
+    # A deployed reserve is a change of the unit's flow, and that keeps the shares: so does the reserve that it holds.
+    p, source, sink = (pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))
+    of_node = (shares.frame.select(__p=p, __out=source == p, __n=pl.when(source == p).then(sink).otherwise(source), __share="value")
+               .sort("__p", "__n", "__out", descending=[False, False, True]).unique(["__p", "__n"], keep="first", maintain_order=True))
+    link = ["p", "r", "ud", "n"]
+    held = (d.prundt.select(link).unique().with_columns(__p=pl.col("p").cast(pl.Utf8), __n=pl.col("n").cast(pl.Utf8))
+            .join(of_node, on=["__p", "__n"], how="inner").sort("__share", *link, descending=[True, *[False] * 4])
+            .with_columns(__first=pl.col("n").first().over("p", "r", "ud", "__out"), __most=pl.col("__share").first().over("p", "r", "ud", "__out")))
+    rows = held.filter(pl.col("n") != pl.col("__first")).sort(link)
+    if rows.height == 0:
+        return
+    factor = pl.when(pl.col("__share") > 0.0).then(pl.col("__most") / pl.col("__share")).otherwise(1.0)
+    lhs: dict = {"reserve": b.v_reserve * Param(tuple(link), rows.select(*link, value=factor))}
+    tied = rows.filter(pl.col("__share") > 0.0)
+    if tied.height > 0:
+        largest = _var_view(b.v_reserve, "", {"n": "n_largest"})
+        lhs["largest"] = Sum(largest * Param((*link, "n_largest"), tied.select(*link, n_largest="__first", value=pl.lit(-1.0))), over=("n_largest",))
+    _coarse_flows.add_cstr(b, "fixed_reserve_share", over=d.prundt.join(rows.select(link), on=link, how="semi"), sense="==",
+                           lhs_terms=lhs, rhs_terms={"zero": 0.0})
 
 
 def _input_capacity_factor(d, idx: pl.DataFrame) -> "Param | None":

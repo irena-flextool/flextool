@@ -30,6 +30,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import _leaves, flow_connection_name
 from flextool.engine.preprocess._line_graph import network_of
 from flextool.engine.preprocess._reserve_methods import EQUAL_SHARE_METHODS, RESERVE_N_1_METHODS
+from flextool.input_derivation._fixed_flow_share import SIDES, given_shares, shares_in_use
 from flextool.safe_names import names_among_processes
 from flextool.update_flextool.extensions import shipped_definition_default
 
@@ -233,6 +234,29 @@ def _several_nodes(group: str, units: set[str], unit_nodes: dict[str, set[str]],
             "group__storage, group__connection) without this unit, or have no plants among the outages (n_1_outage_method lines); its reserve requirement in MW stays."]
 
 
+def _split_units(backend, network: dict[str, str]) -> dict[str, list[str]]:
+    """``{unit: nodes}``: the units whose ``fixed_flow_share`` splits a flow over several *nodes* of one connected network."""
+    out: dict[str, list[str]] = {}
+    for side in SIDES:
+        for unit, shares in shares_in_use(given_shares(backend, side)).items():
+            for name in sorted({network[n] for n in shares if n in network}):
+                nodes = [n for n in shares if network.get(n) == name]
+                if len(nodes) > 1:
+                    out.setdefault(unit, nodes)
+    return out
+
+
+def _split_flows(group: str, split: dict[str, list[str]], outages: set[str], holders: set[tuple[str, str]]) -> list[str]:
+    """The error of the *split* units (:func:`_split_units`) that are *outages* or hold reserve ``(unit, node)`` in the network."""
+    found = [f"unit '{unit}' at {', '.join(nodes)} ({'an outage' if unit in outages else 'holds reserve'})" for unit, nodes in sorted(split.items())
+             if unit in outages or any((unit, n) in holders for n in nodes)]
+    if not found:
+        return []
+    return [f"The dc_power_flow_n_1 group '{group}' has units with a fixed_flow_share at several nodes of one network: {'; '.join(found)}.  N-1 "
+            "security does not support such a unit yet as an outage, or as a holder of the reserve that replaces one.  Use dc_power_flow_n_0, split "
+            "the plant into one unit per node, or have no outages that need reserve (n_1_outage_method lines, no large_failure_ratio on the lines)."]
+
+
 def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     """The monitored lines and the outages of the *dc_power_flow_n_1* groups; every input error of them in one
     :class:`FlexToolConfigError`."""
@@ -277,6 +301,8 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
     of_units = _large_failures(backend, "unit", net.group_nodes, names)
     of_connections = _large_failures(backend, "connection", net.group_nodes, names)
     of_storages = [f for f in of_connections if f.process in storages and f.updown == "up"]     # the discharge, never the charging
+    split = _split_units(backend, network)
+    reserve_links = {tuple(e["entity_byname"][2:]) for e in backend.find_entities(entity_class_name="reserve__upDown__unit__node")}
     outages: list[tuple[str, str, str]] = []
     injections: list[tuple[str, str, _Failure, bool]] = []
     unlisted: list[tuple[str, str, bool]] = []
@@ -317,9 +343,12 @@ def derive_n_1_security(backend, provider, net: DcNetworkInput) -> None:
                 failures = {kind: [] for kind in failures}
         unlisted += [(g, c, kind_of(c) == CIRCUIT)
                      for c in sorted({f.process for f in of_connections if f.node in nodes} & lines_of[g] - failing)]
-        errors += _several_nodes(g, {f.process for f in failures[UNIT]}, unit_nodes, network)
+        failing_units = {f.process for f in failures[UNIT]}
+        errors += _several_nodes(g, failing_units - split.keys(), unit_nodes, network)
         injections += [(g, kind_of(f.process) if kind == LINK else kind, f, False) for kind, found in failures.items() for f in found]
         injections += [(g, kind_of(f.process), f, True) for f in of_connections if f.process in failing and f.node in nodes]
+        if any(group == g for group, *_of in injections):
+            errors += _split_flows(g, split, failing_units, reserve_links)
         if without_size := sorted((failing & by_circuit) - with_units):
             errors.append(f"Outages of the dc_power_flow_n_1 group '{g}': {', '.join(without_size)} {'has' if len(without_size) == 1 else 'have'} "
                           "large_failure_method equal_circuit_share, which needs the size of one circuit.  Give a virtual_unitsize above 0 (existing is then a "
