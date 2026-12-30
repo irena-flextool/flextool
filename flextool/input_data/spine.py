@@ -441,6 +441,15 @@ def _keys(key_type: str, keys: list) -> list:
     raise ValueError(f"unknown index_type '{key_type}'")
 
 
+def key_text(key_type: str, key: Any) -> str:
+    """One map key or array entry of a value that is kept unread, as a text in the form that :func:`_keys` gives it; as it
+    is stored when it is no *key_type*."""
+    try:
+        return str(_keys(key_type, [key])[0])
+    except _DECODE_ERRORS:
+        return str(key)
+
+
 def _spine_error(stored: bytes, type_: str | None) -> Exception | None:
     """What spinedb-api says of a value that cannot be read, for the message."""
     try:

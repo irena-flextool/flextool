@@ -38,16 +38,20 @@ def rows(table: ValueTable | SharedRows | None) -> Iterator[tuple[tuple[str, ...
 
 def _as_far_as_read(value: UnreadValue, kind: str) -> MapValue | ArrayValue | UnreadValue:
     """What can be read of an unread map or array (it holds something that no parameter takes, or belongs to another
-    scenario and does not decode): its keys and texts as they are stored, a date-time or duration as its text, its
-    numbers; ``None`` for the rest."""
+    scenario and does not decode): its keys and the entries of an array in the form of the keys of a map that is read, a
+    date-time or duration as its text, its numbers; ``None`` for the rest."""
+    from flextool.input_data.spine import key_text      # (it imports spinedb-api, which few inputs need here)
+
     def read(node: Any, kind: str | None) -> Any:
         if kind == "array":
-            return ArrayValue("i", "str", [str(entry) for entry in node["data"]])
+            value_type = node.get("value_type", "str")
+            return ArrayValue("i", "str", [key_text(value_type, entry) for entry in node["data"]])
         data = node["data"]
         if kind != "map":
             return data if kind in ("date_time", "duration") else None
         entries = list(data.items() if isinstance(data, dict) else data)
-        return MapValue(node.get("index_name") or "x", node.get("index_type", "str"), [str(key) for key, _ in entries], [
+        key_type = node.get("index_type", "str")
+        return MapValue(node.get("index_name") or "x", key_type, [key_text(key_type, key) for key, _ in entries], [
             read(under, under.get("type")) if isinstance(under, dict) else float(under) if isinstance(under, int) else under
             for _, under in entries])
 

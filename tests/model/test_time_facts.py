@@ -95,6 +95,23 @@ def test_names_in_values_of_another_scenario_that_are_not_read() -> None:
     assert facts.database_periods == {"p1", "p5", "p6"} and facts.defined_periods == {"p1"}
 
 
+def test_the_date_times_of_an_array_are_those_of_a_map() -> None:
+    """The loader keeps an array of date-times unread; both texts are the period 1.1.2030, and a map key that is read has
+    the form with a T."""
+    array = b'{"value_type": "date_time", "data": ["2030-01-01 00:00:00", "2031-01-01T00:00:00", "soon"]}'
+    unread_map = b'{"index_type": "date_time", "data": [["2032-01-01 00:00", {"type": "time_pattern", "data": {}}]]}'
+    builder = InputBuilder(["base"], {"s": ["base"]}, "s")
+    for cls, entity in (("model", "m"), ("solve", "run")):
+        builder.add_class(cls, ())
+        builder.add_entity(cls, (entity,))
+    for cls, parameter, entity, stored, kind in (("model", "periods_available", "m", array, "array"),
+                                                 ("solve", "period_timeset", "run", unread_map, "map")):
+        for add in (builder.add_value, builder.add_whole_value):
+            add(cls, parameter, (entity,), "base", UnreadValue(stored), kind)
+    assert TimeFacts(builder.build()).defined_periods == {
+        "2030-01-01T00:00:00", "2031-01-01T00:00:00", "soon", "2032-01-01T00:00:00"}
+
+
 def test_the_timeline_of_a_solve_without_its_own_timesets_is_checked() -> None:
     """Solve s1 has a ``period_timeset`` (ts1 on tl1); s2 has none and takes ts2, the only timeset with a block
     (Rule 5b), on tl2.  tl2 has no durations: an error naming ts2 and s2."""
