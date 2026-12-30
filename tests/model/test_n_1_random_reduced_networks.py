@@ -184,6 +184,7 @@ def _smallest_share(net: dict) -> float:
     return min(share for at in net["at"].values() for share in at.values() if share >= 1e-6)
 
 
+@pytest.mark.release_only
 def test_two_networks(tmp_path_factory) -> None:
     """In the first a line is full after the outage of the consumer at a removed node, in the second after that of a plant there."""
     for (net, seen), what in zip(_compare(tmp_path_factory, [_network(7), _network(18)], "violated_constraints"), ("c (fast down)", "n0u (fast up)")):

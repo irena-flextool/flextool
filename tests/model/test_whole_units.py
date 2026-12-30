@@ -87,13 +87,12 @@ CAN_BUILD = {"invest_method": "invest_no_limit"}
 LIMITED = {"invest_method": "invest_total", "invest_max_total": 120.0}
 
 
-@pytest.mark.parametrize("is_dc", ["yes", "no"], ids=["dc_link", "plain"])
-@pytest.mark.parametrize("load, x, link, any_units, any_cost, units, cost", [
-    (130.0, 1000.0, CAN_BUILD, 2.6, 5200.0, 2.0, 5500.0),
-    (70.0, 1000.0, CAN_BUILD, 1.4, 2800.0, 1.0, 3000.0),
-    (70.0, 500.0, CAN_BUILD, 1.4, 2100.0, 2.0, 2400.0),
-    (130.0, 500.0, LIMITED, 2.4, 4100.0, 2.0, 4500.0),
-], ids=["down", "1.4_down", "1.4_up", "limit"])
+@pytest.mark.parametrize("is_dc, load, x, link, any_units, any_cost, units, cost", [       # on a pull request each case with one kind of link
+    pytest.param(is_dc, *case, marks=() if i % 2 == k else pytest.mark.release_only, id=f"{name}-{kind}") for i, (name, case) in enumerate({
+        "down": (130.0, 1000.0, CAN_BUILD, 2.6, 5200.0, 2.0, 5500.0),
+        "1.4_down": (70.0, 1000.0, CAN_BUILD, 1.4, 2800.0, 1.0, 3000.0),
+        "1.4_up": (70.0, 500.0, CAN_BUILD, 1.4, 2100.0, 2.0, 2400.0),
+        "limit": (130.0, 500.0, LIMITED, 2.4, 4100.0, 2.0, 4500.0)}.items()) for k, (kind, is_dc) in enumerate((("dc_link", "yes"), ("plain", "no")))])
 def test_what_is_built(tmp_path_factory, is_dc, load, x, link, any_units, any_cost, units, cost) -> None:
     for integer, want, want_cost in ((False, any_units, any_cost), (True, units, cost)):
         step = _step(tmp_path_factory, f"wu_{integer}", _model({**link, "is_DC": is_dc}, load, x=x, integer=integer))
@@ -212,7 +211,7 @@ def _mw(value: float, shape: str):
     return value if shape == "constant" else by_index("period", {"p2020": value})
 
 
-@pytest.mark.parametrize("shape", ["constant", "map"])
+@pytest.mark.parametrize("shape", ["constant", pytest.param("map", marks=pytest.mark.release_only)])
 @pytest.mark.parametrize("link, message", [
     ({"virtual_unitsize": 0.0, **CAN_BUILD}, "needs the size of one unit"),
     ({"invest_method": "invest_period", "invest_min_period": 60.0, "invest_max_period": 90.0},

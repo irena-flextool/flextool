@@ -50,6 +50,9 @@ class Model:
             self.add("profile", name, profile=value)
         return self.add("unit__node__profile", [unit, node, name], profile_method=method, **values)
 
+    def rows(self, *extra) -> tuple[list, list]:
+        return self.entities, self.values + list(extra)
+
     def solve(self, runs: RunCache, tmp_path_factory, alt: str, *, only: bool = True, results: bool = False):
         got = runs.get(tmp_path_factory, alt=alt, base_chain=["init"], entities=self.entities, values=self.values, results=results)
         return got if results else next(iter(got[0].values())) if only else got[0]

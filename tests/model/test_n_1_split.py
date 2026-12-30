@@ -321,7 +321,7 @@ def test_the_circuits_that_an_earlier_solve_built(tmp_path_factory) -> None:
     assert violations.height == 0 and summary["requirement"].to_list() == [pytest.approx(100.0, abs=1e-3)] * 2
 
 
-@pytest.mark.parametrize("circuits, import_mw", [(1.0, 30.0), (2.0, 60.0)], ids=["one_circuit", "two_circuits"])
+@pytest.mark.parametrize("circuits, import_mw", [pytest.param(1.0, 30.0, marks=pytest.mark.release_only), (2.0, 60.0)], ids=["one_circuit", "two_circuits"])
 def test_a_splitting_line_that_is_kept_beyond_its_lifetime(tmp_path_factory, circuits, import_mw) -> None:
     """100 MW whose lifetime ends at p2025; the solve extends it at almost no cost.  gB holds 30 MW.  One circuit: f ≤ 30.  Two: f / 2 ≤ 30, in
     both periods the same, because the line has the circuits that it had."""

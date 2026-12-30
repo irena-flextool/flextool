@@ -4,6 +4,8 @@ Equal reactances of 0.1 p.u. at base 100 give a susceptance of 1000.  gA at A co
 tests."""
 from __future__ import annotations
 
+import pytest
+
 from tests.engine._unit_db import b64, build, cstr_over
 
 SOLVE = "y2020_2day_dispatch"
@@ -11,6 +13,20 @@ STEPS = ("t0001", "t0002")
 #: Two rolls of one step each.
 ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window")], ["solve", SOLVE, "rolling_solve_jump", b64(1.0)],
            ["solve", SOLVE, "rolling_solve_horizon", b64(1.0)], ["solve", SOLVE, "rolling_duration", b64(-1.0)]]
+
+
+N_1_METHODS = ("all_constraints", "violated_constraints")
+
+
+def with_methods(arguments: str, cases: dict, *, both: int = 1):
+    """Decorator: the *cases* ``{id: values of the *arguments*}`` with each ``n_1_solve_method`` (argument ``rounds``).  On a pull request the first *both* have the
+    two, the others one of them in turn; what is left is ``release_only``: both methods have one cost, which one case of each kind shows."""
+    found = []
+    for i, (name, values) in enumerate(cases.items()):
+        for k, method in enumerate(N_1_METHODS):
+            marks = () if i < both or (i - both) % 2 != k else pytest.mark.release_only
+            found.append(pytest.param(*(values if isinstance(values, tuple) else (values,)), method, marks=marks, id=f"{name}-{method}"))
+    return pytest.mark.parametrize(f"{arguments}, rounds", found)
 
 
 def by_index(index: str, values: dict) -> list:

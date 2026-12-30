@@ -125,7 +125,7 @@ def _count_new_models():
     return lambda _others=others: dict(collections.Counter(type(o).__name__ for o in existing() if id(o) not in known))
 
 
-@pytest.mark.parametrize("case", ["rolls", "rolls_warm_start", "rolls_not_reusable", "nested"])
+@pytest.mark.parametrize("case", ["rolls", pytest.param("rolls_warm_start", marks=pytest.mark.release_only), "rolls_not_reusable", "nested"])
 def test_no_solved_model_is_alive_when_the_next_lp_is_built(tmp_path_factory, monkeypatch, rolls, case) -> None:
     """HiGHS in this process: when a solve builds its LP, its own input data is there and nothing of an earlier solve.
     *not_reusable*: solves that keep no LP, as the final one of a Benders solve."""

@@ -38,6 +38,7 @@ from flextool.engine.output._n_1_report import largest_overload, largest_uncover
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, unitsize, utf8
 from tests.model._n_1_db import SOLVE, by_index, names
+from tests.model._split_units import side_by_side
 from tests.model.test_n_1_injection import LINK, STORAGE, Model, _town
 from tests.model.test_n_1_split import _plant, _ratio
 
@@ -65,6 +66,13 @@ def decides(solve: str = SOLVE) -> list:
 def solved(tmp_path_factory, model: Model, *extra):
     entities, values = model.rows(*decides(), *extra)
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="lis_reserve", base_chain=["init"], entities=entities, values=values)
+    return next(iter(steps.values()))
+
+
+def solved_together(tmp_path_factory, cases: "dict[str, Model]", *extra):
+    """The *cases* side by side in one solve, the names of each after its key: the cost of the solve is the sum of theirs."""
+    both = side_by_side(cases)
+    steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="lis_reserve", base_chain=["init"], entities=both.entities, values=[*both.values, *decides(), *extra])
     return next(iter(steps.values()))
 
 
@@ -133,44 +141,51 @@ def _behind(q: dict, *, plant: dict | None = None, kind: str = "unit", ud: str =
     return model.reserve("hv", "A", 0.0, cls=LINK, large_failure_ratio=1.0)
 
 
+#: ``{case: (what fails, X, built, cost)}``; the key ends with a dot.
+BEHIND = {"unit.": ("unit", 3900.0, 1.0, 5900.0), "dear.": ("unit", 4100.0, 0.0, 6000.0), "storage.": ("storage", 3900.0, 1.0, 5100.0), "link.": ("link", 3900.0, 1.0, 5100.0)}
+
+
 @METHODS
-@pytest.mark.parametrize("kind, x, built, cost", [("unit", 3900.0, 1.0, 5900.0), ("unit", 4100.0, 0.0, 6000.0), ("storage", 3900.0, 1.0, 5100.0), ("link", 3900.0, 1.0, 5100.0)])
-def test_reserve_behind_a_new_line(tmp_path_factory, kind, x, built, cost, rounds) -> None:
-    step = solved(tmp_path_factory, _behind(new(80.0, x), kind=kind), ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
-    assert in_service(step) == {"q": built}
-    assert per_hour(step) == pytest.approx(cost, rel=1e-6)
+def test_reserve_behind_a_new_line(tmp_path_factory, rounds) -> None:
+    step = solved_together(tmp_path_factory, {key: _behind(new(80.0, x), kind=kind) for key, (kind, x, _built, _cost) in BEHIND.items()},
+                           ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
+    assert in_service(step) == {f"{key}q": built for key, (_kind, _x, built, _cost) in BEHIND.items()}
+    assert per_hour(step) == pytest.approx(5900.0 + 6000.0 + 5100.0 + 5100.0, rel=1e-6)
     checked(step)
     assert secure(step)
-    # Out: U gives nothing, and the outage of A-C leaves no line: there is nothing to report.
-    report = line_report(step.flex_data, step.solution, Steps(step.flex_data, None))
-    assert (report is None) == (not built)
-    if built:
-        [row] = report.filter((pl.col("time") == "t0001") & (pl.col("connection") == "q")).iter_rows(named=True)
-        name = {"unit": "U", "storage": "S", "link": "hv"}[kind]
-        assert (abs(row["flow_after"]), row["rating_after"], row["outage"]) == (pytest.approx(80.0, abs=1e-3), 80.0, f"{name} (fast up)")
+    # Not built: U gives nothing, and the outage of A-C leaves no line: there is nothing to report.
+    report = line_report(step.flex_data, step.solution, Steps(step.flex_data, None)).filter(pl.col("time") == "t0001")
+    assert not report["connection"].str.starts_with("dear.").any()
+    for key, name in (("unit.", "U"), ("storage.", "S"), ("link.", "hv")):
+        [row] = report.filter(pl.col("connection") == f"{key}q").iter_rows(named=True)
+        assert (abs(row["flow_after"]), row["rating_after"], row["outage"]) == (pytest.approx(80.0, abs=1e-3), 80.0, f"{key}{name} (fast up)")
 
 
-@pytest.mark.parametrize("size, method, built, cost", [
-    (20.0, "whole_flow", 1.0, 5900.0), (20.0, "equal_subunit_share", 1.0, 2900.0), (20.0, "full_subunit_always", 1.0, 11900.0), (20.0, "full_subunit_when_online", 0.0, 6000.0),
-    (20.0, "exact_subunit", 1.0, 5900.0), (30.0, "whole_flow", 1.0, 5400.0), (30.0, "full_subunit_always", 1.0, 1900.0), (30.0, "full_subunit_when_online", 1.0, 1900.0),
-    (30.0, "exact_subunit", 1.0, 1900.0)])
-def test_each_failure_method(tmp_path_factory, size, method, built, cost) -> None:
-    plant = {"mw": 4.0, "virtual_unitsize": 25.0, "large_failure_method": method, **({"startup_method": "integer"} if method == "full_subunit_when_online" else {})}
-    step = solved(tmp_path_factory, shortfall_at(_behind(new(size, 900.0), plant=plant), 2000.0))
-    assert in_service(step) == {"q": built}
-    assert per_hour(step) == pytest.approx(cost, rel=1e-6)
+def test_each_failure_method(tmp_path_factory) -> None:
+    cases = {(20.0, "whole_flow"): (1.0, 5900.0), (20.0, "equal_subunit_share"): (1.0, 2900.0), (20.0, "full_subunit_always"): (1.0, 11900.0),
+             (20.0, "full_subunit_when_online"): (0.0, 6000.0), (20.0, "exact_subunit"): (1.0, 5900.0), (30.0, "whole_flow"): (1.0, 5400.0),
+             (30.0, "full_subunit_always"): (1.0, 1900.0), (30.0, "full_subunit_when_online"): (1.0, 1900.0), (30.0, "exact_subunit"): (1.0, 1900.0)}
+
+    def model(size: float, method: str) -> Model:
+        plant = {"mw": 4.0, "virtual_unitsize": 25.0, "large_failure_method": method, **({"startup_method": "integer"} if method == "full_subunit_when_online" else {})}
+        return shortfall_at(_behind(new(size, 900.0), plant=plant), 2000.0)
+    key = "{:.0f}{}.".format
+    step = solved_together(tmp_path_factory, {key(*case): model(*case) for case in cases})
+    assert in_service(step) == {f"{key(*case)}q": built for case, (built, _cost) in cases.items()}
+    assert per_hour(step) == pytest.approx(5900.0 + 2900.0 + 11900.0 + 6000.0 + 5900.0 + 5400.0 + 3 * 1900.0, rel=1e-6)
     checked(step)
-    assert secure(step) == (cost != 11900.0)
-    if cost == 11900.0:
-        assert largest_uncovered(step.flex_data, step.solution) == (pytest.approx(5.0, abs=1e-3), "U (fast up)")
+    # Of the full subunit of 25 MW 5 cannot come over a line of 20; all others are secure.
+    uncovered = uncovered_report(step.flex_data, step.solution, Steps(step.flex_data, None))
+    assert uncovered["outage"].unique().to_list() == ["20full_subunit_always.U (fast up)"]
+    assert largest_uncovered(step.flex_data, step.solution) == (pytest.approx(5.0, abs=1e-3), "20full_subunit_always.U (fast up)")
+    assert largest_overload(step.flex_data, step.solution) is None
 
 
-@pytest.mark.parametrize("f, there, cost", [(3900.0, 1.0, 5900.0), (4100.0, 0.0, 6000.0)], ids=["kept", "retired"])
-def test_a_retirement_that_cuts_reserve_off(tmp_path_factory, f, there, cost) -> None:
-    """The objective has F of what exists as a saving."""
-    step = solved(tmp_path_factory, _behind(old(80.0, f)))
-    assert in_service(step) == {"q": there}
-    assert per_hour(step) + f == pytest.approx(cost, rel=1e-6)
+def test_a_retirement_that_cuts_reserve_off(tmp_path_factory) -> None:
+    """Kept at F = 3900 and retired at 4100.  The objective has F of what exists as a saving."""
+    step = solved_together(tmp_path_factory, {"kept.": _behind(old(80.0, 3900.0)), "retired.": _behind(old(80.0, 4100.0))})
+    assert in_service(step) == {"kept.q": 1.0, "retired.q": 0.0}
+    assert per_hour(step) + 3900.0 + 4100.0 == pytest.approx(5900.0 + 6000.0, rel=1e-6)
     checked(step)
     assert secure(step)
 
@@ -203,12 +218,11 @@ def test_the_bound_of_the_angle_over_lines_that_may_not_be_there(tmp_path_factor
 
 
 @METHODS
-@pytest.mark.parametrize("x, built, cost", [(700.0, 1.0, 1700.0), (800.0, 0.0, 1750.0)], ids=["built", "not_built"])
-def test_in_a_loop(tmp_path_factory, x, built, cost, rounds) -> None:
-    model = _town().link("q", "A", "B", **new(40.0, x))
-    step = solved(tmp_path_factory, model, ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
-    assert in_service(step) == {"q": built}
-    assert per_hour(step) == pytest.approx(cost, rel=1e-6)
+def test_in_a_loop(tmp_path_factory, rounds) -> None:
+    cases = {"built.": _town().link("q", "A", "B", **new(40.0, 700.0)), "dear.": _town().link("q", "A", "B", **new(40.0, 800.0))}
+    step = solved_together(tmp_path_factory, cases, ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
+    assert in_service(step) == {"built.q": 1.0, "dear.q": 0.0}
+    assert per_hour(step) == pytest.approx(1700.0 + 1750.0, rel=1e-6)
     checked(step)
     assert secure(step)
 
@@ -217,16 +231,18 @@ def test_downward_reserve_behind_a_new_line(tmp_path_factory) -> None:
     """K draws 90 MW at A and fails; G at A gives up to 90 for nothing and holds no reserve.  gB at B, 100 MW at 20 CUR/MWh, has a load of 50 MW and all the downward reserve, up to
     its output, at 100 CUR/MWh for a shortfall.  q of 30 MW.  Out: 90 short: 9000 + 1000 = 10000.  Built: gB gives 80, 30 of it to A.  After the outage of K it gives y less, and what G
     has too much goes to B: 30 − y ≥ −30: y = 60, 30 short: 1600 + 3000 = 4600 + X."""
-    for x, built, cost in ((5300.0, 1.0, 9900.0), (5500.0, 0.0, 10000.0)):
+    def model(x: float) -> Model:
         model = Model(lines={"ac": ("AC", {"existing": 100.0}), "q": ("AB", new(30.0, x))}, demand={"B": 50.0}, ud="down")
         model.unit("G", "A", 90.0).unit("K", "A", 90.0, side="input").reserve("K", "A", 0.0, large_failure_ratio=1.0)
         model.add("profile", "all").add("unit__node__profile", ["K", "A", "all"], profile_method="fixed")
         model.values.append(["profile", "all", "profile", b64(1.0)])
-        step = solved(tmp_path_factory, shortfall_at(_plant(model, "gB", 100.0, 20.0, 1.0), 100.0))
-        assert in_service(step) == {"q": built}
-        assert per_hour(step) == pytest.approx(cost, rel=1e-6)
-        checked(step)
-        assert largest_uncovered(step.flex_data, step.solution) == (pytest.approx(30.0 if built else 90.0, abs=1e-3), "K (fast down)")
+        return shortfall_at(_plant(model, "gB", 100.0, 20.0, 1.0), 100.0)
+    step = solved_together(tmp_path_factory, {"built.": model(5300.0), "dear.": model(5500.0)})
+    assert in_service(step) == {"built.q": 1.0, "dear.q": 0.0}
+    assert per_hour(step) == pytest.approx(9900.0 + 10000.0, rel=1e-6)
+    checked(step)
+    uncovered = uncovered_report(step.flex_data, step.solution, Steps(step.flex_data, None)).filter(pl.col("time") == "t0001")
+    assert dict(uncovered.select("outage", "uncovered").iter_rows()) == {"built.K (fast down)": pytest.approx(30.0, abs=1e-3), "dear.K (fast down)": pytest.approx(90.0, abs=1e-3)}
 
 
 # ─── a line that splits the network ────────────────────────────────────────
@@ -238,21 +254,17 @@ def _side(lines: dict) -> Model:
 
 
 @METHODS
-@pytest.mark.parametrize("lines, built, cost, lost", [
-    ({"cb": ("CB", {"existing": 30.0}), "q": ("CB", new(100.0, 1100.0))}, {"q": 1.0}, 3500.0, 0.0),
-    ({"cb": ("CB", {"existing": 30.0}), "q": ("CB", new(100.0, 1300.0))}, {"q": 0.0}, 3600.0, 0.0),
-    ({"q": ("CB", new(100.0, 3100.0))}, {"q": 1.0}, 4700.0, 0.0),
-    ({"q": ("CB", new(100.0, 3300.0))}, {"q": 0.0}, 4800.0, 0.0),
-    ({"q": ("CB", new(100.0, 3100.0)), "q2": ("AC", new(1.0, 5000.0))}, {"q": 0.0, "q2": 0.0}, 4800.0, 0.0)],
-    ids=["inside", "inside_not_built", "hangs", "hangs_not_built", "joins_both"])
-def test_the_side_of_a_split(tmp_path_factory, lines, built, cost, lost, rounds) -> None:
-    step = solved(tmp_path_factory, _side(lines), ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
-    assert in_service(step) == built
-    assert per_hour(step) == pytest.approx(cost, rel=1e-6)
+def test_the_side_of_a_split(tmp_path_factory, rounds) -> None:
+    there = {"cb": ("CB", {"existing": 30.0})}
+    cases = {"inside.": {**there, "q": ("CB", new(100.0, 1100.0))}, "inside_dear.": {**there, "q": ("CB", new(100.0, 1300.0))}, "hangs.": {"q": ("CB", new(100.0, 3100.0))},
+             "hangs_dear.": {"q": ("CB", new(100.0, 3300.0))}, "both.": {"q": ("CB", new(100.0, 3100.0)), "q2": ("AC", new(1.0, 5000.0))}}
+    step = solved_together(tmp_path_factory, {key: _side(lines) for key, lines in cases.items()}, ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
+    assert in_service(step) == {"inside.q": 1.0, "inside_dear.q": 0.0, "hangs.q": 1.0, "hangs_dear.q": 0.0, "both.q": 0.0, "both.q2": 0.0}
+    assert per_hour(step) == pytest.approx(3500.0 + 3600.0 + 4700.0 + 4800.0 + 4800.0, rel=1e-6)
     checked(step)
     assert secure(step)
-    report = lost_report(step.flex_data, step.solution, Steps(step.flex_data, None))
-    assert dict(report.filter((pl.col("outage") == "ab") & (pl.col("time") == "t0001")).select("outage", "lost").iter_rows()) == {"ab": pytest.approx(lost, abs=1e-3)}
+    report = lost_report(step.flex_data, step.solution, Steps(step.flex_data, None)).filter(pl.col("outage").str.ends_with("ab") & (pl.col("time") == "t0001"))
+    assert dict(report.select("outage", "lost").iter_rows()) == {f"{key}ab": pytest.approx(0.0, abs=1e-3) for key in cases}
 
 
 # ─── relaxed integers, the dispatch after it, names ────────────────────────
@@ -269,29 +281,32 @@ def test_relaxed_integers_are_not_called_secure(tmp_path_factory) -> None:
     assert uncovered_report(step.flex_data, step.solution, Steps(step.flex_data, None)) is None
 
 
-@pytest.mark.parametrize("model", [lambda: _behind(new(80.0, 3900.0)), lambda: _behind(new(80.0, 4100.0)), lambda: _behind(old(80.0, 4100.0)),
-                                   lambda: _town().link("q", "A", "B", **new(40.0, 700.0)), lambda: _side({"q": ("CB", new(100.0, 3100.0))})],
-                         ids=["built", "not_built", "retired", "loop", "side"])
-def test_the_dispatch_has_the_security_of_the_investment_solve(tmp_path_factory, model) -> None:
-    inv, disp = chain(tmp_path_factory, model())
+def test_the_dispatch_has_the_security_of_the_investment_solve(tmp_path_factory) -> None:
+    """The dispatch gives what the investment solve planned, whether the line was built, not built or retired, in a loop and on the side of a split."""
+    models = {"built.": _behind(new(80.0, 3900.0)), "dear.": _behind(new(80.0, 4100.0)), "retired.": _behind(old(80.0, 4100.0)),
+              "loop.": _town().link("q", "A", "B", **new(40.0, 700.0)), "side.": _side({"q": ("CB", new(100.0, 3100.0))})}
+    inv, disp = chain(tmp_path_factory, side_by_side(models))
+    assert in_service(inv) == {"built.q": 1.0, "dear.q": 0.0, "retired.q": 0.0, "loop.q": 1.0, "side.q": 1.0}
     assert disp.flex_data.dc_line_switched is None and disp.flex_data.n_1_switched_injection is None
-    units = [p for p in ("U", "L", "R1", "gA", "gB", "gC") if p in utf8(inv.flex_data.p_unitsize.frame)["p"].to_list()]
-    assert mw(inv, *units) == {p: v.expected if hasattr(v, "expected") else v for p, v in mw(disp, *units).items()}
+    units = [p for p in utf8(inv.flex_data.p_unitsize.frame)["p"].to_list() if p.split(".")[-1] in ("U", "L", "R1", "gA", "gB", "gC")]
+    assert len(units) == 5 * 3
+    assert mw(inv, *units) == {p: v.expected for p, v in mw(disp, *units).items()}
     for step in (inv, disp):
         assert secure(step)
         checked(step)
 
 
-@pytest.mark.parametrize("coarse", ["ABC", "AC"], ids=["all_nodes", "without_the_reserve"])
+@pytest.mark.parametrize("coarse", ["ABC", pytest.param("AC", marks=pytest.mark.release_only)], ids=["all_nodes", "without_the_reserve"])
 def test_nodes_that_balance_over_two_steps(tmp_path_factory, coarse) -> None:
     """The steps are alike, so the values are those of one step."""
-    for x, built, cost in ((3900.0, 1.0, 5900.0), (4100.0, 0.0, 6000.0)):
+    def model(x: float) -> Model:
         model = _behind(new(80.0, x)).add("group", "slow", new_stepduration=2.0)
         for n in coarse:
             model.add("group__node", ["slow", n])
-        step = solved(tmp_path_factory, model)
-        assert in_service(step) == {"q": built} and per_hour(step) == pytest.approx(cost, rel=1e-6)
-        checked(step)
+        return model
+    step = solved_together(tmp_path_factory, {"built.": model(3900.0), "dear.": model(4100.0)})
+    assert in_service(step) == {"built.q": 1.0, "dear.q": 0.0} and per_hour(step) == pytest.approx(5900.0 + 6000.0, rel=1e-6)
+    checked(step)
 
 
 def test_names(tmp_path_factory) -> None:

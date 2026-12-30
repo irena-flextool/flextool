@@ -32,8 +32,9 @@ from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import largest_overload, line_report, lost_report
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from tests.engine._unit_db import RunCache, b64, build, cstr_over
-from tests.model._n_1_db import ONE_CIRCUIT, SOLVE, STEPS, by_index, dc_model, double_line, names
-from tests.model.test_n_1_injection import NARROW, OF_U, Model, _assert_mw, _both_ends, _mw, _outages, _replaced_by, _town
+from tests.model._n_1_db import ONE_CIRCUIT, SOLVE, STEPS, by_index, dc_model, double_line, names, with_methods
+from tests.model._split_units import side_by_side
+from tests.model.test_n_1_injection import NARROW, Model, _assert_mw, _both_ends, _mw, _outages, _replaced_by, _town
 
 pytestmark = pytest.mark.solver
 
@@ -44,7 +45,7 @@ PAIR = {"existing": 2.0, "virtual_unitsize": 100.0, "reactance": 0.1}
 
 
 def _solve(tmp_path_factory, alt: str, model: "Model | tuple[list, list]", *extra):
-    entities, values = model.rows(*extra) if isinstance(model, Model) else (model[0], [*model[1], *extra])
+    entities, values = (model[0], [*model[1], *extra]) if isinstance(model, tuple) else model.rows(*extra)
     return next(iter(_RUNS.get(tmp_path_factory, alt=alt, base_chain=["init"], entities=entities, values=values)[0].values()))
 
 
@@ -64,10 +65,9 @@ def _beside(fails: dict) -> tuple[list, list]:
     return dc_model({"K": ("A", "B", {**PAIR, **fails}), "E": ("A", "B", {"existing": 400.0, "reactance": 0.2})}, 300.0, entities=[["group__connection", ["net", "K"], None]])
 
 
-@METHODS
-@pytest.mark.parametrize("fails", [{}, ONE_CIRCUIT], ids=["whole_flow", "equal_circuit_share"])
-def test_the_circuits_that_are_left(tmp_path_factory, fails, method) -> None:
-    step = _solve(tmp_path_factory, f"fm_left_{len(fails)}_{method[:3]}", _beside(fails), ["solve", SOLVE, "n_1_solve_method", b64(method)])
+@with_methods("fails", {"whole_flow": ({},), "equal_circuit_share": (ONE_CIRCUIT,)}, both=0)
+def test_the_circuits_that_are_left(tmp_path_factory, fails, rounds) -> None:
+    step = _solve(tmp_path_factory, f"fm_left_{len(fails)}_{rounds[:3]}", _beside(fails), ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
     _assert_mw(step, gA=200.0, gB=100.0)
     report = {row["connection"]: row for row in line_report(step.flex_data, step.solution, Steps(step.flex_data, None)).iter_rows(named=True)}
     assert (report["K"]["outage"], report["K"]["outage_kind"], report["K"]["rating_after"]) == ("K", "circuit", 100.0)
@@ -108,13 +108,12 @@ def test_an_overload_that_is_paid_for_covers_the_outage_of_one_circuit_too(tmp_p
     assert (mw, line, outage) == (pytest.approx(200.0, abs=1e-4), "E", "D__all_circuits")
 
 
-@METHODS
-@pytest.mark.parametrize("wide", ["Z", "K__all_circuits", "K__all_circuits (of K)"])
-def test_a_line_with_the_name_of_an_outage(tmp_path_factory, method, wide) -> None:
+@with_methods("wide", {name: name for name in ("Z", "K__all_circuits", "K__all_circuits (of K)")}, both=0)
+def test_a_line_with_the_name_of_an_outage(tmp_path_factory, wide, rounds) -> None:
     """K of 2 x 100 MW (1000 MW/rad), a line of 500 MW (5000) and E of 90 MW (500) from A to B, demand 380.  Without the wide line E carries P / 3 <= 90: P = 270 (K: 2 P / 3 <= 200 is
     P = 300).  Without all of K E carries P / 11.  The name of the wide line changes nothing, also where K alone would give the outage of all its circuits that name."""
     lines = {"K": ("A", "B", PAIR), wide: ("A", "B", {"existing": 500.0, "reactance": 0.02}), "E": ("A", "B", {"existing": 90.0, "reactance": 0.2})}
-    step = _solve(tmp_path_factory, f"fm_name_{len(wide)}_{method[:3]}", dc_model(lines, 380.0), ["solve", SOLVE, "n_1_solve_method", b64(method)])
+    step = _solve(tmp_path_factory, f"fm_name_{len(wide)}_{rounds[:3]}", dc_model(lines, 380.0), ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
     _assert_mw(step, gA=270.0, gB=110.0)
     d = step.flex_data
     all_of_k = {"Z": "K__all_circuits", "K__all_circuits": "K__all_circuits (of K)", "K__all_circuits (of K)": "K__all_circuits"}[wide]
@@ -185,17 +184,22 @@ def test_a_link_of_two_poles_from_outside(tmp_path_factory, fails, mw, kind) -> 
     assert need == [pytest.approx(20.0, abs=1e-4)] * len(STEPS)
 
 
-@pytest.mark.parametrize("way, method, mw", [
-    (20.0, "whole_flow", 40.0), (30.0, "whole_flow", 60.0), (20.0, "equal_subunit_share", 80.0), (30.0, "equal_subunit_share", 100.0),
-    (20.0, "exact_subunit", 40.0), (30.0, "exact_subunit", 100.0), (30.0, "full_subunit_always", 100.0),
-    (20.0, "full_subunit_when_online", 0.0), (30.0, "full_subunit_when_online", 100.0)])
-def test_a_plant_of_two_subunits(tmp_path_factory, way, method, mw) -> None:
-    plant = {"mw": 2.0, "virtual_unitsize": 50.0, "large_failure_method": method}
-    plant |= {"startup_method": "integer", "startup_cost": 0.0} if method == "full_subunit_when_online" else {}
-    step = _solve(tmp_path_factory, f"fm_plant_{way}_{method}", _town(plant=plant, ab=way, ac=way, cb=100.0), ["solve", SOLVE, "solver_mip_gap", b64(0.0)])
-    # A plant that stands still leaves room for 20 MW of R1 and R2, which one of the lines can bring after the outage of the other.
-    _assert_mw(step, U=mw, L=100.0 - mw if mw > 0.0 else 80.0)
-    assert _outages(step) == OF_U
+def test_a_plant_of_two_subunits(tmp_path_factory) -> None:
+    """Lines of 20 and of 30 MW from A, side by side: ``{case: (MW of a line, method, MW of the plant)}``."""
+    cases = {f"{method}.{way:.0f}.": (way, method, mw) for way, method, mw in (
+        (20.0, "whole_flow", 40.0), (30.0, "whole_flow", 60.0), (20.0, "equal_subunit_share", 80.0), (30.0, "equal_subunit_share", 100.0),
+        (20.0, "exact_subunit", 40.0), (30.0, "exact_subunit", 100.0), (30.0, "full_subunit_always", 100.0),
+        (20.0, "full_subunit_when_online", 0.0), (30.0, "full_subunit_when_online", 100.0))}
+
+    def model(way: float, method: str) -> Model:
+        plant = {"mw": 2.0, "virtual_unitsize": 50.0, "large_failure_method": method}
+        plant |= {"startup_method": "integer", "startup_cost": 0.0} if method == "full_subunit_when_online" else {}
+        return _town(plant=plant, ab=way, ac=way, cb=100.0)
+    step = _solve(tmp_path_factory, "fm_plant", side_by_side({key: model(way, method) for key, (way, method, _mw) in cases.items()}), ["solve", SOLVE, "solver_mip_gap", b64(0.0)])
+    for key, (_way, _method, mw) in cases.items():
+        # A plant that stands still leaves room for 20 MW of R1 and R2, which one of the lines can bring after the outage of the other.
+        _assert_mw(step, **{f"{key}U": mw, f"{key}L": 100.0 - mw if mw > 0.0 else 80.0})
+    assert _outages(step) == sorted((f"{key}U (fast up)", "unit") for key in cases)
 
 
 # ─── what is an outage ─────────────────────────────────────────────────────
@@ -204,16 +208,20 @@ def test_a_plant_of_two_subunits(tmp_path_factory, way, method, mw) -> None:
 LINES = ["group", "net", "n_1_outage_method", b64("lines")]
 
 
-@pytest.mark.parametrize("what", ["unit", "storage", "link"])
-def test_plants_are_no_outages_when_the_group_says_lines(tmp_path_factory, what) -> None:
+def test_plants_are_no_outages_when_the_group_says_lines(tmp_path_factory) -> None:
     """Without the check of the lines U (S, or U behind a link) gives all of the 100 MW, and the reserve still covers it."""
-    model = _town() if what == "unit" else _replaced_by(what, listed=False)
-    name = "S|flow" if what == "storage" else "U"
-    for method, mw in (("lines_and_plants", 85.0), ("lines", 100.0)):
-        step = _solve(tmp_path_factory, f"fm_out_{what}_{method}", model, [*LINES[:3], b64(method)])
-        assert _mw(step, name) == {t: pytest.approx(mw, abs=1e-4) for t in STEPS}, method
-        assert len(_outages(step)) == (method == "lines_and_plants")
-        assert reserve_requirement_report(step.flex_data, step.solution)[0]["requirement"].to_list() == [pytest.approx(mw, abs=1e-4)] * len(STEPS)
+    cases = {f"{what}.{method}.": (what, method) for what in ("unit", "storage", "link") for method in ("lines_and_plants", "lines")}
+    models = {}
+    for key, (what, method) in cases.items():
+        models[key] = _town() if what == "unit" else _replaced_by(what, listed=False)
+        models[key].values.append([*LINES[:3], b64(method)])
+    step = _solve(tmp_path_factory, "fm_out", side_by_side(models))
+    summary = reserve_requirement_report(step.flex_data, step.solution)[0]
+    for key, (what, method) in cases.items():
+        mw = 85.0 if method == "lines_and_plants" else 100.0
+        assert _mw(step, key + ("S|flow" if what == "storage" else "U")) == {t: pytest.approx(mw, abs=1e-4) for t in STEPS}, key
+        assert summary.filter(pl.col("node_group") == f"{key}area")["requirement"].to_list() == [pytest.approx(mw, abs=1e-4)] * len(STEPS), key
+    assert len(_outages(step)) == 3 and all(".lines_and_plants." in name for name, _kind in _outages(step))
 
 
 def test_links_inside_and_splitting_lines_stay_outages(tmp_path_factory) -> None:
@@ -249,18 +257,16 @@ def _beside_two_lines(ratio: float = 0.0, end: str = "B", **link) -> Model:
     return model.reserve("hv", "A", 0.0, cls="reserve__upDown__connection__node", large_failure_ratio=ratio) if ratio else model
 
 
-@pytest.mark.parametrize("case, model, named", [
-    ("inside", _beside_two_lines(), True), ("lines", _beside_two_lines(), True), ("ratio", _beside_two_lines(1.0), False),
-    ("listed", _beside_two_lines().add("group__connection", ["net", "ab"]), False), ("leaving", _beside_two_lines(end="out"), False),
-    ("no_capacity", _beside_two_lines(existing=0.0), False)])
-def test_a_note_names_the_links_inside_that_are_no_outage(tmp_path_factory, coded_log, case, model, named) -> None:
+def test_a_note_names_the_links_inside_that_are_no_outage(tmp_path_factory, coded_log) -> None:
     """Without a ratio the 130 MW of hv are never lost: 60 through the lines, which carry it with one of them out, and 130 through hv."""
-    step = _solve(tmp_path_factory, f"fm_noted_{case}", model, *([LINES] if case == "lines" else []))
-    if named:
-        assert "hv" not in _kinds(step)
-        assert sum(_mw(step, "hv").values()) == pytest.approx(130.0 * len(STEPS), abs=1e-3)
-    noted = [line for line in coded_log().splitlines() if "W-0417" in line]
-    assert len(noted) == named and all("'hv'" in line for line in noted), noted
+    cases = {"inside": _beside_two_lines(), "lines": _beside_two_lines(), "ratio": _beside_two_lines(1.0), "listed": _beside_two_lines().add("group__connection", ["net", "ab"]),
+             "leaving": _beside_two_lines(end="out"), "no_capacity": _beside_two_lines(existing=0.0)}
+    cases["lines"].values.append(LINES)
+    step = _solve(tmp_path_factory, "fm_noted", side_by_side({f"{case}.": model for case, model in cases.items()}))
+    for case in ("inside", "lines"):
+        assert f"{case}.hv" not in _kinds(step)
+        assert sum(_mw(step, f"{case}.hv").values()) == pytest.approx(130.0 * len(STEPS), abs=1e-3)
+    assert [line for line in coded_log().splitlines() if line.startswith("W-0417 all cases")] == ["W-0417 all cases: inside.hv; lines.hv"]
 
 
 def test_one_circuit_needs_its_size(tmp_path_factory) -> None:
@@ -281,7 +287,8 @@ def _with_heat(method: str, share: float, ratio: float, lines: float) -> Model:
     return model.reserve("U", "heat", share, **({"large_failure_ratio": ratio} if ratio else {}))
 
 
-@pytest.mark.parametrize("method, share, ratio, way, mw, need", [
+#: ``(method, share, ratio of the heat, MW of a line, MW of the plant, requirement)``
+FREE_FLOW = [
     # The heat is no part of a full subunit: as without it, 50 <= 2 x 30.
     ("full_subunit_always", 0.0, 0.0, 30.0, 100.0, 50.0), ("full_subunit_when_online", 0.0, 0.0, 30.0, 100.0, 50.0), ("exact_subunit", 0.0, 0.0, 30.0, 100.0, 50.0),
     # Of the reserve held there, 0.1 · 100, one subunit has 5, and all that fails is asked for at the node of the plant: 55 <= 60.
@@ -289,11 +296,15 @@ def _with_heat(method: str, share: float, ratio: float, lines: float) -> Model:
     # An equal share of what flows, the heat with its ratio too: U / 2 <= 2 x 20 through the lines, and (80 + 20) / 2 in all.
     ("equal_subunit_share", 0.0, 0.0, 20.0, 80.0, 40.0), ("equal_subunit_share", 0.0, 1.0, 20.0, 80.0, 50.0),
     # All of it: U <= 2 x 20, and 40 + 20.
-    ("whole_flow", 0.0, 1.0, 20.0, 40.0, 60.0)])
-def test_a_plant_with_a_flow_without_a_limit(tmp_path_factory, method, share, ratio, way, mw, need) -> None:
-    step = _solve(tmp_path_factory, f"fm_free_{method}_{share}_{ratio}_{way}", _with_heat(method, share, ratio, way), ["solve", SOLVE, "solver_mip_gap", b64(0.0)])
-    _assert_mw(step, L=100.0 - mw)
-    assert _outages(step) == OF_U
+    ("whole_flow", 0.0, 1.0, 20.0, 40.0, 60.0)]
+
+
+def test_a_plant_with_a_flow_without_a_limit(tmp_path_factory) -> None:
+    cases = {f"{method}.{share}.{ratio}.": (_with_heat(method, share, ratio, way), mw, need) for method, share, ratio, way, mw, need in FREE_FLOW}
+    step = _solve(tmp_path_factory, "fm_free", side_by_side({key: model for key, (model, _mw, _need) in cases.items()}), ["solve", SOLVE, "solver_mip_gap", b64(0.0)])
+    assert _outages(step) == sorted((f"{key}U (fast up)", "unit") for key in cases) and len(cases) == 9
     summary = reserve_requirement_report(step.flex_data, step.solution)[0]
-    assert summary["shortfall"].to_list() == [pytest.approx(0.0, abs=1e-4)] * len(STEPS)
-    assert summary["requirement_n_1"].to_list() == [pytest.approx(need, abs=1e-3)] * len(STEPS)
+    assert summary["shortfall"].to_list() == [pytest.approx(0.0, abs=1e-4)] * len(STEPS) * 9
+    for key, (_model, mw, need) in cases.items():
+        _assert_mw(step, **{f"{key}L": 100.0 - mw})
+        assert summary.filter(pl.col("node_group") == f"{key}area")["requirement_n_1"].to_list() == [pytest.approx(need, abs=1e-3)] * len(STEPS), key

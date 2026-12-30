@@ -181,7 +181,7 @@ def test_a_rolling_run_has_the_units_of_each_step(tmp_path_factory) -> None:
     assert [mw for step in solved.values() for mw in _mw(step, "plant_m")] == _near(200.0, 180.0)
 
 
-@pytest.mark.parametrize("rolling", [False, True])
+@pytest.mark.parametrize("rolling", [False, pytest.param(True, marks=pytest.mark.release_only)])
 def test_a_constant_and_its_maps_give_one_lp(tmp_path_factory, rolling) -> None:
     """``availability`` and ``existing``, which give the number of units, as a constant, a period map and a time map."""
     def model(shape: str, *args, **kwargs) -> list:

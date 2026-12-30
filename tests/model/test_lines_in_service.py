@@ -244,7 +244,7 @@ def test_a_rating_above_the_capacity_is_in_the_bound(tmp_path_factory) -> None:
     assert _per_hour(step) == pytest.approx(5400.0, rel=1e-7)
 
 
-@pytest.mark.parametrize("x, cost", [(1400.0, 5900.0), (1600.0, 6000.0)], ids=["built", "not_built"])
+@pytest.mark.parametrize("x, cost", [(1400.0, 5900.0), pytest.param(1600.0, 6000.0, marks=pytest.mark.release_only)], ids=["built", "not_built"])
 def test_nodes_that_balance_over_two_steps(tmp_path_factory, x, cost) -> None:
     """One flow and one angle for both steps, one pair of rows with the mean of M.  The steps are alike, so the values are those of one step."""
     ents, vals = _ac(NEW, 180.0, {"ac": AC, "cb": CB}, x=x)
@@ -319,7 +319,7 @@ def test_linear_investments_and_a_dispatch(tmp_path_factory, method, x, extra, b
     assert in_network == ({"link", "ac", "cb"} if built else {"ac", "cb"})
 
 
-@pytest.mark.parametrize("x, p, prices", [(1400.0, 150.0, (20.0, 35.0, 50.0)), (1600.0, 100.0, (20.0, None, 50.0))], ids=["built", "not_built"])
+@pytest.mark.parametrize("x, p, prices", [(1400.0, 150.0, (20.0, 35.0, 50.0)), pytest.param(1600.0, 100.0, (20.0, None, 50.0), marks=pytest.mark.release_only)], ids=["built", "not_built"])
 def test_whole_investments_and_a_dispatch(tmp_path_factory, x, p, prices) -> None:
     """The dispatch has the flows of the investment solve.  Built, A-B is full: a MW more at C comes half from each side, 35 CUR/MWh; not built, A-C and C-B
     are both full, and the price at C is anything between."""

@@ -421,7 +421,7 @@ def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method, series) -
         assert largest_uncovered(step.flex_data, step.solution) is None
 
 
-@pytest.mark.parametrize("method", ["all_constraints", "violated_constraints"])
+@pytest.mark.parametrize("method", ["all_constraints", pytest.param("violated_constraints", marks=pytest.mark.release_only)])
 def test_a_plant_without_a_limit(tmp_path_factory, method) -> None:
     step = _solved(tmp_path_factory, (2505,), method)
     [(cost, whole, _missing)] = _found(step, (2505,)).values()

@@ -43,6 +43,8 @@ pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
 METHODS = pytest.mark.parametrize("rounds", ["all_constraints", "violated_constraints"])
+#: Where :func:`test_split_units` shows for the same kind of outage that both methods have one cost.
+ONE_METHOD = pytest.mark.parametrize("rounds", [pytest.param("all_constraints", marks=pytest.mark.release_only), "violated_constraints"])
 SHARES = {"A": 0.6, "B": 0.4}
 WIDE = 1000.0
 NODES = list("ABCDEFRXWT")
@@ -253,7 +255,7 @@ def test_split_units(tmp_path_factory, rounds) -> None:
     assert {"50.f.U (fast up)", "50.r.U (fast up)", "zero.r.U (fast up)", "two.r.U at two.r.A and 1 more (fast up)", "two.r.U at two.r.D and 1 more (fast up)"} <= set(outages)
 
 
-@METHODS
+@ONE_METHOD
 def test_units_in_whole_numbers_and_consumers(tmp_path_factory, rounds) -> None:
     cases = {method: _pair(lambda network, method=method: _fails(network, 25.0, plant=INTEGER | {"large_failure_method": method}), 2125.0, U=87.5, L=12.5)
              for method in ("full_subunit_when_online", "exact_subunit")}
@@ -297,7 +299,7 @@ def _beside_a_new_line(network: str, case: str, q: "dict | None") -> Model:
     return _plant(out, "H", {"C": {}}, 100.0)
 
 
-@METHODS
+@ONE_METHOD
 def test_new_lines_and_a_new_unit(tmp_path_factory, rounds) -> None:
     """q beside C-A, x per hour.  Built, the solve must cost what one with q as an existing line costs, which has no unknown after an outage, and x more; else what one without q does."""
     plain = {f"{case} {q}.": _beside_a_new_line("reduced", case, line) for case in ("fails", "replaces") for q, line in (("without", None), ("there", {"existing": 45.0}))}

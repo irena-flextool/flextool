@@ -128,8 +128,7 @@ def _insecure(log: str) -> list[str]:
 # ─── one solve has it ──────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("left_out", ["n_1", "dc_power_flow"])
-@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("left_out, first", [("n_1", True), ("dc_power_flow", False), *(pytest.param(*case, marks=pytest.mark.release_only) for case in (("n_1", False), ("dc_power_flow", True)))])
 def test_one_solve_leaves_n_1_out(tmp_path_factory, coded_log, left_out, first) -> None:
     """The cells of the solve without it are empty, but its cost is 0; the costs of both add up to the objectives."""
     without, there = (("s1", P20), ("s2", P25)) if first else (("s2", P25), ("s1", P20))
@@ -309,7 +308,7 @@ def test_the_console_speaks_of_every_step_that_a_solve_plans(tmp_path_factory, c
     assert line.startswith("N-1 security of solve s1: not N-1 secure after ") and line.endswith(": up to 50 MW above the rating on ab after ac")
 
 
-@pytest.mark.parametrize("horizon", ["no", "yes"])
+@pytest.mark.parametrize("horizon", [pytest.param("no", marks=pytest.mark.release_only), "yes"])
 def test_a_run_that_realizes_nothing(tmp_path_factory, coded_log, horizon) -> None:
     """Two forecasts of p2020 and no realized branch, with and without ``output_horizon``: no table of N-1 security, no cost line, no warning, though both
     forecasts have an overload."""
@@ -330,7 +329,7 @@ def test_a_run_that_realizes_nothing(tmp_path_factory, coded_log, horizon) -> No
 # ─── the comparison ────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("order", [("one", "none", "secure"), ("none", "secure", "one")])
+@pytest.mark.parametrize("order", [("none", "secure", "one"), pytest.param(("one", "none", "secure"), marks=pytest.mark.release_only)], ids="-".join)
 def test_a_comparison_of_runs_with_and_without_n_1(tmp_path_factory, order) -> None:
     """*one*: only s2 (p2025) has it, with overloads.  *none*: a run of p2020 without it.  *secure*: a run of p2020 without an overload.  The steps of the
     runs are united; the run without has no column, and the cost line only the run with a cost."""

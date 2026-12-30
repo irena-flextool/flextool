@@ -110,7 +110,7 @@ def test_cleared_period_lists_are_no_value(tmp_path_factory, plain, cleared) -> 
     assert _cost_and_steps(tmp_path_factory, top, low=_LOW_ARRAYS) == pytest.approx(plain, rel=1e-9)
 
 
-@pytest.mark.parametrize("cleared", [NULL, EMPTY_MAP], ids=["null", "empty"])
+@pytest.mark.parametrize("cleared", [NULL, pytest.param(EMPTY_MAP, marks=pytest.mark.release_only)], ids=["null", "empty"])
 def test_cleared_representative_period_weights_are_no_value(tmp_path_factory, cleared) -> None:
     """The first day alone, once with weights that let it stand for both days and then cleared: the day by itself."""
     day = _timeset("timeset_duration", b64_map({"t0001": 24.0}, None))
@@ -120,7 +120,7 @@ def test_cleared_representative_period_weights_are_no_value(tmp_path_factory, cl
     assert _cost_and_steps(tmp_path_factory, [[*weights[:3], cleared]], low=[day, weights]) == pytest.approx(alone, rel=1e-9)
 
 
-@pytest.mark.parametrize("cleared", [NULL, EMPTY_MAP], ids=["null", "empty"])
+@pytest.mark.parametrize("cleared", [NULL, pytest.param(EMPTY_MAP, marks=pytest.mark.release_only)], ids=["null", "empty"])
 def test_cleared_timeset_duration_leaves_the_other_timeset(tmp_path_factory, plain, cleared) -> None:
     """Two timesets, ``period_timeset`` and the ``timeset_duration`` of one of them cleared: the solve takes the only
     timeset with a duration (``docs/reference/entities_and_time.md``, the assumptions of a model without all parts)."""
@@ -210,7 +210,7 @@ def test_fixes_empty_fixes_nothing_and_a_null_entry_is_no_entry(tmp_path_factory
 # A value the model needs
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("cleared", [NULL, EMPTY_MAP], ids=["null", "empty"])
+@pytest.mark.parametrize("cleared", [pytest.param(NULL, marks=pytest.mark.release_only), EMPTY_MAP], ids=["null", "empty"])
 @pytest.mark.parametrize("entity_class, entity, parameter", [
     ("solve", SOLVE, "period_timeset"),
     ("timeset", "2day", "timeset_duration"),

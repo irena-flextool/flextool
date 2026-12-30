@@ -526,8 +526,13 @@ def _margin_db(tmp_path) -> str:
 _ENDINGS = [loop_mod.CalibError("the solve failed"), KeyboardInterrupt()]
 
 
-@pytest.mark.parametrize("ending", _ENDINGS, ids=["fails", "ctrl-c"])
-@pytest.mark.parametrize("sizing", ["timed", "uniform"])
+#: Both ways to end with the margins of single steps, one of them with a margin of the year.
+UNFINISHED = pytest.mark.parametrize("sizing, ending", [
+    pytest.param("timed", _ENDINGS[0], id="timed-fails"), pytest.param("timed", _ENDINGS[1], id="timed-ctrl-c"), pytest.param("uniform", _ENDINGS[1], id="uniform-ctrl-c"),
+    pytest.param("uniform", _ENDINGS[0], id="uniform-fails", marks=pytest.mark.release_only)])
+
+
+@UNFINISHED
 def test_an_unfinished_calibration_leaves_exactly_the_earlier_margins(tmp_path, monkeypatch, sizing, ending):
     """The first calibration gives margins to west (at d1 t2) and east (at d2 t2) and finishes.  The second finds
     west short at other steps (d1 t1 and d2 t1) and north short, writes its margins and does not finish: the stored
@@ -547,8 +552,7 @@ def test_an_unfinished_calibration_leaves_exactly_the_earlier_margins(tmp_path, 
     assert _stored_margins(url) == earlier
 
 
-@pytest.mark.parametrize("ending", _ENDINGS, ids=["fails", "ctrl-c"])
-@pytest.mark.parametrize("sizing", ["timed", "uniform"])
+@UNFINISHED
 def test_an_unfinished_first_calibration_leaves_no_margins(tmp_path, monkeypatch, sizing, ending):
     url = _margin_db(tmp_path)
     seen = _calibrate_real_db(tmp_path, monkeypatch, url, sizing, [{"west": {("d1", "t1"): 30.0}}], ending)

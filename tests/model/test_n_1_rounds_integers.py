@@ -263,8 +263,9 @@ def _overload(price: float) -> list:
 SCALES = ["solve", SOLVE, "solver_arguments", b64({"index_type": "str", "data": [["user_bound_scale", -6.0], ["user_objective_scale", 2.0]]}, "map")]
 
 
-@pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
-@pytest.mark.parametrize("end", ["the_problem_itself", "within_the_gap", "early", "limit", "limit_with_a_known_one"])
+@pytest.mark.parametrize("end, save_memory", [
+    *((end, False) for end in ("the_problem_itself", "within_the_gap", "early", "limit", "limit_with_a_known_one")), ("limit_with_a_known_one", True),
+    *(pytest.param(end, True, marks=pytest.mark.release_only) for end in ("the_problem_itself", "within_the_gap", "early", "limit"))])
 def test_every_end_is_right_when_highs_scales_the_costs(tmp_path_factory, monkeypatch, solves, capsys, caplog, end, save_memory) -> None:
     """The hand values of the module text, at other prices.  An overload costs 1000, but where another price is named.
 

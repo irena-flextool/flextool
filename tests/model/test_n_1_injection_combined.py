@@ -90,7 +90,7 @@ def test_several_groups_on_one_network(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize("parameter, value, output", [
     ("reduce_unit_detail_method", "none", 20.0), ("reduce_unit_detail_method", "integers", 100.0),
-    ("reduce_unit_detail_method", "online", 100.0),
+    pytest.param("reduce_unit_detail_method", "online", 100.0, marks=pytest.mark.release_only),
     ("reduce_network_detail_method", "n_1", 100.0), ("reduce_network_detail_method", "dc_power_flow", 100.0)])
 def test_levels_of_detail(tmp_path_factory, parameter, value, output) -> None:
     step = _solve(tmp_path_factory, f"comb_{parameter[7:11]}_{value}", _plant(INTEGER, 0.0, 10.0), ["solve", SOLVE, parameter, b64(value)],

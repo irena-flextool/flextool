@@ -32,7 +32,7 @@ from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.preprocess.flex_data._n_1_security import _fewest_in_service
 from flextool.engine.output._n_1_report import largest_overload, line_report, lost_report
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, utf8
-from tests.model._n_1_db import ONE_CIRCUIT, SOLVE, dc_model, names
+from tests.model._n_1_db import ONE_CIRCUIT, SOLVE, dc_model, names, with_methods
 from tests.model.test_lines_in_service import (AB, AC, CB, LINE, NEW, RELAXED, RETIRABLE, _ac, _chain, _cost, _flows, _in_service, _new_line,
                                                _said)
 from tests.model.test_whole_units import ENDS, _decided, _from_a, _per_hour
@@ -91,8 +91,7 @@ def _solved_with(step, table: str = "n_1_switched", **fields) -> float:
 # ─── a new line ────────────────────────────────────────────────────────────
 
 
-@METHODS
-@pytest.mark.parametrize("x, built, cost", [(800.0, 1.0, 5300.0), (1400.0, 1.0, 5900.0), (1600.0, 0.0, 6000.0)])
+@with_methods("x, built, cost", {"dear": (1600.0, 0.0, 6000.0), "built": (1400.0, 1.0, 5900.0), "cheap": (800.0, 1.0, 5300.0)})
 def test_a_second_line(tmp_path_factory, x, built, cost, rounds) -> None:
     step = _step(tmp_path_factory, _ac(NEW, 180.0, TRIANGLE, x=x, method=N_1, extra=_solve_method(rounds)))
     assert _decided(step) == _in_service(step.solution) == {"p2020": built}
@@ -190,8 +189,7 @@ def test_a_line_that_is_not_built_carries_nothing_after_an_outage(tmp_path_facto
     assert _report(step)["ac"]["flow_after"] == pytest.approx(150.0, abs=1e-3)
 
 
-@METHODS
-@pytest.mark.parametrize("x, built, cost", [(1400.0, 1.0, 11900.0), (1600.0, 0.0, 12000.0)], ids=["built", "not_built"])
+@with_methods("x, built, cost", {"built": (1400.0, 1.0, 11900.0), "not_built": (1600.0, 0.0, 12000.0)})
 def test_the_outage_of_the_new_line(tmp_path_factory, x, built, cost, rounds) -> None:
     step = _step(tmp_path_factory, _ac(NEW, 300.0, TRIANGLE, x=x, size=200.0, method=N_1, extra=_solve_method(rounds)))
     assert _decided(step) == {"p2020": built}
@@ -238,8 +236,7 @@ def test_lines_that_join_a_new_area(tmp_path_factory) -> None:
 # ─── a line that can go ────────────────────────────────────────────────────
 
 
-@METHODS
-@pytest.mark.parametrize("f, retired, cost", [(1600.0, 0.0, 6100.0), (2900.0, 0.0, 7400.0), (3100.0, 1.0, 7500.0)])
+@with_methods("f, retired, cost", {"retired": (3100.0, 1.0, 7500.0), "just_kept": (2900.0, 0.0, 7400.0), "kept": (1600.0, 0.0, 6100.0)})
 def test_a_line_that_can_be_retired(tmp_path_factory, f, retired, cost, rounds) -> None:
     """The objective has F of what exists as a saving."""
     step = _step(tmp_path_factory, _ac(RETIRABLE, 150.0, {"ac": AC, "cb": CB}, x=f, method=N_1, extra=_solve_method(rounds)))
@@ -296,9 +293,7 @@ def test_two_circuits_that_can_be_retired(tmp_path_factory) -> None:
     assert _flows(step)["gA"] == pytest.approx(100.0, abs=1e-4)
 
 
-@METHODS
-@pytest.mark.parametrize("limit", [None, 100.0], ids=["all", "one"])
-@pytest.mark.parametrize("fails", [{}, ONE_CIRCUIT], ids=["whole_flow", "equal_circuit_share"])
+@with_methods("fails, limit", {"equal_circuit_share-all": (ONE_CIRCUIT, None), "equal_circuit_share-one": (ONE_CIRCUIT, 100.0), "whole_flow-all": ({}, None), "whole_flow-one": ({}, 100.0)})
 def test_circuits_that_can_be_retired_and_are_in_service_in_part(tmp_path_factory, fails, limit, rounds) -> None:
     """K of 3 x 100 MW (1000 MW/rad) with ``availability`` 0.5 beside E of 400 MW (500), load 300; keeping K costs nothing.  All of it is kept, 1.5 circuits in service: K carries 2/3 P.  When one
     fails, a third of K is left: 333 beside 500 MW/rad, 0.4 P on 50 MW: P = 125, 2500 + 8750 = 11250.  The solve can leave none (or two, *one*): then no more than one is in service, and
@@ -348,8 +343,9 @@ def test_three_poles_of_which_one_can_go(tmp_path_factory) -> None:
     assert _flows(step)["gA"] == pytest.approx(320.0, abs=1e-3)
 
 
-@pytest.mark.parametrize("coarse", ["ABC", "AB"], ids=["all_nodes", "two_nodes"])
-@pytest.mark.parametrize("x, cost", [(1400.0, 5900.0), (1600.0, 6000.0)], ids=["built", "not_built"])
+@pytest.mark.parametrize("coarse, x, cost", [
+    pytest.param("ABC", 1400.0, 5900.0, id="all_nodes-built"), pytest.param("AB", 1600.0, 6000.0, id="two_nodes-not_built"),
+    pytest.param("ABC", 1600.0, 6000.0, marks=pytest.mark.release_only, id="all_nodes-not_built"), pytest.param("AB", 1400.0, 5900.0, marks=pytest.mark.release_only, id="two_nodes-built")])
 def test_nodes_that_balance_over_two_steps(tmp_path_factory, coarse, x, cost) -> None:
     """The steps are alike, so the values are those of one step.  With C at the solve's step A-C and C-B have a flow per step."""
     ents, vals = _ac(NEW, 180.0, TRIANGLE, x=x, method=N_1)

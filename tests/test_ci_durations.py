@@ -86,6 +86,18 @@ def test_the_file_names_its_runs_and_leaves_out_deleted_modules(tool, tmp_path, 
     assert GONE in capsys.readouterr().out
 
 
+def test_a_log_of_this_machine_adds_only_the_modules_that_the_file_lacks(tool, tmp_path, capsys):
+    """1.62 CI seconds for one here: 5 + 1 s are 9.72, 0.5 s are 0.81."""
+    out, log = tmp_path / "durations.json", tmp_path / "local.log"
+    out.write_text(json.dumps({"source": {"runs": {"11": "c11"}}, "modules": {A: {"*": 1.0}}}), encoding="utf-8")
+    log.write_text(f"5.00s call     {B}::test_long[a b]\n1.00s setup    {B}::test_long[a b]\n0.50s call     {B}::test_short\n9.00s call     {A}::test_one\n"
+                   f"9.00s call     {GONE}::test_x\n(3 durations < 0.005s hidden.)\n", encoding="utf-8")
+    assert tool.main(["--local", str(log), "-o", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8")) == {
+        "source": {"runs": {"11": "c11"}, "estimated": [B]}, "modules": {A: {"*": 1.0}, B: {"*": 0.8, "test_long[a b]": 9.7}}}
+    assert "1 modules added" in capsys.readouterr().out
+
+
 def test_fewer_than_three_runs_are_refused(tool, capsys):
     with pytest.raises(SystemExit):
         tool.main(["11", "12", "12"])

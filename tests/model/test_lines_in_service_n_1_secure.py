@@ -23,7 +23,7 @@ from flextool.engine.model import _n_1_check, _n_1_flows
 from flextool.engine.model._n_1_flows import Steps, as_built
 from flextool.engine.output._n_1_report import largest_overload, line_report
 from tests.engine._unit_db import RunCache, b64, utf8, write_run_outputs
-from tests.model._n_1_db import dc_model
+from tests.model._n_1_db import N_1_METHODS, dc_model, with_methods
 from tests.model.test_lines_in_service import AB, AC, CB, LINE, NEW, RELAXED, RETIRABLE, _ac, _chain, _cost, _flows, _in_service, _new_line, _said
 from tests.model.test_lines_in_service_n_1 import METHODS, N_1, TRIANGLE, _guarded, _listed, _lost, _report, _solve_method
 from tests.model.test_n_1_results import _cells
@@ -117,8 +117,7 @@ def test_only_networks_that_are_not_checked(tmp_path_factory, coded_log) -> None
 # ─── a retirement that leaves a lone connection ────────────────────────────
 
 
-@METHODS
-@pytest.mark.parametrize("protected", [("bd",), ("bd", "ab"), ("bd", "link"), ("ab",), ("link",)], ids="+".join)
+@with_methods("protected", {"+".join(lines): (lines,) for lines in (("bd",), ("bd", "ab"), ("bd", "link"), ("ab",), ("link",))})
 def test_a_lone_connection_carries_nothing_whatever_is_protected(tmp_path_factory, protected, rounds) -> None:
     """The line that can be retired, the one that would be left, or only a third line to D, where nothing is, is protected."""
     model = _ac(RETIRABLE, 90.0, {"ab": AB, "bd": ("B", "D", LINE)}, x=1000.0, method=N_1, extra=_solve_method(rounds))
@@ -128,8 +127,7 @@ def test_a_lone_connection_carries_nothing_whatever_is_protected(tmp_path_factor
     assert "ab" not in _lost(step)
 
 
-@METHODS
-@pytest.mark.parametrize("protected", [("bd",), ("ab2",)], ids="+".join)
+@with_methods("protected", {"bd": (("bd",),), "ab2": (("ab2",),)}, both=0)
 def test_a_link_that_is_left_alone_carries_nothing(tmp_path_factory, protected, rounds) -> None:
     """In the place of A-B a DC link, which is an outage: F = 1000: 2800."""
     lines = {"dc": ("A", "B", {"existing": 100.0, "is_DC": "yes"}), "bd": ("B", "D", LINE), "ab2": ("B", "D", LINE)}
@@ -141,10 +139,14 @@ def test_a_link_that_is_left_alone_carries_nothing(tmp_path_factory, protected, 
 
 # ─── reactances of very different size ─────────────────────────────────────
 
+#: Both extremes with a new line and with one that goes, each method with both extremes.
+_ON_A_PULL_REQUEST = {(1e-5, 0.1, "new", "all_constraints"), (1e-5, 0.1, "retired", "violated_constraints"), (0.1, 1e-5, "new", "violated_constraints"),
+                      (0.1, 1e-5, "retired", "all_constraints")}
 
-@METHODS
-@pytest.mark.parametrize("line", [NEW, RETIRABLE], ids=["new", "retired"])
-@pytest.mark.parametrize("x, others", [(1e-5, 0.1), (2e-5, 0.4), (1e-4, 2.0), (0.1, 1e-5), (100.0, 0.1), (0.1, 2.0)])
+
+@pytest.mark.parametrize("x, others, line, rounds", [
+    pytest.param(x, others, line, rounds, id=f"{x}-{others}-{name}-{rounds}", marks=() if (x, others, name, rounds) in _ON_A_PULL_REQUEST else pytest.mark.release_only)
+    for x, others in ((1e-5, 0.1), (2e-5, 0.4), (1e-4, 2.0), (0.1, 1e-5), (100.0, 0.1), (0.1, 2.0)) for name, line in (("new", NEW), ("retired", RETIRABLE)) for rounds in N_1_METHODS])
 def test_small_factors_count(tmp_path_factory, x, others, line, rounds) -> None:
     """A line beside the triangle that is too dear (F = 90 000): without it 6000, whatever its reactance *x* is and that of the *others*."""
     lines = {name: (a, b, {**LINE, "reactance": others}) for name, (a, b, _values) in TRIANGLE.items()}
@@ -179,8 +181,7 @@ def test_a_small_share_of_a_large_flow_counts(tmp_path_factory, ab) -> None:
 # ─── a line whose life has ended ───────────────────────────────────────────
 
 
-@METHODS
-@pytest.mark.parametrize("given", [{"existing": 1.0}, {}], ids=["existed", "never_existed"])
+@with_methods("given", {"existed": ({"existing": 1.0},), "never_existed": ({},)}, both=0)
 def test_a_line_that_can_be_built_again_is_new_after_its_end(tmp_path_factory, given, rounds) -> None:
     """The line beside A-B ends with p2020 and can be built again, at a price that is too high; load 90.  In p2025 nothing of it is there, so A-B may carry the load, as with a line that
     never existed: 1800 in each period."""
@@ -206,7 +207,7 @@ def test_the_last_circuit_that_a_retirement_leaves(tmp_path_factory, rounds) -> 
         assert largest_overload(step.flex_data, step.solution) is None
 
 
-@METHODS
+@pytest.mark.parametrize("rounds", [pytest.param("all_constraints", marks=pytest.mark.release_only), "violated_constraints"])
 def test_the_circuit_that_is_left_when_none_is_retired(tmp_path_factory, rounds) -> None:
     beside = {"existing": 150.0, "reactance": 0.4}
     ents, vals = _chain({**RETIRABLE, "existing": 2.0}, 300.0, {"e1": ("A", "B", beside), "e2": ("A", "B", beside)}, method=N_1, x=1.0)

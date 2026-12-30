@@ -107,8 +107,9 @@ def _two_areas(rad: float, method: str) -> tuple[list, list]:
     return ents, vals + [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
 
 
-@pytest.mark.parametrize("method", [N_0, N_1])
-@pytest.mark.parametrize("rad, m", [(0.7, 0.0), (1.0, 4000.0), (1.5, 6000.0)], ids=["within_pi", "wider", "nearly_two_pi"])
+@pytest.mark.parametrize("method, rad, m", [        # on a pull request each angle once and each method
+    pytest.param(method, rad, m, marks=() if (method == N_1) == (i != 1) else pytest.mark.release_only, id=f"{name}-{method}")
+    for i, (name, rad, m) in enumerate((("within_pi", 0.7, 0.0), ("wider", 1.0, 4000.0), ("nearly_two_pi", 1.5, 6000.0))) for method in (N_0, N_1)])
 def test_two_areas_within_the_bound_of_the_angles(tmp_path_factory, method, rad, m) -> None:
     """2.8 rad in sum fit below π: M stays 0.  3 rad in each area: its nodes use nearly the whole range, wherever it is hung."""
     step = _step(tmp_path_factory, _two_areas(rad, method))
@@ -150,10 +151,11 @@ def test_units_far_too_small_are_named(tmp_path_factory, coded_log) -> None:
     assert "link" in warned
 
 
-@pytest.mark.parametrize("limits", [{"invest_method": "retire_total", "retire_max_total": 50.0},
-                                    {"invest_method": "cumulative_limits", "cumulative_min_capacity": 50.0, "cumulative_max_capacity": 100.0}],
-                         ids=["most_retired", "least_capacity"])
-@pytest.mark.parametrize("method", [N_0, N_1])
+@pytest.mark.parametrize("limits, method", [
+    pytest.param(limits, method, marks=() if (name, method) in (("most_retired", N_0), ("least_capacity", N_1)) else pytest.mark.release_only, id=f"{name}-{method}")
+    for name, limits in (("most_retired", {"invest_method": "retire_total", "retire_max_total": 50.0}),
+                         ("least_capacity", {"invest_method": "cumulative_limits", "cumulative_min_capacity": 50.0, "cumulative_max_capacity": 100.0}))
+    for method in (N_0, N_1)])
 def test_a_line_that_cannot_go_is_always_in_the_network(tmp_path_factory, limits, method) -> None:
     """A-B has two circuits of 50 MW, of which one must stay: its row always holds, and the new line beside it is no further than A-B from being tied: M = 100, not the 200 of
     A-C-B."""

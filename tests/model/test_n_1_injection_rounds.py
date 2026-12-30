@@ -29,6 +29,7 @@ from flextool.engine.solve._orchestration import _n_1_rounds
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
 from tests.engine._unit_db import b64, build, cstr_over, make_db, utf8
 from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index
+from tests.model._split_units import side_by_side
 from tests.model.test_lines_in_service_reserve import _behind, chain, checked, decides, in_service, new, old, per_hour, secure
 from tests.model.test_n_1_injection import OVERLOAD_10000, Model, _asks_for_more, _downward, _mw, _town
 from tests.model.test_n_1_split import _plant, _three
@@ -157,21 +158,23 @@ def test_downward_reserve(tmp_path_factory, solves) -> None:
 # ─── lines in whole units ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("size, dispatch", [(80.0, 1600.0), (60.0, 2200.0)])
-def test_a_new_line_beside_the_splitting_one(tmp_path_factory, size, dispatch) -> None:
-    inv, disp = chain(tmp_path_factory, _beside(new(size, 4500.0)), *(["solve", s, "n_1_solve_method", b64("violated_constraints")] for s in ("inv", "disp")))
-    assert in_service(inv) == {"q": 1.0} and per_hour(inv) == pytest.approx(6100.0, rel=1e-6) and per_hour(disp) == pytest.approx(dispatch, rel=1e-6)
+def test_a_new_line_beside_the_splitting_one(tmp_path_factory) -> None:
+    """Lines of 80 and 60 MW: 1600 and 2200 in the dispatch."""
+    model = side_by_side({"80.": _beside(new(80.0, 4500.0)), "60.": _beside(new(60.0, 4500.0))})
+    inv, disp = chain(tmp_path_factory, model, *(["solve", s, "n_1_solve_method", b64("violated_constraints")] for s in ("inv", "disp")))
+    assert in_service(inv) == {"80.q": 1.0, "60.q": 1.0}
+    assert per_hour(inv) == pytest.approx(2 * 6100.0, rel=1e-6) and per_hour(disp) == pytest.approx(1600.0 + 2200.0, rel=1e-6)
     checked(inv)
     checked(disp)
 
 
-@pytest.mark.parametrize("q, x, built", [(new(80.0, 3900.0), 3900.0, 1.0), (new(80.0, 4100.0), 4100.0, 0.0), (old(80.0, 0.0), 0.0, 1.0)], ids=["built", "too_dear", "old"])
-def test_a_block_has_the_rows_of_the_lines_that_may_not_be_there(tmp_path_factory, solves, q, x, built) -> None:
+def test_a_block_has_the_rows_of_the_lines_that_may_not_be_there(tmp_path_factory, solves) -> None:
     """The reserve is behind q: U = 80 with it, 2000 + X; 6000 without."""
-    [step] = _run(tmp_path_factory, "blocks_behind", _behind(q), *decides())
-    assert in_service(step) == {"q": built} and per_hour(step) == pytest.approx(2000.0 + x if built else 6000.0, rel=1e-6)
+    models = {"built.": _behind(new(80.0, 3900.0)), "dear.": _behind(new(80.0, 4100.0)), "old.": _behind(old(80.0, 0.0))}
+    [step] = _run(tmp_path_factory, "blocks_behind", side_by_side(models), *decides())
+    assert in_service(step) == {"built.q": 1.0, "dear.q": 0.0, "old.q": 1.0} and per_hour(step) == pytest.approx(5900.0 + 6000.0 + 2000.0, rel=1e-6)
     d = step.flex_data
-    assert d.n_1_injection_blocks.height == 2 and cstr_over(build(d), "n_1_switched_in_service_forward").height == 2
+    assert d.n_1_injection_blocks.height == 3 * 2 and cstr_over(build(d), "n_1_switched_in_service_forward").height == 3 * 2
     assert secure(step)
 
 

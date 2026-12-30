@@ -46,4 +46,4 @@
   avoid a basename that already exists elsewhere under `tests/` (collection clash).
 - **Flakes:** check across separate processes (a loop of single pytest runs), since hash order differs per process.
 - **`tests/ci_durations.json`** (the seconds that balance the CI shards) is written by `tools/ci_durations.py` from CI
-  runs, never by hand: a new module needs no entry, a deleted module loses its line (`test_ci_shard.py`).
+  runs (`--local`: estimates of new modules), never by hand: a new module needs no entry, a deleted module loses its line (`test_ci_shard.py`).

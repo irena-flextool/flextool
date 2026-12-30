@@ -22,8 +22,8 @@ from flextool.engine.model._n_1_flows import Steps, uncovered_losses
 from flextool.engine.output._reserve_report import reserve_requirement_report
 from flextool.engine.solve._orchestration import _n_1_rounds
 from tests.engine._unit_db import b64
-from tests.model._n_1_db import STEPS
-from tests.model.test_lines_in_service_reserve import METHODS, checked, decides, in_service, new, per_hour, secure
+from tests.model._n_1_db import STEPS, with_methods
+from tests.model.test_lines_in_service_reserve import checked, decides, in_service, new, per_hour, secure
 from tests.model.test_n_1_injection import Model, _town, _with_providers
 from tests.model.test_n_1_injection_rounds import _run, _without_blocks, solves  # noqa: F401
 from tests.model.test_n_1_split_unit import _fails, _plant
@@ -55,7 +55,10 @@ def _split_beside_v() -> Model:
 LARGE = {"1e5": (_beside_v(1e5, 0.09), 1000.0, 1004.5, 0.09), "1e7": (_beside_v(1e7, 9.0), 1000.0, 1450.0, 9.0), "small": (_small(0.0009), 1.0, 1.045, 0.0009), "split": (_split_beside_v(), 1000.0, 1450.0, 10.0 / 3)}
 
 
-@pytest.mark.parametrize("case", LARGE)
+CASES = pytest.mark.parametrize("case", [case if case in ("1e7", "small") else pytest.param(case, marks=pytest.mark.release_only) for case in LARGE])
+
+
+@CASES
 def test_what_counts_goes_by_the_need_of_the_outage(tmp_path_factory, solves, case) -> None:  # noqa: F811
     model, first, cost, _short = LARGE[case]
     for method in ("all_constraints", "violated_constraints"):
@@ -67,7 +70,7 @@ def test_what_counts_goes_by_the_need_of_the_outage(tmp_path_factory, solves, ca
     assert [found[0] for found in solves] == pytest.approx([first, cost], rel=1e-6)
 
 
-@pytest.mark.parametrize("case", LARGE)
+@CASES
 def test_the_results_say_what_is_missing(tmp_path_factory, case) -> None:
     """The solution without a block of the reserve, of which at least *short* MW cannot come (more where the solver holds more of it at B): in the check, in the statement and the tables, and
     in the check of the run log."""
@@ -134,8 +137,7 @@ def test_plants_at_nodes_of_their_own(tmp_path_factory, solves, monkeypatch) -> 
 # ─── lines in whole units ──────────────────────────────────────────────────
 
 
-@METHODS
-@pytest.mark.parametrize("split, demand, cost", [(False, 180.0, 4600.0), (True, 300.0, 7000.0)])
+@with_methods("split, demand, cost", {"split": (True, 300.0, 7000.0), "whole": (False, 180.0, 4600.0)}, both=0)
 def test_a_row_of_a_line_before_any_block_of_reserve(tmp_path_factory, split, demand, cost, rounds) -> None:
     model = Model(lines={"l1": ("AB", {"existing": 100.0}), "l2": ("AB", {"existing": 100.0}), "q": ("AB", new(100.0, 1000.0))}, demand={"B": demand})
     _plant(model, "gA", {"A": {"fixed_flow_share": 0.5}, "B": {"fixed_flow_share": 0.5}} if split else {"A": {}}, 20.0, 400.0, ratio=1.0, listed=False)

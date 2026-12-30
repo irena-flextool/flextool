@@ -49,7 +49,7 @@ from flextool.engine.preprocess._reduce_detail import apply_reduce_detail, summa
 from flextool.lean_parquet import read_lean_parquet
 from tests.db_utils import named_apart
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, cstr_over, make_db, unitsize, utf8, write_run_outputs
-from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index
+from tests.model._n_1_db import ROLLING, SOLVE, STEPS, by_index, with_methods
 
 pytestmark = pytest.mark.solver
 
@@ -261,8 +261,7 @@ INTEGER_CASES = {
 }
 
 
-@pytest.mark.parametrize("rounds", ["all_constraints", "violated_constraints"])
-@pytest.mark.parametrize("cases", [CASES, INTEGER_CASES], ids=["linear", "integer"])
+@with_methods("cases", {"linear": (CASES,), "integer": (INTEGER_CASES,)})
 def test_the_reserve_must_come_through_the_lines(tmp_path_factory, cases, rounds) -> None:
     """The cases side by side in one model: every name of case c ends with _c."""
     entities, values = [], []
@@ -295,7 +294,7 @@ def test_a_small_share_of_a_large_loss_counts(tmp_path_factory) -> None:
     assert uncovered_losses(step.flex_data, step.solution, Steps(step.flex_data, None)) is None
 
 
-@pytest.mark.parametrize("level", ["none", "integers"])
+@pytest.mark.parametrize("level", ["none", pytest.param("integers", marks=pytest.mark.release_only)])
 def test_a_link_with_integer_start_ups(tmp_path_factory, level) -> None:
     """The start-ups of a link change nothing of what fails, also with a ratio at both ends in one reserve group: U/2 ≤ 20."""
     model = _both_ends({**CIRCUITS, "existing": 2.0, "virtual_unitsize": 50.0, "startup_method": "integer"}, NARROW)

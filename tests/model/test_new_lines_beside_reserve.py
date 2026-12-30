@@ -27,12 +27,13 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._n_1_flows import Steps
-from flextool.engine.output._n_1_report import largest_overload, largest_uncovered, lost_report
+from flextool.engine.output._n_1_report import largest_overload, largest_uncovered, line_report, lost_report, uncovered_report
 from flextool.engine.output._reserve_report import free_capacity, reserve_requirement_report
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, write_run_outputs
 from tests.model._n_1_db import SOLVE
+from tests.model._split_units import side_by_side
 from tests.model.test_lines_in_service import _said
-from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, decides, in_service, new, old, per_hour, secure, solved
+from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, decides, in_service, new, old, per_hour, secure, solved, solved_together
 from tests.model.test_n_1_injection import LINK, Model
 from tests.model.test_n_1_results import _of
 from tests.model.test_n_1_split import _plant, _ratio
@@ -58,30 +59,35 @@ def _uncovered(step) -> "float | None":
 
 
 @METHODS
-@pytest.mark.parametrize("method", [N_1, N_0])
-@pytest.mark.parametrize("size, x, ratio, built, cost", [
-    (80.0, 4500.0, 1.0, 1.0, 6100.0), (80.0, 5100.0, 1.0, 0.0, 6600.0), (60.0, 4500.0, 1.0, 1.0, 6100.0), (40.0, 4500.0, 1.0, 0.0, 6600.0), (40.0, 4500.0, 1.5, 1.0, 6100.0)],
-    ids=["80", "too_dear", "60", "40", "40_after_an_outage_60"])
-def test_a_new_line_counts_with_what_it_has_free(tmp_path_factory, size, x, ratio, built, cost, method, rounds) -> None:
-    step = solved(tmp_path_factory, _model(new(size, x, post_outage_rating_ratio=ratio), method=method), ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
-    assert in_service(step) == {"q": built}
-    assert per_hour(step) == pytest.approx(cost, rel=1e-6)
+def test_a_new_line_counts_with_what_it_has_free(tmp_path_factory, rounds) -> None:
+    """Five lines, each with N-1 security and without it (the reserve alone): it is built in the same cases."""
+    #: ``{case: (MW, X, ratio, built, cost)}``
+    cases = {"80": (80.0, 4500.0, 1.0, 1.0, 6100.0), "too_dear": (80.0, 5100.0, 1.0, 0.0, 6600.0), "60": (60.0, 4500.0, 1.0, 1.0, 6100.0), "40": (40.0, 4500.0, 1.0, 0.0, 6600.0),
+             "40_after_an_outage_60": (40.0, 4500.0, 1.5, 1.0, 6100.0)}
+    models = {f"{case}.{name}.": _model(new(size, x, post_outage_rating_ratio=ratio), method=method) for case, (size, x, ratio, _built, _cost) in cases.items()
+              for name, method in (("n1", N_1), ("n0", N_0))}
+    step = solved_together(tmp_path_factory, models, ["solve", SOLVE, "n_1_solve_method", b64(rounds)])
+    assert in_service(step) == {f"{case}.{name}.q": cases[case][3] for case in cases for name in ("n1", "n0")}
+    assert per_hour(step) == pytest.approx(2 * (3 * 6100.0 + 2 * 6600.0), rel=1e-6)
     checked(step)
-    if method == N_0:
-        return
-    assert _uncovered(step) == (None if built else 50.0)
-    after = 60.0 if size == 40.0 else size
-    assert largest_overload(step.flex_data, step.solution) == (None if not built or after >= 80.0 else (pytest.approx(80.0 - after, abs=1e-3), "q", "k"))
-    lost = lost_report(step.flex_data, step.solution, Steps(step.flex_data, None))
-    assert (None if lost is None else lost.filter(pl.col("time") == "t0001").select("outage", "lost").rows()) == (None if built else [("k", pytest.approx(50.0, abs=1e-3))])
+    steps = Steps(step.flex_data, None)
+    # Of the network with N-1 security: 50 MW have nothing to replace them where the line is not built, and a line of 60 MW cannot carry all 80.
+    for report, value in ((uncovered_report, "uncovered"), (lost_report, "lost")):
+        rows = report(step.flex_data, step.solution, steps).filter((pl.col("time") == "t0001") & (pl.col(value) > 1e-3)).select("outage", value).rows()
+        end = " (fast up)" if value == "uncovered" else ""
+        assert dict(rows) == {f"{case}.n1.k{end}": pytest.approx(50.0, abs=1e-3) for case in ("too_dear", "40")}, value
+    loading = line_report(step.flex_data, step.solution, steps).filter((pl.col("time") == "t0001") & (pl.col("overload") > 1e-3))
+    assert {(line, outage): mw for line, outage, mw in loading.select("connection", "outage", "overload").iter_rows()} == {
+        (f"{case}.n1.q", f"{case}.n1.k"): pytest.approx(20.0, abs=1e-3) for case in ("60", "40_after_an_outage_60")}
 
 
-@pytest.mark.parametrize("method, size, cost", [(N_1, 80.0, 1600.0), (N_1, 60.0, 2200.0), (N_0, 80.0, 1600.0), (N_0, 60.0, 1600.0)])
-def test_the_next_solve_counts_it_too(tmp_path_factory, method, size, cost) -> None:
-    inv, disp = chain(tmp_path_factory, _model(new(size, 4500.0), method=method))
-    assert in_service(inv) == {"q": 1.0}
+@pytest.mark.parametrize("method, dispatch", [(N_1, 1600.0 + 2200.0), (N_0, 1600.0 + 1600.0)])
+def test_the_next_solve_counts_it_too(tmp_path_factory, method, dispatch) -> None:
+    """Lines of 80 and 60 MW: with N-1 security that of 60 MW may not be above its rating after the outage."""
+    inv, disp = chain(tmp_path_factory, side_by_side({f"{size:.0f}.": _model(new(size, 4500.0), method=method) for size in (80.0, 60.0)}))
+    assert in_service(inv) == {"80.q": 1.0, "60.q": 1.0}
     assert disp.flex_data.dc_line_switched is None and disp.flex_data.reserve_free_line.height > 0
-    assert per_hour(disp) == pytest.approx(cost, rel=1e-6)
+    assert per_hour(disp) == pytest.approx(dispatch, rel=1e-6)
     for step in (inv, disp):
         checked(step)
     if method == N_1:
@@ -100,42 +106,40 @@ def test_what_is_free_counts_where_no_reserve_is_held(tmp_path_factory, ud) -> N
 
 
 def test_the_other_ways_round(tmp_path_factory) -> None:
-    for x, built, cost in ((2800.0, 1.0, 4400.0), (3000.0, 0.0, 4500.0)):
-        step = solved(tmp_path_factory, _model(new(80.0, x), ud="down"))
-        assert in_service(step) == {"q": built} and per_hour(step) == pytest.approx(cost, rel=1e-6)
-        checked(step)
-    for method in (N_1, N_0):
-        both = _ratio(_model(new(60.0, 4500.0), method=method), "A", line="k")
-        step = solved(tmp_path_factory, both)
-        assert in_service(step) == {"q": 1.0} and per_hour(step) == pytest.approx(6100.0, rel=1e-6)
-        checked(step)
-        free = free_capacity(step.flex_data, step.solution).filter(pl.col("t") == "t0001")
-        assert free.select("f", "value").rows() == [("k", pytest.approx(20.0, abs=1e-3))]
+    """Downward reserve; and a ratio at both ends, with N-1 security and without it."""
+    step = solved_together(tmp_path_factory, {"built.": _model(new(80.0, 2800.0), ud="down"), "dear.": _model(new(80.0, 3000.0), ud="down")})
+    assert in_service(step) == {"built.q": 1.0, "dear.q": 0.0} and per_hour(step) == pytest.approx(4400.0 + 4500.0, rel=1e-6)
+    checked(step)
+    step = solved_together(tmp_path_factory, {f"{name}.": _ratio(_model(new(60.0, 4500.0), method=method), "A", line="k") for name, method in (("n1", N_1), ("n0", N_0))})
+    assert in_service(step) == {"n1.q": 1.0, "n0.q": 1.0} and per_hour(step) == pytest.approx(2 * 6100.0, rel=1e-6)
+    checked(step)
+    free = free_capacity(step.flex_data, step.solution).filter(pl.col("t") == "t0001")
+    assert dict(free.select("f", "value").iter_rows()) == {"n1.k": pytest.approx(20.0, abs=1e-3), "n0.k": pytest.approx(20.0, abs=1e-3)} and free.height == 2
 
 
-@pytest.mark.parametrize("method", [N_1, N_0])
-def test_its_own_reserve_counts_once(tmp_path_factory, method) -> None:
-    model = _model(new(45.0, 1000.0), method=method).reserve("q", "B", 1.0, cls=LINK)
-    step = solved(tmp_path_factory, model)
-    assert in_service(step) == {"q": 1.0} and per_hour(step) == pytest.approx(3100.0, rel=1e-6)
+def test_its_own_reserve_counts_once(tmp_path_factory) -> None:
+    models = {f"{name}.": _model(new(45.0, 1000.0), method=method).reserve("q", "B", 1.0, cls=LINK) for name, method in (("n1", N_1), ("n0", N_0))}
+    step = solved_together(tmp_path_factory, models)
+    assert in_service(step) == {"n1.q": 1.0, "n0.q": 1.0} and per_hour(step) == pytest.approx(2 * 3100.0, rel=1e-6)
     checked(step)
 
 
 @pytest.mark.parametrize("method", [N_1, N_0])
-@pytest.mark.parametrize("x, built, cost", [(500.0, 1.0, 2600.0), (1300.0, 0.0, 4000.0)])
-def test_two_new_lines(tmp_path_factory, x, built, cost, method) -> None:
-    lines = {"ac": ("AC", {"existing": 100.0})}
-    model = _ratio(_model(new(100.0, x), k=new(100.0, x), method=method, more=lines, b=(100.0, 0.3)), line="q")
-    step = solved(tmp_path_factory, model)
-    assert in_service(step) == {"k": built, "q": built} and per_hour(step) == pytest.approx(cost, rel=1e-6)
+def test_two_new_lines(tmp_path_factory, method) -> None:
+    def model(x: float) -> Model:
+        return _ratio(_model(new(100.0, x), k=new(100.0, x), method=method, more={"ac": ("AC", {"existing": 100.0})}, b=(100.0, 0.3)), line="q")
+    step = solved_together(tmp_path_factory, {"built.": model(500.0), "dear.": model(1300.0)})
+    assert in_service(step) == {"built.k": 1.0, "built.q": 1.0, "dear.k": 0.0, "dear.q": 0.0} and per_hour(step) == pytest.approx(2600.0 + 4000.0, rel=1e-6)
     checked(step)
 
 
 @pytest.mark.parametrize("method", [N_1, N_0])
-@pytest.mark.parametrize("r, cost", [({"existing": 100.0}, 2600.0), (old(100.0, 0.0), 4933.333333), (new(100.0, 0.0), 4933.333333)], ids=["there", "can_go", "new"])
-def test_a_line_that_may_lead_nowhere_does_not_count(tmp_path_factory, r, cost, method) -> None:
-    step = solved(tmp_path_factory, _model(None, method=method, more={"r": ("AD", r), "q": ("DB", new(80.0, 1000.0))}))
-    assert set(in_service(step).values()) == {1.0} and per_hour(step) == pytest.approx(cost, rel=1e-6)
+def test_a_line_that_may_lead_nowhere_does_not_count(tmp_path_factory, method) -> None:
+    """r is there, can go, or is new."""
+    models = {f"{name}.": _model(None, method=method, more={"r": ("AD", r), "q": ("DB", new(80.0, 1000.0))})
+              for name, r in (("there", {"existing": 100.0}), ("can_go", old(100.0, 0.0)), ("new", new(100.0, 0.0)))}
+    step = solved_together(tmp_path_factory, models)
+    assert set(in_service(step).values()) == {1.0} and per_hour(step) == pytest.approx(2600.0 + 2 * 4933.333333, rel=1e-6)
     checked(step)
 
 

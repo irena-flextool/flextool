@@ -4,6 +4,7 @@ Usage (``gh`` logged in; it only reads)::
 
     gh run list --workflow tests.yml --status success --limit 10
     python tools/ci_durations.py <run id> <run id> <run id> [--logs FOLDER]
+    python tools/ci_durations.py --local LOG [LOG ...]
 
 It reads the logs of the successful Linux shard jobs of the runs, at least three: one runner can be twice as fast as
 another, and the first tests of a worker pay for what the later ones share.  Add a nightly run for the tests that only
@@ -17,6 +18,9 @@ The seconds of a test, from the ``pytest -v`` lines (``<time> <test>`` when it s
 * times the reference start-up / the start-up of the job.  The start-up (from ``runner:``, printed by
   ``.github/scripts/peak_mem.py``, to the first test) is the same work in every job, so it measures the runner;
 * the median over the jobs that ran the test.
+
+``--local`` adds estimates of the modules that no CI run has had yet, before the first run of a branch with many: from the output of ``pytest --durations=0`` on
+the developer's machine, times ``LOCAL_FACTOR``.  The entries that are there stay; the next rebuild replaces the estimates.
 
 The file: ``source`` (runs, commits, date) and ``modules``, module -> test -> seconds.  ``*`` holds the tests under
 ``LISTED_SECONDS`` together.  Never edited by hand: a new module weighs a default per test until the next rebuild, and a
@@ -44,10 +48,13 @@ REFERENCE_STARTUP = 53.8
 #: A test of at least this many seconds has a line of its own.
 LISTED_SECONDS = 3.0
 REST = "*"
+#: Seconds of a CI worker for one of a worker on the developer's machine (the modules of the file in December 2026: 19 765 s there, 12 212 s here).
+LOCAL_FACTOR = 1.62
 
 _STAMP = r"(\S+)Z "
 _RUNNER = re.compile(_STAMP + r"runner: \d+ logical")
 _START = re.compile(_STAMP + r"(tests/\S+?\.py::.*?) *$")
+_LOCAL = re.compile(r"([\d.]+)s (?:setup|call|teardown) +(tests/\S+?\.py::.*?) *$")
 _RESULT = re.compile(_STAMP + r"\[(gw\d+)\] \[ *\d+%\] [A-Z]+ (tests/\S+?\.py::.*?) *$")
 
 
@@ -103,6 +110,18 @@ def combined(jobs: list[dict[str, float]]) -> dict[str, dict[str, float]]:
     return {module: {**tests, REST: round(tests[REST], 1)} for module, tests in modules.items()}
 
 
+def add_local(data: dict, logs: list[str]) -> list[str]:
+    """Add the modules that the durations file *data* lacks, with the seconds of the ``--durations=0`` lines of the *logs*; returns them."""
+    seconds: dict[str, float] = defaultdict(float)
+    for line in "\n".join(logs).splitlines():
+        if match := _LOCAL.match(line):
+            seconds[match[2]] += float(match[1]) * LOCAL_FACTOR
+    new = {module: tests for module, tests in combined([seconds]).items() if module not in data["modules"] and (REPO / module).is_file()}
+    data["modules"] |= new
+    data["source"]["estimated"] = sorted({*data["source"].get("estimated", ()), *new})
+    return sorted(new)
+
+
 def file_text(source: dict, modules: dict[str, dict[str, float]]) -> str:
     """The text of the durations file: one line per module."""
     lines = ",\n".join(f"  {json.dumps(module)}: {json.dumps(modules[module])}" for module in sorted(modules))
@@ -137,10 +156,19 @@ def linux_shard_logs(run: str, folder: Path) -> tuple[str, list[Path]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("runs", nargs="+", metavar="run id", help=f"at least {MIN_RUNS} runs of the Tests workflows")
+    ap.add_argument("runs", nargs="*", metavar="run id", help=f"at least {MIN_RUNS} runs of the Tests workflows")
     ap.add_argument("--logs", type=Path, default=None, help="keep the logs in this folder, take those already there")
     ap.add_argument("-o", "--output", type=Path, default=OUTPUT)
+    ap.add_argument("--local", type=Path, nargs="+", default=None, metavar="LOG", help="add estimates of new modules from logs of pytest --durations=0")
     args = ap.parse_args(argv)
+    if args.local:
+        if args.runs:
+            ap.error("give runs or --local, not both")
+        data = json.loads(args.output.read_text(encoding="utf-8"))
+        new = add_local(data, [log.read_text(encoding="utf-8", errors="replace") for log in args.local])
+        args.output.write_text(file_text(data["source"], data["modules"]), encoding="utf-8", newline="\n")
+        print(f"{args.output}: {len(new)} modules added, {sum(sum(data['modules'][module].values()) for module in new):.0f} s")
+        return 0
     if len(set(args.runs)) < MIN_RUNS:
         ap.error(f"give at least {MIN_RUNS} different runs")
     with tempfile.TemporaryDirectory() as temporary:

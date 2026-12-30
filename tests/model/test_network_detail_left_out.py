@@ -71,8 +71,9 @@ def _integers(step) -> set[str]:
     return {name for name, var in step.solution._vars.items() if var.integer and var.frame.height}
 
 
-@pytest.mark.parametrize("unit", UNITS)
-@pytest.mark.parametrize("network", NETWORKS)
+@pytest.mark.parametrize("network, unit", [        # on a pull request each network level once and each unit level twice
+    pytest.param(network, unit, marks=() if i % len(UNITS) == k else pytest.mark.release_only, id=f"{network}-{unit}")
+    for i, network in enumerate(NETWORKS) for k, unit in enumerate(UNITS)])
 def test_every_network_level_beside_every_kind_of_unit_level(tmp_path_factory, network, unit) -> None:
     step = _step(tmp_path_factory, _model(**{NETWORK: network, UNIT: unit}))
     units, cost = NETWORKS[network]

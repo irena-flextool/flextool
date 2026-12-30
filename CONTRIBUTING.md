@@ -124,7 +124,8 @@ gh run list --workflow tests.yml --status success --limit 10
 python tools/ci_durations.py <run id> <run id> <run id>   # reads GitHub, writes tests/ci_durations.json
 ```
 A new test module needs no entry (it weighs a default per test); delete the entry
-of a module that you delete.
+of a module that you delete. Before the first run of a branch with many new modules,
+`python tools/ci_durations.py --local <log of pytest --durations=0>` adds estimates.
 
 Run a specific test file:
 ```bash
