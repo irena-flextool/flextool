@@ -296,7 +296,8 @@ as it was given, so a server address leads to none.
 One other read of the file is left in a run: the W-0490 check of the migration
 history (`update_flextool/value_list_history.py`), which must speak also for a
 database that the loader refuses. It goes in 5.0.0. A static guard keeps
-database code out of everything but the loader (`tests/test_invariant_guards.py`),
+database code out of everything but the loader, and holds the list of the files that call
+`load_input` (`tests/test_invariant_guards.py`),
 and `tests/input_data/test_run_input.py` counts the opens of a run. Tools that
 open a database themselves are outside this rule; their value functions are in
 `update_flextool/db_values.py`.

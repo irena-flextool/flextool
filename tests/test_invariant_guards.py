@@ -548,23 +548,50 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
 #: The code of a run that takes its input from ``InputData``, and in it the loader: the only files that may use the database.
 _RUN_CODE = ("flextool/engine", "flextool/input_derivation", "flextool/input_data", "flextool/spinedb_backend",
              "flextool/cli/cmd_run_flextool.py")
-_INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py"})
-_DB_PACKAGES = frozenset({"spinedb_api", "sqlalchemy", "sqlite3"})
-_DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only"})
-_DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items|fetch_all|query")
+_INPUT_LOADER = frozenset({"flextool/input_data/spine.py", "flextool/input_data/_time_series_maps.py",
+                           "flextool/input_data/_database_checks.py"})
+#: Packages for databases, and FlexTool's own modules that read values from one.
+_DB_MODULES = ("spinedb_api", "sqlalchemy", "sqlite3", "flextool.update_flextool.db_values", "flextool.gui.solve_reader")
+#: Functions that open a database or read an open one.
+_DB_OPENERS = frozenset({"DatabaseMapping", "database_mapping", "open_database_mapping", "open_read_only", "db_data_version",
+                         "read_data_version_ro"})
+#: Methods of a ``DatabaseMapping``.  (Its ``item`` and ``entities`` are left out: a frame and the input object have them too.)
+_DB_READ = re.compile(r"find_[a-z_]+|get_[a-z_]*items?|fetch_all|query|entity|parameter_value")
+#: The one load of a run, the function itself, and the load of each function that a caller without the run's input may call.
+_LOADS_THE_INPUT = frozenset({
+    "flextool/engine/solve/_orchestration/_entry.py", "flextool/input_data/__init__.py", "flextool/input_derivation/__init__.py",
+    "flextool/engine/input/_db_loader.py", "flextool/engine/input/_solve_config.py", "flextool/engine/input/_timeline.py",
+    "flextool/engine/input/_spinedb_reader/__init__.py"})
+
+
+def _called(node: ast.Call) -> str:
+    return getattr(node.func, "attr", None) or getattr(node.func, "id", "")
+
+
+def _loads(text: str) -> int:
+    return sum(isinstance(node, ast.Call) and _called(node) == "load_input" for node in ast.walk(ast.parse(text)))
 
 
 def _database_uses(text: str) -> list[str]:
-    """What in the source *text* touches a database: imports of its packages, openers, and calls of its read methods."""
+    """What in the source *text* touches a database: imports of its packages (also by name) and of what reads one, openers,
+    and calls of its read methods."""
+    def of_a_database(name: str) -> bool:
+        return any(name == module or name.startswith(f"{module}.") for module in _DB_MODULES)
+
     uses = []
     for node in ast.walk(ast.parse(text)):
         if isinstance(node, ast.Import):
-            found = [alias.name for alias in node.names if alias.name.split(".")[0] in _DB_PACKAGES]
+            found = [alias.name for alias in node.names if of_a_database(alias.name)]
         elif isinstance(node, ast.ImportFrom):
-            found = ([node.module] if (node.module or "").split(".")[0] in _DB_PACKAGES
-                     else [alias.name for alias in node.names if alias.name in _DB_OPENERS])
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            found = [node.func.attr] if node.func.attr in _DB_OPENERS or _DB_READ.fullmatch(node.func.attr) else []
+            found = [alias.name for alias in node.names
+                     if alias.name in _DB_OPENERS or of_a_database(f"{node.module}.{alias.name}")]
+        elif isinstance(node, ast.Call):
+            called = _called(node)
+            if called in ("import_module", "__import__"):
+                found = [text.value for text in node.args[:1] if isinstance(text, ast.Constant) and of_a_database(str(text.value))]
+            else:
+                found = [called] if isinstance(node.func, ast.Attribute) and (
+                    called in _DB_OPENERS or _DB_READ.fullmatch(called)) else []
         else:
             continue
         uses += [f"{node.lineno}: {name}" for name in found]
@@ -583,6 +610,13 @@ def test_a_run_reads_the_input_database_only_in_the_loader():
     assert not idle, f"These files do not use the database: take them off _INPUT_LOADER: {idle}"
 
 
+def test_a_run_loads_its_input_in_one_place():
+    loads = {path.relative_to(ROOT).as_posix(): _loads(path.read_text(encoding="utf-8")) for path in _tracked_python(*_RUN_CODE)}
+    assert {file: count for file, count in loads.items() if count} == dict.fromkeys(_LOADS_THE_INPUT, 1), (
+        "load_input reads the whole database again: a function of a run takes the InputData that the run has.  Only the files of "
+        "_LOADS_THE_INPUT call it, once each.")
+
+
 @pytest.mark.parametrize("text", [
     "import spinedb_api as api\n",
     "def f():\n    from spinedb_api.parameter_value import Map\n",
@@ -592,6 +626,14 @@ def test_a_run_reads_the_input_database_only_in_the_loader():
     "def f(db):\n    return db.get_parameter_value_items()\n",
     "def f(db):\n    db.fetch_all('entity')\n",
     "def f(db_handle, url):\n    return db_handle.open_database_mapping(url)\n",
+    "from flextool.gui.solve_reader import read_scenario_solves\n",
+    "from flextool.update_flextool import db_values\n",
+    "from flextool.update_flextool.db_values import params_to_dict\n",
+    "from flextool.update_flextool.data_version import db_data_version\n",
+    "def f(db):\n    return db.get_item('entity', id=1)\n",
+    "def f(db):\n    return db.entity(entity_class_name='node', name='west')\n",
+    "def f(db):\n    return db.parameter_value(entity_class_name='node')\n",
+    "import importlib\napi = importlib.import_module('spinedb_api.filters')\n",
 ])
 def test_a_read_of_the_database_is_found(text):
     assert _database_uses(text)
@@ -601,6 +643,9 @@ def test_code_that_reads_the_input_object_is_not_refused():
     assert not _database_uses(
         '"""Uses no spinedb_api."""\nfrom flextool.input_data import load_input\n\n\ndef f(data):\n'
         "    # not db.find_entities()\n    return data.values('node', 'inflow'), data.entities('node')\n")
+    assert not _database_uses(
+        "from flextool.update_flextool.data_version import newer_version_message\nimport_module('polars')\n"
+        "def f(value, frame):\n    return value.entity[0], frame.item(), frame.get_column('entity')\n")
 
 
 #: pandas and pyarrow, and what of polars needs one of them (its conversions, and the readers and writers that use them).

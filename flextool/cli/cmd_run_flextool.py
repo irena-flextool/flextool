@@ -36,9 +36,8 @@ from flextool.run_options import RunOptions
 from flextool._solver_config_source import resolve_solver_config_source
 from flextool._thread_budget import header_text, peek_mismatch
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
-from flextool.update_flextool.db_handle import database_url, scenario_names, shown_url, url_filters
+from flextool.update_flextool.db_handle import DatabaseServerError, database_url, scenario_names, shown_url, url_filters
 from flextool.sqlite_url import as_db_url, sqlite_file_path
-from spinedb_api import SpineDBAPIError
 
 # Start the memory sampler as the first statement after imports.  The
 # few hundred ms of import-cascade RSS that precede this point are not
@@ -996,7 +995,7 @@ def main():
     # the results and of the solver options follow from the URL as it was given.
     try:
         args.database_url = database_url(input_db_url)
-    except SpineDBAPIError as exc:
+    except DatabaseServerError as exc:
         logging.error("%s", exc)
         sys.exit(1)
 

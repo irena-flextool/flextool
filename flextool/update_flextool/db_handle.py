@@ -48,13 +48,17 @@ from flextool.sqlite_url import (
 _SELECTION_FILTERS = frozenset({SCENARIO_FILTER_TYPE, ALTERNATIVE_FILTER_TYPE})
 
 
+class DatabaseServerError(SpineDBAPIError):
+    """The Spine DB server at an address does not answer."""
+
+
 def database_url(url: str) -> str:
     """The URL, with its filters, of the database behind *url* when that is the address of a Spine DB server
-    (``http://...``, from Spine Toolbox); any other *url* as it is."""
+    (``http://...``, from Spine Toolbox); any other *url* as it is.  Raises :class:`DatabaseServerError`."""
     try:
         return get_db_url_from_server(url)
     except OSError as exc:
-        raise SpineDBAPIError(f"The Spine database server {url} does not answer: {exc}") from exc
+        raise DatabaseServerError(f"The Spine database server {url} does not answer: {exc}") from exc
 
 
 def shown_url(url: str) -> str:
