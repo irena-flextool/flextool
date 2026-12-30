@@ -25,6 +25,7 @@ value is negative; its demand magnitude is ``|value|``.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 import spinedb_api as api
@@ -32,6 +33,7 @@ from spinedb_api import DatabaseMapping
 
 from flextool.engine.input._db_reader import DictMode, params_to_dict
 from flextool.engine.preprocess.params._existing import _INVEST_NOT_ALLOWED
+from flextool.input_derivation._fixed_flow_share import given_shares, shares_in_use
 from flextool.representative_periods._built_in_storages import built_in_storages
 
 # The schema default of ``unit__node__profile.profile_method``. A unit whose
@@ -62,6 +64,8 @@ class VreUnit:
             (``not_allowed`` and the retire-only methods). This is exactly the
             engine's ``entityInvest`` membership test, kept canonical by
             importing that set.
+        shares: ``{node: share}`` of a unit whose ``fixed_flow_share`` splits its
+            output over several nodes; empty for one that is at ``node`` alone.
     """
 
     node: str
@@ -69,6 +73,13 @@ class VreUnit:
     existing_cap: float
     unitsize: float
     investable: bool
+    shares: dict[str, float] = field(default_factory=dict)
+
+    def share_at(self, nodes: Collection[str]) -> float:
+        """The part of the unit's output that goes to *nodes*."""
+        if self.shares:
+            return sum(share for node, share in self.shares.items() if node in nodes)
+        return 1.0 if self.node in nodes else 0.0
 
 
 @dataclass
@@ -204,6 +215,8 @@ def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
     A unit with several upper-limit arcs keeps the FIRST in sorted
     ``(unit, node, profile)`` order (deterministic); such multi-arc VRE units
     are rare in FlexTool models (a VRE unit is one output node + one profile).
+    A ``fixed_flow_share`` splits the output over the nodes that have one: a
+    profile at one of them is for all of them, as in the model.
     Returns a dict keyed by unit name, in sorted order.
     """
     # profile_method values keyed by the (unit, node, profile) byname tuple.
@@ -223,6 +236,8 @@ def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
     invest_raw = params_to_dict(
         db=db, cl="unit", par="invest_method", mode=DictMode.DICT
     )
+
+    split = shares_in_use(given_shares(db, "output"))
 
     # Sorted (unit, node, profile) arcs → first upper-limit arc per unit.
     arcs = sorted(
@@ -252,6 +267,7 @@ def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
             # usable divisor. Unused by the net-load math.
             unitsize=unitsize if unitsize is not None else 1.0,
             investable=invest_method not in _INVEST_NOT_ALLOWED,
+            shares=split.get(unit, {}) if node in split.get(unit, {}) else {},
         )
     # Re-key in sorted unit order for deterministic iteration downstream.
     return {u: vre[u] for u in sorted(vre)}

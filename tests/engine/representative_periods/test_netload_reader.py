@@ -7,6 +7,7 @@ reader returns the right aggregation units, VRE set (including the default
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -184,6 +185,30 @@ def test_reader_end_to_end_builds_matrix(netload_db: str):
     assert names == ["n_load", "n_vre"]
     assert n_base == 2
     assert C.shape == (4, 2)
+
+
+def test_a_split_unit_gives_each_node_its_share(tmp_path: Path) -> None:
+    """100 MW of wind, profile 0.5 and 1 at A only, with ``fixed_flow_share`` 0.6 at A and 0.4 at B: 30 and 60 MW at A, 20 and 40 at B.  Demands of 100 and 130 at A and of 100 and
+    120 at B leave 70 and 80 MW in both steps, which is a series without a change: 0.  Demand matching: a MW gives 0.6 · 1.5 = 0.9 MWh at A and 0.6 at B, so for 230 and 220 MWh B asks for
+    the most, 220 / 0.6 MW."""
+    from flextool.representative_periods.netload import build_netload_matrix, demand_match_default_caps
+
+    keys = ["t1", "t2"]
+    nodes = [["node", [n]] for n in "AB"]
+    arcs = [["unit__outputNode", ["wind", n]] for n in "AB"]
+    url = new_db(tmp_path / "split.sqlite", alternatives=[["base", ""]],
+                 entities=[*nodes, ["profile", ["p"]], ["unit", ["wind"]], ["timeline", ["main"]], *arcs, ["unit__node__profile", ["wind", "A", "p"]]],
+                 parameter_values=[*(["node", n, "inflow", Map(keys, [-100.0, -mw]), "base"] for n, mw in (("A", 130.0), ("B", 120.0))), ["profile", "p", "profile", Map(keys, [0.5, 1.0]), "base"],
+                                   ["timeline", "main", "timestep_duration", Map(keys, [1.0, 1.0]), "base"], ["unit", "wind", "existing", 100.0, "base"],
+                                   *(["unit__outputNode", ["wind", n], "fixed_flow_share", share, "base"] for n, share in (("A", 0.6), ("B", 0.4)))])
+    with open_database_mapping(url) as db:
+        inputs = read_netload_inputs(db)
+    wind = inputs.vre["wind"]
+    assert (wind.share_at({"A"}), wind.share_at({"B"}), wind.share_at({"A", "B"})) == pytest.approx((0.6, 0.4, 1.0))
+    matrix, _periods, names = build_netload_matrix(inputs, {"wind": 100.0}, keys, 1)
+    assert names == ["A", "B"] and matrix.tolist() == [[0.0, 0.0], [0.0, 0.0]]
+    investable = replace(inputs, vre={"wind": replace(wind, existing_cap=0.0, investable=True)})
+    assert demand_match_default_caps(investable, keys) == {"wind": pytest.approx(220.0 / 0.6)}
 
 
 def test_unit_count_note_skips_unset_virtual_unitsize(capsys):
