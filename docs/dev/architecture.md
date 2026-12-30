@@ -39,8 +39,8 @@ provide the two user-facing GUIs.
 flowchart LR
   excel["Excel / ODS / CSV<br/>+ old FlexTool .xlsm"] --> spdb
   manual["Spine DB editor"] --> spdb[("Spine input DB")]
-  spdb --> backend["SpineDBBackend<br/>(EAV → polars frames)"]
-  backend --> derive["input_derivation<br/>(once per run)"]
+  spdb --> input["InputData<br/>(the scenario's input)"]
+  input --> derive["input_derivation<br/>(once per run)"]
   derive --> provider["FlexDataProvider<br/>(in-memory transport)"]
   provider --> solvetime["per-solve emit + FlexData<br/>(engine.preprocess)"]
   solvetime --> build["engine.build_flextool<br/>(polar_high.Problem)"]
@@ -54,7 +54,7 @@ flowchart LR
 
 Key invariants:
 
-- **One backend.** `SpineDBBackend` is the only input backend. Everything
+- **One input format.** A run reads its input from a Spine DB. Everything
   upstream (Excel, ODS, CSV, old `.xlsm`) is converted to a Spine DB
   before the engine sees it.
 - **Lazy polars, in-memory.** Frames stay as `LazyFrame` until they reach
@@ -269,33 +269,14 @@ README.md, CHANGELOG.md
 
 ## Module details
 
-### `flextool/spinedb_backend/` — the input API
+### `flextool/spinedb_backend/` — the database's rows
 
-`SpineDBBackend` is the sole materialiser between the Spine database and
-the rest of the engine. It owns the EAV-to-tabular transformation: every
-method returns a canonical-schema `polars.DataFrame`, and no method writes
-to disk. The caller stack is:
-
-```
-SpineDB → SpineDBBackend → input_derivation → FlexDataProvider → cascade
-```
-
-Key surface:
-
-- `SpineDBBackend.find_entities(entity_class, ...)` — entity rows.
-- `SpineDBBackend.parameter_values_many(specs)` — the all-text frame of
-  each `_PARAMETER_SPECS` entry (`parameter_values(**spec)` for one).
-- `SpineDBBackend.default_values(...)` — default-value lookups for
-  cascade fallbacks.
-
-Memory on large inputs: the scenario's parameter values are read once
-into a `(class, parameter)` index; each `(class, parameter)` is read once
-for all the specs that use it and each value decoded once, without
-spinedb-api's per-item parse cache (`decode_value`), so no parsed series
-outlives its read.  A spec's rows are held as text columns and moved to a
-polars frame when their `(class, parameter)` has been read (or every
-200 000 rows within one).  A value that does not decode, or a type no
-spec writes, is an input error raised in the spec's value order.
+`SpineDBBackend` passes the scenario's entities, values and definitions
+through (`find_entities`, `find_parameter_values`,
+`find_parameter_definitions`) to the input derivations that still read the
+database: process method, DC power flow, N-1, piecewise curves and
+commodity ladders. The axis names (`_axis_enums.py`) are made here too.
+Everything else of a run reads the input object below.
 
 ### `flextool/input_data/` — the input as FlexTool's own object
 

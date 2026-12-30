@@ -50,7 +50,7 @@ def _read_co2_capped_groups(
 
     Provider-only — returns an empty set if
     the Provider doesn't carry the frame.  Cascade callers always
-    populate the Provider with the SpineDBBackend spec output.
+    populate the Provider with the frames of the spec lists.
     """
     if provider is None or not provider.has("input/group__co2_method"):
         return set()

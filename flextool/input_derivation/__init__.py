@@ -1,8 +1,8 @@
-"""SpineDBBackend output → :class:`FlexDataProvider`.
+"""The run's input → :class:`FlexDataProvider`.
 
-The :mod:`input_derivation` tier sits between
-:mod:`flextool.spinedb_backend` (raw EAV → polars materialisation) and
-the in-cascade :class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
+The :mod:`input_derivation` tier sits between the run's input
+(:class:`flextool.input_data.InputData`) and the in-cascade
+:class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
 that the rest of the engine consumes.
 
 Architecture
@@ -10,11 +10,13 @@ Architecture
 
 ::
 
-    SpineDB → SpineDBBackend → input_derivation → FlexDataProvider → cascade
+    SpineDB → InputData → input_derivation → FlexDataProvider → cascade
 
-A derivation in this package reads its raw inputs **through the
-:class:`SpineDBBackend`** (or, for derivations that compose other
-derivation outputs, the Provider) and emits one or more canonical-
+The input checks and the frames of the spec lists
+(:mod:`._input_frames`) read the :class:`~flextool.input_data.InputData`.
+The other derivations still read their raw inputs through the
+:class:`SpineDBBackend` (or, when they compose other derivation outputs,
+the Provider).  Each emits one or more canonical-
 schema :class:`polars.DataFrame` objects to the Provider via
 ``provider.put(key, frame)``.
 
@@ -38,7 +40,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 import spinedb_api as api
@@ -51,6 +53,7 @@ from flextool.input_data import load_input
 if TYPE_CHECKING:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.input_data import InputData
+    from flextool.input_derivation._input_frames import InputFrames
 
 
 __all__ = ["run"]
@@ -85,21 +88,21 @@ def _timestep_keyed_drops() -> dict[str, tuple[list[str], str, frozenset[str]]]:
     }
 
 
-def _drop_timestep_keyed_rows(backend, kwargs: dict, frame: pl.DataFrame, *, key_cols: list[str],
+def _drop_timestep_keyed_rows(frames: InputFrames, spec: dict[str, Any], frame: pl.DataFrame, *, key_cols: list[str],
                               param_col: str, drop_keys: frozenset[str], timesteps: list[str]) -> pl.DataFrame:
-    """``frame`` (a period spec read with ``kwargs``) without its rows whose ``period`` is a time step and whose
+    """``frame`` (of the period *spec*) without its rows whose ``period`` is a time step and whose
     ``param_col`` is in ``drop_keys``.
 
     The period twins of time-series parameters (``pd_process`` / ``pd_node`` / ``pd_process_sink`` /
     ``pd_process_source`` next to their ``pt_*`` specs) also catch silent-``x`` time maps.  A timestep is never a
     period, so those rows would only pollute ``periodAll`` and be copied into the per-roll period lookups.  An
     explicitly period-labelled row (``index_name: "period"``) is never a silent-``x`` leak even when its key
-    happens to also be a timestep name (#76): the spec is re-read filtered to that index and any row it names is
+    happens to also be a timestep name (#76): the frame of that index alone is made too and any row it names is
     kept."""
     drop = pl.col(param_col).is_in(list(drop_keys)) & pl.col("period").is_in(timesteps)
     if not frame.select(drop.any()).item():
         return frame
-    explicit_period = backend.parameter_values(**{**kwargs, "filter_in_index": "period"})
+    explicit_period = frames.values(**{**spec, "filter_in_index": "period"})
     is_explicit = (
         frame.join(
             explicit_period.select(key_cols).unique().with_columns(pl.lit(True).alias("__explicit")),
@@ -182,15 +185,17 @@ def run(
     input_data
         The run's input as :func:`flextool.input_data.load_input` made it
         (the scenario of *scenario_name*); loaded here when ``None``.
-        Every check reads it; the derivations that do not yet take the DB
-        mapping.
+        The checks and the frames of the spec lists are made from it; the
+        derivations still take the DB mapping.
     """
     from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_derivation._input_frames import InputFrames
     from flextool.input_derivation._specs import (
         _ENTITY_SPECS,
         _PARAMETER_SPECS,
         _DEFAULT_VALUES_SPECS,
     )
+    from flextool.engine.input._input_steps import without_startup_only_arcs
     from flextool.engine.input._storage_step import with_storages
     from flextool.input_derivation._validators import (
         validate_timeline_timestep_duration,
@@ -264,38 +269,32 @@ def run(
         input_data = load_input(db_url, scenario_name, logger=logger)
 
     def _do(db) -> None:
-        # The storage view: the backend and the derivations read the storages as the engine models them.
+        # The storage view of the backend, which the derivations read.
         from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
         # Values of a type the parameter does not take, before the storage view or any check reads a value.
         validate_value_types(input_data)
         db = StorageViewMapping(db)
-        # Step 1 — SpineDBBackend spec loops.
+        # The input with the storages as the engine models them; the frames do without the hidden start-up arcs too.
+        modelled, view = with_storages(input_data)
+        frames = InputFrames(without_startup_only_arcs(modelled)[0])
         backend = SpineDBBackend.__new__(SpineDBBackend)
         backend._db = db                              # type: ignore[attr-defined]
         backend._api = api                            # type: ignore[attr-defined]
         backend._scenario_name = scenario_name        # type: ignore[attr-defined]
 
+        # Step 1 — the frames of the spec lists.
         for spec in _DEFAULT_VALUES_SPECS:
-            frame = backend.parameter_defaults(
-                cl_pars=spec["cl_pars"],
-                header=spec["header"],
-                filter_in_type=spec.get("filter_in_type"),
-            )
-            provider.put(_provider_key(spec["filename"]), frame)
+            provider.put(_provider_key(spec["filename"]), frames.defaults(
+                cl_pars=spec["cl_pars"], header=spec["header"], filter_in_type=spec.get("filter_in_type")))
 
         for spec in _ENTITY_SPECS:
-            frame = backend.entities(
-                classes=spec.classes,
-                header=spec.header,
-                entity_dimens=spec.entity_dimens,
-            )
-            provider.put(_provider_key(spec.filename), frame)
+            provider.put(_provider_key(spec.filename), frames.entities(
+                classes=spec.classes, header=spec.header, entity_dimens=spec.entity_dimens))
 
         # The checks of the input values report together: one FlexToolConfigError with the errors of all of them
         # (their warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
         # The storage input errors and warnings are StorageViewMapping's, above: this one repeats none.
-        modelled, view = with_storages(input_data)
         facts = TimeFacts(input_data)
         _raise_together((
             lambda: validate_timeline_timestep_duration(input_data, facts),
@@ -316,17 +315,16 @@ def run(
         # frames carry).
         timesteps = sorted(facts.timesteps)
         timestep_keyed_drops = _timestep_keyed_drops()
-        spec_kwargs = [{k: v for k, v in spec.items() if k != "filename"} for spec in _PARAMETER_SPECS]
-        # One pass per (class, parameter) for all the specs that read it.
-        spec_frames = backend.parameter_values_many(spec_kwargs)
-        for spec, kwargs, frame in zip(_PARAMETER_SPECS, spec_kwargs, spec_frames):
-            drop = timestep_keyed_drops.get(spec["filename"])
+        for named in _PARAMETER_SPECS:
+            spec = {k: v for k, v in named.items() if k != "filename"}
+            frame = frames.values(**spec)
+            drop = timestep_keyed_drops.get(named["filename"])
             if drop is not None:
                 key_cols, param_col, drop_keys = drop
                 frame = _drop_timestep_keyed_rows(
-                    backend, kwargs, frame, key_cols=key_cols, param_col=param_col, drop_keys=drop_keys,
+                    frames, spec, frame, key_cols=key_cols, param_col=param_col, drop_keys=drop_keys,
                     timesteps=timesteps)
-            provider.put(_provider_key(spec["filename"]), frame)
+            provider.put(_provider_key(named["filename"]), frame)
         provider.put(INPUT_PROCESS_WHOLE_UNITS, pl.DataFrame(
             {"process": [e for cls in WHOLE_UNIT_CLASSES for e in whole_unit_entities(input_data, cls)]},
             schema={"process": pl.Utf8}))

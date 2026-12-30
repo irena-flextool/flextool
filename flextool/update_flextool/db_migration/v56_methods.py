@@ -361,8 +361,8 @@ def _migrate_v56(db) -> None:
     # compatibility.py shim which auto-collapses
     # ``is_active`` parameter_values back to
     # entity_alternative on every commit.  Engine wire-up
-    # lives in SpineDBBackend.find_entities / entities /
-    # parameter_values and SpineDbReader.
+    # lives in SpineDBBackend.find_entities and
+    # SpineDbReader.
     _migrate_v56_reactivate_is_enabled_parameter(db)
 
 
@@ -1130,8 +1130,7 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
     --------------
 
     :meth:`flextool.spinedb_backend._backend.SpineDBBackend.find_entities`
-    / :meth:`SpineDBBackend.entities` / :meth:`parameter_values`
-    post-filter the three classes by ``is_enabled != "no"`` resolved
+    post-filters the three classes by ``is_enabled != "no"`` resolved
     against the active scenario.  Likewise
     :class:`flextool.engine.input._spinedb_reader.SpineDbReader`
     drops disabled entities from its per-class caches at construction

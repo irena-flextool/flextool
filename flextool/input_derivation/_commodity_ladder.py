@@ -125,8 +125,8 @@ def _collect_periods(backend, provider, api) -> tuple[list[str], bool]:
     -------
 
     Provider-first: the ``input/periods_available`` key is populated by
-    :meth:`SpineDBBackend.parameter_values` during the
-    ``_PARAMETER_SPECS`` pass for ``model.periods_available``.  DB
+    :meth:`~flextool.input_derivation._input_frames.InputFrames.values`
+    during the ``_PARAMETER_SPECS`` pass for ``model.periods_available``.  DB
     fallbacks (in order) cover the case where the parameter is set as a
     raw map or where periods come exclusively from
     ``solve.period_timeset`` -- or, for a solve without one, from its

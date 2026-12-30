@@ -26,7 +26,6 @@ from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder, scalar_type
 from flextool.input_data._data import TIME_SERIES, ArrayValue, ByName, InputData, MapValue, ParameterKey, UnreadValue
-from flextool.spinedb_backend._backend import _unreadable_value_error
 from flextool.spinedb_backend._time_series_maps import _as_map_json
 from flextool.update_flextool.db_handle import open_read_only, url_filters
 from flextool.update_flextool.shipped_schema import shipped_schema
@@ -339,15 +338,14 @@ class _Reader:
                 value, type_, origin = self._parsed(stored, stored_type)
                 self._builder.add_value(*key, byname, alternative, value, type_, origin)
             except _DECODE_ERRORS as exc:
-                raise _unreadable_value_error(
-                    {
-                        "entity_class_name": key[0],
-                        "entity_byname": byname,
-                        "alternative_name": alternative,
-                        "parameter_definition_name": key[1],
-                        "type": stored_type,
-                    },
-                    _spine_error(stored, stored_type) or exc,
+                raise FlexToolConfigError(
+                    "Input data found in a parameter could not be read."
+                    f"\nEntity class: {key[0]}"
+                    f"\nEntity: {','.join(byname)}"
+                    f"\nAlternative: {alternative}"
+                    f"\nParameter: {key[1]}"
+                    f"\nParameter type: {stored_type}"
+                    f"\nReason: {_spine_error(stored, stored_type) or exc}"
                 ) from exc
 
     def _read_whole_parameter(self, key: ParameterKey, heads: Sequence[_Head]) -> None:

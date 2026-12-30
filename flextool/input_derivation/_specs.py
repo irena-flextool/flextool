@@ -1,7 +1,6 @@
-"""Specification tables for the SpineDB → Provider pipeline.
+"""Specification tables of the frames made from the run's input.
 
-This module holds the canonical EAV → tabular materialiser
-specifications (``_ENTITY_SPECS``, ``_PARAMETER_SPECS``,
+This module holds the specifications (``_ENTITY_SPECS``, ``_PARAMETER_SPECS``,
 ``_DEFAULT_VALUES_SPECS``) that :func:`flextool.input_derivation.run`
 loops over, and the ``METHODS_MAPPING`` lookup.
 
@@ -9,9 +8,8 @@ Related modules:
 
 * :mod:`flextool.input_derivation` — the run-time entry point;
 * :mod:`flextool.input_derivation._validators` — the input checks;
-* :mod:`flextool.spinedb_backend` — the EAV → polars materialisers
-  (``SpineDBBackend.entities`` / ``parameter_values`` /
-  ``parameter_defaults``);
+* :mod:`flextool.input_derivation._input_frames` — makes the frames
+  (``InputFrames.defaults`` / ``entities`` / ``values``);
 * :mod:`flextool.engine.preprocess.emit` — the polars writers that
   consume the materialised frames and emit derived ``solve_data/``
   frames.
@@ -203,7 +201,7 @@ _PARAMETER_SPECS: list[dict] = [
         # Additive energy margin [MWh] — SCALAR (constant) only.  The
         # ``["float"]`` filter is load-bearing: without it a period /
         # period-time Map written to this param would be silently mangled
-        # here (``_rows_to_frame`` truncates the flattened map row to this
+        # here (a row of the map is cut to this
         # 2-col header, dropping the time axis and value).  Map-shaped
         # adders ingest through the ``pd_``/``pdt_`` specs below; the
         # emitter (_energy_margin_adder) reads all three files and

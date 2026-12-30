@@ -2,8 +2,8 @@
 
 The rules are :mod:`._storage_view`'s (:func:`~._storage_view.build_storage_view`); here they are applied to the run's
 :class:`~flextool.input_data.InputData`, which knows neither storages nor the engine: a step that carries an engine rule
-lives in the engine, and makes the new object with :class:`~flextool.input_data.InputChange`.  The input derivation
-applies the same rules through ``spinedb_backend._storage_view_mapping``.
+lives in the engine, and makes the new object with :class:`~flextool.input_data.InputChange`.  The input
+derivations that still read the database get the same rules through ``spinedb_backend._storage_view_mapping``.
 """
 from __future__ import annotations
 
@@ -162,10 +162,8 @@ def _storage_parameters(change: InputChange, data: InputData, view: StorageView)
             change.add_value("node", name, (part.state,), value)
     state_nodes = set(state_of.values())
     change.remove_values("node", "node_type", state_nodes)
-    in_order = [*data.entities("node"), *((part.state,) for part in view.built_in.values())]
-    for node in in_order:
-        if node in state_nodes:
-            change.add_value("node", "node_type", node, "storage")
+    for node in sorted(state_nodes):
+        change.add_value("node", "node_type", node, "storage")
 
 
 def _profile_links(change: InputChange, data: InputData, view: StorageView) -> None:
@@ -210,8 +208,7 @@ def _profile_links(change: InputChange, data: InputData, view: StorageView) -> N
 def _reserve_links(change: InputChange, data: InputData, view: StorageView) -> None:
     """The reserve links, on the internal connection (the storage's explicit values; the classes' defaults are the
     same)."""
-    links = {link: view.reserve_links[link] for link in data.entities(STORAGE_RESERVE_CLASS)
-             if link in view.reserve_links}
+    links = view.reserve_links
     for elements in links.values():
         change.add_entity(CONNECTION_RESERVE_CLASS, elements)
     for name in _parameters(data, STORAGE_RESERVE_CLASS) if links else ():
