@@ -670,8 +670,10 @@ def build_axis_enums(
             vocab = _entity_names(backend, src)
             if axis.name == "f" and vocab:
                 # The profiles of units with a fixed_flow_share, times the share.
-                from flextool.input_derivation._fixed_flow_share import shared_profile_names
-                vocab = vocab + shared_profile_names(backend, vocab)
+                from flextool.input_derivation._fixed_flow_share import PARAMETER, SIDES, shared_profile_names
+                given = [{tuple(pv["entity_byname"]): pv["parsed_value"] for pv in backend.find_parameter_values(
+                    entity_class_name=cls, parameter_definition_name=PARAMETER) if pv["type"] is not None} for cls in SIDES.values()]
+                vocab = vocab + shared_profile_names(given, vocab)
         elif st == "entity_class_union":
             members: list[str] = []
             for cls in src or []:
@@ -767,8 +769,7 @@ def build_scenario_axis_enums(
 
     The vocabulary covers the entities and parameter keys active in *scenario* (a ``SpineDBBackend`` opened
     with the scenario filter), with the storages as the engine models them: the storage view
-    (:class:`~flextool.spinedb_backend._storage_view_mapping.StorageViewMapping`, as ``input_derivation.run`` reads
-    the database) adds a built-in storage's internal state node and flow connection.  A run in axis-Enum mode
+    (:class:`~flextool.spinedb_backend._storage_view_mapping.StorageViewMapping`) adds a built-in storage's internal state node and flow connection.  A run in axis-Enum mode
     sets both on its ``FlexDataProvider`` (``provider.axis_enums`` / ``provider.contract``); ``load_flextool`` and
     the cascade reader then cast every axis column to these Enums.  *input_data* is the run's input, whose value types
     are checked first; loaded here when ``None``.

@@ -11,6 +11,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_step import with_storages
 from flextool.input_data import ClassInfo, Definition, InputBuilder, InputChange, InputData, MapValue, MapView, SharedRows
+from tests._support.coded_warnings import capture_coded
 
 CLASSES = {"node": (), "storage": (), "connection": (), "storage__node": ("storage", "node"),
            "connection__node__node": ("connection", "node", "node"), "profile": (),
@@ -132,6 +133,15 @@ def test_the_input_errors_are_raised_by_the_step():
     data = _input({"bat": {"storage_method": "node_is_the_storage"}}, [("bat", "x")], {"x": {}})
     with pytest.raises(FlexToolConfigError, match="storage bat has no unit_size_energy above 0"):
         with_storages(data)
+
+
+@pytest.mark.parametrize("asked", [{}, {"warn": True}], ids=["silent", "warn"])
+def test_the_step_warns_only_when_asked(asked):
+    """The input derivation asks for the warnings of the storages, the engine's reader of the same input does not."""
+    data = _input({"idle": {"storage_method": "node_is_the_storage", "unit_size_energy": 1.0}}, [], {"x": {}})
+    with capture_coded() as got:
+        with_storages(data, **asked)
+    assert got.names("W-0313") == (["idle"] if asked else [])
 
 
 # -- the change itself ---------------------------------------------------------------------------------------

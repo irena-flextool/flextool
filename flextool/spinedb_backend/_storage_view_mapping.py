@@ -1,7 +1,8 @@
-"""The storage view (:mod:`flextool.engine.input._storage_view`) on the input-derivation route.
+"""The storage view (:mod:`flextool.engine.input._storage_view`) on a database mapping.
 
-:class:`StorageViewMapping` wraps the scenario-filtered ``DatabaseMapping`` that ``input_derivation.run`` hands to
-the :class:`~flextool.spinedb_backend.SpineDBBackend` and to the validators.  ``find_entities``,
+:class:`StorageViewMapping` wraps the scenario-filtered ``DatabaseMapping`` of the axis names (``_axis_enums``) and of
+the representative-period tools; a run's own input has its storages from
+:func:`~flextool.engine.input._storage_step.with_storages`.  ``find_entities``,
 ``find_parameter_values`` and ``find_parameter_definitions`` also return the node vocabulary the view projects the
 storages into; every other attribute is the mapping's own.  The projected items are plain mappings with the fields
 the readers use.

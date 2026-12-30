@@ -10,14 +10,13 @@ Architecture
 
 ::
 
-    SpineDB → InputData → input_derivation → FlexDataProvider → cascade
+    input database → InputData → input_derivation → FlexDataProvider → cascade
 
 The input checks, the frames of the spec lists
-(:mod:`._input_frames`), the DC power flow, the process method, the piecewise
-curves and the commodity ladders read the :class:`~flextool.input_data.InputData`
-(or, when they compose other derivation outputs, the Provider).  N-1 security
-still reads its raw inputs through the :class:`SpineDBBackend`.  Each emits one or more canonical-
-schema :class:`polars.DataFrame` objects to the Provider via
+(:mod:`._input_frames`) and every derivation read the
+:class:`~flextool.input_data.InputData` (or, when they compose other
+derivation outputs, the Provider); nothing here opens the database.  Each
+derivation emits one or more canonical-schema :class:`polars.DataFrame` objects to the Provider via
 ``provider.put(key, frame)``.
 
 **No disk writes.**  The derivation tier is purely in-memory; CSV
@@ -42,10 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import polars as pl
-import spinedb_api as api
 from flextool import run_warnings
-from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import load_input
 
@@ -139,7 +135,7 @@ def run(
     input_data: "InputData | None" = None,
 ) -> None:
     """Populate *provider* with the canonical ``input/`` + derivation
-    frames produced from the Spine database.
+    frames made from the run's input.
 
     Runs once per run, before the first solve; the per-solve work is
     :mod:`flextool.engine.preprocess.emit._solve_time`.
@@ -149,15 +145,17 @@ def run(
 
     1. **Spec loops and input checks** — the value types are checked
        first and alone (every value against the schema's type list, before
-       anything reads a value); the default-value and entity spec loops
+       anything reads a value), then the storages become the nodes and
+       connections that the engine models (their input errors stop the run
+       alone); the default-value and entity spec loops
        (``_DEFAULT_VALUES_SPECS``, ``_ENTITY_SPECS``) put their frames under
        ``input/<stem>``; the checks of the user's data (timeline durations,
        inflow and time-series keys, names, connection node pairs,
        constraint keys, period keys, profile links, basic sanity) run next
        and report together; then the parameter spec loop
        (``_PARAMETER_SPECS``).
-    2. **DB-driven derivations** — DC power flow and process method (each
-       stops the run alone: the later steps read their frames), then every
+    2. **Derivations** — DC power flow with its N-1 security and process
+       method (each stops the run alone: the later steps read their frames), then every
        remaining check (those that need the process method or the DC lines,
        and the group, membership and unit-of-measure checks), reporting
        together, then the commodity ladders (cumulative, annual, sets).
@@ -168,25 +166,23 @@ def run(
     Parameters
     ----------
     db_url
-        A Spine DB URL string (``sqlite:///...``), opened for the duration
-        of the call.
+        A Spine DB URL string (``sqlite:///...``), for a caller without
+        *input_data*.
     provider
         Cascade-input :class:`FlexDataProvider`.  All frames land here.
     logger
         Optional logger.  Defaults to ``logging.getLogger(__name__)``.
     scenario_name
-        Scenario filter applied to the DB mapping.  ``None``: the
-        scenario is that of the filter in *db_url*.
+        The scenario to load, with *db_url*.  ``None``: the scenario is
+        that of the filter in *db_url*.
     work_folder
         The run's work folder (the emitters' ``input`` and ``solve_data``
         folders are under it).  When ``None`` defaults to
         :func:`pathlib.Path.cwd`.
     input_data
-        The run's input as :func:`flextool.input_data.load_input` made it
-        (the scenario of *scenario_name*); loaded here when ``None``.
-        N-1 security still takes the DB mapping.
+        The run's input as :func:`flextool.input_data.load_input` made it;
+        loaded here from *db_url* and *scenario_name* when ``None``.
     """
-    from flextool.spinedb_backend import SpineDBBackend
     from flextool.input_derivation._input_frames import InputFrames
     from flextool.input_derivation._specs import (
         _ENTITY_SPECS,
@@ -267,21 +263,16 @@ def run(
     if input_data is None:
         input_data = load_input(db_url, scenario_name, logger=logger)
 
-    def _do(db) -> None:
-        # The storage view of the backend, which N-1 security reads.
-        from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
-
+    os.makedirs(wf / "input", exist_ok=True)
+    # The coded warnings of the pass (flextool.run_warnings) print one line per code when it ends.
+    with run_warnings.collecting():
         # Values of a type the parameter does not take, before the storage view or any check reads a value.
         validate_value_types(input_data)
-        db = StorageViewMapping(db)
-        # The input with the storages as the engine models them; the frames and the derivations do without the hidden
-        # start-up arcs too.
-        modelled, view = with_storages(input_data)
+        # The input with the storages as the engine models them, with their input errors and warnings; the frames and the
+        # derivations do without the hidden start-up arcs too.
+        modelled, view = with_storages(input_data, warn=True)
         ordinary = without_startup_only_arcs(modelled)[0]
         frames = InputFrames(ordinary)
-        backend = SpineDBBackend.__new__(SpineDBBackend)
-        backend._db = db                              # type: ignore[attr-defined]
-        backend._scenario_name = scenario_name        # type: ignore[attr-defined]
 
         # Step 1 — the frames of the spec lists.
         for spec in _DEFAULT_VALUES_SPECS:
@@ -294,7 +285,7 @@ def run(
 
         # The checks of the input values report together: one FlexToolConfigError with the errors of all of them
         # (their warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
-        # The storage input errors and warnings are StorageViewMapping's, above: this one repeats none.
+        # The storage input errors and warnings are those of with_storages, above: this one repeats none.
         facts = TimeFacts(input_data)
         _raise_together((
             lambda: validate_timeline_timestep_duration(input_data, facts),
@@ -333,13 +324,13 @@ def run(
         warn_profiles_as_percent(input_data)
         _mem("spine_db_read_end", "Spine DB loaded")
 
-        # Step 2 — DB-driven derivations.
-        ct_method_overrides = derive_dc_power_flow(ordinary, facts, provider, logger, backend)
+        # Step 2 — the derivations.
+        ct_method_overrides = derive_dc_power_flow(ordinary, facts, provider, logger)
         curves = parse_piecewise_curves(ordinary)
         # (A curve of an unknown period counts here: its error comes with the checks below.)
         derive_process_method(ordinary, provider, logger, ct_method_overrides=ct_method_overrides, curves=curves.frame)
         # The checks that read the process method or the DC power-flow lines (and the others that read the
-        # database only), together: one FlexToolConfigError with the errors of all of them, before the ladder
+        # input only), together: one FlexToolConfigError with the errors of all of them, before the ladder
         # derivations (which need validate_ladder_methods to have passed).
         _raise_together((
             lambda: validate_unit_input_shares(input_data),
@@ -386,20 +377,3 @@ def run(
         _leaf.emit_node_state_subsets(solve_data_dir, provider=provider)
 
         _mem("preprocessing_writers_end", "Preprocessing writers done")
-
-    scen_config = (
-        api.filters.scenario_filter.scenario_filter_config(scenario_name)
-        if scenario_name else None
-    )
-    with open_database_mapping(db_url) as db:
-        if scen_config is not None:
-            api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
-        read_time_series_as_maps(db)   # Spine time series are read as time maps
-        # Hot-load the DB: fetching upfront is faster than repeated
-        # parameter_value lookups.
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        os.makedirs(wf / "input", exist_ok=True)
-        # The coded warnings of the pass (flextool.run_warnings) print one line per code when it ends.
-        with run_warnings.collecting():
-            _do(db)

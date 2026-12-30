@@ -2,8 +2,8 @@
 
 The rules are :mod:`._storage_view`'s (:func:`~._storage_view.build_storage_view`); here they are applied to the run's
 :class:`~flextool.input_data.InputData`, which knows neither storages nor the engine: a step that carries an engine rule
-lives in the engine, and makes the new object with :class:`~flextool.input_data.InputChange`.  The input
-derivations that still read the database get the same rules through ``spinedb_backend._storage_view_mapping``.
+lives in the engine, and makes the new object with :class:`~flextool.input_data.InputChange`.  The axis names and the
+representative-period tools, which read a database, get the same rules through ``spinedb_backend._storage_view_mapping``.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ from flextool.input_data import InputChange, InputData
 ByName = tuple[str, ...]
 
 
-def with_storages(data: InputData) -> tuple[InputData, StorageView]:
+def with_storages(data: InputData, *, warn: bool = False) -> tuple[InputData, StorageView]:
     """*data* with the ``storage`` class in the node vocabulary the engine reads, and the view it was made by.
 
     The node that holds each storage's state (its node for ``node_is_the_storage``, the internal state node of a
@@ -60,9 +60,10 @@ def with_storages(data: InputData) -> tuple[InputData, StorageView]:
     ``connection__cost_sink`` and ``connection__coeff_sink`` (read by the model).
 
     The values keep their numbers and keys; a unit conversion and the square root of an efficiency make new numbers,
-    under the same keys.  Raises the input errors of the storages; warns of nothing (the input derivation, which reads
-    the same scenario, does)."""
-    view = _view_of(data)
+    under the same keys.  Raises the input errors of the storages.  *warn*: gives their warnings and notes too
+    (:func:`~._storage_view.build_storage_view`); the input derivation does, once in a run, and no other reader of the
+    same input."""
+    view = _view_of(data, warn)
     change = InputChange(data)
     for part in view.built_in.values():
         change.add_entity("node", (part.state,))
@@ -99,8 +100,8 @@ def _move(change: InputChange, data: InputData, source: tuple[str, str], target:
             change.add_value(*target, to[byname], converted, table.alternative_names[table.alternative[row]])
 
 
-def _view_of(data: InputData) -> StorageView:
-    """The view of the active storages of *data*."""
+def _view_of(data: InputData, warn: bool) -> StorageView:
+    """The view of the active storages of *data*, with its warnings when *warn*."""
     from flextool.engine.input._spinedb_reader import SpineDbReader
 
     def by_name(cls: str, name: str) -> dict[str, Any]:
@@ -137,7 +138,7 @@ def _view_of(data: InputData) -> StorageView:
         reserve_links=data.entities(STORAGE_RESERVE_CLASS),
         flow_group_links=data.entities(STORAGE_FLOW_GROUP_CLASS),
         held=held_storages(data.entities("group__storage"), holding_groups),
-        warn=False)
+        warn=warn)
 
 
 def _storage_parameters(change: InputChange, data: InputData, view: StorageView) -> None:

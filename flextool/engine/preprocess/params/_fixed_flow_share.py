@@ -47,9 +47,7 @@ def fixed_flow_shares(source: "InputSource") -> pl.DataFrame:
     def read() -> pl.DataFrame:
         rows = []
         for side in SIDES:
-            given: dict[str, dict[str, float]] = {}
-            for unit, node, share in _explicit(source, side, PARAMETER).iter_rows():
-                given.setdefault(unit, {})[node] = share
+            given = {(unit, node): share for unit, node, share in _explicit(source, side, PARAMETER).iter_rows()}
             rows += [(unit, side, node, share) for unit, shares in sorted(shares_in_use(given).items()) for node, share in shares.items()]
         return pl.DataFrame(rows, schema={"p": pl.Utf8, "side": pl.Utf8, "n": pl.Utf8, "share": pl.Float64}, orient="row")
     return _run_memo(source, ("fixed_flow_shares",), read)

@@ -1,7 +1,7 @@
 """``fixed_flow_share`` of the outputs and inputs of units: the shares as the model uses them, and their input errors.
 
 The engine reads the shares through :func:`shares_in_use` too (``engine/preprocess/params/_fixed_flow_share``), so that the checks and the model
-cannot differ."""
+cannot differ.  The functions take the shares of a side as plain values, ``{(unit, node): share}``: each caller reads its own source."""
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
@@ -21,11 +21,11 @@ SUM_TOLERANCE = 1e-3
 SMALLEST_SHARE = 1e-6
 
 
-def shares_in_use(given: "dict[str, dict[str, float]]") -> "dict[str, dict[str, float]]":
-    """``{unit: {node: share}}`` of one side as the model uses *given*: a share below :data:`SMALLEST_SHARE` is 0, and the others are scaled
+def shares_in_use(given: "Mapping[tuple[str, str], Any]") -> "dict[str, dict[str, float]]":
+    """``{unit: {node: share}}`` of one side as the model uses *given* ``{(unit, node): share}``: a share below :data:`SMALLEST_SHARE` is 0, and the others are scaled
     to add up to 1.  A unit with one share is left out: it has nothing to split."""
     out: dict[str, dict[str, float]] = {}
-    for unit, shares in given.items():
+    for unit, shares in _by_unit(given).items():
         kept = {node: share if share >= SMALLEST_SHARE else 0.0 for node, share in shares.items()}
         total = sum(kept.values())
         if len(kept) > 1 and total > 0.0:
@@ -41,16 +41,6 @@ def profile_name(profile: str, share: float, taken: Collection[str]) -> str:
     return name
 
 
-def _values(db, entity_class: str, parameter: str) -> "dict[tuple[str, str], object]":
-    return {tuple(pv["entity_byname"]): pv["parsed_value"]
-            for pv in db.find_parameter_values(entity_class_name=entity_class, parameter_definition_name=parameter) if pv["type"] is not None}
-
-
-def given_shares(db, side: str) -> "dict[str, dict[str, float]]":
-    """``{unit: {node: share}}`` of the *side* (:data:`SIDES`) as given."""
-    return _by_unit(_values(db, SIDES[side], PARAMETER))
-
-
 def _by_unit(values: "Mapping[tuple[str, str], Any]") -> "dict[str, dict[str, float]]":
     out: dict[str, dict[str, float]] = {}
     for (unit, node), share in values.items():
@@ -58,9 +48,9 @@ def _by_unit(values: "Mapping[tuple[str, str], Any]") -> "dict[str, dict[str, fl
     return out
 
 
-def shared_profile_names(db, profiles: Iterable[str]) -> list[str]:
-    """Every name that :func:`profile_name` can give the *profiles* of the database."""
-    found = {share for side in SIDES for shares in shares_in_use(given_shares(db, side)).values() for share in shares.values()}
+def shared_profile_names(given: "Iterable[Mapping[tuple[str, str], Any]]", profiles: Iterable[str]) -> list[str]:
+    """Every name that :func:`profile_name` can give the *profiles* of the database.  *given*: the shares of each side."""
+    found = {share for of_side in given for shares in shares_in_use(of_side).values() for share in shares.values()}
     names = set(profiles)
     return sorted(profile_name(profile, share, names) for profile in names for share in found)
 
@@ -98,4 +88,4 @@ def validate_fixed_flow_shares(data: InputData) -> None:
         raise FlexToolConfigError(f"Invalid {PARAMETER}:\n  " + "\n  ".join(errors))
 
 
-__all__ = ["PARAMETER", "SIDES", "given_shares", "profile_name", "shared_profile_names", "shares_in_use", "validate_fixed_flow_shares"]
+__all__ = ["PARAMETER", "SIDES", "profile_name", "shared_profile_names", "shares_in_use", "validate_fixed_flow_shares"]

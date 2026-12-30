@@ -2,14 +2,15 @@
 
 The engine models a storage through the classes it has always had: a node in ``nodeState`` holds the state, and
 the node's parameters carry the capacity, the investment and the state options.  This module is the one place that
-turns the scenario-resolved ``storage`` data into that vocabulary; both input routes apply it at load time, so
+turns the scenario-resolved ``storage`` data into that vocabulary; every reader of the input applies it first, so
 everything below (sets, ``_param_shapes``, cohorts, handoff, rolling, representative periods, stochastics) is
 unchanged:
 
-* the engine (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that
-  :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` reads is one with the storages as nodes);
-* the input derivation (``flextool.input_derivation.run``, through :class:`StorageViewMapping`, a proxy of the
-  scenario-filtered ``DatabaseMapping`` that the backend and the validators read).
+* a run (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that the input derivation
+  (``flextool.input_derivation.run``) and :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` read is one
+  with the storages as nodes);
+* the axis names and the representative-period tools (:class:`StorageViewMapping`, a proxy of the scenario-filtered
+  ``DatabaseMapping`` that they read).
 
 A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage__node``) becomes:
 

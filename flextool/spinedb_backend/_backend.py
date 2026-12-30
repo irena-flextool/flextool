@@ -1,8 +1,8 @@
-""":class:`SpineDBBackend` — the rows of a scenario for the input derivations.
+""":class:`SpineDBBackend` — the rows of a scenario for the axis names (``_axis_enums``).
 
 The backend opens a :class:`spinedb_api.DatabaseMapping`, applies the scenario filter and passes the mapping's
-``find_*`` calls through, without the arcs that the input derivation does not see.  The frames of the spec lists do not
-come from here: they are made from the run's input (:mod:`flextool.input_derivation._input_frames`).
+``find_*`` calls through, without the arcs that are no arcs of the model.  The rest of a run reads the run's input
+(:mod:`flextool.input_data`).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._timeline_rules import TimeStructure
 
 
-#: Classes with entities the input derivation does not see: the ``unit__inputNode`` arcs with
+#: Classes with entities that are left out: the ``unit__inputNode`` arcs with
 #: ``startup_input_method`` ``startup_only`` (not an arc of the model: the unit only takes start-up energy from the
 #: node; the engine reads it through ``SpineDbReader.startup_arcs``).  Entities switched off by an entity alternative
 #: are dropped by the scenario filter itself.
@@ -46,11 +46,6 @@ class SpineDBBackend:
             nodes = backend.find_entities(entity_class_name="node")
     """
 
-    # Class-level defaults so ``__new__`` paths (``flextool.input_derivation.run`` bypasses ``__init__`` and
-    # attaches ``_db`` itself) still have every attribute.  ``_scenario_name`` defaults to ``None``
-    # (unfiltered backend); callers that want a scenario filter construct via ``__init__``.
-    _scenario_name: str | None = None
-    _db_url: str = ""
     # Lazy cache of the hidden ``startup_only`` arc ids (:meth:`_hidden_entity_ids`).  Lifetime is tied to
     # ``_open`` / ``close`` of this Backend instance (single scenario filter).
     _hidden_entity_ids_cache: frozenset[int] | None = None
@@ -157,16 +152,14 @@ class SpineDBBackend:
         )
 
     # ------------------------------------------------------------------
-    # Raw EAV accessors — for input_derivation consumers
+    # Raw EAV accessors
     # ------------------------------------------------------------------
 
     def find_entities(self, *, entity_class_name: str) -> list:
         """Return all entity rows of *entity_class_name*.
 
         Thin passthrough over the underlying
-        :meth:`spinedb_api.DatabaseMapping.find_entities`, exposed so
-        the N-1 security of :mod:`flextool.input_derivation` can read the
-        database without reaching past the Backend boundary.  The
+        :meth:`spinedb_api.DatabaseMapping.find_entities`.  The
         ``startup_only`` arcs of :data:`_HIDING_CLASSES` are left out.
         """
         if self._db is None:
@@ -181,7 +174,7 @@ class SpineDBBackend:
         return entities
 
     def _hidden_entity_ids(self, entity_class_name: str) -> frozenset[int]:
-        """Entity IDs of *entity_class_name* the input derivation does not see: for ``unit__inputNode`` the arcs
+        """Entity IDs of *entity_class_name* that are left out: for ``unit__inputNode`` the arcs
         whose ``startup_input_method`` is ``startup_only`` under the active scenario filter (lazy-cached)."""
         if entity_class_name != "unit__inputNode":
             return frozenset()
@@ -207,9 +200,7 @@ class SpineDBBackend:
         """Return all parameter-value rows for *(entity_class_name,
         parameter_definition_name)*.
 
-        Same role as :meth:`find_entities`: a Backend-owned passthrough
-        so :mod:`flextool.input_derivation` derivations don't have to
-        re-implement the DB access layer.
+        Same role as :meth:`find_entities`: a passthrough.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")

@@ -33,7 +33,7 @@ from spinedb_api import DatabaseMapping
 
 from flextool.engine.input._db_reader import DictMode, params_to_dict
 from flextool.engine.preprocess.params._existing import _INVEST_NOT_ALLOWED
-from flextool.input_derivation._fixed_flow_share import given_shares, shares_in_use
+from flextool.input_derivation._fixed_flow_share import PARAMETER, SIDES, shares_in_use
 from flextool.representative_periods._built_in_storages import built_in_storages
 
 # The schema default of ``unit__node__profile.profile_method``. A unit whose
@@ -237,7 +237,11 @@ def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
         db=db, cl="unit", par="invest_method", mode=DictMode.DICT
     )
 
-    split = shares_in_use(given_shares(db, "output"))
+    split = shares_in_use({
+        tuple(pv["entity_byname"]): pv["parsed_value"]
+        for pv in db.find_parameter_values(entity_class_name=SIDES["output"], parameter_definition_name=PARAMETER)
+        if pv["type"] is not None
+    })
 
     # Sorted (unit, node, profile) arcs → first upper-limit arc per unit.
     arcs = sorted(

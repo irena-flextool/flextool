@@ -272,9 +272,9 @@ README.md, CHANGELOG.md
 ### `flextool/spinedb_backend/` — the database's rows
 
 `SpineDBBackend` passes the scenario's entities and values through
-(`find_entities`, `find_parameter_values`) to the input derivation that still
-reads the database: N-1. The axis names
-(`_axis_enums.py`) are made here too.
+(`find_entities`, `find_parameter_values`) to the axis names (`_axis_enums.py`),
+the last reader of a run beside the loader.  `_storage_view_mapping.py` and
+`_time_series_maps.py` also serve the representative-period tools.
 Everything else of a run reads the input object below.
 
 ### `flextool/input_data/` — the input as FlexTool's own object
@@ -315,13 +315,13 @@ period sets, ...). The package's `run` in `__init__.py`:
 
 1. The value-type check (every value against the shipped schema's `parameter_types`,
    `update_flextool/shipped_schema.py`; first and alone, because the other checks read values by
-   their schema types; the storage view's own input errors follow, alone, as it is built), the spec-driven
-   entity / default-value loops over the backend,
+   their schema types; the storage view's own input errors follow, alone, as it is made), the spec-driven
+   entity / default-value loops over the `InputData`,
    then the checks of the user's data (time structure and keys, names, node pairs, constraint
    keys, period keys, profile links, value ranges: before any derivation, reporting together in
    one `FlexToolConfigError`, `_raise_together`), then the parameter spec loop.  The
    period-key check reads its parameters from `_param_shapes.PERIOD_AXIS_PARAMS`.
-2. DB-driven derivations: DC power flow and process method (each stops the run alone, the
+2. The derivations: DC power flow (with N-1 security) and process method (each stops the run alone, the
    later steps read their frames), then every remaining check (those that need the process
    method, and the group, membership and unit-of-measure checks), reporting together, then the
    commodity ladders.

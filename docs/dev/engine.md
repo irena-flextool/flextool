@@ -202,8 +202,8 @@ point: both input routes project it into the node vocabulary the engine has alwa
 numbers).  Two more steps are in `input/_input_steps.py`: the `startup_only` input arcs are hidden (their two
 start-up parameters stay readable, `startup_arcs()` lists them), and the solves that FlexTool makes itself (the
 solves of a 2-D period map, the realization solve) are added with their parent's values.  The reader swaps its
-object for the new one and drops its `solve` frames only.  `input_derivation.run` wraps its scenario-filtered
-mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend sees the same.
+object for the new one and drops its `solve` frames only.  `input_derivation.run` reads the object that the same
+two steps make.  The axis names and the representative-period tools read a database: `spinedb_backend/_storage_view_mapping.StorageViewMapping` gives them the same view.
 The input checks (`_validators/`) read the run's `InputData`, none the database: as the loader made it, with the names the
 user gave, or after `with_storages` where a storage counts as its node or its connection (`inflow`, time-series keys, node
 connections, capacity-margin and non-synchronous groups, flow-group members, large failures); the profile links, the
@@ -220,7 +220,7 @@ storage through the first (`out_storage.by_storage`), and `out_storage.hide_inte
 from every other result table.  The LP reads neither.
 A built-in storage S on node X (`storage_method` `round_trip_combined_limit`, `round_trip_simultaneous_allowed`,
 `round_trip_exclusive_mip`, `charge_only` or `discharge_only`; `_built_in` in the view; `with_storages`
-writes it into the engine's input object, `StorageViewMapping` into the input derivation) becomes an internal node `S|state`
+writes it into the input object) becomes an internal node `S|state`
 (node_type storage, S's parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` /
 `regular` / `off` from the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for
 `discharge_only`): efficiency √`efficiency` for the `round_trip_*` methods and `efficiency` for the one-way ones,

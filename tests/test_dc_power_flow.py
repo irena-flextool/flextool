@@ -34,7 +34,6 @@ from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
 from flextool.input_derivation._process_method import derive_process_method
 from flextool.input_derivation._validators import TimeFacts
-from flextool.spinedb_backend import SpineDBBackend
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import new_db
 
@@ -54,9 +53,7 @@ def _run_dc_pf(url: str) -> tuple[FlexDataProvider, dict[str, str]]:
     the four DC PF frames under their canonical ``input/<name>`` keys.
     """
     provider, data = FlexDataProvider(), load_input(url, alternatives="all")
-    with SpineDBBackend(url) as backend:
-        overrides = derive_dc_power_flow(data, TimeFacts(data), provider, logger, backend)
-    return provider, overrides
+    return provider, derive_dc_power_flow(data, TimeFacts(data), provider, logger)
 
 
 def _column(provider: FlexDataProvider, key: str, column: str) -> list[str]:

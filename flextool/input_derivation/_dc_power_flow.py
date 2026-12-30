@@ -66,7 +66,6 @@ def derive_dc_power_flow(
     facts: TimeFacts,
     provider,
     logger: logging.Logger,
-    backend,
 ) -> dict[str, str]:
     """Run the DC power flow derivation.
 
@@ -82,8 +81,6 @@ def derive_dc_power_flow(
         Routed to the same logger as the legacy helper (DC PF warnings
         about missing reactance, zero existing capacity, and the
         auto-selected reference-node info messages).
-    backend : SpineDBBackend
-        The opened backend, for :func:`derive_n_1_security`.
 
     Returns
     -------
@@ -224,7 +221,7 @@ def derive_dc_power_flow(
                                           dc_pf_groups, explicit_refs, capacities)
 
     links_with_capacity = set().union(*_lines_with_capacity(data, is_dc_connections))
-    derive_n_1_security(backend, provider, DcNetworkInput(
+    derive_n_1_security(data, provider, DcNetworkInput(
         n_1_groups=[g for g in dc_pf_groups if group_transfer_methods[g] == "dc_power_flow_n_1"],
         group_nodes=group_nodes, endpoints=connection_endpoints, lines=dc_pf_connections, dc_links=is_dc_connections,
         with_capacity=with_existing | buildable | links_with_capacity))
