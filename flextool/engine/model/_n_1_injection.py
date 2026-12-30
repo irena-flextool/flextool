@@ -4,7 +4,9 @@ After the outage of a unit, a storage or a link that leaves the network (``FlexD
 reserve that covers it (a large-failure requirement, ``_reserve``) is somewhere else, and the lines must carry it to u.  The outage of a line (all of its circuits in service) that
 splits the network is the same for each side with a ``large_failure_ratio`` at the line's node u there: the side loses what the line brought
 or took away, and only the reserve on that side can replace it.  One requirement holds for it, the row reserveBalance_*_n_1_eq of the line with
-v_n_1_replaced; it needs no variable where all reserve that it counts is on the side.  Which provider
+v_n_1_replaced; it needs no variable where all reserve that it counts is on the side.  A unit whose ``fixed_flow_share`` splits its flow over several nodes of the network
+fails, and deploys its reserve, at its *split node* (``FlexData.n_1_split_node``): one node for u and for n, whose Φ is the mean of theirs by the shares.  Its flows and its reserve
+keep the shares, so one number says what it brings to all of them (:func:`at_split_nodes`).  Which provider
 deploys how much is free: a set of variables for each outage and step, bounded by the reserve that the solution holds.  The deployment is
 hypothetical: it changes no flow of the solution.  Owns the variables v_n_1_deployed and v_n_1_replaced and the rows n_1_deployment_limit,
 n_1_replacement and n_1_replaced_upper; the limits on the lines (n_1_injection_rating_{forward,back}) are in :mod:`._n_1_security`, where
@@ -46,7 +48,8 @@ _AT_NODE = [*CELL, "n"]
 class InjectionPlan:
     """The injection outages of a solve (keys Utf8)."""
 
-    #: ``(o, p_fail, u, r, ud, g)``: what fails, at which node, and the requirement that replaces it.  A line has one for each side.
+    #: ``(o, p_fail, u, r, ud, g)``: what fails, at which node, and the requirement that replaces it.  A line has one for each side.  This node u, and n of a provider below,
+    #: can be a split node.
     outages: pl.DataFrame
     #: ``(o, d, t, c)``: the outages in the steps of the solve with the case of each (:func:`steps_with_outages`).
     steps: pl.DataFrame
@@ -89,6 +92,22 @@ class InjectionPlan:
         if self.chosen_rows is not None:
             rows = rows.join(self.chosen_rows, on=["p", "o", "d", "t"], how="semi")
         return rows.select("p", "o", "d", "t").sort("p", "o", "d", "t")
+
+
+def at_split_nodes(d: "FlexData", frame: pl.DataFrame, process: str = "p", node: str = "n") -> pl.DataFrame:
+    """*frame* (Utf8 keys) with the split node in the column *node* where that is one of the nodes of a split of the *process*: such rows can then be equal."""
+    if d.n_1_split_node is None:
+        return frame
+    split = keys_utf8(d.n_1_split_node, ["p", "u", "n"]).select(pl.col("p").alias(process), pl.col("n").alias(node), __at="u")
+    return (frame.join(split, on=[process, node], how="left", maintain_order="left").with_columns(pl.coalesce("__at", node).alias(node)).drop("__at"))
+
+
+def _with_flow_nodes(d: "FlexData", rows: pl.DataFrame) -> pl.DataFrame:
+    """The *rows* ``(p, n, …)`` (Utf8 keys) with ``n_held``, the node of a flow of p: n itself, and of a split node each of its nodes."""
+    if d.n_1_split_node is None:
+        return rows.with_columns(n_held="n")
+    split = keys_utf8(d.n_1_split_node, ["p", "u", "n"]).select("p", n="u", __k="n")
+    return rows.join(split, on=["p", "n"], how="left", maintain_order="left").with_columns(n_held=pl.coalesce("__k", "n")).drop("__k")
 
 
 def has_outages(d) -> bool:
@@ -134,8 +153,9 @@ def _replacing(d: "FlexData", everyone: pl.DataFrame, reach: pl.DataFrame) -> pl
     that a line can join to u then, a new one included: it would move power, and replace none.  Which side a new line joins such a node to does not matter
     (``FlexData.n_1_side_open``)."""
     ends = _other_ends(d).join(everyone, on=["p", "n"], how="semi")
+    can = at_split_nodes(d, keys_utf8(_reserve.providers_of_failures(d).select("p", "n").unique(), ["p", "n"]))
     may_join = reach if d.n_1_side_open is None else pl.concat([reach.select(_AT_NODE), keys_utf8(d.n_1_side_open, ["o", "n", "d"]).select(_AT_NODE)])
-    inside = everyone.join(keys_utf8(_reserve.providers_of_failures(d).select("p", "n").unique(), ["p", "n"]), on=["p", "n"], how="semi").join(reach, on=["o", "n"])
+    inside = everyone.join(can, on=["p", "n"], how="semi").join(reach, on=["o", "n"])
     moves = inside.join(ends, on=["p", "n"]).join(may_join.rename({"n": "m"}), on=[*CELL, "m"], how="semi")
     return inside.join(moves, on=[*CELL, "p", "n"], how="anti").select(*CELL, "p", "n")
 
@@ -159,7 +179,8 @@ def plan(d: "FlexData", limits, of_model: "InjectionPlan | None" = None) -> "Inj
     if steps.height == 0:
         return None
     cells = steps.select(CELL).unique().join(outages, on="o")
-    holders = keys_utf8(_reserve._providers_by_group(d, gn), ["p", "r", "ud", "n", "g"]).join(outages, on=["r", "ud", "g"])
+    providers = at_split_nodes(d, keys_utf8(_reserve._providers_by_group(d, gn), ["p", "r", "ud", "n", "g"]))
+    holders = (providers if d.n_1_split_node is None else providers.unique(maintain_order=True)).join(outages, on=["r", "ud", "g"])
     if d.p_process_reserve_upDown_node_reliability is None:
         holders = holders.clear()
     everyone = holders.filter(pl.col("p") != pl.col("p_fail")).select("o", "p", "n")
@@ -266,12 +287,12 @@ def nothing_elsewhere(part: dict) -> "pl.DataFrame | None":
 
 
 def _other_ends(d: "FlexData") -> pl.DataFrame:
-    """``(p, n, m)``: the process p can bring power to node n by taking it from node m, or the other way round."""
+    """``(p, n, m)``: the process p can bring power to node n (or a split node) by taking it from node m, or the other way round."""
     arcs = utf8_select(d.process_source_sink, ("p", "source", "sink"))
     nodes = pl.col("n").is_in(d.n_1_area["n"].cast(pl.Utf8).unique().to_list())
     into, out = (arcs.select("p", n=side).unique().filter(nodes) for side in ("sink", "source"))
     pairs = into.join(out.rename({"n": "m"}), on="p").filter(pl.col("n") != pl.col("m"))
-    return pl.concat([pairs, pairs.select("p", n="m", m="n")]).unique()
+    return at_split_nodes(d, pl.concat([pairs, pairs.select("p", n="m", m="n")])).unique()
 
 
 def shifts(d: "FlexData", nodes: pl.DataFrame, outages: pl.DataFrame) -> pl.DataFrame:
@@ -331,13 +352,13 @@ def _most_replaced(d: "FlexData", outages: pl.DataFrame, limits) -> pl.DataFrame
 # Variables
 
 
-def _on_axes(b: "_Build", frame: pl.DataFrame) -> pl.DataFrame:
-    """*frame* with the dtypes of the model's axes (the names of the outages stay Utf8)."""
+def _on_axes(b: "_Build", frame: pl.DataFrame, *text: str) -> pl.DataFrame:
+    """*frame* with the dtypes of the model's axes (the names of the outages stay Utf8, and the columns *text*: a split node is not on the node axis)."""
     d = b.d
-    like = {"p": d.p_unitsize.frame.schema["p"], "p_fail": b.d.p_unitsize.frame.schema["p"], "n": b.v_reserve.frame.schema["n"],
+    like = {"p": d.p_unitsize.frame.schema["p"], "p_fail": b.d.p_unitsize.frame.schema["p"], "n": b.v_reserve.frame.schema["n"], "n_held": b.v_reserve.frame.schema["n"],
             **{c: b.v_reserve.frame.schema[c] for c in ("r", "ud")}, "g": d.reserve_upDown_group.schema["g"],
             "d": d.dt.schema["d"], "t": d.dt.schema["t"]}
-    return frame.with_columns(pl.col(c).cast(like[c]) for c in frame.columns if c in like)
+    return frame.with_columns(pl.col(c).cast(like[c]) for c in frame.columns if c in like and c not in text)
 
 
 def add_variables(b: "_Build") -> None:
@@ -351,12 +372,12 @@ def add_variables(b: "_Build") -> None:
     # v_n_1_deployed[o,n,d,t] ≥ 0, in units of unit[o,d] MW   ∀ outages o of a unit, a storage, a link that leaves the network or, for each side with a ratio, a line
     #   that splits it, (d,t) with a block (blocks_to_write), n = the nodes with a provider whose deployment changes the flow of a line with a row, or the flow or the
     #   angle difference of a line in whole units that the solve decides on, or is in another area than the outage (InjectionPlan.with_variable)
-    # Reserve that the providers at node n would deploy after outage o, with what new lines that end at n bring from the other side of a split.  unit = the power of two from the largest loss on (InjectionPlan.units): a factor
+    # Reserve that the providers at node n would deploy after outage o (n can be the split node of a unit with a fixed_flow_share, whose nodes get their shares of it), with what new lines that end at n bring from the other side of a split.  unit = the power of two from the largest loss on (InjectionPlan.units): a factor
     # that the build makes 0 (small_number_threshold) then stands for no more than that many MW.  One set of values per outage: each is a state of
     # its own that never happens together with another.  No cost, and no flow of the solution changes.
     cells = found.with_variable.join(found.written, on=CELL).select("o", "n", "d", "t").sort("o", "n", "d", "t")
     if cells.height > 0:
-        b.v_n_1_deployed = b.m.add_var("v_n_1_deployed", ("o", "n", "d", "t"), _on_axes(b, cells), lower=0.0)
+        b.v_n_1_deployed = b.m.add_var("v_n_1_deployed", ("o", "n", "d", "t"), _on_axes(b, cells, "n"), lower=0.0)
 
     # ─── VAR. ─── v_n_1_replaced ─────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
@@ -371,12 +392,12 @@ def add_variables(b: "_Build") -> None:
 # Constraints
 
 
-def coefficient(b: "_Build", frame: pl.DataFrame, keys: tuple[str, ...]) -> Param:
-    """*frame* ``(*keys, d, c, value)`` per period, or per step when the lines in service change within a period."""
+def coefficient(b: "_Build", frame: pl.DataFrame, keys: tuple[str, ...], *text: str) -> Param:
+    """*frame* ``(*keys, d, c, value)`` per period, or per step when the lines in service change within a period; the keys *text* stay Utf8."""
     if int(b.d.n_1_case["c"].max()) == 0:
-        return Param((*keys, "d"), _on_axes(b, frame.select(*keys, "d", "value")))
+        return Param((*keys, "d"), _on_axes(b, frame.select(*keys, "d", "value"), *text))
     steps = b.n_1_injection.written
-    return Param((*keys, "d", "t"), _on_axes(b, frame.join(steps, on=CELL).select(*keys, "d", "t", "value")))
+    return Param((*keys, "d", "t"), _on_axes(b, frame.join(steps, on=CELL).select(*keys, "d", "t", "value"), *text))
 
 
 def flow_shift(b: "_Build", rows: pl.DataFrame) -> dict:
@@ -384,7 +405,7 @@ def flow_shift(b: "_Build", rows: pl.DataFrame) -> dict:
     if b.v_n_1_deployed is None:
         return {}
     factors = b.n_1_injection.factors.join(keys_utf8(rows.select("p", "o", "d").unique(), ["p", "o", "d"]), on=["p", "o", "d"], how="semi", maintain_order="left")
-    return {"deployed": Sum(_deployed(b) * coefficient(b, factors, ("p", "o", "n")), over=("n",))} if factors.height > 0 else {}
+    return {"deployed": Sum(_deployed(b) * coefficient(b, factors, ("p", "o", "n"), "n"), over=("n",))} if factors.height > 0 else {}
 
 
 def shift_of_switched(b: "_Build", column: str) -> dict:
@@ -392,7 +413,7 @@ def shift_of_switched(b: "_Build", column: str) -> dict:
     factors = None if b.n_1_injection is None else b.n_1_injection.deployed.filter(pl.col(column) != 0.0)
     if factors is None or factors.height == 0:
         return {}
-    return {"deployed": Sum(_deployed(b) * coefficient(b, factors.rename({column: "value"}), ("p", "o", "n")), over=("n",))}
+    return {"deployed": Sum(_deployed(b) * coefficient(b, factors.rename({column: "value"}), ("p", "o", "n"), "n"), over=("n",))}
 
 
 def into_area(b: "_Build") -> dict:
@@ -414,25 +435,28 @@ def add_constraints(b: "_Build") -> None:
         return
     m, d, found = b.m, b.d, b.n_1_injection
     held = b.v_reserve * d.p_unitsize * d.p_process_reserve_upDown_node_reliability
+    of_node = {"n": "n_held"}
+    held_at = _var_view(b.v_reserve, "", of_node) * d.p_unitsize * Param(
+        ("p", "r", "ud", "n_held"), d.p_process_reserve_upDown_node_reliability.frame.rename(of_node))
     requirement = found.outages.select("o", *_ROW)
     with_variable = found.with_variable
     free = found.free.join(found.written, on=CELL).join(found.outages, on="o")
 
     # ─── EQ. ─── n_1_deployment_limit ────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # unit[o,d] · v_n_1_deployed[o,n,d,t] − Σ_{p ≠ f : (p,r,ud,n) ∈ pruna_g} v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n] − Σ_{q : (o,q,n) ∈ free} free[q,n,d,t]  ≤  0
+    # unit[o,d] · v_n_1_deployed[o,n,d,t] − Σ_{p ≠ f : (p,r,ud,n) ∈ pruna_g} Σ_{k ∈ nodes(p,n)} v_reserve[p,r,ud,k,d,t] · unitsize[p] · reliability[p,r,ud,k] − Σ_{q : (o,q,n) ∈ free} free[q,n,d,t]  ≤  0
     #   ∀ (o,n,d,t) of v_n_1_deployed;   f, (r,ud,g) = what fails in o and the requirement that covers it
-    #   pruna_g = the providers of g that can deploy at n (InjectionPlan.providers)
+    #   pruna_g = the providers of g that can deploy at n (InjectionPlan.providers);   nodes(p,n) = n, or the nodes of p with a fixed_flow_share where n is its split node
     #   free[q,n,d,t] = rate[q,d,t] · unitsize[q] · cap[q,d] − the flow of q into n (upward reserve; out of n for downward): the new lines q that join the side of the outage of a line
     #     to the other one at n (InjectionPlan.free, _free_capacity);  rate = availability · post_outage_rating_ratio
     # The providers at a node deploy no more than the reserve that they hold, as far as it counts, and a new line no more than it can carry beside its flow.
     if b.v_n_1_deployed is not None:
         # Per step: a link between two nodes can deploy only in the steps where they are in different parts of the network.
-        at_node = (found.providers.join(with_variable, on=[*CELL, "n"], how="semi").join(found.written, on=CELL)
-                   .join(requirement, on="o").select("o", "p", "n", "r", "ud", "d", "t").sort("o", "p", "n", "d", "t"))
+        at_node = (_with_flow_nodes(d, found.providers.join(with_variable, on=[*CELL, "n"], how="semi")).join(found.written, on=CELL)
+                   .join(requirement, on="o").select("o", "p", "n", "n_held", "r", "ud", "d", "t").sort("o", "p", "n", "n_held", "d", "t"))
         limit = {"deployed": _deployed(b)}
         if at_node.height > 0:
-            limit["reserve_neg"] = -Sum(Where(held, _on_axes(b, at_node)), over=("p", "r", "ud"))
+            limit["reserve_neg"] = -Sum(Where(held_at, _on_axes(b, at_node, "n")), over=("p", "r", "ud", "n_held"))
         brought, built = _free_capacity.terms(b, free.join(with_variable, on=_AT_NODE, how="semi").with_columns(node="n"), ("o", "n"), "_at_node")
         m.add_cstr("n_1_deployment_limit", over=b.v_n_1_deployed.frame.select("o", "n", "d", "t"), sense="<=",
                    lhs_terms=limit | {f"{key}_neg": -term for key, term in brought.items()}, rhs_terms=built or {"zero": 0.0})
@@ -441,7 +465,7 @@ def add_constraints(b: "_Build") -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_n unit[o,d] · v_n_1_deployed[o,n,d,t] + Σ_{(p,n) ∈ direct} v_reserve[p,r,ud,n,d,t] · unitsize[p] · reliability[p,r,ud,n] + Σ_{(q,n) ∈ free, no v_n_1_deployed at n} free[q,n,d,t]
     #   + elsewhere[o,d,t] − v_n_1_replaced[r,ud,g,f,d,t]  ≥  0        ∀ (o,d,t) with a block
-    #   direct    = the providers in the network of u (of a line: on the side of u, after the split) that have no v_n_1_deployed (at u, or without effect on a line with a row), and
+    #   direct    = the providers, with each node of a split one, in the network of u (of a line: on the side of u, after the split) that have no v_n_1_deployed (at u, or without effect on a line with a row), and
     #               the units of f itself: their reserve is at u and changes no flow
     #   elsewhere = what fails of f at the nodes of g outside this network (those with a ratio; the other end of a line), and the reserve that f loses at any other
     #               node of g than u, with a ratio or not: x_e + own_e, or / n with an equal share (_failure).
@@ -457,7 +481,8 @@ def add_constraints(b: "_Build") -> None:
     direct = pl.concat([
         found.providers.join(found.blocks, on=CELL, how="semi").join(with_variable, on=[*CELL, "n"], how="anti").select(*CELL, "p", "n"),
         found.blocks.join(found.outages, on="o").select(*CELL, p="p_fail", n="u").join(
-            keys_utf8(d.process_reserve_upDown_node_active, ["p", "n"]), on=["p", "n"], how="semi")])
+            at_split_nodes(d, keys_utf8(d.process_reserve_upDown_node_active, ["p", "n"])), on=["p", "n"], how="semi")])
+    direct = _with_flow_nodes(d, direct).drop("n").rename({"n_held": "n"})
     direct = _on_axes(b, direct.join(cells, on=CELL).select("p", "r", "ud", "n", "o", "g", "p_fail", "d", "t").sort("o", "p", "n", "d", "t"))
     lhs: dict = {"replaced_neg": -b.v_n_1_replaced}
     if b.v_n_1_deployed is not None:
@@ -488,7 +513,8 @@ def _elsewhere(b: "_Build") -> "tuple[dict, pl.DataFrame | None]":
         """The rows of *frame* ``(p_fail, r, ud, g, n, …)`` at other nodes than that of the outage, with its name."""
         if frame is None:
             return None
-        out = frame.join(node, on=_ROW).filter(pl.col("n").cast(pl.Utf8) != pl.col("__u").cast(pl.Utf8)).drop("__u")
+        named = at_split_nodes(d, frame.join(node, on=_ROW).with_columns(__p=pl.col("p_fail").cast(pl.Utf8), __n=pl.col("n").cast(pl.Utf8)), "__p", "__n")
+        out = named.filter(pl.col("__n") != pl.col("__u").cast(pl.Utf8)).drop("__u", "__p", "__n")
         return out if out.height > 0 else None
 
     for ud, part in found.failing.items():
@@ -507,5 +533,5 @@ def _elsewhere(b: "_Build") -> "tuple[dict, pl.DataFrame | None]":
     return terms, (pl.concat(rows).unique() if rows else None)
 
 
-__all__ = ["CELL", "InjectionPlan", "add_constraints", "add_variables", "blocks_to_write", "coefficient", "flow_shift", "has_outages", "plan",
+__all__ = ["CELL", "InjectionPlan", "add_constraints", "add_variables", "at_split_nodes", "blocks_to_write", "coefficient", "flow_shift", "has_outages", "plan",
            "into_area", "shift_of_switched", "shifts"]

@@ -44,17 +44,17 @@ def of_outages(d: "FlexData", steps: pl.DataFrame) -> pl.DataFrame:
     return steps.join(d.reserve_free_line.rename({"n": "u"}), on=["p_fail", "u", "d", "t"]).select("o", "d", "c", "p", n="node").unique()
 
 
-def _on_axes(b: "_Build", frame: pl.DataFrame) -> pl.DataFrame:
-    """*frame* with the dtypes of the model's axes (``o`` and ``u`` stay Utf8)."""
+def _on_axes(b: "_Build", frame: pl.DataFrame, *text: str) -> pl.DataFrame:
+    """*frame* with the dtypes of the model's axes (``o`` and ``u`` stay Utf8, and the columns *text*)."""
     d = b.d
     like = {"p": d.p_unitsize.frame.schema["p"], "p_fail": d.p_unitsize.frame.schema["p"], "source": d.process_source_sink.schema["source"],
             "sink": d.process_source_sink.schema["sink"], "n": d.group_node.schema["n"], "g": d.reserve_upDown_group.schema["g"],
             **{c: d.reserve_upDown_group.schema[c] for c in ("r", "ud")}, "d": d.dt.schema["d"], "t": d.dt.schema["t"]}
-    return frame.with_columns(pl.col(c).cast(like[c]) for c in frame.columns if c in like)
+    return frame.with_columns(pl.col(c).cast(like[c]) for c in frame.columns if c in like and c not in text)
 
 
 def terms(b: "_Build", cells: pl.DataFrame, target: tuple[str, ...], tag: str) -> tuple[dict, dict]:
-    """``(terms, constants)``: Σ_p free[p, node, d, t] of the *cells* ``(*target, ud, p, node, d, t)``, MW, open dims *target*, d, t.  The constants are what is there
+    """``(terms, constants)``: Σ_p free[p, node, d, t] of the *cells* ``(*target, ud, p, node, d, t)``, MW, open dims *target* (a node ``n`` of it stays Utf8), d, t.  The constants are what is there
     before the solve decides.  *tag* keeps the variable views of the callers apart."""
     if cells.height == 0:
         return {}, {}
@@ -63,7 +63,7 @@ def terms(b: "_Build", cells: pl.DataFrame, target: tuple[str, ...], tag: str) -
     rate = keys_utf8(d.p_reserve_free_rate.frame, ["p", "d", "t"]).join(
         keys_utf8(d.p_unitsize.frame, ["p"]).rename({"value": "size"}), on="p").select("p", "d", "t", value=pl.col("value") * pl.col("size"))
     of_cell = cells.select(*target, "p", "d", "t").join(rate, on=["p", "d", "t"]).sort(*target, "p", "d", "t")
-    counted = Param(("p", *dims), _on_axes(b, of_cell))
+    counted = Param(("p", *dims), _on_axes(b, of_cell, "n"))
     out, constants = {}, {}
     invested, retired = _capacity.process_in_service(b, lines, f"_free{tag}")
     if invested is not None:
@@ -74,11 +74,11 @@ def terms(b: "_Build", cells: pl.DataFrame, target: tuple[str, ...], tag: str) -
         there = of_cell.join(keys_utf8(b.cap.existing_count_p.frame, ["p", "d"]).select("p", "d", count="value"), on=["p", "d"]).group_by(dims).agg(
             value=(pl.col("value") * pl.col("count")).sum()).filter(pl.col("value") != 0.0).sort(dims)
         if there.height > 0:
-            constants["free_there"] = Param(dims, _on_axes(b, there))
+            constants["free_there"] = Param(dims, _on_axes(b, there, "n"))
     # The flow before the outage: into the side of u (up), out of it (down).
     arcs = keys_utf8(d.process_source_sink.select("p", "source", "sink"), ["p", "source", "sink"]).unique()
     into = pl.when(pl.col("sink") == pl.col("node")).then(1.0).otherwise(-1.0) * pl.when(pl.col("ud") == "down").then(-1.0).otherwise(1.0)
-    on_arc = _on_axes(b, cells.join(arcs, on="p").select("p", "source", "sink", *dims, value=into).sort("p", "source", "sink", *dims))
+    on_arc = _on_axes(b, cells.join(arcs, on="p").select("p", "source", "sink", *dims, value=into).sort("p", "source", "sink", *dims), "n")
     flow = net_flow(b, on_arc.select("p", "source", "sink").unique()) * d.p_unitsize
     out["free_used"] = -Sum(flow * Param(("p", "source", "sink", *dims), on_arc), over=("p", "source", "sink"))
     return out, constants

@@ -857,6 +857,8 @@ class FlexData:
     # at n on line p, and of the lines the nodes on the side of the node after the split.
     n_1_injection: pl.DataFrame | None = None                    # (o, p, n, r, ud, g)
     n_1_injection_line: pl.DataFrame | None = None               # (o, p)
+    # The nodes and shares of the units p that fixed_flow_share splits over several nodes of one network; n above can also be such a split node u.
+    n_1_split_node: pl.DataFrame | None = None                   # (p, side, u, n, share)
     n_1_area: pl.DataFrame | None = None                         # (n, d, c, area, base)
     n_1_transfer: pl.DataFrame | None = None                     # (p, n, d, c, value)
     n_1_side: pl.DataFrame | None = None                         # (o, n, d, c)
