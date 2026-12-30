@@ -301,7 +301,8 @@ module it lives in. Each row, objective term and variable carries an
 **What lives where.** The package `model/core/` holds the core model that
 every run uses, one module per equation family: `_prepare` (flags, data
 checks, index sets), `_variables` (variables and shared expressions),
-`_rp_storage`, `_node_balance`, `_flows` (maxFlow, maxOutputSum, fixed_flow_share),
+`_rp_storage`, `_node_balance`, `_flows` (maxFlow, maxOutputSum, fixed_flow_share;
+`model/_fixed_shares` writes each limit of a unit that it splits in one row),
 `_ramp`, `_invest` (investment maxima), `_conversion`, `_co2`,
 `_user_constraints`, `_storage_state`, `_profiles` and `_objective`;
 `_storage_links` holds the storage helpers several of them read,

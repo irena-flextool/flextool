@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param, Sum, Where
 
-from flextool.engine.model import _coarse_flows
+from flextool.engine.model import _coarse_flows, _fixed_shares
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.model._common import _utf8_keys
 from flextool.engine.preprocess._provider_io import _provider_get
@@ -149,7 +149,8 @@ def reserve_fix_penalty(d, cells: pl.DataFrame) -> pl.DataFrame:
     """``(p, r, ud, n, d, t, value, __price)`` of the *cells* (``reserve_fix_eq`` cells, ``value`` the award in unitsize
     units) with an award > 0 whose reserve has a group at n: the largest ``penalty_reserve`` of the reserve's groups at
     n (``reserve_penalty``) × unitsize (OBJ. reserve_fix_slack).  The model and the cost report (``engine.output.
-    _market_report``) price the slack with it."""
+    _market_report``) price the slack with it.  Of a node with a ``fixed_flow_share`` Σ over the nodes of the split where the unit holds the reserve
+    of their price × (share there / share at n): the slack lowers the reserve at all of them."""
     from flextool.engine.model._reserve import reserve_penalty
 
     pen = reserve_penalty(d)
@@ -163,10 +164,15 @@ def reserve_fix_penalty(d, cells: pl.DataFrame) -> pl.DataFrame:
                .rename({"r": "_r", "ud": "_ud", "n": "_n"}))
     unitsize = d.p_unitsize.frame.select(pl.col("p").cast(pl.Utf8).alias("_p"),
                                          pl.col("value").cast(pl.Float64).alias("__us"))
-    return (_utf8_keys(awards, ("p", "r", "ud", "n"))
-            .join(by_node, on=["_r", "_ud", "_n"], how="inner")
-            .join(unitsize, on="_p", how="left")
-            .select(*_KEYS, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price")))
+    cells_of = _utf8_keys(awards, ("p", "r", "ud", "n"))
+    split = getattr(d, "p_arc_fixed_flow_share", None) is not None
+    if split:
+        cells_of = _fixed_shares.at_all_nodes(d, cells_of.rename({"p": "__p", "r": "__r", "ud": "__ud", "_p": "p", "_r": "r", "_ud": "ud"}), "_n", "reserve")
+        cells_of = cells_of.rename({"p": "_p", "r": "_r", "ud": "_ud"}).rename({"__p": "p", "__r": "r", "__ud": "ud"})
+    out = (cells_of.join(by_node, on=["_r", "_ud", "_n"], how="inner")
+           .join(unitsize, on="_p", how="left")
+           .select(*_KEYS, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price"), *(["__weight"] if split else [])))
+    return out if not split else out.group_by(*_KEYS, "value", maintain_order=True).agg((pl.col("__price") * pl.col("__weight")).sum().alias("__price"))
 
 
 def _on_fine_steps(b: "_Build", cells: pl.DataFrame, cols: list[str]) -> pl.DataFrame:
@@ -202,12 +208,13 @@ def add_constraints(b: "_Build") -> None:
     # in reserve_process_*); what that does not see (the flow and online of the same unit, its ramp room, the storage
     # energy of the reserve) the slack takes: it only brings the award from the fix towards 0.  The requirement rows
     # stay as the roll's data make them: the award is not resized (more than needed is held, a higher requirement is
-    # met by the other providers or short).  In a roll of a design's realization, a reserve whose
+    # met by the other providers or short).  The nodes of a fixed_flow_share have one row and one slack, as in flow_fix_eq.  In a roll of a design's realization, a reserve whose
     # realization_release_method is release is released at the realized steps (reserve_released_dt): its awards are
     # held at 0 and its requirement rows left out there (reserveBalance_*), so the capacity held back produces energy.
     over = cells.select(_KEYS)
     lhs: dict = {"reserve": Where(b.v_reserve, over)}
-    priced = reserve_fix_penalty(b.d, cells)
+    one_row = _fixed_shares.reserve_limits_at_one_node(b.d, over)[0]
+    priced = reserve_fix_penalty(b.d, cells if one_row is over else cells.join(one_row, on=_KEYS, how="semi", maintain_order="left"))
     if priced.height > 0:
         # ─── VAR. ─── vq_reserve_fix ─────────────────────────────────────────
         # ─────────────────────────────────────────────────────────────────────
@@ -224,8 +231,8 @@ def add_constraints(b: "_Build") -> None:
         b.vq_reserve_fix = _coarse_flows.alias(b, var, fine.select(_KEYS))
         b.reserve_fix_price = Param(tuple(_KEYS), fine.select(*_KEYS, pl.col("__price").alias("value")))
         lhs["fix_slack"] = Where(var, priced.select(_KEYS))
-    b.m.add_cstr("reserve_fix_eq", over=over, sense="==", lhs_terms=lhs,
-                 rhs_terms={"target": Param(tuple(_KEYS), cells)})
+    over, lhs, target = _fixed_shares.reserve_limits_at_one_node(b.d, over, lhs, {"target": Param(tuple(_KEYS), cells)})
+    b.m.add_cstr("reserve_fix_eq", over=over, sense="==", lhs_terms=lhs, rhs_terms=target)
 
 
 def objective_terms(b: "_Build"):

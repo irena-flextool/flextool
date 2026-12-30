@@ -6,6 +6,7 @@ from polar_high import Sum, Where, Param
 from polar_high.engine import Expr
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _delay
+from flextool.engine.model import _fixed_shares
 from flextool.engine.model._common import _coef_factor, _has_rows, _utf8_keys, _var_view, net_flow
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
@@ -275,13 +276,9 @@ def _eq_min_input_share(b: _Build) -> None:
     if over.height == 0:
         return
     share_p = Param(("p", "source"), rows.select("p", "source", "value"))
-    _coarse_flows.add_cstr(
-        b, "minInputShare",
-        over      = over,
-        sense     = ">=",
-        lhs_terms = {"own":   Where(expr, rows.select(keys))},
-        rhs_terms = {"total": Sum(Where(expr, arcs_all), over=("source",)) * share_p},
-    )
+    over, own, total = _fixed_shares.limits_at_one_node(b, over, {"own": Where(expr, rows.select(keys))},
+                                                        {"total": Sum(Where(expr, arcs_all), over=("source",)) * share_p})
+    _coarse_flows.add_cstr(b, "minInputShare", over=over, sense=">=", lhs_terms=own, rhs_terms=total)
 
 
 def _validate_min_input_shares(rows: pl.DataFrame) -> None:

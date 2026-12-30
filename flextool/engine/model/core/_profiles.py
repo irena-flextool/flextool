@@ -6,7 +6,7 @@ from typing import NamedTuple
 import polars as pl
 from polar_high import Param, Sum, Where
 from flextool import run_warnings
-from flextool.engine.model import _coarse_flows, _exact, _online, _reserve, _unit_floors
+from flextool.engine.model import _coarse_flows, _exact, _fixed_shares, _online, _reserve, _unit_floors
 from flextool.engine.input._axis_enums import join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._common import (
@@ -320,6 +320,8 @@ def _eq_profiles(b: _Build) -> None:
     # A compliance fee on a hard side (fee_above of an upper_limit or fixed row, fee_below of a lower_limit or fixed
     # row) adds − Σ_tier vq_profile_flow_above / + Σ_tier vq_profile_flow_below to the row (_profile_fees, its EQ
     # header); without a fee the rows are as above.
+    # The arcs with a fixed_flow_share: one row, at the node with the largest share, divided by it; a row with a fee stays at its own node
+    #   (_fixed_shares.limits_at_one_node).
     # The cached sums of _capacity, present only where a period is in service (no term over an empty domain).
     invested, divested = flow_in_service(b)
     unit_rows = _unit_reserve_rows(b)
@@ -351,13 +353,8 @@ def _eq_profiles(b: _Build) -> None:
             at_source = {key: Where(term, keep) for key, term in at_source.items()} if keep.height > 0 else {}
         lhs.update(at_source if sense == "<=" else {f"{key}_neg": -term for key, term in at_source.items()})
         lhs.update(relax(name.removeprefix("profile_flow_")))
-        _coarse_flows.add_cstr(
-            b, name,
-            over      = over,
-            sense     = sense,
-            lhs_terms = lhs,
-            rhs_terms = {"limit": rhs},
-        )
+        over, lhs, limit = _fixed_shares.limits_at_one_node(b, over, lhs, {"limit": rhs})
+        _coarse_flows.add_cstr(b, name, over=over, sense=sense, lhs_terms=lhs, rhs_terms=limit)
     _eq_net_profile_reserve(b, storage_conns, both_ends, invested, divested, upper, lower)
     _eq_two_profiles_reserve(b, storage_conns, invested, divested, upper, lower)
     _eq_unit_profiles_reserve(b, unit_rows, invested, divested)

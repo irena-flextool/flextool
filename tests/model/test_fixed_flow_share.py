@@ -16,6 +16,12 @@ G (at both, 50 CUR/MWh, no shares) serves otherwise: U gives all that it can.
 * **a fee** on the profile at A: 60 MW · 0.5 = 30 MW are free there, and above that 1 CUR/MWh, less than what G costs: 60 and 40 again, and the fee is paid
   for 30 MW at A.  The results call the profile by its own name.
 * **capacity margin**: with a profile 0.5 at A only, the group of B counts 0.4 · 0.5 of the capacity there: 20 MW.
+* **small shares and low profiles**: whatever share B has, down to 1e-6, and however low the profile, down to 1e-4, the unit gives what one at a single node
+  gives: 100 MW; 0.5 MW with a profile 0.005; 0.01 MW with 0.0001; 1 MW in the second step with a ramp of 0.01 of the capacity per hour; and 5 MW of reserve and
+  95 MW of energy with a ``max_share`` of 0.05.  ``small_number_threshold`` (0.0001) is above each of these limits times the share of B.
+* **different limits at the nodes**: the tightest of the unit: ``max_share_of_capacity`` 0.3 at A and 0.1 at B are 50 and 25 MW: 15 and 10; ramps of 0.5 and 0.3
+  of the capacity: 30 MW: 18 and 12; a ``max_share`` of reserve of 0.1 and 0.05: 5 MW: 3 and 2.
+* **reserve at B only**: 0.1 of the capacity there: 4 MW, and B can give no more than 36 MW beside it: so 54 at A.
 * **the numbers**: shares 0.333 each of three nodes are 1/3 each; a share of 0 gives no flow.
 """
 from __future__ import annotations
@@ -86,6 +92,63 @@ def test_a_ramp_at_one_node_is_a_ramp_of_the_unit(tmp_path_factory) -> None:
         _assert_flows(step, unit, A=[0.0, 30.0], B=[0.0, 20.0])
 
 
+def test_a_small_share_or_a_low_profile_stops_no_unit(tmp_path_factory) -> None:
+    dear, slow = {"other_operational_cost": 80.0}, {"ramp_method": "ramp_limit", "ramp_speed_up": 0.01 / 60.0}
+    model = Model({"A": 1000.0, "B": 1000.0}).unit("G", 5000.0, {n: {"other_operational_cost": 50.0} for n in "AB"})
+    _need_of_reserve(model, "AB")
+    expected: dict[str, list[float]] = {}
+
+    def unit(name: str, share: float, mw: "float | list[float]", at_a: "dict | None" = None, at_b: "dict | None" = None, **values) -> str:
+        model.unit(name, 100.0, {"A": {"fixed_flow_share": 1.0 - share, **(at_a or {})}, "B": {"fixed_flow_share": share, **(at_b or {})}}, **values)
+        expected[name] = mw if isinstance(mw, list) else [mw, mw]
+        return name
+
+    for share in (1e-2, 5e-5, 1e-6):
+        unit(f"plain {share}", share, 100.0)
+        for profile in (0.005, 0.0001):
+            for method in ("upper_limit", "fixed", "lower_limit"):
+                cost = {} if method == "upper_limit" else dear
+                name = unit(f"{method} {profile} {share}", share, 100.0 * profile, cost, cost)
+                model.profile(name, "B" if method == "fixed" else "A", profile, method, name=f"p{profile}")
+        for kind, values in (("", {}), (" online", ALWAYS | {"min_load": 0.005})):
+            for side in ("at_a", "at_b"):
+                model.profile(unit(f"ramp{kind} {side} {share}", share, [0.0, 1.0], **{side: slow}, **values), "A", by_step(0.0, 1.0), name="later")
+            holder = unit(f"reserve{kind} {share}", share, 95.0, **values)
+            for n in "AB":
+                model.add(RESERVE, ["fast", "up", holder, n], max_share=0.05)
+    step = model.solve(_RUNS, tmp_path_factory, "small")
+    for name, mw in expected.items():
+        assert [sum(v) for v in zip(*flows(step, name).values())] == pytest.approx(mw, abs=2e-4), name
+        if name.startswith("reserve"):
+            assert sum(v[0] for v in flows(step, name, "v_reserve").values()) == pytest.approx(5.0, abs=2e-4), name
+
+
+def test_the_tightest_limit_of_the_nodes_counts(tmp_path_factory) -> None:
+    ramps = [{"ramp_method": "ramp_limit", "ramp_speed_up": share / 60.0} for share in (0.5, 0.3)]
+    model = _side_by_side({"cap": ({}, {"max_share_of_capacity": 0.3}, {"max_share_of_capacity": 0.1}), "ramp": ({}, *ramps), "online": (ALWAYS, *ramps),
+                           "held": ({}, {}, {}), "at B": ({}, {}, {})})
+    for unit in ("ramp", "online"):
+        model.profile(unit, "A", by_step(0.0, 1.0))
+    _need_of_reserve(model, "AB")
+    model.add(RESERVE, ["fast", "up", "held", "A"], max_share=0.1).add(RESERVE, ["fast", "up", "held", "B"], max_share=0.05)
+    model.add(RESERVE, ["fast", "up", "at B", "B"], max_share=0.1)
+    step = model.solve(_RUNS, tmp_path_factory, "tightest")
+    _assert_flows(step, "cap", A=15.0, B=10.0)
+    for unit in ("ramp", "online"):
+        _assert_flows(step, unit, A=[0.0, 18.0], B=[0.0, 12.0])
+    _assert_flows(step, "held", "v_reserve", A=3.0, B=2.0)
+    _assert_flows(step, "at B", "v_reserve", B=4.0)
+    _assert_flows(step, "at B", A=54.0, B=36.0)
+
+
+def test_each_limit_is_one_row_with_the_numbers_of_a_unit_at_one_node(tmp_path_factory) -> None:
+    model = _side_by_side({"U": ({}, {}, {})}).profile("U", "B", 0.5)
+    built = build(model.solve(_RUNS, tmp_path_factory, "one_row").flex_data)
+    for family in ("maxFlow", "profile_flow_upper_limit"):
+        rows = cstr_over(built, family).filter(pl.col("p").cast(pl.Utf8) == "U")
+        assert rows.select(pl.col("sink").cast(pl.Utf8), "t").unique().height == rows.height == 2 and set(rows["sink"].cast(pl.Utf8)) == {"A"}, family
+
+
 @pytest.mark.parametrize("nodes", ["A", "AB"])
 def test_reserve_counts_times_the_share_and_keeps_it(tmp_path_factory, nodes) -> None:
     model = _model()
@@ -96,11 +159,17 @@ def test_reserve_counts_times_the_share_and_keeps_it(tmp_path_factory, nodes) ->
     _assert_flows(step, "U", A=54.0, B=36.0)
 
 
-def _with_reserve(model: Model, unit: str, nodes: str, updown: str = "up", need: float = 100.0, **values) -> None:
+def _need_of_reserve(model: Model, nodes: str, updown: str = "up", need: float = 100.0) -> None:
     model.add("group", "area").add("reserve", "fast")
     model.add("reserve__upDown__group", ["fast", updown, "area"], reserve_method="timeseries_only", reservation=need, penalty_reserve=5000.0)
     for n in nodes:
-        model.add("group__node", ["area", n]).add(RESERVE, ["fast", updown, unit, n], max_share=0.1, **values)
+        model.add("group__node", ["area", n])
+
+
+def _with_reserve(model: Model, unit: str, nodes: str, updown: str = "up", need: float = 100.0, **values) -> None:
+    _need_of_reserve(model, nodes, updown, need)
+    for n in nodes:
+        model.add(RESERVE, ["fast", updown, unit, n], max_share=0.1, **values)
 
 
 def test_reserve_keeps_the_shares_when_less_is_needed(tmp_path_factory) -> None:
@@ -289,34 +358,34 @@ def test_no_rows_without_the_parameter(tmp_path_factory) -> None:
 
 
 def test_market_stages_hold_the_flow_and_the_reserve_of_the_split(tmp_path) -> None:
-    """coal, 100 MW at 0.6 and 0.4, holds 10 MW of reserve.  Day-ahead sees two hours with the availabilities 1 and 0.4 as one of 0.7: 60 MW of energy beside
+    """coal, 100 MW at 0.6 and 0.4, of which 0.00005 at a third node, holds 10 MW of reserve.  Day-ahead sees two hours with the availabilities 1 and 0.4 as one of 0.7: 60 MW of energy beside
     the reserve, 36 and 24.  Real time fixes both: in the hour with 0.4 coal can give 40 MW, so it cannot hold 60 + 10.  What is left keeps the shares."""
     from tests.engine import test_market_fixes as market
 
-    hours = [1.0, 0.4] * 4
+    hours, nodes = [1.0, 0.4] * 4, ("elec", "west", "east")
 
     def case() -> tuple[list, list, list]:
-        links = [("reserve__upDown__unit__node", ("primary", "up", "coal", n)) for n in ("elec", "west")]
-        entities = [("node", "west"), ("unit", "coal"), ("unit", "gas"), ("group", "thermal"), ("group__unit", ("thermal", "coal")), ("reserve", "primary"),
+        links = [("reserve__upDown__unit__node", ("primary", "up", "coal", n)) for n in nodes]
+        entities = [("node", "west"), ("node", "east"), ("unit", "coal"), ("unit", "gas"), ("group", "thermal"), ("group__unit", ("thermal", "coal")), ("reserve", "primary"),
                     ("group", "area"), ("reserve__upDown__group", ("primary", "up", "area")), *links,
-                    *(("group__node", ("area", n)) for n in ("elec", "west")), *(("unit__outputNode", (u, n)) for u in ("coal", "gas") for n in ("elec", "west"))]
-        values = [("node", "west", "node_type", "balance"), ("node", "west", "penalty_up", 10000.0), ("node", "west", "penalty_down", 10000.0),
-                  *(("node", n, "inflow", market.series([-100.0] * 8)) for n in ("elec", "west")),
+                    *(("group__node", ("area", n)) for n in nodes), *(("unit__outputNode", (u, n)) for u in ("coal", "gas") for n in nodes)]
+        values = [*(("node", n, name, value) for n in ("west", "east") for name, value in (("node_type", "balance"), ("penalty_up", 10000.0), ("penalty_down", 10000.0))),
+                  *(("node", n, "inflow", market.series([-100.0] * 8)) for n in nodes),
                   ("reserve__upDown__group", ("primary", "up", "area"), "reserve_method", "timeseries_only"),
                   ("reserve__upDown__group", ("primary", "up", "area"), "reservation", market.series([10.0] * 8)),
                   ("reserve__upDown__group", ("primary", "up", "area"), "penalty_reserve", 5000.0), *((*link, "max_share", 1.0) for link in links),
                   ("unit", "coal", "existing", 100.0), ("unit", "coal", "availability", market.series(hours)), ("unit", "gas", "existing", 1000.0)]
-        for n, share in (("elec", 0.6), ("west", 0.4)):
+        for n, share in zip(nodes, (0.6, 0.39995, 0.00005)):
             values += [("unit__outputNode", ("coal", n), "fixed_flow_share", share), ("unit__outputNode", ("gas", n), "other_operational_cost", 30.0)]
-        return entities, values, [("unit", "coal"), ("unit", "gas"), ("node", "west")]
+        return entities, values, [("unit", "coal"), ("unit", "gas"), ("node", "west"), ("node", "east")]
 
     solves = {"market": market.design("da", "rt"), "rt": market.stage(1.0, 1.0),
               "da": market.stage(4.0, 4.0, "full2", new_stepduration=2.0, fixes=market.tmap({"flow": "thermal", "reserve": "thermal"}, "decision_type"))}
     steps = market.run(tmp_path, case, solves, ["market"], timesets=("full", "full2"))
-    _assert_flows(steps["da_roll_0"], "coal", elec=36.0, west=24.0)
-    _assert_flows(steps["da_roll_0"], "coal", "v_reserve", elec=6.0, west=4.0)
+    _assert_flows(steps["da_roll_0"], "coal", elec=36.0, west=23.997, east=0.003)
+    _assert_flows(steps["da_roll_0"], "coal", "v_reserve", elec=6.0, west=3.9995, east=0.0005)
     for name, available in (("rt_roll_0", 100.0), ("rt_roll_1", 40.0)):
         energy, held = flows(steps[name], "coal"), flows(steps[name], "coal", "v_reserve")
         for got in (energy, held):
-            assert got["elec"][0] * 0.4 == pytest.approx(got["west"][0] * 0.6, abs=1e-4), name
+            assert got["elec"][0] * 0.4 == pytest.approx((got["west"][0] + got["east"][0]) * 0.6, abs=1e-4), name
         assert sum(v[0] for v in (*energy.values(), *held.values())) == pytest.approx(min(available, 70.0), abs=1e-4), name
