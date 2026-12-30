@@ -1,4 +1,4 @@
-## Unreleased (4.9.0) (data version 91)
+## Release 4.9.0 (31.12.2026) — N-1 security of the network (security-constrained unit commitment); new lines in whole units; the input is read once, so runs start much faster; fixes in retirements, units with several outputs, DC power flow and inertia (data version 91)
 
 Data version 91.  The upgrade renames the DC power flow of a group and moves the choice to leave it out of a solve to a parameter of its
 own.  Both keep the results.  Where results change, the reason is under Fixes, with the models that it affects.
