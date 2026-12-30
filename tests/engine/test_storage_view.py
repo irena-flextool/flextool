@@ -189,13 +189,13 @@ def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tm
     """W-0107 (a group capacity limit over members in different units): group g2 with cumulative_max_capacity over
     the storage battery (``group__storage``; its node in t) and the unit wind_plant (output west, MWh) warns, as a
     ``group__node`` membership of battery does."""
-    import logging
     import shutil
 
     import spinedb_api as api
 
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
     from flextool.input_derivation._validators import validate_units_of_measure
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
     from tests._support.coded_warnings import capture_coded
 
     src = Path(reader_with_groups.db_url.removeprefix("sqlite:///"))
@@ -212,13 +212,9 @@ def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tm
             db.add_item("parameter_value", entity_class_name=cls, entity_byname=(ent,),
                         parameter_definition_name=name, alternative_name="init", value=raw, type=typ)
         db.commit_session("g2")
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config("5weeks_battery_intraperiod_blocks"))
-        with capture_coded() as got:
-            validate_units_of_measure(StorageViewMapping(db), logging.getLogger("test"))
+    data = load_input(url, "5weeks_battery_intraperiod_blocks")
+    with capture_coded() as got:
+        validate_units_of_measure(data, with_storages(data)[0])
     assert "g2" in got.names("W-0107")
 
 

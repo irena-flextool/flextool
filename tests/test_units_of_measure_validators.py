@@ -5,15 +5,15 @@ adds the entities it needs.  The default (every node MWh) gives no warning.
 """
 from __future__ import annotations
 
-import logging
 import shutil
 from pathlib import Path
 
 import pytest
 from spinedb_api import to_database
 
+from flextool.engine.input._storage_step import with_storages
+from flextool.input_data import InputBuilder, InputData, load_input
 from flextool.input_derivation._validators import node_units_of_measure, validate_units_of_measure
-from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import storage_rows
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -35,12 +35,15 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list[tuple[str, tuple[str,
     return url
 
 
-def _warnings(url: str, caplog) -> list[str]:
+def _warnings_of(data: InputData) -> list[str]:
     """The coded warnings of ``validate_units_of_measure``: ``<code> <name>: <details>`` per case."""
-    logger = logging.getLogger("test_units_of_measure_validators")
-    with capture_coded() as got, open_database_mapping(url) as db:
-        validate_units_of_measure(StorageViewMapping(db), logger)  # the storages as the run reads them
+    with capture_coded() as got:
+        validate_units_of_measure(data, with_storages(data)[0])
     return [f"{call.code} {name}: {call.details.get(name, '')}" for call in got.calls for name in call.names]
+
+
+def _warnings(url: str, caplog) -> list[str]:
+    return _warnings_of(load_input(url, alternatives="all"))
 
 
 NODES = [("node", ("elec",)), ("node", ("east",)), ("node", ("water",)), ("node", ("heat",))]
@@ -59,8 +62,7 @@ def test_default_gives_no_warning(tmp_path, schema_db_url, caplog) -> None:
 
 def test_node_units_map(tmp_path, schema_db_url) -> None:
     url = _db(tmp_path, schema_db_url, NODES, WATER + [("node", ("east",), "unit_of_measure", "MWh")])
-    with open_database_mapping(url) as db:
-        assert node_units_of_measure(db) == {"water": "m3", "heat": "MWh_th"}
+    assert node_units_of_measure(load_input(url, alternatives="all")) == {"water": "m3", "heat": "MWh_th"}
 
 
 def test_connection_across_units(tmp_path, schema_db_url, caplog) -> None:
@@ -160,16 +162,14 @@ def test_a_capital_w_in_a_name_is_not_a_rate(tmp_path, schema_db_url, caplog) ->
     assert _uom(tmp_path, schema_db_url, caplog, [], [("node", ("water",), "unit_of_measure", "Wood_t")]) == []
 
 
-def test_database_without_the_definition(tmp_path, caplog) -> None:
-    """Critique S6: a database that lacks the definition (or classes) reads as all MWh, no warning, no error."""
-    url = f"sqlite:///{tmp_path / 'bare.sqlite'}"
-    with open_database_mapping(url, create=True) as db:
-        db.add_entity_class(name="node")
-        db.add_entity(entity_class_name="node", name="n")
-        db.commit_session("bare")
-    assert _warnings(url, caplog) == []
-    with open_database_mapping(url) as db:
-        assert node_units_of_measure(db) == {}
+def test_an_input_without_the_definition() -> None:
+    """A source that defines neither ``unit_of_measure`` nor the other classes reads as all MWh: no warning."""
+    builder = InputBuilder(["base"], {"s": ["base"]}, "s")
+    builder.add_class("node")
+    builder.add_entity("node", ("n",))
+    data = builder.build()
+    assert _warnings_of(data) == []
+    assert node_units_of_measure(data) == {}
 
 
 # ─── end to end: the label reaches the provider and changes nothing in the LP ───

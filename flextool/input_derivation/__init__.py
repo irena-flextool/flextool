@@ -182,7 +182,7 @@ def run(
     input_data
         The run's input as :func:`flextool.input_data.load_input` made it
         (the scenario of *scenario_name*); loaded here when ``None``.
-        The checks and derivations that do not read it yet take the DB
+        Every check reads it; the derivations that do not yet take the DB
         mapping.
     """
     from flextool.spinedb_backend import SpineDBBackend
@@ -225,7 +225,6 @@ def run(
         validate_zero_conversion_coeff,
         validate_basic_sanity,
         validate_whole_units,
-        startup_only_arcs,
         whole_unit_entities,
         WHOLE_UNIT_CLASSES,
         warn_profiles_as_percent,
@@ -265,12 +264,11 @@ def run(
         input_data = load_input(db_url, scenario_name, logger=logger)
 
     def _do(db) -> None:
-        # The storage view: the backend and the validators read the storages as the engine models them.
+        # The storage view: the backend and the derivations read the storages as the engine models them.
         from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
         # Values of a type the parameter does not take, before the storage view or any check reads a value.
         validate_value_types(input_data)
-        stored_db = db  # the names as the user gave them (the storage view adds the internal parts of storages)
         db = StorageViewMapping(db)
         # Step 1 — SpineDBBackend spec loops.
         backend = SpineDBBackend.__new__(SpineDBBackend)
@@ -304,7 +302,7 @@ def run(
             lambda: validate_node_inflow_not_period(modelled, facts),
             lambda: validate_time_series_keys(modelled, facts),
             lambda: validate_names(input_data, facts.period_names, facts.timesteps),
-            lambda: validate_connection_nodes(stored_db),
+            lambda: validate_connection_nodes(input_data),
             lambda: validate_constraint_keys(input_data),
             lambda: validate_period_keys(input_data, facts),
             lambda: validate_profile_links(input_data, modelled, view),
@@ -353,18 +351,18 @@ def run(
             lambda: validate_piecewise_linear_inputs(
                 input_data, facts, parse_piecewise_curves(db, facts.period_names)),
             lambda: validate_min_share_of_min_load(input_data, provider),
-            lambda: validate_ladder_methods(db, logger),
-            lambda: validate_connection_delay(db, logger),
-            lambda: validate_connection_startup(db, provider),
-            lambda: validate_large_failure_methods(backend, provider, startup_only_arcs(input_data)),
-            lambda: validate_group_increase_reserve_ratio(db, logger),
-            lambda: validate_capacity_margin_groups(db, logger),
-            lambda: validate_group_limit_flags(db, logger),
-            lambda: validate_non_sync_one_variable_connections(db, provider, logger),
-            lambda: validate_group_output_memberships(db, logger),
-            lambda: validate_connection_node_memberships(db, logger),
-            lambda: warn_node_connections(db),
-            lambda: validate_units_of_measure(db, logger),
+            lambda: validate_ladder_methods(input_data),
+            lambda: validate_connection_delay(input_data),
+            lambda: validate_connection_startup(input_data, provider),
+            lambda: validate_large_failure_methods(modelled, provider),
+            lambda: validate_group_increase_reserve_ratio(input_data),
+            lambda: validate_capacity_margin_groups(modelled),
+            lambda: validate_group_limit_flags(input_data),
+            lambda: validate_non_sync_one_variable_connections(modelled, provider),
+            lambda: validate_group_output_memberships(modelled, view),
+            lambda: validate_connection_node_memberships(input_data),
+            lambda: warn_node_connections(modelled),
+            lambda: validate_units_of_measure(input_data, modelled),
         ))
         derive_commodity_ladder_cumulative(backend, provider, logger)
         derive_commodity_ladder_annual(backend, provider, logger)

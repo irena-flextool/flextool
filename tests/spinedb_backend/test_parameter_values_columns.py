@@ -113,7 +113,8 @@ def test_no_value_is_left_parsed_on_the_items(backend) -> None:
     """The values are decoded without spinedb-api's per-item parse cache, so no parsed series outlives its
     row (the memory contract the input derivation relies on for large time series)."""
     backend.parameter_values_many(SPECS)
-    items = backend.parameter_value_items("widget", "coef") + backend.parameter_value_items("widget", "coef2")
+    index = backend._get_parameter_value_index()
+    items = [*index["widget", "coef"], *index["widget", "coef2"]]
     assert len(items) == 5
     assert not any(item.mapped_item.has_value_been_parsed() for item in items)
 

@@ -15,7 +15,7 @@ from flextool.input_derivation._method_constants import METHOD_LP, METHOD_MIP
 from flextool.input_derivation._validators._common import (
     _process_methods,
     first_bad,
-    nodes_by_unit,
+    linked,
     numbers_of,
     with_default,
     with_value,
@@ -184,7 +184,7 @@ def validate_piecewise_linear_inputs(data: InputData, facts: TimeFacts, curves: 
             errors.append(f"unit '{unit}': a piecewise_linear unit cannot have a time-varying efficiency; its "
                           "curve is piecewise_linear_efficiency (efficiency is not used)")
     inputs = _flow_inputs(data)
-    outputs = nodes_by_unit(data, "unit__outputNode")
+    outputs = linked(data, "unit__outputNode")
     for unit in pw:
         if not inputs.get(unit) or not outputs.get(unit):
             errors.append(f"unit '{unit}': a piecewise_linear unit needs at least one input and one output")
@@ -194,7 +194,7 @@ def validate_piecewise_linear_inputs(data: InputData, facts: TimeFacts, curves: 
     by_unit = curves_by_unit(curves.frame)
     floors = {unit: _min_load_floors(value, facts.period_names)
               for (unit,), _, value in rows(data.values("unit", "min_load"))}
-    n_inputs = nodes_by_unit(data, "unit__inputNode")
+    n_inputs = linked(data, "unit__inputNode")
     # (the constant 0 is no delay)
     delayed = {unit for (unit,), _, delay in rows(data.values("unit", "delay")) if delay != 0}
     # W7 inertia: a unit without online variables (or a solve that leaves them out) counts inertia from its flow.
@@ -311,7 +311,7 @@ def _flow_inputs(data: InputData) -> dict[str, list[str]]:
     """``{unit: its input nodes}`` without the ``startup_only`` arcs; a unit with no other input is left out."""
     only = startup_only_arcs(data)
     inputs = {unit: [node for node in nodes if (unit, node) not in only]
-              for unit, nodes in nodes_by_unit(data, "unit__inputNode").items()}
+              for unit, nodes in linked(data, "unit__inputNode").items()}
     return {unit: nodes for unit, nodes in inputs.items() if nodes}
 
 
@@ -391,7 +391,7 @@ def validate_startup_inputs(data: InputData, modelled: InputData, provider) -> N
     for u, n in sorted(roles):
         if node_types.get((n,)) == "commodity" and n not in commodity_nodes:
             run_warnings.warn("W-0208", (u, n))
-    inputs = nodes_by_unit(data, "unit__inputNode")
+    inputs = linked(data, "unit__inputNode")
     with_profile = {unit for unit, _node, _profile in data.entities("unit__node__profile")}
     curve_units = {unit: method for (unit,), method in with_default(data, "unit", "conversion_method").items()
                    if method in ("min_load_efficiency", "piecewise_linear")}
@@ -520,7 +520,7 @@ def validate_min_share_of_min_load(data: InputData, provider) -> None:
     (A unit whose outputs all have ``conversion_flow_coeff = 0`` is reported by
     :func:`validate_zero_conversion_coeff`.)
     """
-    outputs = nodes_by_unit(data, "unit__outputNode")
+    outputs = linked(data, "unit__outputNode")
     if not outputs:
         return
     cmin = numbers_of(data.values("unit__outputNode", "min_share_of_min_load"))
@@ -602,7 +602,7 @@ def validate_zero_conversion_coeff(data: InputData) -> None:
     tied.update((unit, node) for (unit, node, _profile), method
                 in with_default(data, "unit__node__profile", "profile_method").items() if method in ("upper_limit", "fixed"))
     limit = _max_flow_unconstrained(data)
-    inputs, outputs = _flow_inputs(data), nodes_by_unit(data, "unit__outputNode")
+    inputs, outputs = _flow_inputs(data), linked(data, "unit__outputNode")
     reported: set[Arc] = set()
     for unit in sorted(outputs):
         if unit not in inputs:

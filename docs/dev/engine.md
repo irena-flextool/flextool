@@ -203,10 +203,11 @@ numbers).  Two more steps are in `input/_input_steps.py`: the `startup_only` inp
 start-up parameters stay readable, `startup_arcs()` lists them), and the solves that FlexTool makes itself (the
 solves of a 2-D period map, the realization solve) are added with their parent's values.  The reader swaps its
 object for the new one and drops its `solve` frames only.  `input_derivation.run` wraps its scenario-filtered
-mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend and the validators see the
-same; a check that reads the run's `InputData` gets it as the loader made it, with the names the user gave.
-The checks of `inflow` and of time-series keys get it after `with_storages`, because a storage's series is a value of its
-node there; the profile links, the missing limits and the start-up inputs read both.  The periods, time steps and solves that the checks ask for are one object, `_validators/_time_facts.TimeFacts`.
+mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend sees the same.
+The input checks (`_validators/`) read the run's `InputData`, none the database: as the loader made it, with the names the
+user gave, or after `with_storages` where a storage counts as its node or its connection (`inflow`, time-series keys, node
+connections, capacity-margin and non-synchronous groups, flow-group members, large failures); the profile links, the
+missing limits, the start-up inputs and the units of measure read both.  The periods, time steps and solves that the checks ask for are one object, `_validators/_time_facts.TimeFacts`.
 `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
 an active node.

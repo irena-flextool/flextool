@@ -3,8 +3,7 @@
 Every scenario of ``tests/fixtures/tests.json``, of ``h2_trade_parity.json`` (representative periods), of
 ``stoch_two_period.json`` and ``stochastics.json`` (stochastic branch periods), of the three
 ``lh2_three_region*.json`` (a tests.json schema with its own topology, periods y2030 / y2040) and of each canonical JSON
-(``flextool/schemas/canonical_databases``) is read as ``input_derivation.run`` reads it (the profile alternatives from the whole database, then the scenario
-filter) and goes through ``validate_profile_links``, ``validate_basic_sanity``,
+(``flextool/schemas/canonical_databases``) is read as ``input_derivation.run`` reads it and goes through ``validate_profile_links``, ``validate_basic_sanity``,
 ``validate_zero_conversion_coeff``, ``validate_period_keys`` (with the whole database's periods) and
 ``validate_timeline_timestep_duration`` (no solve), then ``warn_node_connections`` (#276), ``validate_names``,
 ``validate_connection_nodes`` and ``validate_constraint_keys`` (with the whole database's constraints).  ``case14_dc_power_flow.json``
@@ -24,7 +23,6 @@ import io
 from pathlib import Path
 
 import pytest
-import spinedb_api as api
 
 from flextool._resources import package_data_path
 from tests._support.coded_warnings import capture_coded
@@ -83,56 +81,32 @@ def _build(json_path: Path, work: Path) -> str:
     return new_db(sqlite, json_path)
 
 
-#: The subquery makers the scenario filter overrides (``spinedb_api.filters.scenario_filter``); restoring them is how
-#: spinedb_api's own database server clears a filter.
-_FILTERED_SUBQUERIES = ("entity_element", "entity", "entity_group", "entity_location", "entity_alternative",
-                        "parameter_value", "alternative", "scenario", "scenario_alternative")
-
-
-def _clear_scenario_filter(db) -> None:
-    """Undo ``scenario_filter_from_dict``: the original subqueries back (each restore empties that table's items
-    and those that refer to them, so the next scenario reads its own) and no filter config."""
-    for name in _FILTERED_SUBQUERIES:
-        getattr(db, f"restore_{name}_sq_maker")()
-    db.get_filter_configs().clear()
-
-
 def _check_scenarios(url: str) -> dict[str, str]:
-    """``{scenario: its coded warnings}`` for every scenario of the database at *url*, through one mapping: the
-    entities and values are read once, then each scenario is filtered in turn and read as ``input_derivation.run``
-    reads it."""
+    """``{scenario: its coded warnings}`` for every scenario of the database at *url*, each read as
+    ``input_derivation.run`` reads it."""
     from flextool.engine.input._storage_step import with_storages
     from flextool.input_data import load_input
     from flextool.input_derivation import _validators as v
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
-    texts = {}
     with open_database_mapping(url) as db:
         scenarios = sorted(s["name"] for s in db.find_scenarios())
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        for scenario in scenarios:
-            data = load_input(url, scenario)
-            modelled, storages = with_storages(data)
-            facts = v.TimeFacts(data)
-            api.filters.scenario_filter.scenario_filter_from_dict(
-                db, api.filters.scenario_filter.scenario_filter_config(scenario))
-            try:
-                view = StorageViewMapping(db)  # the storages as input_derivation.run reads them
-                with capture_coded() as got:
-                    v.validate_profile_links(data, modelled, storages)
-                    v.validate_basic_sanity(data, modelled, facts.solves)
-                    v.validate_zero_conversion_coeff(data)
-                    v.validate_timeline_timestep_duration(data, facts)
-                    v.validate_period_keys(data, facts)
-                    v.warn_node_connections(view)
-                    v.validate_names(data)
-                    v.validate_connection_nodes(db)
-                    v.validate_constraint_keys(data)
-            finally:
-                _clear_scenario_filter(db)
-            texts[scenario] = "".join(f"{call.code} {name}: {call.details.get(name, '')}\n"
-                                      for call in got.calls for name in call.names)
+    texts = {}
+    for scenario in scenarios:
+        data = load_input(url, scenario)
+        modelled, storages = with_storages(data)
+        facts = v.TimeFacts(data)
+        with capture_coded() as got:
+            v.validate_profile_links(data, modelled, storages)
+            v.validate_basic_sanity(data, modelled, facts.solves)
+            v.validate_zero_conversion_coeff(data)
+            v.validate_timeline_timestep_duration(data, facts)
+            v.validate_period_keys(data, facts)
+            v.warn_node_connections(modelled)
+            v.validate_names(data)
+            v.validate_connection_nodes(data)
+            v.validate_constraint_keys(data)
+        texts[scenario] = "".join(f"{call.code} {name}: {call.details.get(name, '')}\n"
+                                  for call in got.calls for name in call.names)
     return texts
 
 

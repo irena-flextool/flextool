@@ -1,8 +1,8 @@
 """SpineDB → Provider pipeline validators.
 
 Each validator consumes the run's :class:`~flextool.input_data.InputData`, as the loader made it for the names and
-values that the user gave and after ``with_storages`` for what the engine makes of the storages, or, until it is moved there, a :class:`spinedb_api.DatabaseMapping` (or a :class:`SpineDBBackend` exposing one as ``._db``);
-never the object and the mapping.  It either:
+values that the user gave and after ``with_storages`` for what the engine makes of the storages; none reads the
+database.  A check that needs what the derivations made reads the Provider too.  It either:
 
 * raises :class:`FlexToolConfigError` for hard misconfigurations that
   would silently corrupt the solve (e.g. zero ``step_duration``), or

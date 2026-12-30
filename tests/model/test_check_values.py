@@ -8,7 +8,7 @@ from flextool.input_derivation._validators._common import (
     chosen,
     first_bad,
     keyed_numbers,
-    nodes_by_unit,
+    linked,
     numbers_of,
     own_name,
     own_values,
@@ -150,5 +150,5 @@ def test_the_nodes_of_each_unit_keep_their_order() -> None:
     for arc in (("v", "n"), ("u", "b"), ("v", "a"), ("u", "a")):
         builder.add_entity("unit__outputNode", arc)
     data = builder.build()
-    assert nodes_by_unit(data, "unit__outputNode") == {"v": ["n", "a"], "u": ["b", "a"]}
-    assert nodes_by_unit(data, "unit__inputNode") == {}
+    assert linked(data, "unit__outputNode") == {"v": ["n", "a"], "u": ["b", "a"]}
+    assert linked(data, "unit__inputNode") == {}

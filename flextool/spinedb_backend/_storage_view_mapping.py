@@ -37,13 +37,7 @@ from flextool.engine.input._storage_view import (
 
 
 class _Item(dict):
-    """A projected item: a plain dict of the fields the readers use (its own class, see :func:`is_projected`)."""
-
-
-def is_projected(item) -> bool:
-    """Whether *item* is one the storage view projected (a node row of a storage's value), not the database's own.
-    A check that reads both the ``storage`` rows and the node rows reports such an item already under its storage."""
-    return isinstance(item, _Item)
+    """A projected item: a plain dict of the fields the readers use."""
 
 
 def _matches(item, kwargs: dict) -> bool:

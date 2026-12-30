@@ -284,25 +284,6 @@ class SpineDBBackend:
             raise RuntimeError("SpineDBBackend is closed")
         return self._db.find_list_values(**kwargs)
 
-    def parameter_value_items(
-        self,
-        entity_class_name: str,
-        parameter_definition_name: str,
-    ) -> list:
-        """Scenario-filtered parameter-value items of *(entity_class_name,
-        parameter_definition_name)* from the bulk per-backend index (built
-        once, see :meth:`_get_parameter_value_index`); empty when absent.
-
-        Unlike :meth:`find_parameter_values` this does not issue a filtered
-        query per call.  The items are spinedb-api's own: a caller that
-        reads ``item["parsed_value"]`` owns evicting the cached parse
-        (``_validators._common._parsed_then_evict``), or decodes the value
-        without caching it (:func:`decode_value`).
-        """
-        return self._get_parameter_value_index().get(
-            (entity_class_name, parameter_definition_name), [],
-        )
-
     @property
     def api(self):
         """Expose the underlying :mod:`spinedb_api` module.
