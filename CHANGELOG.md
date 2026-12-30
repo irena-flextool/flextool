@@ -96,6 +96,13 @@
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
   solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls
   and runs with `--save-memory` do not change.
+- **A run starts faster and needs less memory, most of all with a large input.**  FlexTool now reads the scenario from the input database once, in
+  a compact form; before, each stage read it again.  The results do not change.
+  - The largest scenario of the H2_trade model (3.5 million input numbers) is ready for its first solve in 9 seconds instead of 47, and needs 0.3 GB
+    for that instead of 1.3 GB.
+  - A whole run of a one-day scenario of the same model needs at most 2.3 GB instead of 3.2 GB, and reads and checks its input in 13 seconds instead
+    of more than 50.  A whole run of a small test model with two days takes 9 seconds instead of 12, with the same memory.  Other programs
+    were running during these measurements.
 - Developers: `tools/message_snapshot.py` records what a run says up to its first LP (warnings, notes, log lines and errors, in
   order) for the test and example scenarios and a set of faulty inputs, and compares two such snapshots, so a change of the input
   reading shows every message it changes.
@@ -111,6 +118,8 @@
 - A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
 - A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
   that cannot be read, instead of a Python error.  An input database that has not been upgraded is named before any error in its data.
+- `flextool-run` without `--scenario-name` finds the scenario filter of a database URL also when another filter stands before it, and says that
+  there is no scenario to run when the input file is missing, instead of a Python error.
 - **HiGHS no longer ends a problem with integers too early when the model has very large or small limits or costs.**  Autoscale then lets HiGHS
   scale the limits and costs (`user_bound_scale`, `user_objective_scale`), and HiGHS compares absolute amounts of cost with the scaled cost.  With an
   unscaled cost of 22 million and a scale of 2^-15, a solution 33 000 from the best could be called optimal, whatever `solver_mip_gap` was.
