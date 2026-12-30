@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 import spinedb_api as api
 from flextool import run_warnings
-from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_handle import apply_selection_filters, open_database_mapping
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -392,7 +392,9 @@ def run(
         api.filters.scenario_filter.scenario_filter_config(scenario_name)
         if scenario_name else None
     )
-    with open_database_mapping(db_url) as db:
+    # The facts of the whole database are read first: a filter in the URL (Spine Toolbox) is applied after them, like
+    # the scenario's own.
+    with open_database_mapping(db_url, selection_filters=False) as db:
         _db_reader.check_defaults(db)
         read_time_series_as_maps(db)   # Spine time series are read as time maps
         # Hot-load the DB: fetching upfront is faster than repeated
@@ -403,6 +405,7 @@ def run(
         whole_db["time"] = database_time_facts(db)
         whole_db["storages"] = storages_with_values(db, scenario_name)
         whole_db["constraints"] = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
+        apply_selection_filters(db, db_url)
         if scen_config is not None:
             api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         os.makedirs(wf / "input", exist_ok=True)
