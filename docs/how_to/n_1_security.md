@@ -278,6 +278,37 @@ Both dispatch solves are N-1 secure: no W-0411. That is the check that the plan 
 
 If the dispatch is not secure, the results name the line and the outage. Add candidates there, or keep N-1 security in the investment solve.
 
+## How to use a reduced network
+
+A large network is often reduced before it goes into a model: nodes are removed, and *equivalent lines* between the remaining nodes take the
+place of the lines that went with them (Kron reduction). For a DC power flow this is exact. The flows on the lines that remain are those of the
+whole network, before and after the outage of any of them. But whatever stood at a removed node must be moved to the remaining nodes in fixed
+shares, which the reduction gives. FlexTool does not reduce networks. This is how to enter the result:
+
+- **Demand:** split the time series by the shares.
+- **A plant:** one unit with an output to each of the nodes, and the shares as `fixed_flow_share` (`unit__outputNode`), for example 0.6 and 0.4.
+  Do not split it into one unit per node. The model could then move the output between them, so the flows would no longer be those of the
+  plant. A profile is needed at one of the nodes only, costs at every node.
+- **A plant that can fail or holds reserve:** give every one of the nodes the same `reserve__upDown__unit__node` data, and put them all in the
+  reserve group. The plant is then one outage, *coal (primary up)*.
+- **A storage:** two units and a node outside the network that has the storage. One unit takes from that node and gives to the network with
+  shares on its outputs (discharge). The other takes from the network with shares on its inputs and gives to that node (charge).
+- **An `is_DC` link into the network:** likewise a unit for each direction.
+
+An equivalent line is no real line: it cannot fail, and it has no rating. So say which lines count:
+
+- Leave `existing` of the equivalent lines larger than any flow.
+- Give the *dc_power_flow_n_1* group an outage list: the real lines (`group__connection`), and the plants and storages that can fail
+  (`group__unit`, `group__storage`). Of a plant that was split this is the one unit.
+- Make a group with `n_1_monitored_lines` *yes* and the real lines as members.
+
+**What is not exact:**
+
+- *Unserved demand.* The model can leave demand unserved at one of the remaining nodes and not at the others, which no removed node could do. It
+  matters only where `penalty_up` is paid.
+- *Lines that were removed* are not checked, and their outages neither. Keep the nodes at both ends of a line that matters.
+- *New or retired lines* are fine between remaining nodes. The equivalent lines stay as they are.
+
 ## How to make N-1 security fast
 
 The times below are for the IEEE 118-node network with 177 lines, on one computer. Take them as a rough guide.

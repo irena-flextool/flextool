@@ -47,7 +47,9 @@
   - The flows, and the reserve held at the nodes, always keep the shares.  Before, this needed a user constraint, and the reserve could not be tied.
   - The shares must sum to 1.  Outputs without a share stay free, such as heat.
   - A profile, a ramp limit and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
-  - N-1 security does not support such a unit yet as an outage or as a holder of reserve: that is an input error.
+  - In a *dc_power_flow_n_1* network the unit fails, and replaces what others lose, in its shares: exactly as if it stood at the node that a network reduction
+    removed.  All of its nodes there need the same `large_failure_ratio`, `reliability` and reserve groups, and lines in service must join them.  The how-to
+    *N-1 security and new lines* says how to use a reduced network.
 - **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
   the capacity that a solve decides comes in whole units of `virtual_unitsize`: one or two circuits, not 1.4.  It works for DC links,
   plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
