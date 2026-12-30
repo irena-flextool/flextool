@@ -343,6 +343,7 @@ _ERRORS = {
     "below zero": ({"A": {"fixed_flow_share": 1.1}, "B": {"fixed_flow_share": -0.1}}, {}, "outputs: a share is below 0 .A 1.1, B -0.1."),
     "one": ({"A": A, "B": {}}, {}, "outputs: the shares add up to 0.6"),
     "coefficients": ({"A": A, "B": B | {"conversion_flow_coeff": 2.0}}, {}, "outputs: conversion_flow_coeff differs between the nodes with a share .A 1, B 2."),
+    "inertia": ({"A": A | {"inertia_constant": 4.0}, "B": B | {"inertia_constant": 5.0}}, {}, "outputs: inertia_constant differs between the nodes with a share .A 4, B 5."),
     "inputs": ({"A": {}}, {"B": {"fixed_flow_share": 0.7}, "C": {"fixed_flow_share": 0.7}}, "inputs: the shares add up to 1.4"),
     "startup": ({"A": {}}, {"B": {"fixed_flow_share": 0.5}, "C": {"fixed_flow_share": 0.5, "startup_input_method": "startup_only", "startup_energy": 1.0}},
                 "inputs: C has a share, but with startup_input_method startup_only it has no flow"),
@@ -364,6 +365,17 @@ def test_a_share_is_constant(tmp_path_factory) -> None:
     model = Model({"A": 10.0, "B": 10.0}).unit("U", 100.0, {"A": {"fixed_flow_share": by_step(0.6, 0.5)}, "B": B})
     with pytest.raises(FlexToolConfigError, match="fixed_flow_share"):
         model.solve(_RUNS, tmp_path_factory, "error_map")
+
+
+def test_the_smallest_input_share_counts_times_the_share(tmp_path_factory) -> None:
+    """At least 0.6 of the input of E and F from A and B, gas is cheaper: 80 MW: 0.6 · 80 = 48 MW: 28.8 and 19.2, and 32 of gas; for E it is given at both nodes, for F at A only."""
+    model = Model({"A": 0.0, "B": 0.0, "C": 80.0, "D": 80.0}).fuel("gas", 1.0).unit("G", 1000.0, {n: {"other_operational_cost": 9.0} for n in "AB"})
+    least = {"input_share_min": 0.6}
+    for unit, node, at_b in (("E", "C", least), ("F", "D", {})):
+        model.unit(unit, 100.0, {node: {}}, {"A": A | least, "B": B | at_b, "gas": {}}, efficiency=1.0)
+    step = model.solve(_RUNS, tmp_path_factory, "input_share_min")
+    _assert_flows(step, "E", A=28.8, B=19.2, gas=32.0, C=80.0)
+    _assert_flows(step, "F", A=28.8, B=19.2, gas=32.0, D=80.0)
 
 
 def test_the_inertia_of_a_split_unit_counts_once(tmp_path_factory) -> None:
