@@ -34,6 +34,7 @@ USER_DOCS: tuple[str, ...] = (
     "how_to/stochastics.md",
     "how_to/stochastic_examples.md",
     "how_to/emissions.md",
+    "how_to/n_1_security.md",
     "how_to/outputs.md",
     "how_to/performance.md",
     "results.md",

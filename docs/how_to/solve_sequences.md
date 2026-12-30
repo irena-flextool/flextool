@@ -95,7 +95,8 @@ detail: integer start-ups, or N-1 security (`transfer_method` *dc_power_flow_n_1
 - **A new line can make the network less secure.** A cheap plant at A serves 45 MW at B over a new line of 30 MW and a second path of 100 MW, 30 and
   15 MW. When the second path fails, the new line must carry all of it, so with N-1 security the plant can produce 30 MW. Without the new line
   it could produce 45 MW where N-1 security accepts the loss of the only path. Check such a plan in a dispatch solve with N-1 security, or
-  let the investment solve have N-1 security too, with lines in whole units ([New lines](../reference/groups.md#n-1-security)).
+  let the investment solve have N-1 security too, with lines in whole units ([New lines](../reference/groups.md#n-1-security)). The how-to
+  [How to plan new lines](n_1_security.md#how-to-plan-new-lines) has an example of both.
 
 ### Solves that share a period
 

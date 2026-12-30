@@ -29,6 +29,7 @@ include docs/how_to/solve_sequences.md
 include docs/how_to/stochastics.md
 include docs/how_to/stochastic_examples.md
 include docs/how_to/emissions.md
+include docs/how_to/n_1_security.md
 include docs/how_to/outputs.md
 include docs/how_to/performance.md
 include docs/results.md

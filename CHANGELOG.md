@@ -76,6 +76,9 @@
   - A flow with `conversion_flow_coeff` 0 is no part of a full subunit, because its size does not limit the flow.  A `large_failure_ratio` on it needs *whole_flow*
     or *equal_subunit_share*: with the methods of a full subunit it is an input error.
   - The reserves page of the documentation says which method fits which plant.
+- **How-to on N-1 security and new lines** (`docs/how_to/n_1_security.md`) with a new example database, `n_1_security.sqlite`.  On one small
+  network it checks the loss of each line and plant, plans a new line, and follows an investment solve with a detailed dispatch.  It also has
+  a user constraint for the supply of a town behind one line, and a reserve for the loss of an interconnection without a network model (#109).
 - **Rolling and nested runs with large solves need less memory.**  The solved model and the solution of a roll are freed before the
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
   solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls
