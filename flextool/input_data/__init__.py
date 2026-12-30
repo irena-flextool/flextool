@@ -3,7 +3,8 @@
 * :func:`load_input` reads a Spine database (:mod:`flextool.input_data.spine`, the only module here that uses
   spinedb-api);
 * :class:`InputData` and its parts are the object (:mod:`flextool.input_data._data`);
-* :class:`InputBuilder` makes one, for a loader of another format or a test (:mod:`flextool.input_data._builder`).
+* :class:`InputBuilder` makes one, for a loader of another format or a test (:mod:`flextool.input_data._builder`);
+* :class:`InputChange` makes a changed one that shares the values (:mod:`flextool.input_data._change`).
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from flextool.input_data._builder import WHOLE_PARAMETERS, InputBuilder
+from flextool.input_data._change import InputChange
 from flextool.input_data._data import (
     TIME_SERIES,
     ArrayValue,
@@ -21,6 +23,7 @@ from flextool.input_data._data import (
     KeyList,
     MapValue,
     MapView,
+    SharedRows,
     StoredValue,
     UnreadValue,
     ValueTable,
@@ -34,11 +37,13 @@ __all__ = [
     "ClassInfo",
     "Definition",
     "InputBuilder",
+    "InputChange",
     "InputData",
     "KeyLevel",
     "KeyList",
     "MapValue",
     "MapView",
+    "SharedRows",
     "StoredValue",
     "UnreadValue",
     "ValueTable",

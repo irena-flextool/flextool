@@ -9,8 +9,9 @@ with the same keys shares, over all tables. An hourly series so costs its number
 a table (:class:`MapValue`, :class:`ArrayValue`) are made for the call and not kept; a reader that keeps its values
 holds them as :class:`MapView`.
 
-Everything here is read-only after the build: a changed input is a new :class:`InputData` that shares the unchanged
-tables.
+Everything here is read-only after the build: a changed input (:class:`~flextool.input_data._change.InputChange`) is a
+new :class:`InputData` that shares the unchanged tables; a changed parameter is a :class:`SharedRows`, whose rows are
+rows of value tables.
 """
 
 from __future__ import annotations
@@ -86,10 +87,10 @@ class UnreadValue:
 
 class StoredValue(NamedTuple):
     """One value of a parameter. *type* is the stored type (``None``: a null), *origin* :data:`TIME_SERIES` for a map
-    stored as one."""
+    stored as one. *alternative* is ``None`` for a value that FlexTool made (:class:`SharedRows`)."""
 
     entity: ByName
-    alternative: str
+    alternative: str | None
     type: str | None
     value: float | str | bool | MapValue | ArrayValue | UnreadValue | None
     origin: str | None = None
@@ -185,8 +186,27 @@ EMPTY_MAP = _EmptyMap()
 SCALAR = KeyList("scalar", (), pl.DataFrame(), 1)
 
 
+class _Values:
+    """What :class:`ValueTable` and :class:`SharedRows` have in common."""
+
+    @property
+    def height(self) -> int:
+        """The number of rows, nulls included."""
+        return len(self.entity)
+
+    def __len__(self) -> int:
+        return self.height - self.types.count(None)
+
+    def __iter__(self) -> Iterator[StoredValue]:
+        return (value for value in self.stored() if value.type is not None)
+
+    def stored(self) -> Iterator[StoredValue]:
+        """Every row, nulls included."""
+        return (self.row(row) for row in range(self.height))
+
+
 @dataclass(frozen=True, eq=False)
-class ValueTable:
+class ValueTable(_Values):
     """The values of one parameter, ordered by entity (the source's order) and then alternative.
 
     Iterating gives a :class:`StoredValue` per value; ``len`` counts the same. A null is a row too (it clears the
@@ -218,26 +238,11 @@ class ValueTable:
     #: The rows that are stored as a time series.
     from_series: frozenset[int] = frozenset()
 
-    @property
-    def height(self) -> int:
-        """The number of rows, nulls included."""
-        return len(self.entity)
-
-    def __len__(self) -> int:
-        return self.height - self.types.count(None)
-
-    def __iter__(self) -> Iterator[StoredValue]:
-        return (value for value in self.stored() if value.type is not None)
-
-    def stored(self) -> Iterator[StoredValue]:
-        """Every row, nulls included."""
-        return (self.row(row) for row in range(self.height))
-
     def held(self, row: int) -> Any:
         """The value of a row for a reader that keeps it: a map as a :class:`MapView`, all else as :meth:`row` has
         it."""
         keys = self.keys_of(row)
-        return MapView(self, row, keys, keys.root) if keys is not None and keys.form == "map" else self._value(row)
+        return MapView(self, row, keys, keys.root) if keys is not None and keys.form == "map" else self.value(row)
 
     def holds_nothing(self, row: int) -> bool:
         """Whether the row is a map without a value in it: empty, or with empty maps only."""
@@ -254,7 +259,7 @@ class ValueTable:
             self.entity_names[self.entity[row]],
             self.alternative_names[self.alternative[row]],
             self.types[row],
-            self._value(row),
+            self.value(row),
             TIME_SERIES if row in self.from_series else None,
         )
 
@@ -280,27 +285,7 @@ class ValueTable:
         a repeated one), a key column per level (``k0`` ...; null where a value has fewer levels) and ``value``. A
         table that holds a text has the column ``text`` too: ``value`` is null there. A null inside a map is a row
         with neither. Null, unread and empty values and branches have no row."""
-        shown = np.flatnonzero(self.key_list >= 0)
-        lists = [self.all_key_lists[position] for position in self.key_list[shown].tolist()]
-        heights = np.array([keys.height for keys in lists], dtype=np.int64)
-        # Slices: an array with the position of every leaf would be as large as the numbers.
-        leaves = [slice(first, first + height) for first, height in zip(self.start[shown].tolist(), heights.tolist())]
-
-        def of_all(values: np.ndarray) -> np.ndarray:
-            return np.concatenate([values[part] for part in leaves]) if leaves else values[:0]
-
-        columns = [pl.Series("value", of_all(self.numbers), dtype=pl.Float64)]
-        kinds = None if self.kinds is None else of_all(self.kinds)
-        if kinds is not None:
-            columns = [columns[0].set(pl.Series((kinds == TEXT) | (kinds == NULL)), None)]
-            if (kinds == TEXT).any():
-                texts = [self.texts.get(leaf) for part in leaves for leaf in range(part.start, part.stop)]
-                columns.append(pl.Series("text", texts, dtype=pl.String))
-        names = pl.DataFrame(
-            list(self.entity_names), schema=dict.fromkeys(entity_columns(self.dimensions), pl.String), orient="row"
-        )
-        out = names[np.repeat(self.entity[shown], heights)].hstack([*_joined_keys(lists), *columns])
-        return out if kinds is None or not (kinds == EMPTY).any() else out.filter(pl.Series(kinds != EMPTY))
+        return _frame_of(self, [(self, row) for row in range(self.height)])
 
     def nbytes(self) -> int:
         """The size of the arrays, without what the tables share (key lists, entity names)."""
@@ -314,7 +299,8 @@ class ValueTable:
         )
         return sum(a.nbytes for a in arrays)
 
-    def _value(self, row: int) -> Any:
+    def value(self, row: int) -> Any:
+        """The value of a row, a map with its lists."""
         keys = self.keys_of(row)
         if keys is None:
             return UnreadValue(self.unread[row]) if row in self.unread else None
@@ -342,6 +328,97 @@ class ValueTable:
                 else None
             )
         return numbers
+
+
+@dataclass(frozen=True, eq=False)
+class SharedRows(_Values):
+    """The values of a parameter in a changed input: each row is a row of a :class:`ValueTable` (*places*: the table and
+    the row in it) under an entity of its own, so no number and no key is copied. It answers what a table answers; its
+    rows stand in the order in which they were added."""
+
+    dimensions: tuple[str, ...]
+    entity_names: Sequence[ByName]
+    alternative_names: Sequence[str]
+    #: Per value: positions in the lists above (alternative -1: a value that FlexTool made).
+    entity: np.ndarray
+    alternative: np.ndarray
+    places: Sequence[tuple[ValueTable, int]]
+
+    @cached_property
+    def types(self) -> list[str | None]:
+        return [table.types[at] for table, at in self.places]
+
+    def held(self, row: int) -> Any:
+        """:meth:`ValueTable.held`."""
+        table, at = self.places[row]
+        return table.held(at)
+
+    def holds_nothing(self, row: int) -> bool:
+        """:meth:`ValueTable.holds_nothing`."""
+        table, at = self.places[row]
+        return table.holds_nothing(at)
+
+    def keys_of(self, row: int) -> KeyList | None:
+        """:meth:`ValueTable.keys_of`."""
+        table, at = self.places[row]
+        return table.keys_of(at)
+
+    def row(self, row: int) -> StoredValue:
+        table, at = self.places[row]
+        alternative = self.alternative[row]
+        return StoredValue(
+            self.entity_names[self.entity[row]],
+            None if alternative < 0 else self.alternative_names[alternative],
+            table.types[at],
+            table.value(at),
+            TIME_SERIES if at in table.from_series else None,
+        )
+
+    def key_lists(self) -> list[tuple[KeyList, np.ndarray]]:
+        """:meth:`ValueTable.key_lists`, in the order of the rows."""
+        found: dict[int, tuple[KeyList, list[int]]] = {}
+        for row in range(self.height):
+            keys = self.keys_of(row)
+            if keys is not None and keys.form != "scalar":
+                found.setdefault(id(keys), (keys, []))[1].append(row)
+        return [(keys, np.array(rows)) for keys, rows in found.values()]
+
+    def frame(self) -> pl.DataFrame:
+        """:meth:`ValueTable.frame`."""
+        return _frame_of(self, self.places)
+
+
+def _frame_of(values: ValueTable | SharedRows, places: Sequence[tuple[ValueTable, int]]) -> pl.DataFrame:
+    """:meth:`ValueTable.frame` of *values*, whose rows are at *places*."""
+    shown = [row for row, (table, at) in enumerate(places) if table.key_list[at] >= 0]
+    lists = [places[row][0].keys_of(places[row][1]) for row in shown]
+    heights = np.array([keys.height for keys in lists], dtype=np.int64)
+    # Slices: an array with the position of every leaf would be as large as the numbers.
+    leaves = []
+    for row, height in zip(shown, heights.tolist(), strict=True):
+        table, at = places[row]
+        first = int(table.start[at])
+        leaves.append((table, slice(first, first + height)))
+    numbers = np.concatenate([table.numbers[part] for table, part in leaves]) if leaves else np.zeros(0)
+    columns = [pl.Series("value", numbers, dtype=pl.Float64)]
+    kinds = None
+    if any(table.kinds is not None for table, _ in leaves):
+        kinds = np.concatenate(
+            [
+                np.zeros(part.stop - part.start, np.uint8) if table.kinds is None else table.kinds[part]
+                for table, part in leaves
+            ]
+        )
+        columns = [columns[0].set(pl.Series((kinds == TEXT) | (kinds == NULL)), None)]
+        if (kinds == TEXT).any():
+            texts = [table.texts.get(leaf) for table, part in leaves for leaf in range(part.start, part.stop)]
+            columns.append(pl.Series("text", texts, dtype=pl.String))
+    names = pl.DataFrame(
+        list(values.entity_names), schema=dict.fromkeys(entity_columns(values.dimensions), pl.String), orient="row"
+    )
+    entity = values.entity[np.array(shown, dtype=np.int64)]
+    out = names[np.repeat(entity, heights)].hstack([*_joined_keys(lists), *columns])
+    return out if kinds is None or not (kinds == EMPTY).any() else out.filter(pl.Series(kinds != EMPTY))
 
 
 class MapView(MapValue):
@@ -425,6 +502,38 @@ class MapView(MapValue):
             return None
         return keys, self._table.numbers[start:end]
 
+    @property
+    def place(self) -> tuple[ValueTable, int] | None:
+        """The table and the row that this map is all of; ``None`` for a branch and a map with other index names."""
+        return None if self._branch.path or self._names else (self._table, self._row)
+
+    def with_values(self, values: list) -> MapValue:
+        """The map with other *values*, one per key: numbers, or maps with the keys of the branches that stand there.
+        A whole map stays a view: its numbers are in a new table of one row, its keys are the same :class:`KeyList`."""
+        if self._branch.path:
+            return MapValue(self.index_name, self.key_type, self.indexes, values)
+        table, row, here = self._table, self._row, slice(self._row, self._row + 1)
+        leaves = list(_leaves_of(values))
+        empty = np.array([isinstance(leaf, MapValue) for leaf in leaves], dtype=bool)
+        numbers = np.array([float("nan") if isinstance(leaf, MapValue) else leaf for leaf in leaves], np.float64)
+        if len(numbers) != self._keys.height:
+            raise ValueError(f"{len(numbers)} values for a map of {self._keys.height}")
+        made = ValueTable(
+            table.dimensions,
+            table.entity_names,
+            table.alternative_names,
+            table.all_key_lists,
+            table.entity[here],
+            table.alternative[here],
+            table.key_list[here],
+            np.zeros(1, np.int64),
+            [table.types[row]],
+            numbers,
+            np.where(empty, EMPTY, NUMBER).astype(np.uint8) if empty.any() else None,
+            from_series=frozenset({0}) if row in table.from_series else frozenset(),
+        )
+        return MapView(made, 0, self._keys, self._branch, self._names)
+
     def copied(self) -> MapValue:
         """The map with its keys and values as lists."""
         values = [value.copied() if isinstance(value, MapView) else value for value in self.values]
@@ -442,6 +551,15 @@ class MapView(MapValue):
 
     def __repr__(self) -> str:
         return f"MapView({self.index_name!r}, {self.size} keys)"
+
+
+def _leaves_of(values: list) -> Iterator[Any]:
+    """The leaves of the *values* of a map in the order of its :class:`KeyList`; an empty map is a leaf."""
+    for value in values:
+        if isinstance(value, MapValue) and value.size:
+            yield from _leaves_of(value.values)
+        else:
+            yield value
 
 
 def entity_columns(dimensions: Sequence[str]) -> list[str]:
@@ -487,7 +605,8 @@ class ClassInfo:
     dimensions: tuple[str, ...]
     active_by_default: bool
     description: str | None = None
-    #: ``False``: a class of the shipped schema that the source lacks (an extension it does not have).
+    #: ``False``: a class that the source lacks: one of the shipped schema (an extension it does not have), or one that
+    #: a changed input adds.
     installed: bool = True
 
 
@@ -499,7 +618,7 @@ class Definition:
     default_type: str | None = None
     value_list: str | None = None
     description: str | None = None
-    #: ``False``: the shipped definition, which the source lacks.
+    #: ``False``: a definition that the source lacks: the shipped one, or one that a changed input adds.
     installed: bool = True
 
 
@@ -533,11 +652,14 @@ class InputData:
     definitions: Mapping[ParameterKey, Definition]
     #: The members of each value list.
     value_lists: Mapping[str, Sequence[Any]]
-    tables: Mapping[ParameterKey, ValueTable]
+    tables: Mapping[ParameterKey, ValueTable | SharedRows]
+    #: The source as it is, also in a changed input.
     whole: WholeDatabase
     #: The parameters that were read; ``None``: all.
     read: frozenset[ParameterKey] | None
     _active: Mapping[str, Sequence[ByName]]
+    #: Every entity, active or not, those of a changed input after the source's: what the tables count in.
+    _entity_names: Mapping[str, Sequence[ByName]]
     _alternative_names: Sequence[str]
     _key_lists: Sequence[KeyList]
 
@@ -554,7 +676,7 @@ class InputData:
                 f"no parameter '{parameter}' of class '{entity_class}' in the input or in FlexTool's schema"
             ) from None
 
-    def values(self, entity_class: str, parameter: str) -> ValueTable:
+    def values(self, entity_class: str, parameter: str) -> ValueTable | SharedRows:
         """The values of the active entities that the scenario's alternatives set; no defaults. Empty when nothing is
         set."""
         key = (entity_class, parameter)
@@ -566,7 +688,7 @@ class InputData:
             raise KeyError(f"the values of '{entity_class}.{parameter}' were not read")
         return empty_table(
             self._class(entity_class).dimensions,
-            self.whole.entities.get(entity_class, ()),
+            self._entity_names.get(entity_class, ()),
             self._alternative_names,
             self._key_lists,
         )

@@ -6,7 +6,8 @@ turns the scenario-resolved ``storage`` data into that vocabulary; both input ro
 everything below (sets, ``_param_shapes``, cohorts, handoff, rolling, representative periods, stochastics) is
 unchanged:
 
-* the DB reader of the cascade (:class:`~flextool.engine.input._spinedb_reader.SpineDbReader`, its caches);
+* the engine (:func:`~flextool.engine.input._storage_step.with_storages`: the input object that
+  :class:`~flextool.engine.input._spinedb_reader.SpineDbReader` reads is one with the storages as nodes);
 * the input derivation (``flextool.input_derivation.run``, through :class:`StorageViewMapping`, a proxy of the
   scenario-filtered ``DatabaseMapping`` that the backend and the validators read).
 
@@ -83,7 +84,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from flextool.input_data import MapValue
+from flextool.input_data import MapValue, MapView
 
 #: The storage method whose node is the storage.
 NODE_IS_THE_STORAGE = "node_is_the_storage"
@@ -358,7 +359,10 @@ def _is_map(value) -> bool:
 
 
 def _with_values(value, values: list):
-    """The map *value* with other *values*; its keys and index name are kept."""
+    """The map *value* with other *values*; its keys and index name are kept (a map of the input object keeps the key
+    list too, and its new numbers are in a table: :meth:`~flextool.input_data.MapView.with_values`)."""
+    if isinstance(value, MapView):
+        return value.with_values(values)
     if isinstance(value, MapValue):
         return MapValue(value.index_name, value.key_type, value.indexes, values)
     return type(value)(list(value.indexes), values, index_name=value.index_name)

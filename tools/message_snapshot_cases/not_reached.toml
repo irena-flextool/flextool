@@ -23,7 +23,6 @@ sites = [
   "flextool/engine/input/_solve_step_aggregation.py::kind_of",
   "flextool/engine/input/_solve_step_aggregation.py::aggregate_if_active",
   "flextool/engine/input/_spinedb_reader/__init__.py::*",
-  "flextool/engine/input/_storage_projection.py::*",
   "flextool/engine/input/_timeline.py::TimelineConfig.create_timeline_from_timestep_duration",
   "flextool/engine/input/_timeline.py::csv_series_kind",
   "flextool/engine/input/_timeline.py::_aggregate_csv_series",

@@ -420,6 +420,7 @@ class InputBuilder:
             whole,
             self._read,
             self._active,
+            entities,
             self._alternatives,
             self._key_lists.lists,
         )

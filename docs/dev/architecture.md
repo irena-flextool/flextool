@@ -317,6 +317,10 @@ themselves: they move to the object one by one, until it is the only read.
 - `_builder.py`: `InputBuilder`, what a loader of any format (or a test) fills.
   The rules of every format are here: order, shared keys, the error of a key that
   stands twice in one map, the shipped definitions the database lacks.
+- `_change.py`: `InputChange`, a changed copy of an input that shares its tables; a
+  changed parameter is a `SharedRows`, rows of the tables under other entities. The
+  engine's steps are made with it (`engine/input/_storage_step.py`: the storages as
+  nodes); this package knows none of their rules.
 - `spine.py`: the Spine loader, the only module here that imports spinedb-api.
   It picks the scenario's values by rank and activity before it reads any, and
   parses them 16 at a time, since the stored texts take far more memory than the

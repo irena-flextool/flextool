@@ -1,8 +1,9 @@
 """The :class:`InputSource` of a run: the frames of one scenario's input.
 
 :class:`SpineDbReader` takes the entities, definitions and values from the input object
-(:class:`~flextool.input_data.InputData`, read once per run), hides the start-up arcs, applies the storage view and
-gives polars frames per ``(entity class, parameter)`` on demand.  It reads no database itself.
+(:class:`~flextool.input_data.InputData`, read once per run) with the storages in the node vocabulary
+(:func:`~flextool.engine.input._storage_step.with_storages`), hides the start-up arcs and gives polars frames per
+``(entity class, parameter)`` on demand.  It reads no database itself.
 
 The numbers and keys of the maps stay in the input object's columns: the reader holds a
 :class:`~flextool.input_data.MapView` per map, whose lists are made when a frame is built and dropped with it.  Callers
@@ -25,6 +26,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader._unroll import (
     _ValueUnroll, first_branch, keys_id, level_keys, renamed_levels,
 )
+from flextool.engine.input._storage_step import with_storages
 from flextool.input_data import ArrayValue, InputData, MapValue, load_input
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
@@ -106,9 +108,10 @@ class SpineDbReader(_ValueUnroll):
         # Memo of :meth:`run_memo` (solve-agnostic derived values, same lifetime argument).
         self._run_memo: dict[tuple, Any] = {}
 
-        self._fill_caches(load_input(url, scenario) if data is None else data)
+        #: The storages of the scenario as the engine sees them (:class:`~.._storage_view.StorageView`).
+        data, self.storage_view = with_storages(load_input(url, scenario) if data is None else data)
+        self._fill_caches(data)
         self._hide_startup_only_arcs()
-        self._apply_storage_view()
 
     def _fill_caches(self, data: InputData) -> None:
         """Take the classes, entities, definitions and values of *data* (the shipped classes and definitions that the
@@ -150,13 +153,6 @@ class SpineDbReader(_ValueUnroll):
             self._param_rows[(cls_id, self._pdef_by_class_name[(cls_id, name)]["id"])] = [
                 (ids[table.entity_names[entity]], None if shaped and table.holds_nothing(row) else table.held(row))
                 for row, entity in enumerate(table.entity.tolist())]
-
-    def _apply_storage_view(self) -> None:
-        """Project the ``storage`` class into the node vocabulary the engine reads (:mod:`._storage_projection`);
-        the view is kept as :attr:`storage_view`."""
-        from flextool.engine.input._storage_projection import apply_storage_view
-
-        apply_storage_view(self)
 
     #: The unit__inputNode parameters a hidden ``startup_only`` arc keeps (read through :meth:`startup_arcs` and
     #: ``params._direct.p_startup_energy_from_source``).

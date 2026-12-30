@@ -197,7 +197,9 @@ point: both input routes project it into the node vocabulary the engine has alwa
 (`unit_size_energy` → `virtual_unitsize`, `number_of_existing_storages` → `existing`, `invest_cost_energy` →
 `invest_cost`, …), `storage__profile(S, p)` becomes `node__profile(X, p)` and `group__storage(g, S)` becomes
 `group__storage_node(g, X)`, which only `group_entity` (investment, retirement and cumulative limits) reads.
-`SpineDbReader` applies it to its caches (`_apply_storage_view`); `input_derivation.run` wraps its scenario-filtered
+`SpineDbReader` reads the input object that `input/_storage_step.py::with_storages` makes of the run's: a new
+`InputData` that shares every table and number with it (only a `unit_conversion` or a square root makes new
+numbers).  `input_derivation.run` wraps its scenario-filtered
 mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend and the validators see the
 same.  `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
@@ -210,8 +212,8 @@ entities of a built-in storage; none for `node_is_the_storage`).  The projection
 storage through the first (`out_storage.by_storage`), and `out_storage.hide_internal_entities` drops the second
 from every other result table.  The LP reads neither.
 A built-in storage S on node X (`storage_method` `round_trip_combined_limit`, `round_trip_simultaneous_allowed`,
-`round_trip_exclusive_mip`, `charge_only` or `discharge_only`; `_built_in` in the view; `input/_storage_projection.py`
-writes it into the reader, `StorageViewMapping` into the input derivation) becomes an internal node `S|state`
+`round_trip_exclusive_mip`, `charge_only` or `discharge_only`; `_built_in` in the view; `with_storages`
+writes it into the engine's input object, `StorageViewMapping` into the input derivation) becomes an internal node `S|state`
 (node_type storage, S's parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` /
 `regular` / `off` from the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for
 `discharge_only`): efficiency √`efficiency` for the `round_trip_*` methods and `efficiency` for the one-way ones,
