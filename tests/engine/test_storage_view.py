@@ -122,26 +122,16 @@ def test_storage_reads_as_its_node(reader_with_groups) -> None:
 
 
 def test_input_derivation_route_sees_the_same_view(reader_with_groups) -> None:
-    """The proxy of the input derivation gives the same node vocabulary as the reader."""
-    import spinedb_api as api
+    """The input with the storages as nodes, which the input derivation reads, has the reader's node vocabulary."""
+    from flextool.engine.input._input_steps import explicit_values
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
 
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
-
-    with open_database_mapping(reader_with_groups.db_url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config("5weeks_battery_intraperiod_blocks"))
-        view = StorageViewMapping(db)
-        members = {tuple(e["entity_byname"]) for e in view.find_entities(entity_class_name="group__storage_node")}
-        types = {pv["entity_byname"][0]: pv["parsed_value"]
-                 for pv in view.find_parameter_values(entity_class_name="node", parameter_definition_name="node_type")}
-        sizes = {pv["entity_byname"][0]: pv["parsed_value"] for pv in view.find_parameter_values(
-            entity_class_name="node", parameter_definition_name="virtual_unitsize")}
-    assert members == {("gs", "battery"), ("gb", "battery")}
-    assert types["battery"] == "storage"
-    assert sizes == {"battery": 50.0}
-    assert dict(view.storage_view.node_of) == dict(reader_with_groups.storage_view.node_of)
+    data, view = with_storages(load_input(reader_with_groups.db_url, "5weeks_battery_intraperiod_blocks"))
+    assert set(data.entities("group__storage_node")) == {("gs", "battery"), ("gb", "battery")}
+    assert explicit_values(data, "node", "node_type")[("battery",)] == "storage"
+    assert explicit_values(data, "node", "virtual_unitsize") == {("battery",): 50.0}
+    assert dict(view.node_of) == dict(reader_with_groups.storage_view.node_of)
 
 
 class _CountingMapping:
@@ -167,22 +157,19 @@ class _CountingMapping:
 ])
 def test_the_view_reads_the_values_once_and_not_without_storages(reader_with_groups, scenario, reads,
                                                                  storages) -> None:
-    """The input-derivation route builds the view from one read of the scenario's values (a filtered read queries
-    the database again for each parameter); a scenario without a storage needs no value to project the storage
-    definitions under their node names."""
+    """The representative-period tools get the view from one read of the scenario's values (a filtered read queries
+    the database again for each parameter); a scenario without a storage needs no value."""
     import spinedb_api as api
 
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+    from flextool.spinedb_backend._storage_view_mapping import storage_view_of
 
     with open_database_mapping(reader_with_groups.db_url) as db:
         api.filters.scenario_filter.scenario_filter_from_dict(
             db, api.filters.scenario_filter.scenario_filter_config(scenario))
         counting = _CountingMapping(db)
-        view = StorageViewMapping(counting)
+        view = storage_view_of(counting)
         assert counting.value_reads == reads
-        assert dict(view.storage_view.node_of) == storages
-        # The storage definitions are on the node either way (the backend reads their defaults).
-        assert view.find_parameter_definitions(entity_class_name="node", name="virtual_unitsize")
+        assert dict(view.node_of) == storages
 
 
 def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tmp_path) -> None:

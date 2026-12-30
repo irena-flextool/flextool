@@ -79,11 +79,9 @@ class FlexDataProvider:
         # with ``source=None`` (the default) are *not* added to this map
         # so the natural cascade pays zero memory overhead.
         self._sources: dict[str, str] = {}
-        # Axis enum vocabulary + contract.  Populated by
-        # ``input_derivation.run`` against the active SpineDBBackend, or
-        # lazy-built by ``load_flextool`` against the workdir sqlite when
-        # the cascade entry point bypasses input_derivation.  ``None``
-        # means activation is off (legacy behaviour).
+        # Axis enum vocabulary + contract, built from the run's input in
+        # axis-Enum mode (``_orchestration._entry``).  ``None``: Utf8 axes,
+        # the production mode.
         self.axis_enums: "dict[str, pl.Enum] | None" = None
         self.contract: "object | None" = None
 

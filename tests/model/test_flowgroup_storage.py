@@ -131,16 +131,14 @@ def test_f3_built_in_member_is_its_connection_at_its_node() -> None:
 
 
 def test_f3_the_input_derivation_route_sees_the_member(tmp_path_factory) -> None:
-    """``StorageViewMapping`` (validators and the input CSVs) lists the storage's connection as the member."""
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
-    from flextool.update_flextool.db_handle import open_database_mapping
+    """The input with the storages as nodes (validators and the input CSVs) lists the storage's connection as the member."""
+    from flextool.engine.input._storage_step import with_storages
+    from flextool.input_data import load_input
     from tests.engine._unit_db import make_db
 
     parts = (_base(**R1_BASE), _round_trip(number_of_existing_storages=1.0, **R1_SIZES),
              _flow_group(STORAGE_MEMBER, max_instant_flow=9.0))
-    url, _scen = make_db(tmp_path_factory, alt="fgs_f3", values=[v for p in parts for v in p[1]],
+    url, scenario = make_db(tmp_path_factory, alt="fgs_f3", values=[v for p in parts for v in p[1]],
                          base_chain=["init"], entities=[e for p in parts for e in p[0]])
-    with open_database_mapping(url) as db:
-        members = {tuple(e["entity_byname"]) for e in StorageViewMapping(db).find_entities(
-            entity_class_name="flowGroup__connection__node")}
-    assert ("fg", "S|flow", "elec") in members
+    data, _view = with_storages(load_input(url, scenario))
+    assert ("fg", "S|flow", "elec") in data.entities("flowGroup__connection__node")

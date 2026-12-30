@@ -1,11 +1,6 @@
-"""The scenario's rows as spinedb-api gives them, for the input derivation that still reads the database (N-1 security).
+"""The axis names (:mod:`._axis_enums`: the contract, the vocabularies of a run's input and the casts), and what the
+readers of a database beside a run share: the storage view (:mod:`._storage_view_mapping`, for the representative-period
+tools) and time series read as maps (:mod:`._time_series_maps`, also for the loader).
 
-:class:`SpineDBBackend` passes the mapping's ``find_*`` calls through, :func:`time_structure_from_backend` makes the time
-structure of them, and :mod:`._axis_enums` the axis names.  The input checks, the other derivations and the
-engine's reader take the run's input from :mod:`flextool.input_data` instead.
+A run reads its input through :mod:`flextool.input_data`.
 """
-from __future__ import annotations
-
-from flextool.spinedb_backend._backend import SpineDBBackend, time_structure_from_backend
-
-__all__ = ["SpineDBBackend", "time_structure_from_backend"]

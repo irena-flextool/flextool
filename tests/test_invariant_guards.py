@@ -561,8 +561,6 @@ STILL_ON_THE_DATABASE: frozenset[str] = frozenset({
     "flextool/engine/input/_db_reader.py",
     "flextool/engine/input/_spinedb_reader/__init__.py",
     "flextool/engine/input/_storage_view.py",
-    "flextool/spinedb_backend/_axis_enums.py",
-    "flextool/spinedb_backend/_backend.py",
     "flextool/spinedb_backend/_storage_view_mapping.py",
     "flextool/spinedb_backend/_time_series_maps.py",
 })

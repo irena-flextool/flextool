@@ -208,15 +208,10 @@ CONVERTED = {
 _COEFFS = {name for name in CONVERTED if name.startswith("constraint_")}
 
 
-def _routes(tmp_path_factory, alt: str, parameters: dict) -> list[dict[tuple[str, tuple, str], list[float]]]:
-    """``[{(class, entity, parameter): the numbers of its value}]`` the engine reads through the cascade reader and
-    through the input derivation's proxy, for a round_trip storage S in kg (c = 0.25) on elec with *parameters*."""
-    import spinedb_api as api
-
+def _as_read(tmp_path_factory, alt: str, parameters: dict) -> dict[tuple[str, tuple, str], list[float]]:
+    """``{(class, entity, parameter): the numbers of its value}`` as the engine's reader gives them, for a round_trip
+    storage S in kg (c = 0.25) on elec with *parameters*."""
     from flextool.engine.input._spinedb_reader import SpineDbReader
-    from flextool.engine.input._storage_view import _leaves
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
-    from flextool.update_flextool.db_handle import open_database_mapping
     from tests.engine._unit_db import b64, make_db
 
     coeff = b64({"index_type": "str", "index_name": "constraint", "data": [["c1", 2.0]]}, "map")
@@ -237,22 +232,11 @@ def _routes(tmp_path_factory, alt: str, parameters: dict) -> list[dict[tuple[str
         rows = [r for r in frame.iter_rows(named=True) if tuple(str(r[c]) for c in columns) == entity]
         if rows:
             by_reader[(cls, entity, name)] = [float(r["value"]) for r in rows]
-    by_proxy: dict = {}
-    with open_database_mapping(url) as db:
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        proxy = StorageViewMapping(db)
-        for cls, entity, name in wanted:
-            for pv in proxy.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
-                if tuple(pv["entity_byname"]) == entity:
-                    by_proxy[(cls, entity, name)] = _leaves(pv["parsed_value"])
-    return [by_reader, by_proxy]
+    return by_reader
 
 
 @pytest.mark.parametrize("group", ["amounts", "prices"])
-def test_every_converted_parameter_in_both_routes(tmp_path_factory, group) -> None:
+def test_every_converted_parameter(tmp_path_factory, group) -> None:
     """Each storage parameter of :data:`CONVERTED` given as 2 (in two databases: amounts, prices, so that no
     investment method has to fit them all) reads as its hand-converted value on S|state, S|flow or its arcs."""
     names = [n for n, (_c, _e, _p, v) in CONVERTED.items() if (v == 0.5) == (group == "amounts")
@@ -262,17 +246,16 @@ def test_every_converted_parameter_in_both_routes(tmp_path_factory, group) -> No
     given = {n: 2.0 for n in names}
     if group == "amounts":
         given.update(unit_size_energy=2.0, unit_size_flow=2.0)
-    for route in _routes(tmp_path_factory, f"conv_{group}", given):
-        for name in names:
-            cls, entity, engine, expected = CONVERTED[name]
-            assert route.get((cls, entity, engine)) == pytest.approx([expected]), name
+    read = _as_read(tmp_path_factory, f"conv_{group}", given)
+    for name in names:
+        cls, entity, engine, expected = CONVERTED[name]
+        assert read.get((cls, entity, engine)) == pytest.approx([expected]), name
 
 
 def test_the_default_penalty_is_per_storage_unit(tmp_path_factory) -> None:
-    """Without penalty_up / penalty_down the storage's default 10 000 CUR per kg is 40 000 CUR per MWh (c = 0.25),
-    in both routes."""
-    for route in _routes(tmp_path_factory, "conv_default_penalty", {"inflow": -1.0}):
-        assert route.get(("node", _STATE, "penalty_up")) == pytest.approx([40000.0])
+    """Without penalty_up / penalty_down the storage's default 10 000 CUR per kg is 40 000 CUR per MWh (c = 0.25)."""
+    read = _as_read(tmp_path_factory, "conv_default_penalty", {"inflow": -1.0})
+    assert read.get(("node", _STATE, "penalty_up")) == pytest.approx([40000.0])
 
 
 # ── G: a group's investment limit counts each storage in its own unit ───────────────────────────────────────────

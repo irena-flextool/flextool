@@ -74,9 +74,10 @@ def _db(tmp_path_factory, curves: dict) -> str:
 
 def _reader(url: str):
     from flextool.engine.input._spinedb_reader import SpineDbReader
+    from flextool.input_data import load_input
     from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 
-    enums, contract = build_scenario_axis_enums(url, "s")
+    enums, contract = build_scenario_axis_enums(load_input(url, "s"))
     return SpineDbReader(url, "s", axis_enums=enums, contract=contract), enums
 
 

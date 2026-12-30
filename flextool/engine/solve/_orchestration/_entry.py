@@ -266,19 +266,19 @@ AXIS_ENUMS_WARNING = (
 
 
 def _activate_axis_enums_from_env(
-    provider: "object", db_url: str, scenario_name: str, logger: logging.Logger, input_data: "InputData",
+    provider: "object", input_data: "InputData", logger: logging.Logger,
 ) -> None:
     """Turn on axis-Enum mode for the whole run when ``FLEXTOOL_AXIS_ENUMS=1``.
 
-    Sets the scenario's axis Enum vocabulary and contract on the cascade-input *provider*; the cascade reader
-    and every sub-solve provider take them from there.  Any other value, or the variable unset, leaves the
-    provider without a vocabulary (all axes Utf8, the production mode).  Logs :data:`AXIS_ENUMS_WARNING` once.
+    Sets the axis Enum vocabulary of the run's *input_data* and the contract on the cascade-input *provider*; the
+    cascade reader and every sub-solve provider take them from there.  Any other value, or the variable unset, leaves
+    the provider without a vocabulary (all axes Utf8, the production mode).  Logs :data:`AXIS_ENUMS_WARNING` once.
     """
     if os.environ.get(AXIS_ENUMS_ENV) != "1":
         return
     from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 
-    provider.axis_enums, provider.contract = build_scenario_axis_enums(db_url, scenario_name, input_data)
+    provider.axis_enums, provider.contract = build_scenario_axis_enums(input_data)
     logger.warning(AXIS_ENUMS_WARNING)
 
 
@@ -553,7 +553,7 @@ def _run_chain_from_db(
     # stands twice in one map stops the run here, before the input checks.
     input_data = load_input(db_url, scenario_name, logger=logger)
     _memrec.checkpoint("input_data_loaded", logger, user_label="Input data read")
-    _activate_axis_enums_from_env(cascade_input_provider, db_url, scenario_name, logger, input_data)
+    _activate_axis_enums_from_env(cascade_input_provider, input_data, logger)
     # The run's axis vocabulary (None: Utf8, production) is the live one from here to the end of the run, also
     # for the steps before the first load_flextool; restored on exit, so an earlier axis-Enum run in this
     # process (load_flextool leaves its vocabulary live for the model build) does not type this run's frames.

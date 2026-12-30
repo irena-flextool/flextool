@@ -531,7 +531,6 @@ def _migrate_v56_remove_exclude_entity_outputs(db) -> None:
     :mod:`flextool.input_derivation._specs` (which produced
     ``input/exclude_entity_outputs.csv``, the only file the gate read),
     and the bookkeeping rows in
-    :data:`flextool.spinedb_backend._backend.SET_LIKE_NAMES`,
     :mod:`flextool.engine.autoscale._quantity_types`,
     :mod:`flextool.export_to_tabular.export_settings` and the v44
     parameter_group membership map above.

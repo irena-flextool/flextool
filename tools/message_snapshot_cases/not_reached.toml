@@ -28,8 +28,6 @@ sites = [
   "flextool/engine/input/_timeline.py::_aggregate_csv_series",
   "flextool/engine/input/_timeline.py::_base_steps_of_new_steps",
   "flextool/spinedb_backend/_axis_enums.py::AxisContract.by_name",
-  "flextool/spinedb_backend/_backend.py::SpineDBBackend.*",
-  "flextool/spinedb_backend/_storage_view_mapping.py::StorageViewMapping._new_value",
 ]
 
 [[group]]

@@ -88,46 +88,7 @@ def _leaves(value) -> list[str]:
     return [str(value)]
 
 
-def _says_something(value) -> bool:
-    """Whether a value is more than nulls and empty maps (``_db_reader.without_nulls``)."""
-    if isinstance(value, (MapValue, ArrayValue)):
-        return any(map(_says_something, value.values))
-    return value is not None
-
-
 # ---- the solves -------------------------------------------------------------------------------------------------
-
-
-def time_structure(data: InputData) -> TimeStructure:
-    """The :class:`~flextool.engine.input._timeline_rules.TimeStructure` of the scenario.  A null or empty value and a
-    null entry of a map are no value."""
-    from flextool.engine.input._timeline_rules import TimeStructure
-
-    def arrays(cls: str, name: str) -> dict[str, list[str]]:
-        """``{entity: [value, ...]}`` of a 1-D array parameter; other shapes (2-D maps) are left out."""
-        return {entity: values for entity, values in _arrays(data.values(cls, name)) if values}
-
-    def names(cls: str) -> list[str]:
-        return [entity[0] for entity in data.entities(cls)]
-
-    def given(cls: str, name: str) -> frozenset[str]:
-        return frozenset(entity[0] for entity, _, value in rows(data.values(cls, name)) if _says_something(value))
-
-    return TimeStructure(
-        period_timeset={solve: [(str(period), str(timeset)) for period, timeset in zip(value.indexes, value.values)
-                                if _says_something(timeset)]
-                        for solve, value in _maps(data.values("solve", "period_timeset")) if _says_something(value)},
-        model_solves=list(arrays("model", "solves").items()),
-        models=names("model"),
-        solves=names("solve"),
-        timesets=names("timeset"),
-        timesets_with_duration=given("timeset", "timeset_duration"),
-        n_timelines=len(given("timeline", "timestep_duration")),
-        invest_periods=arrays("solve", "invest_periods"),
-        realized_periods=arrays("solve", "realized_periods"),
-        periods_available=arrays("model", "periods_available"),
-        contained_solves=frozenset(s for solves in arrays("solve", "contains_solves").values() for s in solves),
-    )
 
 
 def _used_solves(structure) -> list[str]:
@@ -294,6 +255,8 @@ class TimeFacts:
 
     @cached_property
     def structure(self) -> TimeStructure:
+        from flextool.engine.input._timeline_rules import time_structure
+
         return time_structure(self._data)
 
     @cached_property

@@ -220,15 +220,13 @@ def _reader(url: str, scenario: str):
 
 @pytest.mark.parametrize("patch, scenario", PIN_CASES, ids=[c[1] for c in PIN_CASES])
 def test_db_side_mapping_equals_create_assumptive_parts(tmp_path_factory, patch, scenario) -> None:
-    """For every solve of the model and every contained solve, the DB-side mapping (through the InputSource,
-    the SpineDB backend and the input object) equals ``timesets_used_by_solves`` after ``create_assumptive_parts``, in
+    """For every solve of the model and every contained solve, the DB-side mapping (through the InputSource
+    and the input object) equals ``timesets_used_by_solves`` after ``create_assumptive_parts``, in
     order (repeats dropped); a solve the CSV path gives no mapping gets ``None``."""
     from flextool.engine.input._solve_config import SolveConfig
-    from flextool.engine.input._timeline_rules import solve_period_timesets
+    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure
     from flextool.engine.preprocess.params._per_solve_sets import solve_period_timeset_frame
     from flextool.input_data import load_input
-    from flextool.input_derivation._validators._time_facts import time_structure
-    from flextool.spinedb_backend import SpineDBBackend, time_structure_from_backend
 
     url = _build(tmp_path_factory, patch, scenario)
     sc = SolveConfig.load_from_db_url(url, scenario)
@@ -238,19 +236,13 @@ def test_db_side_mapping_equals_create_assumptive_parts(tmp_path_factory, patch,
         [s for v in sc.model_solve.values() for s in v] + [s for v in sc.contains_solves.values() for s in v]))
     assert ACTIVE_SOLVE in solves
     src = _reader(url, scenario)
-    backend = SpineDBBackend(url, scenario)
-    try:
-        structure = time_structure_from_backend(backend)
-    finally:
-        backend.close()
-    of_input = time_structure(load_input(url, scenario))
+    structure = time_structure(load_input(url, scenario))
     for solve in solves:
         csv = list(dict.fromkeys(tuple(x) for x in sc.timesets_used_by_solves.get(solve, []))) or None
         frame = solve_period_timeset_frame(src, solve)
         db = None if frame is None else [(str(d), str(ts)) for d, ts in frame.iter_rows()]
         assert db == csv, (solve, db, csv)
         assert solve_period_timesets(solve, structure) == csv, solve
-        assert solve_period_timesets(solve, of_input) == csv, solve
     if scenario == "contained_child":
         assert sc.timesets_used_by_solves.get("child_solve") is None
 
@@ -413,17 +405,13 @@ def _stoch_case(data: dict) -> dict:
 def test_stochastic_period_vocabulary_without_period_timeset(tmp_path_factory) -> None:
     """The continuation tokens ``<later period>_<branch>`` of a multi-period stochastic solve come from its
     periods; without ``period_timeset`` they come from the Rule 5b mapping, the same as the twin's."""
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.input_data import load_input
     from flextool.spinedb_backend._axis_enums import _collect_stochastic_branch_period_tokens
 
     url = _build(tmp_path_factory, _stoch_case, "stoch_vocab", json_path=STOCH_TWO_PERIOD_JSON)
     tokens = {}
     for scenario in ("stoch_rule5b", "stoch_rule5b_twin"):
-        backend = SpineDBBackend(url, scenario)
-        try:
-            tokens[scenario] = _collect_stochastic_branch_period_tokens(backend)
-        finally:
-            backend.close()
+        tokens[scenario] = _collect_stochastic_branch_period_tokens(load_input(url, scenario))
     assert any(t.startswith("p2040_") for t in tokens["stoch_rule5b_twin"])
     assert tokens["stoch_rule5b"] == tokens["stoch_rule5b_twin"]
 

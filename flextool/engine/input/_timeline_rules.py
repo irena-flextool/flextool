@@ -3,8 +3,8 @@
 ``TimelineConfig.create_assumptive_parts`` (``_timeline.py``) fills in the parts of the time structure a model
 leaves out. The other readers of a solve's period → timeset mapping (``_per_solve_sets``, ``_derived``, the axis
 vocabulary of ``spinedb_backend._axis_enums``, the input derivation) apply the same rules through
-:func:`solve_period_timesets`.  Each side reads its own input into a :class:`TimeStructure`
-(``_per_solve_sets.time_structure_from_source``, ``spinedb_backend.time_structure_from_backend``):
+:func:`solve_period_timesets`.  Each side reads its own input into a :class:`TimeStructure`: the frames of the
+engine's reader (``_per_solve_sets.time_structure_from_source``) or the run's input (:func:`time_structure`):
 
 * **Rule 1** -- no timeset and exactly one timeline: the timeset :data:`SYNTHETIC_TIMESET` exists.
 * **Rule 2** -- no ``timeset_duration`` anywhere and exactly one timeline: every timeset has a block (the
@@ -23,12 +23,16 @@ Contained (nested) solves and synthetic roll / nested sub-solve names are not co
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
+
+from flextool.input_data import ArrayValue, InputData, MapValue
 
 __all__ = [
     "SYNTHETIC_TIMESET",
     "TimeStructure",
     "rule5_model_solves",
     "solve_period_timesets",
+    "time_structure",
 ]
 
 #: Rule 1: the timeset FlexTool creates when the model has no timeset and exactly one timeline. It covers the
@@ -59,6 +63,45 @@ class TimeStructure:
     periods_available: dict[str, list[str]] = field(default_factory=dict)
     #: Solves named by some ``solve.contains_solves``.
     contained_solves: frozenset[str] = frozenset()
+
+
+def _says_something(value: Any) -> bool:
+    """Whether a value is more than nulls and empty maps (``_db_reader.without_nulls``)."""
+    if isinstance(value, (MapValue, ArrayValue)):
+        return any(map(_says_something, value.values))
+    return value is not None
+
+
+def time_structure(data: InputData) -> TimeStructure:
+    """The :class:`TimeStructure` of the scenario.  A null or empty value and a null entry of a map are no value."""
+
+    def given(cls: str, name: str) -> dict[str, Any]:
+        """``{entity: value}`` of the values that say something."""
+        return {stored.entity[0]: stored.value for stored in data.values(cls, name) if _says_something(stored.value)}
+
+    def arrays(cls: str, name: str) -> dict[str, list[str]]:
+        """``{entity: [value, ...]}`` of a 1-D array parameter; other shapes (2-D maps) are left out."""
+        return {entity: [str(entry) for entry in value.values] for entity, value in given(cls, name).items()
+                if isinstance(value, ArrayValue)}
+
+    def names(cls: str) -> list[str]:
+        return [byname[0] for byname in data.entities(cls)]
+
+    return TimeStructure(
+        period_timeset={solve: [(str(period), str(timeset)) for period, timeset in zip(value.indexes, value.values, strict=True)
+                                if _says_something(timeset)]
+                        for solve, value in given("solve", "period_timeset").items() if isinstance(value, MapValue)},
+        model_solves=list(arrays("model", "solves").items()),
+        models=names("model"),
+        solves=names("solve"),
+        timesets=names("timeset"),
+        timesets_with_duration=frozenset(given("timeset", "timeset_duration")),
+        n_timelines=len(given("timeline", "timestep_duration")),
+        invest_periods=arrays("solve", "invest_periods"),
+        realized_periods=arrays("solve", "realized_periods"),
+        periods_available=arrays("model", "periods_available"),
+        contained_solves=frozenset(s for solves in arrays("solve", "contains_solves").values() for s in solves),
+    )
 
 
 def rule5_model_solves(ts: TimeStructure) -> tuple[str | None, list[str]]:

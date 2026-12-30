@@ -630,10 +630,9 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
 
     v53 closes the schema gap; v54 ports existing array-valued data
     onto the new contract.
-    The ingestion guard in ``flextool/spinedb_backend/_backend.py``
-    (see ``parameter_values``) is the runtime safety net that fires
-    if a v52-or-older DB containing array values is opened directly,
-    without running this migration first.
+    A database below FlexTool's version is refused by the loader
+    (``flextool.input_data.load_input``), so no run reads the array
+    values without this migration.
     """
     sbm_list = db.get_item("parameter_value_list", name="storage_binding_methods")
     if not sbm_list:

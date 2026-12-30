@@ -37,9 +37,10 @@ def test_env_switch_sets_enums_on_every_sub_solve(test_db_url, tmp_path, caplog,
     for step in steps:
         assert step.flex_data._axis_enums is not None, step.solve_name
 
+    from flextool.input_data import load_input
     from flextool.spinedb_backend._axis_enums import build_scenario_axis_enums
 
-    expected, _ = build_scenario_axis_enums(test_db_url, SCENARIO)
+    expected, _ = build_scenario_axis_enums(load_input(test_db_url, SCENARIO))
     for step in steps:
         enums = step.flex_data._axis_enums
         assert step.flex_data_provider.axis_enums is enums, step.solve_name

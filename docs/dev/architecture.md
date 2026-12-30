@@ -70,7 +70,7 @@ Key invariants:
 flowchart LR
   root["Root wrapper scripts<br/>run_flextool.py, write_outputs.py,<br/>scenario_results.py, ..."] --> cli["flextool/cli/cmd_*"]
   cli --> engine["flextool/engine<br/>cascade + LP build + HiGHS solve"]
-  cli --> backend["flextool/spinedb_backend"]
+  cli --> input["flextool/input_data"]
   cli --> derive["flextool/input_derivation"]
   cli --> inputs["flextool/process_inputs"]
   cli --> outputs["flextool/process_outputs"]
@@ -188,7 +188,8 @@ flextool/                          The installed Python package
 │                                    initialize_database imported on first use
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
-├── spinedb_backend/               Spine DB → polars frames (the input API).
+├── spinedb_backend/               Axis contract and names (axis-Enum mode); the storage
+│                                    view and time series of a database mapping.
 ├── input_data/                    One loader: Spine DB → `InputData`, read once
 │                                    per run.
 ├── input_derivation/              Once-per-run input checks and derivations.
@@ -269,13 +270,14 @@ README.md, CHANGELOG.md
 
 ## Module details
 
-### `flextool/spinedb_backend/` — the database's rows
+### `flextool/spinedb_backend/` — axis names, and helpers for a database mapping
 
-`SpineDBBackend` passes the scenario's entities and values through
-(`find_entities`, `find_parameter_values`) to the axis names (`_axis_enums.py`),
-the last reader of a run beside the loader.  `_storage_view_mapping.py` and
-`_time_series_maps.py` also serve the representative-period tools.
-Everything else of a run reads the input object below.
+`_axis_enums.py` has the axis contract, the names of each axis in a run's input
+(axis-Enum mode) and the casts.  Two modules work on an open database:
+`_time_series_maps.py` (time series read as maps: the loader, the
+representative-period tools and the workbook export) and
+`_storage_view_mapping.py` (the storage view of a scenario: the
+representative-period tools).  A run reads the input object below.
 
 ### `flextool/input_data/` — the input as FlexTool's own object
 
@@ -283,9 +285,10 @@ Everything else of a run reads the input object below.
 filter that a Spine Toolbox URL carries), checks the data version and the
 defaults, reads the scenario and closes it. The result, `InputData`, knows
 nothing of Spine. `run_chain_from_db` loads it at its start, before the input
-checks, and the engine's `SpineDbReader` takes everything from it. The input
-derivation and the solve and timeline configuration still read the database
-themselves: they move to the object one by one, until it is the only read.
+checks, and the axis names, the input derivation, the solve and timeline
+configuration and the engine's `SpineDbReader` take everything from it. The few
+modules that still use the database or its value types are listed in
+`tests/test_invariant_guards.py` (`STILL_ON_THE_DATABASE`).
 
 - `_data.py`: the object. A `ValueTable` per `(class, parameter)` has a row per
   value, its numbers in one flat array, and its keys in a `KeyList` that all
@@ -860,7 +863,7 @@ from flextool.engine import (
     run_chain_from_db, run_orchestration,
 )
 from flextool.engine.input._db_loader import FlexToolRunner
-from flextool.spinedb_backend import SpineDBBackend
+from flextool.input_data import InputData, load_input
 from flextool.process_inputs import TabularReader, write_to_flextool_input_db
 from flextool.process_outputs.write_outputs import write_outputs
 from flextool.process_outputs.process_results import post_process_results

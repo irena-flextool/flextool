@@ -203,7 +203,8 @@ numbers).  Two more steps are in `input/_input_steps.py`: the `startup_only` inp
 start-up parameters stay readable, `startup_arcs()` lists them), and the solves that FlexTool makes itself (the
 solves of a 2-D period map, the realization solve) are added with their parent's values.  The reader swaps its
 object for the new one and drops its `solve` frames only.  `input_derivation.run` reads the object that the same
-two steps make.  The axis names and the representative-period tools read a database: `spinedb_backend/_storage_view_mapping.StorageViewMapping` gives them the same view.
+two steps make.  The axis names read the object of `with_storages` too.  The representative-period tools read a database:
+`spinedb_backend/_storage_view_mapping.storage_view_of` gives them the same view.
 The input checks (`_validators/`) read the run's `InputData`, none the database: as the loader made it, with the names the
 user gave, or after `with_storages` where a storage counts as its node or its connection (`inflow`, time-series keys, node
 connections, capacity-margin and non-synchronous groups, flow-group members, large failures); the profile links, the
@@ -917,8 +918,8 @@ warning once; tests switch it on per load with
 carry the `pl.Enum` dtype rather than `pl.Utf8`. The vocabulary is
 built by `spinedb_backend._axis_enums.build_scenario_axis_enums`
 (lexically sorted categories, so an Enum run builds the byte-identical
-LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`; it reads
-the storages through the storage view, as the input derivation does), attached at
+LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`) from the
+run's `InputData` with the storages as nodes (`with_storages`), attached at
 the `SpineDbReader` emit boundary, inherited by
 every sub-solve provider, and propagated through the cascade by
 `_axis_enums.cast_flexdata_axes` / `cast_value_axes`. The guard is the

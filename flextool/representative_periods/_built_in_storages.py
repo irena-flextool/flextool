@@ -28,9 +28,9 @@ class BuiltInStorages(NamedTuple):
 
 def built_in_storages(db: DatabaseMapping) -> BuiltInStorages:
     """The :class:`BuiltInStorages` of the scenario-filtered *db*."""
-    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+    from flextool.spinedb_backend._storage_view_mapping import storage_view_of
 
-    view = StorageViewMapping(db).storage_view
+    view = storage_view_of(db)
     if not view.built_in:
         return BuiltInStorages({}, {}, {})
     state_nodes_of: dict[str, list[str]] = {}

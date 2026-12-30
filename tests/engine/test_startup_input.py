@@ -479,7 +479,7 @@ def test_integers_keeps_the_online_variables_of_a_draw(tmp_path_factory) -> None
 
 
 def test_readers_hide_the_startup_only_arc(tmp_path_factory) -> None:
-    """SpineDbReader, InputFrames and SpineDBBackend leave the startup_only arc out of the entities and of its other parameters
+    """SpineDbReader and InputFrames leave the startup_only arc out of the entities and of its other parameters
     (a conversion_flow_coeff authored on it); startup_arcs() lists both start-up roles; a period-map
     startup_energy on the hidden arc reads as (p, n, d) rows naming the unit and the node."""
     from flextool.engine.input._input_steps import without_startup_only_arcs
@@ -487,7 +487,6 @@ def test_readers_hide_the_startup_only_arc(tmp_path_factory) -> None:
     from flextool.engine.preprocess.params._direct import p_startup_energy_from_source
     from flextool.input_data import load_input
     from flextool.input_derivation._input_frames import InputFrames
-    from flextool.spinedb_backend import SpineDBBackend
 
     ents = _entities([["node", "heat_n", None], ["unit__inputNode", ["cp", "heat_n"], None]])
     values = _values(energy=b64_map({"p2020": 2.0}),
@@ -509,9 +508,6 @@ def test_readers_hide_the_startup_only_arc(tmp_path_factory) -> None:
     inputs = InputFrames(without_startup_only_arcs(load_input(url, scen))[0]).entities(
         classes=["unit__inputNode"], header="unit,node")
     assert sorted(inputs.filter(pl.col("unit") == "cp").rows()) == [("cp", "coal_n"), ("cp", "heat_n")]
-    with SpineDBBackend(url, scen) as backend:
-        assert sorted(e["entity_byname"][1] for e in backend.find_entities(entity_class_name="unit__inputNode")
-                      if e["entity_byname"][0] == "cp") == ["coal_n", "heat_n"]
 
 
 def test_inmemory_reader_lists_the_start_up_arcs() -> None:
