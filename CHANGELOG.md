@@ -151,6 +151,19 @@
   - 11 of the shipped examples stopped so, for example `network_coal_wind_capacity_margin` and `coal_chp_extraction`.
   - The warning about a storage that the scenario leaves out (W-0318) was missing, and the error of a profile without a value did not name the
     alternative that has one.
+- **A calibration that fails or is stopped puts the earlier margins back exactly.**  With `timed` sizing (the default) the time steps that
+  got a margin only in the unfinished calibration stayed in the `energy_margin_adder` of the nodes that had margins before, since 4.8.0.
+  The scenario then ran with too much margin, without a message.  With `uniform` sizing the margins came back right.
+  - Affected: a scenario that was calibrated, then calibrated again with `timed` sizing in a calibration that failed or was stopped, and has
+    not finished a calibration since.  Calibrate it again: a new calibration starts by removing the old margins.
+  - To see whether margins were left over, add up the values of `energy_margin_adder` of a node in the alternative `<scenario>_adeq_calib`.  The sum should be the
+    `adder_mwh` of the node in the last iteration in `calibration_by_iteration_node.csv` (in `calibration_reports/`), which is from the last calibration
+    that finished.  A larger sum has leftover values.
+- **`--keep-best` of the net-load iteration for representative periods runs only the investment solves where it says so.**  From the
+  second iteration on, that step ran the whole chain of solves (since 4.0.0): it took longer, and the capacities for the next iteration were read
+  from that longer run.  The list of solves of the scenario was right again at the end.
+- The development tool `flextool.model_builder` replaces the values of an earlier build when it writes into the same database.  Periods and
+  time steps of the earlier build stayed in the new values.
 
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
 

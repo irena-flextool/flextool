@@ -281,7 +281,7 @@ def _write_solves_override_alt(
 ) -> None:
     """Set ``model.solves`` = *solves* in a top-of-stack override alternative.
 
-    Writes (idempotently, via ``import_data`` merge) the ``model.solves`` Array
+    Writes (idempotently, replacing the list of an earlier solve) the ``model.solves`` Array
     onto every ``model`` entity under a dedicated override alternative, then
     appends that alternative to *scenario*'s stack at the top rank so its value
     WINS over the baseline solve list.  Re-writing a changed subset UPDATEs the
@@ -303,6 +303,7 @@ def _write_solves_override_alt(
             alternatives=[alt_name],
             entities=entities,
             parameter_values=pvs,
+            on_conflict="replace",      # not "merge", which keeps the end of a longer earlier list
         )
         assert not errors, errors
         try:

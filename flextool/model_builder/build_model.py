@@ -563,7 +563,8 @@ def build_model(
                      If None and no db_url, uses the YAML filename with .json extension.
         seed: Optional random seed for reproducibility.
         db_url: Optional database URL for direct import (e.g. 'sqlite:///path.sqlite').
-                If provided, imports data directly using spinedb_api.
+                If provided, imports data directly using spinedb_api.  A value that the database already has is
+                replaced; entities and values that this model does not have stay.
 
     Returns:
         The generated model data dictionary (with raw Python values).
@@ -594,7 +595,7 @@ def build_model(
         from flextool.update_flextool.db_handle import open_database_mapping
 
         with open_database_mapping(db_url) as db:
-            num, errors = import_data(db, **result)
+            num, errors = import_data(db, **result, on_conflict="replace")
             if errors:
                 # A value the database refuses (a parameter name it does not define, a value-list member it
                 # lacks) would be missing from the model: stop instead of committing a partial model.

@@ -389,3 +389,10 @@ def test_own_energy_margins_lists_the_users_margins(db_url: str):
         NODE: "inflow_multiplier 1.1", "battery": "inflow_adder 2.5", "coal_market": "inflow_adder 4"}
     write_calib_alt(db_url, SCENARIO, {}, clear=True)
     assert own_energy_margins(db_url, SCENARIO) == {NODE: "inflow_multiplier 1.1", "battery": "inflow_adder 2.5"}
+
+
+def test_a_clearing_write_replaces_a_timed_margin(db_url: str):
+    """``clear`` and new margins in one write: a time step of the earlier map does not stay in the new one."""
+    write_calib_alt(db_url, SCENARIO, {NODE: {("y2020", "t0001"): 3.0, ("y2020", "t0002"): 4.0}})
+    write_calib_alt(db_url, SCENARIO, {NODE: {("y2020", "t0003"): 5.0}}, clear=True)
+    assert _materialized_map(db_url, SCENARIO, NODE) == {("y2020", "t0003"): 5.0}
