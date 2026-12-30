@@ -189,8 +189,11 @@ own.  Both keep the results.  Where results change, the reason is under Fixes, w
   database, not its file.
   - *Scenario comparison* uses the *Comparison settings* again.  It ignored them, without a message.
   - *Read input spreadsheet* finds the database.  Before, it stopped with *The input database must be a local sqlite file*.
+    On Windows it writes into the database that Toolbox has open, which cannot be replaced there.
   - *Migrate database* refuses a frozen database, and keeps a copy of the old version as the command does.
   - The run record names the database file, and runs that end together wait for each other to write *Output info*.
+  - A Data Transformer that cannot change a value (`invert` of 0), or that gives a parameter the name of another one, stops the run with a message that
+    names the entity or the parameter.
 - **`--keep-best` of the net-load iteration for representative periods runs only the investment solves where it says so.**  From the
   second iteration on, that step ran the whole chain of solves (since 4.0.0): it took longer, and the capacities for the next iteration were read
   from that longer run.  The list of solves of the scenario was right again at the end.

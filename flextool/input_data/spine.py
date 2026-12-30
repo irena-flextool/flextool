@@ -46,7 +46,7 @@ _DECODE_ERRORS = (
     TypeError,
     IndexError,
     AttributeError,
-    OverflowError,
+    ArithmeticError,
     RecursionError,
 )
 
@@ -236,6 +236,15 @@ class _Reader:
         self._definitions: dict[int, ParameterKey] = {
             p.id: (self._classes[p.entity_class_id].name, p.name) for p in rows
         }
+        for what, names in (
+            ("classes", [c.name for c in self._classes.values()]),
+            ("parameters", [".".join(key) for key in self._definitions.values()]),
+        ):
+            if twice := sorted({name for name in names if names.count(name) > 1} if len(set(names)) < len(names) else ()):
+                raise FlexToolConfigError(
+                    f"Two {what} of the input database have the same name: {', '.join(twice)}. A renamer in the address of the "
+                    "database (a Data Transformer in Spine Toolbox) gives one of them the name of the other: change it there."
+                )
 
     def _add_definitions(self) -> None:
         db = self._db

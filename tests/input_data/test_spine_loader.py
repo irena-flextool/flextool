@@ -479,6 +479,30 @@ def test_the_filters_that_change_the_data_act_before_the_scenario_is_read(tmp_pa
             assert everything(load_input(server)) == everything(data)
 
 
+def test_a_transformer_that_cannot_change_a_value_names_it(tmp_path):
+    """1 / 0: an input error in the scenario; a value of another alternative does not stop it."""
+    url = database(
+        tmp_path,
+        entities=[["node", "west"], ["solve", "one"]],
+        entity_alternatives=[["node", "west", "low", True]],
+        parameter_values=[
+            ["node", "west", "penalty_up", 0.0, "low"],
+            ["solve", "one", "years_represented", b64_map({"p2020": 0.0}), "other"],
+        ],
+    )
+    invert = [{"operation": "invert"}]
+    with pytest.raises(FlexToolConfigError, match=r"(?s)Entity: west.*Parameter: penalty_up"):
+        load_input(with_filters(url, value_transformer_config({"node": {"penalty_up": invert}})), "s")
+    load_input(with_filters(url, value_transformer_config({"solve": {"years_represented": invert}})), "s")
+
+
+def test_a_renamer_onto_the_name_of_another_parameter_is_refused(tmp_path):
+    url = database(tmp_path, entities=[["node", "west"]])
+    renamed = with_filters(url, parameter_renamer_config({"node": {"penalty_down": "penalty_up"}}))
+    with pytest.raises(FlexToolConfigError, match=r"Two parameters .* have the same name: node\.penalty_up\."):
+        load_input(renamed, "s")
+
+
 def test_a_value_transformer_changes_more_than_500_values(tmp_path):
     """Spine's own filter puts each value into one SQL statement as a SELECT, of which SQLite takes 500."""
     names = [f"n{i}" for i in range(501)]

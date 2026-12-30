@@ -10,6 +10,8 @@ migrated, to be built again.  Each step is printed as it starts.
 import argparse
 import sys
 
+from spinedb_api import SpineDBAPIError
+
 from flextool._file_lock import FileLockError
 from flextool.update_flextool.data_version import DataVersionError
 from flextool.update_flextool.db_handle import database_url
@@ -45,7 +47,11 @@ def _print_step(current: int, target: int, step: int) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     # Spine Toolbox gives the address of a Spine DB server: the file behind it has a frozen marker, a lock and a copy.
-    database = database_url(args.filepath)
+    try:
+        database = database_url(args.filepath)
+    except SpineDBAPIError as exc:
+        print(f"The database was not migrated: {exc}", file=sys.stderr)
+        return 1
     if sqlite_path_from(database) is not None:
         args.filepath = database
     if args.copy_to:

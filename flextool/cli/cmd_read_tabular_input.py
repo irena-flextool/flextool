@@ -12,6 +12,8 @@ import os
 import sys
 from pathlib import Path
 
+from spinedb_api import SpineDBAPIError
+
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
 
@@ -63,7 +65,10 @@ def main():
 
     from flextool.process_inputs.workbook_import import import_workbook
 
-    target = _target_path(args.target_db_url)
+    try:
+        target = _target_path(args.target_db_url)
+    except SpineDBAPIError as exc:      # a Spine DB server that has stopped
+        sys.exit(str(exc))
     if target is None:
         # FlexTool reads its input from sqlite files only (a database server is not supported).
         sys.exit(f"The input database must be a local sqlite file: {args.target_db_url}")
