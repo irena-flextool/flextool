@@ -98,6 +98,8 @@ class SwitchedLines:
     protected: frozenset[str]
     #: ``{DC link that can fail: (node, node)}``.
     links: dict[str, tuple[str, str]]
+    #: ``{split node: {node: share}}`` (``n_1_split_node``).
+    split_nodes: dict[str, dict[str, float]] = field(default_factory=dict)
     lines: list[tuple] = field(default_factory=list)
     factors: list[tuple] = field(default_factory=list)
     changes: list[tuple] = field(default_factory=list)
@@ -261,11 +263,19 @@ class _Case:
         at, by = np.nonzero(wanted[:, None] & ((flow != 0.0) | (np.isin(np.arange(len(self.lines)), q)[:, None] & (angle != 0.0))))
         self.into.factors += [(self.names[r], name, self.names[q[i]], self.d, self.c, flow[r, i], angle[r, i]) for r, i in zip(at, by)]
 
+    def _nodes_of(self, n: str) -> dict[str, float]:
+        """The nodes of *n* with their shares: a split node has several."""
+        return self.into.split_nodes.get(n) or {n: 1.0}
+
+    def _injected_at(self, n: str) -> np.ndarray:
+        """``[line]``: Φ of the node or split node *n*."""
+        return sum(share * self.phi[:, self.at[k]] for k, share in self._nodes_of(n).items())
+
     def injection(self, name: str, u: str, sign: float, providers: "set[str]", side: "frozenset[str] | None" = None, line: "str | None" = None) -> None:
-        """Add the outage *name* that takes power from the node *u*; reserve (*sign* −1: downward) or free capacity at the nodes *providers* replaces it.  *side*: the
+        """Add the outage *name* that takes power from the node *u*; reserve (*sign* −1: downward) or free capacity at the nodes *providers* replaces it (all of them can be split nodes).  *side*: the
         nodes that are joined to u after the outage of the *line* that splits the network; without one all that lines can join to u."""
-        reach = side if side is not None else {n for n in self.into.nodes if self.network[n] == self.network[u]}
-        deploying = sorted(n for n in providers if n in reach and n != u)
+        reach = side if side is not None else {n for n in self.into.nodes if self.network[n] == self.network[next(iter(self._nodes_of(u)))]}
+        deploying = sorted(n for n in providers if self._nodes_of(n).keys() <= reach and n != u)
         inside = np.array([a in reach and b in reach and p != line for p, a, b, _b in self.lines], dtype=bool)
         q = self.switched[inside[self.switched]]
         if len(q) == 0 or not deploying:
@@ -281,8 +291,7 @@ class _Case:
         into, d, c = self.into, self.d, self.c
         into.injections += [(self.names[r], name, d, c, bool(self.is_new[r]), self.most[r], self.big_m[i], self.susceptance[r] * reactance, apart)
                             for i, r in enumerate(self.switched) if r in set(q.tolist())]
-        at = [self.at[n] for n in deploying]
-        shift = sign * (self.phi[:, at] - self.phi[:, [self.at[u]]])
+        shift = sign * (np.column_stack([self._injected_at(n) for n in deploying]) - self._injected_at(u)[:, None])
         for r in q:
             for i in np.flatnonzero(np.abs(shift[r]) >= ZERO):
                 value = float(shift[r, i])
@@ -290,18 +299,20 @@ class _Case:
 
     def _largest_reactance(self, u: str, nodes: list[str], q: np.ndarray, line: "str | None") -> tuple[float, bool]:
         """The most that the reactance between u and one of the *nodes* can be with any of the switched lines *q* (:meth:`_reactance`), and whether only these join one of the
-        nodes to u.  Power from several nodes to u changes no angle difference by more than its sum times this."""
-        joined = [n for n in nodes if self.sure_part[n] == self.sure_part[u]]
-        apart = [n for n in nodes if n not in joined]
+        nodes to u.  Power from several nodes to u changes no angle difference by more than its sum times this, and so does power to or from a split node: it is a sum of
+        transfers between its nodes and the others."""
+        pairs = sorted({(a, b) for n in nodes for a in self._nodes_of(n) for b in self._nodes_of(u) if a != b})
+        joined = [(a, b) for a, b in pairs if self.sure_part[a] == self.sure_part[b]]
+        apart = [pair for pair in pairs if pair not in joined]
         most = 0.0
         if joined:
-            phi = transfer_factors(self.into.nodes, self.sure, tuple(("", n, u, 1.0) for n in joined))[len(self.sure):]
-            most = max(float(phi[r, self.at[n]] - phi[r, self.at[u]]) for r, n in enumerate(joined))
+            phi = transfer_factors(self.into.nodes, self.sure, tuple(("", a, b, 1.0) for a, b in joined))[len(self.sure):]
+            most = max(float(phi[r, self.at[a]] - phi[r, self.at[b]]) for r, (a, b) in enumerate(joined))
         if apart:
             lines = {self.names[r]: (*self.lines[r][1:3], 1.0 / self.susceptance[r]) for r in q}
             paths = angle_differences(list(self.into.nodes), {p: (s, k, 1.0 / b) for p, s, k, b in self.sure if p != line},
-                                      {**lines, **{f"\0{n}": (n, u, 0.0) for n in apart}})
-            most = max(most, *(paths[f"\0{n}"] for n in apart))
+                                      {**lines, **{f"\0{a}\0{b}": (a, b, 0.0) for a, b in apart}})
+            most = max(most, *(paths[f"\0{a}\0{b}"] for a, b in apart))
         return most, bool(apart)
 
     def _joined_by_sure_lines(self, ends: tuple[str, str], line: "int | None") -> bool:

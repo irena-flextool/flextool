@@ -22,7 +22,7 @@ import polars as pl
 
 from flextool.engine.model._dc_power_flow import dc_arcs_frame
 from flextool.engine.model._n_1_deployment import most_deployed
-from flextool.engine.model._n_1_injection import CELL, InjectionPlan, nothing_elsewhere, shifts
+from flextool.engine.model._n_1_injection import CELL, InjectionPlan, at_split_nodes, nothing_elsewhere, shifts
 from flextool.engine.model._n_1_security import injection_plan, overload_cells
 from flextool.engine.model._reserve import reserve_shortfall_scale
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
@@ -304,7 +304,7 @@ def _replacements(d: "FlexData", sol: "Solution", steps: Steps, found: Injection
     those of the variables.  The lines on which the second have an effect have no row because no deployment of the loss can overload them."""
     if outages.height == 0:
         return
-    held_mw = held_reserve(d, sol)
+    held_mw = _held_at_nodes(d, sol)
     noise = _noise(d, sol, steps, outages)
     fails = _what_fails(d, sol, steps, outages, held_mw)
     held, total = _held(steps, outages, held_mw)
@@ -422,7 +422,7 @@ def outages_not_covered(d: "FlexData", built: "FlexData", sol: "Solution", steps
         parts.append((d, replace(plan, steps=known)))
         outages = plan.outages.join(unknown, on="o", how="semi", maintain_order="left")
         if outages.height > 0:
-            fails = _what_fails(d, sol, steps, outages, held_reserve(d, sol))
+            fails = _what_fails(d, sol, steps, outages, _held_at_nodes(d, sol))
             nothing = pl.DataFrame(schema={"p": pl.Utf8, "step": pl.Int64})
             for o in outages["o"]:
                 lost = np.where(steps.at(unknown.filter(pl.col("o") == o)), fails[o][0], 0.0)
@@ -483,7 +483,7 @@ def _uncovered_in_the_model(d: "FlexData", sol: "Solution", steps: Steps) -> "pl
     if outages.height == 0:
         return None
     noise = _noise(d, sol, steps, outages)
-    held_mw = held_reserve(d, sol)
+    held_mw = _held_at_nodes(d, sol)
     fails, total = _what_fails(d, sol, steps, outages, held_mw), _held(steps, outages, held_mw)[1]
     label = outages.select("r", "ud", "g", "p_fail")
     replaced, free = var_values(sol, d, "v_n_1_replaced"), free_capacity(d, sol)
@@ -537,8 +537,17 @@ def _factors(d: "FlexData", there: pl.DataFrame, outage: pl.DataFrame, nodes: pl
     return out
 
 
+def _held_at_nodes(d: "FlexData", sol: "Solution") -> pl.DataFrame:
+    """``_reserve_report.held_reserve``, of a unit with a ``fixed_flow_share`` at its split node: the sum over its nodes."""
+    held = held_reserve(d, sol)
+    if d.n_1_split_node is None:
+        return held
+    keys = [c for c in held.columns if c != "value"]
+    return at_split_nodes(d, held).group_by(keys, maintain_order=True).agg(pl.col("value").sum()).sort("r", "ud", "g", "d", "t", "p", "n")
+
+
 def _held(steps: Steps, outages: pl.DataFrame, held: pl.DataFrame) -> "tuple[dict[tuple, np.ndarray], dict[tuple, np.ndarray]]":
-    """``{(r, ud, g, p, n): [step]}`` and ``{(r, ud, g): [step]}`` MW of *held* (``_reserve_report.held_reserve``), of the requirements of the
+    """``{(r, ud, g, p, n): [step]}`` and ``{(r, ud, g): [step]}`` MW of *held* (:func:`_held_at_nodes`), of the requirements of the
     *outages*."""
     keys = ["r", "ud", "g"]
     held = held.join(outages.select(keys).unique(), on=keys, how="semi")
@@ -552,10 +561,13 @@ def _held(steps: Steps, outages: pl.DataFrame, held: pl.DataFrame) -> "tuple[dic
 
 def _what_fails(d: "FlexData", sol: "Solution", steps: Steps, outages: pl.DataFrame, held: pl.DataFrame
                 ) -> "dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]":
-    """``{outage: (lost, need, own_left)}`` ``[step]`` of ``_reserve_report.failure_losses`` at the node of each outage."""
+    """``{outage: (lost, need, own_left)}`` ``[step]`` of ``_reserve_report.failure_losses`` at the node of each outage: ``lost`` of a split node is that of its nodes together."""
     fails = failure_losses(d, sol, held)
     if fails is None:
         raise ValueError(f"N-1 security: no loss is known of {', '.join(outages['o'])}")
+    if d.n_1_split_node is not None:
+        fails = (at_split_nodes(d, fails, "f").group_by("r", "ud", "g", "f", "n", "d", "t", maintain_order=True)
+                 .agg(pl.col("lost").sum(), pl.col("need", "own_left").first()))
     labels = outages.select("r", "ud", "g", f="p_fail", n="u")
     values = [steps.grid(fails, labels, value) for value in ("lost", "need", "own_left")]
     return {o: tuple(value[i] for value in values) for i, o in enumerate(outages["o"])}

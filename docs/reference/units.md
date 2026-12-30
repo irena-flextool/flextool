@@ -208,7 +208,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
     **Values that stay with their node.** `max_share_of_capacity` and `input_share_max` are limits on the flow of that one node: the flow there is at most the smaller of the value and the share, times the capacity. Operational costs, `ramp_cost` and the fees of a profile are per MWh or MW at their node: give them at every node. A profile with a fee limits the flow of its own node only. With online variables the `inertia_constant` counts in full at each node that has it: give it at one node.
 
-    **N-1 security.** A `dc_power_flow_n_1` network does not support such a unit yet as an outage, or as a holder of the reserve that replaces one. That is an input error. In a `dc_power_flow_n_0` network and without a DC power flow there is no such limit.
+    **N-1 security.** In a `dc_power_flow_n_1` network the unit fails, and replaces what other failures take away, in its shares: as if it stood at one node that is joined to the nodes in these shares. What this needs is in [Units at several nodes](groups.md#n-1-security).
 
 - `max_share_of_capacity` (unit--outputNode) - [factor, default 1] The share of the unit's capacity that this output may use. Constant.
 
