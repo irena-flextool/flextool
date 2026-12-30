@@ -6,7 +6,10 @@ shortfalls and the overloads must be the same in both.  In the whole network no 
 
 Each network has eight nodes, of which three are removed (here with numpy), and a town T behind one line.  Every node has a demand, a plant that holds reserve, and a plant of last resort, those of the
 removed nodes with ``fixed_flow_share`` in the reduced network.  Outages: all lines between two nodes that are left, one of them out of service in a step of some networks; a plant at a removed node, whole or one of
-its two units, and one at another node; a consumer at a removed node (downward reserve); and the line of the town, which splits the network and whose power reserve has to replace."""
+its two units, and one at another node; a consumer at a removed node (downward reserve); and the line of the town, which splits the network and whose power reserve has to replace.
+
+In networks with *weak* lines some lines have a susceptance down to a 100 000th of that of the others, so that a removed node gives shares down to 0.000001 and below, and some plants have a
+profile down to 0.0001.  ``small_number_threshold`` (0.0001) must not make any of them 0 in the reduced network."""
 from __future__ import annotations
 
 import random
@@ -31,14 +34,18 @@ METHODS = ("all_constraints", "violated_constraints")
 OVERLOAD, SHORT, WIDE = 100.0, 30.0, 5000.0
 
 
-def _network(seed: int) -> dict:
-    """The data of the network *seed*: ``lines`` ``{name: (first node, second node, MW per radian, values)}`` of the *full* and the *reduced* network, and ``at`` ``{removed node: {node: share}}``."""
+def _network(seed: int, weak: bool = False) -> dict:
+    """The data of the network *seed*, with *weak* lines and low profiles or without: ``lines`` ``{name: (first node, second node, MW per radian, values)}`` of the *full* and the *reduced* network, and ``at`` ``{removed node: {node: share}}``."""
     rng = random.Random(seed)
     nodes = [f"n{i}" for i in range(8)]
     removed = rng.sample(nodes, 3)
     kept = [n for n in nodes if n not in removed] + ["T"]
     pairs = [(nodes[i], nodes[rng.randrange(i)]) for i in range(1, 8)] + [tuple(rng.sample(nodes, 2)) for _ in range(6)]
     lines = {f"l{i}": (*rng.sample(ends, 2), round(rng.uniform(250.0, 2000.0), 1)) for i, ends in enumerate(pairs)}
+    low = random.Random(f"weak{seed}")
+    if weak:
+        # The first seven lines join all nodes: over them no voltage angle comes near its bound.
+        lines = {name: (a, b, 10.0 ** low.uniform(-2.0, 1.5) if i >= 7 and low.random() < 0.6 else mw) for i, (name, (a, b, mw)) in enumerate(lines.items())}
     lines["town"] = ("T", rng.choice(kept[:-1]), 1000.0)
     stay = [name for name, (a, b, _mw) in lines.items() if a in kept and b in kept]
     out = rng.choice(stay[:-1]) if len(stay) > 1 and rng.random() < 0.4 else None
@@ -55,7 +62,7 @@ def _network(seed: int) -> dict:
     beside = -matrix[np.ix_(k, r)] @ moved                              # what they add between the others, MW per radian
     equal = {f"e{i}{j}": (kept[i], kept[j], beside[i, j]) for i in range(len(k)) for j in range(i) if beside[i, j] > 1e-6}
     consumer, plant = rng.sample(removed, 2)
-    net = {"name": f"s{seed}", "nodes": nodes, "limits": limits,
+    net = {"name": f"{'w' if weak else 's'}{seed}", "profile": {n: 10.0 ** low.uniform(-4.0, -1.0) for n in nodes if weak and low.random() < 0.4}, "nodes": nodes, "limits": limits,
             "lines": {"full": lines, "reduced": {name: lines[name] for name in stay} | equal},
             "at": {n: {kept[j]: float(share) for j, share in enumerate(row) if share > 1e-9} for n, row in zip(removed, moved)},
             "demand": {n: [round(rng.uniform(0.0, 60.0), 1) for _t in STEPS] for n in nodes},
@@ -111,6 +118,8 @@ def _add(model: Model, net: dict, version: str) -> None:
     for n in net["nodes"]:
         half = {"existing": 2.0, "virtual_unitsize": net["size"][n] / 2.0, "large_failure_method": "equal_subunit_share"} if n == net["halves"] else {}
         model.unit(f"{s}{n}u", net["size"][n], arcs(n, net["cost"][n]), **half).unit(f"{s}{n}x", 2000.0, arcs(n, net["last"][n]))
+        if n in net["profile"]:
+            model.add("profile", f"{s}{n}p", profile=net["profile"][n]).add("unit__node__profile", [f"{s}{n}u", s + next(iter(places(n))), f"{s}{n}p"], profile_method="upper_limit")
         holds(f"{s}{n}u", n, ("down",), **net["reserve"][n])
         holds(f"{s}{n}u", n, ("up",), **net["reserve"][n], **({"large_failure_ratio": net["fails"][n]} if n in net["fails"] else {}))
         if n in net["fails"]:
@@ -145,9 +154,8 @@ def _seen(step, net: dict, version: str) -> dict:
             "full_after": {o.removeprefix(s) for o, flow, rating in report.select("outage", "flow_after", "rating_after").iter_rows() if abs(flow) >= rating * (1.0 - 1e-5)}}
 
 
-def _compare(tmp_path_factory, seeds, rounds: str) -> list[tuple[dict, dict]]:
-    """Solve the networks *seeds* in one model, each beside its reduced one, and compare the two.  ``(network, what is seen of the reduced one)`` of each."""
-    networks = [_network(seed) for seed in seeds]
+def _compare(tmp_path_factory, networks: "list[dict]", rounds: str) -> list[tuple[dict, dict]]:
+    """Solve the *networks* (:func:`_network`) in one model, each beside its reduced one, and compare the two.  ``(network, what is seen of the reduced one)`` of each."""
     model = Model({}).add("node", "products", node_type="commodity").add("commodity", "product", price=0.0).add("commodity__node", ["product", "products"]).add("reserve", "fast")
     model.values.append(["solve", SOLVE, "n_1_solve_method", b64(rounds)])
     for net in networks:
@@ -170,14 +178,29 @@ def _compare(tmp_path_factory, seeds, rounds: str) -> list[tuple[dict, dict]]:
     return out
 
 
+def _smallest_share(net: dict) -> float:
+    """The smallest share of a plant at a removed node that the model uses."""
+    return min(share for at in net["at"].values() for share in at.values() if share >= 1e-6)
+
+
 def test_two_networks(tmp_path_factory) -> None:
     """In the first a line is full after the outage of the consumer at a removed node, in the second after that of a plant there."""
-    for (net, seen), what in zip(_compare(tmp_path_factory, (7, 18), "violated_constraints"), ("c (fast down)", "n0u (fast up)")):
+    for (net, seen), what in zip(_compare(tmp_path_factory, [_network(7), _network(18)], "violated_constraints"), ("c (fast down)", "n0u (fast up)")):
         assert what in seen["full_after"] and ("n0" in net["at"] or what.startswith("c ")), (net["name"], seen["full_after"])
 
 
+def test_two_networks_with_weak_lines(tmp_path_factory) -> None:
+    """Each has a plant with a low profile and a share below 0.0001 at a removed node; in the second a line is full after the outage of a plant."""
+    networks = [_network(17, weak=True), _network(20, weak=True)]
+    assert all(_smallest_share(net) < 1e-4 and net["profile"].keys() & net["at"].keys() for net in networks)
+    [_first, (_net, seen)] = _compare(tmp_path_factory, networks, "all_constraints")
+    assert "n6u (fast up)" in seen["full_after"]
+
+
 @random_models
+@pytest.mark.parametrize("weak", [False, True], ids=["strong", "weak"])
 @pytest.mark.parametrize("block", range(6))
-def test_reduced_networks(tmp_path_factory, block, series) -> None:
-    found = _compare(tmp_path_factory, of_series(range(10 * block, 10 * block + 10), series), METHODS[block % 2])
+def test_reduced_networks(tmp_path_factory, block, weak, series) -> None:
+    networks = [_network(seed, weak) for seed in of_series(range(10 * block, 10 * block + 10), series)]
+    found = _compare(tmp_path_factory, networks, METHODS[block % 2])
     assert series != USUAL or any("(fast" in outage for _net, seen in found for outage in seen["full_after"])
