@@ -20,7 +20,10 @@ An ``is_DC`` link D-B holds reserve the same way; new lines can join D to A and 
 **Without a limit.**  A-B of 50 MW, overloads cost nothing; load 200 at A; U at A, 100 MW, 10 CUR/MWh, more at 1 CUR/MW and hour without a limit; R1 at B holds 300 MW of reserve.  U = 200: **2100**, and 200 MW come
 over A-B after its outage.  The loss can be 200 MW, the load.  q, X = 1000, is not built; its bound is 50 + 200, with half of the loss 150, and it would be: 3100.  *A link* B-A of 100 MW, more at 1 CUR/MW and hour, in
 the place of U; gB at B, 400 MW, makes the power at 20 CUR/MWh and holds the reserve: 50 on A-B, 150 on the link: **4050**, and all 200 on A-B after its outage.  270 MW can leave A, the load, A-B and q of 20 MW; with half of it
-the bound of q is 185 and q is built, which leaves A-B only 20 MW before the outage: 5060."""
+the bound of q is 185 and q is built, which leaves A-B only 20 MW before the outage: 5060.
+
+**An existing capacity that stands for no limit**, 1e6 MW or more: the same as with 100 MW.  Load 100 at A, U there (10 CUR/MWh, ratio 1), L (60); q (80 MW, X) leads to the reserve at B: 800 + 1200 + X,
+without it 6000: X = 100: **2100**, 3000: **5000**; the dispatch after it **2000**.  What a profile makes U give counts, also above the load."""
 from __future__ import annotations
 
 import polars as pl
@@ -33,9 +36,10 @@ from flextool.engine.preprocess.flex_data import _node_power
 from tests.engine._unit_db import b64, build
 from tests.model._n_1_db import SOLVE
 from tests.model.test_lines_in_service import _said
-from tests.model.test_lines_in_service_reserve import METHODS, chain, checked, in_service, new, old, per_hour, secure, solved
+from tests.model.test_lines_in_service_reserve import METHODS, _behind as _reserve_behind, chain, checked, in_service, new, old, per_hour, secure, solved
 from tests.model.test_n_1_injection import LINK, Model
 from tests.model.test_n_1_split import _plant, _ratio
+from tests.model.test_n_1_split_unit import _fails as _split_plant
 
 pytestmark = pytest.mark.solver
 
@@ -205,3 +209,51 @@ def test_the_warning_names_what_nothing_limits(tmp_path_factory, coded_log) -> N
     solved(tmp_path_factory, _unlimited("plant").unit("E", "A", 1.0, side="input", **more))
     [warned] = _said(coded_log(), "W-0418")
     assert "'U'" in warned and "'q'" not in warned
+
+
+@METHODS
+@pytest.mark.parametrize("size", [100.0, 1e6, 1e8])
+def test_an_existing_capacity_without_a_real_limit(tmp_path_factory, coded_log, size, rounds) -> None:
+    for x, cost in ((100.0, 2100.0), (3000.0, 5000.0)):
+        step = solved(tmp_path_factory, _reserve_behind(new(80.0, x), plant={"mw": size}), _rounds(rounds))
+        assert per_hour(step) == pytest.approx(cost, rel=1e-6) and in_service(step) == {"q": 1.0}
+        assert secure(step)
+        checked(step)
+        assert _node_power.most_brought(step.flex_data, pl.DataFrame({"p": ["U"], "n": ["A"]}))["most"].to_list() == [100.0]
+    assert not _said(coded_log(), "W-0418")
+
+
+@METHODS
+@pytest.mark.parametrize("x, built, cost", [(100.0, 1.0, 1100.0), (1000.0, 0.0, 1450.0)])
+def test_a_split_plant_without_a_real_limit(tmp_path_factory, x, built, cost, rounds) -> None:
+    """U at A 0.6 and B 0.4, with C-A of 50 MW: 1450.  A second line C-A of 50 MW beside it: two carry all that U gave, 1000 + X."""
+    model = _split_plant("reduced", 50.0, more={"q": ("CA", new(50.0, x))}, plant={"mw": 1e8})
+    step = solved(tmp_path_factory, model, _rounds(rounds))
+    assert per_hour(step) == pytest.approx(cost, rel=1e-6) and in_service(step) == {"q": built}
+    assert secure(step)
+    most = _node_power.most_brought(step.flex_data, pl.DataFrame({"p": ["U", "U"], "n": ["A", "B"]}))
+    assert most["most"].max() < 1e4
+
+
+def test_the_solve_after_it_has_the_bound_too(tmp_path_factory) -> None:
+    """q is there, nothing can be added: 800 + 1200."""
+    inv, disp = chain(tmp_path_factory, _reserve_behind(new(80.0, 100.0), plant={"mw": 1e8}))
+    assert (per_hour(inv), per_hour(disp)) == pytest.approx((2100.0, 2000.0), rel=1e-6) and not _node_power.can_add(disp.flex_data)
+    for step in (inv, disp):
+        assert secure(step)
+        assert _node_power.bounds_apply(step.flex_data)
+
+
+@pytest.mark.parametrize("method, profile, most", [("fixed", 0.4, 400.0), ("lower_limit", 0.4, 400.0), ("lower_limit", 0.05, 100.0), ("upper_limit", 0.4, 100.0)])
+def test_what_a_profile_makes_run_counts(tmp_path_factory, method, profile, most) -> None:
+    model = _reserve_behind(new(80.0, 100.0), plant={"mw": 1000.0}).add("profile", "run", profile=profile).add("unit__node__profile", ["U", "A", "run"], profile_method=method)
+    step = solved(tmp_path_factory, model, _rounds("all_constraints"))
+    assert _node_power.most_brought(step.flex_data, pl.DataFrame({"p": ["U"], "n": ["A"]}))["most"].to_list() == pytest.approx([most])
+
+
+def test_the_warning_says_which_size_has_no_limit(tmp_path_factory, coded_log) -> None:
+    """E at A could use all of U: nothing limits the loss of U."""
+    model = _reserve_behind(new(80.0, 100.0), plant={"mw": 1e6}).unit("E", "A", 1e6, side="input", conversion_method="constant_efficiency", efficiency=1.0).node("heat", reserve=False)
+    solved(tmp_path_factory, model.add("unit__outputNode", ["E", "heat"]))
+    [warned] = _said(coded_log(), "W-0418")
+    assert "'U'" in warned and "its existing capacity stands for no limit" in warned

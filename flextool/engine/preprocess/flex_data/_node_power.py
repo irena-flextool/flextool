@@ -1,6 +1,6 @@
 """The most power that a line or a link can carry, and that a process can bring to a node or take from it.
 
-A plant or a link without an investment limit has ``max_flow_for_unconstrained_variables`` in ``p_flow_upper``.  As the loss of an outage, or as a bound of a line that the solve
+A plant or a link without an investment limit has ``max_flow_for_unconstrained_variables`` in ``p_flow_upper``, and one with an ``existing`` that stands for "enough" a number like it.  As the loss of an outage, or as a bound of a line that the solve
 switches, that number is so large that a MIP solver no longer tells a yes from a no: it takes a binary of 1e-6 for 0, and 1e-6 of 1e6 MW is 1 MW.  What a process brings to a
 node also has to leave it (:func:`most_brought`)::
 
@@ -8,9 +8,9 @@ node also has to leave it (:func:`most_brought`)::
                        + what is used there: demand, the inputs of units, the charge of storages
     to one network       what is used at all nodes that AC lines can join to n, if the process has no other node there: AC lines have no losses, so each MW is used
 
-the smaller of the two.  What a process takes away has to come there, in the same way.  A flow above that is only dumped at ``penalty_down`` (or made up for at ``penalty_up``): that is for
-nothing where the solve builds the capacity for it, so the bound is never below the capacity that exists, which a limit of another kind can keep running.  What is dumped of a new plant does
-not count as a loss that must be replaced.  :func:`most_brought` is used by the rows of N-1 security, of the reserve for a failure beside them, and of lines in whole units
+the smaller of the two.  What a process takes away has to come there, in the same way.  A flow above that is only dumped at ``penalty_down`` (or made up for at ``penalty_up``), for
+nothing, and what is dumped does not count as a loss that must be replaced.  This holds for the capacity that exists as for new capacity, but where a profile (*lower_limit*, *fixed*) forces the
+existing capacity to run: the bound is never below that flow (:func:`_forced`).  :func:`most_brought` is used by the rows of N-1 security, of the reserve for a failure beside them, and of lines in whole units
 (``model/_reserve``, ``model/_n_1_injection``, :mod:`._n_1_switched`, :mod:`._dc_network`)."""
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def most_power(flex_data: FlexData, procs: pl.DataFrame) -> pl.DataFrame:
     nodes = utf8_select(d.node_dc_power_flow, ("n",))["n"].unique().to_list()
     links = (utf8_select(d.process_source_sink, tuple(_ARC)).join(most.select("p").unique(), on="p", how="semi").join(lines, on="p", how="anti")
              .filter(pl.col("source").is_in(nodes) & pl.col("sink").is_in(nodes)))
-    if links.height == 0 or not can_add(d):
+    if links.height == 0 or not _capacity_says_little(d):
         return most
     brought = most_brought(d, links.select("p", n="sink")).group_by("p", "d").agg(brought=pl.col("most").max())
     return most.join(brought, on=["p", "d"], how="left").select("p", "d", most=pl.min_horizontal("most", "brought"))
@@ -70,8 +70,9 @@ def _network_decides(d: FlexData) -> bool:
 
 
 def bounds_apply(d: FlexData) -> bool:
-    """The reserve for a failure is bounded by :func:`most_brought`: in a solve with N-1 security or with new or switched lines in whole units that can add capacity."""
-    return _network_decides(d) and can_add(d)
+    """The reserve for a failure is bounded by :func:`most_brought`: in a solve with N-1 security or with new or switched lines in whole units in which capacities are no real limits
+    (:func:`_capacity_says_little`)."""
+    return _network_decides(d) and _capacity_says_little(d)
 
 
 def flows_above_capacity(d: FlexData) -> "pl.LazyFrame | None":
@@ -90,6 +91,24 @@ def can_add(d: FlexData) -> bool:
     keys = [*_ARC, "d"]
     most, exist = (keys_utf8(param.frame.lazy().select(*keys, "value"), keys).group_by(keys).agg(pl.col("value").max()) for param in (d.p_flow_upper, there))
     return most.join(exist, on=keys, how="left", suffix="_there").filter(pl.col("value") > pl.col("value_there").fill_null(0.0) * (1.0 + 1e-9) + 1e-9).head(1).collect().height > 0
+
+
+def _capacity_says_little(d: FlexData) -> bool:
+    """Whether the solve can add capacity, or a plant or link that can fail has an existing capacity of :data:`TOO_MUCH_LOST` or more.  Else the capacities are the bounds."""
+    return can_add(d) or len(without_real_limit(d)) > 0
+
+
+def without_real_limit(d: FlexData) -> list[str]:
+    """The plants and links that can fail and whose existing capacity is :data:`TOO_MUCH_LOST` or more, sorted: such an ``existing`` stands for no limit."""
+    there, ratios, links = getattr(d, "p_flow_upper_existing", None), utf8_select(d.process_reserve_upDown_node_large_failure_ratio, ("p",)), _connection_procs(d)
+    lines = _dc_arcs_utf8(d)
+    can_fail = [frame.select(pl.col("p").cast(pl.Utf8)) for frame in (ratios, links) if _has_rows(frame)]
+    if there is None or not can_fail:
+        return []
+    of_size = keys_utf8(there.frame.lazy().select("p", "value"), ["p"]).group_by("p").agg(pl.col("value").max()).join(
+        keys_utf8(frame_of(d.p_unitsize).lazy().select("p", size="value"), ["p"]), on="p").filter(pl.col("value") * pl.col("size") >= TOO_MUCH_LOST).select("p").collect()
+    of_size = of_size.join(pl.concat(can_fail).unique(), on="p", how="semi")
+    return (of_size if lines is None else of_size.join(lines, on="p", how="anti"))["p"].sort().to_list()
 
 
 def _above_one(d: FlexData) -> pl.DataFrame:
@@ -117,12 +136,12 @@ def most_brought(d: FlexData, cells: pl.DataFrame, taken: bool = False) -> pl.Da
     back = pl.when("connection").then(pl.col(away)).otherwise(0.0)
     of_node = (pl.col("others") - back + pl.col("used")) * pl.col("longer")
     of_all = pl.when((pl.col("nodes") == 1) & ~pl.col("line")).then((pl.col("within") - back) * pl.col("longer_there")).otherwise(float("inf"))
-    return mine.select("p", "n", "d", most=pl.max_horizontal(pl.min_horizontal(of_node, of_all), pl.col(f"{own}_there"), pl.lit(_LEAST))).sort("p", "n", "d")
+    return mine.select("p", "n", "d", most=pl.max_horizontal(pl.min_horizontal(of_node, of_all), pl.col(f"{own}_forced"), pl.lit(_LEAST))).sort("p", "n", "d")
 
 
 def _flows(d: FlexData) -> pl.DataFrame:
-    """``(p, n, d, takes, brings, takes_there, brings_there, line)`` (Utf8 keys), MW: the most that process p takes from node n and brings to it in a step of the period, with the
-    most capacity that it can have and (*_there*) with that which exists; *line*: an AC line of the network."""
+    """``(p, n, d, takes, brings, takes_forced, brings_forced, line)`` (Utf8 keys), MW: the most that process p takes from node n and brings to it in a step of the period, with the
+    most capacity that it can have, and (*_forced*) what a profile makes its existing capacity take and bring at most; *line*: an AC line of the network."""
     from flextool.engine.model._reserve import _back_arcs, _with_full_load_draw
 
     cells = [*_ARC, "d", "t"]
@@ -138,27 +157,43 @@ def _flows(d: FlexData) -> pl.DataFrame:
             rows = param.frame.lazy() if name == "p_arc_max_cap_coef" else promote_param_to_dt(param, d.dt)
             arcs = arcs.join(keys_utf8(rows.select(*keys, pl.col("value").alias(f"__{name}")), keys), on=keys, how="left")
             more = more * pl.col(f"__{name}").fill_null(1.0).clip(lower_bound=1.0)
-    arcs = arcs.select(*cells, more=more * pl.col("size"), top=pl.col("value"), there=pl.col("there").fill_null(0.0))
+    arcs = arcs.join(_forced(d, arcs.select(*_ARC).unique()), on=cells, how="left").select(
+        *cells, more=more * pl.col("size"), top=pl.col("value"), **{c: pl.col("there").fill_null(0.0) * pl.col(c).fill_null(0.0) for c in ("forth", "back")})
     drawn = _with_full_load_draw(d, arcs.select(*cells, value=pl.lit(1.0))).select(*cells, draw=pl.col("value").clip(lower_bound=1.0))
     arcs = (arcs.join(drawn, on=cells, how="left").group_by(*_ARC, "d")
-            .agg(top=(pl.col("top") * pl.col("more")).max(), there=(pl.col("there") * pl.col("more")).max(), draw=pl.col("draw").max()).collect())
+            .agg(*((pl.col(c) * pl.col("more")).max() for c in ("top", "forth", "back")), draw=pl.col("draw").max()).collect())
     lines = _dc_arcs_utf8(d)
     arcs = arcs.with_columns(line=pl.lit(False) if lines is None else pl.col("p").is_in(lines["p"].unique().to_list()))
     if lines is not None:
         carried = most_power(d, lines.select("p").unique())
-        arcs = arcs.join(carried, on=["p", "d"], how="left").with_columns(pl.when("line").then(pl.min_horizontal(c, "most")).otherwise(pl.col(c)).alias(c) for c in ("top", "there"))
+        arcs = arcs.join(carried, on=["p", "d"], how="left").with_columns(pl.when("line").then(pl.min_horizontal(c, "most")).otherwise(pl.col(c)).alias(c) for c in ("top", "forth", "back"))
     back = _back_arcs(d)
     reverse = arcs.clear() if back is None else arcs.join(keys_utf8(back.select(_ARC), _ARC).unique(), on=_ARC, how="semi")
 
-    def at(rows: pl.DataFrame, node: str, brings: bool, times: pl.Expr) -> pl.DataFrame:
-        values = {"takes": pl.lit(0.0), "takes_there": pl.lit(0.0), "brings": pl.lit(0.0), "brings_there": pl.lit(0.0)}
+    def at(rows: pl.DataFrame, node: str, brings: bool, times: pl.Expr, forced: str = "forth") -> pl.DataFrame:
+        values = {"takes": pl.lit(0.0), "takes_forced": pl.lit(0.0), "brings": pl.lit(0.0), "brings_forced": pl.lit(0.0)}
         way = "brings" if brings else "takes"
-        values |= {way: pl.col("top") * times, f"{way}_there": pl.col("there") * times}
+        values |= {way: pl.col("top") * times, f"{way}_forced": pl.col(forced) * times}
         return rows.select("p", "d", "line", n=node, **values)
 
     one = pl.lit(1.0)
-    ends = pl.concat([at(arcs, "source", False, pl.col("draw")), at(arcs, "sink", True, one), at(reverse, "source", True, one), at(reverse, "sink", False, one)])
-    return ends.group_by("p", "n", "d", "line").agg(pl.col("takes", "brings", "takes_there", "brings_there").sum())
+    ends = pl.concat([at(arcs, "source", False, pl.col("draw")), at(arcs, "sink", True, one), at(reverse, "source", True, one, "back"), at(reverse, "sink", False, one, "back")])
+    return ends.group_by("p", "n", "d", "line").agg(pl.col("takes", "brings", "takes_forced", "brings_forced").sum())
+
+
+def _forced(d: FlexData, arcs: pl.LazyFrame) -> pl.LazyFrame:
+    """``(p, source, sink, d, t, forth, back)`` (Utf8 keys) of the *arcs* ``(p, source, sink)`` of processes with a profile that is a lower limit or fixed: the part of the capacity in service that
+    must flow, against the arc where the profile is below 0.  Another arc of such a process than those with the profile can have to pass on all of it: 1."""
+    dt = keys_utf8(d.dt.lazy().select("d", "t"), ["d", "t"])
+    sets = [utf8_select(frame, (*_ARC, "f")) for frame in (d.process_profile_lower, d.process_profile_fixed) if _has_rows(frame)]
+    if not sets or d.p_profile_value is None:
+        return arcs.join(dt, how="cross").select(*_ARC, "d", "t", forth=pl.lit(0.0), back=pl.lit(0.0)).head(0)
+    profiles = pl.concat(sets).unique().lazy()
+    values = keys_utf8(promote_param_to_dt(d.p_profile_value, d.dt).select("f", "d", "t", "value"), ["f", "d", "t"])
+    own = (profiles.join(values, on="f").group_by(*_ARC, "d", "t")
+           .agg(forth=pl.col("value").clip(lower_bound=0.0).max(), back=(-pl.col("value")).clip(lower_bound=0.0).max()))
+    others = arcs.join(profiles, on="p", how="semi").join(profiles, on=_ARC, how="anti").join(dt, how="cross").with_columns(forth=pl.lit(1.0), back=pl.lit(1.0))
+    return pl.concat([own, others.select(own.collect_schema().names())])
 
 
 def _used(d: FlexData) -> pl.DataFrame:
@@ -215,4 +250,4 @@ def _networks(d: FlexData, cells: pl.DataFrame) -> pl.DataFrame:
     return out.join(found, on=["n", "d"], how="left").select("n", "d", network=pl.coalesce("of_lines", "network"))
 
 
-__all__ = ["TOO_MUCH_LOST", "bounds_apply", "can_add", "flows_above_capacity", "most_brought", "most_power", "susceptances"]
+__all__ = ["TOO_MUCH_LOST", "bounds_apply", "can_add", "flows_above_capacity", "most_brought", "most_power", "susceptances", "without_real_limit"]
