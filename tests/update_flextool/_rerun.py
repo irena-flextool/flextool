@@ -8,6 +8,7 @@ import importlib
 import io
 import json
 import logging
+import os
 import pkgutil
 import shutil
 from collections.abc import Iterator
@@ -66,19 +67,22 @@ def copy_db(source: Path, target: Path) -> Path:
 
 def at_version(tmp_path_factory, version: int) -> Path:
     """An empty database with the schema of data version *version*, to copy and never to change: the bundled v25 template
-    upgraded that far (about 14 s to 82).  Built once per process, from the nearest lower version that it has."""
-    folder = tmp_path_factory.getbasetemp() / "at_version"
+    upgraded that far (about 14 s to 82).  Built once per run, by the worker that asks first (two that ask at once both build
+    it), from the nearest lower version that is there."""
+    own = tmp_path_factory.getbasetemp()
+    folder = (own.parent if "PYTEST_XDIST_WORKER" in os.environ else own) / "at_version"
     folder.mkdir(exist_ok=True)
     path = folder / f"v{version}.sqlite"
     if not path.exists():
-        building = folder / "building.sqlite"
+        building = own / f"building_v{version}.sqlite"
         lower = [v for v in (int(p.stem[1:]) for p in folder.glob("v*.sqlite")) if v < version]
         if lower:
             copy_db(folder / f"v{max(lower)}.sqlite", building)
         else:
             quiet(initialize_database, str(TEMPLATES / "flextool_template_v25.json"), str(building))
         migrate(building, up_to=version)
-        building.replace(path)
+        with contextlib.suppress(OSError):          # Windows: another worker's file is there, and may be open
+            building.replace(path)
     return path
 
 
