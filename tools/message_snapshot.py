@@ -168,7 +168,7 @@ def record_run(url: str, scenario: str, folder: Path) -> Recorder:
 
 
 def toolbox_url(url: str, scenario: str) -> str:
-    """The database URL as Spine Toolbox passes it to a tool with a scenario filter."""
+    """The database URL with a scenario filter, as it stands behind the server address that Spine Toolbox gives a tool."""
     from spinedb_api.filters.scenario_filter import scenario_filter_config
     from spinedb_api.filters.tools import append_filter_config
 

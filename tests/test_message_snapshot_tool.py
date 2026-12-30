@@ -320,7 +320,7 @@ def test_the_fast_cases_are_error_cases_and_every_case_has_its_folder(tool) -> N
 
 def test_a_snapshot_runs_its_own_checkout_from_any_folder(tool, tmp_path: Path) -> None:
     """A snapshot by the command line, without ``PYTHONPATH`` and with a setting of the caller's that a run would show,
-    records what a run in this process says; the worker says which ``flextool`` it ran."""
+    records what a run in this process says, with either URL; the worker says which ``flextool`` it ran."""
     out = tmp_path / "out"
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {"FLEXTOOL_MEMORY_VERBOSE": "1"}
     proc = subprocess.run([sys.executable, str(REPO / "tools" / "message_snapshot.py"), "snapshot", str(out),
@@ -330,9 +330,8 @@ def test_a_snapshot_runs_its_own_checkout_from_any_folder(tool, tmp_path: Path) 
     case = out / "tests.coal"
     assert f"flextool package: {(REPO / 'flextool').resolve()}" in (case / tool.LOG_FILE).read_text(encoding="utf-8")
     url = new_db(tmp_path / "input.sqlite", FIXTURES / "tests.json")
-    for form, address in (("plain", url), ("toolbox", tool.toolbox_url(url, "coal"))):
-        here = tool.record_run(address, "coal", tmp_path / form).text()
-        assert (case / f"{form}.txt").read_text(encoding="utf-8") == here
-        assert "[end] the first LP build" in here
+    here = tool.record_run(url, "coal", tmp_path / "here").text()
+    assert "[end] the first LP build" in here
+    assert {form: (case / f"{form}.txt").read_text(encoding="utf-8") for form in tool.FORMS} == dict.fromkeys(tool.FORMS, here)
     record = json.loads((out / "provenance.json").read_text(encoding="utf-8"))
     assert record["selection"] == "tests.coal" and list(record["cases"]) == ["tests.coal"]
