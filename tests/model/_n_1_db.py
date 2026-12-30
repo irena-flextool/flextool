@@ -22,13 +22,13 @@ N_1_METHODS = ("all_constraints", "violated_constraints")
 ONE_METHOD = pytest.mark.parametrize("rounds", [pytest.param("all_constraints", marks=pytest.mark.release_only), "violated_constraints"])
 
 
-def with_methods(arguments: str, cases: dict, *, both: int = 1):
+def with_methods(arguments: str, cases: dict, *, both: int = 1, most: "int | None" = None):
     """Decorator: the *cases* ``{id: values of the *arguments*}`` with each ``n_1_solve_method`` (argument ``rounds``).  On a pull request the first *both* have the
-    two, the others one of them in turn; what is left is ``release_only``: both methods have one cost, which one case of each kind shows."""
+    two, the others up to *most* one of them in turn; what is left is ``release_only``: both methods have one cost, which one case of each kind shows."""
     found = []
     for i, (name, values) in enumerate(cases.items()):
         for k, method in enumerate(N_1_METHODS):
-            marks = () if i < both or (i - both) % 2 != k else pytest.mark.release_only
+            marks = () if i < both or (i - both) % 2 != k and (most is None or i < most) else pytest.mark.release_only
             found.append(pytest.param(*(values if isinstance(values, tuple) else (values,)), method, marks=marks, id=f"{name}-{method}"))
     return pytest.mark.parametrize(f"{arguments}, rounds", found)
 

@@ -253,7 +253,7 @@ def _side(lines: dict) -> Model:
     return _plant(_plant(_plant(model, "gA", 400.0, 20.0), "gB", 100.0, 60.0), "gC", 100.0, 50.0, 1.0)
 
 
-@METHODS
+@ONE_METHOD
 def test_the_side_of_a_split(tmp_path_factory, rounds) -> None:
     there = {"cb": ("CB", {"existing": 30.0})}
     cases = {"inside.": {**there, "q": ("CB", new(100.0, 1100.0))}, "inside_dear.": {**there, "q": ("CB", new(100.0, 1300.0))}, "hangs.": {"q": ("CB", new(100.0, 3100.0))},

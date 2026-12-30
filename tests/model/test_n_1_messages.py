@@ -49,7 +49,7 @@ def _unserved(log: str) -> list[str]:
 # ─── unserved energy ───────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("extra", [[], ROLLING], ids=["one solve", "rolls"])
+@pytest.mark.parametrize("extra", [pytest.param([], marks=pytest.mark.release_only), ROLLING], ids=["one solve", "rolls"])
 def test_unserved_energy_behind_lines_that_are_full_after_an_outage(tmp_path_factory, coded_log, extra) -> None:
     """One warning for the solve, also for its two rolls."""
     _write(tmp_path_factory, "n1m_full", triangle(140.0, units=GA, extra=extra))
@@ -192,7 +192,7 @@ def test_the_run_log_says_that_the_members_are_the_outages(tmp_path_factory) -> 
 # ─── the overloads in the summary ──────────────────────────────────────────
 
 
-@pytest.mark.parametrize("extra", [[], ROLLING], ids=["one solve", "rolls"])
+@pytest.mark.parametrize("extra", [pytest.param([], marks=pytest.mark.release_only), ROLLING], ids=["one solve", "rolls"])
 def test_the_summary_has_the_overloads_beside_the_other_slacks(tmp_path_factory, extra) -> None:
     """40 MW above the rating on each line in two hours, 80 MWh; not in a run without one."""
     def rows(alt: str, model) -> list[str]:

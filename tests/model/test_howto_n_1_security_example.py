@@ -45,6 +45,10 @@ def levels(night, day, peak) -> list:
     return [night if h in NIGHT else peak if h in PEAK else day for h in range(24)]
 
 
+#: The steps of the how-to without a rule, or with one that a later step has too: each is a run of the example.
+AT_NIGHT = pytest.mark.nightly_heavy
+
+
 @pytest.fixture(scope="module")
 def db_url(tmp_path_factory) -> str:
     sqlite = tmp_path_factory.mktemp("howto_n_1_security") / "n_1_security.sqlite"
@@ -147,6 +151,7 @@ def test_the_cheap_plant_fills_both_paths_without_n_1_security(results) -> None:
     assert r.costs() == {"other operational": a_year(215_200)}
 
 
+@AT_NIGHT
 def test_a_free_overload_keeps_the_dispatch_and_shows_what_an_outage_does(results) -> None:
     """The path that is left carries all of P: 230, 400, 400 MW on lines of 200."""
     r = results("n_1_check")
@@ -204,6 +209,7 @@ def test_reserve_that_the_lines_cannot_bring_shows_as_an_overload(results) -> No
     assert r.costs() == {"other operational": a_year(314_400), "N-1 overload penalty": a_year(320_000)}
 
 
+@AT_NIGHT
 def test_with_only_lines_as_outages_nobody_sees_that_the_reserve_cannot_come(results) -> None:
     r = results("n_1_generators_lines")
     assert r.output("coal_west") == near(levels(230, 240, 240))
@@ -230,6 +236,7 @@ def test_half_of_the_supply_of_the_town_fits_in_its_engine(results) -> None:
     assert r.costs() == {"other operational": a_year(317_600)}
 
 
+@AT_NIGHT
 def test_all_of_the_supply_of_the_town_does_not(results) -> None:
     """The line brings 70 - g by day and the engine has 50 - g left: 20 MW is missing for every output g, and 40 at peak.
     5000 * (12 * 20 + 4 * 40) = 2 M CUR a day."""
@@ -246,6 +253,7 @@ def test_all_of_the_supply_of_the_town_does_not(results) -> None:
 # New lines
 
 
+@AT_NIGHT
 def test_a_linear_new_line_is_built_only_to_free_the_lines_that_exist(results) -> None:
     """Before it has capacity the line holds the angles of west and east equal, so nothing flows over the two paths.  With x MW, P = 2x:
     all 520 MW of the peak from the west need 260 MW, although the network brings 400 without the line.  Cost: 8 * 4600 + 12 * 8600 + 4 *
@@ -257,6 +265,7 @@ def test_a_linear_new_line_is_built_only_to_free_the_lines_that_exist(results) -
     assert r.costs() == {"investment": pytest.approx(260 * LINE_COST / 1e6, rel=1e-6), "other operational": a_year(181_600)}
 
 
+@AT_NIGHT
 def test_a_whole_line_is_not_worth_its_cost_without_n_1_security(results) -> None:
     """33 600 CUR a day saved, 12.264 M CUR a year, against 18.586."""
     r = results("new_line_whole")
@@ -275,6 +284,7 @@ def test_with_n_1_security_the_whole_line_is_worth_it(results) -> None:
     assert r.costs() == {"investment": pytest.approx(300 * LINE_COST / 1e6, rel=1e-6), "other operational": a_year(188_000)}
 
 
+@AT_NIGHT
 def test_start_ups_without_the_new_line(results) -> None:
     """Three generators of coal_west at night (two leave 70 MW, and 50 in the engine, for a loss of 150), and four at peak, where they and the
     engine must replace the 280 MW of gas_east.  Starts: one generator 150 MW * 50 = 7500, gas_east 300 * 30 = 9000."""
@@ -284,7 +294,7 @@ def test_start_ups_without_the_new_line(results) -> None:
     assert r.costs() == {"other operational": a_year(317_600), "starts": a_year(16_500)}
 
 
-@pytest.mark.parametrize(("scenario", "mw"), [("chain_linear", 260.0), ("chain_whole", 300.0)])
+@pytest.mark.parametrize(("scenario", "mw"), [pytest.param("chain_linear", 260.0, marks=pytest.mark.nightly_heavy), ("chain_whole", 300.0)])
 def test_the_dispatch_after_the_investment_is_secure_and_dearer_than_planned(results, scenario: str, mw: float) -> None:
     """By day coal_west needs a fourth generator (450 - 430 is no reserve for 150).  At peak the lines bring at most 480 MW (468 with the
     line of 260 MW, which carries two thirds after the loss of a path: 1.5 * 312), so gas_east runs at its minimum of 90 MW:
@@ -311,6 +321,7 @@ def test_the_investment_solves_leave_out_what_the_how_to_says(results) -> None:
 # A rule for the supply of the town
 
 
+@AT_NIGHT
 def test_nothing_is_built_for_the_town_without_a_rule(results) -> None:
     r = results("town_no_rule")
     assert (r.invested("connection"), r.invested("unit")) == ({}, {})
@@ -329,6 +340,7 @@ def test_the_rule_builds_the_line_and_ten_megawatts_of_engines(results) -> None:
 # Reserve without a network
 
 
+@AT_NIGHT
 def test_the_island_imports_all_without_a_reserve_requirement(results) -> None:
     assert results("island_import").flow("cable") == near(levels(60, 100, 130))
 

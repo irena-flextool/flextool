@@ -87,12 +87,12 @@ CAN_BUILD = {"invest_method": "invest_no_limit"}
 LIMITED = {"invest_method": "invest_total", "invest_max_total": 120.0}
 
 
-@pytest.mark.parametrize("is_dc, load, x, link, any_units, any_cost, units, cost", [       # on a pull request each case with one kind of link
-    pytest.param(is_dc, *case, marks=() if i % 2 == k else pytest.mark.release_only, id=f"{name}-{kind}") for i, (name, case) in enumerate({
+@pytest.mark.parametrize("is_dc, load, x, link, any_units, any_cost, units, cost", [       # on a pull request each kind of link once: up to a whole unit, and down to it at a limit
+    pytest.param(is_dc, *case, marks=() if (name, kind) in (("1.4_up", "dc_link"), ("limit", "plain")) else pytest.mark.release_only, id=f"{name}-{kind}") for name, case in {
         "down": (130.0, 1000.0, CAN_BUILD, 2.6, 5200.0, 2.0, 5500.0),
         "1.4_down": (70.0, 1000.0, CAN_BUILD, 1.4, 2800.0, 1.0, 3000.0),
         "1.4_up": (70.0, 500.0, CAN_BUILD, 1.4, 2100.0, 2.0, 2400.0),
-        "limit": (130.0, 500.0, LIMITED, 2.4, 4100.0, 2.0, 4500.0)}.items()) for k, (kind, is_dc) in enumerate((("dc_link", "yes"), ("plain", "no")))])
+        "limit": (130.0, 500.0, LIMITED, 2.4, 4100.0, 2.0, 4500.0)}.items() for kind, is_dc in (("dc_link", "yes"), ("plain", "no"))])
 def test_what_is_built(tmp_path_factory, is_dc, load, x, link, any_units, any_cost, units, cost) -> None:
     for integer, want, want_cost in ((False, any_units, any_cost), (True, units, cost)):
         step = _step(tmp_path_factory, f"wu_{integer}", _model({**link, "is_DC": is_dc}, load, x=x, integer=integer))

@@ -274,7 +274,7 @@ def _build_then_dispatch(tmp_path_factory, alt: str, load: float, existing: floa
     # Two exist and stay: a full subunit is certain, whatever is built besides.
     ("more", ALWAYS, 2.0, 300.0, {}, 100.0, 100.0),
     # The solve can retire them: whole.
-    ("retire", ALWAYS, 3.0, 240.0, {"invest_method": "retire_no_limit"}, 240.0, 100.0),
+    pytest.param("retire", ALWAYS, 3.0, 240.0, {"invest_method": "retire_no_limit"}, 240.0, 100.0, marks=pytest.mark.release_only),
     # By the units online: no plant, no subunit online; X as soon as one is.
     ("online", ONLINE, 0.0, 240.0, {}, 100.0, 100.0),
     # The capacity built fails with the subunit: 240 − (2 − 1) · 100.

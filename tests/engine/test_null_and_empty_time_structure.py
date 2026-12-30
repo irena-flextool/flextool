@@ -96,13 +96,13 @@ def test_the_lower_values_change_the_model(tmp_path_factory, plain) -> None:
     assert _cost_and_steps(tmp_path_factory, [], low=_LOW_ARRAYS)[0] < 0.9 * cost
 
 
-@pytest.mark.parametrize("cleared", [NULL, EMPTY_MAP], ids=["null", "empty"])
+@pytest.mark.parametrize("cleared", [pytest.param(NULL, marks=pytest.mark.release_only), EMPTY_MAP], ids=["null", "empty"])
 def test_cleared_maps_are_no_value(tmp_path_factory, plain, cleared) -> None:
     top = [[*row[:3], cleared] for row in _LOW_MAPS]
     assert _cost_and_steps(tmp_path_factory, top, low=_LOW_MAPS) == pytest.approx(plain, rel=1e-9)
 
 
-@pytest.mark.parametrize("cleared", [NULL, EMPTY_ARRAY, EMPTY_MAP], ids=["null", "empty_array", "empty_map"])
+@pytest.mark.parametrize("cleared", [NULL, EMPTY_ARRAY, pytest.param(EMPTY_MAP, marks=pytest.mark.release_only)], ids=["null", "empty_array", "empty_map"])
 def test_cleared_period_lists_are_no_value(tmp_path_factory, plain, cleared) -> None:
     """The four period parameters (an array, or a 2-D map, so an empty map too): the solve dispatches the periods of its
     ``period_timeset`` and does not invest."""
@@ -148,7 +148,7 @@ def test_cleared_model_solves_is_no_value(tmp_path_factory, cleared) -> None:
 # Null and empty entries inside a map
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("null_first", [True, False], ids=["first", "last"])
+@pytest.mark.parametrize("null_first", [True, pytest.param(False, marks=pytest.mark.release_only)], ids=["first", "last"])
 def test_null_entries_are_no_entries(tmp_path_factory, null_first) -> None:
     """Null entries before or after the others: two years of p2020 in the first 24 steps, of which t0024 has no weight
     of its own, as with the same maps without them."""

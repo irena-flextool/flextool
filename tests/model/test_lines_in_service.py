@@ -126,7 +126,7 @@ def test_a_second_line_relaxed(tmp_path_factory) -> None:
 @pytest.mark.parametrize("link, loads, built, in_service, cost", [
     (NEW, (100.0, 180.0), [0.0, 1.0], [0.0, 1.0], 2000.0 + 5500.0),
     ({**NEW, **ENDS}, (180.0, 180.0), [1.0, 1.0], [1.0, 1.0], 11000.0),
-    (NEW, (180.0, 180.0), [1.0, 0.0], [1.0, 1.0], 11000.0),
+    pytest.param(NEW, (180.0, 180.0), [1.0, 0.0], [1.0, 1.0], 11000.0, marks=pytest.mark.release_only),
 ], ids=["later", "built_twice", "kept"])
 def test_two_periods(tmp_path_factory, link, loads, built, in_service, cost) -> None:
     by_period = dict(zip(("p2020", "p2025"), loads))
@@ -303,7 +303,7 @@ UNIT_COMMITMENT = [["unit", "gA", "startup_method", b64("integer")], ["unit", "g
 
 @pytest.mark.parametrize("method, x, extra, built, p, cost", [
     ("dc_power_flow_n_0", 1000.0, [], 0.3, 45.0, 900.0),
-    ("dc_power_flow_n_1", 1000.0, [], 0.3, 30.0, 1350.0),
+    pytest.param("dc_power_flow_n_1", 1000.0, [], 0.3, 30.0, 1350.0, marks=pytest.mark.release_only),
     ("dc_power_flow_n_1", 1000.0, UNIT_COMMITMENT, 0.3, 0.0, 2250.0),
     ("dc_power_flow_n_1", 5000.0, [], 0.0, 45.0, 900.0),
 ], ids=["n_0", "n_1", "n_1_unit_commitment", "not_built"])

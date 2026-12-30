@@ -94,7 +94,7 @@ def test_the_next_solve_counts_it_too(tmp_path_factory, method, dispatch) -> Non
         assert largest_overload(disp.flex_data, disp.solution) is None and _uncovered(disp) is None
 
 
-@pytest.mark.parametrize("ud", ["up", "down"])
+@pytest.mark.parametrize("ud", ["up", pytest.param("down", marks=pytest.mark.release_only)])
 def test_what_is_free_counts_where_no_reserve_is_held(tmp_path_factory, ud) -> None:
     """X = 500, q and a third area C, where gC may hold 2 MW of reserve: 40 of 40 are free: 1600 + 500 = 2100.  The outage of k gets no block, and q holds together what it splits for the model."""
     more = {"cb": ("CB", {"existing": 30.0})} if ud == "up" else {"ca": ("CA", {"existing": 10.0})}
@@ -124,7 +124,7 @@ def test_its_own_reserve_counts_once(tmp_path_factory) -> None:
     checked(step)
 
 
-@pytest.mark.parametrize("method", [N_1, N_0])
+@pytest.mark.parametrize("method", [N_1, pytest.param(N_0, marks=pytest.mark.release_only)])
 def test_two_new_lines(tmp_path_factory, method) -> None:
     def model(x: float) -> Model:
         return _ratio(_model(new(100.0, x), k=new(100.0, x), method=method, more={"ac": ("AC", {"existing": 100.0})}, b=(100.0, 0.3)), line="q")
@@ -133,7 +133,7 @@ def test_two_new_lines(tmp_path_factory, method) -> None:
     checked(step)
 
 
-@pytest.mark.parametrize("method", [N_1, N_0])
+@pytest.mark.parametrize("method", [pytest.param(N_1, marks=pytest.mark.release_only), N_0])
 def test_a_line_that_may_lead_nowhere_does_not_count(tmp_path_factory, method) -> None:
     """r is there, can go, or is new."""
     models = {f"{name}.": _model(None, method=method, more={"r": ("AD", r), "q": ("DB", new(80.0, 1000.0))})

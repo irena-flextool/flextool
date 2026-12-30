@@ -117,7 +117,7 @@ def test_only_networks_that_are_not_checked(tmp_path_factory, coded_log) -> None
 # ─── a retirement that leaves a lone connection ────────────────────────────
 
 
-@with_methods("protected", {"+".join(lines): (lines,) for lines in (("bd",), ("bd", "ab"), ("bd", "link"), ("ab",), ("link",))}, both=0)
+@with_methods("protected", {"+".join(lines): (lines,) for lines in (("bd",), ("ab",), ("link",), ("bd", "ab"), ("bd", "link"))}, both=0, most=3)
 def test_a_lone_connection_carries_nothing_whatever_is_protected(tmp_path_factory, protected, rounds) -> None:
     """The line that can be retired, the one that would be left, or only a third line to D, where nothing is, is protected."""
     model = _ac(RETIRABLE, 90.0, {"ab": AB, "bd": ("B", "D", LINE)}, x=1000.0, method=N_1, extra=_solve_method(rounds))
@@ -139,9 +139,8 @@ def test_a_link_that_is_left_alone_carries_nothing(tmp_path_factory, protected, 
 
 # ─── reactances of very different size ─────────────────────────────────────
 
-#: Both extremes with a new line and with one that goes, each method with both extremes.
-_ON_A_PULL_REQUEST = {(1e-5, 0.1, "new", "all_constraints"), (1e-5, 0.1, "retired", "violated_constraints"), (0.1, 1e-5, "new", "violated_constraints"),
-                      (0.1, 1e-5, "retired", "all_constraints")}
+#: One extreme with a new line, the other with one that goes.
+_ON_A_PULL_REQUEST = {(1e-5, 0.1, "new", "all_constraints"), (0.1, 1e-5, "retired", "violated_constraints")}
 
 
 @pytest.mark.parametrize("x, others, line, rounds", [
@@ -194,7 +193,7 @@ def test_a_line_that_can_be_built_again_is_new_after_its_end(tmp_path_factory, g
 # ─── circuits of a line that can be retired ────────────────────────────────
 
 
-@METHODS
+@ONE_METHOD
 def test_the_last_circuit_that_a_retirement_leaves(tmp_path_factory, rounds) -> None:
     """F = 500: one circuit goes, and the investment solve finds what the dispatch after it finds."""
     small = {"existing": 30.0, "reactance": 0.1}

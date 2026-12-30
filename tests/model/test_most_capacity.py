@@ -110,7 +110,7 @@ ONE_SOLVE = {SOLVE: (PERIODS, DECIDES, PERIODS)}
 
 
 @pytest.mark.parametrize("solves", [
-    ONE_SOLVE,
+    pytest.param(ONE_SOLVE, marks=pytest.mark.release_only),
     {"first": (PERIODS, DECIDES, PERIODS[:1]), "then": (PERIODS[1:], DECIDES[1:], PERIODS[1:])},
 ], ids=["one_solve", "two_solves"])
 def test_no_plan_has_more_and_the_best_has_as_much(tmp_path_factory, solves) -> None:

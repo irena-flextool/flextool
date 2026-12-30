@@ -268,7 +268,7 @@ def _assert_alike(split, whole, cases, some: "dict[str, float]") -> None:
         some[case] = some.get(case, 0.0) + sum(want)
 
 
-@pytest.mark.parametrize("cases", [[case for case, (_unit, _output, _fuel, elsewhere) in OTHER_LIMITS.items() if "solve" not in elsewhere], ["reduced"], ["rolling"]],
+@pytest.mark.parametrize("cases", [[case for case, (_unit, _output, _fuel, elsewhere) in OTHER_LIMITS.items() if "solve" not in elsewhere], ["reduced"], pytest.param(["rolling"], marks=pytest.mark.release_only)],
                          ids=["in_one_solve", "reduced", "rolling"])
 def test_the_split_does_what_one_output_does(tmp_path_factory, cases) -> None:
     split, whole = (side_by_side({f"{case} ": _with_other_limits(case, of) for case in cases}).solve(_RUNS, tmp_path_factory, f"{cases[0]}{of}", only=False) for of in (True, False))

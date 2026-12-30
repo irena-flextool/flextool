@@ -61,7 +61,7 @@ def _overloaded(ratio=None, **kwargs) -> tuple[list, list]:
     return triangle(150.0, ratio=by_index("time", FIRST_OVER) if ratio is None else ratio, units={"gA": 20.0}, extra=extra, **kwargs)
 
 
-@pytest.mark.parametrize("ratio, flow, loading", [(1.0, 100.0, 1.0), (1.2, 120.0, 1.0), (2.0, 150.0, 0.75)])
+@pytest.mark.parametrize("ratio, flow, loading", [(1.0, 100.0, 1.0), pytest.param(1.2, 120.0, 1.0, marks=pytest.mark.release_only), (2.0, 150.0, 0.75)])
 def test_triangle(tmp_path_factory, ratio, flow, loading) -> None:
     [step], folder = _run(tmp_path_factory, f"n1r_tri_{ratio}", triangle(ratio=ratio))
     lines = ("ab", "ac", "cb")

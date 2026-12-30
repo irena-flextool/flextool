@@ -178,6 +178,8 @@ def test_a_block_has_the_rows_of_the_lines_that_may_not_be_there(tmp_path_factor
     assert secure(step)
 
 
+#: ``test_a_part_that_may_be_on_either_side_leaves_nothing_unchecked`` guards the same on a pull request.
+@pytest.mark.release_only
 def test_a_line_in_whole_units_on_the_side_of_a_split_leaves_nothing_unchecked(tmp_path_factory, solves) -> None:
     """k and a new line q join A and B; cb, beside a new line r, brings the reserve of gC to B.  With q the outage of k does not split the network that is built, and with r on the side the factors
     of the model say nothing: the block is written with every row, and the cost is that of one solve with all of them."""

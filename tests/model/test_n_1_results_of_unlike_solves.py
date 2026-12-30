@@ -128,7 +128,7 @@ def _insecure(log: str) -> list[str]:
 # ─── one solve has it ──────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("left_out, first", [("n_1", True), ("dc_power_flow", False), *(pytest.param(*case, marks=pytest.mark.release_only) for case in (("n_1", False), ("dc_power_flow", True)))])
+@pytest.mark.parametrize("left_out, first", [("n_1", True), *(pytest.param(*case, marks=pytest.mark.release_only) for case in (("n_1", False), ("dc_power_flow", False), ("dc_power_flow", True)))])
 def test_one_solve_leaves_n_1_out(tmp_path_factory, coded_log, left_out, first) -> None:
     """The cells of the solve without it are empty, but its cost is 0; the costs of both add up to the objectives."""
     without, there = (("s1", P20), ("s2", P25)) if first else (("s2", P25), ("s1", P20))

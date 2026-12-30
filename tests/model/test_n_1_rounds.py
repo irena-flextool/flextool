@@ -260,7 +260,7 @@ def _two_lengths(how: str) -> tuple[list, list]:
     return ents, [[*v[:3], by_index("period", {"t0001": 4.0})] if v[2] == "timeset_duration" else v for v in vals]
 
 
-@pytest.mark.parametrize("how", ["all_constraints", "violated_constraints"])
+@pytest.mark.parametrize("how", [pytest.param("all_constraints", marks=pytest.mark.release_only), "violated_constraints"])
 def test_coarse_steps_of_two_lengths(tmp_path_factory, how) -> None:
     """ab and ab2 (30 MW) between A and B, which balance over 4 hours; ac and cb over C, which balances over 2.  Demand 20 at B, at C 160 in the
     first two hours and 0 in the others; gA alone.  With f on ab and on ab2 and c the demand at C, ac carries (f + c)/2 and cb (f - c)/2, so

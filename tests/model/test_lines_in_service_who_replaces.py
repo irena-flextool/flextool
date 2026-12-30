@@ -113,7 +113,7 @@ def test_a_link_replaces_where_its_other_node_is_in_no_part_that_lines_can_join(
     checked(step)
 
 
-@METHODS
+@ONE_METHOD
 def test_no_line_is_left(tmp_path_factory, rounds) -> None:
     """Not built: no report has a row, and none is made of a solve with this network alone (which *violated_constraints* solves)."""
     def model(x: float) -> Model:

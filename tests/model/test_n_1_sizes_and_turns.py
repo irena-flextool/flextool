@@ -137,7 +137,7 @@ def test_plants_at_nodes_of_their_own(tmp_path_factory, solves, monkeypatch) -> 
 # ─── lines in whole units ──────────────────────────────────────────────────
 
 
-@with_methods("split, demand, cost", {"split": (True, 300.0, 7000.0), "whole": (False, 180.0, 4600.0)}, both=0)
+@with_methods("split, demand, cost", {"split": (True, 300.0, 7000.0), "whole": (False, 180.0, 4600.0)}, both=0, most=1)
 def test_a_row_of_a_line_before_any_block_of_reserve(tmp_path_factory, split, demand, cost, rounds) -> None:
     model = Model(lines={"l1": ("AB", {"existing": 100.0}), "l2": ("AB", {"existing": 100.0}), "q": ("AB", new(100.0, 1000.0))}, demand={"B": demand})
     _plant(model, "gA", {"A": {"fixed_flow_share": 0.5}, "B": {"fixed_flow_share": 0.5}} if split else {"A": {}}, 20.0, 400.0, ratio=1.0, listed=False)

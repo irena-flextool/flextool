@@ -75,7 +75,7 @@ def _said(capsys) -> list[str]:
 AB, CB = ("ac", "ab"), ("ac", "cb")
 
 
-@pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
+@pytest.mark.parametrize("save_memory", [False, pytest.param(True, marks=pytest.mark.release_only)], ids=["in_process", "save_memory"])
 def test_the_integer_problem_has_its_own_rounds(tmp_path_factory, monkeypatch, solves, capsys, save_memory) -> None:
     if save_memory:
         monkeypatch.setenv("FLEXTOOL_SAVE_MEMORY", "1")
@@ -264,8 +264,9 @@ SCALES = ["solve", SOLVE, "solver_arguments", b64({"index_type": "str", "data": 
 
 
 @pytest.mark.parametrize("end, save_memory", [
-    *((end, False) for end in ("the_problem_itself", "within_the_gap", "early", "limit", "limit_with_a_known_one")), ("limit_with_a_known_one", True),
-    *(pytest.param(end, True, marks=pytest.mark.release_only) for end in ("the_problem_itself", "within_the_gap", "early", "limit"))])
+    *((end, False) for end in ("the_problem_itself", "within_the_gap", "limit")), ("limit_with_a_known_one", True),
+    *(pytest.param(end, save_memory, marks=pytest.mark.release_only) for end, save_memory in (
+        ("early", False), ("limit_with_a_known_one", False), *((end, True) for end in ("the_problem_itself", "within_the_gap", "early", "limit"))))])
 def test_every_end_is_right_when_highs_scales_the_costs(tmp_path_factory, monkeypatch, solves, capsys, caplog, end, save_memory) -> None:
     """The hand values of the module text, at other prices.  An overload costs 1000, but where another price is named.
 

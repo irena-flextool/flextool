@@ -91,7 +91,7 @@ def _solved_with(step, table: str = "n_1_switched", **fields) -> float:
 # ─── a new line ────────────────────────────────────────────────────────────
 
 
-@with_methods("x, built, cost", {"dear": (1600.0, 0.0, 6000.0), "built": (1400.0, 1.0, 5900.0), "cheap": (800.0, 1.0, 5300.0)})
+@with_methods("x, built, cost", {"built": (1400.0, 1.0, 5900.0), "dear": (1600.0, 0.0, 6000.0), "cheap": (800.0, 1.0, 5300.0)}, most=2)
 def test_a_second_line(tmp_path_factory, x, built, cost, rounds) -> None:
     step = _step(tmp_path_factory, _ac(NEW, 180.0, TRIANGLE, x=x, method=N_1, extra=_solve_method(rounds)))
     assert _decided(step) == _in_service(step.solution) == {"p2020": built}
@@ -189,7 +189,7 @@ def test_a_line_that_is_not_built_carries_nothing_after_an_outage(tmp_path_facto
     assert _report(step)["ac"]["flow_after"] == pytest.approx(150.0, abs=1e-3)
 
 
-@with_methods("x, built, cost", {"built": (1400.0, 1.0, 11900.0), "not_built": (1600.0, 0.0, 12000.0)})
+@with_methods("x, built, cost", {"built": (1400.0, 1.0, 11900.0), "not_built": (1600.0, 0.0, 12000.0)}, both=0)
 def test_the_outage_of_the_new_line(tmp_path_factory, x, built, cost, rounds) -> None:
     step = _step(tmp_path_factory, _ac(NEW, 300.0, TRIANGLE, x=x, size=200.0, method=N_1, extra=_solve_method(rounds)))
     assert _decided(step) == {"p2020": built}
@@ -236,7 +236,7 @@ def test_lines_that_join_a_new_area(tmp_path_factory) -> None:
 # ─── a line that can go ────────────────────────────────────────────────────
 
 
-@with_methods("f, retired, cost", {"retired": (3100.0, 1.0, 7500.0), "just_kept": (2900.0, 0.0, 7400.0), "kept": (1600.0, 0.0, 6100.0)})
+@with_methods("f, retired, cost", {"retired": (3100.0, 1.0, 7500.0), "just_kept": (2900.0, 0.0, 7400.0), "kept": (1600.0, 0.0, 6100.0)}, most=2)
 def test_a_line_that_can_be_retired(tmp_path_factory, f, retired, cost, rounds) -> None:
     """The objective has F of what exists as a saving."""
     step = _step(tmp_path_factory, _ac(RETIRABLE, 150.0, {"ac": AC, "cb": CB}, x=f, method=N_1, extra=_solve_method(rounds)))
@@ -293,7 +293,7 @@ def test_two_circuits_that_can_be_retired(tmp_path_factory) -> None:
     assert _flows(step)["gA"] == pytest.approx(100.0, abs=1e-4)
 
 
-@with_methods("fails, limit", {"equal_circuit_share-all": (ONE_CIRCUIT, None), "equal_circuit_share-one": (ONE_CIRCUIT, 100.0), "whole_flow-all": ({}, None), "whole_flow-one": ({}, 100.0)})
+@with_methods("fails, limit", {"equal_circuit_share-all": (ONE_CIRCUIT, None), "equal_circuit_share-one": (ONE_CIRCUIT, 100.0), "whole_flow-all": ({}, None), "whole_flow-one": ({}, 100.0)}, both=0)
 def test_circuits_that_can_be_retired_and_are_in_service_in_part(tmp_path_factory, fails, limit, rounds) -> None:
     """K of 3 x 100 MW (1000 MW/rad) with ``availability`` 0.5 beside E of 400 MW (500), load 300; keeping K costs nothing.  All of it is kept, 1.5 circuits in service: K carries 2/3 P.  When one
     fails, a third of K is left: 333 beside 500 MW/rad, 0.4 P on 50 MW: P = 125, 2500 + 8750 = 11250.  The solve can leave none (or two, *one*): then no more than one is in service, and
@@ -384,7 +384,7 @@ def test_relaxed_integers_have_every_outage_and_no_statement(tmp_path_factory, c
 # ─── an investment solve and a dispatch after it ───────────────────────────
 
 
-@pytest.mark.parametrize("load, size, x, p", [(180.0, 100.0, 1400.0, 150.0), (180.0, 100.0, 1600.0, 100.0), (300.0, 200.0, 1400.0, 150.0)],
+@pytest.mark.parametrize("load, size, x, p", [(180.0, 100.0, 1400.0, 150.0), pytest.param(180.0, 100.0, 1600.0, 100.0, marks=pytest.mark.release_only), (300.0, 200.0, 1400.0, 150.0)],
                          ids=["built", "not_built", "its_own_outage"])
 def test_the_dispatch_has_the_security_of_the_investment_solve(tmp_path_factory, load, size, x, p) -> None:
     ents, vals = _chain(NEW, load, TRIANGLE, method=N_1, x=x, size=size)

@@ -60,7 +60,7 @@ def _overload(step) -> dict[tuple[str, str], float]:
 
 
 @pytest.mark.parametrize("method, ratio, expected", [
-    ("dc_power_flow_n_0", None, {"gA": 150.0, "gB": 30.0}),
+    pytest.param("dc_power_flow_n_0", None, {"gA": 150.0, "gB": 30.0}, marks=pytest.mark.release_only),
     ("dc_power_flow_n_1", None, {"gA": 100.0, "gB": 80.0}),
     ("dc_power_flow_n_1", 1.2, {"gA": 120.0, "gB": 60.0}),
 ], ids=["n_0", "n_1", "n_1_ratio"])
@@ -178,7 +178,7 @@ def test_the_rating_of_a_coarse_line_is_its_average_in_every_row(tmp_path_factor
 
 
 @pytest.mark.parametrize("alt, kwargs, expected", [
-    ("n1_dbl_0", {"method": "dc_power_flow_n_0"}, {"gA": 300.0, "gB": 0.0}),
+    pytest.param("n1_dbl_0", {"method": "dc_power_flow_n_0"}, {"gA": 300.0, "gB": 0.0}, marks=pytest.mark.release_only),
     ("n1_dbl", {"fails": ONE_CIRCUIT}, {"gA": 200.0, "gB": 100.0}),
     ("n1_dbl_both", {}, {"gA": 100.0, "gB": 200.0}),
 ], ids=["n_0", "equal_circuit_share", "whole_flow"])
