@@ -308,7 +308,7 @@ def run_chain_from_db(
 
     1. :func:`flextool.engine.preprocess._input_writer.write_workdir_inputs`
        populates the cascade-input Provider with every derived frame
-       from the Spine DB (pure in-memory; no workdir CSVs are
+       of the scenario's input, which is read once (pure in-memory; no workdir CSVs are
        written).
     2. ``_orchestration.run_orchestration`` to drive the per-solve loop
        with a polar_high-as-inner-solver wrapper.
@@ -510,7 +510,7 @@ def _run_chain_from_db(
         solver_option_files.snapshot_dir or solver_config_source.dir
     )
 
-    # Cascade-input Provider population from the Spine DB.  Pure
+    # Cascade-input Provider population from the run's input.  Pure
     # in-memory: ``write_workdir_inputs`` runs the input_derivation
     # pipeline whose emitters populate the Provider directly, so no
     # CSVs hit disk.
@@ -540,7 +540,7 @@ def _run_chain_from_db(
                        user_label="Run start")
 
     # Construct the cascade-input Provider and let
-    # ``write_workdir_inputs`` populate it from the Spine DB.  The
+    # ``write_workdir_inputs`` populate it from the run's input.  The
     # Provider is then attached to the cascade ``RunnerState`` below
     # so the per-sub-solve hook in
     # :mod:`flextool.engine.solve._run_model` picks it up at

@@ -156,7 +156,7 @@ python tools/lp_snapshot.py current --install _audit_reports/lp_new             
 
 ### Message snapshot gate (input reading and checks)
 
-A change to `flextool/input_derivation/`, `flextool/engine/input/` or `flextool/spinedb_backend/` that should not change what a run says is checked with `tools/message_snapshot.py`: it runs each case up to the first LP build and records, in order, every warning and note (code, names, values, details), every other log line and the class and text of the error. Only folders and the time and memory figures of the progress rows are masked. Each case runs with the scenario name and with a Spine Toolbox filter URL. The cases are the scenarios of the test and example databases, the patched fixtures of `lp_snapshot`, and an error corpus (`tools/message_snapshot_cases/*.json`): a few rows on a fixture per message.
+A change to `flextool/input_data/`, `flextool/input_derivation/`, `flextool/engine/input/` or `flextool/spinedb_backend/` that should not change what a run says is checked with `tools/message_snapshot.py`: it runs each case up to the first LP build and records, in order, every warning and note (code, names, values, details), every other log line and the class and text of the error. Only folders and the time and memory figures of the progress rows are masked. Each case runs with the scenario name and with a Spine Toolbox filter URL. The cases are the scenarios of the test and example databases, the patched fixtures of `lp_snapshot`, and an error corpus (`tools/message_snapshot_cases/*.json`): a few rows on a fixture per message.
 
 ```bash
 python tools/message_snapshot.py snapshot _audit_reports/msg_base --fast -j 4   # before the change: 106 cases, 3 to 4 min with 4 processes

@@ -1,5 +1,9 @@
 # Engine rules (`flextool/engine/`)
 
+- **Input.** No database use here: take the run's `InputData`, or in the model's code the `SpineDbReader` over it.  What the
+  engine sees differently from the user is a step that gives a new object (`input/_storage_step.py`,
+  `input/_input_steps.py`); never change the object or a table in place.  Which code reads which object:
+  `docs/dev/architecture.md` "the input of a run".
 - **Parameter shapes.** A DB parameter's period / time axis comes from `input/_param_shapes/`:
   `resolve_param_shape` → `broadcast_to_period_time` → `promote_param_to_dt`; a new parameter goes in
   `PARAM_ALLOWED_SHAPES` (`_param_shapes/_table.py`).  Never detect the axis by column name: Spine names an unnamed

@@ -13,6 +13,7 @@ cross-cutting invariants are in [architecture.md](architecture.md).
 | Task | Sections |
 |---|---|
 | Add a model parameter | [Where to start when…](#where-to-start-when), architecture [Parameter shapes](architecture.md#parameter-shapes-dt-broadcasting), [Solve-step aggregation](architecture.md#solve-step-aggregation-new_stepduration-of-a-solve), [autoscale registry](architecture.md#layers-bottom-up) |
+| How the input reaches the engine | [Data sources](#data-sources), architecture [The input of a run](architecture.md#flextoolinput_data-the-input-of-a-run) |
 | Add a constraint / variable / objective term | [LP build](#lp-build-modelcore-and-the-feature-modules), [Feature flags](#feature-flags-and-required-fields), [Equation headers](#equation-headers) |
 | Add an optional model feature | [Where to start when…](#where-to-start-when), [Feature flags](#feature-flags-and-required-fields) |
 | Change a preprocess emit / derive | [Emitters](#emitters), [Vectorized per-roll emit](#vectorized-per-roll-emit), [FlexDataProvider](#flexdataprovider-and-override-translator) |
@@ -36,8 +37,8 @@ cross-cutting invariants are in [architecture.md](architecture.md).
 
 ```mermaid
 flowchart TD
-  src["Spine input DB<br/>(or InMemoryReader)"] --> reader
-  reader["SpineDbReader<br/>InMemoryReader"] --> overlay
+  src["InputData<br/>(the scenario's input)"] --> reader
+  reader["SpineDbReader<br/>(tests: InMemoryReader)"] --> overlay
   overlay["_apply_db_overrides<br/>(direct + derived ports)"] --> emit
   emit["preprocess/emit/ + preprocess/params/<br/>(sets &amp; params, Provider-first)"] --> provider["FlexDataProvider<br/>(in-memory transport)"]
   provider --> flex["FlexData<br/>(polars frames + Params)"]
@@ -171,10 +172,13 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 | Source | Implementation | When used |
 |---|---|---|
 | `CsvSource` | `_input_source.py` | Path wrapper for a sub-solve's work folder (`input/` + `solve_data/`). `load_flextool(path_or_csv_source, provider=..., db_reader=...)` forms the provider keys from its directories and reads the provider, never the files. |
-| `SpineDbReader` | `_spinedb_reader/` | The reader of the run's `InputData` (it loads one itself when it is given only a database and a scenario) — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
+| `SpineDbReader` | `_spinedb_reader/` | The reader of the run's `InputData`; without one it loads the scenario of the database it is given. It opens nothing itself. Returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
 | `InMemoryReader` | `_inmemory_reader.py` | Same `InputSource` protocol as `SpineDbReader`, driven by an in-memory dict-of-frames fixture. The vehicle for fast unit tests under `tests/engine/`. |
 
-**Database extensions.**  The input object that `SpineDbReader` reads (`flextool/input_data/`) has the entity classes and
+How a run's input is read, stored and changed on its way to the reader is in architecture.md,
+[The input of a run](architecture.md#flextoolinput_data-the-input-of-a-run).
+
+**Database extensions.**  `InputData` has the entity classes and
 parameter definitions of the shipped schema that the database lacks (an extension it does not have installed,
 `update_flextool/extensions.py`): a class without entities and a definition with its shipped default and no values.  A database without
 an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
@@ -191,24 +195,14 @@ with FlexTool's defaults.  `input_data._database_checks.check_defaults` refuses 
 `tests/engine/test_engine_defaults.py` ties the constants, and what a whole model reads, to the shipped schema.  Do not
 take a per-reader fill-in for support of changed defaults.
 
-**The storage view** (`input/_storage_view.py`, data version 85).  The `storage` class is not read below this
-point: both input routes project it into the node vocabulary the engine has always used, at load time.  A
+**The storage view** (`input/_storage_view.py`, data version 85).  The engine does not read the `storage` class: the step
+`input/_storage_step.py::with_storages` gives an input with the storages in the node vocabulary that it has always used.  A
 `node_is_the_storage` storage S on node X gives X `node_type` storage and S's parameters under their node names
 (`unit_size_energy` → `virtual_unitsize`, `number_of_existing_storages` → `existing`, `invest_cost_energy` →
 `invest_cost`, …), `storage__profile(S, p)` becomes `node__profile(X, p)` and `group__storage(g, S)` becomes
 `group__storage_node(g, X)`, which only `group_entity` (investment, retirement and cumulative limits) reads.
-`SpineDbReader` reads the input object that `input/_storage_step.py::with_storages` makes of the run's: a new
-`InputData` that shares every table and number with it (only a `unit_conversion` or a square root makes new
-numbers).  Two more steps are in `input/_input_steps.py`: the `startup_only` input arcs are hidden (their two
-start-up parameters stay readable, `startup_arcs()` lists them), and the solves that FlexTool makes itself (the
-solves of a 2-D period map, the realization solve) are added with their parent's values.  The reader swaps its
-object for the new one and drops its `solve` frames only.  `input_derivation.run` reads the object that the same
-two steps make.  The axis names read the object of `with_storages` too.  The representative-period tools read a database:
-`representative_periods/_storage_view_mapping.storage_view_of` gives them the same view.
-The input checks (`_validators/`) read the run's `InputData`, none the database: as the loader made it, with the names the
-user gave, or after `with_storages` where a storage counts as its node or its connection (`inflow`, time-series keys, node
-connections, capacity-margin and non-synchronous groups, flow-group members, large failures); the profile links, the
-missing limits, the start-up inputs and the units of measure read both.  The periods, time steps and solves that the checks ask for are one object, `_validators/_time_facts.TimeFacts`.
+Only a `unit_conversion` or the square root of an efficiency makes new numbers.  The representative-period tools, which
+read a database, get the same view from `representative_periods/_storage_view_mapping.storage_view_of`.
 `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
 an active node.
@@ -232,8 +226,8 @@ and no variable cost: `_signed_flow`), the `*_flow` costs, the lifecycle and an 
 outputs report the connection under S (`s.storage_flow`: `storage_flow_*`, `storage_flow_capacity_ed_p`, the flow
 part of `cost_storage_*`, *From / To storages* in `node_dt_ep`, `from_storage` / `to_storage` in
 `nodeGroup_flows_*`) and the state node's slack as `storage_slack_*`.
-`BuiltInStorage` lists each storage's internal entities and values generically (`entities`, `values`), so both
-input routes write every method the same way.  Three more internal classes reach the model through
+`BuiltInStorage` lists each storage's internal entities and values generically (`entities`, `values`), so
+`with_storages` writes every method the same way.  Three more internal classes reach the model through
 FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
 and the tied flow connection), `storage__combined_limit` (`storage_combined_limit`:
 `combinedFlowLimit` in `core/_flows.py`, over the connection's two arcs) and
@@ -267,7 +261,7 @@ the same way.
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
 directories (the paths the provider keys are formed from), the second
-requests one parameter at a time from the DB. `load_flextool` takes both:
+requests one parameter at a time. `load_flextool` takes both:
 the work folder (`source`) and a required `db_reader`. The bulky
 pre-computed sets come from the sub-solve's `FlexDataProvider`, the
 parameters the override chain owns from the reader. The loader is
@@ -1933,7 +1927,7 @@ API of the other packages is in architecture.md
   ([FlexDataProvider](#flexdataprovider-and-override-translator)).
 - **One funnel per source.** All Provider reads inside emitter
   modules go through `_provider_io._provider_key` /
-  `_provider_lookup_positional`. All Spine DB reads go through
+  `_provider_lookup_positional`. All parameters of the input go through
   `SpineDbReader.parameter()`. Adding a new reader site is a smell;
   route through the existing funnel. Readers fetch only what the model
   instance uses.

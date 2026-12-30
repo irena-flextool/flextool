@@ -903,9 +903,8 @@ def main():
     run_options = _run_options_from_args(args)
 
     # Accept either a SQLAlchemy URL ("sqlite:///path") or a bare
-    # filesystem path ("path/to.sqlite") for any DB argument. Downstream
-    # readers (SpineDbReader) already do this, but DatabaseMapping calls
-    # in this file consume the args directly, so normalise once here.
+    # filesystem path ("path/to.sqlite") for any DB argument, and make it
+    # a URL once here: the code below takes URLs only.
     args.input_db_url = as_db_url(args.input_db_url)
     args.output_db_url = as_db_url(args.output_db_url)
     args.settings_db_url = as_db_url(args.settings_db_url)

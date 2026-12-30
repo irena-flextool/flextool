@@ -1,8 +1,8 @@
-"""Cascade-input Provider population from a Spine DB.
+"""Cascade-input Provider population from the run's input.
 
 The live cascade's pre-solve "write_input" responsibility lives here:
-:func:`write_workdir_inputs` reads the Spine database, runs the
-:mod:`flextool.input_derivation` pipeline, and populates the
+:func:`write_workdir_inputs` runs the :mod:`flextool.input_derivation`
+pipeline on the run's :class:`~flextool.input_data.InputData` and populates the
 caller-supplied :class:`FlexDataProvider` with every derived frame the
 cascade's downstream readers consume.
 
@@ -48,7 +48,7 @@ def write_workdir_inputs(
     input_data: "InputData | None" = None,
 ) -> None:
     """Populate *provider* with every cascade-input frame derived from
-    the Spine database.
+    the run's input.
 
     Pure in-memory: each ``emit_*`` in the
     :mod:`flextool.input_derivation` pipeline pushes its derived

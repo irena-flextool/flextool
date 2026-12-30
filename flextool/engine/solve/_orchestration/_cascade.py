@@ -242,8 +242,8 @@ def _drive_cascade(
             "cascade_spinedb_reader_constructed", _drive_logger,
             user_label="Inputs prepared",
         )
-    # ``read_input`` timing row: both reads of the database (the input object and the input derivation, each with the
-    # check of the defaults), the input preparation and the run set-up up to the reader above.
+    # ``read_input`` timing row: the one read of the database (the input object, with the checks of the version and the
+    # defaults), the input preparation and the run set-up up to the reader above.
     if runner.state.read_input_start is not None and runner.state.timing_recorder is not None:
         runner.state.timing_recorder.record(
             "read_input",
