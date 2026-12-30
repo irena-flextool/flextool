@@ -30,6 +30,7 @@ import pytest
 
 from flextool.engine.output._n_1_report import largest_uncovered
 from flextool.engine.output._reserve_report import reserve_requirement_report
+from tests._random_seeds import USUAL, kind_of, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8
 from tests.model._n_1_db import SOLVE, STEPS, by_index, names
 from tests.model.test_lines_in_service_random import PER_YEAR
@@ -64,7 +65,7 @@ def _of_three_nodes() -> dict:
 def _network(seed: int) -> dict:
     if seed == 2505:
         return _of_three_nodes()
-    rng, name = random.Random(seed), f"q{seed}"
+    rng, name, of_their_own = random.Random(seed), f"q{seed}", kind_of(seed) >= OF_THEIR_OWN
     areas = [[f"{name}{side}{i}" for i in range(rng.randint(2, 3))] for side in "ab"] + ([[f"{name}c0"]] if rng.random() < 0.4 else [])
     nodes, pairs = sum(areas, []), []
     for area in areas[:2]:
@@ -101,10 +102,10 @@ def _network(seed: int) -> dict:
     last, unlimited = random.Random(9000 + seed), set()
     for key, line in lines.items():
         whole = line["units"] == 1 or line["together"] or not line["link"]
-        line["own"] = {(n, ud) for n in line["ends"] for ud in ("up", "down") if last.random() < 0.4} if seed >= OF_THEIR_OWN and whole and last.random() < 0.6 else set()
-        if seed >= OF_THEIR_OWN and line["kind"] == "fixed" and last.random() < 0.4:
+        line["own"] = {(n, ud) for n in line["ends"] for ud in ("up", "down") if last.random() < 0.4} if of_their_own and whole and last.random() < 0.6 else set()
+        if of_their_own and line["kind"] == "fixed" and last.random() < 0.4:
             unlimited.add(key)
-    if seed >= OF_THEIR_OWN:
+    if of_their_own:
         unlimited |= {f"{n}u" for n in fails if last.random() < 0.7}
     return {"name": name, "nodes": nodes, "lines": lines, "unlimited": unlimited, "fails": {n: rng.choice((0.5, 1.0, 1.0)) for n in fails}, "storage": rng.choice(nodes) if rng.random() < 0.3 else None,
             "n_1": rng.random() < 0.85, "share": {n: {ud: round(rng.uniform(0.1, 0.8), 2) for ud in ("up", "down")} for n in nodes},
@@ -370,12 +371,12 @@ def _every_set(seed: int) -> dict[tuple[int, ...], float]:
 # ─── the solves ────────────────────────────────────────────────────────────
 
 
-def _solved(tmp_path_factory, method: str, extra=(), seeds: tuple[int, ...] = SEEDS):
+def _solved(tmp_path_factory, seeds: tuple[int, ...], method: str, extra=()):
     ents, vals = _database([_network(seed) for seed in seeds], method, extra)
     return next(iter(_RUNS.get(tmp_path_factory, alt="lis_reserve_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
 
 
-def _found(step, seeds: tuple[int, ...] = SEEDS) -> dict[int, tuple[float, dict[str, float], float]]:
+def _found(step, seeds: tuple[int, ...]) -> dict[int, tuple[float, dict[str, float], float]]:
     """``{seed: (cost per hour, {line in whole units: its units}, the shortfalls of both steps [MW])}``."""
     d, sol = step.flex_data, step.solution
     units = {name: 0.0 if line["kind"] == "new" else float(line["units"]) for seed in seeds for name, line in _network(seed)["lines"].items()}
@@ -403,43 +404,49 @@ def _found(step, seeds: tuple[int, ...] = SEEDS) -> dict[int, tuple[float, dict[
     return out
 
 
+@random_models
 @pytest.mark.parametrize("method", ["all_constraints", "violated_constraints"])
-def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method) -> None:
-    step = _solved(tmp_path_factory, method)
+def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method, series) -> None:
+    seeds = of_series(SEEDS, series)
+    step = _solved(tmp_path_factory, seeds, method)
     built = left_out = short = 0
-    for seed, (cost, whole, missing) in _found(step).items():
+    for seed, (cost, whole, missing) in _found(step, seeds).items():
         cost_of = _every_set(seed)
         best = min(cost_of.values())
         assert cost == pytest.approx(best, rel=1e-6), seed
         assert cost_of[tuple(round(n) for n in whole.values())] == pytest.approx(best, rel=1e-6), seed
         built, left_out, short = built + sum(n > 0.5 for n in whole.values()), left_out + sum(n < 0.5 for n in whole.values()), short + (missing > 1e-3)
-    assert built > 5 and left_out > 5 and short > 0, (built, left_out, short)
-    if not any(missing > 1e-3 for _cost, _whole, missing in _found(step).values()):
+    assert series != USUAL or built > 5 and left_out > 5 and short > 0, (built, left_out, short)
+    if not any(missing > 1e-3 for _cost, _whole, missing in _found(step, seeds).values()):
         assert largest_uncovered(step.flex_data, step.solution) is None
 
 
 @pytest.mark.parametrize("method", ["all_constraints", "violated_constraints"])
 def test_a_plant_without_a_limit(tmp_path_factory, method) -> None:
-    step = _solved(tmp_path_factory, method, seeds=(2505,))
+    step = _solved(tmp_path_factory, (2505,), method)
     [(cost, whole, _missing)] = _found(step, (2505,)).values()
     assert cost == pytest.approx(min(_every_set(2505).values()), rel=1e-6) and whole == {"q2505l3": 1.0}
 
 
-@pytest.mark.parametrize("seed", [1166, 1198])
-def test_repeated_solves_where_highs_scales_the_costs(tmp_path_factory, seed) -> None:
+@random_models
+@pytest.mark.parametrize("usual", [1166, 1198])
+def test_repeated_solves_where_highs_scales_the_costs(tmp_path_factory, usual, series) -> None:
     """The plants without a limit make autoscale use scales of HiGHS.  In 1198 the repeated solves once ended 5 % above the lowest cost: a bound was given to HiGHS without them."""
-    step = _solved(tmp_path_factory, "violated_constraints", seeds=(seed,))
+    [seed] = of_series([usual], series)
+    step = _solved(tmp_path_factory, (seed,), "violated_constraints")
     [(cost, whole, _missing)] = _found(step, (seed,)).values()
     cost_of = _every_set(seed)
     assert cost == pytest.approx(min(cost_of.values()), rel=1e-6) and cost_of[tuple(round(n) for n in whole.values())] == pytest.approx(cost, rel=1e-6)
     scales = [step.solution.highs.getOptionValue(name)[1] for name in ("user_bound_scale", "user_objective_scale")]
-    assert min(scales) < 0
+    assert series != USUAL or min(scales) < 0
 
 
-def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
-    whole, relaxed = (_found(_solved(tmp_path_factory, "all_constraints", extra)) for extra in ((), [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]))
-    assert all(relaxed[seed][0] <= whole[seed][0] * (1.0 + 1e-6) for seed in SEEDS)
-    assert sum(relaxed[seed][0] < whole[seed][0] * (1.0 - 1e-4) for seed in SEEDS) > 2
+@random_models
+def test_relaxed_integers_give_a_lower_bound(tmp_path_factory, series) -> None:
+    seeds = of_series(SEEDS, series)
+    whole, relaxed = (_found(_solved(tmp_path_factory, seeds, "all_constraints", extra), seeds) for extra in ((), [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]]))
+    assert all(relaxed[seed][0] <= whole[seed][0] * (1.0 + 1e-6) for seed in seeds)
+    assert series != USUAL or sum(relaxed[seed][0] < whole[seed][0] * (1.0 - 1e-4) for seed in seeds) > 2
 
 
 def test_the_networks_have_what_they_are_made_for() -> None:

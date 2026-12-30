@@ -20,6 +20,7 @@ import pytest
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import line_report
 from flextool.engine.output._reserve_report import reserve_requirement_report
+from tests._random_seeds import USUAL, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8
 from tests.model._n_1_db import ROLLING, SOLVE
 from tests.model.test_n_1_random_networks import LAST_RESORT, METHODS, PENALTY, STEPS, _database, _joined, _network, _outages
@@ -182,9 +183,10 @@ def _least_cost(net: dict, step: str) -> tuple[float, float, float]:
     return h.getInfo().objective_function_value, sum(x[c] for c in short.values()), sum(x[c] for c in overload.values())
 
 
+@random_models
 @METHODS
-def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -> None:
-    networks = [_with_reserves(seed) for seed in SEEDS]
+def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method, series) -> None:
+    networks = [_with_reserves(seed) for seed in of_series(SEEDS, series)]
     ents, vals = _model(networks, method)
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=f"n1_injections_{method[:3]}", base_chain=["init"], entities=ents, values=vals)
     [step] = steps.values()
@@ -201,8 +203,8 @@ def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -
     report = line_report(step.flex_data, step.solution, Steps(step.flex_data, None))
     assert {(p, t): v for p, t, v in report.select("connection", "time", "overload").iter_rows() if v > 1e-4} == {
         key: pytest.approx(max(side.get(key, 0.0) for side in sides), abs=1e-4) for key, v in overload.items() if v > 1e-4}
-    assert {"unit", "line"} <= set(report["overload_outage_kind"].drop_nulls().to_list())
-    assert {"unit", "link", "line"} <= set(report["outage_kind"].to_list())
+    assert series != USUAL or {"unit", "line"} <= set(report["overload_outage_kind"].drop_nulls().to_list())
+    assert series != USUAL or {"unit", "link", "line"} <= set(report["outage_kind"].to_list())
     shorts = overloads = 0
     for net in networks:
         for t in STEPS:
@@ -212,12 +214,13 @@ def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -
             cost += sum(generation[f"{net['name']}{side}nodeu", t] * net[side]["cost"] for side in ("in", "out"))
             assert cost == pytest.approx(expected, rel=1e-6), (net["name"], t)
             shorts, overloads = shorts + (missing > 1e-6), overloads + (over > 1e-6)
-    assert 0 < shorts < 2 * len(networks) and 0 < overloads < 2 * len(networks), (shorts, overloads)
+    assert series != USUAL or 0 < shorts < 2 * len(networks) and 0 < overloads < 2 * len(networks), (shorts, overloads)
 
 
+@random_models
 @pytest.mark.parametrize("kind", ["coarse", "rolls", "integers"])
-def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, kind) -> None:
-    networks = [_with_reserves(seed, coarse=kind == "coarse") for seed in range(60, 66)]
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, kind, series) -> None:
+    networks = [_with_reserves(seed, coarse=kind == "coarse") for seed in of_series(range(60, 66), series)]
     extra = {"rolls": ROLLING, "integers": [["solve", SOLVE, "solver_mip_gap", b64(0.0)]]}.get(kind, [])
     if kind == "integers":
         extra += [["unit", f"{n}u", name, b64(value)] for net in networks for n, count in net["units"].items() if count > 1

@@ -22,6 +22,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+from tests._random_seeds import USUAL, kind_of, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, utf8
 from tests.model._n_1_db import SOLVE, STEPS, by_index, names
 from tests.model.test_n_1_random_networks import _flows
@@ -41,7 +42,7 @@ PER_YEAR = 8.76
 
 
 def _network(seed: int) -> dict:
-    rng, hard = random.Random(seed), seed in HARD
+    rng, hard = random.Random(seed), kind_of(seed) in HARD
     nodes = [f"s{seed}n{i}" for i in range(rng.randint(5, 8) if hard else rng.randint(4, 6))]
     pairs = [(nodes[i], nodes[rng.randrange(i)]) for i in range(1, len(nodes))]
     pairs += [tuple(rng.sample(nodes, 2)) for _ in range(rng.randint(1, 2) if hard else rng.randint(2, 4))]
@@ -143,22 +144,22 @@ def _every_set(net: dict) -> dict[tuple[int, ...], float]:
             for units in itertools.product(*(range(net["lines"][name]["units"] + 1) for name in whole))}
 
 
-def _solved(tmp_path_factory, extra=()):
-    ents, vals = _database([_network(seed) for seed in SEEDS], list(extra))
+def _solved(tmp_path_factory, seeds: tuple[int, ...], extra=()):
+    ents, vals = _database([_network(seed) for seed in seeds], list(extra))
     return next(iter(_RUNS.get(tmp_path_factory, alt="lis_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
 
 
-def _capacity(step) -> dict[str, float]:
+def _capacity(step, seeds: tuple[int, ...]) -> dict[str, float]:
     """``{line: MW}`` after the decisions of the solve."""
     changes = {}
     for family, sign in (("v_invest_p", 1.0), ("v_divest_p", -1.0)):
         for p, v in utf8(step.solution.value(family)).select("p", "value").iter_rows():
             changes[p] = changes.get(p, 0.0) + sign * v
-    lines = {name: line for seed in SEEDS for name, line in _network(seed)["lines"].items()}
+    lines = {name: line for seed in seeds for name, line in _network(seed)["lines"].items()}
     return {name: line["mw"] * ((0 if line["kind"] in ("new", "linear_new") else line["units"]) + changes.get(name, 0.0)) for name, line in lines.items()}
 
 
-def _output(step, period: str = PERIODS[0], seeds=SEEDS) -> dict[tuple[str, str], float]:
+def _output(step, seeds: tuple[int, ...], period: str = PERIODS[0]) -> dict[tuple[str, str], float]:
     """``{(unit or line, step): MW}`` in the *period*; of a line from the first node of the database to the second."""
     ends = {name: tuple(line["ends"]) for seed in seeds for name, line in _network(seed)["lines"].items()}
     size = {p: v for p, v in utf8(step.flex_data.p_unitsize.frame).select("p", "value").iter_rows()}
@@ -175,11 +176,13 @@ def _cost(net: dict, output: dict, capacity: dict[str, float]) -> float:
             + sum(capacity[name] * line["rate"] for name, line in net["lines"].items()))
 
 
-def test_the_optimum_is_that_of_the_best_set(tmp_path_factory) -> None:
-    step = _solved(tmp_path_factory)
-    capacity, output = _capacity(step), _output(step)
+@random_models
+def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, series) -> None:
+    seeds = of_series(SEEDS, series)
+    step = _solved(tmp_path_factory, seeds)
+    capacity, output = _capacity(step, seeds), _output(step, seeds)
     built = left_out = many = 0
-    for seed in SEEDS:
+    for seed in seeds:
         net = _network(seed)
         cost_of = _every_set(net)
         assert _cost(net, output, capacity) == pytest.approx(min(cost_of.values()), rel=1e-6), seed
@@ -188,14 +191,16 @@ def test_the_optimum_is_that_of_the_best_set(tmp_path_factory) -> None:
         built += sum(n > 0 for n in whole.values())
         left_out += sum(n == 0 for n in whole.values())
         many += len(cost_of) >= 8
-    assert built > 15 and left_out > 15 and many > 5, (built, left_out, many)
+    assert series != USUAL or built > 15 and left_out > 15 and many > 5, (built, left_out, many)
 
 
-def test_the_flows_are_those_of_the_lines_in_service(tmp_path_factory) -> None:
+@random_models
+def test_the_flows_are_those_of_the_lines_in_service(tmp_path_factory, series) -> None:
     """The power flow of the units' output and the demand in the network of the lines that are there."""
-    step = _solved(tmp_path_factory)
-    capacity, output = _capacity(step), _output(step)
-    for seed in SEEDS:
+    seeds = of_series(SEEDS, series)
+    step = _solved(tmp_path_factory, seeds)
+    capacity, output = _capacity(step, seeds), _output(step, seeds)
+    for seed in seeds:
         net = _network(seed)
         for t in STEPS:
             lines = {name: {**line, "left": 1.0} for name, line in net["lines"].items() if line["available"][t] > 0.0
@@ -206,11 +211,13 @@ def test_the_flows_are_those_of_the_lines_in_service(tmp_path_factory) -> None:
                 name: pytest.approx(expected.get(name, 0.0), abs=1e-3) for name in net["lines"]}, (seed, t)
 
 
-def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
-    whole, relaxed = _solved(tmp_path_factory), _solved(tmp_path_factory, [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
-    costs = [[_cost(_network(seed), _output(step), _capacity(step)) for seed in SEEDS] for step in (relaxed, whole)]
+@random_models
+def test_relaxed_integers_give_a_lower_bound(tmp_path_factory, series) -> None:
+    seeds = of_series(SEEDS, series)
+    whole, relaxed = _solved(tmp_path_factory, seeds), _solved(tmp_path_factory, seeds, [["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
+    costs = [[_cost(_network(seed), _output(step, seeds), _capacity(step, seeds)) for seed in seeds] for step in (relaxed, whole)]
     assert all(low <= high * (1.0 + 1e-6) for low, high in zip(*costs))
-    assert sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 5
+    assert series != USUAL or sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 5
 
 
 def _plans(line: dict) -> list[tuple[int, int]]:
@@ -220,16 +227,18 @@ def _plans(line: dict) -> list[tuple[int, int]]:
     return [(kept + built, built) for kept in (0, 1) for built in range(3) if kept + built <= 2]
 
 
-def test_long_lines_and_lines_that_are_built_again(tmp_path_factory) -> None:
+@random_models
+def test_long_lines_and_lines_that_are_built_again(tmp_path_factory, series) -> None:
     """The cost of both periods against that of every set of plans: a power flow of each period with the angles within ± π."""
-    ents, vals = _database([_network(seed) for seed in HARD], [], PERIODS)
+    seeds = of_series(HARD, series)
+    ents, vals = _database([_network(seed) for seed in seeds], [], PERIODS)
     step = next(iter(_RUNS.get(tmp_path_factory, alt="lis_random", base_chain=["init"], entities=ents, values=vals)[0].values()))
     references = set(utf8(step.flex_data.node_reference_angle)["n"].to_list())
     changes = {family: {(p, d): v for p, d, v in utf8(step.solution.value(family)).select("p", "d", "value").iter_rows()}
                for family in ("v_invest_p", "v_divest_p")}
-    outputs = {d: _output(step, d, HARD) for d in PERIODS}
+    outputs = {d: _output(step, seeds, d) for d in PERIODS}
     again = beyond = 0
-    for seed in HARD:
+    for seed in seeds:
         net = _network(seed)
         whole = {name: line for name, line in sorted(net["lines"].items()) if line["kind"] in WHOLE}
         found: dict[tuple[int, ...], float] = {}
@@ -251,4 +260,4 @@ def test_long_lines_and_lines_that_are_built_again(tmp_path_factory) -> None:
             total += _cost(net, outputs[d], capacity)
         assert total == pytest.approx(least, rel=1e-6), seed
         beyond += sum(line["x"] * line["mw"] * line["units"] / 100.0 for line in net["lines"].values()) > math.pi
-    assert again > 5 and beyond > 10, (again, beyond)
+    assert series != USUAL or again > 5 and beyond > 10, (again, beyond)

@@ -85,6 +85,19 @@ probes) carry the `release_only` marker: no CI job runs them, the default
 minor release (x.Y.0) with `pytest -m release_only -n 8`.  Mark a test
 `release_only` only when a cheaper test of the same behaviour stays per commit.
 
+The tests that compare random networks and plants with a model of their own (N-1 security, lines
+in whole units, reserve for a failure) are `release_only` too. Run them with a series of networks
+that nobody has run, about weekly while this code changes and before a minor release:
+
+```bash
+RANDOM_SERIES=$(date +%Y%m%d) pytest -m release_only -n 8 \
+    tests/model/test_*random*.py tests/engine/test_reserve_full_subunit.py
+```
+
+`20270104-20270107` runs four series, no value the fixed networks. A failure names its seed or
+series, and the same series gives it again; what it finds becomes a hand case in the ordinary
+suite, not a fixed seed. `tests/_random_seeds.py` has the rules for a new test of this kind.
+
 On a pull request the "Tests" workflow runs the suite on Linux with Python 3.14, and
 on Windows and macOS every folder but `tests/engine` and `tests/model`, of which only
 the tests marked `platform`. LP results on Windows and macOS are tested once a week, the

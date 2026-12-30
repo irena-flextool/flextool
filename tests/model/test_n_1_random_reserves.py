@@ -22,7 +22,8 @@ import pytest
 from flextool.engine.model._n_1_flows import Steps, uncovered_losses
 from flextool.engine.output._n_1_report import line_report
 from flextool.engine.output._reserve_report import reserve_requirement_report
-from tests.engine._unit_db import RunCache, b64
+from tests._random_seeds import USUAL, of_series, random_models
+from tests.engine._unit_db import RunCache, b64, utf8
 from tests.model._n_1_db import SOLVE, STEPS, by_index
 
 pytestmark = pytest.mark.solver
@@ -324,11 +325,12 @@ class _Program:
 # ─── the check ─────────────────────────────────────────────────────────────
 
 
+@random_models
 @pytest.mark.parametrize("first, method, integer", [(0, "all_constraints", False), (12, "violated_constraints", False), (24, "all_constraints", True), (36, "violated_constraints", True)])
-def test_the_least_cost_is_that_of_an_independent_model(tmp_path_factory, first, method, integer) -> None:
-    """Twelve networks in one model.  And in the results no reserve requirement is broken, an overload is what the model paid for, and
+def test_the_least_cost_is_that_of_an_independent_model(tmp_path_factory, first, method, integer, series) -> None:
+    """Twelve networks in one model.  And in the results no reserve requirement is broken, an overload is what the model paid for in its direction, and
     a loss that is not covered belongs to a shortfall of at least its size."""
-    nets = [_network(seed, integer=integer) for seed in range(first, first + 12)]
+    nets = [_network(seed, integer=integer) for seed in of_series(range(first, first + 12), series)]
     entities: list = [["reserve", "fast", None], ["reserve", "slow", None]]
     values: list = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
                     ["solve", SOLVE, "n_1_solve_method", b64(method)], ["solve", SOLVE, "solver_mip_gap", b64(0.0)]]
@@ -344,8 +346,13 @@ def test_the_least_cost_is_that_of_an_independent_model(tmp_path_factory, first,
     summary, _providers, violations = reserve_requirement_report(d, solution)
     assert violations.height == 0, violations
     lines = line_report(d, solution, all_steps)
-    assert {"all_circuits", "circuit"} <= set(d.n_1_outage["kind"].to_list()) and {"link_unit", "link_all_units"} & set(d.n_1_outage["kind"].to_list())
-    assert lines["overload"].to_list() == pytest.approx(lines["priced"].to_list(), abs=1e-3)
+    assert series != USUAL or {"all_circuits", "circuit"} <= set(d.n_1_outage["kind"].to_list()) and {"link_unit", "link_all_units"} & set(d.n_1_outage["kind"].to_list())
+    # The model prices the two directions apart, which different outages can overload; the report has the larger of them.
+    sides = [{(p, t): v for p, t, v in utf8(solution.value(f"vq_n_1_overload_{side}")).select("p", "t", "value").iter_rows()} for side in ("forward", "back")]
+    keys = list(lines.select("connection", "time").iter_rows())
+    assert lines["overload"].to_list() == pytest.approx([max(side.get(key, 0.0) for side in sides) for key in keys], abs=1e-3)
+    assert lines["priced"].to_list() == pytest.approx([sum(side.get(key, 0.0) for side in sides) for key in keys], abs=1e-3)
     missing = uncovered_losses(d, solution, all_steps).join(
         summary.select(r="reserve", ud="updown", g="node_group", d="period", t="time", shortfall="shortfall"), on=["r", "ud", "g", "d", "t"], how="left")
-    assert missing.height > 0 and missing.filter(pl.col("uncovered") > pl.col("shortfall") + 1e-3).height == 0
+    assert series != USUAL or missing.height > 0
+    assert missing.filter(pl.col("uncovered") > pl.col("shortfall") + 1e-3).height == 0

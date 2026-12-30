@@ -18,6 +18,7 @@ import random
 
 import pytest
 
+from tests._random_seeds import USUAL, kind_of, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, utf8
 from tests.model._n_1_db import SOLVE, STEPS, by_index, names
 from tests.model.test_lines_in_service_n_1_random import LAST_RESORT, METHODS, PENALTY, WHOLE, _database, _least_cost, _steps_of
@@ -35,7 +36,7 @@ SOLVE_VALUES = [["solve", SOLVE, "realized_periods", names(list(PERIODS))], ["so
 
 @functools.lru_cache(maxsize=None)
 def _network(seed: int) -> dict:
-    ends, with_link = (NETWORKS[seed].get(key, default) for key, default in (("ends", 0.0), ("link", 0.5)))
+    ends, with_link = (NETWORKS[kind_of(seed)].get(key, default) for key, default in (("ends", 0.0), ("link", 0.5)))
     rng = random.Random(seed)
     areas = [[f"r{seed}{side}{i}" for i in range(rng.randint(2, 3))] for side in ("abc" if ends == 0.0 else "ab")]
     nodes = sum(areas, [])
@@ -103,8 +104,8 @@ def _can_follow(seed: int, first: tuple[int, ...], second: tuple[int, ...]) -> b
                for (_name, line), a, b in zip(_decided(seed), first, second))
 
 
-def _solved(tmp_path_factory, method: str):
-    ents, vals = _database([_network(seed) for seed in NETWORKS], method, SOLVE_VALUES, PERIODS)
+def _solved(tmp_path_factory, seeds: tuple[int, ...], method: str):
+    ents, vals = _database([_network(seed) for seed in seeds], method, SOLVE_VALUES, PERIODS)
     return next(iter(_RUNS.get(tmp_path_factory, alt="lis_n1_periods", base_chain=["init"], entities=ents, values=vals)[0].values()))
 
 
@@ -141,11 +142,13 @@ def _cost(step, seed: int) -> float:
     return cost
 
 
+@random_models
 @METHODS
-def test_the_optimum_is_that_of_the_best_sets(tmp_path_factory, method) -> None:
-    step = _solved(tmp_path_factory, method)
+def test_the_optimum_is_that_of_the_best_sets(tmp_path_factory, method, series) -> None:
+    seeds = of_series(NETWORKS, series)
+    step = _solved(tmp_path_factory, seeds, method)
     changed = 0
-    for seed in NETWORKS:
+    for seed in seeds:
         if seed % 3 == 2:
             continue
         one, two = (_every_set(seed, d) for d in PERIODS)
@@ -154,11 +157,12 @@ def test_the_optimum_is_that_of_the_best_sets(tmp_path_factory, method) -> None:
         assert _can_follow(seed, first, second) and one[first] + two[second] == pytest.approx(best, rel=1e-6), seed
         assert _cost(step, seed) == pytest.approx(best, rel=1e-6), seed
         changed += first != second
-    assert changed > 1
+    assert series != USUAL or changed > 1
 
 
-def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory) -> None:
-    every, some = (_solved(tmp_path_factory, method) for method in ("all_constraints", "violated_constraints"))
+@random_models
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, series) -> None:
+    every, some = (_solved(tmp_path_factory, of_series(NETWORKS, series), method) for method in ("all_constraints", "violated_constraints"))
     assert some.obj == pytest.approx(every.obj, rel=1e-7)
     assert every.flex_data.n_1_blocks is None and some.flex_data.n_1_rows.height > 0
 

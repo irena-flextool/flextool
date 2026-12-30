@@ -28,6 +28,7 @@ import pytest
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import line_report, lost_report
 from flextool.engine.solve._orchestration._lp_solver import LpSolver
+from tests._random_seeds import USUAL, kind_of, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, utf8
 from tests.model._n_1_db import SOLVE, STEPS, by_index, names
 from tests.model.test_lines_in_service_random import PER_YEAR
@@ -61,7 +62,7 @@ def _network(seed: int) -> dict:
         units = rng.choice((1, 1, 2)) if kind == "old" else 1
         lines[f"r{seed}l{i}"] = {
             "ends": rng.sample(ends, 2), "x": round(rng.uniform(0.05, 0.4), 3), "kind": kind, "units": units, "mw": round(rng.uniform(40.0, 120.0) / units, 1),
-            "rate": round(rng.uniform(1.0, 25.0), 2), "ratio": round(rng.uniform(1.0, 1.4), 2), "protected": rng.random() < PROTECTED.get(seed, 0.8), "link": False,
+            "rate": round(rng.uniform(1.0, 25.0), 2), "ratio": round(rng.uniform(1.0, 1.4), 2), "protected": rng.random() < PROTECTED.get(kind_of(seed), 0.8), "link": False,
             "together": (seed + i) % 2 == 0,
             "available": {t: 0.0 if rng.random() < 0.08 else round(rng.uniform(0.7, 1.1), 2) for t in STEPS}}
     if rng.random() < 0.5:
@@ -120,7 +121,7 @@ def _database(networks: list[dict], method: str, extra: list, periods: tuple[str
     return ents, vals
 
 
-def _solved(tmp_path_factory, method: str = "all_constraints", extra=(), seeds=SEEDS):
+def _solved(tmp_path_factory, seeds: tuple[int, ...], method: str = "all_constraints", extra=()):
     ents, vals = _database([_network(seed) for seed in seeds], method, list(extra))
     given = {(cls, str(name), key) for cls, name, key, _value in extra}
     vals = [v for v in vals if (v[0], str(v[1]), v[2]) not in given] + list(extra)
@@ -206,8 +207,8 @@ def _every_set(seed: int) -> dict[tuple[int, ...], float]:
 class _Solution:
     """What FlexTool decided: MW of the lines, units and overloads."""
 
-    def __init__(self, step) -> None:
-        self.lines = {name: line for seed in SEEDS for name, line in _network(seed)["lines"].items()}
+    def __init__(self, step, seeds: tuple[int, ...]) -> None:
+        self.lines = {name: line for seed in seeds for name, line in _network(seed)["lines"].items()}
         size = dict(utf8(step.flex_data.p_unitsize.frame).select("p", "value").iter_rows())
         units = {name: 0.0 if line["kind"] == "new" else float(line["units"]) for name, line in self.lines.items()}
         for family, sign in (("v_invest_p", 1.0), ("v_divest_p", -1.0)):
@@ -232,12 +233,14 @@ class _Solution:
             self.capacity[name] * line["rate"] for name, line in net["lines"].items())
 
 
+@random_models
 @METHODS
-def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method) -> None:
-    step = _solved(tmp_path_factory, method)
-    found = _Solution(step)
+def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method, series) -> None:
+    seeds = of_series(SEEDS, series)
+    step = _solved(tmp_path_factory, seeds, method)
+    found = _Solution(step, seeds)
     built = left_out = overloaded = 0
-    for seed in SEEDS:
+    for seed in seeds:
         if seed % 3 == 2:
             continue
         net = _network(seed)
@@ -248,33 +251,36 @@ def test_the_optimum_is_that_of_the_best_set(tmp_path_factory, method) -> None:
         built += sum(n > 0 for n in whole.values())
         left_out += sum(n == 0 for n in whole.values())
         overloaded += any(found.overload.get((name, t), 0.0) > 1e-3 for name in net["lines"] for t in STEPS)
-    assert built > 8 and left_out > 8 and overloaded > 0, (built, left_out, overloaded)
+    assert series != USUAL or built > 8 and left_out > 8 and overloaded > 0, (built, left_out, overloaded)
 
 
-def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory) -> None:
-    every, some = (_solved(tmp_path_factory, method) for method in ("all_constraints", "violated_constraints"))
+@random_models
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, series) -> None:
+    every, some = (_solved(tmp_path_factory, of_series(SEEDS, series), method) for method in ("all_constraints", "violated_constraints"))
     assert some.obj == pytest.approx(every.obj, rel=1e-7)
     assert every.flex_data.n_1_rows is None and some.flex_data.n_1_rows.height > 0
 
 
-def _start_ups(seeds: list[int]) -> list:
+def _start_ups(seeds: tuple[int, ...]) -> list:
     """Two units at each node, each off or at half of its size or more."""
     return [["unit", f"{n}u", key, b64(value)] for seed in seeds for net in [_network(seed)] for n in net["nodes"] for key, value in (
         ("existing", 2.0), ("virtual_unitsize", net["size"][n] / 2.0), ("startup_method", "integer"), ("startup_cost", 5.0),
         ("conversion_method", "min_load_efficiency"), ("min_load", 0.5), ("efficiency_at_min_load", 1.0), ("efficiency", 1.0))]
 
 
-def test_units_that_start_up_beside_lines_in_whole_units(tmp_path_factory) -> None:
+@random_models
+def test_units_that_start_up_beside_lines_in_whole_units(tmp_path_factory, series) -> None:
     """Two units at each node, each off or at half of its size or more: the integers of both kinds in one problem."""
-    seeds = list(SEEDS)[:3]
+    seeds = of_series(SEEDS[:3], series)
     units = _start_ups(seeds)
-    every, some = (_solved(tmp_path_factory, method, units, seeds) for method in ("all_constraints", "violated_constraints"))
+    every, some = (_solved(tmp_path_factory, seeds, method, units) for method in ("all_constraints", "violated_constraints"))
     assert some.obj == pytest.approx(every.obj, rel=1e-7)
-    assert some.obj > _solved(tmp_path_factory, seeds=seeds).obj * (1.0 + 1e-6)
+    assert series != USUAL or some.obj > _solved(tmp_path_factory, seeds).obj * (1.0 + 1e-6)
     assert some.flex_data.n_1_rows.height > 0
 
 
-def test_the_search_stops_at_first_solutions_whatever_the_user_accepts(tmp_path_factory, monkeypatch) -> None:
+@random_models
+def test_the_search_stops_at_first_solutions_whatever_the_user_accepts(tmp_path_factory, monkeypatch, series) -> None:
     """Of a problem with lines and start-ups the search for rows leaves the start-ups out **and** stops at the first solution.  FLEXTOOL_ACCEPT_NEAR_OPTIMAL=0 is a
     rule for results, and a first solution is none: the search goes on with it, and the result is optimal."""
     seen, real, line = [], LpSolver.solve, LpSolver._solver_args_line
@@ -288,29 +294,32 @@ def test_the_search_stops_at_first_solutions_whatever_the_user_accepts(tmp_path_
         assert (own.get("mip_max_improving_sols"), own.get("solver")) == ((1 if settings.first_solution else None), "ipm" if settings.relax_integers else None)
         return line(self, pb, settings, commercial, own)
 
-    seeds = list(SEEDS)[:3]
-    every = _solved(tmp_path_factory, "all_constraints", _start_ups(seeds), seeds)
+    seeds = of_series(SEEDS[:3], series)
+    every = _solved(tmp_path_factory, seeds, "all_constraints", _start_ups(seeds))
     monkeypatch.setattr(LpSolver, "solve", solve)
     monkeypatch.setattr(LpSolver, "_solver_args_line", args)
     monkeypatch.setenv("FLEXTOOL_ACCEPT_NEAR_OPTIMAL", "0")
     # In a cache of its own: the run must not be that of another test.
     monkeypatch.setitem(globals(), "_RUNS", RunCache())
-    some = _solved(tmp_path_factory, "violated_constraints", _start_ups(seeds), seeds)
+    some = _solved(tmp_path_factory, seeds, "violated_constraints", _start_ups(seeds))
     firsts = [entry for entry in seen if entry[0]]
-    assert len(firsts) > 1 and all(entry[1:3] == (True, True) for entry in firsts) and "kSolutionLimit" in {entry[3] for entry in firsts}
+    assert all(entry[1:3] == (True, True) for entry in firsts)
+    assert series != USUAL or len(firsts) > 1 and "kSolutionLimit" in {entry[3] for entry in firsts}
     assert some.obj == pytest.approx(every.obj, rel=1e-7)
 
 
+@random_models
 @METHODS
-def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, method) -> None:
+def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, method, series) -> None:
     """The flows after every outage of the network that is there, by a power flow each, also of those that the solve did not check: loading, overload and lost MW."""
-    step = _solved(tmp_path_factory, method)
-    d, found, steps = step.flex_data, _Solution(step), Steps(step.flex_data, None)
+    seeds = of_series(SEEDS, series)
+    step = _solved(tmp_path_factory, seeds, method)
+    d, found, steps = step.flex_data, _Solution(step, seeds), Steps(step.flex_data, None)
     report = {(p, t): (abs(flow) / rating, over) for p, t, flow, rating, over in line_report(d, step.solution, steps).select(
         "connection", "time", "flow_after", "rating_after", "overload").iter_rows() if rating > 1e-3}
     lost = {(o, t): mw for o, t, mw in lost_report(d, step.solution, steps).select("outage", "time", "lost").iter_rows()}
     expected, expected_lost = {}, {}
-    for seed in (s for s in SEEDS if s % 3 == 0):
+    for seed in (s for s in seeds if s % 3 == 0):
         net = _network(seed)
         for t in STEPS:
             there = {name: {**line, "left": 1.0} for name, line in net["lines"].items() if line["available"][t] > 0.0 and found.capacity[name] > 1e-6 or line["kind"] == "linear" and line["available"][t] > 0.0}
@@ -339,18 +348,20 @@ def test_the_report_is_that_of_the_network_that_was_built(tmp_path_factory, meth
                     if left[name]["protected"] and rating > 1e-3 and (name == failing or not itself):
                         full, over = expected.get((name, t), (0.0, 0.0))
                         expected[name, t] = max(full, abs(mw) / rating), max(over, abs(mw) - rating)
-    names_there = {name for seed in SEEDS if seed % 3 == 0 for name in _network(seed)["lines"]}
+    names_there = {name for seed in seeds if seed % 3 == 0 for name in _network(seed)["lines"]}
     assert {k: v for k, v in lost.items() if k[0].removesuffix("__all_circuits") in names_there} == expected_lost
     assert {k: v for k, v in report.items() if k in expected} == {
         k: (pytest.approx(full, abs=1e-4), pytest.approx(over, abs=2e-3)) for k, (full, over) in expected.items()}
-    assert len(expected) > 20 and len(expected_lost) > 2
+    assert series != USUAL or len(expected) > 20 and len(expected_lost) > 2
 
 
-def test_relaxed_integers_give_a_lower_bound(tmp_path_factory) -> None:
-    whole, relaxed = _solved(tmp_path_factory), _solved(tmp_path_factory, extra=[["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
-    costs = [[_Solution(step).cost(_network(seed)) for seed in SEEDS if seed % 3 != 2] for step in (relaxed, whole)]
+@random_models
+def test_relaxed_integers_give_a_lower_bound(tmp_path_factory, series) -> None:
+    seeds = of_series(SEEDS, series)
+    whole, relaxed = _solved(tmp_path_factory, seeds), _solved(tmp_path_factory, seeds, extra=[["solve", SOLVE, "reduce_unit_detail_method", b64("integers")]])
+    costs = [[_Solution(step, seeds).cost(_network(seed)) for seed in seeds if seed % 3 != 2] for step in (relaxed, whole)]
     assert all(low <= high * (1.0 + 1e-6) for low, high in zip(*costs))
-    assert sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 2
+    assert series != USUAL or sum(low < high * (1.0 - 1e-4) for low, high in zip(*costs)) > 2
 
 
 def test_the_networks_have_what_they_are_made_for() -> None:
