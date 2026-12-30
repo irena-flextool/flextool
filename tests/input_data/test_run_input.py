@@ -99,5 +99,4 @@ def test_the_reader_keeps_its_maps_in_the_columns(tmp_path):
         frame = reader.parameter("node", "inflow")
         assert frame.columns == ["name", column, "value"]
         assert frame.rows() == [("west", "t1", -1.0), ("west", "t2", -2.0)]
-        held = [value for rows in reader._param_rows.values() for _, value in rows if hasattr(value, "indexes")]
-        assert [type(value) for value in held] == [MapView]
+        assert [type(value) for value in reader.explicit_values("node", "inflow").values()] == [MapView]

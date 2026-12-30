@@ -48,6 +48,10 @@ def first_branch(level: Any) -> Any:
     return next((v for v in level.values if not (hasattr(v, "indexes") and len(v.values) == 0)), level.values[0])
 
 
+#: A value of a parameter with its entity (the name, or the names of the elements).
+Row = tuple[tuple[str, ...], Any]
+
+
 def keys_id(value: Any) -> int:
     """The same only for maps with the same keys (as a rule all series of a model share theirs)."""
     return value.keys_id if isinstance(value, MapView) else id(value)
@@ -231,13 +235,13 @@ class _ValueUnroll:
 
     def _unroll_rows(
         self,
-        rows: list[tuple[int, Any]],
+        rows: list[Row],
         ent_cols: list[str],
         parameter_name: str,
         *,
         entity_class: str,
     ) -> tuple[pl.DataFrame, list[str]]:
-        """The frame of the (entity_id, value) pairs *rows*, a row per scalar leaf in the order of the pairs and
+        """The frame of the (entity, value) pairs *rows*, a row per scalar leaf in the order of the pairs and
         their maps, and its index columns (uniform across the parameter's rows).
 
         Dim columns leave as Utf8; the caller's ``_maybe_cast_frame`` (i.e.
@@ -273,7 +277,7 @@ class _ValueUnroll:
         # null rows here (before discovery) is lossless for index
         # discovery because a scalar ``None`` contributes no index
         # column regardless (``_discover_index_cols(None) == []``).
-        rows = [(eid, v) for eid, v in rows if v is not None]
+        rows = [(entity, v) for entity, v in rows if v is not None]
         if not rows:
             return self._frame_of_lists({}, ent_cols, [], None), []
 
@@ -292,12 +296,11 @@ class _ValueUnroll:
             # §5.2.5).  In practice flextool's params don't mix shapes
             # within one scenario — but we're defensive.
             index_cols = []
-            for _eid, v in rows:
+            for _entity, v in rows:
                 cand = self._discover_index_cols(v, parameter_name)
                 if len(cand) > len(index_cols):
                     index_cols = cand
             level_cols = [index_cols] * len(rows)
-        dims_of = self._dims_by_entity_id(self._class_name_to_id[entity_class])
 
         # Apply the contract dtype only to parameters that contain at
         # least one Spine Map row.  Map is the only shape where Spine
@@ -319,17 +322,17 @@ class _ValueUnroll:
         if any(isinstance(v, MapValue) for _, v in rows):
             leaf_dtype = self._contract.value_dtype_for(entity_class, parameter_name)
         if leaf_dtype == pl.Float64:
-            frame = self._frame_of_columns(rows, dims_of, ent_cols, index_cols, level_cols)
+            frame = self._frame_of_columns(rows, ent_cols, index_cols, level_cols)
             if frame is not None:
                 return frame, index_cols
 
         columns: dict[str, list] = {name: [] for name in ent_cols + index_cols + ["value"]}
-        for (eid, v), cols in zip(rows, level_cols):
-            value = _read(v, entity_class, dims_of[eid], parameter_name)
+        for (entity, v), cols in zip(rows, level_cols):
+            value = _read(v, entity_class, entity, parameter_name)
             if placed is None:
-                self._unroll_value(value, index_cols, columns, ent_cols, dims_of[eid], [])
+                self._unroll_value(value, index_cols, columns, ent_cols, entity, [])
             else:
-                self._emit_pt_value(value, cols, 0, {}, columns, ent_cols, dims_of[eid], index_cols)
+                self._emit_pt_value(value, cols, 0, {}, columns, ent_cols, entity, index_cols)
         if leaf_dtype is not None:
             self._coerce_value_column(
                 columns, ent_cols, index_cols,
@@ -364,8 +367,7 @@ class _ValueUnroll:
 
     @staticmethod
     def _frame_of_columns(
-        rows: list[tuple[int, Any]],
-        dims_of: dict[int, tuple[str, ...]],
+        rows: list[Row],
         ent_cols: list[str],
         index_cols: list[str],
         level_cols: list[list[str]],
@@ -381,7 +383,7 @@ class _ValueUnroll:
         layouts: list[tuple] = []  # per row: the key list and its columns
         columns_of: dict[tuple, dict[str, pl.Series]] = {(): {}}
         heights, numbers = [], []
-        for (_eid, v), cols in zip(rows, level_cols):
+        for (_entity, v), cols in zip(rows, level_cols):
             if type(v) is float:
                 layout, leaves = (), np.array([v])
             else:
@@ -413,7 +415,7 @@ class _ValueUnroll:
                 for col, dtype in dtypes.items()])
             for layout in filled}
         index = pl.concat([laid_out[layout] for layout, height in zip(layouts, heights) if height], rechunk=True)
-        entities = pl.DataFrame([dims_of[eid] for eid, _ in rows], schema=dict.fromkeys(ent_cols, pl.Utf8), orient="row")
+        entities = pl.DataFrame([entity for entity, _ in rows], schema=dict.fromkeys(ent_cols, pl.Utf8), orient="row")
         return entities[np.repeat(np.arange(len(rows), dtype=np.int32), heights)].hstack(
             [*index.get_columns(), pl.Series("value", np.concatenate(numbers), dtype=pl.Float64)])
 
@@ -800,15 +802,15 @@ class _ValueUnroll:
 
     def _classified_pt_paths(
         self,
-        rows: list[tuple[int, Any]],
+        rows: list[Row],
         entity_class: str,
         parameter_name: str,
     ) -> Iterator[tuple[str, list[str | None]]]:
         """``(entity name, _classify_pt_path of its value)`` of each row.  Maps with the same keys, whose leaves are all
         numbers, are classified alike: the first one tells it for all."""
         known: "dict[tuple, list[str | None]]" = {}
-        for eid, v in rows:
-            name = self._entity_by_id[eid][1]
+        for entity, v in rows:
+            name = "__".join(entity)
             alike = v.keys_id if isinstance(v, MapView) and v.number_columns() is not None else None
             alike = None if alike is None else (alike, v.index_names)
             axes = known.get(alike)
@@ -821,7 +823,7 @@ class _ValueUnroll:
 
     def _classify_pt_rows(
         self,
-        rows: list[tuple[int, Any]],
+        rows: list[Row],
         entity_class: str,
         parameter_name: str,
     ) -> "list[tuple[str, ...]] | None":
@@ -843,7 +845,7 @@ class _ValueUnroll:
 
     def _place_period_time_rows(
         self,
-        rows: list[tuple[int, Any]],
+        rows: list[Row],
         parameter_name: str,
         entity_class: str,
     ) -> "tuple[list[str], list[list[str]]] | None":

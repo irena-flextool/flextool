@@ -1,7 +1,8 @@
 """A changed input: :class:`InputChange` makes a new :class:`~flextool.input_data._data.InputData` of another.
 
 The engine sees some of the input under other classes and entities than the user gave it (a storage as a node). A step
-that does this knows its rules; here is only what every step needs: added classes, entities, definitions and values.
+that does this knows its rules; here is only what every step needs: added classes, entities, definitions and values,
+and removed entities and values.
 The new object shares every table that did not change, and a changed one is a
 :class:`~flextool.input_data._data.SharedRows`: a value under another entity is a row over the same numbers and keys.
 The first object, and the facts of the source in ``whole``, stay as they are.
@@ -69,6 +70,26 @@ class InputChange:
         positions[byname] = len(names)
         names.append(byname)
 
+    def remove_entities(self, entity_class: str, entities: Collection[ByName], keep: Collection[str] = ()) -> None:
+        """Switch these entities off: they are not active, and have values of the parameters in *keep* only."""
+        if entity_class not in self._active:
+            self._active[entity_class] = list(self._data._active.get(entity_class, ()))
+        self._active[entity_class] = [name for name in self._active[entity_class] if name not in entities]
+        for parameter in self._parameters(entity_class):
+            if parameter not in keep:
+                self.remove_values(entity_class, parameter, entities)
+
+    def copy_entity(self, entity_class: str, source: ByName, target: ByName, without: Collection[str] = ()) -> None:
+        """Add the active entity *target* with the values of *source* (the same numbers and keys), except those of the
+        parameters in *without*."""
+        self.add_entity(entity_class, target)
+        for parameter in self._parameters(entity_class):
+            if parameter in without or not self._has_values(entity_class, parameter, [source]):
+                continue
+            at = self._entities(entity_class)[1][source]
+            for row in [row for row in self._rows_of(entity_class, parameter) if row[0] == at]:
+                self._add(entity_class, parameter, target, *row[1:])
+
     def define(self, definition: Definition) -> None:
         """Add a parameter, or define it anew: then it has no values."""
         key = (definition.entity_class, definition.name)
@@ -77,6 +98,8 @@ class InputChange:
 
     def remove_values(self, entity_class: str, parameter: str, entities: Collection[ByName]) -> None:
         """Remove the values of these entities."""
+        if not self._has_values(entity_class, parameter, entities):
+            return
         names, _ = self._entities(entity_class)
         rows = self._rows_of(entity_class, parameter)
         rows[:] = [row for row in rows if names[row[0]] not in entities]
@@ -138,10 +161,25 @@ class InputChange:
             self._positions[entity_class] = {name: at for at, name in enumerate(names)}
         return self._names[entity_class], self._positions[entity_class]
 
-    def _rows_of(self, entity_class: str, parameter: str) -> list[_Row]:
-        key = (entity_class, parameter)
-        if key not in self._definitions:
+    def _parameters(self, entity_class: str) -> list[str]:
+        return [name for of_class, name in self._definitions if of_class == entity_class]
+
+    def _has_values(self, entity_class: str, parameter: str, entities: Collection[ByName]) -> bool:
+        """Whether one of these entities has a value: a table without one is not taken apart."""
+        key, positions = self._key(entity_class, parameter), self._entities(entity_class)[1]
+        wanted = [positions[name] for name in entities if name in positions]
+        if key in self._rows:
+            return any(row[0] in wanted for row in self._rows[key])
+        table = self._data.tables.get(key)
+        return table is not None and bool(np.isin(table.entity, wanted).any())
+
+    def _key(self, entity_class: str, parameter: str) -> ParameterKey:
+        if (entity_class, parameter) not in self._definitions:
             raise KeyError(f"no parameter '{parameter}' of class '{entity_class}' in the input")
+        return entity_class, parameter
+
+    def _rows_of(self, entity_class: str, parameter: str) -> list[_Row]:
+        key = self._key(entity_class, parameter)
         if key not in self._rows:
             table = self._data.tables.get(key)
             places = (

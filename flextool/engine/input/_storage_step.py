@@ -7,10 +7,11 @@ applies the same rules through ``spinedb_backend._storage_view_mapping``.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
+from flextool.engine.input._input_steps import explicit_values, rows_of
 from flextool.engine.input._storage_view import (
     CONNECTION_COEFF_SINK,
     CONNECTION_COST_SINK,
@@ -80,21 +81,6 @@ def with_storages(data: InputData) -> tuple[InputData, StorageView]:
     return change.build(), view
 
 
-def _rows(data: InputData, cls: str, name: str) -> Iterator[tuple[ByName, Any, Any, int]]:
-    """``(entity, value, table, row)`` of each explicit value of a parameter.  The value is ``None`` for a null and, as
-    in the engine's reader, for a map without a number of a parameter with a shape entry."""
-    from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
-
-    table, shaped = data.values(cls, name), (cls, name) in PARAM_ALLOWED_SHAPES
-    for row, entity in enumerate(table.entity.tolist()):
-        value = None if shaped and table.holds_nothing(row) else table.held(row)
-        yield table.entity_names[entity], value, table, row
-
-
-def _explicit(data: InputData, cls: str, name: str) -> dict[ByName, Any]:
-    return {byname: value for byname, value, _table, _row in _rows(data, cls, name)}
-
-
 def _parameters(data: InputData, cls: str) -> list[str]:
     return [name for of_class, name in data.definitions if of_class == cls]
 
@@ -103,7 +89,7 @@ def _move(change: InputChange, data: InputData, source: tuple[str, str], target:
           to: Mapping[ByName, ByName], convert: Callable[[ByName, Any], Any] | None = None) -> None:
     """Give each entity in *to* (``{entity of source: entity of target}``) the value of the *source* parameter as its
     *target* one: the same numbers, or those that *convert* ``(source entity, value)`` makes."""
-    for byname, value, table, row in _rows(data, *source):
+    for byname, value, table, row in rows_of(data, *source):
         if byname not in to:
             continue
         converted = value if convert is None or value is None else convert(byname, value)
@@ -118,7 +104,7 @@ def _view_of(data: InputData) -> StorageView:
     from flextool.engine.input._spinedb_reader import SpineDbReader
 
     def by_name(cls: str, name: str) -> dict[str, Any]:
-        return {byname[0]: value for byname, value in _explicit(data, cls, name).items()}
+        return {byname[0]: value for byname, value in explicit_values(data, cls, name).items()}
 
     def with_default(cls: str, name: str) -> dict[str, str]:
         """The value of every active entity of *cls* as a text; without a default only of those that have one."""
@@ -129,7 +115,7 @@ def _view_of(data: InputData) -> StorageView:
 
     def resolved(name: str) -> dict[ByName, str]:
         """The value or default of every ``storage__profile`` link."""
-        given, default = _explicit(data, PROFILE_CLASS[0], name), data.definition(PROFILE_CLASS[0], name).default
+        given, default = explicit_values(data, PROFILE_CLASS[0], name), data.definition(PROFILE_CLASS[0], name).default
         return {link: str(given.get(link) or default) for link in data.entities(PROFILE_CLASS[0])}
 
     names = _parameters(data, "storage")

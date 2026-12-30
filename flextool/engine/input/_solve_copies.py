@@ -7,6 +7,7 @@ import copy
 from typing import Any
 
 from flextool.engine.input._derived_solves import NO_ENTRY, SPLIT_PERIOD_PARAMS
+from flextool.engine.input._input_steps import DerivedSolve
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_data import ArrayValue, MapValue
 
@@ -209,7 +210,7 @@ class _SolveCopies:
 
     def copy_reader_values(self, copy_name: str) -> dict[str, Any]:
         """The ``solve`` parameter values a solve of a 2-D period map (*copy_name*) has instead of its database
-        solve's, as the reader's values for ``SpineDbReader.register_derived_solve(replace=...)`` (``None`` = no
+        solve's, as the values of a ``DerivedSolve(replace=...)`` (``None`` = no
         value): the period lists as arrays, ``period_timeset`` and ``years_represented`` (its own periods only;
         like every solve it discounts from the start of the run, the years before it coming from the run's
         period history) as maps with the index name
@@ -269,15 +270,14 @@ def register_solve_copies(solve_cfg, db_reader) -> None:
     name ``period``); the 2-D rows of every solve are removed from the reader (a split solve does not run, nor does
     a solve outside the run, and the maps would sit next to the period arrays of other solves in one frame).  A no-op without 2-D period maps."""
     copies = getattr(solve_cfg, "map2d_duplicate_of", None) or {}
+    db_reader.register_derived_solves(
+        DerivedSolve(parent, copy_name, replace=solve_cfg.copy_reader_values(copy_name))
+        for copy_name, (parent, _outer) in copies.items())
     split_params: dict[str, set] = {}
-    for copy_name, (parent, _outer) in copies.items():
-        db_reader.register_derived_solve(parent, copy_name, replace=solve_cfg.copy_reader_values(copy_name))
-        split_params.setdefault(parent, set())
     for par, parents in getattr(solve_cfg, "map2d_period_parents", {}).items():
         for parent in parents:
             split_params.setdefault(parent, set()).add(par)
     # A 2-D map on a solve the model does not run is not split; its rows go too (no solve of the run reads them).
     for parent, by_par in getattr(solve_cfg, "_split_records", {}).items():
         split_params.setdefault(parent, set()).update(by_par)
-    for parent, params in split_params.items():
-        db_reader.remove_solve_values(parent, sorted(params))
+    db_reader.remove_solve_values(split_params)

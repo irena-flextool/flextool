@@ -28,6 +28,7 @@ from flextool.input_data._data import (
     UnreadValue,
     ValueTable,
     WholeDatabase,
+    entity_columns,
 )
 
 __all__ = [
@@ -49,6 +50,7 @@ __all__ = [
     "ValueTable",
     "WholeDatabase",
     "load_input",
+    "entity_columns",
 ]
 
 

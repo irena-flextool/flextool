@@ -177,11 +177,9 @@ def _field(sc, tc, name: str) -> dict:
 
 def _reader_values(reader, solve: str) -> dict:
     """``{parameter: parsed value}`` of the ``solve`` entity *solve* in *reader*."""
-    solve_cls = reader._class_name_to_id["solve"]
-    eid = next(e for e, name, _ in reader._entities_by_class[solve_cls] if name == solve)
-    names = {pdef["id"]: name for (cls, name), pdef in reader._pdef_by_class_name.items() if cls == solve_cls}
-    return {names[pdef_id]: value for (cls, pdef_id), rows in reader._param_rows.items() if cls == solve_cls
-            for e, value in rows if e == eid}
+    assert solve in reader.entities("solve")["name"].to_list()
+    values = {name: reader.explicit_values("solve", name) for cls, name in reader._data.definitions if cls == "solve"}
+    return {name: of_solve[(solve,)] for name, of_solve in values.items() if (solve,) in of_solve}
 
 
 def _map_rows(value, names=("period", "branch", "analysis_time", "realized")) -> list[tuple]:

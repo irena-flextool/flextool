@@ -199,7 +199,10 @@ point: both input routes project it into the node vocabulary the engine has alwa
 `group__storage_node(g, X)`, which only `group_entity` (investment, retirement and cumulative limits) reads.
 `SpineDbReader` reads the input object that `input/_storage_step.py::with_storages` makes of the run's: a new
 `InputData` that shares every table and number with it (only a `unit_conversion` or a square root makes new
-numbers).  `input_derivation.run` wraps its scenario-filtered
+numbers).  Two more steps are in `input/_input_steps.py`: the `startup_only` input arcs are hidden (their two
+start-up parameters stay readable, `startup_arcs()` lists them), and the solves that FlexTool makes itself (the
+solves of a 2-D period map, the realization solve) are added with their parent's values.  The reader swaps its
+object for the new one and drops its `solve` frames only.  `input_derivation.run` wraps its scenario-filtered
 mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend and the validators see the
 same.  `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without

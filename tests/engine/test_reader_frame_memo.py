@@ -1,6 +1,6 @@
 """The DB reader's parameter frames: memoised for the reader's lifetime, unrolled one level of leaves at a time.
 
-Memo (``SpineDbReader._frame_memo``): a frame is a pure function of the reader's caches, which change after
+Memo (``SpineDbReader._frame_memo``): a frame is a pure function of the reader's input object, which changes after
 construction only for the ``solve`` class (``register_derived_solve``, ``remove_solve_values``).  Those two drop
 the ``solve`` frames, so a read after them sees the change; every other frame is the same object on every read.
 
@@ -128,7 +128,7 @@ def test_register_derived_solve_drops_solve_frames(url) -> None:
 def test_remove_solve_values_drops_solve_frames(url) -> None:
     r = SpineDbReader(url, "s")
     assert r.parameter("solve", "years_represented").height == 2
-    r.remove_solve_values("y1", ["years_represented"])
+    r.remove_solve_values({"y1": ["years_represented"]})
     assert r.parameter("solve", "years_represented").height == 0
     assert r.parameter_explicit("solve", "years_represented").height == 0
 
@@ -142,10 +142,14 @@ def test_without_entities_view_has_its_own_frames(url) -> None:
 
 
 def test_view_sees_a_solve_registered_after_it(url) -> None:
-    """A view shares the reader's row and entity caches: a solve registered on the reader after the view read the
-    ``solve`` frame shows in the view's next read too (its frames of that class are dropped with the reader's)."""
+    """A view follows the reader's input: a solve registered on the reader after the view read the ``solve`` frame shows
+    in the view's next read too (its frames of that class are dropped with the reader's), and a value removed from the
+    reader is gone from the view.  The view keeps what it leaves out."""
     r = SpineDbReader(url, "s")
     view = r.without_entities("node", "flat", [("a",)])
     assert _rows(view.parameter("solve", "solve_mode")) == [("y1", "single_solve")]
     r.register_derived_solve("y1", "y1__copy")
     assert _rows(view.parameter("solve", "solve_mode")) == [("y1", "single_solve"), ("y1__copy", "single_solve")]
+    r.remove_solve_values({"y1": ["years_represented"]})
+    assert _rows(view.parameter("solve", "years_represented")) == [("y1__copy", "p1", 1.0), ("y1__copy", "p2", 5.0)]
+    assert _rows(view.parameter("node", "flat")) == [("b", "k1", 5.0)]
