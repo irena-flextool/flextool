@@ -17,6 +17,7 @@ import pytest
 
 from flextool.engine import run_chain_from_db
 from flextool.lean_parquet import read_lean_parquet
+from flextool.update_flextool.db_handle import open_database_mapping
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, make_db, write_run_outputs
 from tests.model._n_1_db import ROLLING, SOLVE, by_index, dc_model, names, triangle
 from tests.model.test_n_1_injection import OVERLOAD_10000, _town
@@ -161,7 +162,6 @@ def _plain(value):
 def test_the_cost_line_in_the_results_database(tmp_path_factory) -> None:
     """Of the run and by line, and the same in a database that is written again from the parquet files."""
     from flextool.process_outputs.write_outputs import write_outputs
-    from flextool.update_flextool.db_handle import open_database_mapping
 
     run = Written(tmp_path_factory, "n1u_n_1_True", _triangle(_solves(s1=(P20, P20, _without_n_1()), s2=(P25, P25, {}))))
     again = tmp_path_factory.mktemp("n1u_again")
@@ -224,6 +224,12 @@ def test_the_first_solve_loses_nothing(tmp_path_factory, coded_log) -> None:
         extra=[*solves[1], ["unit", "gB", "availability", by_index("period", {"p2020": 1.0, "p2025": 0.0})]]))
     assert run.cells["n_1_lost_dt_e"] == {"ab": _near([0.0, 0.0, 80.0, 80.0])}
     assert run.cells["n_1_lost_d_e"] == {"ab": _near([0.0, 80.0])}
+    with open_database_mapping(run.url) as db:
+        by_step, by_period = ([_plain(value["parsed_value"]) for value in db.find_parameter_values(entity_class_name="model", parameter_definition_name=name)]
+                              for name in ("n_1_lost_t", "n_1_lost"))
+    near_80 = pytest.approx(80.0)
+    assert by_step == [{"ab": {"s1": {"p2020": {"t0001": 0.0, "t0002": 0.0}}, "s2": {"p2025": {"t0001": near_80, "t0002": near_80}}}}]
+    assert by_period == [{"ab": {"s1": {"p2020": 0.0}, "s2": {"p2025": near_80}}}]
     assert run.cells["n_1_loading_dt_e"] is None and COST not in run.cells["costs_dt_p"]
     assert _insecure(coded_log()) == []
 

@@ -221,6 +221,13 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                                  param="invest_marginal",
                                                  entity_dims=1, has_time=False,
                                                  category=None),
+    # N-1 security.  The values of the worst outages are names; an outage is no entity, so its name is the first index of what it loses.
+    "n_1_loading_dt_e": dict(ec="connection", param="n_1_loading_t", entity_dims=1, has_time=True, category="header"),
+    "n_1_loading_d_e": dict(ec="connection", param="n_1_loading", entity_dims=1, has_time=False, category="header"),
+    "n_1_worst_outage_dt_e": dict(ec="connection", param="n_1_worst_outage_t", entity_dims=1, has_time=True, category="header"),
+    "n_1_worst_outage_d_e": dict(ec="connection", param="n_1_worst_outage", entity_dims=1, has_time=False, category="header"),
+    "n_1_lost_dt_e": dict(ec="model", param="n_1_lost_t", entity_dims=0, fixed_entity=("model",), has_time=True, category="header"),
+    "n_1_lost_d_e": dict(ec="model", param="n_1_lost", entity_dims=0, fixed_entity=("model",), has_time=False, category="header"),
     # --- per-entity cost break-down (period level, category in columns) ---
     # Entity is an INDEX level (named unit/connection/node) and columns are
     # cost categories — same shape as the capacity tables, so they route

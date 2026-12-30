@@ -719,8 +719,9 @@ When the network contains DC-power-flow connections / nodes (`is_dc_power_flow =
 
 ### N-1 security
 
-A `dc_power_flow_n_1` group ([N-1 security](reference/groups.md#n-1-security)) has these tables, for the realized time steps. They are
-not in the results database. For each protected line they show the **worst outages**, of all outages that are checked: the one after which
+A `dc_power_flow_n_1` group ([N-1 security](reference/groups.md#n-1-security)) has these tables, for the realized time steps. In the
+results database they are parameters of the `connection`: `n_1_loading_t`, `n_1_loading`, `n_1_worst_outage_t` and `n_1_worst_outage`, and of the `model`:
+`n_1_lost_t` and `n_1_lost`, with the name of the outage as the first index. For each protected line they show the **worst outages**, of all outages that are checked: the one after which
 the line is fullest, and the one with the largest overload. **Read them together with the reserve shortfall** (`reserve__upDown__group__dt`): the network
 is N-1 secure only where no line has an overload and reserve covers every outage. Power that nothing replaces flows on no line, so a
 loss without enough reserve shows as a shortfall, not as a loading. The warning W-0411 looks at both. The two outages can differ. When one circuit of a line of 2 × 100 MW

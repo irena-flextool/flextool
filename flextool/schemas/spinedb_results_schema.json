@@ -190,6 +190,38 @@
       null
     ],
     [
+      "connection",
+      "n_1_loading",
+      null,
+      null,
+      "N-1 security: each protected line in the period, keyed by quantity. 'loading_max' - [-] the largest flow after an outage divided by the rating after it (above 1: not N-1 secure). 'overload_hours' - [h/a] hours a year with an overload. 'overload_energy' - [MWh/a] the overload that the model paid for, scaled to a full year.",
+      null
+    ],
+    [
+      "connection",
+      "n_1_loading_t",
+      null,
+      null,
+      "N-1 security: each protected line after its worst outage in each timestep, keyed by quantity. 'loading' - [-] the flow after the outage divided by the rating after it. 'flow_after' - [MW] that flow, positive from the first node to the second. 'rating_after' - [MW] what the line may carry then. 'overload' - [MW] the largest flow above the rating after any outage.",
+      null
+    ],
+    [
+      "connection",
+      "n_1_worst_outage",
+      null,
+      null,
+      "N-1 security: the outages behind n_1_loading (text), keyed by 'outage', 'outage_kind' and 'time' (of the largest loading) and 'overload_outage', 'overload_outage_kind' and 'overload_time' (of the largest overload).",
+      null
+    ],
+    [
+      "connection",
+      "n_1_worst_outage_t",
+      null,
+      null,
+      "N-1 security: the names of the outages behind n_1_loading_t, keyed by 'outage' (of the loading) and 'overload_outage' (of the largest overload; none without an overload).",
+      null
+    ],
+    [
       "connection__node__node",
       "cf",
       null,
@@ -507,6 +539,22 @@
       null,
       null,
       "[h] Length of the transition from each realized time step t to the next realized step t+: (duration of t + duration of t+) / 2, the divisor of the ramp histogram's rate (MW/h); empty where the ramp envelope row is empty.",
+      null
+    ],
+    [
+      "model",
+      "n_1_lost",
+      null,
+      null,
+      "[MW] N-1 security: the largest power in the period that each outage loses which splits the DC power-flow network, less what reserve replaces, keyed by the name of the outage.",
+      null
+    ],
+    [
+      "model",
+      "n_1_lost_t",
+      null,
+      null,
+      "[MW] N-1 security: the power that each outage loses which splits the DC power-flow network, less what reserve replaces, in each timestep, keyed by the name of the outage.",
       null
     ],
     [
