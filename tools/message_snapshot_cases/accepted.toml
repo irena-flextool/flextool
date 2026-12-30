@@ -93,7 +93,8 @@ reason = "a null period_timeset is no value: FlexTool's own message instead of a
 cases = ["err.null_period_timeset/*"]
 removed = ["[error builtins.AttributeError] *"]
 added = [
-  "[log ERROR] More than one timeset available *", "[error *.FlexToolConfigError] More than one timeset available *",
+  "[log ERROR] Solve '*' has no 'period_timeset'. More than one timeset available *",
+  "[error *.FlexToolConfigError] Solve '*' has no 'period_timeset'. More than one timeset available *",
 ]
 
 [[accepted]]
@@ -107,3 +108,42 @@ reason = "a scenario without alternatives is refused as such (item 1206, 4)"
 cases = ["err.empty_scenario/*"]
 removed = ["[error *.FlexToolConfigError] timeline 'timestep_duration' is not set for: *"]
 added = ["[error *.FlexToolConfigError] No alternatives in the scenario, i.e. empty scenario."]
+
+[[accepted]]
+reason = "the messages for a missing period_timeset or timeline name the solve or the timeset"
+cases = ["err.*/*"]
+removed = [
+  "[log ERROR] More than one timeset available *", "[error *.FlexToolConfigError] More than one timeset available *",
+  "[log ERROR] More than one timeline available *", "[error *.FlexToolConfigError] More than one timeline available *",
+]
+added = [
+  "[log ERROR] Solve '*' has no 'period_timeset'. More than one timeset available *",
+  "[error *.FlexToolConfigError] Solve '*' has no 'period_timeset'. More than one timeset available *",
+  "[log ERROR] Timeset '*' has no 'timeline'. More than one timeline available *",
+  "[error *.FlexToolConfigError] Timeset '*' has no 'timeline'. More than one timeline available *",
+]
+
+[[accepted]]
+reason = "an empty representative_period_weights is no value: the model runs as without it (item 1198)"
+cases = ["err.empty_rp_weights/*"]
+removed = ["[error builtins.IndexError] *"]
+added = [
+  "[print] Inputs prepared *", "[print] Solve start: y2020_2day_dispatch, 1/1", "[print] FlexData built *",
+  "[end] the first LP build, of solve y2020_2day_dispatch",
+]
+
+[[accepted]]
+reason = "a used timeset whose timeset_duration is null or empty is named with the parameter (item 1198)"
+cases = ["err.empty_timeset_duration/*", "err.null_timeset_duration/*"]
+removed = [
+  "[error builtins.IndexError] *", "[print] Inputs prepared *", "[error builtins.ValueError] *: Failed to map timeset to timeline. *",
+]
+added = ["[error *.FlexToolConfigError] timeset_duration: Timeset '2day' (solve '*'): it has no value for timeset_duration *"]
+
+[[accepted]]
+reason = "a timeline whose steps are Spine date-times runs as the same steps in text (item 1200)"
+cases = ["err.stamps_as_date_time/*"]
+removed = ["[error builtins.TypeError] not yet implemented: Nested object types", "    | *"]
+added = [
+  "[print] Solve start: y2020_2day_dispatch, 1/1", "[print] FlexData built *", "[end] the first LP build, of solve y2020_2day_dispatch",
+]

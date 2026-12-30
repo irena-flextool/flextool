@@ -504,7 +504,8 @@ def _collect_stochastic_branch_period_tokens(backend: Any) -> list[str]:
         key = ent[0] if isinstance(ent, (tuple, list)) else str(ent)
         solve_periods[key] = [str(i) for i in pv.indexes]
     # Imported here: ``flextool.engine`` imports this module while it initialises.
-    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import solve_period_timesets
+    from flextool.spinedb_backend import time_structure_from_backend
 
     out: list[str] = []
     time_structure = None

@@ -81,8 +81,8 @@ class FlexToolRunner:
         # an option a solver refuses stops the run before its first solve.
         from flextool.engine.solve._solver_dispatch import check_run_solver_settings
         check_run_solver_settings(solve, logger)
-        # Timeline-level fields — delegated to TimelineConfig, which reads the database itself
-        timeline = TimelineConfig.load_from_db_url(input_db_url, input_data.scenario, logger=logger)
+        # Timeline-level fields — delegated to TimelineConfig
+        timeline = TimelineConfig.load(input_data)
 
         # Initialization of timeline
         timeline.create_assumptive_parts(solve)

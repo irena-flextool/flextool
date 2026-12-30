@@ -192,7 +192,8 @@ def _collect_periods(backend, provider, api) -> tuple[list[str], bool]:
     # the Rule 1 / 5b default of ``create_assumptive_parts`` maps to a
     # timeset (item #175).  Imported here so that importing this module does
     # not initialise the ``flextool.engine`` package.
-    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import solve_period_timesets
+    from flextool.spinedb_backend import time_structure_from_backend
 
     authored_only = len(periods)
     time_structure = time_structure_from_backend(backend)

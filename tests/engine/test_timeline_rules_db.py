@@ -224,9 +224,9 @@ def test_db_side_mapping_equals_create_assumptive_parts(tmp_path_factory, patch,
     and through the SpineDB backend) equals ``timesets_used_by_solves`` after ``create_assumptive_parts``, in
     order (repeats dropped); a solve the CSV path gives no mapping gets ``None``."""
     from flextool.engine.input._solve_config import SolveConfig
-    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import solve_period_timesets
     from flextool.engine.preprocess.params._per_solve_sets import solve_period_timeset_frame
-    from flextool.spinedb_backend import SpineDBBackend
+    from flextool.spinedb_backend import SpineDBBackend, time_structure_from_backend
 
     url = _build(tmp_path_factory, patch, scenario)
     sc = SolveConfig.load_from_db_url(url, scenario)

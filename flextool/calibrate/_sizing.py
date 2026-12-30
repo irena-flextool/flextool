@@ -61,6 +61,7 @@ the real ``Σ_t timestep_weight`` and is correct for every regime.
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 
 import polars as pl
@@ -73,7 +74,10 @@ from flextool.engine.preprocess.params._per_solve_sets import derive_per_solve_a
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._timeline import TimelineConfig
+from flextool.input_data import load_input
 from flextool.sqlite_url import as_db_url
+
+_logger = logging.getLogger(__name__)
 
 # Per-node absolute shed tolerance (MWh).  Nodes whose residual unserved
 # energy is at/below this are treated as non-shedding and get NO increment,
@@ -87,6 +91,12 @@ _SHED_TOL_MWH = 1e-6
 # inject the same annual energy; ``timed`` places it at the cells that shed.
 SIZING_MODES = ("timed", "uniform")
 DEFAULT_SIZING = "timed"
+
+
+def _load(url: str, scenario: str) -> "tuple[SpineDbReader, SolveConfig, TimelineConfig]":
+    """The engine's reader and configurations of *scenario*, on one read of the database."""
+    data = load_input(url, scenario, logger=_logger)
+    return SpineDbReader(url, scenario, data=data), SolveConfig.load(data, _logger), TimelineConfig.load(data)
 
 
 def _realised_invest_grids(
@@ -278,9 +288,7 @@ def invest_weight_W(url: str, scenario: str) -> float:
         If no invest solve / grid can be resolved, or ``W`` is non-positive.
     """
     url = as_db_url(url)
-    sc = SolveConfig.load_from_db_url(url, scenario)
-    source = SpineDbReader(url, scenario)
-    tc = TimelineConfig.load_from_db_url(url, scenario)
+    source, sc, tc = _load(url, scenario)
 
     total = 0.0
     for solve, periods, agg in _realised_invest_grids(source, sc, scenario):
@@ -690,9 +698,7 @@ def timed_increments(
     ``timeline_matching_map.csv`` (the wrong, unreliable artifact).
     """
     url = as_db_url(url)
-    sc = SolveConfig.load_from_db_url(url, scenario)
-    tc = TimelineConfig.load_from_db_url(url, scenario)
-    source = SpineDbReader(url, scenario)
+    source, sc, tc = _load(url, scenario)
 
     all_edges: list[tuple[str, str, str, float]] = []
     tw_rep: dict[tuple[str, str], float] = {}

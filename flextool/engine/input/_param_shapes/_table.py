@@ -342,7 +342,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # ``time`` (or ``t``), or Spine's silent ``x`` (unique at depth 1, so it resolves to ``time``); any
     # other shape (scalar, a period map, deeper maps) is an authoring error.  Read by
     # ``_derived.p_timestep_weight_from_source`` and validated for the writer by
-    # :func:`check_index_name_path` (``_timeline.TimelineConfig.load_from_db``).
+    # :func:`check_index_name_path` (``_timeline.TimelineConfig.load``).
     ("timeset", "timeset_weights"): {Shape.MAP_TIME},
     # ─── solve: years each period represents ────────────────────────────
     # ``solve.years_represented`` — a 1-D Map period -> years (schema: map rank 1).  The index is ``period``, or

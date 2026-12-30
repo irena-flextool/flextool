@@ -42,7 +42,8 @@ def validate_timeline_timestep_duration(db) -> None:
     ``db`` is the scenario-filtered ``SpineDBBackend`` (its bulk value index, ``input_derivation.run``) or
     DatabaseMapping.  All the offenders go into one error.
     """
-    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import solve_period_timesets
+    from flextool.spinedb_backend import time_structure_from_backend
 
     timelines = [ent["entity_byname"][0]
                  for ent in db.find_entities(entity_class_name="timeline")]

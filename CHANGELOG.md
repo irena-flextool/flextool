@@ -89,8 +89,11 @@
   reading shows every message it changes.
 
 ### Fixes
-- `(null)` and `(empty)` in the parameters of `solve` and `model`, for example `realized_periods`, `invest_periods`, `period_timeset` or `years_represented`,
-  now cancel the value of a lower alternative instead of stopping the run with a Python error (an empty `fixes` still fixes nothing).
+- `(null)` and `(empty)` in the parameters of `solve`, `model`, `timeset` and `timeline`, for example `realized_periods`, `invest_periods`, `period_timeset`,
+  `years_represented`, `timeset_duration` or `representative_period_weights`, now cancel the value of a lower alternative instead of stopping the run with a
+  Python error (an empty `fixes` still fixes nothing).  Where the model needs the value, the message names the solve, timeset or timeline and the
+  parameter.  A null entry inside such a map is no entry; a time step with a null length is an input error.
+- A timeline whose steps are Spine date-times, not texts, runs instead of stopping with a Python error.
 - A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
 - A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
   that cannot be read, instead of a Python error.  An input database that has not been upgraded is named before any error in its data.

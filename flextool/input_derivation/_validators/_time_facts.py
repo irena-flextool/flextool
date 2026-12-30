@@ -38,7 +38,8 @@ def _used_solve_periods(src) -> set[str]:
     resolves it (``_timeline_rules.solve_period_timesets``, the Rule 1 / 2 / 5b default included) plus its
     ``realized_periods`` and ``invest_periods``.  A solve defined in the alternatives that no model runs brings
     no period (unlike :func:`_scenario_periods`)."""
-    from flextool.engine.input._timeline_rules import solve_period_timesets, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import solve_period_timesets
+    from flextool.spinedb_backend import time_structure_from_backend
 
     structure = time_structure_from_backend(_RowsView(src))
     periods: set[str] = set()
@@ -71,7 +72,8 @@ def solve_facts(src) -> SolveFacts:
     A solve invests when it has ``invest_periods`` and does not roll: a rolling solve builds no investment and no
     capacity margin (``_recursive_solve._warn_if_rolling_carries_invest``)."""
     from flextool.engine.input._market_config import MARKET_DESIGN
-    from flextool.engine.input._timeline_rules import rule5_model_solves, time_structure_from_backend
+    from flextool.engine.input._timeline_rules import rule5_model_solves
+    from flextool.spinedb_backend import time_structure_from_backend
     from flextool.engine.preprocess._reduce_detail import system_parts
 
     def listed(parameter: str) -> dict[str, list[str]]:

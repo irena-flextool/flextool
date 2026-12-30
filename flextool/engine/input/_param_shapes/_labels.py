@@ -190,7 +190,7 @@ def check_index_name_path(entity_class: str, parameter_name: str, entity_name: s
     (``[]`` = scalar), validated against :data:`PARAM_ALLOWED_SHAPES`.
 
     The same label rules as :func:`resolve_param_shape`: a silent label (``x`` / empty / None) takes
-    the allow-list's unique label at its depth.  For readers that see the raw Spine values without an
+    the allow-list's unique label at its depth.  For readers of the run's ``InputData`` without an
     :class:`InputSource` (``_timeline.TimelineConfig``).  Raises :class:`FlexToolConfigError` when the
     labels are not a valid axis, stay ambiguous, or give a shape outside the allow-list.
     """

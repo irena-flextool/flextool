@@ -39,11 +39,14 @@ contract, ``SpineDbReader`` continues to serve the fast-path.
 from __future__ import annotations
 
 import logging
-from typing import Any, Container, Iterable
+from typing import TYPE_CHECKING, Any, Container, Iterable
 
 import polars as pl
 
 from flextool.sqlite_url import sqlite_url_string
+
+if TYPE_CHECKING:
+    from flextool.engine.input._timeline_rules import TimeStructure
 
 
 #: Classes with entities the input derivation does not see: the ``unit__inputNode`` arcs with
@@ -841,6 +844,52 @@ class _ValueSpec:
         return chunks[0] if len(chunks) == 1 else pl.concat(chunks)
 
 
+# ---------------------------------------------------------------------------
+# The time structure, for the input checks and the axis names (``engine.input._timeline_rules``)
+# ---------------------------------------------------------------------------
+
+def _name(row: Any) -> str:
+    byname = row.get("entity_byname")
+    return byname[0] if isinstance(byname, (tuple, list)) else str(byname)
+
+
+def time_structure_from_backend(backend: Any) -> "TimeStructure":
+    """The :class:`~flextool.engine.input._timeline_rules.TimeStructure` of the scenario *backend* is bound to
+    (``find_entities`` / ``find_parameter_values`` of a :class:`SpineDBBackend` or a view of its rows).  A null or
+    empty value and a null entry of a map are no value (``_db_reader.without_nulls``)."""
+    from flextool.engine.input._db_reader import without_nulls
+    from flextool.engine.input._timeline_rules import TimeStructure
+
+    def given(entity_class: str, parameter: str) -> dict[str, tuple[str, Any]]:
+        """``{entity: (stored type, value)}`` of the values that say something."""
+        rows = backend.find_parameter_values(entity_class_name=entity_class, parameter_definition_name=parameter)
+        found = {_name(row): (row.get("type"), without_nulls(row.get("parsed_value"))) for row in rows}
+        return {entity: (kind, value) for entity, (kind, value) in found.items() if value is not None}
+
+    def arrays(entity_class: str, parameter: str) -> dict[str, list[str]]:
+        """``{entity: [value, ...]}`` of a 1-D array parameter; other shapes (2-D maps) are left out."""
+        return {entity: [str(v) for v in value.values]
+                for entity, (kind, value) in given(entity_class, parameter).items() if kind == "array"}
+
+    def names(entity_class: str) -> list[str]:
+        return [row["name"] for row in backend.find_entities(entity_class_name=entity_class)]
+
+    return TimeStructure(
+        period_timeset={solve: [(str(period), str(timeset)) for period, timeset in zip(value.indexes, value.values)]
+                        for solve, (kind, value) in given("solve", "period_timeset").items() if kind == "map"},
+        model_solves=list(arrays("model", "solves").items()),
+        models=names("model"),
+        solves=names("solve"),
+        timesets=names("timeset"),
+        timesets_with_duration=frozenset(given("timeset", "timeset_duration")),
+        n_timelines=len(given("timeline", "timestep_duration")),
+        invest_periods=arrays("solve", "invest_periods"),
+        realized_periods=arrays("solve", "realized_periods"),
+        periods_available=arrays("model", "periods_available"),
+        contained_solves=frozenset(s for solves in arrays("solve", "contains_solves").values() for s in solves),
+    )
+
+
 def _config_error(message: str) -> Exception:
     from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -867,4 +916,4 @@ def _api_module():
     return api
 
 
-__all__ = ["SpineDBBackend"]
+__all__ = ["SpineDBBackend", "time_structure_from_backend"]

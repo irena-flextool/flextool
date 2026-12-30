@@ -227,7 +227,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     default_startup = str(parameter_definition_default(db, "unit", "startup_method"))
     default_min_time = str(parameter_definition_default(db, "unit", "minimum_time_method") or "none")
     # Only the solves the scenario runs (a solve that no model runs leaves nothing out).
-    from flextool.engine.input._timeline_rules import time_structure_from_backend
+    from flextool.spinedb_backend import time_structure_from_backend
     run = set(_used_solves(time_structure_from_backend(_RowsView(db))))
     online_left_out = any(v in ("online", "online_ramps")
                           for k, v in _str_values(db, "solve", "reduce_unit_detail_method").items() if k[0] in run)

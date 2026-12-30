@@ -46,6 +46,12 @@ from flextool.sqlite_url import sqlite_url_string
 # SpineDbReader
 
 
+def _without_null_entries(entity_class: str, frame: pl.DataFrame) -> pl.DataFrame:
+    """*frame* without the null entries of the maps of a ``model``, ``solve`` or ``timeset`` parameter: they are no
+    entries, as ``SolveConfig`` and ``TimelineConfig`` read them (a null time step length stops the run there)."""
+    return frame.drop_nulls("value") if entity_class in ("model", "solve", "timeset") else frame
+
+
 class SpineDbReader(_ValueUnroll):
     """Read a scenario's input as frames.
 
@@ -497,6 +503,7 @@ class SpineDbReader(_ValueUnroll):
         frame, index_cols = self._unroll_rows(
             rows, ent_cols, parameter_name, entity_class=entity_class,
         )
+        frame = _without_null_entries(entity_class, frame)
         if frame.height:
             frame = self._finalize(frame.lazy(), ent_cols + index_cols)
         return self._maybe_cast_frame(
@@ -568,7 +575,7 @@ class SpineDbReader(_ValueUnroll):
         values, index_cols = self._unroll_rows(
             rows, ent_cols, parameter_name, entity_class=entity_class,
         )
-        v_lf = values.lazy()
+        v_lf = _without_null_entries(entity_class, values).lazy()
 
         # Step 2 — apply the §4.5 default policy lazily.
         index_sort = ent_cols if map_order else ent_cols + index_cols

@@ -3,7 +3,7 @@ makes itself.
 
 Each step takes an :class:`~flextool.input_data.InputData` and gives a changed one; the object it got stays as it is.
 The storages are a step of their own (:mod:`._storage_step`).  :func:`rows_of` is the engine's reading of a parameter,
-for the steps and the reader; :func:`given_values` and :func:`plain_values` are the solve configuration's.
+for the steps and the reader; :func:`given_values` and :func:`plain_values` are the solve and timeline configurations'.
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def given_values(data: InputData, cls: str, name: str, *, keep_empty: bool = Fal
 
 
 def plain_values(data: InputData, cls: str, name: str, *, text_as_list: bool = False) -> dict[str, Any]:
-    """:func:`given_values` in the form of the :class:`SolveConfig` fields: a number as its text, a text as it is (in
+    """:func:`given_values` in the form of the ``SolveConfig`` and ``TimelineConfig`` fields: a number as its text, a text as it is (in
     a list with *text_as_list*), an array as a list, a map as its ``(key, value)`` tuples in map order (numbers when
     the first value is one) and a nested map as rows ``[key, ..., value]`` of one length (``None`` at the end of a
     short one).  A null inside a map says nothing for its key: no row.  A boolean is no value of these parameters."""

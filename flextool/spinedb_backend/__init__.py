@@ -21,6 +21,6 @@ for the migration plan.
 """
 from __future__ import annotations
 
-from flextool.spinedb_backend._backend import SpineDBBackend
+from flextool.spinedb_backend._backend import SpineDBBackend, time_structure_from_backend
 
-__all__ = ["SpineDBBackend"]
+__all__ = ["SpineDBBackend", "time_structure_from_backend"]

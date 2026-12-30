@@ -20,7 +20,7 @@ from flextool.spinedb_backend._storage_view_mapping import is_projected
 
 class _RowsView:
     """``find_parameter_values`` / ``find_entities`` over :func:`_pv_rows` (a backend's bulk index), for the
-    readers that take a backend-like object (``_timeline_rules.time_structure_from_backend``): a
+    readers that take a backend-like object (``spinedb_backend.time_structure_from_backend``): a
     ``DatabaseMapping.find_parameter_values`` per parameter scans the whole value table each time."""
 
     def __init__(self, src) -> None:
