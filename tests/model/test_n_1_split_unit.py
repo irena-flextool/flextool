@@ -33,7 +33,7 @@ from tests.db_utils import storage_rows
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8
 from tests.model._n_1_db import SOLVE, by_index
 from tests.model.test_lines_in_service_reserve import checked, decides, new, per_hour, secure
-from tests.model.test_n_1_injection import LINK, UNIT, Model, _outages, _tables, _twice
+from tests.model.test_n_1_injection import LINK, UNIT, Model, _benders, _mw, _outages, _tables, _twice
 
 pytestmark = pytest.mark.solver
 
@@ -150,19 +150,23 @@ def test_each_failure_method(tmp_path_factory, failure, plant, held, h, cost, ro
     _both(tmp_path_factory, case, cost, ["solve", SOLVE, "solver_mip_gap", b64(0.0)], rounds=rounds, U=100.0 - h, L=h)
 
 
-def _downward(network: str) -> Model:
+def _downward(network: str, limit: float, plant: dict) -> Model:
     """Consumers in the place of the units; what they make goes to a node outside the network."""
-    model = _network(network, 50.0, demand={"A": -60.0, "B": -40.0}, ud="down")
+    model = _network(network, limit, demand={"A": -60.0, "B": -40.0}, ud="down")
     model.add("node", "products", node_type="commodity").add("commodity", "product", price=0.0).add("commodity__node", ["product", "products"])
-    for name, places, cost, values in (("U", _places(network), 10.0, {"mw": 100.0, "ratio": 1.0}), ("L", {"A": {}}, 100.0, {}), ("G", {"C": {}}, 30.0, {"held": 1.0})):
+    for name, places, cost, values in (("U", _places(network), 10.0, {"ratio": 1.0, **plant}), ("L", {"A": {}}, 100.0, {}), ("G", {"C": {}}, 30.0, {"held": 1.0})):
         _plant(model, name, places, cost, side="input", conversion_method="constant_efficiency", efficiency=1.0, **values)
         model.add("unit__outputNode", [name, "products"])
     return model
 
 
-@METHODS
-def test_the_loss_of_consumption(tmp_path_factory, rounds) -> None:
-    solved = _both(tmp_path_factory, _downward, 1450.0, rounds=rounds, U=95.0, L=5.0)
+@pytest.mark.parametrize("limit, plant, h, cost", [
+    (50.0, {"mw": 100.0}, 5.0, 1450.0), (25.0, TWO | {"large_failure_method": "equal_subunit_share"}, 25 / 6, 1375.0),
+    (25.0, TWO | {"large_failure_method": "equal_subunit_share", "held": 1.0}, 2.5, 1225.0), (25.0, TWO | {"large_failure_method": "full_subunit_always"}, 12.5, 2125.0),
+    (25.0, INTEGER | {"large_failure_method": "full_subunit_when_online"}, 12.5, 2125.0), (25.0, INTEGER | {"large_failure_method": "exact_subunit"}, 12.5, 2125.0)],
+    ids=["whole", "share", "share_and_own", "full", "when_online", "exact"])
+def test_the_loss_of_consumption(tmp_path_factory, limit, plant, h, cost) -> None:
+    solved = _both(tmp_path_factory, lambda network: _downward(network, limit, plant), cost, ["solve", SOLVE, "solver_mip_gap", b64(0.0)], rounds="violated_constraints", U=100.0 - h, L=h)
     assert [_outages(step) for step in solved.values()] == [[("U (fast down)", "unit")]] * 2
 
 
@@ -219,6 +223,12 @@ def test_shares_that_are_rounded_or_zero(tmp_path_factory) -> None:
         step = _solve(tmp_path_factory, model)
         assert per_hour(step) == pytest.approx(1450.0, rel=1e-6)
         assert _outages(step) == [("U (fast up)", "unit")] and secure(step)
+
+
+def test_in_a_region_of_a_benders_solve(tmp_path_factory) -> None:
+    """The split node stays with the region that has its nodes: U = 95 in each of the 48 hours, at A and B together."""
+    [step] = _benders(tmp_path_factory, "split_unit_benders", _fails("reduced", 50.0), region_A="ABC")
+    assert step.is_benders and list(_mw(step, "U").values()) == pytest.approx([95.0] * 48, abs=1e-2)
 
 
 # ─── the unit replaces others ──────────────────────────────────────────────

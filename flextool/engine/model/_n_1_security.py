@@ -400,7 +400,8 @@ def _add_rating_rows(b: "_Build", family: str, rows: pl.DataFrame, after: dict, 
     #   where its outage splits the network, and the lines p (of such a line: on the side of u) that their replacement can overload
     #   (_n_1_injection.InjectionPlan.rows);   f, R as above
     #   S[p,o,n,d] = Φ[p,n] − Φ[p,u] for upward, the opposite for downward reserve, in the case of the step;  u = the node of what fails
-    #   Φ[p,n] = the share of an injection at node n that flows on p (FlexData.n_1_transfer)
+    #   Φ[p,n] = the share of an injection at node n that flows on p (FlexData.n_1_transfer);  of a unit with a fixed_flow_share over several nodes k of the network n or u is one
+    #     split node, Φ[p,u] = Σ_k share[k] · Φ[p,k]
     # The power lost at u comes from the reserve deployed at the nodes n: the flows are those of before it plus the transfer from n to
     # u, and stay within the rating after an outage, or the overload is priced: the same overload as after the outages above.  What is
     # not replaced (the shortfall, a large_failure_ratio below 1) stays unserved at u and changes no flow.  Always per solve step.

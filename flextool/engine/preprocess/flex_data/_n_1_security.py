@@ -585,10 +585,10 @@ def _refuse_parted_nodes(flex_data: FlexData, net: _Network, injections: pl.Data
     for r, ud, g, u in injections.select("reserve", "updown", "reserve_group", "node").unique().iter_rows():
         wanted.setdefault((r, ud, g), set()).add(next(iter(net.split_nodes[u])) if u in net.split_nodes else u)
     failures_at: dict[tuple[str, str], set[str]] = {}       # the nodes of the failures that each split unit can hold reserve for
+    of_node = {(p, n): (p, u) for (p, u), nodes in units.items() for n in nodes}
     for p, r, ud, n, g in keys_utf8(_reserve.providers_of_failures(flex_data), ["p", "r", "ud", "n", "g"]).iter_rows():
-        for key, nodes in units.items():
-            if key[0] == p and n in nodes and (r, ud, g) in wanted:
-                failures_at.setdefault(key, set()).update(wanted[r, ud, g])
+        if (p, n) in of_node and (r, ud, g) in wanted:
+            failures_at.setdefault(of_node[p, n], set()).update(wanted[r, ud, g])
     first = {(d, c): t for d, t, c in steps.reverse().iter_rows()}
     gone = can_be_gone(flex_data, set(net.lines))
     errors: dict[tuple[str, str], str] = {}
