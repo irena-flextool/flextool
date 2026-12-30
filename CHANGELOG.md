@@ -40,12 +40,19 @@
     overload has its own line in the costs, *N-1 overload penalty*.
   - The MATPOWER import reads rateB as `post_outage_rating_ratio`.
   - A large network is solved a few times with only the outages that matter, instead of once with all of them, at the same cost.  A day
-    of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  A solve chooses this
+    of the IEEE 118-node network with 177 outages takes 4 seconds in the solves instead of 79, and 0.5 GB instead of 2.5 GB.  The outages of units, storages, links and lines that split the network
+    are among them: a solve has only those whose reserve the lines could not bring otherwise.  A solve chooses this
     itself above 100 000 rows (10 000 with integers); `solve.n_1_solve_method` (*automatic*, *all_constraints*, *violated_constraints*) decides otherwise.
     With integers (start-ups, lines in whole units) most of the repeats are cheap solves that only look for the outages that matter: a day of the same network
     with integer start-ups takes under three minutes at a gap of 0.2 %.
     Node prices can differ between the methods where more than one set of prices fits the optimum.  The console says whether the solve is
     N-1 secure, by the same rule as the result tables, for all the time steps that it plans, also those of its look-ahead.
+- **A unit can give its output to several nodes in fixed shares**, or take its input from them.  Give the new `fixed_flow_share` on each
+  `unit__outputNode` (`unit__inputNode`), for example 0.6 and 0.4.  A typical case is a plant in a reduced network.
+  - The flows, and the reserve held at the nodes, always keep the shares.  Before, this needed a user constraint, and the reserve could not be tied.
+  - The shares must sum to 1.  Outputs without a share stay free, such as heat.
+  - A profile, a ramp limit and the `max_share` of a reserve count times the share, so one at one of the nodes is enough.
+  - N-1 security does not support such a unit yet as an outage or as a holder of reserve: that is an input error.
 - **A connection can be built, retired and extended in whole units.**  With the new `connection.capacity_integrality_method` *integer*
   the capacity that a solve decides comes in whole units of `virtual_unitsize`: one or two circuits, not 1.4.  It works for DC links,
   plain connections and AC lines (modelled with the DC power flow).  The default *linear* is as before.
@@ -80,6 +87,9 @@
   - A flow with `conversion_flow_coeff` 0 is no part of a full subunit, because its size does not limit the flow.  A `large_failure_ratio` on it needs *whole_flow*
     or *equal_subunit_share*: with the methods of a full subunit it is an input error.
   - The reserves page of the documentation says which method fits which plant.
+- **How-to on N-1 security and new lines** (`docs/how_to/n_1_security.md`) with a new example database, `n_1_security.sqlite`.  On one small
+  network it checks the loss of each line and plant, plans a new line, and follows an investment solve with a detailed dispatch.  It also has
+  a user constraint for the supply of a town behind one line, and a reserve for the loss of an interconnection without a network model (#109).
 - **Rolling and nested runs with large solves need less memory.**  The solved model and the solution of a roll are freed before the
   next roll's model is built; before, two of them were in memory at once.  In a test with eight rolls of 1460 hours and 60 nodes the
   solves needed 1.8 GB instead of 2.6 GB.  Writing the results after the last solve needs what it needed before.  Runs with small rolls
@@ -89,6 +99,12 @@
   reading shows every message it changes.
 
 ### Fixes
+- **A unit without an input and with several outputs runs.**  Since 3.0.0 the outputs of such a unit, for example wind or solar
+  power that feeds two nodes, had to add up to 0: it never produced anything.  Other plants or the balance penalties took its place, without a
+  message.  Since 4.0.0 the run stopped where no unit of the scenario had an input, with *build_flextool: feature 'conversion_indirect' is active but data
+  fields are not populated (None): ['process_input_flows']*.
+  - Now its capacity, `availability` and profiles limit the outputs, as for a unit with one output.
+  - Affected: scenarios with a unit that has two or more `unit__outputNode` and no `unit__inputNode`.  Run them again.
 - A timeline whose steps are Spine date-times, not texts, runs instead of stopping with a Python error.
 - A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
 - A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
@@ -162,6 +178,19 @@
   - 11 of the shipped examples stopped so, for example `network_coal_wind_capacity_margin` and `coal_chp_extraction`.
   - The warning about a storage that the scenario leaves out (W-0318) was missing, and the error of a profile without a value did not name the
     alternative that has one.
+- **A calibration that fails or is stopped puts the earlier margins back exactly.**  With `timed` sizing (the default) the time steps that
+  got a margin only in the unfinished calibration stayed in the `energy_margin_adder` of the nodes that had margins before, since 4.8.0.
+  The scenario then ran with too much margin, without a message.  With `uniform` sizing the margins came back right.
+  - Affected: a scenario that was calibrated, then calibrated again with `timed` sizing in a calibration that failed or was stopped, and has
+    not finished a calibration since.  Calibrate it again: a new calibration starts by removing the old margins.
+  - To see whether margins were left over, add up the values of `energy_margin_adder` of a node in the alternative `<scenario>_adeq_calib`.  The sum should be the
+    `adder_mwh` of the node in the last iteration in `calibration_by_iteration_node.csv` (in `calibration_reports/`), which is from the last calibration
+    that finished.  A larger sum has leftover values.
+- **`--keep-best` of the net-load iteration for representative periods runs only the investment solves where it says so.**  From the
+  second iteration on, that step ran the whole chain of solves (since 4.0.0): it took longer, and the capacities for the next iteration were read
+  from that longer run.  The list of solves of the scenario was right again at the end.
+- The development tool `flextool.model_builder` replaces the values of an earlier build when it writes into the same database.  Periods and
+  time steps of the earlier build stayed in the new values.
 
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
 

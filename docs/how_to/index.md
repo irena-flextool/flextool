@@ -77,6 +77,16 @@ Each example will either include an example database file that is located in the
 - [How to create a non-synchronous limit](emissions.md#how-to-create-a-non-synchronous-limit)
 - [How to set a minimum inertia](emissions.md#how-to-set-a-minimum-inertia)
 
+## [N-1 security and new lines](n_1_security.md)
+
+- [How to check a network for N-1 security](n_1_security.md#how-to-check-a-network-for-n-1-security)
+- [How to include the loss of plants](n_1_security.md#how-to-include-the-loss-of-plants)
+- [How to handle a line whose loss splits the network](n_1_security.md#how-to-handle-a-line-whose-loss-splits-the-network)
+- [How to plan new lines](n_1_security.md#how-to-plan-new-lines)
+- [How to make N-1 security fast](n_1_security.md#how-to-make-n-1-security-fast)
+- [How to state a rule for the supply of a town](n_1_security.md#how-to-state-a-rule-for-the-supply-of-a-town)
+- [How to cover the loss of an interconnection without a network model](n_1_security.md#how-to-cover-the-loss-of-an-interconnection-without-a-network-model)
+
 ## [Outputs, diagnostics and Excel templates](outputs.md)
 
 - [How to see the VRE curtailment and VRE share results for a node](outputs.md#how-to-see-the-vre-curtailment-and-vre-share-results-for-a-node)

@@ -73,7 +73,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       nodeBalancePeriod_eq; node_balance_fix_quantity_eq_lower; storage_follow_quantity_{ge,floor};
                       node_storage_usage_fix_le;
                       stateConstantWithinBlock_eq, nodeBalanceBlock_eq (bind_intraperiod_blocks)
-  Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
+  Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap); fixed_flow_share;
                       combinedFlowLimit (charge + discharge of a combined_limit built-in storage);
                       flow_fix_eq (the flows a market stage holds);
                       dc_reference_angle_eq, dc_flow_eq, dc_flow_switched_{max,min}, line_in_service_{max,min} (lines in whole
@@ -114,7 +114,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]
   Feature modules     capacityMargin, inertia_constraint, non_sync_constraint + slack penalties [_group_slack];
-                      reserve_free_capacity [_free_capacity], reserveBalance_*, reserve_failure_{share,full}_*, reserve_failure_any_online, reserve_total_upper, reserve_process_*,
+                      reserve_free_capacity [_free_capacity], reserveBalance_*, reserve_failure_{share,full}_*, reserve_failure_any_online, reserve_total_upper, reserve_process_*, fixed_reserve_share,
                       reserve_storage_*
                       + shortfall penalty [_reserve];
                       connection_reserve_* [_reserve_connection];

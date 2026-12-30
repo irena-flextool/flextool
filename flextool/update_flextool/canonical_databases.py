@@ -69,6 +69,7 @@ CANONICAL_DATABASES: tuple[CanonicalDatabase, ...] = (
     CanonicalDatabase("howto_demand_response.json", "how to example databases/demand_response.sqlite"),
     CanonicalDatabase("howto_hydro_reservoir.json", "how to example databases/hydro_reservoir.sqlite"),
     CanonicalDatabase("howto_hydro_reservoir_with_pump.json", "how to example databases/hydro_reservoir_with_pump.sqlite"),
+    CanonicalDatabase("howto_n_1_security.json", "how to example databases/n_1_security.sqlite"),
     CanonicalDatabase("howto_non_sync_and_curtailment.json", "how to example databases/non_sync_and_curtailment.sqlite"),
     CanonicalDatabase("howto_ramp_and_start_up.json", "how to example databases/ramp_and_start_up.sqlite"),
     CanonicalDatabase("howto_stochastics.json", "how to example databases/stochastics.sqlite"),

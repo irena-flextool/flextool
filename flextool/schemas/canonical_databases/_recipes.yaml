@@ -26,6 +26,7 @@
 #   howto_demand_response.json             (6 scenarios, all unique)
 #   howto_hydro_reservoir.json             (4 scenarios, all unique)
 #   howto_hydro_reservoir_with_pump.json   (3 unique + 1 also in tests.json)
+#   howto_n_1_security.json                (20 scenarios, all unique)
 #   howto_non_sync_and_curtailment.json    (3 unique + 1 also in tests.json)
 #   howto_ramp_and_start_up.json           (4 scenarios, all unique)
 #   templates_time_settings_only.json      (1 unique scenario)

@@ -80,6 +80,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('capacity_margin_relative', 'group'): QuantityType.FRACTION,
     # [-] Capacity margin as a share of the group's peak demand (capacity_margin_method relative_of_peak_demand).
     ('max_share_of_capacity', 'unit__outputNode'): QuantityType.FRACTION,
+    ('fixed_flow_share', 'unit__outputNode'): QuantityType.FRACTION,
+    ('fixed_flow_share', 'unit__inputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity (existing + invested - retired) available to this edge's upper cap (maxToSink / maxFro...
     ('min_share_of_min_load', 'unit__outputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity imposed as a lower cap on this edge when online (combined multiplicatively with the un...

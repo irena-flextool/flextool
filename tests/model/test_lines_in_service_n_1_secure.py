@@ -16,7 +16,6 @@ with 50 MW above on each line: 3000 + 1500 + 750 = **5250**.  Beside it the tria
 """
 from __future__ import annotations
 
-import numpy as np
 import polars as pl
 import pytest
 
@@ -229,10 +228,10 @@ def _second_line(tmp_path_factory):
 def test_a_pair_without_factors_stops_the_check(tmp_path_factory, monkeypatch) -> None:
     """The network that was built has no factor of the outage of A-B on the new line: the check, with no row of the model, may not take it for harmless."""
     step = _second_line(tmp_path_factory)
-    check, nothing = _n_1_check.N1Check(step.flex_data), np.empty(0, dtype=np.int64)
+    check, nothing = _n_1_check.N1Check(step.flex_data), _n_1_check.Chosen()
     assert check.of(step.flex_data, step.solution, nothing).violated == 0
 
-    def without(d, solution):
+    def without(d, solution, _plan):
         built = as_built(d, solution)
         built.n_1_pair = built.n_1_pair.filter(~((pl.col("p") == "link") & (pl.col("o") == "ab")))
         return built

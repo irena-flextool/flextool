@@ -565,6 +565,7 @@ STILL_ON_THE_DATABASE: frozenset[str] = frozenset({
     "flextool/input_derivation/_commodity_ladder.py",
     "flextool/input_derivation/_commodity_ladder_sets.py",
     "flextool/input_derivation/_dc_power_flow.py",
+    "flextool/input_derivation/_fixed_flow_share.py",
     "flextool/input_derivation/_n_1_security.py",
     "flextool/input_derivation/_piecewise.py",
     "flextool/input_derivation/_process_method.py",

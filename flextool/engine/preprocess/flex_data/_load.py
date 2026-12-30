@@ -800,6 +800,9 @@ def load_flextool(source: "Path | str | FlexInputSource",
         from flextool.engine.preprocess.params import _derived as _drv_k1
         from flextool.engine.preprocess.params._piecewise import apply_piecewise_curves
         apply_piecewise_curves(flex_data, db_reader, provider)
+        # Units that split a flow in fixed shares: their arcs, and the profiles of these.
+        from flextool.engine.preprocess.params._fixed_flow_share import apply_fixed_flow_shares
+        apply_fixed_flow_shares(flex_data, db_reader)
         # One-variable connections: an efficiency that is not a unit conversion is not used.
         _drv_k1.apply_one_variable_efficiency(flex_data, db_reader)
 

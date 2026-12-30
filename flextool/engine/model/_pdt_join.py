@@ -122,8 +122,10 @@ def compute_nodeState_rp_block_first_dt(
 
 
 def compute_process_indirect_dt(flex_data: "FlexData") -> pl.DataFrame | None:
-    """Lazy-build the ``(p, d, t)`` cross-product from
-    ``flex_data.process_indirect`` × ``flex_data.dt``.
+    """The ``(p, d, t)`` of the units that convert: ``flex_data.process_indirect`` with an input, × ``flex_data.dt``.
+
+    A unit without an input (no arc from a node into the unit in ``process_source_sink``: wind that feeds several nodes) converts nothing.  In
+    a conversion row its outputs would add up to 0.
 
     Returns ``None`` when either constituent is missing / empty.
     """
@@ -131,4 +133,11 @@ def compute_process_indirect_dt(flex_data: "FlexData") -> pl.DataFrame | None:
     dt = getattr(flex_data, "dt", None)
     if pi is None or dt is None or pi.height == 0 or dt.height == 0:
         return None
+    pss = getattr(flex_data, "process_source_sink", None)
+    if pss is not None:
+        p, sink = pl.col("p").cast(pl.Utf8), pl.col("sink").cast(pl.Utf8)
+        with_input = pss.filter(sink == p).select(_p=p).unique()
+        pi = pi.join(with_input, left_on=p, right_on="_p", how="semi", maintain_order="left")
+        if pi.height == 0:
+            return None
     return _cross(pi, dt)

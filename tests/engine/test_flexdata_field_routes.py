@@ -183,7 +183,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_entity_carried_commission", "p_entity_carried_in_construction", "p_entity_retired_carried"),
     "set by reduce_unit_detail_method on the loaded FlexData": ("relax_integrality",),
     "not set by the load: model/core/ computes it on the build": ("nodeState_dt",),
-    "not set by the load: the N-1 rows and blocks chosen for one of several solves of the same data": ("n_1_rows", "n_1_blocks"),
+    "not set by the load: the N-1 rows and blocks chosen for one of several solves of the same data": ("n_1_rows", "n_1_blocks", "n_1_injection_blocks", "n_1_injection_rows"),
     "not set by the load: what N-1 security does not check in the network that a solution built": ("n_1_unchecked",),
     "the periods of the run in the order of time (_co2_carry.co2_totals_over_run), not model contents of the solve": (
         "co2_period_order",),
@@ -197,7 +197,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "edl_invest_lines_run", "edl_divest_lines", "edl_existing_credit_lines", "edl_existing_replacement_lines",
         "cdl_divest_built_lines", "cdl_extend_lines"),
     f"{_OVERLAY} (arc capacity and input shares)": (
-        "p_arc_max_cap_coef", "p_indirect_input_cap", "process_source_sink_uncapped",
+        "p_arc_max_cap_coef", "p_arc_fixed_flow_share", "p_indirect_input_cap", "process_source_sink_uncapped",
         "p_process_sink_max_share_of_capacity", "p_process_sink_min_share_of_min_load",
         "p_process_source_input_share_max", "p_process_source_input_share_min", "process_source_sink_2way_1var"),
     f"{_OVERLAY} (user constraints)": (

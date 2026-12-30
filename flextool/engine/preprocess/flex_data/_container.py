@@ -114,6 +114,7 @@ class FlexData:
     p_process_sink_max_share_of_capacity: Param | None = None    # (p, sink) — unit__outputNode.max_share_of_capacity (explicit rows; default 1.0): ramp / maxFlow_online multiplier
     p_process_source_input_share_max: Param | None = None  # (p, source) — unit__inputNode.input_share_max (explicit rows; default 1.0): source-side ramp multiplier (non-indirect arcs)
     p_process_source_input_share_min: Param | None = None  # (p, source) — unit__inputNode.input_share_min (explicit rows; default 0): minInputShare mixing minimum of indirect units
+    p_arc_fixed_flow_share: Param | None = None  # (p, source, sink) — fixed_flow_share, 1 in all on each side of a unit; only of units that split a flow
     p_slope: Param | None = None                 # (p, d, t)
     p_commodity_price: Param | None = None       # (c, d, t)
     pd_neg_cap: pl.DataFrame | None = None       # set: (p, d) where existing<0 AND unitsize<0
@@ -251,6 +252,7 @@ class FlexData:
     process_profile_lower: pl.DataFrame | None = None
     process_profile_fixed: pl.DataFrame | None = None
     p_profile_value: Param | None = None         # (f, d, t)
+    profile_with_share: pl.DataFrame | None = None  # (f, profile) — f: the profile times the fixed_flow_share of an arc, under a name of its own
     # Compliance fees of the flow profiles (priced limits, params/_profile_fees): the arcs whose profile has a fee,
     # with the link's profile_method; the fee of each tier [CUR/MWh], (p, source, sink, f, d, tier) or with t, and
     # the tier's cap [MW], inf = unlimited.  None without a fee on that side.
@@ -847,6 +849,9 @@ class FlexData:
     n_1_rows: pl.DataFrame | None = None                         # (p, o, d, t)
     # With n_1_rows: the outages and steps of n_1_switched_block whose unknowns and rows are written for their own sake, instead of all.
     n_1_blocks: pl.DataFrame | None = None                       # (o, d, t)
+    # With n_1_rows: of the outages that take power from the network (n_1_injection) the steps with a block, and the rows of lines in them, instead of all.
+    n_1_injection_blocks: pl.DataFrame | None = None             # (o, d, t)
+    n_1_injection_rows: pl.DataFrame | None = None               # (p, o, d, t)
     # Outages that take power from the network at a node n (a unit, a storage, a link that leaves it, a line whose outage splits it), replaced
     # by the reserve of (r, ud, g); their monitored lines p, the connected part of the network of each node, Φ, the share of an injection
     # at n on line p, and of the lines the nodes on the side of the node after the split.

@@ -236,6 +236,7 @@ def run(
     )
     from flextool.engine.preprocess._provider_keys import INPUT_PROCESS_WHOLE_UNITS
     from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
+    from flextool.input_derivation._fixed_flow_share import validate_fixed_flow_shares
     from flextool.input_derivation._piecewise import parse_piecewise_curves
     from flextool.input_derivation._process_method import derive_process_method, write_startup_classes
     from flextool.input_derivation._commodity_ladder import (
@@ -344,6 +345,7 @@ def run(
         # derivations (which need validate_ladder_methods to have passed).
         _raise_together((
             lambda: validate_unit_input_shares(input_data),
+            lambda: validate_fixed_flow_shares(input_data),
             lambda: validate_startup_inputs(input_data, modelled, provider),
             lambda: validate_min_load_efficiency_inputs(input_data),
             lambda: validate_piecewise_linear_inputs(

@@ -57,9 +57,9 @@ def _p_side_scalar(source: "InputSource", entity_class: str,
             lf = lf.filter(pl.col("value") != 0.0)
         out = lf.select("p", side_dim, "value").collect()
     if remapped:
-        # One-input piecewise_linear units: their input_share_max is an output cap.
-        from flextool.engine.preprocess.params._projection import remap_capacity_coef
-        out = remap_capacity_coef(source, out, side_dim, side_dim, "value")
+        # One-input piecewise_linear units: their input_share_max is an output cap; at most the fixed_flow_share of the arc.
+        from flextool.engine.preprocess.params._fixed_flow_share import share_limits
+        out = share_limits(source, out, side_dim, side_dim, "value")
     if out.height == 0:
         return None
     return Param(("p", side_dim), out.lazy())
@@ -90,10 +90,11 @@ def p_process_sink_min_share_of_min_load_from_source(source: "InputSource") -> P
     (``minFlow_output_floor``), on top of the unit floor ``Σ outputs ≥
     v_online · min_load`` which carries no coefficient.  Explicit rows
     only (``filter_zero=False`` keeps an authored ``0.0``); absent arcs
-    mean no per-output floor.
+    mean no per-output floor.  Outputs with a ``fixed_flow_share``: ``_fixed_flow_share.minimum_shares``.
     """
-    return _p_side_scalar(source, "unit__outputNode", "min_share_of_min_load",
-                          "sink", filter_zero=False)
+    from flextool.engine.preprocess.params._fixed_flow_share import minimum_shares
+    return minimum_shares(source, _p_side_scalar(source, "unit__outputNode", "min_share_of_min_load",
+                                                 "sink", filter_zero=False), "sink")
 
 
 def p_process_sink_max_share_of_capacity_from_source(source: "InputSource") -> Param | None:
@@ -123,10 +124,11 @@ def p_process_source_input_share_min_from_source(source: "InputSource") -> Param
     Smallest share of the unit's current input energy (flow ×
     ``conversion_flow_coeff``) the input must supply while the unit runs
     (``minInputShare``).  Default 0 (no minimum).  Explicit rows only,
-    including an authored ``0.0``.
+    including an authored ``0.0``; times the ``fixed_flow_share`` of the input.
     """
-    return _p_side_scalar(source, "unit__inputNode", "input_share_min",
-                          "source", filter_zero=False)
+    from flextool.engine.preprocess.params._fixed_flow_share import minimum_shares
+    return minimum_shares(source, _p_side_scalar(source, "unit__inputNode", "input_share_min",
+                                                 "source", filter_zero=False), "source")
 
 
 # inertia_constant (§1.14) — relationship scalar, CSV filters zero

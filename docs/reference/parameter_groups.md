@@ -89,6 +89,8 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 - `efficiency` of a unit or a connection at or below 0.
 - Unit `min_load` outside [0, 1]; `availability` below 0 (unit, connection, node).
 - `max_share_of_capacity` below 0.
+- `fixed_flow_share` below 0, on a *startup_only* input, or on the outputs (or the inputs) of a unit so that the shares do not sum to 1
+  or the nodes have different `conversion_flow_coeff`.
 - A minimum above its maximum, when the `invest_method` uses that pair: `invest_min_period` / `invest_max_period`,
   `retire_min_period` / `retire_max_period`, `cumulative_min_capacity` / `cumulative_max_capacity` (compared per
   period; a constant applies to every period), `invest_min_total` / `invest_max_total`, `retire_min_total` /

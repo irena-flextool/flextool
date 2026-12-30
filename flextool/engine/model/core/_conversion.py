@@ -13,7 +13,7 @@ from flextool.engine.model.core._context import _Build
 
 def _eq_conversion(b: _Build) -> None:
     """Conversion of indirect (multi-flow) units."""
-    if not b.has_indirect:
+    if b.process_indirect_dt is None:
         return
     d = b.d
     v_flow = b.v_flow
@@ -37,6 +37,8 @@ def _eq_conversion(b: _Build) -> None:
     #     piecewise_linear unit joins this row with slope' = 1/η(1) (W = 1), else max_g(pw_slope·W + pw_intercept) / W
     #     (_reduce_detail module docstring, "Full-load efficiency")
     # Energy balance of an indirect (multi-flow) unit: weighted input equals weighted output times the slope.
+    # process_indirect_dt has the units with an input: one without (wind that feeds several nodes) converts nothing,
+    # and maxOutputSum alone limits its outputs.
     # conv_in / conv_out = source / sink conversion_flow_coeff (default 1); unequal sink coefficients express
     # e.g. the heat/electricity trade-off of an extraction CHP.  The first input sum covers undelayed units;
     # delayed units take their inputs at the earlier source-side steps (d_s, t_s) (dtt__delay_duration,

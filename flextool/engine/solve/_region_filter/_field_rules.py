@@ -57,9 +57,9 @@ _WHOLE: tuple[str, ...] = (
     # the periods of the run, the steps that the solve does not realize, and the CO2 carry share of the solve's periods
     "run_periods", "look_ahead_steps", "p_co2_f_d_k",
     # the N-1 case (the DC lines in service) of each step
-    "n_1_case", "n_1_switched_block", "n_1_blocks",
+    "n_1_case", "n_1_switched_block", "n_1_blocks", "n_1_injection_blocks",
     # lookup tables: commodity, profile, storage, reserve
-    "p_commodity_price", "p_co2_content", "p_profile_value", "storage_unit_conversion", "reserve_released_dt",
+    "p_commodity_price", "p_co2_content", "p_profile_value", "profile_with_share", "storage_unit_conversion", "reserve_released_dt",
     "commodity_with_ladder", "commodity_with_ladder_annual", "commodity_with_ladder_cumulative",
     "ci_ladder_cumulative", "commodity__tier_ann", "commodity__tier_cum", "p_ladder_ann_price",
     "p_ladder_ann_quantity", "p_ladder_cum_price", "p_ladder_cum_quantity", "p_commodity_unitsize", "p_f_d_k",
@@ -105,7 +105,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "p_process_source_inertia_constant", "process_delayed", "process_delayed__duration", "process_source_delayed",
     "process_source_undelayed", "p_delay_history_input", "p_process_delay_weight", "connection_dc_power_flow", "dc_line_period", "dc_line_out",
     "dc_line_switched", "p_dc_line_most_units", "p_new_line_one_unit", "p_dc_line_big_m", "reserve_free_line", "p_reserve_free_rate",
-    "n_1_pair", "n_1_outage", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_unchecked", "n_1_unaffected", "n_1_split", "n_1_injection", "n_1_injection_line", "n_1_transfer", "p_post_outage_rating_ratio",
+    "n_1_pair", "n_1_outage", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_injection_rows", "n_1_unchecked", "n_1_unaffected", "n_1_split", "n_1_injection", "n_1_injection_line", "n_1_transfer", "p_post_outage_rating_ratio",
     "n_1_switched", "n_1_switched_factor", "n_1_switched_pair", "n_1_switched_area", "n_1_switched_injection", "n_1_switched_deployed", "n_1_in_service", "n_1_listed_line", "n_1_listed_outage",
     "p_connection_susceptance", "p_pdt_varCost_source", "p_pdt_varCost_sink", "p_pdt_varCost_process",
     # start-up input draws (STARTUP_FIELDS): their nodes are the unit's region's or shared (_validate_startup_nodes)
@@ -117,7 +117,7 @@ _BY_ARC: tuple[str, ...] = (
     "process_source_sink", "process_source_sink_eff", "process_source_sink_noEff", "pss_dt", "flow_to_n",
     "flow_from_n", "flow_from_commodity_eff", "flow_from_commodity_noEff", "flow_to_commodity",
     "flow_from_nodeBalance_eff", "flow_from_nodeBalance_noEff", "p_flow_upper", "p_flow_upper_existing",
-    "p_arc_max_cap_coef", "p_indirect_input_cap", "process_source_sink_uncapped", "process_input_flows",
+    "p_arc_max_cap_coef", "p_arc_fixed_flow_share", "p_indirect_input_cap", "process_source_sink_uncapped", "process_input_flows",
     "process_output_flows", "process_profile_upper", "process_profile_lower", "process_profile_fixed",
     "process_profile_priced", "p_process_profile_fee_above", "p_process_profile_fee_above_quantity",
     "p_process_profile_fee_below", "p_process_profile_fee_below_quantity", "process_source_sink_ramp_limit_sink_up",

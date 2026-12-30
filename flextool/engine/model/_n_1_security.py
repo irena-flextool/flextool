@@ -7,7 +7,7 @@ rows n_1_rating_{forward,back} and n_1_injection_rating_{forward,back}.  With li
 service the flows after an outage depend on what is built: :mod:`._n_1_switched` has the unknowns for it and their rows.
 
 :func:`rows_to_write` is the one place that says which rows (line, outage, step) of the outages of lines and links are written: those of ``FlexData.n_1_rows`` when it
-is set, else all that can bind (:func:`candidates`).  :func:`add_constraints` writes the rows of the list it gets and makes no choice
+is set, else all that can bind (:func:`candidates`).  Of the outages that reserve replaces ``n_1_injection_rows`` and ``n_1_injection_blocks`` do the same (:mod:`._n_1_injection`).  :func:`add_constraints` writes the rows of the list it gets and makes no choice
 of its own.  A solve that is repeated with only the rows that matter sets ``n_1_rows``: :mod:`._n_1_check` finds them,
 ``solve/_orchestration/_n_1_rounds.py`` repeats the solve.
 """
@@ -176,7 +176,7 @@ def add_variables(b: "_Build") -> None:
                        "directions, without the rows that cannot matter)".format(solve=b.solve_name, **size))
         if size["rows"] > MANY_ROWS:
             run_warnings.note("W-0409", [run_warnings.complete_solve(b.solve_name)], per_run=True, **size)
-    if injection_rows.height > 0:
+    if injection_rows.height > 0 and d.n_1_rows is None:
         deployed = b.v_n_1_deployed.frame.height
         write_log_only(f"N-1 security of solve {b.solve_name}: {2 * injection_rows.height} of the rows are of the outages of units, storages, "
                        f"links that leave the network and lines that split it ({injection_rows['o'].n_unique()}), with {deployed} variables for the reserve that replaces "
@@ -190,9 +190,10 @@ def add_variables(b: "_Build") -> None:
     # Flow of line p after the worst outage above its rating after an outage, MW, in the direction of the line
     # and against it.  Any overload means that the network is not N-1 secure.  A line whose every row is averaged
     # over coarse steps has one per coarse step, also when only some of its rows are written (n_1_rows): it is the same
-    # overload that the rows left out would have.  A line with a row of the second kind, which are all per solve step, has one per solve step.
+    # overload that the rows left out would have.  A line that can have a row of the second kind, which are all per solve step, has one per solve step.
     steps = _line_steps(*_rows_of_the_lines(d, rows, b.n_1_partition))
-    steps = steps.join(injection_rows.select(pl.col("p").cast(pl.Utf8)).unique(), on="p", how="anti", maintain_order="left")
+    if b.n_1_injection is not None:     # also where these rows are left out (n_1_injection_rows): the same overload in every solve
+        steps = steps.join(b.n_1_injection.lines.select("p").unique(), on="p", how="anti", maintain_order="left")
     b.vq_n_1_overload = tuple(
         _coarse_flows.alias(b, b.m.add_var(name, ("p", "d", "t"), _coarse_flows.domain(b, index, steps), lower=0.0),
                             index, steps)
@@ -308,7 +309,7 @@ def flow_after(b: "_Build", rows: pl.DataFrame, *, injection: bool = False, tabl
     lines = join_aligned(dc_arcs_frame(d), rows.select("p").unique(), on="p", how="semi")
     before = Where(net_flow(b, lines), lines) * d.p_unitsize
     if injection:
-        return {"flow": Sum(before, over=("source", "sink"))} | _n_1_injection.flow_shift(b) | _n_1_switched.flow_shift(b, rows)
+        return {"flow": Sum(before, over=("source", "sink"))} | _n_1_injection.flow_shift(b, rows) | _n_1_switched.flow_shift(b, rows)
     return ({"flow": Sum(before * coefficient(d, rows, "own", table), over=("source", "sink"))}
             | flow_lost(b, coefficient(d, rows, "factor", table)) | _n_1_switched.flow_shift(b, rows))
 

@@ -347,7 +347,7 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "conversion_piecewise", "minInputShare", "profile_flow_upper_limit", "profile_flow_lower_limit", "profile_flow_fixed",
     "maxFlow_coarse", "maxFlow_negCap_coarse", "maxFlow_back_coarse", "maxOutputSum_coarse",
     "maxOutputSum_negCap_coarse", "conversion_indirect_coarse", "conversion_piecewise_coarse",
-    "minInputShare_coarse",
+    "minInputShare_coarse", "fixed_flow_share", "fixed_flow_share_coarse", "fixed_reserve_share", "fixed_reserve_share_coarse",
     "profile_flow_upper_limit_coarse", "profile_flow_lower_limit_coarse", "profile_flow_fixed_coarse",
     # A round_trip storage's net reserve within a profile — core/_profiles.py (and the coarse rows).
     "profile_flow_upper_limit_reserve", "profile_flow_lower_limit_reserve", "profile_flow_upper_limit_reserve_coarse",

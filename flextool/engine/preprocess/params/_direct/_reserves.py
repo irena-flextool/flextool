@@ -190,7 +190,8 @@ def p_process_reserve_upDown_node_reliability_from_source(source: "InputSource")
 
 
 def p_process_reserve_upDown_node_max_share_from_source(source: "InputSource") -> Param | None:
-    return _process_reserve_node_param(source, "max_share")
+    from flextool.engine.preprocess.params._fixed_flow_share import reserve_share
+    return reserve_share(source, _process_reserve_node_param(source, "max_share"))
 
 
 def p_process_reserve_upDown_node_large_failure_ratio_value_from_source(

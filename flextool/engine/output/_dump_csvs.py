@@ -176,6 +176,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                                              "tier": "tier"})
        for cap in ("annual", "cumulative") for part in ("", "_quantity")},
     # ─── Profiles ────────────────────────────────────────────────────
+    "profile_with_share": ("solve_data", "profile_with_share.csv", {"f": "profile_in_model", "profile": "profile"}),
     # Compliance fees of the profiles (params/_profile_fees).
     "process_profile_priced": ("solve_data", "process_profile_priced.csv",
                                {"p": "process", "f": "profile", "method": "profile_method"}),

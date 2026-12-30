@@ -898,7 +898,8 @@ def _successor_steps(d) -> "pl.LazyFrame":
 def _min_load_share(b: "_Build", base: "pl.LazyFrame", *, input_side: bool) -> "pl.LazyFrame":
     """``(_p, _source, _sink, _d, _t, __ml)``: the share of the arc's capacity limit a unit online runs at
     at min load.  Output-measured arcs: ``min_load``.  An indirect unit's input arc (``input_side``): the input
-    drawn at min load per unit of input limit, ``x(min_load) / input_share_max`` (:func:`_fuel_share`).  0 where
+    drawn at min load per unit of input limit, ``x(min_load) / input_share_max`` (:func:`_fuel_share`), with a ``fixed_flow_share`` D
+    ``D · x(min_load) / input_share_max``.  0 where
     the unit has no min_load."""
     d = b.d
     cols = ["_p", "_source", "_sink", "_d", "_t"]
@@ -919,9 +920,15 @@ def _min_load_share(b: "_Build", base: "pl.LazyFrame", *, input_side: bool) -> "
                         on=["_p", "_source"], how="left"))
     else:
         out = out.with_columns(__ism=pl.lit(None, pl.Float64))
+    limit = pl.col("__ism").fill_null(1.0)
+    fixed = getattr(d, "p_arc_fixed_flow_share", None)
+    if fixed is not None:
+        # An input with a fixed_flow_share draws that share of x, never all of it.
+        out = out.join(_utf8_keys(fixed.frame.lazy().filter(pl.col("value") > 0.0), ["p", "source", "sink"])
+                       .select("_p", "_source", "_sink", __fixed="value"), on=["_p", "_source", "_sink"], how="left")
+        limit = limit / pl.col("__fixed").fill_null(1.0)
     # No fuel width (no output data): no reduction is safe only with share 1 (SU = 1).
-    return out.select(*cols, __ml=pl.when(pl.col("__x").is_null()).then(1.0)
-                      .otherwise(pl.col("__x") / pl.col("__ism").fill_null(1.0)))
+    return out.select(*cols, __ml=pl.when(pl.col("__x").is_null()).then(1.0).otherwise(pl.col("__x") / limit))
 
 
 def _fuel_share(d, levels: "pl.LazyFrame", online_p: "pl.LazyFrame | None" = None) -> "pl.LazyFrame":

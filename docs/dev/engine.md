@@ -310,7 +310,7 @@ module it lives in. Each row, objective term and variable carries an
 **What lives where.** The package `model/core/` holds the core model that
 every run uses, one module per equation family: `_prepare` (flags, data
 checks, index sets), `_variables` (variables and shared expressions),
-`_rp_storage`, `_node_balance`, `_flows` (maxFlow, maxOutputSum),
+`_rp_storage`, `_node_balance`, `_flows` (maxFlow, maxOutputSum, fixed_flow_share),
 `_ramp`, `_invest` (investment maxima), `_conversion`, `_co2`,
 `_user_constraints`, `_storage_state`, `_profiles` and `_objective`;
 `_storage_links` holds the storage helpers several of them read,
@@ -326,9 +326,9 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_n_1_security` (the flows after each outage; its
 `rows_to_write` alone decides which rows are written: `FlexData.n_1_rows` when set, else all
 `candidates`), `_n_1_injection` (outages of units, storages and links that leave the network: the
-hypothetical deployment of the reserve; `_replacing` alone says who can provide it, for the rows, the reports and the verdict; `blocks_to_write` alone decides which outages and steps get one; its `plan` also makes the table of the switched lines after these
+hypothetical deployment of the reserve; `_replacing` alone says who can provide it, for the rows, the reports and the verdict; `blocks_to_write` alone decides which outages and steps get one: `FlexData.n_1_injection_blocks` when set, with the rows of lines `n_1_injection_rows`, else all; its `plan` also makes the table of the switched lines after these
 outages, because their bounds need the largest loss, which is known on the build only and is never more than what can leave the node (`flex_data/_node_power.py`);
-`_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring), `_n_1_check` the rows that a
+`_n_1_flows` gives the flows after each outage and the losses that reserve does not cover from a solution (`_n_1_deployment`: the most that the lines can bring; `outages_not_covered`: the outages without a block for which a solution has no deployment), `_n_1_check` the rows and blocks that a
 solution breaks), `_free_capacity` (new lines in whole units beside a line that splits the network: their free
 capacity in its reserve requirement, with N-1 security or without it), `_exact` (direction switch of `exclusive_mip` connections),
 `_n_1_switched` (the unknowns after an outage where the solve decides which AC lines are there: one transfer per such line, outage and step,
@@ -378,7 +378,7 @@ required field at `None` raises `ValueError`, never a silent degrade.
 | Flag | Switch field | Required tuple | Adds |
 |---|---|---|---|
 | (always) | — | `ALWAYS` | `vq_state_up/down`, `nodeBalance_eq`, balance slack penalty. |
-| `has_proc` | `process_source_sink` | `PROCESSES` | `v_flow`, flow terms of `nodeBalance_eq`, `maxFlow`, `maxOutputSum` (indirect units), commodity cost. |
+| `has_proc` | `process_source_sink` | `PROCESSES` | `v_flow`, flow terms of `nodeBalance_eq`, `maxFlow`, `maxOutputSum` (indirect units), `fixed_flow_share` (`p_arc_fixed_flow_share`), commodity cost. |
 | `has_indirect` | `process_indirect` | `INDIRECT` | `conversion_indirect`, `minInputShare`. |
 | `has_co2_price` | `flow_from_co2_priced` | — (warns and skips without price / content) | CO2 price term in the objective. |
 | `has_co2_cap` / `has_co2_cap_cumulative` | `flow_from_co2_capped[_noEff]` / `flow_from_co2_capped_cumulative[_noEff]` | `CO2_CAP` / `CO2_CAP_CUMULATIVE` | `co2_max_annual` / `co2_max_cumulative`. |

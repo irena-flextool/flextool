@@ -1,0 +1,322 @@
+"""``fixed_flow_share``: a unit whose output (or input) goes to several nodes in fixed shares.
+
+Hand values.  U has 100 MW and the shares A 0.6, B 0.4.  Where nothing else is said it costs nothing, and A and B have a demand of 100 MW each that
+G (at both, 50 CUR/MWh, no shares) serves otherwise: U gives all that it can.
+
+* **profile** 0.5, at A, at B or at both: 50 MW: 30 and 20.  Without a profile 60 and 40.
+* **ramp** of half of the capacity per hour, at one node or at both, and a profile 0, then 1: 50 MW in the second step: 30 and 20, not 60 and 40.
+* **reserve** ``max_share`` 0.1: 10 MW: 6 and 4.  At A only: 6.
+* **one node is full**: a demand of 30 at A and 40 at B and no way to spill: 30 / 0.6 = 50 MW: 30 and 20.
+* **beside the shares**: heat without a share takes what is left of the capacity: demands of 6, 4 and 25 MW are all served, and with an efficiency of 0.5 from
+  two fuels in shares 0.25 and 0.75, the first of them dearer, the fuel is 70 MW: 17.5 and 52.5.
+* **inputs**: E takes from A and B and gives 100 MW to C at an efficiency of 0.5: 200 MW: 120 and 80.  A profile is of the capacity, 100 MW, also
+  at an input: 0.5 at A gives 30 and 20, and 25 at C.  Its reserve at the inputs is 0.1 of the full input: 12 and 8.
+* **as one node**: with demands in the shares' ratio the split costs and does what one output to a node with the whole demand does, whatever else the unit
+  has (:data:`OTHER_LIMITS`); each of these is compared with that model, which has no share.
+* **a fee** on the profile at A: 60 MW · 0.5 = 30 MW are free there, and above that 1 CUR/MWh, less than what G costs: 60 and 40 again, and the fee is paid
+  for 30 MW at A.  The results call the profile by its own name.
+* **capacity margin**: with a profile 0.5 at A only, the group of B counts 0.4 · 0.5 of the capacity there: 20 MW.
+* **the numbers**: shares 0.333 each of three nodes are 1/3 each; a share of 0 gives no flow.
+"""
+from __future__ import annotations
+
+import polars as pl
+import pytest
+
+from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
+from tests.engine._unit_db import RunCache, axis_vocabulary, build, cstr_over
+from tests.model._split_units import RESERVE, Model, by_step, flows
+
+pytestmark = pytest.mark.solver
+
+_RUNS = RunCache()
+A, B = {"fixed_flow_share": 0.6}, {"fixed_flow_share": 0.4}
+ALWAYS = {"startup_method": "linear", "startup_cost": 0.0}
+
+
+def _model(a: float = 100.0, b: float = 100.0, **values) -> Model:
+    """U, and G, for the demands *a* and *b*."""
+    model = Model({"A": a, "B": b}).unit("U", 100.0, {"A": A, "B": B}, **values)
+    return model.unit("G", 1000.0, {n: {"other_operational_cost": 50.0} for n in "AB"})
+
+
+def _assert_flows(step, unit: str, var: str = "v_flow", **expected) -> None:
+    got = flows(step, unit, var)
+    assert set(got) == set(expected), got
+    for node, mw in expected.items():
+        mw = mw if isinstance(mw, list) else [mw] * len(got[node])
+        assert got[node] == pytest.approx(mw, abs=1e-4), (unit, node)
+
+
+# ─── case P ────────────────────────────────────────────────────────────────
+
+
+def _side_by_side(units: "dict[str, tuple[dict, dict, dict]]", hours: int = 2) -> Model:
+    """Units ``{name: (values, more at A, more at B)}`` like U in one model, with more demand than they can serve."""
+    model = Model({"A": 1000.0, "B": 1000.0}, hours).unit("G", 5000.0, {n: {"other_operational_cost": 50.0} for n in "AB"})
+    for name, (values, a, b) in units.items():
+        model.unit(name, 100.0, {"A": A | a, "B": B | b}, **values)
+    return model
+
+
+def test_a_profile_at_one_node_is_a_profile_of_the_unit(tmp_path_factory) -> None:
+    """The fixed and the lower-limit profile are of units that cost 80 CUR/MWh, more than G: they give the 50 MW that their profile at B asks for."""
+    dear = {"other_operational_cost": 80.0}
+    model = _side_by_side({"none": ({}, {}, {}), "at A": ({}, {}, {}), "at B": ({}, {}, {}), "at both": ({}, {}, {}),
+                           "fixed": ({}, dear, dear), "lower": ({}, dear, dear)})
+    for unit, node in (("at A", "A"), ("at B", "B"), ("at both", "A"), ("at both", "B")):
+        model.profile(unit, node, 0.5)
+    model.profile("fixed", "B", 0.5, "fixed").profile("lower", "B", 0.5, "lower_limit")
+    step = model.solve(_RUNS, tmp_path_factory, "profiles")
+    _assert_flows(step, "none", A=60.0, B=40.0)
+    for unit in ("at A", "at B", "at both", "fixed", "lower"):
+        _assert_flows(step, unit, A=30.0, B=20.0)
+
+
+def test_a_ramp_at_one_node_is_a_ramp_of_the_unit(tmp_path_factory) -> None:
+    ramp = {"ramp_method": "ramp_limit", "ramp_speed_up": 0.5 / 60.0}
+    units = {f"ramp {nodes}{kind}": (values, ramp if "A" in nodes else {}, ramp if "B" in nodes else {})
+             for kind, values in (("", {}), (" online", ALWAYS)) for nodes in ("A", "B", "AB")}
+    model = _side_by_side(units)
+    for unit in units:
+        model.profile(unit, "A", by_step(0.0, 1.0))
+    step = model.solve(_RUNS, tmp_path_factory, "ramps")
+    for unit in units:
+        _assert_flows(step, unit, A=[0.0, 30.0], B=[0.0, 20.0])
+
+
+@pytest.mark.parametrize("nodes", ["A", "AB"])
+def test_reserve_counts_times_the_share_and_keeps_it(tmp_path_factory, nodes) -> None:
+    model = _model()
+    _with_reserve(model, "U", nodes)
+    step = model.solve(_RUNS, tmp_path_factory, f"reserve{nodes}")
+    _assert_flows(step, "U", "v_reserve", **{n: {"A": 6.0, "B": 4.0}[n] for n in nodes})
+    # At each node flow and reserve together are the share of the capacity: 94 = 100 − 6 MW of energy at the most.
+    _assert_flows(step, "U", A=54.0, B=36.0)
+
+
+def _with_reserve(model: Model, unit: str, nodes: str, updown: str = "up", need: float = 100.0, **values) -> None:
+    model.add("group", "area").add("reserve", "fast")
+    model.add("reserve__upDown__group", ["fast", updown, "area"], reserve_method="timeseries_only", reservation=need, penalty_reserve=5000.0)
+    for n in nodes:
+        model.add("group__node", ["area", n]).add(RESERVE, ["fast", updown, unit, n], max_share=0.1, **values)
+
+
+def test_reserve_keeps_the_shares_when_less_is_needed(tmp_path_factory) -> None:
+    """5 MW are needed and B counts only half (``reliability`` 0.5): without the shares A alone would hold them.  Σ = r · (0.6 + 0.4 · 0.5) = 5: r = 6.25."""
+    model = _model()
+    _with_reserve(model, "U", "A", need=5.0)
+    model.add("group__node", ["area", "B"]).add(RESERVE, ["fast", "up", "U", "B"], max_share=0.1, reliability=0.5)
+    _assert_flows(model.solve(_RUNS, tmp_path_factory, "reserve_less"), "U", "v_reserve", A=3.75, B=2.5)
+
+
+def test_one_full_node_holds_the_other(tmp_path_factory) -> None:
+    step = _model(30.0, 40.0).solve(_RUNS, tmp_path_factory, "full_node")
+    _assert_flows(step, "U", A=30.0, B=20.0)
+
+
+def test_flows_without_a_share_are_free(tmp_path_factory) -> None:
+    model = Model({"A": 6.0, "B": 4.0, "heat": 25.0}).fuel("dear", 30.0).fuel("cheap", 1.0)
+    model.unit("U", 100.0, {"A": A, "B": B, "heat": {}}, {"dear": {"fixed_flow_share": 0.25}, "cheap": {"fixed_flow_share": 0.75}}, efficiency=0.5)
+    _assert_flows(model.solve(_RUNS, tmp_path_factory, "beside"), "U", A=6.0, B=4.0, heat=25.0, dear=17.5, cheap=52.5)
+
+
+def _consumer(**values) -> Model:
+    model = Model({"A": 0.0, "B": 0.0, "C": 1000.0}).unit("G", 1000.0, {"A": {}, "B": {}})
+    return model.unit("E", 100.0, {"C": {}}, {"A": A, "B": B}, efficiency=0.5, **values)
+
+
+def test_inputs_keep_their_shares(tmp_path_factory) -> None:
+    _assert_flows(_consumer().solve(_RUNS, tmp_path_factory, "inputs"), "E", A=120.0, B=80.0, C=100.0)
+    _assert_flows(_consumer().profile("E", "A", 0.5).solve(_RUNS, tmp_path_factory, "inputs_profile"), "E", A=30.0, B=20.0, C=25.0)
+
+
+def test_reserve_at_the_inputs_counts_the_share_once(tmp_path_factory) -> None:
+    model = _consumer()
+    _with_reserve(model, "E", "AB")
+    _assert_flows(model.solve(_RUNS, tmp_path_factory, "inputs_reserve"), "E", "v_reserve", A=12.0, B=8.0)
+
+
+def test_rounded_and_zero_shares(tmp_path_factory) -> None:
+    demand = {n: 100.0 for n in "ABC"}
+    third = Model(demand).unit("U", 90.0, {n: {"fixed_flow_share": 0.333} for n in "ABC"}).solve(_RUNS, tmp_path_factory, "thirds")
+    _assert_flows(third, "U", A=30.0, B=30.0, C=30.0)
+    zero = Model(demand).unit("U", 90.0, {"A": {"fixed_flow_share": 0.0}, "B": {"fixed_flow_share": 0.999}, "C": {"fixed_flow_share": 1e-7}})
+    _assert_flows(zero.solve(_RUNS, tmp_path_factory, "zero"), "U", A=0.0, B=90.0, C=0.0)
+
+
+# ─── with what else a unit can have ────────────────────────────────────────
+
+FUEL = {"efficiency": 0.5}
+CURVE = {"conversion_method": "min_load_efficiency", "efficiency": 0.5, "efficiency_at_min_load": 0.4, "min_load": 0.4}
+ONLINE = {"startup_method": "linear", "startup_cost": 3.0}
+RAMP = {"ramp_method": "both", "ramp_speed_up": 0.2 / 60.0, "ramp_speed_down": 0.3 / 60.0, "ramp_cost": 2.0}
+INVEST = {"invest_method": "invest_total", "invest_cost": 0.1, "invest_max_total": 60.0, "lifetime_technical": 20.0}
+RETIRE = {"invest_method": "retire_total", "net_salvage_value": 30.0, "retire_max_total": 100.0, "fixed_cost": 5.0, "lifetime_technical": 20.0}
+#: ``{case: (values of the unit, of each output, of the input, of the solve or the nodes' group)}``.
+OTHER_LIMITS: dict[str, tuple[dict, dict, dict, dict]] = {
+    "fuel": (FUEL, {}, {}, {}),
+    "curve_online_ramp": (CURVE | ALWAYS, RAMP, {}, {}),
+    "ramp_at_the_fuel": (FUEL, {}, {"ramp_method": "ramp_limit", "ramp_speed_up": 0.2 / 60.0}, {}),
+    "integer": (CURVE | {"existing": 4.0, "virtual_unitsize": 25.0, "startup_method": "integer", "startup_cost": 3.0}, {}, {}, {}),
+    "invest": (FUEL | INVEST, {}, {}, {}),
+    "retire": (FUEL | RETIRE, {}, {}, {}),
+    "delay": (FUEL | {"delay": 1.0}, {}, {}, {}),
+    "coarse": (FUEL, RAMP, {}, {"group": {"new_stepduration": 2.0}}),
+    "reduced": (CURVE | ONLINE, RAMP, {}, {"solve": {"reduce_unit_detail_method": "online_ramps"}}),
+    "rolling": (CURVE | ONLINE, RAMP, {}, {"solve": {"solve_mode": "rolling_window", "rolling_solve_jump": 2.0, "rolling_solve_horizon": 2.0,
+                                                    "rolling_duration": -1.0}}),
+}
+_DEMAND = (20.0, 90.0, 150.0, 60.0, 130.0, 10.0)
+
+
+def _with_other_limits(case: str, split: bool) -> Model:
+    unit, output, fuel, elsewhere = OTHER_LIMITS[case]
+    shares = {"A": 0.6, "B": 0.4} if split else {"R": 1.0}
+    model = Model({n: by_step(*(-mw * share for mw in _DEMAND)) for n, share in shares.items()}, len(_DEMAND)).fuel("coal", 8.0)
+    outputs = {n: output | ({"fixed_flow_share": share} if split else {}) for n, share in shares.items()}
+    model.unit("U", 100.0, outputs, {"coal": fuel}, **unit)
+    model.unit("G", 1000.0, {n: {"other_operational_cost": 50.0} for n in shares})
+    if "group" in elsewhere:
+        model.add("group", "coarse", **elsewhere["group"])
+        for n in shares:
+            model.add("group__node", ["coarse", n])
+    model.values += [["solve", "y2020_2day_dispatch", name, b64(value)] for name, value in elsewhere.get("solve", {}).items()]
+    if "invest_method" in unit:
+        model.values.append(["solve", "y2020_2day_dispatch", "invest_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")])
+    return model
+
+
+@pytest.mark.parametrize("case", OTHER_LIMITS)
+def test_the_split_does_what_one_output_does(tmp_path_factory, case) -> None:
+    split, whole = (_with_other_limits(case, of).solve(_RUNS, tmp_path_factory, f"{case}{of}", only=False) for of in (True, False))
+    assert split.keys() == whole.keys()
+    some = 0.0
+    for name, step in split.items():
+        got, want = flows(step, "U"), flows(whole[name], "U")
+        assert step.solution.obj == pytest.approx(whole[name].solution.obj, rel=1e-6), name
+        assert [a * 0.4 for a in got["A"]] == pytest.approx([b * 0.6 for b in got["B"]], abs=1e-4)
+        assert [a + b for a, b in zip(got["A"], got["B"])] == pytest.approx(want["R"], abs=1e-3), name
+        some += sum(want["R"])
+    assert some > 100.0
+
+
+@pytest.mark.parametrize("ramps", ["A", "B", "AB"])
+def test_a_ramp_at_the_inputs_with_units_online(tmp_path_factory, ramps) -> None:
+    """E takes 0.6 and 0.4 of its input from A and B, or all of it from R.  A unit that starts may draw what it needs at its minimum load: at A 0.6 of
+    that.  The second output (heat, no demand) makes both of them units with several flows."""
+    ramp = {"ramp_method": "ramp_limit", "ramp_speed_up": 0.2 / 60.0, "ramp_speed_down": 0.2 / 60.0}
+
+    def solved(inputs: dict[str, dict], price: float = 8.0):
+        model = Model({"C": by_step(*(-mw for mw in _DEMAND)), "heat": 0.0}, len(_DEMAND))
+        for n in inputs:
+            model.fuel(n, price)
+        model.unit("E", 100.0, {"C": {}, "heat": {}}, inputs, **CURVE, **ONLINE).unit("G", 1000.0, {"C": {"other_operational_cost": 50.0}})
+        return model.solve(_RUNS, tmp_path_factory, f"input_ramp{len(inputs)}{ramps}")
+
+    split = solved({n: share | (ramp if n in ramps else {}) for n, share in (("A", A), ("B", B))})
+    whole = solved({"R": ramp})
+    assert split.solution.obj == pytest.approx(whole.solution.obj, rel=1e-6)
+    assert flows(split, "E")["C"] == pytest.approx(flows(whole, "E")["C"], abs=1e-3)
+    assert 0.0 < flows(whole, "E")["C"][1] < 90.0          # the ramp binds
+
+
+def test_the_floor_of_each_output_is_its_share_of_the_minimum_load(tmp_path_factory) -> None:
+    """The ramp rows of a unit with units online count what a unit that stops gave: min_load · share at each node, as min_load at the one output of
+    another unit.  With heat beside the shares the minimum load can be heat: no floor."""
+    from flextool.engine.model._unit_floors import arc_floor_share
+
+    def floors(name: str, **heat) -> dict[str, float]:
+        model = Model({"A": 60.0, "B": 40.0, "heat": 10.0}).unit("U", 100.0, {"A": A, "B": B, **heat}, min_load=0.5, **ALWAYS)
+        d = model.solve(_RUNS, tmp_path_factory, name).flex_data
+        found = arc_floor_share(d, d.process_source_sink)
+        return {} if found is None else dict(found.select(pl.col("sink").cast(pl.Utf8), "value").iter_rows())
+
+    assert floors("floors") == {"A": pytest.approx(0.3), "B": pytest.approx(0.2)}
+    assert floors("floors_heat", heat={}) == {}
+
+
+def test_a_fee_stays_at_its_node(tmp_path_factory) -> None:
+    from flextool.engine.output._priced_limits_report import ENTITY_SEPARATOR, priced_limits_report
+
+    step = _model().profile("U", "A", 0.5, fee_above=1.0).solve(_RUNS, tmp_path_factory, "fee")
+    _assert_flows(step, "U", A=60.0, B=40.0)
+    report = priced_limits_report(step.solution, step.flex_data)
+    assert set(report["entity"]) == {ENTITY_SEPARATOR.join(("U", "A", "wind"))}
+    assert report["deviation"].to_list() == pytest.approx([30.0, 30.0], abs=1e-4)
+
+
+def test_the_capacity_margin_counts_the_profile_at_every_node(tmp_path_factory) -> None:
+    from flextool.engine.model._group_slack import _counted_terms, capacity_margin_nodes
+
+    model = _model(**INVEST).profile("U", "A", 0.5).add("group", "atB", capacity_margin_method="absolute", capacity_margin_absolute=1.0)
+    model.add("group__node", ["atB", "B"])
+    model.values.append(["solve", "y2020_2day_dispatch", "invest_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")])
+    step = model.solve(_RUNS, tmp_path_factory, "margin")
+    with axis_vocabulary(step.flex_data):
+        _arcs, kappa = _counted_terms(step.flex_data, capacity_margin_nodes(step.flex_data), step.flex_data.dt)
+    of_u = kappa.frame.filter(pl.col("p").cast(pl.Utf8) == "U")
+    assert of_u["value"].to_list() == pytest.approx([0.4 * 0.5] * 2)
+
+
+# ─── errors ────────────────────────────────────────────────────────────────
+
+_ERRORS = {
+    "sum": ({"A": {"fixed_flow_share": 0.5}, "B": B}, {}, "unit 'U', outputs: the shares add up to 0.9, not to 1 .A 0.5, B 0.4."),
+    "below_zero": ({"A": {"fixed_flow_share": 1.1}, "B": {"fixed_flow_share": -0.1}}, {}, "unit 'U', outputs: a share is below 0 .A 1.1, B -0.1."),
+    "one": ({"A": A, "B": {}}, {}, "unit 'U', outputs: the shares add up to 0.6"),
+    "coefficients": ({"A": A, "B": B | {"conversion_flow_coeff": 2.0}}, {}, "conversion_flow_coeff differs between the nodes with a share .A 1, B 2."),
+    "inputs": ({"A": {}}, {"B": {"fixed_flow_share": 0.7}, "C": {"fixed_flow_share": 0.7}}, "unit 'U', inputs: the shares add up to 1.4"),
+    "startup": ({"A": {}}, {"B": {"fixed_flow_share": 0.5}, "C": {"fixed_flow_share": 0.5, "startup_input_method": "startup_only", "startup_energy": 1.0}},
+                "inputs: C has a share, but with startup_input_method startup_only it has no flow"),
+    "map": ({"A": {"fixed_flow_share": by_step(0.6, 0.5)}, "B": B}, {}, "fixed_flow_share"),
+}
+
+
+@pytest.mark.parametrize("case", _ERRORS)
+def test_input_errors(tmp_path_factory, case) -> None:
+    outputs, inputs, message = _ERRORS[case]
+    model = Model({n: 10.0 for n in "ABC"}).unit("U", 100.0, outputs, inputs, **(ALWAYS if case == "startup" else {}))
+    with pytest.raises(FlexToolConfigError, match=message):
+        model.solve(_RUNS, tmp_path_factory, f"error_{case}")
+
+
+def test_no_rows_without_the_parameter(tmp_path_factory) -> None:
+    model = Model({"A": 100.0, "B": 100.0}).unit("U", 100.0, {"A": {}, "B": {}})
+    built = build(model.solve(_RUNS, tmp_path_factory, "without").flex_data)
+    assert cstr_over(built, "fixed_flow_share") is None and cstr_over(built, "maxOutputSum") is not None
+
+
+def test_market_stages_hold_the_flow_and_the_reserve_of_the_split(tmp_path) -> None:
+    """coal, 100 MW at 0.6 and 0.4, holds 10 MW of reserve.  Day-ahead sees two hours with the availabilities 1 and 0.4 as one of 0.7: 60 MW of energy beside
+    the reserve, 36 and 24.  Real time fixes both: in the hour with 0.4 coal can give 40 MW, so it cannot hold 60 + 10.  What is left keeps the shares."""
+    from tests.engine import test_market_fixes as market
+
+    hours = [1.0, 0.4] * 4
+
+    def case() -> tuple[list, list, list]:
+        links = [("reserve__upDown__unit__node", ("primary", "up", "coal", n)) for n in ("elec", "west")]
+        entities = [("node", "west"), ("unit", "coal"), ("unit", "gas"), ("group", "thermal"), ("group__unit", ("thermal", "coal")), ("reserve", "primary"),
+                    ("group", "area"), ("reserve__upDown__group", ("primary", "up", "area")), *links,
+                    *(("group__node", ("area", n)) for n in ("elec", "west")), *(("unit__outputNode", (u, n)) for u in ("coal", "gas") for n in ("elec", "west"))]
+        values = [("node", "west", "node_type", "balance"), ("node", "west", "penalty_up", 10000.0), ("node", "west", "penalty_down", 10000.0),
+                  *(("node", n, "inflow", market.series([-100.0] * 8)) for n in ("elec", "west")),
+                  ("reserve__upDown__group", ("primary", "up", "area"), "reserve_method", "timeseries_only"),
+                  ("reserve__upDown__group", ("primary", "up", "area"), "reservation", market.series([10.0] * 8)),
+                  ("reserve__upDown__group", ("primary", "up", "area"), "penalty_reserve", 5000.0), *((*link, "max_share", 1.0) for link in links),
+                  ("unit", "coal", "existing", 100.0), ("unit", "coal", "availability", market.series(hours)), ("unit", "gas", "existing", 1000.0)]
+        for n, share in (("elec", 0.6), ("west", 0.4)):
+            values += [("unit__outputNode", ("coal", n), "fixed_flow_share", share), ("unit__outputNode", ("gas", n), "other_operational_cost", 30.0)]
+        return entities, values, [("unit", "coal"), ("unit", "gas"), ("node", "west")]
+
+    solves = {"market": market.design("da", "rt"), "rt": market.stage(1.0, 1.0),
+              "da": market.stage(4.0, 4.0, "full2", new_stepduration=2.0, fixes=market.tmap({"flow": "thermal", "reserve": "thermal"}, "decision_type"))}
+    steps = market.run(tmp_path, case, solves, ["market"], timesets=("full", "full2"))
+    _assert_flows(steps["da_roll_0"], "coal", elec=36.0, west=24.0)
+    _assert_flows(steps["da_roll_0"], "coal", "v_reserve", elec=6.0, west=4.0)
+    for name, available in (("rt_roll_0", 100.0), ("rt_roll_1", 40.0)):
+        energy, held = flows(steps[name], "coal"), flows(steps[name], "coal", "v_reserve")
+        for got in (energy, held):
+            assert got["elec"][0] * 0.4 == pytest.approx(got["west"][0] * 0.6, abs=1e-4), name
+        assert sum(v[0] for v in (*energy.values(), *held.values())) == pytest.approx(min(available, 70.0), abs=1e-4), name

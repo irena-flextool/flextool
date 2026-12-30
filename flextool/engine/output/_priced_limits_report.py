@@ -295,6 +295,10 @@ def _display(frame: pl.DataFrame, flex_data, kind: str) -> pl.DataFrame:
     internal unit, connection or state node shown as its storage; a flow's node is its sink, or its source on an
     input arc (sink = the unit) or a charge arc into a storage's state node; a direct unit's one flow (input → output)
     shows its output node."""
+    with_share = getattr(flex_data, "profile_with_share", None)
+    if kind == "flow" and with_share is not None:
+        # The profile of an arc with a fixed_flow_share, by the name that the user gave it.
+        frame = frame.with_columns(pl.col("f").replace(dict(with_share.select(pl.col("f", "profile").cast(pl.Utf8)).iter_rows())))
     owner = getattr(flex_data, "storage_internal_entity" if kind == "flow" else "storage_state_node", None)
     key = "p" if kind == "flow" else "n"
     if owner is not None and owner.height > 0:

@@ -3419,6 +3419,14 @@
     ],
     [
       "unit__inputNode",
+      "fixed_flow_share",
+      null,
+      null,
+      "[-] Fixed share of the unit's input that comes from this node, e.g. 0.6.\n- The inputs with a share **always** keep these shares of their sum, and so does the reserve held there.\n- The shares of a unit's inputs must **sum to 1**. Inputs without a share stay free.\n- Limits that are a share of the capacity (profile, ramp, reserve) count **times the share**.\n- Constant.",
+      "basics"
+    ],
+    [
+      "unit__inputNode",
       "inertia_constant",
       null,
       null,
@@ -3553,6 +3561,14 @@
       ],
       null,
       "[-] Weight of this output flow in the unit's conversion, e.g. 1.2 for an output that takes more fuel per MWh.\n- It enters the **conversion equation**, not the node balance.\n- 0 takes the flow **out of** the capacity, ramp and minimum load limits.\n- Constant.",
+      "basics"
+    ],
+    [
+      "unit__outputNode",
+      "fixed_flow_share",
+      null,
+      null,
+      "[-] Fixed share of the unit's output that goes to this node, e.g. 0.6.\n- The outputs with a share **always** keep these shares of their sum, and so does the reserve held there.\n- The shares of a unit's outputs must **sum to 1**. Outputs without a share stay free.\n- Limits that are a share of the capacity (profile, ramp, reserve) count **times the share**.\n- Constant.",
       "basics"
     ],
     [
@@ -6786,6 +6802,12 @@
     ],
     [
       "unit__inputNode",
+      "fixed_flow_share",
+      "float",
+      0
+    ],
+    [
+      "unit__inputNode",
       "inertia_constant",
       "float",
       0
@@ -6931,6 +6953,12 @@
     [
       "unit__outputNode",
       "conversion_flow_coeff",
+      "float",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "fixed_flow_share",
       "float",
       0
     ],

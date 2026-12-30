@@ -419,6 +419,40 @@ def test_the_solves_override_is_gone_after_the_run(tmp_path, monkeypatch, fails)
         assert not db.get_alternative_item(name="netload_2rp_2h_solves")
 
 
+def test_keep_best_runs_only_the_investment_solve_in_every_iteration(tmp_path, monkeypatch):
+    """The scenario's chain is inv, disp1, disp2.  With ``keep_best`` the iterations 1 and 2 each run the investment
+    solve and then the chain, and the chosen set is dispatched last: the ``model.solves`` the scenario has at each
+    solve is what that solve is for, also after the longer list of the chain."""
+    chain = ["inv", "disp1", "disp2"]
+    url = new_db(tmp_path / "chain.sqlite", alternatives=["base"], scenarios=[("scenA", True)],
+                 scenario_alternatives=[("scenA", "base")],
+                 entities=[("model", "m1"), *(("solve", name) for name in chain)],
+                 parameter_values=[("model", "m1", "solves", Array(chain), "base")])
+    write_override = ni._write_solves_override_alt
+    _install(monkeypatch,
+             select_map={None: ("A",), _caps_key({"wind": 10.0}): ("B",), _caps_key({"wind": 11.0}): ("C",)},
+             invest_caps=[{"wind": 10.0}, {"wind": 11.0}, {"wind": 12.0}], dispatch_costs=[100.0, 200.0, 100.0],
+             full_chain=chain)
+    monkeypatch.setattr(ni, "_write_solves_override_alt", write_override)
+    scripted_solve = ni.run_solve
+    seen = []
+
+    def solve(u, scenario, **kwargs):
+        with open_database_mapping(u) as db:
+            stack = _stack(u, scenario)
+            by_alternative = {v["alternative_name"]: api.from_database(v["value"], v["type"])
+                              for v in db.find_parameter_values(entity_class_name="model",
+                                                                parameter_definition_name="solves")}
+        seen.append(list(by_alternative[stack[-1]].values))
+        return scripted_solve(u, scenario, **kwargs)
+
+    monkeypatch.setattr(ni, "run_solve", solve)
+    config = _config(tmp_path, iterations=2, keep_best=True)
+    config.invest_solves = ["inv"]
+    run_netload_iteration(url, config)
+    assert seen == [["inv"], ["inv"], chain, ["inv"], chain, chain]
+
+
 def test_fail_closed_on_timed_energy_margin(tmp_path):
     """An active per-cell (period→time) energy_margin_adder raises clearly."""
     adder = Map(

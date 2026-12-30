@@ -8,10 +8,11 @@ named ``<scenario>_adeq_calib`` and appending it to the scenario's
 alternative stack at the TOP rank, so its values WIN over any baseline the
 scenario already sets while leaving that baseline untouched.
 
-The write is idempotent by construction: :func:`spinedb_api.import_data`
-defaults to ``on_conflict='merge'`` (an UPDATE in place), so re-writing a
-changed adder updates the single existing row rather than creating a
-duplicate.  The first write of a calibration clears the alternative's node
+The writes use :func:`spinedb_api.import_data` with ``on_conflict="replace"``:
+a value is written whole, whatever stood there, so re-writing a changed adder
+updates the single existing row.  The default (``"merge"``) would join a map
+with the stored one, also with one that was removed in the same session, and
+time steps of another calibration would stay in the margin.  The first write of a calibration clears the alternative's node
 values (``clear=True``), so a re-calibration of the scenario replaces the
 earlier one instead of inheriting its adders on the nodes it does not bump.
 A calibration that fails puts the earlier node values back
@@ -104,8 +105,8 @@ def write_calib_alt(
     the emitter ingests as ``pdt_energy_margin_adder.csv``.  Both share the
     idempotent-overwrite path.
 
-    Idempotent: re-writing a changed adder UPDATEs the single row in place
-    (``import_data`` merges on conflict); re-writing an identical state
+    Idempotent: re-writing a changed adder replaces the value of the single
+    row; re-writing an identical state
     commits nothing (:class:`NothingToCommit` is swallowed).  An empty
     *per_node_adder* still materialises the alternative and its scenario
     link — so a baseline (k=0) iteration is solved *through* the calibration
@@ -152,6 +153,7 @@ def write_calib_alt(
             db,
             alternatives=[alt],
             parameter_values=pvs,
+            on_conflict="replace",
         )
         assert not errors, errors
         try:
@@ -195,14 +197,14 @@ def calib_alt_node_values(url: str, scenario: str) -> list[tuple]:
 def restore_calib_alt(url: str, scenario: str, values: list[tuple]) -> None:
     """Put back the node values *values* (:func:`calib_alt_node_values`) of
     *scenario*'s calibration alternative, in one commit: the node values a failed
-    calibration wrote go, the earlier calibration's come back."""
+    calibration wrote go, the earlier calibration's come back exactly as they were."""
     alt = calib_alt_name(scenario)
     with open_database_mapping(as_db_url(url)) as db:
         written = [v["id"] for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")]
         if written:
             db.remove_items("parameter_value", *written)
         if values:
-            _count, errors = import_data(db, alternatives=[alt], parameter_values=values)
+            _count, errors = import_data(db, alternatives=[alt], parameter_values=values, on_conflict="replace")
             assert not errors, errors
         try:
             db.commit_session("adeq_calib restore after a failed calibration")

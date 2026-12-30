@@ -48,10 +48,10 @@ def _dual(listed: bool = True, extra_entities=(), extra_values=()):
     return ents + list(extra_entities), vals + list(extra_values)
 
 
-def _run(tmp_path_factory, alt: str, decomposition: str = "benders", listed: bool = True):
+def _run(tmp_path_factory, alt: str, decomposition: str = "benders", listed: bool = True, extra_values=()):
     from flextool.engine import run_chain_from_db
 
-    ents, vals = _dual(listed)
+    ents, vals = _dual(listed, extra_values=extra_values)
     url, scen = two_region.build(tmp_path_factory, transfer_method="regular", link_mw=LINK_MW,
                                  decomposition=decomposition, alt=alt, extra_entities=ents, extra_values=vals)
     results = []
@@ -387,3 +387,14 @@ def test_flow_group_limit_on_a_master_unit_is_refused(tmp_path_factory):
     data, regions = _benders_input(tmp_path_factory, "span_flowgroup", extra_entities=ents, extra_values=vals)
     with pytest.raises(FlexToolConfigError, match=r"dual \(flowGroup 'fg_dual' \(unit 'dual'\)"):
         _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)
+
+
+def test_a_unit_with_fixed_shares_over_two_regions(tmp_path_factory):
+    """``dual`` gives 0.7 of its power to rA and 0.3 to rB, in the master.  Oracle: the monolith of the same model."""
+    shares = [["unit__outputNode", ["dual", n], "fixed_flow_share", b64(share, "float")] for n, share in (("rA", 0.7), ("rB", 0.3))]
+    (step, res, _), (mono, _, _) = (_run(tmp_path_factory, f"span_shares_{kind}", decomposition=kind, extra_values=shares) for kind in ("benders", "none"))
+    assert step.is_benders and step.optimal, (step.benders_gap, step.benders_iterations)
+    assert float(mono.obj) > 1.01 * HAND_OBJECTIVE              # the shares bind
+    assert res.total_objective == pytest.approx(float(mono.obj), rel=1e-5)
+    at_a, at_b = (flow(step, "dual", "dual", n) for n in ("rA", "rB"))
+    assert at_a.sum() > 1.0 and (at_a * 0.3).to_list() == pytest.approx((at_b * 0.7).to_list(), abs=1e-3)

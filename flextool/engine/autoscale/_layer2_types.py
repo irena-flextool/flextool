@@ -694,6 +694,11 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "minInputShare": CstrFamily(QuantityType.DIMENSIONLESS),
     # Coarse processes, averaged over each coarse step — flextool/engine/model/_coarse_flows.py add_cstr.
     "minInputShare_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    # model/core/_flows.py _eq_fixed_flow_share, model/_reserve.py: flows and reserves in fixed shares, unit-count flow units
+    "fixed_flow_share": CstrFamily(QuantityType.DIMENSIONLESS),
+    "fixed_flow_share_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    "fixed_reserve_share": CstrFamily(QuantityType.DIMENSIONLESS),
+    "fixed_reserve_share_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py add_constraints (minimum_uptime_<sfx>)
     "minimum_uptime": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py add_constraints (minimum_downtime_<sfx>)

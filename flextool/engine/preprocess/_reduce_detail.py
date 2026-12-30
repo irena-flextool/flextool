@@ -209,7 +209,7 @@ SYSTEM_FIELDS: dict[str, tuple[str, ...]] = {
     "reserves": RESERVE_FIELDS, "inertia": INERTIA_FIELDS, "non_synchronous": NON_SYNC_FIELDS,
 }
 N_1_FIELDS: tuple[str, ...] = (
-    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_blocks", "n_1_unchecked", "n_1_unaffected", "n_1_split", "n_1_outage",
+    "n_1_pair", "n_1_case", "n_1_outage_arc", "n_1_line_group", "n_1_rows", "n_1_blocks", "n_1_injection_blocks", "n_1_injection_rows", "n_1_unchecked", "n_1_unaffected", "n_1_split", "n_1_outage",
     "n_1_injection", "n_1_injection_line", "n_1_area", "n_1_transfer", "n_1_side", "n_1_side_open",
     "n_1_switched", "n_1_switched_factor", "n_1_switched_pair", "n_1_switched_block", "n_1_switched_area", "n_1_switched_injection", "n_1_switched_deployed", "n_1_in_service", "n_1_listed_line", "n_1_listed_outage",
     "p_post_outage_rating_ratio", "pdGroup_penalty_n_1_overload",
@@ -677,7 +677,8 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         clear(RAMP_FIELDS)
     if "min_limits" in parts:
         min_load = _names(d.process_minload)
-        cmin = _positive_names(d.p_process_sink_min_share_of_min_load) & min_load
+        # The floors of the units with a fixed_flow_share follow from their shares.
+        cmin = (_positive_names(d.p_process_sink_min_share_of_min_load) & min_load) - _positive_names(d.p_arc_fixed_flow_share)
         min_time = _names(d.pdt_uptime_set) | _names(d.pdt_downtime_set)
         if min_load:
             removed["min_load"] = sorted(min_load)

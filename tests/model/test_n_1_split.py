@@ -149,8 +149,17 @@ def _solve(tmp_path_factory, alt: str, model: Model, *extra, only: bool = True):
 
 @pytest.fixture(scope="module")
 def solved(tmp_path_factory):
+    return _all_cases(tmp_path_factory, "all_constraints")
+
+
+@pytest.fixture(scope="module", params=["all_constraints", "violated_constraints"])
+def solved_both_ways(tmp_path_factory, request):
+    return _all_cases(tmp_path_factory, request.param)
+
+
+def _all_cases(tmp_path_factory, method: str):
     """The cases side by side in one model: every name of case c ends with _c."""
-    entities, values = [], []
+    entities, values = [], [["solve", SOLVE, "n_1_solve_method", b64(method)]]
     for case, (model, *_expected) in CASES.items():
         named = named_apart(f"_{case}", *model.rows())
         entities += named[0]
@@ -172,7 +181,8 @@ def _of_case(case: str, name: str) -> "str | None":
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_the_side_that_loses_replaces_it(solved, case) -> None:
+def test_the_side_that_loses_replaces_it(solved_both_ways, case) -> None:
+    solved = solved_both_ways
     _model, output, outages, lost = CASES[case]
     assert {name: _mw(solved, f"{name}_{case}") for name in output} == {name: _by_step(mw) for name, mw in output.items()}
     assert [(name, kind) for o, kind in _outages(solved) if (name := _of_case(case, o))] == outages
@@ -205,7 +215,8 @@ def test_only_the_lines_that_could_be_too_weak_have_rows(solved) -> None:
                                                 "both_ends": 2}
 
 
-def test_a_network_that_replaces_all_is_secure(solved) -> None:
+def test_a_network_that_replaces_all_is_secure(solved_both_ways) -> None:
+    solved = solved_both_ways
     d, sol = solved.flex_data, solved.solution
     assert largest_overload(d, sol) is None and largest_uncovered(d, sol) is None
     _summary, _provider, violations = reserve_requirement_report(d, sol)
