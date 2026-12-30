@@ -6,6 +6,10 @@
   milestones only (a hook enforces this).  `release_only` tests (fringe, expensive) run only at a minor release,
   `pytest -m release_only -n 8`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
   display.
+- **Random models** compared with a model of the test's own (`tests/_random_seeds.py`, `@random_models`) are `release_only`: about weekly
+  while the code that they check changes, and before a minor release, with new networks: `RANDOM_SERIES=$(date +%Y%m%d) pytest
+  -m release_only -n 8 tests/model/test_*random*.py tests/engine/test_reserve_full_subunit.py`.  A fault that one finds gets a hand case in
+  the ordinary suite.
 - **Databases come from JSON** in `tmp_path`: `make_db` (a fixture plus a few rows) or `new_db` (a model of the test's
   own).  Pack values, find chains, compare LPs and read back with the shared helpers (`docs/dev/testing.md` "Small
   databases"), never with a copy (guarded).  Data and hand values stay in the test.  A shared run (`RunCache`,

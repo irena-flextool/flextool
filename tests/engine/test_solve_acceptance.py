@@ -795,6 +795,13 @@ def test_kill_switch_rejects_a_limit_stopped_mip(monkeypatch) -> None:
         assert "near-optimal acceptance is disabled (FLEXTOOL_ACCEPT_NEAR_OPTIMAL=0)" in acc.message
 
 
+def test_a_solve_that_only_suggests_something_is_not_judged_by_the_rules_of_the_user(monkeypatch) -> None:
+    """Stopped at its first solution, as the search for the rows of an integer problem asks for."""
+    monkeypatch.setenv("FLEXTOOL_ACCEPT_NEAR_OPTIMAL", "0")
+    first = _stopped(mip=True, diagnostics=_limit_diag("kSolutionLimit", primal_feasible=True, mip_gap=0.5))
+    assert [classify_acceptance(first, ranges_post=None, solve_name="s", rules_of_user=rules).accepted for rules in (True, False)] == [False, True]
+
+
 def _knapsack(*, integer: bool = True):
     """60 binaries, 5 rows (``numpy.default_rng(1)``, weights and values in [10, 100), each capacity a third of
     its row's weight); MIP optimum -1747."""

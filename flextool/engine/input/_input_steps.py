@@ -107,7 +107,7 @@ def without_startup_only_arcs(data: InputData) -> tuple[InputData, list[tuple[st
         change = InputChange(data)
         change.remove_entities(cls, hidden, keep=STARTUP_ARC_PARAMETERS)
         data = change.build()
-    return data, sorted((unit, node, method) for (unit, node), method in methods.items()
+    return data, sorted((*arc, method) for arc, method in methods.items()
                         if method in ("startup_and_input", "startup_only"))
 
 

@@ -89,10 +89,6 @@
   reading shows every message it changes.
 
 ### Fixes
-- `(null)` and `(empty)` in the parameters of `solve`, `model`, `timeset` and `timeline`, for example `realized_periods`, `invest_periods`, `period_timeset`,
-  `years_represented`, `timeset_duration` or `representative_period_weights`, now cancel the value of a lower alternative instead of stopping the run with a
-  Python error (an empty `fixes` still fixes nothing).  Where the model needs the value, the message names the solve, timeset or timeline and the
-  parameter.  A null entry inside such a map is no entry; a time step with a null length is an input error.
 - A timeline whose steps are Spine date-times, not texts, runs instead of stopping with a Python error.
 - A contained solve without `period_timeset` and a scenario without alternatives are named in the error message.
 - A run says in plain words what is wrong with a database of an older or newer Spine version, a scenario name that the database does not have and a map
@@ -151,6 +147,21 @@
   - Affected: models with `has_inertia` and such a unit in the group (no `startup_method` and no `minimum_time_method`, or a solve that
     leaves the online variables out with `reduce_unit_detail_method`).  Run them again.  Units with online variables, units with several inputs or
     outputs and an `inertia_constant` on `unit__outputNode` were right.
+- **A value of a solve or a timeset can be cleared in a higher alternative.**  A null, `(null)` in a workbook, or an empty map or array, `(empty)`,
+  clears the value of a lower alternative.  Since 4.0.0 or before some of them stopped the run with a Python error instead, such as
+  *'NoneType' object has no attribute 'values'* or *list index out of range*: `realized_periods`, `invest_periods`, `realized_invest_periods`,
+  `plans_to_lower_solve_periods`, `period_timeset`, `years_represented`, `stochastic_branches`, `representative_period_weights`, `timeset_duration` and
+  `timestep_duration`.  An empty `model.solves` stopped it with *No solves in model*.
+  - Now the run is that of the model without the value.  Where the model needs the value, the message names the solve, timeset or timeline
+    and the parameter, also when the value was never given.
+  - A null entry inside such a map is no entry, also in `timeset_weights`, `solver_arguments` and `fixes`.  A time step with a null length, and a null
+    entry in an array, are input errors that name the entity and the parameter.
+- **A scenario runs also when the scenario filter is in the database URL**, as Spine Toolbox gives it.  The input checks then took the periods
+  and constraints of the scenario for those of the whole database, and stopped with *Map keys that are not periods of any solve in
+  the database* (since 4.4.0) or *User-constraint coefficients keyed by a name that is no constraint* (since 4.8.1) where the data also serves other scenarios.
+  - 11 of the shipped examples stopped so, for example `network_coal_wind_capacity_margin` and `coal_chp_extraction`.
+  - The warning about a storage that the scenario leaves out (W-0318) was missing, and the error of a profile without a value did not name the
+    alternative that has one.
 
 ## Release 4.8.4 (29.12.2026) — results, workbooks and the results database are written much faster; fixes in the import of FlexTool 3.x inputs, prices of integer solves, capacity factors and inertia; shorter Excel input workbooks (data version 90)
 

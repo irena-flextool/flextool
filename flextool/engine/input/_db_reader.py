@@ -165,14 +165,15 @@ def params_to_dict(
 
     Value-type dispatch: Map of float / str → list of (index, value) tuples; Map of Map →
     :func:`spinedb_api.convert_map_to_table`; Array → ``values``; float scalar → its ``str``; str scalar → the
-    string.
+    string.  An entity whose value is null or empty is left out, and so is a null entry of a map
+    (:func:`without_nulls`).
     """
     all_params = db.find_parameter_values(
         entity_class_name=cl, parameter_definition_name=par
     )
     result: dict | defaultdict = defaultdict(list) if mode == DictMode.DEFAULTDICT else {}
     for param in all_params:
-        param_value = api.from_database(param["value"], param["type"])
+        param_value = without_nulls(api.from_database(param["value"], param["type"]))
         if isinstance(param_value, api.Map):
             if isinstance(param_value.values[0], float):
                 result[param["entity_name"]] = list(

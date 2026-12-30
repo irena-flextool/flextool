@@ -266,7 +266,7 @@ The `smoke` marker is attached automatically to scenarios in
 `release_only` marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
 rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
 v3.22.0, hash-seed determinism probes beyond the `main` cascade, 72-roll twins of rules that a short rolling twin
-checks per commit.  No CI job runs them.  The default `addopts` deselects them, and `tests/conftest.py` skips them
+checks per commit, random models against a model of the test's own (`tests/_random_seeds.py`).  No CI job runs them.  The default `addopts` deselects them, and `tests/conftest.py` skips them
 unless the `-m` expression names `release_only` (a command-line `-m` replaces the addopts one).  At each minor
 release (x.Y.0) the release procedure runs them locally:
 `pytest -m release_only -n 8`.  Mark a test `release_only`

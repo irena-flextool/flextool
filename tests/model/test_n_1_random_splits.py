@@ -21,6 +21,7 @@ import pytest
 from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.output._n_1_report import largest_uncovered, line_report, lost_report
 from flextool.engine.output._reserve_report import reserve_requirement_report
+from tests._random_seeds import USUAL, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8
 from tests.model._n_1_db import ROLLING, STEPS
 from tests.model.test_n_1_random_networks import LAST_RESORT, METHODS, PENALTY, _database, _joined, _outages, in_service
@@ -187,9 +188,10 @@ def _by(frame: pl.DataFrame, value: str, *keys: str) -> dict:
     return {tuple(row[:-1]): row[-1] for row in frame.select(*keys, value).iter_rows()}
 
 
+@random_models
 @METHODS
-def test_the_cost_is_that_of_a_power_flow_of_each_part(tmp_path_factory, method) -> None:
-    networks = [_network(seed) for seed in SEEDS]
+def test_the_cost_is_that_of_a_power_flow_of_each_part(tmp_path_factory, method, series) -> None:
+    networks = [_network(seed) for seed in of_series(SEEDS, series)]
     ents, vals = _model(networks, method)
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=f"n1_splits_{method[:3]}", base_chain=["init"], entities=ents, values=vals)
     [step] = steps.values()
@@ -204,7 +206,7 @@ def test_the_cost_is_that_of_a_power_flow_of_each_part(tmp_path_factory, method)
     report = line_report(d, sol, Steps(d, None))
     assert {k: v for k, v in _by(report, "overload", "connection", "time").items() if v > 1e-4} == {
         k: pytest.approx(v, abs=1e-4) for k in sides[0] if (v := max(side.get(k, 0.0) for side in sides)) > 1e-4}
-    assert report["outage"].str.ends_with("(fast up)").any()
+    assert series != USUAL or report["outage"].str.ends_with("(fast up)").any()
     lost = _by(lost_report(d, sol, Steps(d, None)), "lost", "outage", "time")
     line_flow = _by(utf8(sol.value("v_flow")), "value", "p", "source", "t")
     back = _by(utf8(sol.value("v_flow_back")), "value", "p", "source", "t")
@@ -228,14 +230,17 @@ def test_the_cost_is_that_of_a_power_flow_of_each_part(tmp_path_factory, method)
                     alone += line["circuits"] > 1 and in_service(line, t) == 1.0
                     assert lost[called, t] == pytest.approx(max(1.0 - ratio, 0.0) * abs(mw), abs=1e-3), (called, t)
                     replaced += ratio > 0.0 and abs(mw) > 1.0
+    if series != USUAL:
+        return
     assert 0 < shorts < 2 * len(networks) and 0 < overloads < 2 * len(networks) and replaced > 10, (shorts, overloads, replaced)
     assert alone > 3        # the last circuit in service of a line of several
     assert largest_uncovered(d, sol) is not None
 
 
+@random_models
 @pytest.mark.parametrize("kind", ["coarse", "rolls"])
-def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, kind) -> None:
-    networks = [_network(seed, coarse=kind == "coarse") for seed in range(20, 26)]
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, kind, series) -> None:
+    networks = [_network(seed, coarse=kind == "coarse") for seed in of_series(range(20, 26), series)]
     cost = {}
     for method in ("all_constraints", "violated_constraints"):
         ents, vals = _model(networks, method)

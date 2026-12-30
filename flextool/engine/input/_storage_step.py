@@ -114,9 +114,9 @@ def _view_of(data: InputData) -> StorageView:
         return {**of_all, **{entity: str(value) for entity, value in by_name(cls, name).items()}}
 
     def resolved(name: str) -> dict[ByName, str]:
-        """The value or default of every ``storage__profile`` link."""
+        """The value or default of every ``storage__profile`` link (an entity that is no pair links nothing)."""
         given, default = explicit_values(data, PROFILE_CLASS[0], name), data.definition(PROFILE_CLASS[0], name).default
-        return {link: str(given.get(link) or default) for link in data.entities(PROFILE_CLASS[0])}
+        return {link: str(given.get(link) or default) for link in data.entities(PROFILE_CLASS[0]) if len(link) == 2}
 
     names = _parameters(data, "storage")
     values = {name: by_name("storage", name) for name in names}

@@ -29,6 +29,7 @@ from flextool.engine.model._n_1_flows import Steps
 from flextool.engine.model._n_1_security import candidates
 from flextool.engine.output._coarse_flows import net_flow_values, var_values
 from flextool.engine.output._n_1_report import line_report
+from tests._random_seeds import USUAL, kind_of, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, unitsize, utf8, write_run_outputs
 from tests.model._n_1_db import ROLLING, SOLVE, names, rating_rows
 
@@ -61,7 +62,7 @@ def _network(seed: int, *, ratio: float | None = None, coarse: bool = False) -> 
             "ratio": round(rng.uniform(1.0, 1.5), 2) if ratio is None else ratio,
             "available": {t: 0.0 if rng.random() < 0.1 else round(rng.uniform(0.7 if circuits == 1 else 0.3, 1.0), 2) for t in STEPS}}
     # The two nodes of a line, and each other node with a chance of one half.
-    coarse_nodes = {n for n in nodes if n in pairs[0] or rng.random() < 0.5} if coarse or seed in COARSE_SEEDS else set()
+    coarse_nodes = {n for n in nodes if n in pairs[0] or rng.random() < 0.5} if coarse or kind_of(seed) in COARSE_SEEDS else set()
     return {"nodes": nodes, "lines": lines, "coarse": coarse_nodes,
             "cost": {n: round(rng.uniform(10.0, 90.0), 2) for n in nodes},
             "size": {n: round(rng.uniform(80.0, 250.0), 1) for n in nodes},
@@ -212,14 +213,16 @@ def _least_cost(net: dict, step: str) -> tuple[float, int]:
     return h.getInfo().objective_function_value, len(outages)
 
 
+@random_models
 @METHODS
-def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -> None:
-    networks = [_network(seed) for seed in (*SEEDS, *COARSE_SEEDS)]
+def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method, series) -> None:
+    networks = [_network(seed) for seed in of_series((*SEEDS, *COARSE_SEEDS), series)]
     ents, vals = _database(networks, method)
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="n1_random", base_chain=["init"], entities=ents, values=vals)
     [step] = steps.values()
     rows = step.flex_data.n_1_rows
-    assert rows is None if method == "all_constraints" else 0 < 3 * rows.height < rows_of_all(step)
+    assert (rows is None) == (method == "all_constraints")
+    assert series != USUAL or rows is None or 0 < 3 * rows.height < rows_of_all(step)
     flows = {(p, t): v for p, t, v in utf8(step.solution.value("v_flow")).select("p", "t", "value").iter_rows()}
     overload = {t: {} for t in STEPS}
     for side in ("forward", "back"):
@@ -227,7 +230,7 @@ def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -
             overload[t][p] = overload[t].get(p, 0.0) + v
     size = {p: unitsize(step, p) for net in networks for n in net["nodes"] for p in (f"{n}u", f"{n}x")}
     checked = overloaded = 0
-    for seed, net in zip(SEEDS, networks):
+    for seed, net in zip(of_series(SEEDS, series), networks):
         for t in STEPS:
             expected, outages = _least_cost(net, t)
             over = sum(v for p, v in overload[t].items() if p in net["lines"])
@@ -237,6 +240,8 @@ def test_the_cost_is_that_of_a_power_flow_per_outage(tmp_path_factory, method) -
             assert cost == pytest.approx(expected, rel=1e-6), (seed, t)
             checked += outages
             overloaded += over > 1e-6
+    if series != USUAL:
+        return
     networks = networks[:len(SEEDS)]
     assert checked > 50 and 0 < overloaded < 12, (checked, overloaded)     # rows that bind, and networks without overload
     assert any(v == 0.0 for net in networks for line in net["lines"].values() for v in line["available"].values())
@@ -282,11 +287,12 @@ def _taken_by_lines(net: dict, lines: dict[str, dict], line_flow: dict[tuple[str
     return np.array([sum(line_flow[name, t] * (1.0 if line["ends"][0] == n else -1.0) for name, line in lines.items() if n in line["ends"]) for n in net["nodes"]])
 
 
+@random_models
 @METHODS
-def test_the_circuit_that_is_left_in_a_network_that_changes_within_a_coarse_step(tmp_path_factory, method) -> None:
+def test_the_circuit_that_is_left_in_a_network_that_changes_within_a_coarse_step(tmp_path_factory, method, series) -> None:
     """A line with one flow for both steps is limited by the mean of its flows after an outage.  The outage of both circuits does not cover that of one here: after each of them the mean
     is within the rating and the overload that is paid for in its direction, and after the outage of one circuit it is at that limit."""
-    networks = [_changing_network(seed) for seed in CHANGING_SEEDS]
+    networks = [_changing_network(seed) for seed in of_series(CHANGING_SEEDS, series)]
     ents, vals = _database(networks, method)
     [step] = _RUNS.get(tmp_path_factory, alt="n1_changing", base_chain=["init"], entities=ents, values=vals)[0].values()
     line_flow = _line_flows(step, networks)
@@ -306,18 +312,19 @@ def test_the_circuit_that_is_left_in_a_network_that_changes_within_a_coarse_step
                 mean += _flows(left, net["nodes"], injected)[narrow] / len(STEPS)
             above[share] = {sign: sign * mean - net["lines"][narrow]["mw"] - paid.get((narrow, sign), 0.0) for sign in (1.0, -1.0)}
         assert max(above[share][sign] for share in above for sign in (1.0, -1.0)) < 1e-3, (failing, above)
-        assert any(above[0.5][sign] > -1e-3 and above[1.0][sign] < -0.1 for sign in (1.0, -1.0)), (failing, above)
+        assert series != USUAL or any(above[0.5][sign] > -1e-3 and above[1.0][sign] < -0.1 for sign in (1.0, -1.0)), (failing, above)
 
 
+@random_models
 @METHODS
-def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, method) -> None:
+def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, method, series) -> None:
     """The dispatch is the model's; the flows after each outage come from a power flow of the network that is left.  Per line and step the
     table has the largest |flow| / rating and the largest |flow| - rating of all of them (also of the outages whose row the model leaves
     out), each outage it names is one with the largest, and an outage that splits the network loses the flow of the line.  A node that
     balances over both steps has what its lines take from it in each step in place of its own dispatch."""
     from flextool.lean_parquet import read_lean_parquet
 
-    networks = [_network(seed) for seed in (*SEEDS, *COARSE_SEEDS)]
+    networks = [_network(seed) for seed in of_series((*SEEDS, *COARSE_SEEDS), series)]
     ents, vals = _database(networks, method)
     steps, work, scenario = _RUNS.get(tmp_path_factory, alt="n1_random", base_chain=["init"], entities=ents, values=vals, results=True)
     folder = write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp("n1_random_out"))
@@ -377,21 +384,24 @@ def test_the_tables_show_the_worst_of_a_power_flow_per_outage(tmp_path_factory, 
                 expected_lost[called, t] = abs(before[failing])
     assert {k: v for k, v in loading.items() if k[1] == "loading"} == {k: pytest.approx(v, abs=1e-5) for k, v in expected_loading.items()}
     assert {k: v for k, v in loading.items() if k[1] == "overload"} == {k: pytest.approx(v, abs=1e-3) for k, v in expected_overload.items()}
-    assert lost == {k: pytest.approx(v, abs=1e-3) for k, v in expected_lost.items()} and expected_lost
+    assert lost == {k: pytest.approx(v, abs=1e-3) for k, v in expected_lost.items()}
     assert {name: period[name, "overload_energy", "p2020"] for name in priced} == {k: pytest.approx(v, abs=10.0) for k, v in priced.items()}
-    assert max(expected_overload.values()) > 1.0 and min(expected_loading.values()) < 0.9
+    if series != USUAL:
+        return
+    assert expected_lost and max(expected_overload.values()) > 1.0 and min(expected_loading.values()) < 0.9
     # Some line with one flow for both steps has an overload in both.
     assert any(net["coarse"].issuperset(line["ends"]) and all(expected_overload.get((name, "overload", t), 0.0) > 1.0 for t in STEPS)
                for net in networks for name, line in net["lines"].items())
 
 
+@random_models
 @pytest.mark.parametrize("kind", ["ratio_1", "coarse", "invest", "rolls", "integers", "integers_coarse", "integers_rolls"])
 @pytest.mark.parametrize("save_memory", [False, True], ids=["in_process", "save_memory"])
-def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, capsys, kind, save_memory) -> None:
+def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, capsys, kind, save_memory, series) -> None:
     """The violated outages alone give the cost of all of them (guards ``_n_1_rounds`` and ``_n_1_check``, which only one side uses), with
     HiGHS in this process and, as with ``--save-memory``, in one of its own."""
     seeds = {"coarse": range(30, 42), "integers": (3, 4), "integers_coarse": (30, 31), "integers_rolls": (20, 21)}.get(kind, range(20, 26))
-    networks = [_network(seed, ratio=None if "rolls" in kind else 1.0, coarse="coarse" in kind) for seed in seeds]
+    networks = [_network(seed, ratio=None if "rolls" in kind else 1.0, coarse="coarse" in kind) for seed in of_series(seeds, series)]
     extra: list = []
     if kind == "invest":
         extra = [["solve", SOLVE, name, names(["p2020"])] for name in ("invest_periods", "realized_invest_periods")]
@@ -418,7 +428,7 @@ def test_repeated_solves_cost_what_one_solve_costs(tmp_path_factory, capsys, kin
         assert len(steps) == (2 if "rolls" in kind else 1)
     assert cost["violated_constraints"] == pytest.approx(cost["all_constraints"], rel=1e-7)
     assert all(r is None for r in rows["all_constraints"])
-    assert all(0 < 2 * r.height < rows_of_all(step) for r, step in zip(rows["violated_constraints"], steps.values()))
+    assert series != USUAL or all(0 < 2 * r.height < rows_of_all(step) for r, step in zip(rows["violated_constraints"], steps.values()))
     # The console says "secure" only without an overload in the report, and counts the rows that the LP has.
     said = [line.split(": ", 1)[1] for line in capsys.readouterr().out.splitlines() if line.startswith("N-1 security of solve")]
     for step, line in zip(steps.values(), said, strict=True):

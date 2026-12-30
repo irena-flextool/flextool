@@ -40,6 +40,7 @@ import pytest
 from flextool.engine.model._reserve import _group_nodes, _n_1_failing, reserve_shortfall_scale
 from tests.db_utils import named_apart
 from tests.engine._lp_rows import assert_same_lp, lp_by_name
+from tests._random_seeds import USUAL, of_series, random_models
 from tests.engine._unit_db import RunCache, b64, build, utf8
 from tests.engine.test_reserve_equal_share import (
     AVAILABLE, LINK, PROVIDER, ROLLING, SOLVE, _mw, _near, _report, _steps, _times, _town,
@@ -418,10 +419,11 @@ def _least_cost(case: dict) -> float:
     return total
 
 
-def test_random_plants_against_a_model_of_its_own(tmp_path_factory) -> None:
-    random_cases = {f"r{seed}": _random_case(seed) for seed in range(60)}
+@random_models
+def test_random_plants_against_a_model_of_its_own(tmp_path_factory, series) -> None:
+    random_cases = {f"r{seed}": _random_case(seed) for seed in of_series(range(60), series)}
     (step,) = _run(tmp_path_factory, "oif_random", {c: _random_town(case) for c, case in random_cases.items()}, STEPS).values()
-    costs = {name: p["cost"] for name, p in random_cases["r0"]["plants"].items()} | {"g2": 50.0, "g3": 200.0}
+    costs = {name: p["cost"] for name, p in next(iter(random_cases.values()))["plants"].items()} | {"g2": 50.0, "g3": 200.0}
     sizes = dict(utf8(step.flex_data.p_unitsize.frame.lazy().collect()).select("p", "value").iter_rows())
     found = dict.fromkeys(random_cases, 0.0)
     for process, flow in utf8(step.solution.value("v_flow")).select("p", "value").iter_rows():
@@ -442,7 +444,7 @@ def test_random_plants_against_a_model_of_its_own(tmp_path_factory) -> None:
         shortfalls += any(s > 1.0 for s in short)
         found[case] += data["penalty"] * sum(short)
     assert found == {case: pytest.approx(_least_cost(data), rel=1e-6, abs=1e-2) for case, data in random_cases.items()}
-    assert checked > 80 and 6 < shortfalls < 56 and _binaries(step) > 25 and step.solution._vars["v_any_subunit_online"].frame.height > 10
+    assert series != USUAL or checked > 80 and 6 < shortfalls < 56 and _binaries(step) > 25 and step.solution._vars["v_any_subunit_online"].frame.height > 10
 
 
 # ─── random flows: a consumer with a part-load curve, a unit with two inputs, a link ───
@@ -612,8 +614,9 @@ def _loss_of_one_unit(case: dict, name: str, online: float, flows: list[float], 
     return p["size"] * (h.solved(most=True) + (p["ratio"] * SECTION if name == "press" else 0.0))
 
 
-def test_random_flows_against_a_model_of_its_own(tmp_path_factory) -> None:
-    cases = {f"f{seed}": _random_flows(seed) for seed in range(75)}
+@random_models
+def test_random_flows_against_a_model_of_its_own(tmp_path_factory, series) -> None:
+    cases = {f"f{seed}": _random_flows(seed) for seed in of_series(range(75), series)}
     (step,) = _run(tmp_path_factory, "oif_flows_random", {c: _flow_town(case) for c, case in cases.items()}, STEPS).values()
     from flextool.engine.output._reserve_report import reserve_requirement_report
 
@@ -648,4 +651,4 @@ def test_random_flows_against_a_model_of_its_own(tmp_path_factory) -> None:
         idle += name == "press" and count > p["count"] * p["available"][int(t[1:]) - 1] + 1e-6
         checked += 1
         assert covered[case, "down", t] >= _loss_of_one_unit(cases[case], name, count, flows, held) - 1e-4, (process, t)
-    assert idle > 5 and checked > 40 and 10 < summary.filter(pl.col("shortfall") > 1.0).height < summary.height - 10
+    assert series != USUAL or idle > 5 and checked > 40 and 10 < summary.filter(pl.col("shortfall") > 1.0).height < summary.height - 10

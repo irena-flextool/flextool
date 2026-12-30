@@ -566,7 +566,7 @@ BOTH_AXES = sorted(k for k, shapes in PARAM_ALLOWED_SHAPES.items()
 ])
 def test_unnamed_map_beside_maps_of_the_other_axis(tmp_path, order, rows, want):
     """Every parameter with both axes gives each entity its own values, in both database orders."""
-    assert len(BOTH_AXES) == 38, "the registry changed: check that the new parameter is meant to take both axes"
+    assert len(BOTH_AXES) == 39, "the registry changed: check that the new parameter is meant to take both axes"
     url = _build_db_of(tmp_path / "db.sqlite", BOTH_AXES, rows, order=order)
     reader, _ = _reader(url, "no_enums")
     got = {}

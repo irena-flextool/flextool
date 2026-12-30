@@ -45,7 +45,7 @@ def test_a_dc_reference_node_outside_its_group_stops_the_run(tmp_path_factory) -
               ["group", "dc", "transfer_method", b64("dc_power_flow_n_0", "str")],
               ["group", "dc", "reference_node", b64("coal_market", "str")]]
     msg = _error(tmp_path_factory, "dc_ref_outside", values, PLANT_CHAIN, entities)
-    assert msg == ("The reference_node of a dc_power_flow_n_0 group must be one of its member nodes: group "
+    assert msg == ("The reference_node of a DC power-flow group must be one of its member nodes: group "
                    "'dc' has reference_node 'coal_market'.  Choose a member node (group__node) of the group, or leave "
                    "reference_node out (FlexTool then picks one).")
 
