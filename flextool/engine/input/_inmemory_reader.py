@@ -16,6 +16,7 @@ from typing import Any, Mapping
 
 import polars as pl
 
+from flextool.input_data import MapValue
 from flextool.update_flextool.extensions import shipped_definition_default
 
 
@@ -172,6 +173,28 @@ class InMemoryReader:
             if len(path) >= len(out.get(ent, ())):
                 out[ent] = path
         return out
+
+    def explicit_values(self, entity_class: str, parameter_name: str) -> "dict[tuple[str, ...], Any]":
+        """Mirror of :meth:`SpineDbReader.explicit_values`: the value of each entity made of its rows, a map with a level
+        per index column that is set in them (the column's name is the index name, ``time`` for ``t``)."""
+        df = self.parameter(entity_class, parameter_name)
+        ent_cols = [c for c in self._entity_columns(entity_class) if c in df.columns]
+        idx_cols = [c for c in df.columns if c not in ent_cols and c != "value"]
+
+        def value(rows: "list[dict]", levels: "list[str]") -> Any:
+            if not levels:
+                return rows[0]["value"]
+            branches: "dict[str, list[dict]]" = {}
+            for row in rows:
+                branches.setdefault(str(row[levels[0]]), []).append(row)
+            return MapValue("time" if levels[0] == "t" else levels[0], "str", list(branches),
+                            [value(below, levels[1:]) for below in branches.values()])
+
+        rows_of: "dict[tuple[str, ...], list[dict]]" = {}
+        for row in df.iter_rows(named=True):
+            rows_of.setdefault(tuple(str(row[c]) for c in ent_cols), []).append(row)
+        return {ent: value(rows, [c for c in idx_cols if any(row[c] is not None for row in rows)])
+                for ent, rows in rows_of.items()}
 
     def without_entities(self, entity_class: str, parameter_name: str,
                          entities) -> "InMemoryReader":

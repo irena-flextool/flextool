@@ -577,6 +577,13 @@ class SpineDbReader(_ValueUnroll):
             out[dims_of[eid]] = tuple(self._index_name_path(v))
         return out
 
+    def explicit_values(self, entity_class: str, parameter_name: str) -> dict[tuple[str, ...], Any]:
+        """The explicit value of each entity (its class-dim value tuple), as the input object has it: a number, a text,
+        a boolean, a ``MapValue``, an ``ArrayValue``, or ``None`` for a null."""
+        cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
+        dims_of = self._dims_by_entity_id(cls_id)
+        return {dims_of[eid]: v for eid, v in self._param_rows.get((cls_id, pdef["id"]), [])}
+
     def _dims_by_entity_id(self, cls_id: int) -> dict[int, tuple[str, ...]]:
         """Entity id -> its class-dim value tuple (``(name,)`` for a 0-dim class), the hidden ``startup_only`` arcs
         included (their start-up values are kept, :meth:`_hide_startup_only_arcs`)."""
@@ -730,28 +737,11 @@ class SpineDbReader(_ValueUnroll):
         """The :meth:`parameter_explicit` frame (not memoised)."""
         ent_cols = self._entity_columns(cls_id)
         rows = self._param_rows.get((cls_id, pdef["id"]), [])
-        columns, index_cols, leaf_dtype = self._unroll_rows(
+        frame, index_cols = self._unroll_rows(
             rows, ent_cols, parameter_name, entity_class=entity_class,
         )
-        if not columns or not columns["value"]:
-            schema_in = {c: pl.Utf8 for c in ent_cols}
-            for ic in index_cols:
-                schema_in[ic] = pl.Utf8
-            schema_in["value"] = leaf_dtype or pl.Float64
-            return self._maybe_cast_frame(
-                pl.DataFrame(schema=schema_in),
-                entity_class=entity_class,
-                parameter_name=parameter_name,
-            )
-        overrides = {"value": leaf_dtype} if leaf_dtype is not None else None
-        # ``strict=False`` preserves the tolerance of the pre-columnar
-        # ``pl.DataFrame(list_of_dicts)`` constructor for heterogeneous
-        # Map-index columns (e.g. solve.invest_periods with mixed
-        # String / Int64 indexes across entities).
-        frame = self._finalize(
-            pl.DataFrame(columns, schema_overrides=overrides, strict=False).lazy(),
-            ent_cols + index_cols,
-        )
+        if frame.height:
+            frame = self._finalize(frame.lazy(), ent_cols + index_cols)
         return self._maybe_cast_frame(
             frame,
             entity_class=entity_class,
@@ -823,30 +813,13 @@ class SpineDbReader(_ValueUnroll):
         ent_cols = self._entity_columns(cls_id)
         default = pdef["default_value"]
 
-        # Step 1 — unroll each row into per-column lists.  The shape
-        # depends on the value's runtime type (scalar / Map / Array).  We don't know up-front whether the parameter is
-        # "scalar across all rows"; we infer per-row.
-        columns, index_cols, leaf_dtype = self._unroll_rows(
+        # Step 1 — unroll the rows.  The shape depends on the values' runtime types (scalar / Map / Array).
+        values, index_cols = self._unroll_rows(
             rows, ent_cols, parameter_name, entity_class=entity_class,
         )
+        v_lf = values.lazy()
 
-        # Step 2 — assemble the per-parameter LazyFrame.  Empty rows
-        # collapse to a 0-row frame with the correct schema.
-        if not columns or not columns["value"]:
-            schema_in = {c: pl.Utf8 for c in ent_cols}
-            for ic in index_cols:
-                schema_in[ic] = pl.Utf8
-            schema_in["value"] = leaf_dtype or pl.Float64
-            v_lf = pl.DataFrame(schema=schema_in).lazy()
-        else:
-            overrides = {"value": leaf_dtype} if leaf_dtype is not None else None
-            # ``strict=False`` preserves pre-columnar tolerance of mixed
-            # Map-index types (see ``parameter_explicit``).
-            v_lf = pl.DataFrame(
-                columns, schema_overrides=overrides, strict=False,
-            ).lazy()
-
-        # Step 3 — apply the §4.5 default policy lazily.
+        # Step 2 — apply the §4.5 default policy lazily.
         index_sort = ent_cols if map_order else ent_cols + index_cols
         if default is None:
             # None-skip: return rows as-is.

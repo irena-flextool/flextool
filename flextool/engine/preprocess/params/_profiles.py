@@ -130,68 +130,14 @@ def _classify_profile_rows(source: "InputSource",
 
     Profiles absent from the parameter table are not in the returned
     dict.  The caller treats them as tier 5 (zero fallback).
-
-    Implementation strategy: peek at the SpineDbReader's per-row raw
-    value via ``_param_rows`` when available; fall back to the frame's
-    columns for sources that don't expose raw parameter values
-    (``InMemoryReader``).  The column fallback reads a frame with ONE index
-    column that is neither ``period`` nor ``t`` / ``time`` (a silent ``x``)
-    by the same key rule, never as ``stochastic``; a frame with the columns
-    ``x`` and ``x_2`` (or ``x`` and ``t``) is a 2-D map with an unnamed outer
-    level, ``period_time`` when the ``x`` keys are periods.
     """
     from flextool.engine.input._param_shapes import _period_time_vocab
     periods, timesteps = _period_time_vocab(dt)
-    # Try to access the typed raw values via SpineDbReader's internals.
-    rows_by_name: dict[str, object] = {}
-    if hasattr(source, "_class_name_to_id") and hasattr(source, "_param_rows"):
-        cls_id = source._class_name_to_id.get("profile")  # type: ignore[attr-defined]
-        if cls_id is not None:
-            pdef = source._pdef_by_class_name.get((cls_id, "profile"))  # type: ignore[attr-defined]
-            if pdef is not None:
-                raw_rows = source._param_rows.get((cls_id, pdef["id"]), [])  # type: ignore[attr-defined]
-                for eid, v in raw_rows:
-                    name = source._entity_by_id[eid][1]  # type: ignore[attr-defined]
-                    rows_by_name[name] = v
-    if rows_by_name:
-        return {n: _tier_for_value(v, periods, timesteps) for n, v in rows_by_name.items()}
-    # Column-shape fallback for InMemoryReader (used in unit tests).
     try:
-        df = source.parameter("profile", "profile")
+        values = source.explicit_values("profile", "profile")
     except KeyError:
         return {}
-    if df.height == 0:
-        return {}
-    cols = set(df.columns)
-    index_cols = cols - {"name", "value"}
-    silent_col = next(iter(index_cols)) if (
-        len(index_cols) == 1 and not index_cols & {"period", "t", "time"}) else None
-    # A 2-D map with an unnamed outer level: the reader's ``x`` and ``x_2`` (or ``t``) columns (item 223).
-    silent_outer = "x" if (index_cols in ({"x", "x_2"}, {"x", "t"})) else None
-    out: dict[str, str] = {}
-    for name in df["name"].unique().to_list():
-        if cols == {"name", "value"}:
-            out[name] = "scalar"
-        elif cols == {"name", "period", "value"}:
-            out[name] = "period"
-        elif cols == {"name", "t", "value"}:
-            out[name] = "time"
-        elif cols in ({"name", "period", "t", "value"}, {"name", "period", "x", "value"}):
-            # 2d_map(period, t) — fold as time-axis per period.  Treat
-            # as a multi-row variant of "time" here; the resolver knows.
-            out[name] = "period_time"
-        elif silent_col is not None:
-            # A 1-D map under a silent index column: the same key rule as a raw value.
-            keys = df.filter(pl.col("name") == name).get_column(silent_col).cast(pl.Utf8).to_list()
-            out[name] = _silent_map_tier(keys, periods, timesteps)
-        elif silent_outer is not None:
-            # The outer level of an unnamed 2-D map: period x time when its keys are periods (item 223).
-            keys = df.filter(pl.col("name") == name).get_column(silent_outer).cast(pl.Utf8).to_list()
-            out[name] = "period_time" if _silent_map_tier(keys, periods, timesteps) == "period" else "stochastic"
-        else:
-            # Generic / stochastic 3d_map — defer to the per-solve pbt_profile frame.
-            out[name] = "stochastic"
-    return out
+    return {name: _tier_for_value(value, periods, timesteps) for (name,), value in values.items()}
 
 
 def _silent_map_tier(keys: "object", periods: "set[str] | None",

@@ -1,12 +1,15 @@
 """Unrolling the values of the DB reader into rectangular rows: the :class:`_ValueUnroll` mixin of
-:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` walks each row's value (a scalar, ``MapValue`` or
-``ArrayValue`` of the input object) into per-column lists, places the period / time levels of the ``PERIOD_TIME_PARAMS``
-parameters row by row, casts the frame against the axis contract and materialises it."""
+:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` places the levels of each row's value in index columns (the
+period / time levels of the ``PERIOD_TIME_PARAMS`` parameters row by row), makes the frame from the columns of the input
+object where they hold all of it and value by value (a scalar, ``MapValue`` or ``ArrayValue``) where they do not, casts it
+against the axis contract and materialises it."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from typing import Any
 
+import numpy as np
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -174,14 +177,10 @@ class _ValueUnroll:
                     continue
                 if frame.schema[col].is_numeric():
                     continue
-                vocab = set(dtype.categories.to_list())
-                bad_rows = [
-                    (v is not None and v != "" and v not in vocab)
-                    for v in frame[col].to_list()
-                ]
-                if not any(bad_rows):
+                keys = frame[col].cast(pl.Utf8)
+                col_mask = (keys.is_not_null() & (keys != "") & ~keys.is_in(dtype.categories.implode())).fill_null(False)
+                if not col_mask.any():
                     continue
-                col_mask = pl.Series(bad_rows, dtype=pl.Boolean)
                 drop_mask = (
                     col_mask if drop_mask is None else (drop_mask | col_mask)
                 )
@@ -237,34 +236,17 @@ class _ValueUnroll:
         parameter_name: str,
         *,
         entity_class: str,
-    ) -> tuple[dict[str, list], list[str], pl.DataType | None]:
-        """Walk each (entity_id, value) pair and emit a columnar
-        dict of per-column lists ready for ``pl.DataFrame``.
+    ) -> tuple[pl.DataFrame, list[str]]:
+        """The frame of the (entity_id, value) pairs *rows*, a row per scalar leaf in the order of the pairs and
+        their maps, and its index columns (uniform across the parameter's rows).
 
-        Columnar layout: ``columns[col_name]`` is a list, one entry per
-        scalar leaf.  Every list has the same length.  Building columns
-        directly is ~9x faster than the previous row-of-dicts pattern
-        when handed to ``pl.DataFrame`` (per the
-        ``arrow_value_direct_read_study.md`` benchmark).  The recursion
-        uses a positional ``idx_path`` mutated in place via append /
-        pop, avoiding ``dict(base)`` copies at every Map node.
-
-        Returns the columns dict, the index column names (uniform
-        across rows for the parameter), and the inferred leaf dtype.
-        Empty input returns ``({}, [], None)``.
-
-        Dim columns leave as Utf8 lists; the caller's
-        ``_maybe_cast_frame`` (i.e.
+        Dim columns leave as Utf8; the caller's ``_maybe_cast_frame`` (i.e.
         :func:`flextool.spinedb_backend._axis_enums.cast_against_contract`)
         applies the contract-axis Enum cast with its
         (parameter, entity, scenario) error breadcrumbs.  Don't wire
         enum dtypes here — keep the construction step orthogonal to
-        the enum cast for forward-compatibility with the future
-        Arrow-native read.
+        the enum cast.
         """
-        if not rows:
-            return {}, [], None
-
         # Drop explicitly-null parameter values before shape discovery.
         #
         # A Spine ``null`` value (``None``) carries no data — it is how a
@@ -293,28 +275,19 @@ class _ValueUnroll:
         # column regardless (``_discover_index_cols(None) == []``).
         rows = [(eid, v) for eid, v in rows if v is not None]
         if not rows:
-            return {}, [], None
+            return self._frame_of_lists({}, ent_cols, [], None), []
 
-        columns: dict[str, list] | None = None
-        index_cols: list[str] = []
-
-        # Spec fix_map_reading.md §3.1 — per-row period/time placement for
-        # the dual-axis + period-only registry parameters.  Each Map level
-        # of each row is classified as ``period`` or ``t`` (by index_name,
-        # or by value domain against the global axis vocabulary for silent
-        # labels) and written into its OWN canonical column — so a
-        # ``Map(period)`` row and a ``Map(time)`` row of the same
-        # parameter no longer collide by position.  Returns ``None`` when
-        # nothing can be classified (no enums + silent labels, etc.); the
-        # legacy positional path below then runs, byte-for-byte as before.
-        if self._period_time_placement(entity_class, parameter_name, rows):
-            pt = self._unroll_period_time_rows(
-                rows, ent_cols, parameter_name, entity_class,
-            )
-            if pt is not None:
-                columns, index_cols = pt
-
-        if columns is None:
+        # Which index column each level of each row's value goes to.  Spec fix_map_reading.md §3.1: the rows of the
+        # dual-axis + period-only registry parameters are placed one by one -- each Map level is classified as
+        # ``period`` or ``t`` (by index_name, or by value domain against the global axis vocabulary for silent
+        # labels) and goes to its OWN canonical column, so a ``Map(period)`` row and a ``Map(time)`` row of the same
+        # parameter do not collide by position.  When nothing can be classified (no enums + silent labels, etc.)
+        # and for all other parameters, the levels go by position.
+        placed = (self._place_period_time_rows(rows, parameter_name, entity_class)
+                  if self._period_time_placement(entity_class, parameter_name, rows) else None)
+        if placed is not None:
+            index_cols, level_cols = placed
+        else:
             # Discover index columns from the widest-shaped row (spec
             # §5.2.5).  In practice flextool's params don't mix shapes
             # within one scenario — but we're defensive.
@@ -323,21 +296,8 @@ class _ValueUnroll:
                 cand = self._discover_index_cols(v, parameter_name)
                 if len(cand) > len(index_cols):
                     index_cols = cand
-
-            # Pre-allocate one list per output column.
-            col_names = ent_cols + index_cols + ["value"]
-            columns = {name: [] for name in col_names}
-
-            # Walk each (entity_id, value) pair.  ``idx_path`` is a
-            # positional list mirroring ``index_cols`` — mutated via
-            # append/pop inside the recursion, no per-node dict copy.
-            idx_path: list[Any] = []
-            dims_of = self._dims_by_entity_id(self._class_name_to_id[entity_class])
-            for eid, v in rows:
-                self._unroll_value(
-                    _read(v, entity_class, dims_of[eid], parameter_name), index_cols, columns, ent_cols, dims_of[eid],
-                    idx_path,
-                )
+            level_cols = [index_cols] * len(rows)
+        dims_of = self._dims_by_entity_id(self._class_name_to_id[entity_class])
 
         # Apply the contract dtype only to parameters that contain at
         # least one Spine Map row.  Map is the only shape where Spine
@@ -355,11 +315,22 @@ class _ValueUnroll:
         #   leaves (period names, solve names, CLI args).  None are
         #   numeric, so the contract default would reject them
         #   (e.g. ``model.solves`` = ``["y2020_2day_dispatch", ...]``).
-        has_map = any(isinstance(v, MapValue) for _, v in rows)
-        if has_map:
-            leaf_dtype = self._contract.value_dtype_for(
-                entity_class, parameter_name,
-            )
+        leaf_dtype = None
+        if any(isinstance(v, MapValue) for _, v in rows):
+            leaf_dtype = self._contract.value_dtype_for(entity_class, parameter_name)
+        if leaf_dtype == pl.Float64:
+            frame = self._frame_of_columns(rows, dims_of, ent_cols, index_cols, level_cols)
+            if frame is not None:
+                return frame, index_cols
+
+        columns: dict[str, list] = {name: [] for name in ent_cols + index_cols + ["value"]}
+        for (eid, v), cols in zip(rows, level_cols):
+            value = _read(v, entity_class, dims_of[eid], parameter_name)
+            if placed is None:
+                self._unroll_value(value, index_cols, columns, ent_cols, dims_of[eid], [])
+            else:
+                self._emit_pt_value(value, cols, 0, {}, columns, ent_cols, dims_of[eid], index_cols)
+        if leaf_dtype is not None:
             self._coerce_value_column(
                 columns, ent_cols, index_cols,
                 leaf_dtype=leaf_dtype,
@@ -367,7 +338,6 @@ class _ValueUnroll:
                 parameter_name=parameter_name,
             )
         else:
-            leaf_dtype = None
             sample = next(
                 (x for x in columns["value"] if x is not None), None,
             )
@@ -377,8 +347,75 @@ class _ValueUnroll:
                 leaf_dtype = pl.Float64
             elif isinstance(sample, str):
                 leaf_dtype = pl.Utf8
+        return self._frame_of_lists(columns, ent_cols, index_cols, leaf_dtype), index_cols
 
-        return columns, index_cols, leaf_dtype
+    @staticmethod
+    def _frame_of_lists(columns: dict[str, list], ent_cols: list[str], index_cols: list[str],
+                        leaf_dtype: pl.DataType | None) -> pl.DataFrame:
+        """The frame of the per-column lists; without a row the index columns are Utf8."""
+        if not columns or not columns["value"]:
+            return pl.DataFrame(schema={**dict.fromkeys(ent_cols + index_cols, pl.Utf8), "value": leaf_dtype or pl.Float64})
+        # ``strict=False`` preserves the tolerance of the pre-columnar
+        # ``pl.DataFrame(list_of_dicts)`` constructor for heterogeneous
+        # Map-index columns (e.g. solve.invest_periods with mixed
+        # String / Int64 indexes across entities).
+        overrides = {"value": leaf_dtype} if leaf_dtype is not None else None
+        return pl.DataFrame(columns, schema_overrides=overrides, strict=False)
+
+    @staticmethod
+    def _frame_of_columns(
+        rows: list[tuple[int, Any]],
+        dims_of: dict[int, tuple[str, ...]],
+        ent_cols: list[str],
+        index_cols: list[str],
+        level_cols: list[list[str]],
+    ) -> pl.DataFrame | None:
+        """The frame of *rows* straight from the columns of the input object: the entity names repeated, each key list
+        laid out once (*level_cols*: the index column of each level, per row) and the numbers in slices.
+
+        ``None``, so that the caller goes value by value, unless every value is a number or a map that its columns
+        hold completely (:meth:`~flextool.input_data.MapView.number_columns`) with an index column for each level,
+        and the keys of an index column are all texts or all numbers."""
+        if len({*ent_cols, *index_cols, "value"}) < len(ent_cols) + len(index_cols) + 1:
+            return None
+        layouts: list[tuple] = []  # per row: the key list and its columns
+        columns_of: dict[tuple, dict[str, pl.Series]] = {(): {}}
+        heights, numbers = [], []
+        for (_eid, v), cols in zip(rows, level_cols):
+            if type(v) is float:
+                layout, leaves = (), np.array([v])
+            else:
+                found = v.number_columns() if isinstance(v, MapView) else None
+                if found is None or len(found[0].levels) > len(cols):
+                    return None
+                keys, leaves = found
+                layout = (id(keys), *cols)
+                if layout not in columns_of:
+                    columns_of[layout] = dict(zip(cols, keys.keys.get_columns()))
+            layouts.append(layout)
+            heights.append(len(leaves))
+            numbers.append(leaves)
+        if not sum(heights):
+            return pl.DataFrame(schema={**dict.fromkeys(ent_cols + index_cols, pl.Utf8), "value": pl.Float64})
+
+        filled = {layout for layout, height in zip(layouts, heights) if height}
+        dtypes = {}
+        for col in index_cols:
+            found_dtypes = {columns_of[layout][col].dtype for layout in filled if col in columns_of[layout]}
+            if len(found_dtypes) > 1:
+                return None
+            dtypes[col] = found_dtypes.pop() if found_dtypes else pl.Null
+        height_of = dict(zip(layouts, heights))
+        laid_out = {
+            layout: pl.DataFrame([
+                columns_of[layout][col].alias(col) if col in columns_of[layout]
+                else pl.Series(col, [None], dtype=dtype).new_from_index(0, height_of[layout])
+                for col, dtype in dtypes.items()])
+            for layout in filled}
+        index = pl.concat([laid_out[layout] for layout, height in zip(layouts, heights) if height], rechunk=True)
+        entities = pl.DataFrame([dims_of[eid] for eid, _ in rows], schema=dict.fromkeys(ent_cols, pl.Utf8), orient="row")
+        return entities[np.repeat(np.arange(len(rows), dtype=np.int32), heights)].hstack(
+            [*index.get_columns(), pl.Series("value", np.concatenate(numbers), dtype=pl.Float64)])
 
     def _coerce_value_column(
         self,
@@ -761,6 +798,27 @@ class _ValueUnroll:
             out.append(None)
         return out
 
+    def _classified_pt_paths(
+        self,
+        rows: list[tuple[int, Any]],
+        entity_class: str,
+        parameter_name: str,
+    ) -> Iterator[tuple[str, list[str | None]]]:
+        """``(entity name, _classify_pt_path of its value)`` of each row.  Maps with the same keys, whose leaves are all
+        numbers, are classified alike: the first one tells it for all."""
+        known: "dict[tuple, list[str | None]]" = {}
+        for eid, v in rows:
+            name = self._entity_by_id[eid][1]
+            alike = v.keys_id if isinstance(v, MapView) and v.number_columns() is not None else None
+            alike = None if alike is None else (alike, v.index_names)
+            axes = known.get(alike)
+            if axes is None:
+                axes = self._classify_pt_path(
+                    v, entity_class=entity_class, entity_name=name, parameter_name=parameter_name)
+                if alike is not None:
+                    known[alike] = axes
+            yield name, axes
+
     def _classify_pt_rows(
         self,
         rows: list[tuple[int, Any]],
@@ -777,100 +835,48 @@ class _ValueUnroll:
         legacy behaviour.  Shared by :meth:`parameter_shape_info` and
         :meth:`parameter_shape_variants`."""
         out: list[tuple[str, ...]] = []
-        for eid, v in rows:
-            _cls_id, ent_name = self._entity_by_id[eid]
-            axes = self._classify_pt_path(
-                v,
-                entity_class=entity_class,
-                entity_name=ent_name,
-                parameter_name=parameter_name,
-            )
+        for _name, axes in self._classified_pt_paths(rows, entity_class, parameter_name):
             if any(a is None for a in axes):
                 return None
-            path = tuple("time" if a == "t" else "period" for a in axes)
-            out.append(path)
+            out.append(tuple("time" if a == "t" else "period" for a in axes))
         return out
 
-    def _unroll_period_time_rows(
+    def _place_period_time_rows(
         self,
         rows: list[tuple[int, Any]],
-        ent_cols: list[str],
         parameter_name: str,
         entity_class: str,
-    ) -> "tuple[dict[str, list], list[str]] | None":
-        """Build the columnar dict for a PERIOD_TIME_PARAMS parameter with
-        per-row axis placement (spec §3.1).
+    ) -> "tuple[list[str], list[list[str]]] | None":
+        """The index columns of a PERIOD_TIME_PARAMS parameter (``period`` before ``t``, only axes that occur in some
+        row) and, per row, the column of each level of its value (spec §3.1).
 
-        Returns ``(columns, index_cols)`` where ``index_cols`` is the
-        canonical axis column list (``period`` before ``t``, only axes
-        that occur in some row).  Returns ``None`` to signal "fall back to
-        the legacy positional unroll" when nothing can be classified (so
-        the caller rebuilds via the unchanged legacy path).
+        Returns ``None`` to signal "place by position" when nothing can be classified.
         """
-        # Pass 1 — classify each row; collect which canonical axes appear.
-        classified: list[tuple[int, Any, list[str | None]]] = []
-        any_period = False
-        any_t = False
-        for eid, v in rows:
-            _cls_id, ent_name = self._entity_by_id[eid]
-            axes = self._classify_pt_path(
-                v,
-                entity_class=entity_class,
-                entity_name=ent_name,
-                parameter_name=parameter_name,
-            )
+        paths: "list[list[str | None]]" = []
+        for name, axes in self._classified_pt_paths(rows, entity_class, parameter_name):
             concrete = [a for a in axes if a is not None]
             if len(concrete) != len(set(concrete)):
                 raise FlexDataIntegrityError(
                     f"Parameter {entity_class}.{parameter_name}: entity "
-                    f"{ent_name!r} maps two Map levels to the same axis "
+                    f"{name!r} maps two Map levels to the same axis "
                     f"({concrete}); each axis may appear at most once."
                 )
-            classified.append((eid, v, axes))
-            for a in axes:
-                if a == "period":
-                    any_period = True
-                elif a == "t":
-                    any_t = True
-
-        canonical: list[str] = []
-        if any_period:
-            canonical.append("period")
-        if any_t:
-            canonical.append("t")
+            paths.append(axes)
+        canonical = [axis for axis in ("period", "t") if any(axis in axes for axes in paths)]
         if not canonical:
-            # Nothing classified (e.g. no enums + silent labels, or only
-            # scalar/Array rows) — fall back to the legacy path.
+            # Nothing classified (e.g. no enums + silent labels, or only scalar/Array rows).
             return None
-
-        columns: dict[str, list] = {
-            name: [] for name in (ent_cols + canonical + ["value"])
-        }
-        dims_of = self._dims_by_entity_id(self._class_name_to_id[entity_class])
-        for eid, v, axes in classified:
-            # Resolve each level to a concrete canonical column.  A
-            # classified level maps directly; an unclassified level keeps
+        level_cols: list[list[str]] = []
+        for axes in paths:
+            # A classified level maps directly; an unclassified level keeps
             # positional placement into the canonical column at its depth.
-            row_cols: list[str] = []
-            for i, a in enumerate(axes):
-                if a == "period":
-                    row_cols.append("period")
-                elif a == "t":
-                    row_cols.append("t")
-                else:
-                    row_cols.append(
-                        canonical[i] if i < len(canonical) else canonical[-1]
-                    )
+            row_cols = [a if a is not None else canonical[min(i, len(canonical) - 1)] for i, a in enumerate(axes)]
             if len(row_cols) != len(set(row_cols)):
-                # Positional fallback collided (pathological depth-2
-                # unclassified row with a 1-axis canonical set) — bail to
-                # the legacy path for the whole parameter.
+                # Positional fallback collided (pathological depth-2 unclassified row with a 1-axis canonical
+                # set) — the whole parameter goes by position.
                 return None
-            self._emit_pt_value(
-                _read(v, entity_class, dims_of[eid], parameter_name), row_cols, 0, {}, columns, ent_cols,
-                dims_of[eid], canonical,
-            )
-        return columns, canonical
+            level_cols.append(row_cols)
+        return canonical, level_cols
 
     def _emit_pt_value(
         self,

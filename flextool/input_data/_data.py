@@ -283,17 +283,19 @@ class ValueTable:
         shown = np.flatnonzero(self.key_list >= 0)
         lists = [self.all_key_lists[position] for position in self.key_list[shown].tolist()]
         heights = np.array([keys.height for keys in lists], dtype=np.int64)
-        first = np.repeat(
-            self.start[shown] - np.concatenate(([0], np.cumsum(heights)[:-1])) if len(lists) else self.start[shown],
-            heights,
-        )
-        leaves = first + np.arange(len(first))
-        columns = [pl.Series("value", self.numbers[leaves], dtype=pl.Float64)]
-        kinds = None if self.kinds is None else self.kinds[leaves]
+        # Slices: an array with the position of every leaf would be as large as the numbers.
+        leaves = [slice(first, first + height) for first, height in zip(self.start[shown].tolist(), heights.tolist())]
+
+        def of_all(values: np.ndarray) -> np.ndarray:
+            return np.concatenate([values[part] for part in leaves]) if leaves else values[:0]
+
+        columns = [pl.Series("value", of_all(self.numbers), dtype=pl.Float64)]
+        kinds = None if self.kinds is None else of_all(self.kinds)
         if kinds is not None:
             columns = [columns[0].set(pl.Series((kinds == TEXT) | (kinds == NULL)), None)]
             if (kinds == TEXT).any():
-                columns.append(pl.Series("text", [self.texts.get(leaf) for leaf in leaves.tolist()], dtype=pl.String))
+                texts = [self.texts.get(leaf) for part in leaves for leaf in range(part.start, part.stop)]
+                columns.append(pl.Series("text", texts, dtype=pl.String))
         names = pl.DataFrame(
             list(self.entity_names), schema=dict.fromkeys(entity_columns(self.dimensions), pl.String), orient="row"
         )
@@ -408,6 +410,20 @@ class MapView(MapValue):
     def keys_id(self) -> int:
         """The same for maps with the same keys, labels and key types on every level."""
         return id(self._keys)
+
+    @property
+    def index_names(self) -> tuple[str, ...]:
+        """The names that :meth:`renamed` gave its levels."""
+        return self._names
+
+    def number_columns(self) -> tuple[KeyList, np.ndarray] | None:
+        """The keys and the numbers of the map as they stand in the columns, when they say all there is: a whole map
+        (no branch of one), every leaf a number, and one label and key type per level. ``None`` for any other."""
+        keys, start = self._keys, int(self._table.start[self._row])
+        end, kinds = start + keys.height, self._table.kinds
+        if self._branch.path or keys.branch_levels is not None or (kinds is not None and (kinds[start:end] != NUMBER).any()):
+            return None
+        return keys, self._table.numbers[start:end]
 
     def copied(self) -> MapValue:
         """The map with its keys and values as lists."""
